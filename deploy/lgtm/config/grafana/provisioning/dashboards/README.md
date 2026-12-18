@@ -3,7 +3,7 @@
 This directory is the provisioning source. At converge,
 `cli/commands/observability/lgtm_native.py` renders the whole provisioning tree into
 `$MEIVA_HOME/lgtm/native/config/provisioning/` (content-hash user-edit
-protected; datasource/webhook URLs are Grafana-native `$__env{}` references,
+protected; datasource URLs are Grafana-native `$__env{}` references,
 so the checkout files are always valid). Every file is copied VERBATIM
 except `meiva-ops-main.json`, which is generated from the metric registries
 (task #3697 S3) — the checked-in copy here is the render's reference output,
@@ -264,5 +264,5 @@ backlog, LLM-latency, delivery, freshness, trace-watermark,
 billing, host/data-plane, and collector-delivery rules, plus the three
 slow-request rules R17/R18 (gateway fast-route p95 two-tier + turn-duration
 p95, `notify_im: "false"` labels — see the table, threshold calibration,
-and notification-channel notes in [`../alerting/README.md`](../alerting/README.md)).
-Alerts land in the gateway's `/api/alerts` (Task #1224).
+and notification notes in [`../alerting/README.md`](../alerting/README.md)).
+Alerts are read in Grafana; no receiver is notified.

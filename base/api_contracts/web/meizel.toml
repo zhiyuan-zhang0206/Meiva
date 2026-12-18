@@ -1,1 +1,1 @@
-exports = ["alerts.py", "attention.py", "commands.py", "feedback.py", "inventory.py", "memory.py", "schedules.py", "shell.py", "statistics.py", "suggestions.py", "timeline.py"]
+exports = ["attention.py", "commands.py", "feedback.py", "inventory.py", "memory.py", "schedules.py", "shell.py", "statistics.py", "suggestions.py", "timeline.py"]

@@ -33,7 +33,6 @@ from base.toolchain.health.otel_collector import probe_collector_at, queue_press
 from cli.commands.observability.inputs import CollectorSettings
 from cli.commands.observability.otel_collector import generate_config
 from cli.commands.observability.plans.lgtm.render import (
-    FALLBACK_ALERTS_WEBHOOK_URL,
     NativeRenderValues,
     render_config,
 )
@@ -387,8 +386,6 @@ def render_lgtm_configs(spec: RenderSpec, *, dry_run: bool = False) -> RenderedL
         tempo_retention_hours=168,
         loki_url=f"http://{dial_host}:{spec.loki_port}",
         prometheus_url=f"http://{dial_host}:{spec.prometheus_port}",
-        alerts_webhook_url=FALLBACK_ALERTS_WEBHOOK_URL,
-        alerts_webhook_token="",
         telemetry_loki_url=f"http://{dial_host}:{spec.loki_port}",
         telemetry_prometheus_url=f"http://{dial_host}:{spec.prometheus_port}",
         telemetry_grafana_url=f"http://{grafana_dial_host}:{spec.grafana_port}",

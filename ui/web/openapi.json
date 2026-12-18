@@ -2363,72 +2363,6 @@
         "title": "FileRoot",
         "type": "object"
       },
-      "FiringAlerts": {
-        "properties": {
-          "state": {
-            "enum": [
-              "ok",
-              "unavailable",
-              "not_configured"
-            ],
-            "title": "State",
-            "type": "string"
-          },
-          "firing": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Firing"
-          },
-          "critical": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Critical"
-          },
-          "error": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Error"
-          },
-          "warning": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Warning"
-          }
-        },
-        "required": [
-          "state"
-        ],
-        "title": "FiringAlerts",
-        "type": "object"
-      },
       "Harness": {
         "enum": [
           "meiva",
@@ -7209,7 +7143,7 @@
         "type": "object"
       },
       "StatsDashboard": {
-        "description": "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\nPoint-in-time fields (`working_count`, `alerts`) report live cluster state.\nWindowed fields (`tokens`, cost slices, `attention`) aggregate over `applied_window_hours`.\n\n- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat and silenced or inhibited instances), the same answer as `/api/alerts/firing`; `state` says whether the counts are known.",
+        "description": "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\nThe point-in-time field `working_count` reports live cluster state.\nWindowed fields (`tokens`, cost slices, `attention`) aggregate over `applied_window_hours`.",
         "properties": {
           "working_count": {
             "minimum": 0,
@@ -7291,9 +7225,6 @@
             ],
             "title": "Google Cost Usd"
           },
-          "alerts": {
-            "$ref": "#/components/schemas/FiringAlerts"
-          },
           "attention": {
             "$ref": "#/components/schemas/StatsAttention"
           },
@@ -7316,7 +7247,6 @@
           "tokens",
           "cost_usd",
           "subscription_cost_usd",
-          "alerts",
           "attention"
         ],
         "title": "StatsDashboard",

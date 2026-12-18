@@ -101,13 +101,9 @@ provisioning tree (`$MEIVA_HOME/lgtm/native/config/
 provisioning/`, copied verbatim by `cli/commands/observability/lgtm_native.py` from the
 source checkout's `deploy/lgtm/config/grafana/provisioning` — a rendered copy
 that drifted from its recorded hash is restored from the checkout and reported as
-`converge_file_overwritten`, because the checkout owns this tree; the webhook URL
-is a Grafana-native `$__env{MEIVA_ALERTS_WEBHOOK_URL}` reference resolved from
-the process env).
-The contact point posts to the alert webhook named by `MEIVA_ALERTS_WEBHOOK_URL`. With none
-configured it targets the discard port `127.0.0.1:9`: nothing receives, and every attempt is a
-visible failure on the contact point (not a silent drop). The gateway keeps no
-alert state: Grafana is the one truth, and the Web UI badge reads it live.
+`converge_file_overwritten`, because the checkout owns this tree).
+Grafana is the one truth for alert state, and no Meiva receiver is notified (see
+[Notifications](#notifications--none-and-the-window-silence)).
 
 ## Rules
 
@@ -136,11 +132,8 @@ a peer recovering early while another peer still returns data. NoData/OK handlin
 also follows Grafana's native recovery state machine. Root diagnostic queries keep
 `machine`, so samples from different hosts cannot combine into a failure streak.
 
-Alertmanager grouping and notification timing live in `contact.yml`:
-`group_by: [alertname]`, initial wait 30s, group updates every 5m and unchanged
-repeats every 4h; critical retains 0s / 1m / 1h. The notification interval is
-separate from the recovery period. Warning and error tiers remain separate rules
-with their existing pending periods.
+Meiva provisions no notification policy, so grouping and notification timing are Grafana's
+defaults. Warning and error tiers remain separate rules with their existing pending periods.
 
 References: [Grafana evaluation](https://grafana.com/docs/grafana/latest/alerting/fundamentals/alert-rule-evaluation/),
 [file schema for the pinned Grafana](https://github.com/grafana/grafana/blob/v13.2.3/pkg/services/provisioning/alerting/rules_types.go).
@@ -187,8 +180,7 @@ clears a previous failure, and a newer round without an expiry clears a
 previous expiry warning, subject to Grafana's recovery grace. Expiry comes
 from the login status sampled before the keepalive command, so a refresh
 during the command can take until the next round to appear in this signal.
-Operators see both rules in the alert bell. Sites that already route alerts
-to an agent can use the individual rules' `metric` labels for that policy.
+Operators see both rules in Grafana's alert list.
 
 
 Infrastructure layer (issue #46) — the per-machine OTel Collector sidecar's
@@ -413,34 +405,29 @@ the events travel the very path it would watch. A whole-machine outage is the ou
 
 Prometheus scrapes Grafana's `grafana_alerting_rule_evaluation_failures_total`
 counter. The meta-alert reports increments within five minutes as one error
-instance, so a datasource outage affecting many rules produces one alert. With
-the station's agent inbox policy installed, this error reaches the on-call agent.
+instance, so a datasource outage affecting many rules produces one alert.
 Grafana gives a query failure a DatasourceError state for this one meta-alert.
 
 When the gateway stops, the ingest gauge can disappear with it, and Grafana's
 silent-pipeline rule leaves an empty query in the OK state. The separate
 `meiva-ops-gateway-metrics-silent` rule tracks gateway metric freshness.
 
-## Notifications — the policy, the webhook, the window silence
+## Notifications — none, and the window silence
 
 Rules evaluate in Grafana, and Grafana's embedded Alertmanager owns the alert state: what is
-firing, silenced or recovering. The policy (`contact.yml`) is the one place merging and repetition
-are decided: instances of one rule are one group (`group_by: [alertname]`, 30s wait, 5m
-interval, 4h repeat). The built-in policy has one receiver, the webhook above; until a receiver is configured its
-deliveries fail visibly. The
-direct Telegram contact point is retired, and no external Bot API delivery path remains.
+firing, silenced or recovering. Meiva ships no contact point and no notification policy
+([decision](../../../../../../docs/decisions/observability/alerts/2026-12-18-grafana-alerts-have-no-receiver.md)):
+alerts are read in Grafana's alert list, its Active notifications page and its alerting history
+(`GET /api/annotations?type=alert`, `GET /api/v1/rules/history`). The retired IM channel's
+`notify_im` labels are inert.
 
-The gateway keeps no copy of alert state. `GET /api/alerts/firing` counts active, unsilenced,
-uninhibited instances, excluding the synthetic watchdog heartbeat. The Web UI badge sums
-`critical` and `error` and opens Grafana's Active notifications page filtered to those active
-severities and grouped by alert name and machine. An unreachable Grafana reports unavailable. History is available in Grafana's
-alerting history page, `GET /api/annotations?type=alert` and `GET /api/v1/rules/history`.
-The retired IM channel's `notify_im` labels are inert.
-
-For an agent inbox destination, start with the [complete site policy example](../../contact.agent.example.yml).
-Copy it to `$MEIVA_HOME/lgtm/alerting/contact.yml`, replace the example agent ID, and converge the
-station, then reload Grafana alerting provisioning. Its error/critical route continues to the
-heartbeat route. The built-in policy notifies nobody. Receiver setup
+`contact.yml` only removes what earlier releases provisioned. Grafana keeps a file-provisioned
+contact point and policy tree in its database after the file stops naming them, so the file
+resets the policy tree to Grafana's default (`resetPolicies`) and deletes the retired
+`meiva-alerts-webhook`, `meiva-agent-webhook` and `meiva-alerts-telegram` receivers
+(`deleteContactPoints`). Grafana's provisioner resets policies before it deletes contact points,
+so the delete is not refused as a receiver still in use. The reset runs on every start: a policy
+edited in the Grafana UI is reverted at the next restart.
 
 A planned outage is a silence, not a gate in the services: create one silence in this Grafana
 (matcher `alertname=~".+"`, disk alerts excepted: `metric="host_disk"`,
