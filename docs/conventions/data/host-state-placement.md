@@ -19,6 +19,11 @@ other key fails, and the error names the key and where that data lives now. A fi
 convention (`port`, `local_token_file`; see `base/host/host_bootstrap.py`) appears only when a
 host differs from it.
 
+Credentials are a third kind: files in `<host home>/credentials/`, by convention and not
+referenced from `host.json`. Only the host reads them, once at start; see
+[host credentials](../../decisions/runtime/hosts/2026-12-18-credential-files.md) and the
+[runbook](../runbook.md#host-credential-files).
+
 A new field goes into SQLite unless it meets one of the three bootstrap reasons above. See
 [the host.db Agent registry](../../../services/agent_runner/agent_host/lifecycle/docs/host-registry.md)
 for the startup import, moving the roster out of `host.json` and rollback.

@@ -63,16 +63,16 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat imp
     LiveChatWatch,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
-from services.agent_runner.agent_host.invocation.host_runtime.quiesce import (
-    QuiesceGate,
-    quiesce_route,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import (
     HostSDKServer,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
     host_sdk_socket_path,
     serve_host_sdk,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.serve.quiesce import (
+    QuiesceGate,
+    quiesce_route,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (

@@ -275,9 +275,33 @@ value (at least 32 bytes, mode `0600`) and restarting the host. A leaked host or
 is revoked through signed membership and re-enrolled (see
 [reachability and credentials](data/reachability-and-credentials.md)).
 
+## Host credential files
+
+The Agent Host reads its credentials from files in `~/.meiva/host/credentials/` (the host home's
+`credentials/` directory) once at start. The names are fixed: `CLAUDE_CODE_OAUTH_TOKEN` and the
+API key variable of each built-in chat provider (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `DEEPSEEK_API_KEY`, `DASHSCOPE_API_KEY`, `GLM_API_KEY`, `MOONSHOT_API_KEY`,
+`MIMO_API_KEY`). The design is in
+[the decision](../decisions/runtime/hosts/2026-12-18-credential-files.md).
+
+**Add or rotate a credential.** On the host, create the directory once with
+`umask 077; mkdir -p ~/.meiva/host/credentials; chmod 700 ~/.meiva/host/credentials`. Write the
+value plus one newline to `~/.meiva/host/credentials/<NAME>` from a file or a password manager,
+never on a command line, then `chmod 600` it. Restart the host so it rereads the directory
+(`launchctl kickstart -k gui/$(id -u)/io.meiva.host.<node>`); nothing watches the files.
+
+A host that refuses to start names the file or variable and the reason in
+`logs/agent-host.err.log`. It refuses an unknown name, a file that is not a regular 0600 file of
+the host user (a symlink included), an empty value, a value over 4 KiB or with more than one
+line, a directory that is not 0700, and a credential that has a file **and** is set in the host's
+launch environment (remove it from the service plist). Adding a provider key turns on Native
+model calls for the agents that take their credential from the host: that is a decision, not
+housekeeping.
+
 **Provider API key rotation** — mint the new key in each console, then set it in
-the home's `$MEIVA_HOME/.env`. Each process reads that file when it boots, so a
-process that is already running keeps the old key until it restarts:
+the home's `$MEIVA_HOME/.env` (for a Native agent on an Agent Host, in the host's
+[credential file](#host-credential-files) instead). Each process reads its source when it boots,
+so a process that is already running keeps the old key until it restarts:
 
 | `.env` key | Console |
 |---|---|

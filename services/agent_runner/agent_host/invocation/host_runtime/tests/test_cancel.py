@@ -28,7 +28,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.quiesce import QuiesceGate
+from services.agent_runner.agent_host.invocation.host_runtime.serve.quiesce import QuiesceGate
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnGenerationMismatchError,

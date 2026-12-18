@@ -21,7 +21,6 @@ from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.write import verify_sqlite_version
 from base.host.db_authority.unit import UnitCapabilityError
 from base.host.env.boot_policy import serve_flag
-from base.host.env.bootstrap import launcher_context
 from base.host.env.dotenv_boot import load_meiva_env
 from base.host.exit_codes import hard_exit
 from base.host.net.auth import new_session_id
@@ -46,6 +45,7 @@ from .config import (
     require_directory,
     validate_http_url,
 )
+from .credentials import HostCredentials, read_host_credentials
 from .host_db.lifecycle import HostLifecycleStore, run_heartbeat
 from .host_db.migrate import ensure_host_db
 from .peer.peer_worker import digest_local_token
@@ -142,19 +142,6 @@ def run_to_exit_code[T](serving: Coroutine[object, object, T]) -> tuple[int, T |
     return code, result
 
 
-def _runner_provider_environment(
-    config: NodeConfig, environ: Mapping[str, str]
-) -> Mapping[str, str]:
-    if not any(
-        entry.activate and entry.native is not None and entry.native.model_credentials_from_runner
-        for entry in config.agents
-    ):
-        return {}
-    if launcher_context(environ) not in {"agent", "runner"}:
-        return {}
-    return environ
-
-
 def _managed_provider_projection(
     config: NodeConfig, *, config_home: Path, host_home: Path, user_home: Path
 ) -> tuple[str, Mapping[str, str]]:
@@ -220,6 +207,7 @@ def _harness_environment(
     user_home: Path,
     environ: Mapping[str, str],
     managed_projection: Mapping[str, str] | None,
+    credentials: HostCredentials,
 ) -> dict[str, str]:
     environment = {key: value for key, value in environ.items() if key in HOST_HARNESS_ENV_KEYS}
     environment["HOME"] = str(user_home)
@@ -227,6 +215,8 @@ def _harness_environment(
         _ = environment.pop(OAUTH_TOKEN_ENV, None)
         if _has_active_claude(config) and (subscription := managed_projection.get(OAUTH_TOKEN_ENV)):
             environment[OAUTH_TOKEN_ENV] = subscription
+    elif (token := credentials.oauth_token()) is not None:
+        environment[OAUTH_TOKEN_ENV] = token
     return environment
 
 
@@ -385,6 +375,7 @@ def main() -> None:
         allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
         environ=os.environ,
     )
+    credentials = read_host_credentials(home, uid=os.geteuid(), launch_environ=os.environ)
     managed = args.managed_provider_credentials or args.check_managed_provider_credentials
     user_home = Path.home().resolve()
     source, projection = (
@@ -434,14 +425,14 @@ def main() -> None:
             ),
         )
         environment = _harness_environment(
-            config, user_home, os.environ, projection if managed else None
+            config, user_home, os.environ, projection if managed else None, credentials
         )
         schedule_environment = build_schedule_environment(environment, home=home, node=config.node)
         native = _native_turn_graphs(
             config,
             home,
             schedule_environment,
-            projection if managed else _runner_provider_environment(config, os.environ),
+            projection if managed else credentials.provider_keys(),
             zone_name(system_timezone),
         )
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md

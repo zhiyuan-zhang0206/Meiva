@@ -54,6 +54,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 from .config import AgentConfig, NodeConfig, read_native_model_key, require_external_directory
+from .credentials import CREDENTIALS_DIRECTORY
 from .interactions.questions import HostQuestions
 from .peer.agent_label import shown_labels
 from .sdk.host_sdk import HostSDKServer
@@ -273,7 +274,12 @@ def _bind_native_model(
             else ProviderKeys({alias: read_native_model_key(key_file, home=home)})
         )
         if not keys.present(alias):
-            return _unavailable(f"missing model credential {alias} for {model}")
+            where = (
+                ""
+                if key_file is not None
+                else f"; write it to {home / CREDENTIALS_DIRECTORY / alias}"
+            )
+            return _unavailable(f"missing model credential {alias} for {model}{where}")
         llm, _ = build_chat_model_bound(
             model,
             overrides=slices.overrides,

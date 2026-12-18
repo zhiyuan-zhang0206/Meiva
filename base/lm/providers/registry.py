@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from base.lm.catalog import CatalogBuilder, ModelCatalog
+from base.lm.catalog import CatalogBuilder, ModelCatalog, ProviderContribution
 from base.lm.pricing.archive import load_archive
 from base.lm.providers.alibaba import provider as alibaba
 from base.lm.providers.anthropic import provider as anthropic
@@ -23,6 +23,33 @@ from base.lm.providers.typesafe import provider as typesafe
 from base.lm.providers.xiaomi import provider as xiaomi
 from base.lm.providers.zhipu import provider as zhipu
 
+# The built-in chat providers by owner, the one list both the catalog build and
+# `chat_provider_key_envs` read. An owner with no chat model (TypeSafe) lists an empty tuple.
+_CHAT_PROVIDERS: dict[str, tuple[ProviderContribution, ...]] = {
+    "alibaba": alibaba.PROVIDERS,
+    "anthropic": anthropic.PROVIDERS,
+    "deepseek": deepseek.PROVIDERS,
+    "google": google.PROVIDERS,
+    "moonshot": moonshot.PROVIDERS,
+    "openai": openai.PROVIDERS,
+    "typesafe": (),
+    "xiaomi": xiaomi.PROVIDERS,
+    "zhipu": zhipu.PROVIDERS,
+}
+
+
+def chat_provider_key_envs() -> frozenset[str]:
+    """The API-key variable of every built-in chat provider.
+
+    Read from the static declarations: it needs no home and no catalog build, so the set is the
+    same on every host whether or not it runs Native agents.
+    """
+    return frozenset(
+        contribution.binding.key_env
+        for contributions in _CHAT_PROVIDERS.values()
+        for contribution in contributions
+    )
+
 
 def build_model_catalog(*, home: Path) -> ModelCatalog:
     """Install every built-in provider into a fresh builder and build the immutable catalog.
@@ -31,19 +58,14 @@ def build_model_catalog(*, home: Path) -> ModelCatalog:
     (``configs/lm_typesafe/config.json``), the only provider input that is not source code.
     """
     builder = CatalogBuilder(load_archive())
-    for owner, chat, decision in (
-        ("alibaba", alibaba.PROVIDERS, ()),
-        ("anthropic", anthropic.PROVIDERS, ()),
-        ("deepseek", deepseek.PROVIDERS, ()),
-        ("google", google.PROVIDERS, google.DECISION_PROVIDERS),
-        ("moonshot", moonshot.PROVIDERS, ()),
-        ("openai", openai.PROVIDERS, openai.DECISION_PROVIDERS),
-        ("typesafe", (), typesafe.decision_providers(home=home)),
-        ("xiaomi", xiaomi.PROVIDERS, ()),
-        ("zhipu", zhipu.PROVIDERS, ()),
-    ):
+    decisions = {
+        "google": google.DECISION_PROVIDERS,
+        "openai": openai.DECISION_PROVIDERS,
+        "typesafe": typesafe.decision_providers(home=home),
+    }
+    for owner, chat in _CHAT_PROVIDERS.items():
         for contribution in chat:
             builder.install(owner, contribution)
-        for decision_contribution in decision:
+        for decision_contribution in decisions.get(owner, ()):
             builder.install_decision(owner, decision_contribution)
     return builder.build()

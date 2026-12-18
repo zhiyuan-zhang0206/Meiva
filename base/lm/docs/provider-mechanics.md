@@ -79,7 +79,10 @@ both literal rate tables without executing provider code.
   installation carries it. Split runners
   receive bindings' present keys through bootstrap secrets, and
   a single-box agent child receives only those declared keys from its parent's
-  env. A provider key is deliberately not a Settings field. `build_chat_model`,
+  env. A Native agent hosted by an Agent Host that takes its model credential from the host gets
+its provider's key from the host's `credentials/<key_env>` file
+([credential files](../../../docs/decisions/runtime/hosts/2026-12-18-credential-files.md)); the
+closed set of file names is `chat_provider_key_envs()` plus the Claude Code token. A provider key is deliberately not a Settings field. `build_chat_model`,
   `validate_model_launch`, model-list and context
   endpoints, vision checks and the compact gate's `resolve_context_budget`
   consume the supplied catalog without constructing an owner. DTO validators

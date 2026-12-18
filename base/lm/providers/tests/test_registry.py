@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.providers.registry import build_model_catalog
+from base.lm.providers.registry import build_model_catalog, chat_provider_key_envs
 
 _CHAT_PREFIXES = {
     "claude-",
@@ -37,6 +37,22 @@ def test_catalog_resolves_exactly_the_builtin_prefixes(tmp_path: Path) -> None:
     assert set(catalog.decision_providers) == _DECISION_PREFIXES
     for prefix in _CHAT_PREFIXES:
         assert any(model.startswith(prefix) for model in catalog.models), prefix
+
+
+def test_chat_key_envs_are_the_catalog_bindings_without_a_catalog_build(tmp_path: Path) -> None:
+    assert chat_provider_key_envs() == {
+        binding.key_env for binding in build_model_catalog(home=tmp_path).bindings.values()
+    }
+    assert chat_provider_key_envs() == {
+        "ANTHROPIC_API_KEY",
+        "DASHSCOPE_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "GEMINI_API_KEY",
+        "GLM_API_KEY",
+        "MIMO_API_KEY",
+        "MOONSHOT_API_KEY",
+        "OPENAI_API_KEY",
+    }
 
 
 def test_catalogs_are_independent_values(tmp_path: Path) -> None:

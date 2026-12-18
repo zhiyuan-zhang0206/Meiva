@@ -481,7 +481,7 @@ def compose_node_json(bootstrap: dict[str, object], stored: StoredRegistry) -> s
 
 
 def read_local_token(path: Path, *, home: Path) -> str:
-    token = _read_private_file(path, home=home).decode("ascii").strip()
+    token = read_private_file(path, home=home).decode("ascii").strip()
     if _TOKEN.fullmatch(token) is None:
         raise ValueError("local token must be 32 to 256 URL-safe characters")
     return token
@@ -495,7 +495,7 @@ def read_node_key(
     owner_uid: int | None = None,
 ) -> bytes:
     if key_home is None:
-        raw = _read_private_file(path, home=home)
+        raw = read_private_file(path, home=home)
     else:
         raw = _read_enrolled_node_key(path, home=home, key_home=key_home, owner_uid=owner_uid)
     key = raw.decode("ascii").strip()
@@ -519,13 +519,13 @@ def _read_enrolled_node_key(
         or path != directory / "node-key.hex"
     ):
         raise ValueError("enrolled node key requires a separate private custody directory")
-    return _read_private_file(
+    return read_private_file(
         path, home=directory, max_bytes=65, owner_uid=owner_uid, exact_mode=0o600
     )
 
 
 def read_native_model_key(path: Path, *, home: Path) -> str:
-    key = _read_private_file(path, home=home).decode("ascii").strip()
+    key = read_private_file(path, home=home).decode("ascii").strip()
     if not key or not key.isprintable() or any(character.isspace() for character in key):
         raise ValueError("Native model key file must contain one private credential")
     return key
@@ -568,7 +568,7 @@ def _file_in_home(path: Path, home: Path) -> Path:
     return resolved
 
 
-def _read_private_file(
+def read_private_file(
     path: Path,
     *,
     home: Path,

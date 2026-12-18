@@ -1,5 +1,6 @@
 """A Native agent whose model credential is missing fails its turn visibly, naming the variable."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -21,7 +22,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     SignedDocument,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.native import native_graphs
+from services.agent_runner.agent_host.invocation.host_runtime.credentials import (
+    read_host_credentials,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.native import (
+    NativeModelUnavailable,
+    native_graphs,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
@@ -98,6 +105,32 @@ async def test_a_missing_model_key_fails_one_turn_naming_the_variable(tmp_path: 
         HostTurnStatus.FAILED,
         HostTurnFailure.NOT_SUBMITTED,
     )
-    assert failed.failure_detail == f"missing model credential ANTHROPIC_API_KEY for {_MODEL}"
+    assert failed.failure_detail == (
+        f"missing model credential ANTHROPIC_API_KEY for {_MODEL}; "
+        f"write it to {home / 'credentials' / 'ANTHROPIC_API_KEY'}"
+    )
     assert turns.read(AGENT, inbox_id) == failed, "the detail is durable on the turn record"
     assert await turns.run_next(AGENT) is None, "no retry until new input arrives"
+
+
+async def test_a_provider_key_file_is_the_native_model_credential(tmp_path: Path) -> None:
+    home = tmp_path.resolve() / "home"
+    home.mkdir()
+    directory = home / "credentials"
+    directory.mkdir(mode=0o700)
+    key_file = directory / "ANTHROPIC_API_KEY"
+    _ = key_file.write_text("fixture-provider-key\n")
+    key_file.chmod(0o600)
+    credentials = read_host_credentials(home, uid=os.geteuid(), launch_environ={})
+
+    graph = native_graphs(
+        _config(home),
+        home=home,
+        executable=sys.executable,
+        environ={},
+        rng=seeded_rng(),
+        runner_provider_environment=credentials.provider_keys(),
+        timezone="UTC",
+    )[AGENT]
+
+    assert not isinstance(graph.llm, NativeModelUnavailable)

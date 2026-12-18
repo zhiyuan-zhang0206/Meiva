@@ -80,13 +80,13 @@ from ..provider_settings import (
     initial_known_principals,
 )
 from ..provision import ProvisionedNode, provision, vault_memory_root
-from ..quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from ..registry.host_registry import HostRegistry
 from ..routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
 from ..sdk.host_sdk import HostSDKServer
 from ..sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
 from .birth_workers import BirthWorkers, start_birth_service
 from .host_process import HostProcess
+from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0

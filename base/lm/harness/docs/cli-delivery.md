@@ -10,6 +10,10 @@ failed while `which codex` in a shell succeeded. Two rules close that gap.
 The environment a session starts from is a required value: the host builds it explicitly
 (`_harness_environment` in `services/agent_runner/agent_host/invocation/host_runtime/__main__.py`)
 and hands it to the session, which never falls back to the process environment.
+The host's credential files join that environment there: `CLAUDE_CODE_OAUTH_TOKEN` comes
+from `<host home>/credentials/` (see the
+[credential files decision](../../../../docs/decisions/runtime/hosts/2026-12-18-credential-files.md)),
+byte for byte what a plist value would carry.
 
 `base/host/env/harness_binaries.py::with_harness_path` rebuilds `PATH`: the host's own entries first,
 then the directories harness CLIs install into (`~/.local/bin`, `~/.npm-global/bin`,

@@ -142,8 +142,8 @@ registration ends with the turn. The input is never replayed automatically.
   Agent the turn was interrupted, so its next turn can decide how to continue.
   A refusal before submit settles `failed / not_submitted`, with the refusal's
   message as the timeline entry's `failure_detail` (a Native agent whose model
-  credential is missing names the variable there, for example
-  `missing model credential OPENAI_API_KEY for <model>`). It is not retried;
+  credential is missing names the variable and the file to create there, for example
+  `missing model credential OPENAI_API_KEY for <model>; write it to <host home>/credentials/OPENAI_API_KEY`). It is not retried;
   the next input runs as a new turn.
 - **Unexpected end.** A provider crash, transport failure or unconfirmed stop
   during the turn, and a running turn found on daemon startup, settle from the
@@ -247,16 +247,13 @@ file share a client. An unavailable client fails the affected Agent's new turn
 before model submission. The ordinary CodeAct exec child runs in the Agent
 workspace under the Node account.
 
-An approved runner launcher can supply the existing catalog model credentials
-in its managed launch environment. Set `native.model_credentials_from_runner`
-on the intended Agents and omit `native.key_file`. The host requires the
-runner launcher profile and uses only the selected catalog model's credential.
-This option consumes the launcher's delivery and does not perform configuration
-bootstrap or read another home. Credential values stay with the Native model
+A Native agent can take its model credential from the host instead of a key file. Set
+`native.model_credentials_from_runner` on the intended Agents and omit `native.key_file`. The
+host then uses only the selected catalog model's provider key from its
+[credential files](#host-credential-files). Credential values stay with the Native model
 client and out of the execution subprocess environment.
-If the approved runner delivery or selected credential is absent, the
-affected Agent reports a turn as not submitted. Other configured Agents
-continue to work.
+If the selected credential file is absent, the affected Agent reports a turn as not
+submitted. Other configured Agents continue to work.
 
 This profile accepts text chat, runs `execute_code` in a local subprocess, and
 commits prefix replies and cancellation evidence through SQLite. Node gateway
@@ -280,11 +277,28 @@ checkpoint evidence.
 Start from the selected checkout and pass the node home explicitly.
 
 Claude Code uses the login in its configured provider home, or the Claude
-subscription token supplied to the host process by its service launcher as
-`CLAUDE_CODE_OAUTH_TOKEN`. The host captures the launch environment and keeps
-the token in memory for the Claude session launcher. The SDK's version probe,
-other providers, and scheduled processes inherit a credential-free environment.
-Supply the subscription token through the service's credential delivery.
+subscription token `CLAUDE_CODE_OAUTH_TOKEN`. The host keeps the token in memory for the
+Claude session launcher. The SDK's version probe, other providers, and scheduled processes
+inherit a credential-free environment.
+
+### Host credential files
+
+Credentials are files in `<host home>/credentials/`, one per variable, named after it:
+`CLAUDE_CODE_OAUTH_TOKEN` and the API key variable of each built-in chat provider
+(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and so on; the set is fixed). The directory is mode
+`0700` and each file mode `0600`, owned by the host user, holding the value and one trailing
+newline (at most 4 KiB, no symlinks). The host reads the directory once, right after its
+configuration and before it takes the instance lock, and translates each credential for the
+children it launches: the token into a Claude Code CLI's environment, a provider key into the
+model credential of a Native agent that takes it from the host. No other process receives one.
+
+The host refuses to start, naming the file or variable and never its value, when a file has an
+unknown name, is not a regular 0600 file of the host user, is empty, over 4 KiB or has more than
+one line, when the directory is not a 0700 directory of the host user, or when a credential has
+a file and is also set in the host's launch environment. A credential set only in the launch
+environment (a service plist that still carries the token) works as before during the
+migration. See the [decision](../../../../../docs/decisions/runtime/hosts/2026-12-18-credential-files.md)
+and the [runbook](../../../../../docs/conventions/runbook.md#host-credential-files).
 
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \

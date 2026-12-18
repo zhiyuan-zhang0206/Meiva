@@ -9,8 +9,9 @@ and any tools invoked during a turn keep their own dependencies.
 
 The standalone host passes an allowlisted environment. The configured
 provider home supplies the login profile. The Claude adapter also accepts the
-explicit `CLAUDE_CODE_OAUTH_TOKEN` from the process environment and neither
-provider adopts an ambient API key. Network proxy settings use the explicit
+explicit `CLAUDE_CODE_OAUTH_TOKEN`, which the host takes from its
+`credentials/CLAUDE_CODE_OAUTH_TOKEN` file or, while a service plist still carries it, from its
+launch environment. Neither provider adopts an ambient API key. Network proxy settings use the explicit
 environment passed to the session. Custom provider endpoints and trust
 configuration belong in the provider profile or configured executable.
 When the turn carries Meiva SDK tools, the launch also names the SDK
