@@ -55,7 +55,8 @@ from .external_host_state import (
     HostSyncMixin,
     cluster_host_node,
     configured_agent_maps,
-    external_sender_context,
+    external_sender_payload,
+    inbox_sender_principal,
     read_cluster_running_inbox,
     resolve_agent_target,
 )
@@ -212,7 +213,7 @@ class HostExternalMcpBridge(
                 {
                     "inbox_id": item.id,
                     "agent_alias": ext.alias,
-                    "from_principal": from_principal,
+                    "from_principal": inbox_sender_principal(from_principal),
                     "from_alias": from_alias,
                     "content": content,
                     "operation_key": operation_key,
@@ -306,11 +307,7 @@ class HostExternalMcpBridge(
             return [
                 {
                     "id": i.id,
-                    "from_principal": (
-                        f"agent:{i.from_principal.removeprefix('external:')}"
-                        if i.from_principal.startswith("external:") and i.from_alias is not None
-                        else i.from_principal
-                    ),
+                    "from_principal": inbox_sender_principal(i.from_principal),
                     "from_alias": i.from_alias,
                     "content": format_external_inbox_content(i.content, i.quote_json),
                     "operation_key": i.operation_key,
@@ -596,22 +593,17 @@ class HostExternalMcpBridge(
         to: int | str,
         content: str,
         *,
-        from_agent_uuid: str | None = None,
+        from_agent_uuid: str,
         operation_key: str | None = None,
     ) -> dict[str, object]:
         op_key = operation_key or spawn_op_key(self.allocate_uuid, "ext-mcp")
-        sender_ext = (
-            await asyncio.to_thread(self.resolve_external, from_agent_uuid)
-            if from_agent_uuid is not None
-            else None
+        sender_ext = await asyncio.to_thread(self.resolve_external, from_agent_uuid)
+        from_alias = (
+            self._cluster_alias_for(UUID(from_agent_uuid))
+            if sender_ext is None
+            else sender_ext.alias
         )
-        from_alias: int | None = None if sender_ext is None else sender_ext.alias
-        if from_alias is None and from_agent_uuid is not None:
-            with suppress(ValueError):
-                from_alias = self._cluster_alias_for(UUID(from_agent_uuid))
-        principal, payload_json = external_sender_context(sender_ext, from_alias)
-        if sender_ext is None and from_agent_uuid is not None:
-            principal = f"external:{from_agent_uuid}"
+        principal = f"external:{from_agent_uuid}"
         resolved = await asyncio.to_thread(self.resolve_target, to)
         if resolved is None:
             raise LookupError(f"Unknown agent: {to}")
@@ -636,7 +628,7 @@ class HostExternalMcpBridge(
                 principal=principal,
                 op_key=op_key,
                 content=content,
-                payload_json=payload_json,
+                payload_json=external_sender_payload(sender_ext, from_alias),
             )
         return {**row.model_dump(mode="json"), "delivered": True, "inbox_id": inbox_id}
 
@@ -646,7 +638,9 @@ class HostExternalMcpBridge(
             raise LookupError(f"Unknown fork_from agent: {fork_from}")
         if isinstance(resolved, UUID):
             return resolved
-        raise ValueError("Cannot fork from an external MCP agent")
+        raise ValueError(
+            "This agent does not support forking. Choose another agent or spawn without fork_from."
+        )
 
     async def spawn_agent(self, params: Mapping[str, object], *, spawner: str) -> dict[str, object]:
         if self.birth_service is None:

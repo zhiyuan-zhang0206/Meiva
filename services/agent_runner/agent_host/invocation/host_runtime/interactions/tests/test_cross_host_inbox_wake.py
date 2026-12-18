@@ -102,7 +102,10 @@ def _make_bridge(
     async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
         raise AssertionError("not expected")
 
-    uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(100, 120))
+    uuid_start = 100 if node == "mini" else 120
+    uuids = iter(
+        UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(uuid_start, uuid_start + 20)
+    )
     secrets = iter(f"fixture-sec-{i:028d}" for i in range(1, 20))
     http_client = (
         None
@@ -248,15 +251,17 @@ async def _verify_sync_wake_and_no_duplicates(
     _ = await mini_sync.sync_all_once()
     ext_on_mini = mini_bridge.resolve_external(ext_uuid)
     assert ext_on_mini is not None
-    assert (
-        mini_bridge.deliver_to_external(
-            ext_on_mini.alias,
-            OriginPrincipal(f"agent:{AGENT}"),
-            "Cross-host wake ping",
-            OperationKey("cross-wake-1"),
-        )
-        is not None
+    sender = await mini_bridge.register_agent("Bridge sender")
+    sender_uuid = str(sender["uuid"])
+    _ = await mini_bridge.send_message(
+        ext_uuid,
+        "Cross-host wake ping",
+        from_agent_uuid=sender_uuid,
+        operation_key="cross-wake-1",
     )
+    sender_principal = f"agent:{sender_uuid}"
+    (local_event,) = mini_bridge.hub.poll_since(ext_uuid, after_id=0)
+    assert local_event.payload["from_principal"] == sender_principal
     _key, sse_queue = air_bridge.hub.subscribe_stream(ext_uuid)
     try:
         watch_before = await air_bridge.external_watch.wait(UUID(ext_uuid), None)
@@ -264,15 +269,18 @@ async def _verify_sync_wake_and_no_duplicates(
         sse_event = await asyncio.wait_for(sse_queue.get(), timeout=2.0)
         assert sse_event.payload["content"] == "Cross-host wake ping"
         assert sse_event.payload["agent_alias"] == ext_on_mini.alias
+        assert sse_event.payload["from_principal"] == sender_principal
+        (received,) = await air_bridge.get_inbox(ext_uuid, unread_only=True, after_id=0, limit=1)
+        assert received["from_principal"] == sender_principal
 
         _ = await asyncio.wait_for(webhook_done.wait(), timeout=2.0)
         wh_hdrs, wh_body = webhook_hits[0]
         assert wh_hdrs["webhook-signature"] == sign_webhook_payload(
             secret, wh_hdrs["webhook-id"], wh_hdrs["webhook-timestamp"], wh_body
         )
-        assert _OBJ.validate_python(json.loads(wh_body.decode("utf-8")))["name"] == (
-            "inbox.message_received"
-        )
+        notification = _OBJ.validate_json(wh_body)
+        assert notification["name"] == "inbox.message_received"
+        assert _OBJ.validate_python(notification["data"])["from_principal"] == sender_principal
         watch_after = await air_bridge.external_watch.wait(UUID(ext_uuid), watch_before.cursor)
         assert watch_after.events
 

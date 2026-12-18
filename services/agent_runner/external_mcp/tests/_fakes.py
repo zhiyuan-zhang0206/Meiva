@@ -415,7 +415,7 @@ class MemoryBackend:
         to: int | str,
         content: str,
         *,
-        from_agent_uuid: str | None = None,
+        from_agent_uuid: str,
         operation_key: str | None = None,
     ) -> dict[str, object]:
         return {

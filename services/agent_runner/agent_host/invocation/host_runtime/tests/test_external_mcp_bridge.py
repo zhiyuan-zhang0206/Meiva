@@ -629,12 +629,12 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
     assert (await bridge.get_status(499))["uuid"] == str(remote_uuid)
     assert (await bridge.get_last_message(499))["text"] == "Remote reply"
     assert (await bridge.interrupt_agent(499, message="Stop remote"))["interrupted"] is True
+    spawner = await bridge.register_agent("Remote Spawner")
     assert (
         await bridge.send_message(
-            499, "Ping remote", from_agent_uuid=None, operation_key="fixture-k1"
+            499, "Ping remote", from_agent_uuid=str(spawner["uuid"]), operation_key="fixture-k1"
         )
     )["inbox_id"] == 7
-    spawner = await bridge.register_agent("Remote Spawner")
     work = {"machine": "air", "model": "sonnet", "prompt": "Work", "operation_key": "fixture-sp1"}
     with pytest.raises(LookupError, match="Unknown caller UUID"):
         _ = await bridge.spawn_agent(work, spawner="0190a000-0000-7000-8000-000000000998")
@@ -643,7 +643,7 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
         ("peer_call", (None, remote_uuid, "ReadAgentStatus")),
         ("peer_call", (None, remote_uuid, "ReadAgentLastMessage")),
         ("peer_call", (None, remote_uuid, "InterruptAgent")),
-        ("host_deliver", ("air", "external:mcp")),
+        ("host_deliver", ("air", f"external:{spawner['uuid']}")),
         ("spawn", (UUID(str(spawner["uuid"])), "air", "sonnet")),
     ]
 

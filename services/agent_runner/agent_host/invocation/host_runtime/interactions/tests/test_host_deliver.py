@@ -676,7 +676,8 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
     )
     local_claimed = await bridge.register_agent("Mini AGY")
     assert local_claimed["alias"] == 1
-    assert await bridge.caller_exists(str(local_claimed["uuid"]))
+    caller_uuid = str(local_claimed["uuid"])
+    assert await bridge.caller_exists(caller_uuid)
 
     peer_ext_uuid = "0190a000-0000-7000-8000-000000009099"
     with host_db_connection(bridge.host_db_path, darwin=False) as conn:
@@ -698,11 +699,11 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         with pytest.raises(ValueError, match="UUID"):
             _ = await bridge.get_status(bad_target)
         with pytest.raises(ValueError, match="UUID"):
-            _ = await bridge.send_message(bad_target, "hello", from_agent_uuid=None)
+            _ = await bridge.send_message(bad_target, "hello", from_agent_uuid=caller_uuid)
 
     assert (await bridge.get_status(peer_ext_uuid))["uuid"] == peer_ext_uuid
     sent_ext = await bridge.send_message(
-        peer_ext_uuid, "Disambiguated ext", from_agent_uuid=None, operation_key="op-uuid-ext"
+        peer_ext_uuid, "Disambiguated ext", from_agent_uuid=caller_uuid, operation_key="op-uuid-ext"
     )
     assert sent_ext["uuid"] == peer_ext_uuid
     assert (await bridge.get_status(str(AGENT)))["uuid"] == str(AGENT)
