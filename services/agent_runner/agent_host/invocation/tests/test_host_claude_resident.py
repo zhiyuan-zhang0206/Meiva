@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import re
 import signal
@@ -663,3 +664,39 @@ async def test_claude_only_sends_startup_again_for_a_new_session(
     for session in {old, new}:
         record = (_record_dir(host.config) / f"{session}.jsonl").read_text()
         assert record.count("Notice from MMH (turn guidance)") == 1
+
+
+async def test_claude_recovers_pending_standing_context_after_restart(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(10), host.adapter.resident_scope():
+        host.accept("first")
+        first = await host.next()
+        assert first.result is not None
+        session = first.result.session_id
+        path = _record_dir(host.config) / f"{session}.jsonl"
+        with path.open("a", encoding="utf-8") as record:
+            for number in (1, 2):
+                _ = record.write(
+                    json.dumps(
+                        {
+                            "uuid": f"compaction-{number}",
+                            "sessionId": session,
+                            "timestamp": "2026-12-18T00:00:00Z",
+                            "type": "system",
+                            "subtype": "compact_boundary",
+                        }
+                    )
+                    + "\n"
+                )
+        await host.adapter.retire(AGENT)
+        host.accept("after restart")
+        resumed = await host.next()
+        assert resumed.result is not None and resumed.result.session_id == session
+        await host.adapter.retire(AGENT)
+        host.accept("after delivery")
+        again = await host.next()
+        assert again.result is not None and again.result.session_id == session
+
+    transcript = path.read_text()
+    assert transcript.count("The harness compacted its context.") == 1
+    assert transcript.count("Notice from MMH (turn guidance)") == 2

@@ -6,6 +6,7 @@ import pytest
 import zstandard
 
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from base.lm.system_note import context_window_key, context_window_note
 from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexHostRecord,
     CodexHostRecordError,
@@ -707,10 +708,15 @@ def test_codex_0177_host_rejects_conflicting_submissions(tmp_path: Path, fault: 
         _ = recover_codex_host_turn(home, _SESSION, _TURN, _KEY)
 
 
-def test_codex_seal_requires_each_steered_receipt_in_native_order(tmp_path: Path) -> None:
+@pytest.mark.parametrize("window_note", [False, True])
+def test_codex_seal_requires_each_steered_receipt_in_native_order(
+    tmp_path: Path, window_note: bool
+) -> None:
     path = tmp_path / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
     path.parent.mkdir(parents=True)
     *opening, answer, stop = _messages()
+    note_key = context_window_key(_KEY, 1)
+    native_keys = ("second", note_key, "third") if window_note else ("second", "third")
     extras = [
         _event(
             "item_completed",
@@ -722,17 +728,25 @@ def test_codex_seal_requires_each_steered_receipt_in_native_order(tmp_path: Path
                 "type": "UserMessage",
                 "id": f"input-{i}",
                 "client_id": key,
-                "content": [{"type": "text", "text": f"request {i}"}],
+                "content": [
+                    {
+                        "type": "text",
+                        "text": context_window_note(1, "Standing context.")
+                        if key == note_key
+                        else f"request {i}",
+                    }
+                ],
             },
         )
-        for i, key in enumerate(("second", "third"), 2)
+        for i, key in enumerate(native_keys, 2)
     ]
     _ = path.write_text(
         "".join(json.dumps(row) + "\n" for row in (*opening, *extras, answer, stop))
     )
     keys = (_KEY, "second", "third")
     proof = prove_codex_host_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=keys)
-    assert proof.input_keys == keys and read_codex_host_reply(tmp_path, proof) == "answer"
+    assert proof.input_keys == (_KEY, *native_keys)
+    assert read_codex_host_reply(tmp_path, proof) == "answer"
     assert read_codex_input_timestamp(tmp_path, proof, "second") is not None
     for wrong in ((_KEY, "third", "second"), (_KEY, "second")):
         with pytest.raises(CodexHostRecordError):

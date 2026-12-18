@@ -18,6 +18,7 @@ from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.transcript.output_evidence import (
     codex_input_timestamp,
+    codex_record_input_keys,
     inspect_codex_rows,
     rollout_event_is_causal,
 )
@@ -244,15 +245,19 @@ def prove_codex_host_turn(
     stops = [row.end for row in rows if _stopped(row, turn_id) is not None]
     if len(stops) != 1:
         raise CodexHostRecordError("Codex rollout has no unique stop for the submitted turn")
-    sealed = tuple(row for row in rows if row.end <= stops[0]) if len(input_keys) > 1 else rows
+    stopped = tuple(row for row in rows if row.end <= stops[0])
+    record_keys = codex_record_input_keys(stopped, turn_id, input_key, input_keys)
+    if record_keys is None:
+        raise CodexHostRecordError("Codex steering receipt sequence is invalid")
+    sealed = stopped if len(record_keys) > 1 else rows
     _verify(
-        (*_rows(header), *sealed) if header else sealed, session_id, turn_id, input_key, input_keys
+        (*_rows(header), *sealed) if header else sealed, session_id, turn_id, input_key, record_keys
     )
     return CodexHostRecord(
         session_id=session_id,
         turn_id=turn_id,
         input_key=input_key,
-        input_keys=input_keys if len(input_keys) > 1 else (),
+        input_keys=record_keys if len(record_keys) > 1 else (),
         start=start,
         end=stops[0],
         digest=sha256(data[: stops[0] - start]).hexdigest(),

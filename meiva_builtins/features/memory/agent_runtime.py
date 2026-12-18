@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Collection
+from dataclasses import replace
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
@@ -187,16 +188,20 @@ class _PassiveMemoryRecallHook(Hook):
 passive_memory_recall_before_llm = _PassiveMemoryRecallHook()
 
 
-def contribute() -> FeatureContributions:
-    """What this feature declares for the agent runtime."""
+def standing_context() -> FeatureContributions:
+    """Memory sections and notes rebuilt at window establishment."""
     return FeatureContributions(
         system_prompt_sections=(
             PromptSection(memory_discipline_section, rank=RANK_MEMORY_DISCIPLINE, portable=True),
         ),
-        before_turn=(passive_memory_recall_before_llm,),
         context_notes=(
             ContextNote(memory_index_note, rank=RANK_CLUSTER_MEMORY),
             ContextNote(per_agent_memory_note, on_fork=True, rank=RANK_PER_AGENT_MEMORY),
             ContextNote(inherited_memory_note, on_fork=True, rank=RANK_INHERITED_MEMORY),
         ),
     )
+
+
+def contribute() -> FeatureContributions:
+    """What this feature declares for the agent runtime."""
+    return replace(standing_context(), before_turn=(passive_memory_recall_before_llm,))

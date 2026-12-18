@@ -25,7 +25,7 @@ class WindowRequest:
 
 @dataclass(slots=True)
 class ContextWindow:
-    """Standing context delivery state owned by one resident provider process."""
+    """Track live context delivery while the provider record can still be catching up."""
 
     resumed: bool = False
     revision: int = field(init=False, default=0)
@@ -37,9 +37,17 @@ class ContextWindow:
     def __post_init__(self) -> None:
         self._delivered = 0 if self.resumed else -1
 
-    async def prepare(self, entry: HarnessInput, request: WindowRequest | None) -> HarnessInput:
+    async def prepare(
+        self,
+        entry: HarnessInput,
+        request: WindowRequest | None,
+        *,
+        compaction_due: bool | None = None,
+    ) -> HarnessInput:
         if request is None:
             return entry
+        if compaction_due and self.revision <= self._delivered:
+            self.compacted()
         self._active = (entry.key, request.render)
         revision = self.revision
         if revision <= self._delivered or revision in self._offered.values():
@@ -51,8 +59,7 @@ class ContextWindow:
         return entry
 
     def finish(self) -> None:
-        if self._active is not None:
-            _ = self._offered.pop(self._active[0], None)
+        self._offered.clear()
         self._active = self._target = None
 
     def compacted(self) -> None:
