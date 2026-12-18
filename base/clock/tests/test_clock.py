@@ -3,9 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-import pytest
-
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.system_zone import system_clock
 
 
 def _clock(
@@ -44,64 +43,9 @@ def test_now_is_the_injected_source() -> None:
     assert clock.now_timestamp() == "[2026-05-06 14:32:05]"
 
 
-def test_from_settings_reads_the_live_settings() -> None:
-    from base.config import get_field, set_field
-
-    original_tz = get_field("timezone")
-    original_weekday = get_field("message_timestamp_weekday")
-    try:
-        set_field("timezone", "Europe/Paris")
-        set_field("message_timestamp_weekday", True)
-        clock = Clock.from_settings()
-        assert clock.timezone == "Europe/Paris"
-        assert clock.explicit_zone() == ZoneInfo("Europe/Paris")
-    finally:
-        set_field("timezone", original_tz)
-        set_field("message_timestamp_weekday", original_weekday)
-
-
-def test_boot_clock_reads_keep_two_owners_and_previous_handles_separate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import os
-    import time
-
-    from base.clock.configuration import clock_config_from_boot
-    from base.config import ConfigBoot
-
-    with monkeypatch.context() as env:
-        env.setattr(os, "environ", os.environ.copy())
-        first, second = ConfigBoot(), ConfigBoot()
-        first.boot()
-        second.boot()
-        first.set_field("timezone", "UTC")
-        first.set_field("message_timestamp_weekday", False)
-        second.set_field("timezone", "Asia/Shanghai")
-        second.set_field("message_timestamp_weekday", True)
-        old = Clock(clock_config_from_boot(first), timers=SYSTEM_TIMERS)
-        other = Clock(clock_config_from_boot(second), timers=SYSTEM_TIMERS)
-        moment = datetime(2026, 5, 6, 6, 32, 5, tzinfo=UTC)
-        assert old.format_timestamp(moment) == "[2026-05-06 06:32:05]"
-        assert other.format_timestamp(moment) == "[2026-05-06 Wed 14:32:05]"
-        first.set_field("timezone", "Europe/Paris")
-        current = Clock(clock_config_from_boot(first), timers=SYSTEM_TIMERS)
-        assert current.authoritative_timezone == "Europe/Paris"
-        assert current.format_timestamp(moment) == "[2026-05-06 08:32:05]"
-        assert old.timezone == "UTC"
-        assert other.timezone == "Asia/Shanghai"
-    time.tzset()
-
-
-def test_a_general_clock_is_authoritative_only_for_a_set_timezone() -> None:
-    from base.clock.configuration import clock_config_from_general
-    from base.config.domains.general import GeneralSettings
-
-    general = GeneralSettings.from_environment(
-        {"MEIVA_TIMEZONE": "Asia/Shanghai", "MEIVA_MESSAGE_TIMESTAMP_WEEKDAY": "true"}
-    )
+def test_the_system_clock_follows_tz_and_is_authoritative_for_it() -> None:
     moment = datetime(2026, 5, 6, 6, 32, 5, tzinfo=UTC)
-    clock = Clock(clock_config_from_general(general, timezone_set=True), timers=SYSTEM_TIMERS)
+    clock = system_clock({"TZ": "Asia/Shanghai"})
+    assert clock.timezone == "Asia/Shanghai"
     assert clock.authoritative_timezone == "Asia/Shanghai"
-    assert clock.format_timestamp(moment) == "[2026-05-06 Wed 14:32:05]"
-    unset = clock_config_from_general(general, timezone_set=False)
-    assert unset.authoritative_timezone is None
+    assert clock.format_timestamp(moment) == "[2026-05-06 14:32:05]"

@@ -163,7 +163,7 @@ Steps, each logged to its own file in the evidence directory:
 The start profile is the deleted controller's, plus a declared time zone:
 `MEIVA_OS_JOBS_ENABLED=0`, `MEIVA_PROVISION_BUILTIN_SCHEDULES=0`, `MEIVA_BROWSER_ENABLED=0`,
 `MEIVA_MEMORY_KEEP_LOCAL=1`, `MEIVA_CROSS_MACHINE_TRANSFER_BACKEND=none`,
-`MEIVA_REQUIRE_GITHUB_PR=0`, `MEIVA_TELEMETRY_OTLP_ENABLED=0`, `MEIVA_TIMEZONE=UTC`, and
+`MEIVA_REQUIRE_GITHUB_PR=0`, `MEIVA_TELEMETRY_OTLP_ENABLED=0`, `TZ=UTC`, and
 `MEIVA_LLM_OVERRIDE=tests.e2e.fakes.scenarios.message_flow:build` for the scripted
 scenario. It contains no key of any kind. A branch under test can read everything in its
 container, which is why nothing secret is put there: trusted branches only still applies
@@ -233,7 +233,7 @@ commits no run, so this is what the runs established, not a log):
 
 What the first runs got wrong, now fixed in the recipe: the container user was named
 `meiva`, which start refuses (see Image); start also warned that no time zone was declared,
-so the profile declares `MEIVA_TIMEZONE`.
+so the profile declares `TZ`.
 
 ### Redis on Linux
 

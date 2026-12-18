@@ -35,7 +35,7 @@ PROFILE = {
     "MEIVA_REQUIRE_GITHUB_PR": "0",
     "MEIVA_LLM_OVERRIDE": "tests.e2e.fakes.scenarios.message_flow:build",
     "MEIVA_TELEMETRY_OTLP_ENABLED": "0",
-    "MEIVA_TIMEZONE": "UTC",
+    "TZ": "UTC",
 }
 SERVICES = ("gateway", "frontend", "ops", "agent-host")
 MACHINE_NAME = "verify"

@@ -55,7 +55,6 @@ def test_read_only_owners_keep_delivered_values_through_parallel_eager_builds() 
         env={
             **os.environ,
             "MEIVA_LABELER_MODEL": "delivered-model",
-            "MEIVA_TIMEZONE": "Asia/Tokyo",
             "MEIVA_MESSAGE_TIMESTAMPS": "false",
             "GEMINI_API_KEY": "delivered-provider-key",
         },
@@ -71,13 +70,12 @@ def test_process_entry_still_delivers_its_home_environment(tmp_path: Path) -> No
         "MEIVA_MACHINE_SERVE_GATEWAY=true\n"
         "MEIVA_DB_URL=postgresql://test:test@127.0.0.1:1/entry\n"
         "MEIVA_REDIS_URL=redis://127.0.0.1:1/0\n"
-        "MEIVA_LABELER_MODEL=entry-model\nMEIVA_TIMEZONE=Asia/Tokyo\n",
+        "MEIVA_LABELER_MODEL=entry-model\n",
         encoding="utf-8",
     )
     owner = ConfigBoot()
     owner.prepare()
     assert os.environ["MEIVA_LABELER_MODEL"] == "entry-model"
-    assert os.environ["TZ"] == "Asia/Tokyo"
     assert owner.view.lm.labeler_model == "entry-model"
     with pytest.raises(RuntimeError, match="already prepared"):
         owner.read_process_environment()

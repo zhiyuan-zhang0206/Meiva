@@ -15,14 +15,13 @@ this read" into a property of the closure's call site.
 A process entry that owns its process builds its values from its environment directly, and this is
 where every root moves as `ConfigBoot` retires. It calls
 `base.host.env.boot_actions.boot_process_environment(home)` once, which loads the home's `.env`
-under the env-authority pass, applies an explicit `MEIVA_TIMEZONE` and returns the environment. It
+under the env-authority pass and returns the environment. It
 then builds the domain values it needs with `<Domain>Settings.from_environment(env)`
 (`ServiceSettings`, `SandboxSettings`, `GeneralSettings`, ...) and hands components the values.
 The desktop daemons and wrappers (`services/desktop`) start this way, and a CLI command reads
 the invocation's `CommandRuntime.environment()`, which boots the home at its first ask. Shared values have
-environment forms: `ConfiguredMachineIdentity(general)`,
-`clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env)` and
-`gateway_access_from_environment(env, home=home)`.
+environment forms: `ConfiguredMachineIdentity(general)` and
+`gateway_access_from_environment(env, home=home)`; the clock is `system_clock(env)` (`base.clock.system_zone`).
 
 ## Shape of a component config
 

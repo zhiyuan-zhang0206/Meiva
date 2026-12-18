@@ -15,7 +15,6 @@ sys.stdout.write(
         {
             "home": env["MEIVA_HOME"],
             "machine": env.get("MEIVA_MACHINE_NAME"),
-            "tz": os.environ.get("TZ"),
             "live": os.environ.get("MEIVA_MACHINE_NAME"),
         }
     )

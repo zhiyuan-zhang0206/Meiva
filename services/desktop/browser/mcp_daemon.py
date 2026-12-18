@@ -16,8 +16,8 @@ from pathlib import Path
 
 from mcp import ClientSession, types
 
-from base.clock import SYSTEM_TIMERS, Clock, Timers
-from base.clock.configuration import clock_config_from_general
+from base.clock import Clock, Timers
+from base.clock.system_zone import system_clock
 from base.cluster.machine import GatewayAccess, MachineNameMissing
 from base.cluster.machine.boot import gateway_access_from_environment
 from base.cluster.machine.configured import ConfiguredMachineIdentity
@@ -711,10 +711,7 @@ def build_entry_wiring(
         default_ttl_seconds=float(
             DaemonSettings.from_environment(env).chrome_page_default_ttl_seconds
         ),
-        clock=Clock(
-            clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env),
-            timers=SYSTEM_TIMERS,
-        ),
+        clock=system_clock(env),
         gateway_access=gateway_access_from_environment(env, home=process_home),
         connect_timeout_seconds=SandboxSettings.from_environment(env).mcp_connect_timeout_seconds,
         otlp_enabled=observability.telemetry_otlp_enabled,

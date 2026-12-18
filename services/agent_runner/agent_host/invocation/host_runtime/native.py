@@ -278,13 +278,13 @@ def _bind_native_model(
 
 # meiva:note
 # The launch facts every native exec child inherits: the host's stripped environment, this node's
-# name and the system timezone, which is the authority. The host resolved the zone once; the child
-# does not guess one.
+# name and the system timezone, which is the authority, as `TZ`. The host resolved the zone once; the
+# child does not guess one.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 def native_child_environment(
     environ: Mapping[str, str], *, node: str, timezone: str
 ) -> dict[str, str]:
-    return {**environ, "MEIVA_MACHINE_NAME": node, "MEIVA_TIMEZONE": timezone}
+    return {**environ, "MEIVA_MACHINE_NAME": node, "TZ": timezone}
 
 
 def _entry_slices(

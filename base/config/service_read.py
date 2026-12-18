@@ -133,7 +133,6 @@ class ConfigAuthority:
             "llm_override",
             "machine_host",
             "redis_url",
-            "timezone",
             "web_brave_search_endpoint",
             "web_deepseek_fetch_endpoint",
             "web_deepseek_search_endpoint",

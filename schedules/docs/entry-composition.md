@@ -4,7 +4,7 @@ Single-round scripts open their schedule SDK context from the launch environment
 
 The shared SDK client factory owns lazy MCP clients and the telemetry pipeline. A quiet entry builds none of their connections or writers; the explicit home also selects the MCP daemon socket.
 
-The entry is the only place a script reads the world. Its `__main__` block reads `MEIVA_SCHEDULE_ID` (validated by `parse_schedule_id`), the operator's report-recipient variable (validated when the recipient is built), the cluster timezone (`cluster_timezone()`, once), the home it runs under (`resolve_meiva_home()`, once) and the start time, and hands them down as values. Nothing below the entry reads the environment, the settings or the clock to decide what to do.
+The entry is the only place a script reads the world. Its `__main__` block reads `MEIVA_SCHEDULE_ID` (validated by `parse_schedule_id`), the operator's report-recipient variable (validated when the recipient is built), the home it runs under (`resolve_meiva_home()`, once) and the start time, and hands them down as values. Nothing below the entry reads the environment, the settings or the clock to decide what to do.
 
 Executable evidence: `schedules/tests/test_entry.py` (writer lifetime, the host schedule socket, schedule provenance, borrowed inputs) and `schedules/tests/test_scripts_entry.py` (every script imports from a materialized copy and executes one round as `__main__`).
 

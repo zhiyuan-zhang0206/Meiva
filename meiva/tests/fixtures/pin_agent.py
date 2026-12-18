@@ -14,8 +14,8 @@ from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.api_contracts.agent_contract import Harness
-from base.clock import SYSTEM_TIMERS, Clock
-from base.clock.configuration import clock_config_from_boot
+from base.clock import Clock
+from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config.tests.configuration import snapshot_process_config
@@ -101,7 +101,7 @@ def exec_context(
         machine=machine,
         hosted_resources=resources,
         clients=derived_clients(config, machine),
-        clock_factory=lambda: Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
+        clock_factory=lambda: system_clock(os.environ),
         user_home=Path.home(),
         environ=os.environ,
     )

@@ -17,6 +17,7 @@ def main() -> None:
     sys.meta_path.insert(0, DenyConfiguration())
 
     from base.clock import SYSTEM_TIMERS, Clock, ClockConfig, Timers
+    from base.clock.system_zone import system_clock
 
     moment = datetime(2026, 5, 6, 6, 32, 5, tzinfo=UTC)
     clock = Clock(
@@ -31,12 +32,7 @@ def main() -> None:
     assert timers.monotonic() >= before
     assert clock.now_timestamp() == "[2026-05-06 14:32:05]"
     assert "base.config" not in sys.modules
-    try:
-        Clock.from_settings()
-    except AssertionError as exc:
-        assert str(exc) == "configuration requested: base.config"
-    else:
-        raise AssertionError("the settings factory did not request configuration")
+    assert system_clock({"TZ": "Asia/Shanghai"}).timezone == "Asia/Shanghai"
     assert "base.config" not in sys.modules
 
 

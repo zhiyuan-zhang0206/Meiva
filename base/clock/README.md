@@ -5,49 +5,27 @@ controls time without patching `time` or `asyncio`.
 
 ## Wall clock
 
-`Clock` carries the cluster timezone (one zone governs the whole cluster), whether
-that name is authoritative for this process, and whether agent-facing timestamps
-carry the weekday. A composition root builds it once (`Clock.from_settings()`, or
-`Clock(clock_config_from_boot(boot), timers=SYSTEM_TIMERS)` for an operation with its own boot view,
-or `Clock(clock_config_from_general(general, timezone_set=...), timers=SYSTEM_TIMERS)` for a root that
-built its `GeneralSettings` from its environment);
-components take the `Clock`, never the settings. `now()` is the injectable time
-source and `format_timestamp` is the single agent-facing timestamp representation.
+`Clock` carries a timezone, whether that name is authoritative for this process, and
+whether agent-facing timestamps carry the weekday. The host's system timezone is the only
+timezone authority ([host config topology](../../docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md)):
+a composition root builds its clock once with `system_clock(environ)` (in `system_zone.py`), which resolves `TZ` (else
+the `/etc/localtime` link, `base.clock.system_zone`) and is authoritative for that zone. A
+schedule that runs in another zone is launched with `TZ` set to it. Components take the `Clock`,
+never a setting. `now()` is the injectable time source and `format_timestamp` is the single
+agent-facing timestamp representation.
 
-`base.clock` has no configuration import while loading its capabilities. The
-timezone formatting value, real timers and an explicitly constructed Clock are
-usable before configuration admission. `Clock.from_settings()` reads live settings
-only when called. A boot owner imports `clock_config_from_boot` (or `clock_config_from_general`) from
-`base.clock.configuration`; this assembly module is allowed to load configuration.
-There is no forwarding export from the capability module. Importing a capability
-must not create `MEIVA_HOME` or trigger configuration-dependent startup work.
+`zone()` treats an absent or unparseable authority as the host-zone signal, while
+`explicit_zone()` uses the configured timezone. Timestamp formatting converts timezone-aware
+database or injected values into the clock's zone. The standing context note supplies that zone
+once, so each timestamp omits a zone suffix: `%Z` would repeat a known fact and can be ambiguous
+across DST or regions.
 
-The boot factory snapshots the supplied view. A previously built Clock retains its
-timezone and weekday policy after that owner changes, and a different ConfigBoot
-is independent. `authoritative_timezone` is absent when the timezone field was not
-explicitly set. `zone()` treats absent or unparseable authority as the host-zone
-signal, while `explicit_zone()` uses the configured timezone even when it was only
-the default. Callers choose the intended interpretation; no fallback timezone is
-silently substituted by the explicit path.
-
-Timestamp formatting converts timezone-aware database or injected values into
-the cluster zone. The standing context note supplies that zone once, so each
-timestamp omits a zone suffix: `%Z` would repeat a cluster fact and can be
-ambiguous across DST or regions. `base.config.apply_cluster_timezone()` and
-`host_tz_name()` remain configuration/process concerns; they change or inspect
-the process and host rather than a Clock handle.
-
-Importing and using Clock, ClockConfig, Timers and SYSTEM_TIMERS does not load configuration; invoking the settings factory is the boundary that requests it.
-
-The cold test launches a fresh isolated interpreter with an uncreated home. Its
-stdlib-only child installs an import blocker before importing any Clock symbol,
-then exercises wall formatting and synchronous/asynchronous timer delegation. The
-same blocker must reject the settings factory. The parent checks the complete
-child exit and confirms that the home is still absent; it does not warm imports or
-erase loaded modules to simulate cold startup.
-The subprocess uses the running test interpreter and a repository-owned child
-path with no shell or caller-supplied executable. A subprocess is essential here:
-the pytest worker has already imported application configuration.
+`base.clock` never imports configuration. The cold test launches a fresh isolated interpreter
+with an uncreated home. Its stdlib-only child installs an import blocker for `base.config` before
+importing any Clock symbol, then exercises wall formatting, `system_clock` and
+synchronous/asynchronous timer delegation. The parent checks the complete child exit and confirms
+that the home is still absent. A subprocess is essential here: the pytest worker has already
+imported application configuration.
 
 ## Elapsed time and waiting
 
@@ -66,7 +44,7 @@ blocking operations into virtual-time operations.
 - `Clock` carries a `Timers` and satisfies `Timers` by delegating to it, so a component
   that needs both the wall clock and elapsed time takes one `Clock` and one argument
   goes all the way down. `Clock(config, timers=...)` requires it; there is no default.
-  A root writes `Clock(config, timers=SYSTEM_TIMERS)`; `Clock.from_settings()` is the
+  A root writes `Clock(config, timers=SYSTEM_TIMERS)`; `system_clock(environ)` is the
   production constructor and uses `SYSTEM_TIMERS` itself. `now=` replaces only the wall
   clock.
 - `ManualTimers` (`base/clock/tests/manual_timers.py`) is the test double. It never
@@ -110,15 +88,9 @@ its process root built. It reads no entropy of its own, so the root chooses the 
 `SystemRandom` where the id must be unguessable) and a test that hands in a seeded generator gets
 the same identifiers on every run. A component does not take an id callable; it takes the generator.
 
-## Debt boundary
+## Purity
 
-`meizel` records four debts against `base/clock/__init__.py`: the wall-clock read behind
-`Clock`'s `now` default, the two `_SystemTimers` reads, and the settings import that builds the
-clock configuration. They are the same fact from four sides — this module is where the tree
-takes the world's time, and it is also where the pure `Clock` lives, so no split removes the
-effect without moving a name that hundreds of importers use. Crossing that boundary is
-recorded, with the measured cost and the condition that revives each debt, as
-`boundary:system-clock-world-point` in
-the [tech-debt ledger](../../future/tech-debt/ledger.md).
+`base/clock/__init__.py` is `strict`: the system wall clock, which reads the local zone, is built
+in `system_zone.py`, the clock root a composition root asks for it.
 
 Parent: [base library](../docs/base.md).
