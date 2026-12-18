@@ -34,8 +34,8 @@ configuration. After the import, registry fields still present in `host.json` ar
 input; the host never removes them. The managed children are read by `prepare_managed_birth` from the `managed` rows and
 checked against their reservations.
 
-The deployer's drain and pre-activation backup (`host_deploy/node_deploy.py`
-`read_active_agent_ids`) read the active local Agents from the same registry, and from a full
+The cutover's drain, when the running host has no quiesce route (`host_deploy/node_deploy.py`
+`read_active_agent_ids`), reads the active local Agents from the same registry, and from a full
 legacy `host.json` only while the home has not imported. A home with neither fails the deploy
 instead of scanning every `agent.db`, which would include retired Agents.
 
@@ -66,7 +66,7 @@ in host.db (see Rollback below).
 
 ## Cutover steps
 
-The cutover and the deployer never write `host.db` (they only read it for the drain and the backup): the old host may still be serving, and `host.db` has one writer.
+The cutover never writes `host.db` (it only reads it for the drain and the backup): the old host may still be serving, and `host.db` has one writer.
 The registry reaches host.db when the new release starts, through the import above.
 `cutover_bootstrap --apply` installs the migrated `host.json`, migrates the token file and
 flips `current` in this order. On each host, with the new release staged:
@@ -87,9 +87,9 @@ flips `current` in this order. On each host, with the new release staged:
    the migrated `host.json` and before it flips `current`. If it fails, `host.json` is restored
    and nothing is activated (the output is in
    `state/deploy-runs/cutover-<release>.token-file.log`).
-2. Activate the release as usual. Its startup import fills host.db from any legacy file the
-   home still carries. The deployer's drain and backup read the active Agents from host.db once
-   it holds the registry, and from a full legacy `host.json` until then.
+2. The cutover activates the release. Its startup import fills host.db from any legacy file the
+   home still carries. The cutover's drain reads the active Agents from host.db once it holds
+   the registry, and from a full legacy `host.json` until then.
 3. Once the release is healthy, remove the old token file:
 
    ```bash
@@ -108,12 +108,12 @@ other key outside the set, fails the boot with the place that data lives.
 
 ## Rollback
 
-- **To a release that predates the registry:** activate it as usual. While `host.json` still
+- **To a release that predates the registry:** cut over to it as usual. While `host.json` still
   carries the roster, it reads the legacy files, which hold every Agent from before the import.
   Births made since the import exist only in host.db, and no tool renders them back; a
   `host.json` without a roster cannot start such a release.
 - **Forward again:** start the new release. The import merges whatever the older release
   wrote into the legacy files, because their digest changed.
 
-host.db is part of the deployer's pre-activation backup (`state/backups/<release_id>/host.db`).
+host.db is part of the cutover's recovery point (`state/backups/cutover-<release>/host.db`).
 Restoring it also restores the registry.

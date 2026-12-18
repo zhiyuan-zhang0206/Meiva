@@ -38,7 +38,7 @@ Dry-run still resolves the commit through a read-only Git query.
 
 ## Key Dependencies
 
-- [CLI](../../cli/docs/cli.md) — the `meiva` operator CLI. Hosts are deployed by the agent-host deployer (`python -m scripts.host_ops.host_deploy --help`).
+- [CLI](../../cli/docs/cli.md) — the `meiva` operator CLI. Hosts are deployed by the fleet cutover (`python -m scripts.host_ops.host_deploy.cutover_bootstrap --help`).
 - [Test Suite](../../tests/docs/tests.md) — many lint scripts have corresponding `tests/test_lint_*.py`
 
 ## Notes

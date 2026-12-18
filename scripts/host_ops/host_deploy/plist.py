@@ -10,49 +10,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
-from services.agent_runner.host_deploy import (
-    LEGACY_STAGING_MARKERS as LEGACY_STAGING_MARKERS,
-)
-from services.agent_runner.host_deploy import (
-    find_legacy_staging_paths as find_legacy_staging_paths,
-)
-from services.agent_runner.host_deploy import (
-    host_plist_label as host_plist_label,
-)
 from services.agent_runner.host_deploy import parse_launchctl_arguments
-from services.agent_runner.host_deploy import (
-    render_host_plist as render_host_plist,
-)
-from services.agent_runner.host_deploy import (
-    render_web_plist as render_web_plist,
-)
-from services.agent_runner.host_deploy import (
-    validate_clean_plist as validate_clean_plist,
-)
-from services.agent_runner.host_deploy import (
-    web_plist_label as web_plist_label,
-)
 from services.agent_runner.host_deploy.plist import derive_host_plist
 
 from .fleet_config import FleetHostTarget
-
-__all__ = [
-    "LEGACY_STAGING_MARKERS",
-    "STRIPPED_ENV",
-    "HostPlan",
-    "find_legacy_staging_paths",
-    "host_plist_label",
-    "load_plist",
-    "loaded_differs",
-    "plan_host",
-    "plan_web",
-    "plist_environment",
-    "render_host_plist",
-    "render_web_plist",
-    "string_list",
-    "validate_clean_plist",
-    "web_plist_label",
-]
 
 # `MEIVA_CONFIG_FETCH` is the retired fetch opt-out that units rendered before its removal still
 # carry; it is stripped so a re-rendered unit does not inherit it.

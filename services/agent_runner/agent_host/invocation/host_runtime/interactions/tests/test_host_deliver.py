@@ -358,7 +358,6 @@ async def test_peer_worker_serves_host_deliver_over_http(
                 stop,
                 poll_s=0.05,
                 operator=None,
-                clock=lambda: now,
             )
         )
         try:

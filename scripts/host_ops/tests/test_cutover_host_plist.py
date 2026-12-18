@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from scripts.host_ops.host_deploy import cli
 from scripts.host_ops.host_deploy.cutover_bootstrap import (
     Ops,
     cutover_script,
@@ -158,6 +159,28 @@ def test_dry_run_reports_a_removed_host_flag_and_derives_args_the_target_accepts
         "MEIVA_HOME": target.host_home,
         "MEIVA_OTEL_ENDPOINT": "http://o",
     }
+
+
+def test_the_first_plist_render_plist_prints_for_a_new_host_plans_cleanly(
+    tmp_path: Path, capsysbinary: pytest.CaptureFixture[bytes]
+) -> None:
+    """A fresh host has no plist for the cutover to derive from; `host render-plist` prints it."""
+    tmp_path = tmp_path.resolve()  # the renderer resolves paths; macOS /tmp is a link
+    target = _target(tmp_path)
+    flags = ["--browser-port", "8280", "--browser-origin", "http://localhost:8290"]
+    argv = ["host", "render-plist", "--home", target.host_home, "--user-home", str(tmp_path)]
+    argv += ["--label", _HOST, "--python-bin", target.python_bin, "--extra-path", target.extra_path]
+    assert cli.main([*argv, *(f"--extra-arg={flag}" for flag in flags)]) == 0
+    agents = tmp_path / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    _ = (agents / f"{_HOST}.plist").write_bytes(capsysbinary.readouterr().out)
+    fake, _log = _fakes(tmp_path)
+
+    plan = plan_target(_ops(target, tmp_path, fake), target)
+
+    assert (plan.host.error, plan.host.dropped, plan.host.changed) == (None, (), False)
+    assert plan.host.rendered is not None
+    _ = build_arg_parser().parse_args(_program_arguments(plan.host.rendered)[2:])
 
 
 def test_dry_run_reports_loaded_arguments_that_differ_from_the_plist_and_reloads_them(

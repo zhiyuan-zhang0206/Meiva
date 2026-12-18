@@ -30,7 +30,6 @@ from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLi
 from base.cluster.authority.peer_contract.wire import decode_placement_link
 from base.lm.effort import EFFORT_VOCAB
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
-from services.agent_runner.host_deploy import LocalDeployConfig
 
 from .host_json import host_json_document, node_bootstrap
 from .registry_store import (
@@ -319,7 +318,6 @@ class NodeConfig(StrictJSON):
     external_mcp_issuer_url: str | None = None
     external_mcp_allow_fake_ip_webhooks: bool = False
     memory_search_uri: str | None = None
-    deploy: LocalDeployConfig | None = None
     web_upstream_port: Port | None = None
 
     @field_validator("external_mcp_issuer_url", "memory_search_uri")

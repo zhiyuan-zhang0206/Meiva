@@ -686,8 +686,8 @@ host already holds at its configured `peer.cluster_token_file` (refusing when tw
 hosts hold different ones), and mints one with `secrets.token_urlsafe(32)` when none
 does. It writes the token to `<host_home>/cluster-peer.token` (or the configured
 path) through the shell's stdin with mode `0600`, and never prints, logs or reports
-it. The same cutover removes the retired `operator_peer_grants` and
-`machine_schedule_peer_grants` keys from `host.json` and sets `peer.cluster_token_file`, after checking that the file is
+it. The same cutover removes the retired `operator_peer_grants`,
+`machine_schedule_peer_grants` and `deploy` keys from `host.json` and sets `peer.cluster_token_file`, after checking that the file is
 unchanged since the plan and backing it up to
 `state/backups/cutover-<release>/config/`. It installs the new `host.json` and runs
 the staged release's `host token-file migrate` before it activates the release; a failed
@@ -742,6 +742,13 @@ through `launchctl bootout`, a wait for the old process, and `bootstrap`; a roll
 backed-up plist and reloads it the same way. The dry run reports `loaded_differs_from_disk` for the
 host, the web unit and every sidecar (from `launchctl print`). A web unit or sidecar whose loaded
 arguments differ from its plist is installed and reloaded even when its file did not change.
+
+The cutover is the only deploy path; a rollback is a cutover to the earlier commit
+(`--ref <commit>`). A fresh host has no plist to derive from: print its first one with
+`python -m scripts.host_ops.host_deploy host render-plist --home <host_home> --label <host label>
+--python-bin <python>` (each extra host flag as `--extra-arg=<flag>`), save it as
+`~/Library/LaunchAgents/<host label>.plist` without loading it, and run the cutover, which
+installs the release, the entry scripts and the derived plist and bootstraps the host.
 
 ## Imported legacy Agent numbers
 

@@ -12,7 +12,7 @@ Meiva agents act by **writing code**, not by picking from a menu of tools. They
 form a **fleet** — a graph of peers that spawn, fork, and message one another —
 and they can **read and modify their own source**, shipping changes through
 PR → CI → merge and then rolling the new code across the running cluster with
-the agent-host deployer.
+the fleet cutover.
 
 The core is deliberately small. From day one every layer is built asking *can
 this scaffolding be stripped once the model is strong enough to not need it?* —
@@ -32,8 +32,8 @@ screenshots, and FAQ: **[QUICKSTART.md](../QUICKSTART.md)**.
 
 ### 1. Self-Evolving — the cluster upgrades itself
 
-Meiva's cluster upgrades itself. New code lands on `main`, and the agent-host
-deployer (`scripts/host_ops/host_deploy/`) stages and activates it on every host.
+Meiva's cluster upgrades itself. New code lands on `main`, and the fleet cutover
+(`scripts/host_ops/host_deploy/cutover_bootstrap.py`) builds it and cuts each host over to it.
 
 → [Why: self-rolling release](decisions/runtime/updates/release/2026-05-09-self-rolling-release.md)
 
@@ -223,7 +223,7 @@ for the full surface.
 
 | Verb | Does |
 |---|---|
-| `python -m scripts.host_ops.host_deploy` | the agent-host deployer: stage, activate, roll back and prune host and web releases, `status`, and `fleet` rollout across configured hosts (it is not a `meiva` verb; the legacy cluster lifecycle verbs `init` / `start` / `stop` / `restart` / `status` / `cluster` were retired) |
+| `python -m scripts.host_ops.host_deploy.cutover_bootstrap` | the fleet deploy: cut the configured hosts over to a commit, sidecars included; a rollback is a cutover to the earlier commit. `python -m scripts.host_ops.host_deploy` keeps the host-home maintenance verbs (`status`, `host prune`, `host token-file`, `host render-plist`). Neither is a `meiva` verb; the legacy cluster lifecycle verbs `init` / `start` / `stop` / `restart` / `status` / `cluster` were retired |
 | `meiva logs` | rotate and retain local service and native log files |
 | `meiva agents` | read, message and answer agents (ls / timeline / send / label / questions / answer / configure) |
 | `meiva schedules` | declarative schedules (single-round timed jobs agents create and own) |

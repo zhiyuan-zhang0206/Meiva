@@ -54,7 +54,7 @@ def add_observability_parser(sub: argparse._SubParsersAction[argparse.ArgumentPa
     # meiva:note
     # `meiva observability status|render` (short alias `meiva obs`) reads and renders the
     # observability stack of THIS host. The stack itself is installed and started by the
-    # agent-host deployer, not by this CLI.
+    # fleet cutover as host sidecars, not by this CLI.
     observability_p = sub.add_parser(
         "observability",
         aliases=["obs"],

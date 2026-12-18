@@ -13,7 +13,7 @@ operates a host's agents, schedules, extensions, logs and jobs.
 
 | You need | Details |
 |----------|---------|
-| macOS or Linux | The agent-host deployer (Step 4) installs hosts as macOS LaunchAgents. |
+| macOS or Linux | The fleet cutover (Step 4) runs hosts as macOS LaunchAgents. |
 | Model credentials | An API key such as Anthropic (`ANTHROPIC_API_KEY`), DeepSeek (`DEEPSEEK_API_KEY`) or OpenAI (`OPENAI_API_KEY`), or a signed-in Claude Code / Codex CLI for agents on those harnesses |
 | Git and uv | For cloning the repo and installing its locked Python dependencies |
 | A terminal | All commands in this guide run in a terminal |
@@ -40,7 +40,7 @@ no host packages and starts no process.
 
 An agent host is configured by one file, `<node-home>/node.json`: the node name, its
 signed membership, its agents and their workspaces, the harness executables, the local
-API port and the private operator token file. The deployer's default node home is
+API port and the private operator token file. The default node home is
 `~/.meiva/host`. [Host-local agent host](services/agent_runner/agent_host/lifecycle/docs/host-local.md#startup-configuration)
 gives the minimal shape of a fresh single-node configuration and how each field is
 produced.
@@ -69,21 +69,21 @@ describes. The next start verifies it and activates it.
 
 ## Step 4: Deploy the host as a service
 
-Hosts that run for good are deployed by the agent-host deployer, run from the checkout:
+Hosts that run for good are deployed by the cutover, run from the checkout against a fleet
+deploy config that names each host (the
+[deploy guide](meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md) shows a minimal one):
 
 ```bash
-.venv/bin/python -m scripts.host_ops.host_deploy --help
-.venv/bin/python -m scripts.host_ops.host_deploy host render-plist   # print the host's LaunchAgent plist
-.venv/bin/python -m scripts.host_ops.host_deploy host stage --source ~/Meiva
-.venv/bin/python -m scripts.host_ops.host_deploy host activate --release <release_id>
+.venv/bin/python -m scripts.host_ops.host_deploy.cutover_bootstrap --config <fleet.json> --repo ~/Meiva --ref <commit>
+.venv/bin/python -m scripts.host_ops.host_deploy.cutover_bootstrap --config <fleet.json> --repo ~/Meiva --ref <commit> --apply
 .venv/bin/python -m scripts.host_ops.host_deploy status
 ```
 
-`host stage` prints the staged release as JSON (its `release_id`). `host activate` points
-`current` at that release, restarts the host service and waits for its health probe,
-rolling back to the prior release if the probe fails. `status` shows the host home's
-current and previous releases and the staged ones. The `web` subcommands (`web render-plist`,
-`web stage`, `web activate`, `web rollback`, `web prune`) do the same for the web UI.
+The first command only plans and prints the plan as JSON. With `--apply` the cutover stages the
+release under the host home, drains the running host, points `current` at the release, reloads
+its LaunchAgent and health-checks it, restoring the prior release if the check fails. `status`
+shows the host home's current and previous releases. A new machine first needs its host
+LaunchAgent, which the deploy guide prints with `host render-plist`.
 
 ---
 
@@ -136,9 +136,9 @@ status and cluster verbs) was retired. Hosts are run and deployed as described a
 
 ### How to update or roll back
 
-Hosts are deployed by the agent-host deployer (`python -m scripts.host_ops.host_deploy --help`):
-`host stage` and `host activate` for a new release, `host rollback` to return to the previous
-one; see [the runbook](docs/conventions/runbook.md#updating-a-networked-cluster). Never
+Hosts are deployed by the cutover (`python -m scripts.host_ops.host_deploy.cutover_bootstrap`);
+a rollback is a cutover to the earlier commit; see
+[the runbook](docs/conventions/runbook.md#updating-a-networked-cluster). Never
 `git pull` by hand on a production checkout.
 
 ---

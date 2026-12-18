@@ -32,7 +32,6 @@ from base.native_process.os_platform import DAEMON_FD_LIMIT, raise_fd_limit
 from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
-from services.agent_runner.host_deploy import default_run_subprocess, reap_stale_deploy_plists
 
 from ...lifecycle.host_lifecycle import StopReason, release_of, stop_reason
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
@@ -272,21 +271,6 @@ def _browser_listener(
     )
 
 
-def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> None:
-    if sys.platform != "darwin":
-        return
-    try:
-        _ = reap_stale_deploy_plists(
-            host_home=home,
-            user_home=user_home,
-            node=node,
-            uid=uid,
-            run_subprocess=default_run_subprocess,
-        )
-    except Exception:
-        _log.warning("Failed to reap stale deploy launchd plists", exc_info=True)
-
-
 def _native_turn_graphs(
     config: NodeConfig,
     home: Path,
@@ -420,7 +404,6 @@ def main() -> None:
                 allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
                 environ=os.environ,
             )
-        _reap_stale_deploys(home=home, user_home=user_home, node=config.node, uid=os.geteuid())
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
         browser = _browser_listener(
             args,

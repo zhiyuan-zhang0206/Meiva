@@ -19,8 +19,8 @@ agent reaches for it.
 Hosts authenticate each other with Ed25519 signed requests (peer RPC and signed peer
 deploy) and bearer tokens; the host's private `node-gateway.token` file is the operator
 token for local `/api/*` access. Keep these files private to the host home, never in shell
-history, command arguments, or logs. The agent-host deployer
-(`python -m scripts.host_ops.host_deploy`) neither mints nor rotates credentials.
+history, command arguments, or logs. The fleet cutover
+(`python -m scripts.host_ops.host_deploy.cutover_bootstrap`) neither mints nor rotates credentials.
 
 Do not copy a new environment template over a generated `.env`. Credential
 rotation is a separate authorized operation.

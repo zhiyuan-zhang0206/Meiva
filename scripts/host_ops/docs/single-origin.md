@@ -50,8 +50,9 @@ What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
   web `--port`/`--gateway-port`/`--host 127.0.0.1`, `MEIVA_NODE_GATEWAY_URL`), renders the
   `cloudflared` config and plist, then verifies `/healthz` and `/login` on both ports.
 - `retire` moves the listed old routing plists aside and boots them out.
-- Both are dry runs until `--apply`. `LocalDeployConfig.single_origin: true` makes the web build
-  same-origin (`NEXT_PUBLIC_GATEWAY_PORT=""`), pooled apart from the default build.
+- Both are dry runs until `--apply`. A same-origin web build (`NEXT_PUBLIC_GATEWAY_PORT=""`,
+  `shared_pools.ensure_web_build(single_origin=True)`) is pooled apart from the default build;
+  the cutover builds the default one.
 
 ## Old routing and the old tunnel (retire these)
 

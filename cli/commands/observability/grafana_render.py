@@ -115,7 +115,7 @@ def cmd_grafana_render(
     if not target.parent.is_dir():
         print(
             f"no native Grafana provisioning tree at {target.parent} — this host does not "
-            "run the LGTM observability stack (the agent-host deployer installs it)",
+            "run the LGTM observability stack (the fleet cutover installs it)",
             file=sys.stderr,
         )
         return 1

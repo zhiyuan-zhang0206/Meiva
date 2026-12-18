@@ -22,7 +22,6 @@ from .contracts import SubprocessRunner
 from .deploy_inputs import tree_digest
 
 _WEB_MARKER: Final[str] = ".meiva-web-build"
-_POOLS: Final[tuple[str, ...]] = ("venvs", "node_modules", "web-builds")
 
 
 def _digest(paths: Sequence[Path]) -> str:
@@ -68,50 +67,6 @@ def _launchd_env(
     if user_home is not None:
         env["HOME"] = str(user_home)
     return env
-
-
-def ensure_shared_venv(
-    host_home: Path,
-    release_dir: Path,
-    *,
-    python_bin: Path,
-    run: SubprocessRunner,
-    uv_bin: Path = Path("uv"),
-    extra_path: str | None = None,
-    uv_cache_dir: Path | None = None,
-    user_home: Path | None = None,
-) -> bool:
-    """Link `<release>/.venv` to the pooled venv for this lock; True when it was already built."""
-    key = _digest([release_dir / "pyproject.toml", release_dir / "uv.lock"])
-    venv = _pool(host_home, "venvs") / key
-    hit = (venv / "bin" / "python").exists()
-    if not hit:
-        staging = venv.with_name(f".tmp-{key}-{os.getpid()}")
-        shutil.rmtree(staging, ignore_errors=True)
-        env = _launchd_env(user_home, extra_path, uv_bin.parent if uv_bin.is_absolute() else None)
-        env["UV_PROJECT_ENVIRONMENT"] = str(staging)
-        if uv_cache_dir is not None:
-            env["UV_CACHE_DIR"] = str(uv_cache_dir)
-        rc, output = run(
-            [
-                str(uv_bin),
-                "sync",
-                "--frozen",
-                "--no-install-project",
-                "--no-dev",
-                "--python",
-                str(python_bin),
-            ],
-            env,
-            cwd=release_dir,
-        )
-        if rc != 0:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise RuntimeError(f"uv sync failed (rc={rc}): {output.strip()[-400:]}")
-        shutil.rmtree(venv, ignore_errors=True)
-        staging.replace(venv)
-    _link(release_dir / ".venv", venv)
-    return hit
 
 
 def web_env(
@@ -269,29 +224,3 @@ def ensure_web_build(
         _clone_tree(web / ".next", pooled, run)
     _ = (web / _WEB_MARKER).write_text(key, encoding="utf-8")
     return hit
-
-
-def prune_shared_pools(host_home: Path, protected_releases: Sequence[Path]) -> tuple[str, ...]:
-    """Delete pool entries no protected release uses; returns the removed `kind/name` entries."""
-    used: dict[str, set[str]] = {kind: set() for kind in _POOLS}
-    for release in protected_releases:
-        for kind, link in (
-            ("venvs", release / ".venv"),
-            ("node_modules", release / "ui/web/node_modules"),
-        ):
-            if link.is_symlink():
-                target = link.resolve()
-                used[kind].add(target.parent.name if target.name == "node_modules" else target.name)
-        marker = release / "ui" / "web" / _WEB_MARKER
-        if marker.is_file():
-            used["web-builds"].add(marker.read_text(encoding="utf-8").strip())
-    removed: list[str] = []
-    for kind in _POOLS:
-        root = host_home / "shared" / kind
-        if not root.is_dir():
-            continue
-        for entry in sorted(root.iterdir()):
-            if entry.name not in used[kind]:
-                shutil.rmtree(entry, ignore_errors=True)
-                removed.append(f"{kind}/{entry.name}")
-    return tuple(removed)

@@ -47,7 +47,7 @@ admitted before it exits (`agent_ops/in_flight.py`). Timeout fails without impli
 force. The complete operator contract is in
 [graceful maintenance](../../docs/conventions/operations/graceful-maintenance.md).
 
-Hosts are deployed by the agent-host deployer (`scripts/host_ops/host_deploy/`). What the update
+Hosts are deployed by the fleet cutover (`scripts/host_ops/host_deploy/cutover_bootstrap.py`). What the update
 path still lacks is recorded in the
 [unified lifecycle plan](../../future/infra/lifecycle/unified-cluster-lifecycle.md).
 

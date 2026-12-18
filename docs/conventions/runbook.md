@@ -13,8 +13,8 @@ Current topology and authority have component authorities:
 | Agent checkpoint persistence and crash replay | [Agent Runtime](../../agent/docs/agent-runtime/agent-runtime.md) |
 
 The legacy cluster lifecycle CLI that initialized and started homes was retired.
-Hosts are deployed by the agent-host deployer
-(`python -m scripts.host_ops.host_deploy --help`; see
+Hosts are deployed by the fleet cutover
+(`python -m scripts.host_ops.host_deploy.cutover_bootstrap --help`; see
 [Updating a networked cluster](#updating-a-networked-cluster)). Use the
 [deployment capability](../../.agents/skills/meiva-guide/deploy/SKILL.md) for the
 installation sequence.
@@ -134,8 +134,8 @@ for the optional HTTPS/HTTP2 entries (`MEIVA_BROWSER_ORIGINS`, one or several), 
 ### Backup and recovery posture
 
 Recovery rests on SQLite copies of `state/host.db` and each `state/agents/<uuid>/agent.db`:
-the pre-activation backup `host activate` takes, plus operator-made online-backup
-copies kept on other cluster Macs. There is no automated backup schedule, no
+the verified `host.db` copy each cutover takes (`state/backups/cutover-<release>/host.db`),
+plus operator-made online-backup copies kept on other cluster Macs. There is no automated backup schedule, no
 off-site copy managed by Meiva, and no point-in-time recovery. Never state a
 recovery point newer than the last copy that passed a scratch restore. See
 [disaster recovery](data/disaster-recovery.md).
@@ -212,17 +212,18 @@ The legacy cluster lifecycle CLI that initialized, started, checked, stopped,
 restarted and destroyed a home (its `init`, `start`, `status`, `stop`, `restart`,
 `converge` and `cluster` verbs) was retired, together with the health-probe and
 boot-autostart jobs whose payloads ran those verbs. A host's agent host is now
-staged, activated and rolled back by the agent-host deployer; see
+deployed and rolled back by the cutover; see
 [Updating a networked cluster](#updating-a-networked-cluster).
 `python -m scripts.host_ops.host_deploy status` prints a host's current and previous
-host and web releases.
+releases.
 
 ### Updating a networked cluster
 
-Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`
-(`python -m scripts.host_ops.host_deploy --help`): `host stage` / `host activate` /
-`host rollback` on one host, `fleet` across the hosts named in the fleet deploy config. Merging a PR
-does not deploy it.
+Hosts are deployed by the cutover, `python -m scripts.host_ops.host_deploy.cutover_bootstrap`,
+across the hosts named in the fleet deploy config (`--targets` for some of them); a rollback is a
+cutover to the earlier commit. The cutover section of
+[host-local](../../services/agent_runner/agent_host/lifecycle/docs/host-local.md) describes it.
+Merging a PR does not deploy it.
 
 ### Remote loops and deleting archives
 

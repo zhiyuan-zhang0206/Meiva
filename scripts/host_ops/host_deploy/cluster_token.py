@@ -22,10 +22,12 @@ from pydantic import JsonValue, TypeAdapter
 from .owner_only import Shell
 
 TOKEN_FILE_NAME: Final[str] = "cluster-peer.token"  # noqa: S105 -- a file name, not a secret
-# Signed per-Agent / per-schedule grants retired by the cluster-token cutover (#9921, #9925).
+# Signed per-Agent / per-schedule grants retired by the cluster-token cutover (#9921, #9925), and
+# the `deploy` block the retired peer self-deploy read.
 RETIRED_CONFIG_KEYS: Final[tuple[str, ...]] = (
     "operator_peer_grants",
     "machine_schedule_peer_grants",
+    "deploy",
 )
 # The managed-births file is a full NodeConfig snapshot that the host's startup import parses.
 MANAGED_BIRTHS: Final[str] = "state/managed-chat-births.json"

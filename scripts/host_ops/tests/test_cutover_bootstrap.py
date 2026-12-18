@@ -32,6 +32,7 @@ from scripts.host_ops.host_deploy.cutover_bootstrap import (
 )
 from scripts.host_ops.host_deploy.fleet_config import FleetHostTarget
 from scripts.host_ops.host_deploy.owner_only import write_private
+from services.agent_runner.agent_host.invocation.host_runtime.host_json import host_json_document
 from services.agent_runner.host_deploy.plist import sidecar_plist_label
 
 _LEGACY_CODE = (
@@ -441,6 +442,16 @@ def test_plan_keeps_an_existing_token_path_and_skips_hosts_without_a_peer() -> N
     assert (kept.token_path, kept.changes, kept.rendered) == ("/h/own.token", (), None)
     solo = plan_host_config("node.json", b'{"node":"x","operator_peer_grants":[]}', "/h")
     assert (solo.token_path, solo.changes) == (None, ("remove operator_peer_grants",))
+
+
+def test_plan_drops_the_retired_deploy_block_the_new_release_refuses() -> None:
+    raw = json.dumps({"node": "mini", "deploy": {"host_label": "io.meiva.host.mini"}}).encode()
+    with pytest.raises(ValueError, match="'deploy' is not a node bootstrap field"):
+        _ = host_json_document(raw, home=Path("/h"))
+    plan = plan_host_config("host.json", raw, "/h")
+    assert plan.changes == ("remove deploy",)
+    assert plan.rendered is not None
+    assert host_json_document(plan.rendered, home=Path("/h"))["node"] == "mini"
 
 
 def test_one_token_is_reused_minted_once_or_refused_when_targets_disagree() -> None:

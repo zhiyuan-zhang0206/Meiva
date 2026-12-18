@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -150,42 +149,3 @@ def stage_controller_git_bundles(
             run, store, out_dir / f"{release_id}.from-{base_release_id}.bundle", [ref, f"^{base}"]
         )
     return StagedBundles(full=full, delta=delta)
-
-
-def fetch_and_materialize_worktree(
-    host_home: Path, *, bundle_path: Path, release_id: str, run: SubprocessRunner
-) -> Path:
-    """Fetch a bundle into the host's `deploy.git` and check the release out as a worktree."""
-    repo = ensure_deploy_repo(host_home, run)
-    ref = release_ref(release_id)
-    _ = _git(run, repo, ["fetch", "--quiet", str(bundle_path), f"{ref}:{ref}"])
-    target = host_home / "releases" / release_id
-    if not target.exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        _ = _git(run, repo, ["worktree", "add", "--detach", "--quiet", str(target), ref])
-    return target
-
-
-def diff_release_paths(
-    host_home: Path, *, previous_release_id: str | None, release_id: str, run: SubprocessRunner
-) -> tuple[str, ...] | None:
-    """Paths that differ between two releases, or None when there is nothing to diff against."""
-    repo = host_home / "deploy.git"
-    if previous_release_id is None or not (repo / "HEAD").is_file():
-        return None
-    previous = release_ref(previous_release_id)
-    if not _has_ref(run, repo, previous):
-        return None
-    out = _git(run, repo, ["diff", "--name-only", previous, release_ref(release_id)])
-    return tuple(line for line in out.splitlines() if line)
-
-
-def remove_release_worktree(host_home: Path, release_id: str, run: SubprocessRunner) -> None:
-    repo = host_home / "deploy.git"
-    shutil.rmtree(host_home / "releases" / release_id, ignore_errors=True)
-    if (repo / "HEAD").is_file():
-        _ = _git(run, repo, ["worktree", "prune"])
-        rc, _output = run(
-            ["git", "--git-dir", str(repo), "update-ref", "-d", release_ref(release_id)], None
-        )
-        _ = rc

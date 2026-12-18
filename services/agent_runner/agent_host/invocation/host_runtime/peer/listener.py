@@ -23,15 +23,8 @@ class PeerRoute:
     limit: int
 
 
-@dataclass(frozen=True, slots=True)
-class StreamPeerRoute:
-    path: str
-    handler: ServedRoute
-    limit: int
-
-
 def _peer_route_table(
-    routes: tuple[PeerRoute | StreamPeerRoute | None, ...],
+    routes: tuple[PeerRoute | None, ...],
 ) -> tuple[dict[tuple[str, str], ServedRoute], dict[tuple[str, str], int]]:
     handlers: dict[tuple[str, str], ServedRoute] = {}
     limits: dict[tuple[str, str], int] = {}
@@ -48,7 +41,7 @@ async def serve_peer_listener(
     home: Path,
     image: LoadedCommit,
     stop: asyncio.Event,
-    routes: tuple[PeerRoute | StreamPeerRoute | None, ...],
+    routes: tuple[PeerRoute | None, ...],
     *,
     poll_s: float,
     cluster_token_digest: str,

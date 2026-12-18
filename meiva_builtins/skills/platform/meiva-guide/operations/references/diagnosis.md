@@ -15,7 +15,7 @@ store (events carry nothing below INFO; DEBUG lives in the host's log files) doe
 the thing did not happen.
 
 Host surfaces to probe (`agent_host`, `invocation.host_runtime`): `:8280` `/api/*` browser
-HTTP, `:18281/healthz`, `:18282/host-local/deploy-status` (signed peer deploy), `:8290/login`
+HTTP, `:18281/healthz`, `:18282/healthz` (the peer listener), `:8290/login`
 (web). Records: `~/.meiva/host/state/host.db` and `state/agents/<uuid>/agent.db`, opened
 read-only (`mode=ro`) for diagnosis ([cluster-data](../../cluster-data/SKILL.md)).
 
@@ -31,7 +31,7 @@ Each playbook: symptoms, checks, likely causes, response. Sizes and dates are il
   orphan worktrees.
 - Causes: a long-lived agent's `agent.db`, an unbounded WAL, accumulated
   releases, leftover worktrees or dev homes.
-- Response: prune old releases with `host_deploy host prune` / `web prune`; remove
+- Response: prune old releases with `host_deploy host prune`; remove
   verified-obsolete worktrees and backups. Deleting data needs user approval unless the
   user already authorized the cleanup.
 
@@ -50,7 +50,7 @@ Each playbook: symptoms, checks, likely causes, response. Sizes and dates are il
   Tailscale is up.
 - Checks: `lsof -nP -iTCP:8280 -iTCP:18280 -iTCP:18281 -iTCP:18282 -iTCP:8290 -sTCP:LISTEN`;
   `tailscale status`; the tail of `logs/agent-host.err.log`; the peer's
-  `:18282/host-local/deploy-status`.
+  `:18282/healthz`.
 - Causes: a stale or duplicate process holding a port, an unloaded LaunchAgent, a peer
   asleep or off the tailnet, a signing-key or bearer-token mismatch (`node-gateway.token`).
 - Response: kill the stale process by exact PID, `launchctl kickstart` the host unit,

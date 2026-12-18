@@ -297,7 +297,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             wake_outbox=outbox.wake,
             external=external,
             timeout_s=_PEER_TIMEOUT_S,
-            nonce=process.read_nonce,
             clock=process.clock.now,
         )
         delivery = (
@@ -660,7 +659,6 @@ def _start_peer_tasks(
     if peer is None:
         return
     poll_s = process.config.poll_s
-    ctx = process.config, process.config_path, process.user_home, process.euid, process.darwin
     peer_extra_routes = (mcp_bridge.sync_route(), *schedule_peer_routes)
     _ = tasks.create_task(
         serve_peer_worker(
@@ -671,9 +669,7 @@ def _start_peer_tasks(
             poll_s=poll_s,
             operator=operator,
             workers=workers,
-            clock=process.clock.now,
             extra_routes=peer_extra_routes,
-            deploy_context=ctx,
         )
     )
     _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))

@@ -1,4 +1,4 @@
-"""One-shot fleet bootstrap: sidecar plist migration plus the unified `deploy.git` cutover.
+"""The fleet deploy: a unified `deploy.git` release cut over on each target, sidecars included.
 
 Default is a dry run that only reads the targets and prints the full JSON plan. `--apply` stages
 `<host_home>/releases/<release_id>` from a git bundle, fills the shared pools, drains the running

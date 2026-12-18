@@ -48,10 +48,9 @@ protection; the old orchestrator controls the first rollout of a new safeguard.
 
 ## Deployment gates
 
-Deploy with `scripts.host_ops.host_deploy` (`python -m scripts.host_ops.host_deploy --help`;
-`inspect`, `host`, `web`, `fleet --transport peer`). Each host keeps `~/.meiva/host/`
-with `host.json`, `state/host.db`, `state/agents/<uuid>/agent.db` and
-`state/deploy-runs/<release_id>.json`; the process is
+Deploy with the cutover, `python -m scripts.host_ops.host_deploy.cutover_bootstrap` (a dry
+run unless given `--apply`). Each host keeps `~/.meiva/host/` with `host.json`, `state/host.db`,
+`state/agents/<uuid>/agent.db` and `state/deploy-runs/cutover-<release_id>.json`; the process is
 `services.agent_runner.agent_host`. Do not copy historical
 drain timeouts or assume old code understands a new flag. Record before rollout:
 

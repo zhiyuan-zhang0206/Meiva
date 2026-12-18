@@ -4,7 +4,7 @@ import argparse
 import os
 import plistlib
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -12,11 +12,10 @@ from typing import Final
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 
-from .config import DEFAULT_EXTRA_PATH
-from .contracts import validate_node_name, validate_release_id
+from .contracts import validate_node_name
 
+DEFAULT_EXTRA_PATH: Final[str] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 LEGACY_STAGING_MARKERS: tuple[str, ...] = (".codex/staging", ".meiva-cutover-")
-DEPLOY_PLIST_PREFIX: str = "io.meiva.deploy."
 _DISALLOWED_STAGING_SEGMENTS: frozenset[str] = frozenset(
     {
         "cumulative-roll",
@@ -28,10 +27,6 @@ _DISALLOWED_STAGING_SEGMENTS: frozenset[str] = frozenset(
         "web",
     }
 )
-
-
-def host_plist_label(node_name: str) -> str:
-    return f"io.meiva.host.{validate_node_name(node_name)}"
 
 
 # Vendored native binaries (the LGTM backends and the OpenTelemetry collector) run through one
@@ -67,30 +62,6 @@ def sidecar_plist_label(node_name: str, kind: str) -> str:
     if kind not in SIDECAR_MODULES:
         raise ValueError(f"Unknown sidecar kind: {kind}")
     return f"io.meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
-
-
-def discover_installed_services(
-    agents_dir: Path, node_name: str, *, host_label: str, web_label: str | None
-) -> dict[str, str]:
-    """Installed managed service kinds mapped to their launchd labels."""
-    found: dict[str, str] = {}
-    if (agents_dir / f"{host_label}.plist").is_file():
-        found["host"] = host_label
-    if web_label is not None and (agents_dir / f"{web_label}.plist").is_file():
-        found["web"] = web_label
-    for kind in SIDECAR_MODULES:
-        label = sidecar_plist_label(node_name, kind)
-        if (agents_dir / f"{label}.plist").is_file():
-            found[kind] = label
-    return found
-
-
-def web_plist_label(node_name: str) -> str:
-    return f"io.meiva.web.{validate_node_name(node_name)}"
-
-
-def deploy_plist_label(node_name: str, release_id: str) -> str:
-    return f"{DEPLOY_PLIST_PREFIX}{validate_node_name(node_name)}.{validate_release_id(release_id)}"
 
 
 def _iter_plist_strings(value: object) -> list[str]:
@@ -291,108 +262,6 @@ def _without(tokens: Sequence[str], removed: Sequence[str]) -> list[str]:
     return kept
 
 
-def render_web_plist(
-    *,
-    host_home: Path,
-    user_home: Path,
-    entry_script: Path,
-    python_bin: Path,
-    label: str,
-    web_port: int = 8290,
-    gateway_port: int = 8280,
-    bind_host: str = "127.0.0.1",
-    node_bin: Path | None = None,
-    extra_path: str = DEFAULT_EXTRA_PATH,
-    extra_env: Mapping[str, str] | None = None,
-    extra_args: Sequence[str] = (),
-) -> bytes:
-    if not (1 <= web_port <= 65535):
-        raise ValueError(f"Invalid web_port: {web_port}")
-    if not (1 <= gateway_port <= 65535):
-        raise ValueError(f"Invalid gateway_port: {gateway_port}")
-    resolved_home = host_home.resolve()
-    logs_dir = resolved_home / "logs"
-    env_vars: dict[str, str] = {
-        "HOME": str(user_home.resolve()),
-        "PATH": extra_path,
-        "NODE_ENV": "production",
-        "NEXT_TELEMETRY_DISABLED": "1",
-        "MEIVA_NODE_GATEWAY_URL": f"http://127.0.0.1:{gateway_port}",
-    }
-    if extra_env:
-        env_vars.update(extra_env)
-    prog_args = [
-        str(python_bin.resolve()),
-        str(entry_script.resolve()),
-        "--home",
-        str(resolved_home),
-        "--port",
-        str(web_port),
-        "--gateway-port",
-        str(gateway_port),
-        "--host",
-        bind_host,
-    ]
-    if node_bin is not None:
-        prog_args.extend(["--node-bin", str(node_bin.resolve())])
-    prog_args.extend(extra_args)
-    payload: dict[str, object] = {
-        "Label": label,
-        "ProgramArguments": prog_args,
-        "KeepAlive": True,
-        "RunAtLoad": True,
-        "ThrottleInterval": 5,
-        "ExitTimeOut": 30,
-        "WorkingDirectory": str(resolved_home),
-        "StandardOutPath": str(logs_dir / "web.out.log"),
-        "StandardErrorPath": str(logs_dir / "web.err.log"),
-        "EnvironmentVariables": env_vars,
-    }
-    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered)
-    return rendered
-
-
-def render_deploy_plist(
-    *,
-    host_home: Path,
-    user_home: Path,
-    python_bin: Path,
-    source_root: Path,
-    spec_path: Path,
-    release_id: str,
-    label: str,
-    extra_path: str = DEFAULT_EXTRA_PATH,
-) -> bytes:
-    resolved_home = host_home.resolve()
-    logs_dir = resolved_home / "logs"
-    env_vars: dict[str, str] = {
-        "HOME": str(user_home.resolve()),
-        "PATH": extra_path,
-        "MEIVA_HOME": str(resolved_home),
-        "PYTHONPATH": str(source_root.resolve()),
-    }
-    payload: dict[str, object] = {
-        "Label": label,
-        "ProgramArguments": [
-            str(_normalize_executable_path(python_bin)),
-            "-m",
-            "services.agent_runner.host_deploy.updater",
-            "--spec",
-            str(spec_path.resolve()),
-        ],
-        "KeepAlive": False,
-        "RunAtLoad": True,
-        "WorkingDirectory": str(resolved_home),
-        "StandardOutPath": str(logs_dir / f"deploy-{validate_release_id(release_id)}.out.log"),
-        "StandardErrorPath": str(logs_dir / f"deploy-{validate_release_id(release_id)}.err.log"),
-        "EnvironmentVariables": env_vars,
-    }
-    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered, allowed_roots=(resolved_home,))
-    return rendered
-
-
 def render_sidecar_plist(
     *,
     host_home: Path,
@@ -591,89 +460,3 @@ def render_cloudflared_plist(
     rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
     validate_clean_plist(rendered)
     return rendered
-
-
-# The release marker differs on every commit; counting it would restart everything each time.
-RELEASE_MARKER: Final[str] = ".meiva-release.json"
-
-_SHARED_BACKEND: Final[tuple[str, ...]] = (
-    "base/",
-    "pyproject.toml",
-    "uv.lock",
-    "scripts/host_ops/host_deploy/node_entry.py",
-)
-
-
-@dataclass(frozen=True)
-class ManagedService:
-    """One repo-backed LaunchAgent and the release paths whose change requires its restart."""
-
-    kind: str
-    watch: tuple[str, ...]
-    excluded: tuple[str, ...] = ()
-
-    def affected_by(self, path: str) -> bool:
-        if any(path.startswith(prefix) for prefix in self.excluded):
-            return False
-        return any(
-            path == rule or (rule.endswith("/") and path.startswith(rule)) for rule in self.watch
-        )
-
-
-MANAGED_SERVICES: Final[tuple[ManagedService, ...]] = (
-    ManagedService(
-        "host",
-        (
-            "services/agent_runner/",
-            "meiva/",
-            "meiva_builtins/",
-            *_SHARED_BACKEND,
-        ),
-        excluded=("services/agent_runner/pty_sessions/",),
-    ),
-    ManagedService("web", ("ui/web/", "scripts/host_ops/host_deploy/web_entry.py")),
-    ManagedService("browser", ("services/desktop/browser/", *_SHARED_BACKEND)),
-    ManagedService("browser-mcp", ("services/desktop/browser/", *_SHARED_BACKEND)),
-    ManagedService("computer-mcp", ("services/desktop/computer/", *_SHARED_BACKEND)),
-    ManagedService("embeddinggemma", ("services/derived/embeddinggemma/", *_SHARED_BACKEND)),
-    # meiva:note
-    # The memory indexer and search service import the embedding provider modules, so a change
-    # there restarts them too.
-    ManagedService(
-        "memory-indexer",
-        ("services/derived/memory_indexer/", "services/derived/embeddinggemma/", *_SHARED_BACKEND),
-    ),
-    ManagedService(
-        "memory-search",
-        (
-            "services/derived/memory_search/",
-            "services/derived/memory_indexer/embeddings/",
-            "services/derived/embeddinggemma/",
-            *_SHARED_BACKEND,
-        ),
-    ),
-    *(
-        ManagedService(kind, ("services/entrypoints/binary_exec.py", *_SHARED_BACKEND))
-        for kind in sorted(BINARY_KINDS)
-    ),
-    ManagedService("pty-sessions", ("services/agent_runner/pty_sessions/", *_SHARED_BACKEND)),
-)
-
-
-def affected_services(
-    changed_paths: Iterable[str] | None,
-    installed: Collection[str],
-    *,
-    force_restart_all: bool = False,
-) -> tuple[str, ...]:
-    """Installed service kinds to restart, in `MANAGED_SERVICES` order.
-
-    `changed_paths=None` means there is no previous release to diff against.
-    """
-    candidates = [service for service in MANAGED_SERVICES if service.kind in installed]
-    if force_restart_all or changed_paths is None:
-        return tuple(service.kind for service in candidates)
-    paths = [path for path in changed_paths if path != RELEASE_MARKER]
-    return tuple(
-        service.kind for service in candidates if any(service.affected_by(path) for path in paths)
-    )

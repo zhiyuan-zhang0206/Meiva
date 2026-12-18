@@ -2,26 +2,28 @@
 
 The legacy cluster lifecycle CLI, with its stop, restart and start verbs and their
 shell-session, browser, extras, infrastructure and service selection choices, was retired.
-What runs in production is the agent host, and its planned restart belongs to the agent-host
-deployer, `python -m scripts.host_ops.host_deploy` (flags in
-`scripts/host_ops/host_deploy/cli.py`). Its `host` commands act on **one host's home**;
-`fleet` rolls a release across the hosts named in the fleet deploy config. Merging a PR
-does not deploy it ([runbook](../runbook.md)).
+What runs in production is the agent host, and its planned restart belongs to the cutover,
+`python -m scripts.host_ops.host_deploy.cutover_bootstrap`. It rolls a release across the hosts
+named in the fleet deploy config (`--targets` for some of them). Merging a PR does not deploy it
+([runbook](../runbook.md)).
 
 ## Restart into a release, or back out of one
 
-- `host stage --source <checkout>` stages a release and runs its preflight.
-- `host activate --release <id>` waits until the home has no running turn (up to
-  `--drain-timeout-s`, default 120 seconds; `--force` skips the wait), backs up the host's
-  configuration and state databases under `state/backups/<id>`, points `current` at the
-  release and restarts the agent host's launchd job. If the health probe does not pass within
-  `--health-timeout-s`, it restores the previous release and restarts that.
-- `host rollback` points `current` back at the previous release and restarts the job the
-  same way.
-- `status` reports the host layout.
+- Without `--apply` the cutover only plans. With it, it stages the release on every target.
+- Before activation it drains the running host through `/host-local/quiesce` and copies
+  `state/host.db` to `state/backups/cutover-<release>/host.db`; a drain or a copy that fails
+  refuses the cutover with nothing activated.
+- It backs up the LaunchAgent plists, the entry scripts and every config file it changes under
+  `state/backups/cutover-<release>/`, points `current` at the release and reloads the host's
+  launchd job with `launchctl bootout` and `bootstrap`, so launchd runs the derived plist's
+  arguments. If the health check does not pass within the target's `health_timeout_s`, it
+  restores the previous release, plists and config and reloads them.
+- A rollback is a cutover to the earlier commit.
+- `python -m scripts.host_ops.host_deploy status` reports the host layout.
 
-A restart sends the job SIGTERM and waits 30 seconds for the old process to exit before it
-falls back to `launchctl kickstart -k`.
+`launchctl bootout` stops the job with SIGTERM; the cutover waits up to 60 seconds for the old
+process to exit before it bootstraps the job again
+([host-local](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md)).
 
 ## What the agent host does on SIGTERM
 
