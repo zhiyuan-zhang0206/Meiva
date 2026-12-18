@@ -99,9 +99,9 @@ class HostTurnResult(BaseModel):
     reply_mode: Literal["prefix"] | None = Field(default=None, exclude_if=_omit_unset_mode)
     provider_status: HostProviderStatus | None = None
     input_keys: tuple[str, ...] = Field(default=(), exclude_if=not_)
-    recommended_skills: tuple[str, ...] = Field(default=(), exclude_if=not_)
+    recommended_skills: tuple[str, ...] = Field(default=(), exclude=True)
     handoff_inbox_id: int | None = Field(default=None, exclude_if=_omit_unset_mode)
-    invalid_visibility: bool = Field(default=False, exclude_if=not_)
+    invalid_visibility: bool = Field(default=False, exclude=True)
 
 
 class ExternalHarnessHandoff(BaseModel):

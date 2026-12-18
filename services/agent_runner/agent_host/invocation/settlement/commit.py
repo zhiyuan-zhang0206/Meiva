@@ -35,7 +35,7 @@ def _record_handoff_delivery(
         return replace(
             record, result=record.result.model_copy(update={"handoff_inbox_id": inbox_id})
         )
-    # An interrupted settlement consumes the input but has no result JSON. Its receipt shares
+    # A confirmed submission that ended interrupted has no result JSON. Its receipt shares
     # the settlement transaction and carries only the handoff identity.
     _ = writes.stage_inbound(
         conn,
@@ -59,7 +59,7 @@ def finish_turn(
     writes: HostLocalWrites,
     agent: UUID,
     now: datetime,
-    handoff_id: int | None,
+    handoff_id: int | None = None,
 ) -> HostTurnRecord:
     if record.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
         end_turn_timing(conn, claim.inbox_id, now)
@@ -75,7 +75,13 @@ def finish_turn(
         record = replace(record, publication_id=publication.id)
     if handoff_id is not None:
         record = _record_handoff_delivery(conn, writes, agent, record, handoff_id)
+    result = record.result
+    if result is not None:
+        persisted = result.model_copy(
+            update={"recommended_skills": (), "invalid_visibility": False}
+        )
+        record = replace(record, result=persisted)
     settled = settle_turn(conn, claim, record)
-    if settled.result is not None and settled.result.invalid_visibility:
+    if result is not None and result.invalid_visibility:
         stage_reply_correction(conn, writes, agent, settled)
     return settled
