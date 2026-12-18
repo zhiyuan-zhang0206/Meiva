@@ -56,7 +56,7 @@ when they differ from that convention (`derived_bootstrap`).
 - **One reader.** Only the host reads credential files, and it translates each one for a child it
   launches:
   - the OAuth token goes into a Claude Code CLI's environment, exactly as the plist value does
-    today (`_harness_environment`, then the existing subscription-mode rule in `build_env`);
+    today (`harness_environment`, then the existing subscription-mode rule in `build_env`);
   - a provider key becomes the model credential of a Native agent that takes its credential from
     the runner (`credentials.provider_keys()` replaces the always-empty launcher environment).
     The model binding reads only the key variable its model's provider declares. A missing key

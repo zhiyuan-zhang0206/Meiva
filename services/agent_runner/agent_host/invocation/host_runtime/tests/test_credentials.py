@@ -12,9 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig
-from base.lm.harness.claude.auth import build_env
-from services.agent_runner.agent_host.invocation.host_runtime.__main__ import _harness_environment
+from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, build_env
+from services.agent_runner.agent_host.invocation.host_runtime.__main__ import harness_environment
 from services.agent_runner.agent_host.invocation.host_runtime.config import NodeConfig, read_config
 from services.agent_runner.agent_host.invocation.host_runtime.credentials import (
     CREDENTIAL_NAMES,
@@ -232,7 +231,7 @@ def test_a_credential_only_in_the_launch_environment_is_not_read_here(tmp_path: 
 def _harness(
     config: NodeConfig, user_home: Path, environ: dict[str, str], credentials: HostCredentials
 ) -> dict[str, str]:
-    return _harness_environment(config, user_home, environ, None, credentials)
+    return harness_environment(config, user_home, environ, None, credentials)
 
 
 def _claude_child(environment: dict[str, str]) -> dict[str, str]:

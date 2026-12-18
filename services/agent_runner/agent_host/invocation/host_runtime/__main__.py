@@ -202,7 +202,7 @@ def _selected_provider_credentials(
     return {name: values[name] for name in aliases if name in values}
 
 
-def _harness_environment(
+def harness_environment(
     config: NodeConfig,
     user_home: Path,
     environ: Mapping[str, str],
@@ -424,7 +424,7 @@ def main() -> None:
                 else config.web_upstream_port
             ),
         )
-        environment = _harness_environment(
+        environment = harness_environment(
             config, user_home, os.environ, projection if managed else None, credentials
         )
         schedule_environment = build_schedule_environment(environment, home=home, node=config.node)
