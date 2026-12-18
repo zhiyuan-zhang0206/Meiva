@@ -99,7 +99,6 @@ files = "reasons"
 "scripts/host_ops/tcc/tests/test_tcc_onboard_helper_grants.py" = ["scripts/host_ops/tcc"]
 "tests/ci/test_path_scopes.py" = ["tests/path_scoped"]
 "tests/components/schedules/test_goal_watch_filter.py" = ["meiva_builtins/skills"]
-"tests/e2e/process_support.py" = ["services/agent_runner"]
 "tests/fixtures/path_scopes.py" = ["tests/path_scoped"]
 "tests/ui/test_android_overlay.py" = ["ui/app/android"]
 
@@ -510,7 +509,7 @@ tooling = [
 # test-graph: what test selection knows about this repository's tests. The fixtures, markers and
 # modules that need native Postgres, Redis or a host service put a test in the native lane; the
 # tree-scan pins always run; a change to a global path runs everything, a change to the frontend
-# outside Python runs nothing; `tests/e2e/` is selected by its own job; and the Markdown under the
+# outside Python runs nothing; and the Markdown under the
 # documentation roots is documentation only.
 [test-graph]
 native-fixtures = [

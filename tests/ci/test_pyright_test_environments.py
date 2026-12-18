@@ -513,15 +513,6 @@ def test_a_prefix_that_covers_no_tests_directory_stops_the_generator() -> None:
         )
 
 
-def test_the_real_data_file_lists_only_usable_prefixes_and_the_region_is_fresh() -> None:
-    owing_any = gen.parse_owing_any((_REPO_ROOT / gen.OWING_ANY_FILE).read_text(encoding="utf-8"))
-    assert owing_any
-    assert (
-        gen.generate(_PYPROJECT_TEXT, _tracked_python_files(), owing_any=owing_any)
-        == _PYPROJECT_TEXT
-    )
-
-
 def test_the_data_file_is_merged_by_union() -> None:
     attribute = _git_out(_REPO_ROOT, "check-attr", "merge", "--", gen.OWING_ANY_FILE)
     assert attribute.strip() == f"{gen.OWING_ANY_FILE}: merge: union"

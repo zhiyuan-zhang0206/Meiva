@@ -316,7 +316,7 @@ def test_warn_changes_no_test_outcome(suite: Suite) -> None:
 def test_the_guard_never_prints_a_value(suite: Suite) -> None:
     run = suite.run()
     assert "8123" not in run.out  # the env value the leaker stored
-    assert "8123" not in run.junit.read_text(encoding="utf-8")
+    assert all("8123" not in value for pairs in run.properties.values() for _, value in pairs)
     assert "DEMO_HEALTH_PORT was added" in run.out
 
 

@@ -1,34 +1,10 @@
 #!/usr/bin/env python3
 """Refresh .test_durations for pytest-split duration-balanced sharding.
 
-CI fans the backend pytest suite over 8 shards (see ci.yml backend-shard matrix)
-and tests/e2e over 4 shards;
-pytest-split uses its least_duration (LPT) algorithm to balance them by per-test
-durations loaded from the repo-root `.test_durations`, an untracked file the daily
-workflow saves as an Actions cache and the CI jobs restore. The timings go stale as
-the suite grows (new tests are costed at the average), which is what produced
-the ~20% shard skew measured
-in the 2026-08-30 CI investigation. This script re-measures BOTH suites the
-same way CI runs them and rewrites the file:
-
-* backend: `pytest --omit-static-tests --ignore=tests/e2e -m "not flaky" -n 4` (no positional path:
-  pyproject's `testpaths` collect the top-level tests/ and every package's own
-  `<pkg>/**/tests/`, exactly as the CI shards do) plus CI's
-  `--cov=agent --cov=meiva ...` module list (coverage tracing is part of the
-  CI shard environment, so durations measured without it run systematically
-  faster and the split under-estimates);
-* e2e: `pytest tests/e2e/ -v -n 2` (CI's e2e job carries no --cov).
-
-Main runs no CI, so the daily refresh workflow invokes `measure` once per
-CI-shaped shard (8 backend, four e2e), each on its own runner. A measurement retries its isolated shard
-three times, reseeding its temporary duration input before every attempt, so a
-failed attempt cannot affect selection or leak partial measurements into its
-retry. Every successful measurement uses `--store-durations --clean-durations`;
-therefore its artifact contains only the tests that ran in that shard.
-`merge` requires all 12 artifacts, combines every measured entry (including
-fast tests), rounds values to three decimals, and atomically rewrites
-`.test_durations` in the compact format (sorted keys, no indent, trailing
-newline), which the workflow then saves as a cache entry. An
+The nightly workflow measures eight static and eight native pytest shards using
+the same flags as CI. A measurement retries its isolated shard with the same
+timing seed and records JUnit only on the first attempt. The merge requires all
+16 timing artifacts and atomically writes compact JSON. An
 interrupted run can never leave a truncated file behind.
 
 Run it manually to get timings on a development machine, or let the scheduled
@@ -64,10 +40,8 @@ from base.host.boundary.untyped import object_of
 
 _STATIC_WORKERS = 4
 _BACKEND_WORKERS = 4  # mirrors the backend-shard job (-n 4)
-_E2E_WORKERS = 2
 STATIC_SHARDS = 8
 BACKEND_SHARDS = 8
-E2E_SHARDS = 4
 _MEASUREMENT_ATTEMPTS = 3
 # The exact --cov module list of the backend-shard job (ci.yml): the refresh
 # carries it so the measured durations include the same tracing overhead the
@@ -134,8 +108,7 @@ def run_suite(
     """Run one suite with duration recording; return the pytest exit code.
 
     The suite is invoked exactly as CI runs it (same worker count, marker
-    filter, e2e exclusion, least_duration algorithm and, for the backend suite,
-    the same --cov module list), so the measured durations match what shard jobs
+    filter, least_duration algorithm, and --cov module list), so the measured durations match what shard jobs
     will experience.
     Durations go to `durations_path`, never the committed file;
     `--clean-durations` replaces that target with this run's tests only.
@@ -196,13 +169,11 @@ def _measure_shard(
             "--splitting-algorithm",
             "least_duration",
         ]
-        coverage = True
-    elif suite == "backend":
+    else:
         groups = BACKEND_SHARDS
         pytest_args = [
             "-q",
             "--omit-static-tests",
-            "--ignore=tests/e2e",
             "-m",
             "not flaky",
             "-n",
@@ -215,22 +186,6 @@ def _measure_shard(
             "--splitting-algorithm",
             "least_duration",
         ]
-        coverage = True
-    else:
-        groups = E2E_SHARDS
-        pytest_args = [
-            "tests/e2e/",
-            "-v",
-            "-n",
-            str(_E2E_WORKERS),
-            "--splits",
-            str(groups),
-            "--group",
-            str(group),
-            "--splitting-algorithm",
-            "least_duration",
-        ]
-        coverage = False
 
     if not 1 <= group <= groups:
         print(f"{suite} group must be between 1 and {groups}, got {group}", file=sys.stderr)
@@ -246,7 +201,7 @@ def _measure_shard(
         result = run_suite(
             pytest_args,
             output_path,
-            coverage=coverage,
+            coverage=True,
             run_process=run_process,
             python=python,
             junit_path=junit_path if attempt == 1 else None,
@@ -266,7 +221,6 @@ def _expected_measurement_paths(durations_dir: Path) -> list[Path] | None:
     paths = [
         *(durations_dir / f"static-{group}.json" for group in range(1, STATIC_SHARDS + 1)),
         *(durations_dir / f"backend-{group}.json" for group in range(1, BACKEND_SHARDS + 1)),
-        *(durations_dir / f"e2e-{group}.json" for group in range(1, E2E_SHARDS + 1)),
     ]
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
@@ -318,12 +272,10 @@ def _refresh_all(*, target_path: Path, run_process: SuiteProcess, python: str) -
     with tempfile.TemporaryDirectory(prefix="durations-") as tmp:
         tmp_dir = Path(tmp)
         backend_path = tmp_dir / "backend.json"
-        e2e_path = tmp_dir / "e2e.json"
 
         backend_rc = run_suite(
             [
                 "-q",
-                "--ignore=tests/e2e",
                 "-m",
                 "not flaky",
                 "-n",
@@ -342,38 +294,10 @@ def _refresh_all(*, target_path: Path, run_process: SuiteProcess, python: str) -
             )
             return 1
 
-        e2e_rc = run_suite(
-            ["tests/e2e/", "-v", "-n", str(_E2E_WORKERS)],
-            e2e_path,
-            coverage=False,
-            run_process=run_process,
-            python=python,
-        )
-        if e2e_rc != 0:
-            print(
-                f"warning: e2e suite failed (exit {e2e_rc}); using whatever durations it recorded",
-                file=sys.stderr,
-            )
+        refreshed = write_durations(load_durations(backend_path), target_path=target_path)
 
-        merged = load_durations(backend_path)
-        merged.update(load_durations(e2e_path))
-        if all(not nodeid.startswith("tests/e2e/") for nodeid in merged):
-            # e2e recorded nothing (e.g. collection error); keep the previous
-            # e2e entries rather than dropping them from the split.
-            merged.update(
-                {
-                    nodeid: value
-                    for nodeid, value in previous.items()
-                    if nodeid.startswith("tests/e2e/")
-                }
-            )
-
-        refreshed = write_durations(merged, target_path=target_path)
-
-    e2e_count = sum(1 for nodeid in refreshed if nodeid.startswith("tests/e2e/"))
     print(
         f"wrote {len(refreshed)} entries to {target_path.name} "
-        f"({len(refreshed) - e2e_count} backend, {e2e_count} e2e; "
         f"estimated total serial: {sum(refreshed.values()):.0f}s; "
         f"previous: {len(previous)} entries)"
     )
@@ -382,7 +306,7 @@ def _refresh_all(*, target_path: Path, run_process: SuiteProcess, python: str) -
 
 @dataclass(frozen=True)
 class MeasureOptions:
-    suite: Literal["static", "backend", "e2e"]
+    suite: Literal["static", "backend"]
     group: int
     output: Path
     junit_xml: Path | None
@@ -396,10 +320,10 @@ class MergeOptions:
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command")
-    commands.add_parser("refresh", help="run both suites in one local process (default)")
+    commands.add_parser("refresh", help="measure the pytest suite locally (default)")
 
     measure = commands.add_parser("measure", help="record one isolated CI-shaped shard")
-    measure.add_argument("suite", choices=("static", "backend", "e2e"))
+    measure.add_argument("suite", choices=("static", "backend"))
     measure.add_argument("--group", type=int, required=True)
     measure.add_argument("--output", type=Path, required=True)
     measure.add_argument(

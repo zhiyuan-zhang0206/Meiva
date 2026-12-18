@@ -97,7 +97,10 @@ def test_always_reporting_gates_front_the_path_filtered_suites() -> None:
         job = jobs[gate]
         assert job["name"] == gate.replace("-", " ")
         assert job["if"] == _EXPECTED_GATE_IF
-        assert set(cast("list[str]", job["needs"])) == {"classify", suite}
+        expected_needs = {"classify", suite}
+        if suite == "e2e":
+            expected_needs.add("backend-static-tests")
+        assert set(cast("list[str]", job["needs"])) == expected_needs
         steps = cast("list[dict[str, Any]]", job["steps"])
         env = cast("dict[str, str]", steps[0]["env"])
         assert env["CLASSIFY"] == "${{ needs.classify.result }}"
@@ -110,18 +113,20 @@ def test_always_reporting_gates_front_the_path_filtered_suites() -> None:
 
 
 @pytest.mark.parametrize(
-    ("classify", "suite", "expected"),
+    ("classify", "suite", "static", "expected"),
     [
-        ("success", "success", 0),
-        ("success", "skipped", 0),
-        ("success", "failure", 1),
-        ("success", "cancelled", 1),
-        ("failure", "skipped", 1),
+        ("success", "success", "skipped", 0),
+        ("success", "skipped", "success", 0),
+        ("success", "failure", "skipped", 1),
+        ("success", "cancelled", "skipped", 1),
+        ("failure", "skipped", "skipped", 1),
+        ("success", "skipped", "failure", 1),
     ],
 )
 def test_e2e_gate_passes_only_a_successful_classification_and_green_or_skipped_suite(
     classify: str,
     suite: str,
+    static: str,
     expected: int,
 ) -> None:
     path = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -129,7 +134,7 @@ def test_e2e_gate_passes_only_a_successful_classification_and_green_or_skipped_s
     script = workflow["jobs"]["e2e-gate"]["steps"][0]["run"]
     result = subprocess.run(  # noqa: S603 — the checked-in flag-only gate script
         ["bash", "-c", script],
-        env={"CLASSIFY": classify, "SUITE": suite},
+        env={"CLASSIFY": classify, "SUITE": suite, "STATIC": static},
         capture_output=True,
         text=True,
         timeout=5,

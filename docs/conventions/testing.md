@@ -185,8 +185,8 @@ the repository root; do not hand-edit generated output.
 
 ## End-to-end
 
-The e2e fakes (scripted LLM, port server) live in [`tests/e2e`](../../tests/e2e/README.md); the
-browser layout suite was retired and no Playwright suite runs in CI. Match verification
+The [Node gateway process tests](../../tests/integration/browser_http/) exercise real HTTP
+requests against isolated host processes. Match verification
 to observable effects: re-read actual state rather than trusting an agent's
 success report. A regression test should fail when its target defect is restored;
 a deliberately inverted assertion alone does not demonstrate that property.

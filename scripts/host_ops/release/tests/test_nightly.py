@@ -105,8 +105,6 @@ def test_the_cli_writes_the_record_and_exits_nonzero_when_red(tmp_path: Path) ->
             "0",
             "--backend-shards",
             "2",
-            "--e2e-shards",
-            "0",
             "--output",
             str(output),
         ]
@@ -132,8 +130,6 @@ def test_the_cli_exits_zero_when_every_shard_is_green(tmp_path: Path) -> None:
             "0",
             "--backend-shards",
             "1",
-            "--e2e-shards",
-            "0",
             "--output",
             str(output),
         ]
@@ -148,8 +144,6 @@ def test_the_cli_requires_static_shards_by_default(tmp_path: Path) -> None:
     junit.mkdir()
     for group in range(1, 9):
         _write(junit, f"backend-{group}", CLEAN)
-    for group in range(1, 5):
-        _write(junit, f"e2e-{group}", CLEAN)
     output = tmp_path / "nightly" / "sha.json"
 
     assert (

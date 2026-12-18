@@ -175,7 +175,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           set +e
-          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e -m "not flaky" -n 4 --dist=loadfile \
+          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
             --random-order --random-order-bucket=global --random-order-seed="$SEED" \
             -p scripts.ci.file_shard_shadow --file-shard-execute \
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \

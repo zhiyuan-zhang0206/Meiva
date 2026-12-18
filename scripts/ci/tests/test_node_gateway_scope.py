@@ -98,6 +98,8 @@ def test_the_job_runs_on_a_pull_request_exactly_when_classification_says_so() ->
     condition = job["if"]
     assert "needs.classify.outputs.node_gateway == 'true'" in condition
     assert "github.event_name == 'pull_request'" in condition
+    assert "needs.classify.outputs.decision == 'SELECTED'" in condition
+    assert "needs.backend-static-tests.result" in str(_WORKFLOW["jobs"]["e2e-gate"])
     assert job["needs"] == ["classify"]
     outputs = _WORKFLOW["jobs"]["classify"]["outputs"]
     assert outputs["node_gateway"] == "${{ steps.node_gateway.outputs.run }}"
