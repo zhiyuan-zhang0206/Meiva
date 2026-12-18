@@ -129,12 +129,10 @@ def capturing_events() -> Generator[EmittedEvents]:
     def keep(message: loguru.Message) -> None:
         captured.append(_captured(message.record))
 
-    sink = add_sink(
-        keep,
-        level="DEBUG",
-        catch=False,
-        filter=lambda record: "event_category" in record["extra"],
-    )
+    def is_event(record: loguru.Record) -> bool:
+        return "event_category" in record["extra"]
+
+    sink = add_sink(keep, level="DEBUG", catch=False, filter=is_event)
     try:
         yield EmittedEvents(captured)
     finally:

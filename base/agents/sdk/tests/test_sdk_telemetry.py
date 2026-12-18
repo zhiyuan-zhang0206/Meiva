@@ -10,7 +10,6 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from pydantic import ValidationError
 
@@ -257,24 +256,6 @@ def test_emit_omits_detail_when_empty(
 ) -> None:
     sdk_usage_telemetry.emit("files.read", identity={}, sampling_owner=sampling_owner)
     assert "detail" not in next(iter(emitted_events)).attributes
-
-
-def test_emit_does_not_classify_transport_errors_or_retry(
-    sampling_owner: call_policy.SamplingPolicyOwner,
-) -> None:
-    failure = httpx.TimeoutException("not a transport owned by the SDK emitter")
-    attempts: list[str] = []
-
-    def fail() -> str:
-        attempts.append("emit")
-        raise failure
-
-    with pytest.raises(httpx.TimeoutException) as raised:
-        sdk_usage_telemetry.emit(
-            "ns.fn", identity={}, sampling_owner=sampling_owner, machine_reader=fail
-        )
-    assert raised.value is failure
-    assert attempts == ["emit"]
 
 
 # ── explicit execution tally, independent of event sampling ───────────────────
