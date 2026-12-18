@@ -123,9 +123,13 @@ def resolve_agent_target(
     writes: HostLocalWrites,
     open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> ExternalAgentRecord | UUID | None:
-    alias = try_parse_agent_alias(target)
-    if alias is not None:
-        if alias > 2**63 - 1:
+    parsed = None
+    if isinstance(target, str):
+        with suppress(ValueError):
+            parsed = UUID(target)
+    if parsed is None:
+        alias = try_parse_agent_alias(target)
+        if alias is None or alias > 2**63 - 1:
             return None
         return _resolve_target_int(
             alias,
@@ -135,16 +139,10 @@ def resolve_agent_target(
             managed_births=managed_births,
             open_db=open_db,
         )
-    if not isinstance(target, str):
-        return None
     with open_db() as conn:
-        if (ext := store.get_by_uuid(conn, target)) is not None:
+        if (ext := store.get_by_uuid(conn, str(parsed))) is not None:
             return ext
         summaries = read_cluster_agent_summaries(conn)
-    try:
-        parsed = UUID(target)
-    except ValueError:
-        return None
     if parsed in provider_roster or (aliases is not None and parsed in aliases.by_agent):
         return parsed
     if any(s.agent_uuid == str(parsed) for s in summaries):

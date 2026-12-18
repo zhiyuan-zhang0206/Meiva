@@ -19,6 +19,9 @@ async def test_mcp_resolves_string_and_integer_aliases(tmp_path: Path) -> None:
             status = await tool_call(client, "get_status", {"agent": str(alias)})
             assert status["uuid"] == uuid
             assert status == await tool_call(client, "get_status", {"agent": alias})
+            assert status == await tool_call(
+                client, "get_status", {"agent": str(uuid).replace("-", "")}
+            )
         sent = await tool_call(
             client,
             "send_message",

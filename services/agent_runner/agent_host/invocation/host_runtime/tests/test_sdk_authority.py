@@ -345,7 +345,7 @@ def _sdk_test_bridge(
         local_node="mini",
         darwin=False,
         clock=lambda: now,
-        allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000017"),
+        allocate_uuid=lambda: UUID("01900000-0000-7000-8000-000000000017"),
         hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
@@ -410,6 +410,10 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 assert await _request(caller, b"alias-status:42") == str(AGENT)
                 assert (
                     await _request(caller, f"alias-status:{ext['alias']}".encode()) == ext["uuid"]
+                )
+                compact_uuid = str(ext["uuid"]).replace("-", "")
+                assert (
+                    await _request(caller, f"alias-status:{compact_uuid}".encode()) == ext["uuid"]
                 )
                 assert (await _request(caller, b"alias-status:43")).endswith("unknown_alias")
                 with bridge.open_db() as conn:

@@ -221,7 +221,7 @@ def setup_bridge_app(
         active.add(entry.agent)
         registered.append(entry)
 
-    uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(500, 580))
+    uuids = iter(UUID(f"01900000-0000-7000-8000-{i:012d}") for i in range(500, 580))
     secrets_iter = iter(f"fixture-secret-{i:032d}" for i in range(1, 50))
     birth = ManagedBirthService(
         state,
