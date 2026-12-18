@@ -911,9 +911,6 @@ root = "scripts/structure/imports/tests"
 root = "scripts/structure/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "scripts/verify/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/agent_host/invocation/host_runtime/capabilities/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1161,11 +1158,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "scripts/tests"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/verify"
 reportAny = "error"
 reportExplicitAny = "error"
 

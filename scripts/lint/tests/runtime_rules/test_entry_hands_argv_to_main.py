@@ -74,7 +74,6 @@ _ENTRIES = [
     ("scripts/lint/no_os_environ.py", None),
     ("scripts/lint/policy_removal.py", None),
     ("scripts/lint/no_terminated_writes.py", None),
-    ("scripts/model_registry/check_model_updates.py", None),
     ("scripts/model_registry/check_plugin_price_drift.py", None),
     ("scripts/model_registry/update_model_pricing.py", None),
     ("scripts/provision/apt_lock.py", None),
