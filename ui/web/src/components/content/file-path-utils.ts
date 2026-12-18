@@ -98,10 +98,6 @@ export function isAudioExtension(ext: string): boolean {
   return AUDIO_EXTENSIONS.includes(ext.toLowerCase());
 }
 
-export function isPdfExtension(ext: string): boolean {
-  return ext.toLowerCase() === ".pdf";
-}
-
 const LINE_RANGE_RE = /#L?(\d+)(?:-L?(\d+))?$/i;
 const NON_FILE_SCHEME_RE = /^(?!file:\/\/)[a-z][a-z0-9+.-]+:/i;
 

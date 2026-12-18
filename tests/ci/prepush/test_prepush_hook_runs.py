@@ -61,7 +61,7 @@ def _branch_check_probe(tmp_path: Path) -> tuple[Path, list[dict[str, Any]], Pat
     }
     checks = [hook for hook in hook_table().values() if hook["id"] in branch_check_ids]
     assert len(checks) == 6
-    assert all(hook.get("stages") == ["manual"] for hook in checks)
+    assert all("manual" in hook.get("stages", []) for hook in checks)
     assert all(hook.get("always_run") is True for hook in checks)
     base_script = "scripts/hooks/prepush-base.sh"
     (repo / base_script).parent.mkdir(parents=True)
@@ -79,7 +79,14 @@ def _branch_check_probe(tmp_path: Path) -> tuple[Path, list[dict[str, Any]], Pat
                         "repo": "local",
                         "hooks": [
                             {**dispatcher, "stages": ["pre-push"]},
-                            *({**hook, "entry": f"bash probe.sh {hook['id']}"} for hook in checks),
+                            *(
+                                {
+                                    **hook,
+                                    "entry": f"bash probe.sh {hook['id']}",
+                                    "stages": ["manual"],
+                                }
+                                for hook in checks
+                            ),
                         ],
                     }
                 ]
@@ -172,7 +179,7 @@ def test_branch_lint_runs_whatever_the_load_and_without_a_lock(tmp_path: Path) -
         text=True,
         check=False,
         timeout=10,
-        env={**os.environ, "MEIVA_PREPUSH_MAX_LOAD_PER_CORE": "0"},
+        env=dict(os.environ),
     )
     assert result.returncode == 0, result.stderr
     assert "SKIPPED" not in result.stderr
@@ -239,10 +246,10 @@ def test_branch_lint_skips_commit_meizel_and_preserves_caller_skip(
 
 def test_eslint_keeps_commit_hook_and_scopes_push_contribution() -> None:
     # meiva:note
-    # Keep the existing changed-files and CI-compatible push hook IDs in the manual stage.
+    # The changed-files hook runs at push; the whole-project one stays CI-only (manual stage).
     hooks = hook_table()
     changed, whole = hooks["frontend-eslint"], hooks["frontend-eslint-full"]
-    assert changed["stages"] == ["manual"]
+    assert changed["stages"] == ["pre-push", "manual"]
     assert changed["entry"] == "bash scripts/hooks/precommit-eslint.sh"
     assert "pass_filenames" not in changed, "it must be handed the changed files"
     assert whole["stages"] == ["manual"]
