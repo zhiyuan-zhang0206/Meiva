@@ -26,7 +26,6 @@ from .outbox import (
     mark_peer_unreachable,
     read_peer_cursor,
 )
-from .summaries import RosterRevisionHub
 from .sync_route import HOST_SYNC_MAX_RESPONSE_BYTES, HOST_SYNC_PATH
 
 _log = logging.getLogger(__name__)
@@ -81,7 +80,6 @@ class HostSyncClient:
     on_external_inbox: Callable[[Sequence[AppliedExternalInbox]], Awaitable[None] | None] | None = (
         None
     )
-    hub: RosterRevisionHub | None = None
     _last_reachable: dict[str, bool] = field(default_factory=dict, init=False, repr=False)
 
     def _read_cursor_seq(self, peer_host: str) -> int:
@@ -181,13 +179,10 @@ class HostSyncClient:
 
         self._record_reachability_transition(target.host, reachable=True)
         await self._emit_synced_inbox(synced_inbox)
-        if total_applied > 0:
-            if self.hub is not None:
-                _ = self.hub.publish()
-            if self.on_change is not None:
-                result = self.on_change(target.host, total_applied)
-                if inspect.isawaitable(result):
-                    await result
+        if total_applied > 0 and self.on_change is not None:
+            result = self.on_change(target.host, total_applied)
+            if inspect.isawaitable(result):
+                await result
         return total_applied
 
     async def sync_all_once(self) -> dict[str, int]:

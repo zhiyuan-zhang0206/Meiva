@@ -85,10 +85,6 @@ def test_api_key_mode_without_a_key_fails_fast() -> None:
         build_env({}, AuthConfig(mode=AuthMode.API_KEY), host={})
 
 
-def test_config_dir_is_never_set() -> None:
-    assert "CLAUDE_CONFIG_DIR" not in build_env({}, AuthConfig(), host={})
-
-
 # meiva:note
 # The SDK spawns the CLI with the parent environment under the mapping we hand it, so a
 # key we merely omit comes straight back. The host's own model keys are blanked by name

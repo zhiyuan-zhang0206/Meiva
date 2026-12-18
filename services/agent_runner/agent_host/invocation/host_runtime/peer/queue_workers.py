@@ -82,15 +82,6 @@ async def run_outbox(
             wake.set()
 
 
-async def monitor_residents(
-    harness: HostHarnessAdapter, stop: asyncio.Event, *, poll_s: float
-) -> None:
-    while not stop.is_set():
-        await harness.quiesce_frozen_residents()
-        with suppress(TimeoutError):
-            _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)
-
-
 def sweep_next(inbox: QueueWake, outbox: QueueWake, offset: int) -> int:
     agents = tuple(inbox.pending)
     for step in range(min(len(agents), _SWEEP_AGENTS)):

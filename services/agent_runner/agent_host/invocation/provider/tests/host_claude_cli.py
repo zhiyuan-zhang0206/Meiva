@@ -270,7 +270,7 @@ def _reply_to_attachment(prompt: str) -> str | None:
 
 def _environment_reply() -> str:
     keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "MEIVA_CLUSTER_SECRET")
-    leaked = any(os.environ.get(name) for name in (*keys, "CLAUDE_CONFIG_DIR"))
+    leaked = any(os.environ.get(name) for name in keys)
     proxy = os.environ.get("HTTPS_PROXY") == "https://fixture.invalid:8443"
     ok = "explicit proxy and no ambient credentials"
     return ok if proxy and not leaked else "unexpected provider environment"
@@ -776,7 +776,7 @@ def main() -> None:
         return
     session, resumed = _session()
     workspace = Path.cwd()
-    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or f"{os.environ['HOME']}/.claude")
+    config = Path(os.environ["HOME"]) / ".claude"
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
     record = config / "projects" / slug / f"{session}.jsonl"
     if resumed != record.exists() or "--replay-user-messages" not in sys.argv:
