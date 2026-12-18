@@ -614,7 +614,7 @@ async def run(
 class ComputerMcpArgs:
     home: Path | None = None
     socket: Path | None = None
-    machine_name: str | None = None
+    machine_name: str = ""
     otlp_endpoint: str | None = None
 
 
@@ -622,12 +622,12 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     parser = argparse.ArgumentParser(description="Shared computer-use MCP daemon")
     _ = parser.add_argument("--home", type=Path, default=None)
     _ = parser.add_argument("--socket", type=Path, default=None)
-    add_launch_arguments(parser)
+    add_launch_arguments(parser, required=True)
     ns = vars(parser.parse_args(argv))
     return ComputerMcpArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
         socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
-        machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else None,
+        machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else "",
         otlp_endpoint=ns["otlp_endpoint"] if isinstance(ns["otlp_endpoint"], str) else None,
     )
 
@@ -648,9 +648,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     env, process_home = _boot_environment(args.home)
-    launch = resolve_launch(
-        machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint, environ=env
-    )
+    launch = resolve_launch(machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint)
     machine = MachineFacts.of(name=launch.machine_name, role=())
     clock = system_clock(env)
     pipeline = build_pipeline(

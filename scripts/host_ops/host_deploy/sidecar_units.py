@@ -85,7 +85,7 @@ def shell_probe(run: Callable[[str], int]) -> Probe:
 
 # The desktop units take their launch facts as flags (`services/desktop/sidecar_launch.py`). A unit
 # rendered before that names them only in its environment; re-rendering adds them to the command
-# line (the machine is the target's node). The environment stays until the sidecars stop reading it.
+# line (the machine is the target's node); the sidecars read only the flags.
 _DESKTOP_KINDS: Final[frozenset[str]] = frozenset({"browser", "browser-mcp", "computer-mcp"})
 
 

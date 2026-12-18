@@ -26,7 +26,11 @@ def test_companion_argv_targets_the_standalone_entry_with_the_explicit_socket(
     tmp_path: Path,
 ) -> None:
     argv = companion_argv(
-        python=sys.executable, home=tmp_path, cdp_port=9333, socket=tmp_path / "m.sock"
+        python=sys.executable,
+        home=tmp_path,
+        cdp_port=9333,
+        socket=tmp_path / "m.sock",
+        launch=["--machine-name", "desk"],
     )
     assert argv[1:3] == ["-m", "services.desktop.browser.mcp_daemon"]
     parsed = parse_mcp_args(argv[3:])
@@ -46,7 +50,7 @@ def test_companion_argv_hands_on_the_units_launch_flags(tmp_path: Path) -> None:
 
 
 def test_mcp_entry_keeps_its_default_socket_without_the_flag() -> None:
-    assert parse_mcp_args([]).socket is None
+    assert parse_mcp_args(["--machine-name", "desk"]).socket is None
 
 
 def test_browser_daemon_accepts_the_optional_mcp_socket(tmp_path: Path) -> None:

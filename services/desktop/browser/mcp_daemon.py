@@ -682,7 +682,7 @@ class BrowserMcpArgs:
     cdp_port: int = FIXED_PORTS["browser"]
     chrome_profile: Path | None = None
     socket: Path | None = None
-    machine_name: str | None = None
+    machine_name: str = ""
     otlp_endpoint: str | None = None
 
 
@@ -694,14 +694,14 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
     _ = parser.add_argument(
         "--socket", type=Path, default=None, help="Listen on this Unix socket path"
     )
-    add_launch_arguments(parser)
+    add_launch_arguments(parser, required=True)
     ns = vars(parser.parse_args(argv))
     return BrowserMcpArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
         cdp_port=ns["cdp_port"] if isinstance(ns["cdp_port"], int) else FIXED_PORTS["browser"],
         chrome_profile=ns["chrome_profile"] if isinstance(ns["chrome_profile"], Path) else None,
         socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
-        machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else None,
+        machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else "",
         otlp_endpoint=ns["otlp_endpoint"] if isinstance(ns["otlp_endpoint"], str) else None,
     )
 
@@ -722,9 +722,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     env, home = _boot_environment(args.home)
-    launch = resolve_launch(
-        machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint, environ=env
-    )
+    launch = resolve_launch(machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint)
     wiring = build_entry_wiring(
         env=env, image=image, home=home, launch=launch, cdp_port=args.cdp_port
     )

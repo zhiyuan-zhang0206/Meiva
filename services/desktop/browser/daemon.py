@@ -340,7 +340,7 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
         default=None,
         help="Also host the Chrome MCP Unix socket service at this path inside this unit",
     )
-    add_launch_arguments(parser)
+    add_launch_arguments(parser, required=False)
     ns = vars(parser.parse_args(argv))
     return BrowserDaemonArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
