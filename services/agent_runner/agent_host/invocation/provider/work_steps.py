@@ -21,7 +21,7 @@ from base.lm.harness import (
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from base.lm.harness.session.transcript.entries import Order
 from base.lm.harness.session.transcript.record_file import scrub
-from base.log.redaction import redact_text
+from base.log.secret_text import redact_text
 
 _BODY_LIMIT = 32_768
 
