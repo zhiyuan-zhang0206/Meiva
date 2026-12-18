@@ -14,7 +14,6 @@ from base.packages.tests.model_catalog import model_catalog as model_catalog
 from meiva.sdk_surface.pure.caller.identity_plan import native_harness_refusal
 from meiva.self.lifecycle_plans import (
     compact_notice,
-    stored_harness_refusal,
 )
 
 
@@ -37,23 +36,6 @@ def test_the_attach_refusal_points_an_external_harness_to_its_own_read_tools() -
     refused = native_harness_refusal("codex", "attach")
     assert refused is not None
     assert "read tools" in refused
-
-
-def test_a_missing_row_refuses_nothing() -> None:
-    assert stored_harness_refusal("compact", None) is None
-
-
-def test_the_stored_harness_is_judged_like_the_others() -> None:
-    assert stored_harness_refusal("compact", ("meiva",)) is None
-    refused = stored_harness_refusal("compact", ("codex",))
-    assert refused is not None
-    assert "'codex'" in refused
-
-
-def test_a_row_with_no_harness_is_judged_by_its_text() -> None:
-    refused = stored_harness_refusal("compact", (None,))
-    assert refused is not None
-    assert "'None'" in refused
 
 
 def test_a_compaction_reports_only_the_length_of_its_summary() -> None:

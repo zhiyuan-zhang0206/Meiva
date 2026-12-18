@@ -43,7 +43,7 @@ def graph_light() -> dict[str, object]:
 def stateless_request() -> dict[str, object]:
     import tempfile
 
-    from agent.execution.protocol import read_request
+    from agent.execution.protocol import read_request_deferring_report
 
     req = Path(tempfile.mkdtemp(prefix="lazy-child-")) / "req-x.json"
     req.write_text(
@@ -61,7 +61,7 @@ def stateless_request() -> dict[str, object]:
         ),
         encoding="utf-8",
     )
-    payload = read_request(req)
+    payload, _ = read_request_deferring_report(req)
     serde = sorted(
         name
         for name in sys.modules
@@ -149,9 +149,9 @@ def plugin_surface_load() -> dict[str, object]:
 
 
 def stateful_request_raw(req: str) -> dict[str, object]:
-    from agent.execution.protocol import read_request
+    from agent.execution.protocol import read_request_deferring_report
 
-    payload = read_request(Path(req))
+    payload, _ = read_request_deferring_report(Path(req))
     return {
         "state": payload.state,
         "raw": payload.state_raw is not None,
@@ -192,10 +192,10 @@ class _ImportingModuleName(str):
 def child_state_lazy(req: str, mutate_module_names: str) -> dict[str, object]:
     import meiva
     from agent.execution import child as exec_child
-    from agent.execution.protocol import read_request
+    from agent.execution.protocol import read_request_deferring_report
 
     child = exec_child.import_runtime(0.0)  # the child boot's step that binds the SDK
-    payload = read_request(Path(req))
+    payload, _ = read_request_deferring_report(Path(req))
     meiva.ensure_sdk_surface_installed()
     boot = _snapshot("boot")
     exec_child.build_state_slot(child, payload)
@@ -215,10 +215,10 @@ def child_state_lazy(req: str, mutate_module_names: str) -> dict[str, object]:
 def child_cwd_set_first_touch(req: str, arg: str) -> dict[str, object]:
     import meiva
     from agent.execution import child as exec_child
-    from agent.execution.protocol import read_request
+    from agent.execution.protocol import read_request_deferring_report
 
     child = exec_child.import_runtime(0.0)  # the child boot's step that binds the SDK
-    payload = read_request(Path(req))
+    payload, _ = read_request_deferring_report(Path(req))
     meiva.ensure_sdk_surface_installed()
     exec_child.build_state_slot(child, payload)
 
