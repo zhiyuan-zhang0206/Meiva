@@ -159,11 +159,11 @@ async def test_a_cli_turn_is_unread_and_the_last_message(tmp_path: Path) -> None
     _ = submit_chat(writes, "one")
     assert await turns.run_next(AGENT) is not None
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        seen = read_chat_view(conn).seen_id
+        seen = read_chat_view(conn, born_displayed=True).seen_id
     _cli_turn(writes, "later")
 
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        view = read_chat_view(conn)
+        view = read_chat_view(conn, born_displayed=True)
     assert view.unread and view.seen_id == seen
     latest = await turns.read_latest_reply(AGENT, authorize=lambda _trust, _state: None)
     assert latest == "answer later"

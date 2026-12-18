@@ -104,7 +104,7 @@ from .interactions.timeline_turn import (
     with_cli_turns,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
-from .peer.agent_label import LabelledPlacement, labelled_placement
+from .peer.agent_label import LabelledPlacement, birth_displays, labelled_placement
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
@@ -197,6 +197,7 @@ class LocalRoutes:
     on_user_send: UserSendObserver | None = None
     commands: HostCommands | None = None
     labels: OperatorLabels = field(default_factory=OperatorLabels)
+    birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
     runtime: RouteHandler | None = None
     _roster: RosterCache[LabelledPlacement] = field(default_factory=RosterCache, init=False)
 
@@ -426,11 +427,12 @@ class LocalRoutes:
         self, request: ChatViewSubmission, generation: int, authorize: HostScopeCheck
     ) -> JSONAnswer:
         agent = self.require_agent(request.agent)
+        born = self.birth_displays(agent)
         with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
             conn,
             _,
         ):
-            view = write_chat_view(conn, self.local_principal, request.command)
+            view = write_chat_view(conn, self.local_principal, request.command, born_displayed=born)
         return _json(
             200,
             {
@@ -610,7 +612,7 @@ class LocalRoutes:
                         generation=placement.generation,
                         harness=harness.value,
                         node=self.writes.node.local_node,
-                        display_to_user=birth is None or birth.display_to_user,
+                        display_to_user=self.birth_displays(agent),
                         alias=alias,
                         label=label,
                     ).model_dump(mode="json")
