@@ -1,4 +1,5 @@
-exports = ["instance.py"]
+exports = ["host_lifecycle.py", "instance.py"]
 
 [purity]
 "__init__.py" = "strict"
+"host_lifecycle.py" = "strict"

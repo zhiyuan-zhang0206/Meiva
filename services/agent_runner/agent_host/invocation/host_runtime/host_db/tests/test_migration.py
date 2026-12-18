@@ -247,7 +247,7 @@ def test_v9_to_v10_migrates_owner_number_tables_and_schedule_generations(tmp_pat
     db_path = state_dir / "host.db"
     _seed_v9_host_db(db_path)
 
-    assert HOST_SCHEMA_VERSION == 15
+    assert HOST_SCHEMA_VERSION == 16
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
     _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z")
 

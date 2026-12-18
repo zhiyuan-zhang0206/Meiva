@@ -8,6 +8,7 @@ exports = [
     "external_steps.py",
     "external_subscriptions.py",
     "external_work_steps.py",
+    "lifecycle.py",
     "migrate.py",
     "outbox.py",
     "schema.py",
@@ -26,10 +27,11 @@ exports = [
 "external_steps.py" = ["outbox.py"]
 "external_subscriptions.py" = ["outbox.py"]
 "external_work_steps.py" = ["outbox.py"]
+"lifecycle.py" = ["migrate.py", "usage_balances.py"]
 "migrate.py" = ["schema.py"]
 "outbox.py" = ["external_sync_apply.py"]
 "summaries.py" = ["outbox.py"]
 "sync_client.py" = ["migrate.py", "outbox.py", "summaries.py", "sync_route.py"]
 "sync_route.py" = ["migrate.py", "outbox.py"]
 "usage_balances.py" = ["outbox.py"]
-"tests" = ["attention.py", "external_agents.py", "external_runtime_state.py", "external_work_steps.py", "migrate.py", "outbox.py", "schema.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]
+"tests" = ["attention.py", "external_agents.py", "external_runtime_state.py", "external_work_steps.py", "lifecycle.py", "migrate.py", "outbox.py", "schema.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]
