@@ -8,7 +8,7 @@ exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover
 "single_origin.py" = ["cutover_bootstrap.py", "fleet_config.py", "owner_only.py"]
 "__init__.py" = ["contracts.py", "fleet.py", "node_deploy.py", "plist.py"]
 "__main__.py" = ["cli.py"]
-"cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py"]
+"cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py", "plist.py"]
 "deploy_report.py" = ["contracts.py", "fleet_config.py"]
 "fleet.py" = ["fleet_config.py"]
 "plist.py" = ["fleet_config.py"]
@@ -25,3 +25,4 @@ exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover
 "tailscale_keeper.py" = { kinds = ["argv", "clock"], why = "one-shot installer CLI parses argv and stamps its run id with the UTC clock" }
 "node_deploy.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "host self-deploy and rollback CLI parses subcommands, reads UTC timestamps for release IDs and timeouts, resolves default home paths, and runs detached activation/launchctl commands" }
 "cutover_bootstrap.py" = { kinds = ["argv", "environ", "pid", "random"], why = "one-shot cutover CLI parses argv, resolves the local user from the process identity, stages bundles in a fresh temp directory, and mints the cluster peer token" }
+"plist.py" = { kinds = ["clock", "pid"], why = "the prepare-time host preflight stamps the Claude login probe with the UTC clock and names the account launchd gives the host, which the Claude Code CLI keys its login by" }

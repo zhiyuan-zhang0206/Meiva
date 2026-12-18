@@ -34,7 +34,7 @@ from .fs_ops import (
 from .launchd import bootstrap_launchd_agent
 from .node_deploy import read_configured_token_file
 from .plist import deploy_plist_label, render_deploy_plist
-from .staging import prepare_peer_release, stream_bundle_to_disk
+from .staging import copy_local_bundle, prepare_peer_release, stream_bundle_to_disk
 from .updater import write_activate_spec
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
@@ -135,6 +135,24 @@ class PeerDeployService:
         bundle_kind: Literal["full", "delta"],
         dest_tar: Path,
     ) -> None:
+        expected_sha, expected_bytes = (
+            (announcement.delta_bundle_sha256, announcement.delta_bundle_bytes)
+            if bundle_kind == "delta"
+            else (announcement.bundle_sha256, announcement.bundle_bytes)
+        )
+        if expected_sha is None:
+            raise ValueError(f"Announcement missing sha256 for {bundle_kind} bundle")
+        if announcement.source_node == self.local_node:
+            layout = HostLayout(self.host_home.resolve())
+            source = layout.deploy_artifacts_dir / announcement.release_id / f"{bundle_kind}.bundle"
+            await asyncio.to_thread(
+                copy_local_bundle,
+                source,
+                dest_tar,
+                expected_sha256=expected_sha,
+                expected_bytes=expected_bytes,
+            )
+            return
         if self.http_client is None or self.sign is None:
             raise RuntimeError("peer http client and signer are required to fetch bundles")
         endpoint = self.endpoints.get(announcement.source_node)
@@ -157,14 +175,6 @@ class PeerDeployService:
             nonce=self.mint_nonce(),
         )
         signed = sign_deploy_action(req, self.sign, signer_kind="node", signer_node=self.local_node)
-        if bundle_kind == "delta":
-            expected_sha = announcement.delta_bundle_sha256
-            expected_bytes = announcement.delta_bundle_bytes
-        else:
-            expected_sha = announcement.bundle_sha256
-            expected_bytes = announcement.bundle_bytes
-        if expected_sha is None:
-            raise ValueError(f"Announcement missing sha256 for {bundle_kind} bundle")
         await stream_bundle_to_disk(
             self.http_client,
             url,

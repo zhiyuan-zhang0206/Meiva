@@ -205,6 +205,46 @@ def bootstrap_launchd_agent(
         raise RuntimeError(f"launchctl bootstrap failed for {target}: {output.strip()}")
 
 
+def reload_launchd_agent(
+    *,
+    uid: int,
+    label: str,
+    plist_path: Path,
+    run_subprocess: SubprocessRunner,
+    sleep: Sleep,
+    monotonic: Monotonic,
+    exit_timeout_s: float = 60.0,
+    phase: PhaseScope = _no_phase,
+) -> None:
+    """Boot the job out, wait for its process to exit, and bootstrap it again from `plist_path`.
+
+    launchd keeps a job's arguments and environment from load time, and a signal restart respawns
+    that cached job; only a bootout and bootstrap makes it run what the plist file now says.
+    """
+    domain = f"gui/{uid}"
+    target = f"{domain}/{label}"
+    with phase("bootout"):
+        old_pid = query_launchctl_pid(target, run_subprocess)
+        _ = run_subprocess(["launchctl", "bootout", target], None)
+        deadline = monotonic() + max(0.0, exit_timeout_s)
+        while old_pid is not None and run_subprocess(["kill", "-0", str(old_pid)], None)[0] == 0:
+            if monotonic() >= deadline:
+                _log.warning("%s (pid=%d) still runs after bootout", target, old_pid)
+                break
+            sleep(_DEFAULT_POLL_S)
+    with phase("bootstrap"):
+        output = ""
+        for attempt in range(10):
+            code, output = run_subprocess(["launchctl", "bootstrap", domain, str(plist_path)], None)
+            if code == 0:
+                break
+            if attempt < 9:
+                sleep(1.0)
+        else:
+            raise RuntimeError(f"launchctl bootstrap failed for {target}: {output.strip()}")
+        _ = run_subprocess(["launchctl", "kickstart", target], None)
+
+
 def bootout_launchd_agent(
     *,
     uid: int,
