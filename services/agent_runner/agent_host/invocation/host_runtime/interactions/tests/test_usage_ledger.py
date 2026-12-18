@@ -50,11 +50,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage
     HostUsageLedgerService,
     query_usage_window,
 )
+from services.agent_runner.agent_host.invocation.host_turn_facts import start_turn_timing
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     ensure_turn_schema,
     set_running,
     settle_turn,
-    start_turn_timing,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,

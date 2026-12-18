@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -16,6 +17,10 @@ from base.agents.inbox.sqlite_store import (
     read_inbound_fact,
     read_inbound_facts,
 )
+from services.agent_runner.agent_host.invocation.host_turn_facts import (
+    record_turn_output,
+    start_turn_timing,
+)
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     accept_steered_turn,
     ensure_turn_schema,
@@ -31,6 +36,8 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 
+_NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+
 
 def test_host_work_steps_are_scoped_ordered_and_durable(tmp_path: Path) -> None:
     database = tmp_path / "agent.db"
@@ -42,13 +49,13 @@ def test_host_work_steps_are_scoped_ordered_and_durable(tmp_path: Path) -> None:
         with conn:
             _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY)")
             _ = conn.execute("INSERT INTO host_turns (inbox_id) VALUES (11), (12)")
-            assert write_work_step(conn, 5, 11, first)
-            assert write_work_step(conn, 5, 11, second)
-            assert not write_work_step(conn, 5, 11, first)
-            assert write_work_step(conn, 5, 11, finished)
-            assert not write_work_step(conn, 5, 11, finished)
-            assert write_work_step(conn, 6, 11, first)
-            assert write_work_step(conn, 5, 12, first)
+            assert write_work_step(conn, 5, 11, first, now=_NOW)
+            assert write_work_step(conn, 5, 11, second, now=_NOW)
+            assert not write_work_step(conn, 5, 11, first, now=_NOW)
+            assert write_work_step(conn, 5, 11, finished, now=_NOW)
+            assert not write_work_step(conn, 5, 11, finished, now=_NOW)
+            assert write_work_step(conn, 6, 11, first, now=_NOW)
+            assert write_work_step(conn, 5, 12, first, now=_NOW)
     with closing(sqlite3.connect(database)) as conn:
         assert read_work_steps(conn, 5, [11]) == {11: (finished, second)}
         assert read_work_steps(conn, 5, [11, 12]) == {11: (finished, second), 12: (first,)}
@@ -81,13 +88,14 @@ def test_host_work_steps_sort_by_ordinal_and_migrate_legacy_table(tmp_path: Path
         assert read_work_steps(conn, 0, [1]) == {1: (tool,)}
         with conn:
             _ = conn.execute("BEGIN")
-            assert write_work_step(conn, 0, 1, tool_done, ordinal=1)
-            assert write_work_step(conn, 0, 1, thought, ordinal=0)
+            assert write_work_step(conn, 0, 1, tool_done, now=_NOW, ordinal=1)
+            assert write_work_step(conn, 0, 1, thought, now=_NOW, ordinal=0)
             assert write_work_step(
                 conn,
                 0,
                 1,
                 tool_done.model_copy(update={"payload": "ls -la"}),
+                now=_NOW,
                 ordinal=99,
             )
         assert [item.item_id for item in read_work_steps(conn, 0, [1])[1]] == ["thought", "tool"]
@@ -112,7 +120,7 @@ def _seed_steered_and_interrupted_turns(
     f77 = read_inbound_fact(conn, agent, add_fact("k77", "Steered 77"))
     assert f73 is not None and f75 is not None and f76 is not None and f77 is not None
     t73 = set_running(conn, f73, generation=0)
-    assert write_work_step(conn, 0, t73.inbox_id, interrupted_step, ordinal=0)
+    assert write_work_step(conn, 0, t73.inbox_id, interrupted_step, now=_NOW, ordinal=0)
     _ = settle_turn(
         conn,
         t73,
@@ -134,8 +142,8 @@ def _seed_steered_and_interrupted_turns(
     reserve_steered_turn(conn, t75, t77)
     accept_steered_turn(conn, t76)
     accept_steered_turn(conn, t77)
-    assert write_work_step(conn, 0, t75.inbox_id, step1, ordinal=0)
-    assert write_work_step(conn, 0, t75.inbox_id, step2, ordinal=1)
+    assert write_work_step(conn, 0, t75.inbox_id, step1, now=_NOW, ordinal=0)
+    assert write_work_step(conn, 0, t75.inbox_id, step2, now=_NOW, ordinal=1)
     return t73.inbox_id, t75.inbox_id, t76.inbox_id, t77.inbox_id
 
 
@@ -163,3 +171,32 @@ def test_timeline_entries_link_steered_cohorts_and_preserve_interrupted_work(
         tail_by_id = {entry.fact.receipt.inbox_id: entry for entry in tail_entries}
         assert [item.item_id for item in tail_by_id[id76].work_steps] == ["s1", "s2"]
         assert tail_by_id[id77].work_steps == ()
+
+
+def test_a_timing_table_from_before_output_times_gains_them_and_old_rows_read_unknown(
+    tmp_path: Path,
+) -> None:
+    later = _NOW.replace(minute=5)
+    with closing(sqlite3.connect(tmp_path / "agent.db")) as conn:
+        with conn:
+            _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY)")
+            _ = conn.execute("INSERT INTO host_turns (inbox_id) VALUES (1), (2)")
+            _ = conn.execute("""
+                CREATE TABLE host_turn_timing (
+                    inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
+                    started_at TEXT NOT NULL,
+                    ended_at TEXT
+                ) STRICT
+            """)
+            _ = conn.execute(
+                "INSERT INTO host_turn_timing VALUES (1, '2026-12-17T00:00:00+00:00', NULL)"
+            )
+            start_turn_timing(conn, 2, _NOW)
+            step = TimelineItem(item_id="s", kind="agent_code", payload="ls")
+            assert write_work_step(conn, 0, 2, step, now=_NOW)
+            assert not write_work_step(conn, 0, 2, step, now=later)
+            record_turn_output(conn, 2, later)
+        rows = conn.execute(
+            "SELECT inbox_id, first_output_at, last_output_at FROM host_turn_timing ORDER BY 1"
+        ).fetchall()
+    assert rows == [(1, None, None), (2, _NOW.isoformat(), later.isoformat())]

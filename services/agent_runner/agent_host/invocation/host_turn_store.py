@@ -9,8 +9,10 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
 from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
-from services.agent_runner.agent_host.invocation.host_turn_failure_detail import (
+from services.agent_runner.agent_host.invocation.host_turn_facts import (
+    read_turn_timings,
     record_failure_detail,
+    record_turn_output,
     with_failure_detail,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -73,13 +75,6 @@ CREATE TABLE IF NOT EXISTS host_turn_work_items (
     UNIQUE (generation, inbox_id, item_id)
 ) STRICT
 """
-_TIMING_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_turn_timing (
-    inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
-    started_at TEXT NOT NULL,
-    ended_at TEXT
-) STRICT
-"""
 
 
 def _has_column(conn: Connection, table: str, column: str) -> bool:
@@ -105,8 +100,10 @@ def write_work_step(
     inbox_id: int,
     item: TimelineItem,
     *,
+    now: datetime,
     ordinal: int | None = None,
 ) -> bool:
+    """Project one work item of a running turn; a changed item is turn output at `now`."""
     if not conn.in_transaction:
         raise ValueError("A Chat work item requires the current turn transaction")
     _ensure_work_schema(conn)
@@ -122,7 +119,10 @@ def write_work_step(
         """,
         (inbox_id, generation, item.item_id, item.model_dump_json(exclude_none=True), ordinal),
     )
-    return cursor.rowcount == 1
+    if cursor.rowcount != 1:
+        return False
+    record_turn_output(conn, inbox_id, now)
+    return True
 
 
 def read_work_steps(
@@ -158,47 +158,6 @@ def read_work_steps(
 def _table_exists(conn: Connection, name: str) -> bool:
     query = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?"
     return conn.execute(query, (name,)).fetchone() is not None
-
-
-def start_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
-    _ = migrate_agent_db(conn)
-    _ = conn.execute(_TIMING_SCHEMA)
-    _ = conn.execute(
-        "INSERT INTO host_turn_timing (inbox_id, started_at) VALUES (?, ?)",
-        (inbox_id, now.astimezone(UTC).isoformat()),
-    )
-
-
-def end_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
-    if _table_exists(conn, "host_turn_timing"):
-        _ = conn.execute(
-            "UPDATE host_turn_timing SET ended_at = ? WHERE inbox_id = ? AND started_at <= ?",
-            (now.astimezone(UTC).isoformat(), inbox_id, now.astimezone(UTC).isoformat()),
-        )
-
-
-def read_turn_timings(
-    conn: Connection, inbox_ids: Sequence[int]
-) -> dict[int, tuple[str, str | None]]:
-    if not inbox_ids or not _table_exists(conn, "host_turn_timing"):
-        return {}
-    rows = object_sequence(
-        conn.execute(
-            """
-        SELECT inbox_id, started_at, ended_at FROM host_turn_timing
-        WHERE inbox_id IN (SELECT value FROM json_each(?))
-        """,
-            (json.dumps(tuple(inbox_ids)),),
-        ).fetchall()
-    )
-    result: dict[int, tuple[str, str | None]] = {}
-    for row in rows:
-        match row:
-            case (int() as inbox_id, str() as start, (str() | None) as end):
-                result[inbox_id] = (start, end)
-            case _:
-                raise ValueError("Invalid Chat work timing row")
-    return result
 
 
 def record_directory_activity(conn: Connection, happened_at: datetime) -> None:

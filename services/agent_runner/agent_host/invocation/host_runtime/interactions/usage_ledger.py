@@ -23,10 +23,8 @@ from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.lm.reasoning import extract_reasoning_tokens
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_native import read_native_turn_messages
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    has_turn_schema,
-    read_turn_timings,
-)
+from services.agent_runner.agent_host.invocation.host_turn_facts import read_turn_timings
+from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
     HostTurnFailure,
