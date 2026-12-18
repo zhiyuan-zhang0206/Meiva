@@ -295,7 +295,7 @@ class ClaudeBalanceSource(StrictJSON):
     agent: UUID
 
 
-class _NodeBootstrap[AgentT: RouteConfig](StrictJSON):
+class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
     node: str
     cluster: str
     operator_key: HexKey
@@ -337,13 +337,13 @@ class _DeployAgent(_ConfiguredRoute):
     model_config = ConfigDict(extra="ignore")
 
 
-class DeployNodeConfig(_NodeBootstrap[_DeployAgent]):
+class DeployHostConfig(_HostBootstrap[_DeployAgent]):
     """The host bootstrap and placement roster read by deployment."""
 
     model_config = ConfigDict(extra="ignore")
 
 
-class NodeConfig(_NodeBootstrap[AgentConfig]):
+class NodeConfig(_HostBootstrap[AgentConfig]):
     claude: Path | None = None
     codex: Path | None = None
     antigravity: Path | None = None
@@ -470,20 +470,20 @@ def read_config(path: Path, *, home: Path) -> NodeConfig:
     return config_from_host_json(raw, read_stored_registry(registry_database(home)), home=home)
 
 
-def read_deploy_config(path: Path, *, home: Path) -> DeployNodeConfig:
+def read_deploy_config(path: Path, *, home: Path) -> DeployHostConfig:
     """Read the host bootstrap and roster structure without loading Agent provider settings."""
     raw = read_host_json(path, home=home)
     stored = read_stored_registry(registry_database(home), normalize_agents=False)
-    return DeployNodeConfig.model_validate_json(
-        _node_config_json(raw, stored, home=home, normalize_agents=False)
+    return DeployHostConfig.model_validate_json(
+        _host_config_json(raw, stored, home=home, normalize_agents=False)
     )
 
 
 def config_from_host_json(raw: bytes, stored: StoredRegistry | None, *, home: Path) -> NodeConfig:
-    return NodeConfig.model_validate_json(_node_config_json(raw, stored, home=home))
+    return NodeConfig.model_validate_json(_host_config_json(raw, stored, home=home))
 
 
-def _node_config_json(
+def _host_config_json(
     raw: bytes, stored: StoredRegistry | None, *, home: Path, normalize_agents: bool = True
 ) -> str:
     document = host_json_document(raw, home=home, normalize_agents=normalize_agents)

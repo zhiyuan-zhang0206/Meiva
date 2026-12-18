@@ -10,7 +10,7 @@ from pydantic import TypeAdapter
 
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 
-from .registry_store import NODE_KEY, REGISTRY_FIELDS, without_retired_node_config
+from .registry_store import REGISTRY_FIELDS, without_retired_node_config
 
 _JSON_OBJECT = TypeAdapter(dict[str, object])
 # The node bootstrap: what must be known before host.db opens, what deploy tooling reads while the
@@ -50,11 +50,7 @@ def host_json_document(
     carry the registry fields, as the input of the import every host start runs.
     """
     # An older release's schedule keys read as absent; the host drops them on its first start.
-    document = _json_object(raw)
-    if normalize_agents:
-        document = without_retired_node_config(document)
-    else:
-        _ = document.pop(NODE_KEY, None)
+    document = without_retired_node_config(_json_object(raw), normalize_agents=normalize_agents)
     full = "agents" in document
     for key in document:
         if key in HOST_BOOTSTRAP_FIELDS or (full and key in REGISTRY_FIELDS):

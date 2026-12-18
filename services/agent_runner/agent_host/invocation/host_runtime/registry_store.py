@@ -146,11 +146,13 @@ def _same(value: object, default: object) -> bool:
     return type(value) is type(default) and value == default
 
 
-def without_retired_node_config(document: Mapping[str, object]) -> dict[str, object]:
+def without_retired_node_config(
+    document: Mapping[str, object], *, normalize_agents: bool = True
+) -> dict[str, object]:
     """A node configuration object without `machine_schedules` and the retired Agent keys."""
     kept = {key: value for key, value in document.items() if key != NODE_KEY}
     entries = kept.get("agents")
-    if entries is not None:
+    if normalize_agents and entries is not None:
         kept["agents"] = [without_agent_keys(entry) for entry in _OBJECTS.validate_python(entries)]
     return kept
 
