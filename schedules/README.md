@@ -85,7 +85,9 @@ the host loaded.
   name creates none and logs why.
 - An existing one gets the release's description, trigger and timeout. It keeps its enabled state
   and the zone it was created in, and an enabled one is rescheduled when its trigger changed.
-- A built-in the release no longer ships is deleted.
+- A built-in the release no longer ships is deleted if the release created it, it is disabled
+  and it never ran. One an operator enabled, or one that ran, is kept with the reason in
+  `last_error` and a log warning; the operator stops and deletes it.
 
 A built-in whose script the running release does not ship is refused at its slot, with the reason
 in `last_error`. The earlier resync-from-repo rule is recorded in

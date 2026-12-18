@@ -84,3 +84,39 @@ def test_rows_that_are_not_builtins_are_left_alone(conn: sqlite3.Connection) -> 
     done = reconcile_builtins(conn, [], timezone="UTC", now=_T0)
     assert done == BuiltinsReconciled((), (), ())
     assert list(_rows(conn)) == ["own"]
+
+
+def test_a_dropped_builtin_an_operator_enabled_is_kept_with_the_reason(
+    conn: sqlite3.Connection,
+) -> None:
+    _ = reconcile_builtins(conn, [_DAILY, _POLL], timezone="UTC", now=_T0)
+    [daily] = [row for row in read_schedules(conn) if row.name == "daily"]
+    set_schedule_enabled(conn, daily.id, next_fire_at=_T0, now=_T0)
+
+    done = reconcile_builtins(conn, [], timezone="UTC", now=_T0)
+
+    assert done == BuiltinsReconciled((), (), ("poll",), ("daily",))
+    [kept] = read_schedules(conn)
+    assert kept.name == "daily" and kept.enabled
+    assert kept.last_error is not None and "no longer shipped" in kept.last_error
+
+
+def test_a_dropped_builtin_that_ran_is_kept_even_when_disabled(conn: sqlite3.Connection) -> None:
+    _ = reconcile_builtins(conn, [_DAILY], timezone="UTC", now=_T0)
+    _ = conn.execute("UPDATE schedules SET last_fired_at = '2026-12-18T00:00:00+00:00'")
+
+    done = reconcile_builtins(conn, [], timezone="UTC", now=_T0)
+
+    assert done == BuiltinsReconciled((), (), (), ("daily",))
+    assert [row.name for row in read_schedules(conn)] == ["daily"]
+
+
+def test_a_builtin_ref_the_release_did_not_create_is_never_deleted(
+    conn: sqlite3.Connection,
+) -> None:
+    _ = reconcile_builtins(conn, [_DAILY], timezone="UTC", now=_T0)
+    _ = conn.execute("UPDATE schedules SET created_by = 'operator'")
+
+    done = reconcile_builtins(conn, [], timezone="UTC", now=_T0)
+
+    assert done.deleted == () and done.kept == ("daily",)
