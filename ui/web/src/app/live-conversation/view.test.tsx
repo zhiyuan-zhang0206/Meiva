@@ -84,7 +84,11 @@ it("shows the answer without a separate success status", async () => {
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
 });
 
-it.each([false, true])("shows current attached Working with completed native work: %s", async (history) => {
+it.each([
+  { history: false, failedRefreshes: 0 },
+  { history: true, failedRefreshes: 1 },
+  { history: true, failedRefreshes: 4 },
+])("updates attached Working after $failedRefreshes failed head refreshes", async ({ history, failedRefreshes }) => {
   const row: LiveChatAgent = { ...agent, harness: "antigravity", capabilities: { submit: true, stop: false } };
   function AttachedTimeline({ client }: { client: LiveChatClient }) {
     const turn = useLiveConversation(row, client, null);
@@ -98,22 +102,29 @@ it.each([false, true])("shows current attached Working with completed native wor
   };
   let status: LiveTimelinePage["attached_run_status"] = "running";
   let publish: ((frame: LiveChatFrame) => void) | undefined;
+  let refreshAttempts = 0;
   renderTurn(acknowledged, {
     Surface: AttachedTimeline,
     row,
     subscribe: (emit) => { publish = emit; },
-    timeline: () => Promise.resolve({
-      entries: history ? [work, acknowledged] : [acknowledged],
-      next_before_id: null,
-      attached_run_status: status,
-    }),
+    timeline: () => {
+      if (status === "idle" && refreshAttempts++ < failedRefreshes) {
+        return Promise.reject(new ApiError(503, "Temporary timeline failure"));
+      }
+      return Promise.resolve({
+        entries: history ? [work, acknowledged] : [acknowledged],
+        next_before_id: null,
+        attached_run_status: status,
+      });
+    },
   });
   expect(await screen.findAllByText("Working", { exact: true })).toHaveLength(1);
   if (history) expect(screen.getByText("Worked", { exact: true })).toBeTruthy();
 
   status = "idle";
   act(() => publish?.({ kind: "timeline_head" }));
-  await waitFor(() => expect(screen.queryByText("Working", { exact: true })).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Working", { exact: true })).toBeNull(), { timeout: 3_000 });
+  expect(refreshAttempts).toBe(Math.min(failedRefreshes + 1, 4));
   if (history) expect(screen.getByText("Worked", { exact: true })).toBeTruthy();
 });
 

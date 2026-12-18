@@ -155,9 +155,17 @@ export function useLiveConversation(
       queryFn: ({ signal }) => readPage(null, signal),
       staleTime: 0,
       gcTime: 0,
-      retry: false,
+      retry: (failures, error) => failures < 3 && (!(error instanceof ApiError) || error.retryable),
+      retryDelay: (attempt) => 250 * 2 ** attempt,
     }).catch(() => undefined);
-    if (!head) return;
+    if (!head) {
+      queryClient.setQueryData<InfiniteData<LiveTimelinePage>>(key, (current) => {
+        const [previous, ...older] = current?.pages ?? [];
+        if (!current || previous?.attached_run_status !== "running") return current;
+        return { ...current, pages: [{ ...previous, attached_run_status: "unavailable" }, ...older] };
+      });
+      return;
+    }
     const loadingOlder = olderRead.current;
     if (loadingOlder?.scope === scope) await loadingOlder.done;
     queryClient.setQueryData<InfiniteData<LiveTimelinePage & { serverClockOffsetMs?: number }>>(key, (current) => {
