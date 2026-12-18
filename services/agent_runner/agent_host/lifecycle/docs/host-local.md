@@ -592,19 +592,20 @@ binds only the Tailscale (protected peer network) address.
 
 The ingress finds the host of an Agent that is not local by asking every peer for the
 Agents it hosts (`/host-local/operator-peer-directory`), remembers the answer, and
-forwards the call to that Node with the placement generation the frontend saw. The
-destination answers only for an Agent it currently hosts at that generation and
-reports `404` or `409` otherwise, so a moved Agent is looked up again.
+forwards the call to that Node. The destination answers only for an Agent its
+registry names it the host of (`host_agent_registry.host_node`) and otherwise
+refuses with a wrapped `404` carrying `"code": "not_home"` and the `host_node` it
+knows, so a moved Agent is looked up again.
 
 A caller that names only the Agent (the CLI, or `GET /api/agents/{uuid}/questions` and
-`/steps` without `?generation=`) leaves the owner and the generation to the host
+`/steps` without `?generation=`) leaves finding the Agent's host to the ingress
 (`interactions/operator_routing/current_placement.py`): an External MCP Agent answers from the bridge,
-an Agent another Node hosts is forwarded with the generation the directory holds, and
-a local Agent is served at its current local placement generation. When a peer refuses
-such a call because the directory's generation is stale, nothing was applied there, so
-the ingress refreshes the directory and asks once more instead of returning a conflict
-the caller cannot resolve. A pinned generation (an open Chat view) is never retried
-against a newer placement.
+an Agent another Node hosts is forwarded to the host the directory holds, and
+a local Agent is served locally. When a peer refuses a call with `not_home`, nothing
+was applied there, so the ingress refreshes the directory and asks once more instead of
+returning a refusal the caller cannot resolve; Agent calls between hosts follow the same
+rule on HTTP `421 not_home`. The placement generation is legacy and always 0; a
+`?generation=` pin from an open Chat view is still accepted and must be 0.
 
 An operator label (`meiva agents label`, `POST /api/agents/{ref}/label`) follows the same
 routing: the host that runs the Agent is the only writer and stores it in the Agent's

@@ -21,6 +21,7 @@ from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.signing import KEYS, signed_membership
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -130,6 +131,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent, entry.chain())
+        record_local(writes.node.node_database, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 
@@ -683,6 +685,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent, entry.chain())
+        record_local(writes.node.node_database, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 

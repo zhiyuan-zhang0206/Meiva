@@ -6,9 +6,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+)
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.cluster.authority.generation import PLACEMENT_GENERATION, require_generation_zero
 from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     body_digest,
@@ -22,22 +27,26 @@ INBOX_ACK = "inbox.ack"
 MAX_AGENT_MESSAGE_BODY_BYTES = 256 * 1024
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+# A legacy placement generation on the peer wire. A receiver accepts it absent or 0 and refuses
+# any other value (`unsupported_generation`); a sender still sends 0, which older receivers require.
+Generation = Annotated[int, Field(ge=0, le=MAX_SEQ)]
 
 
 class PeerInbound(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     agent: str
-    routed_generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
+    routed_generation: Generation | None = None
     operation_key: str
     kind: str
     content: str
     payload_json: str | None = None
 
     def inbound(self, principal: OriginPrincipal) -> InboundRequest:
+        require_generation_zero(self.routed_generation)
         return InboundRequest(
             parse_agent_uuid(self.agent),
-            self.routed_generation,
+            PLACEMENT_GENERATION,
             principal,
             OperationKey(self.operation_key),
             self.kind,
@@ -57,11 +66,11 @@ class AckBody(BaseModel):
 
     attempt: Digest
     digest: Digest
-    receipt_generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
+    receipt_generation: Generation | None = None
     inbox_id: Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
     def body(self) -> bytes:
-        return self.model_dump_json().encode()
+        return self.model_dump_json(exclude_none=True).encode()
 
     @classmethod
     def decode(cls, body: bytes) -> AckBody:
@@ -71,6 +80,7 @@ class AckBody(BaseModel):
             raise PeerContractError("invalid agent message acknowledgement") from exc
         if result.body() != body:
             raise PeerContractError("agent message acknowledgement is not canonical")
+        require_generation_zero(result.receipt_generation)
         return result
 
 

@@ -1,5 +1,7 @@
+import json
 import sqlite3
 from asyncio import Server
+from base64 import b64decode, b64encode
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, field, replace
@@ -9,15 +11,23 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
     AgentFrozenError,
+    NotHomeError,
     OperationKey,
     OperationKeyConflictError,
 )
-from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_facts
+from base.agents.inbox.sqlite_store import (
+    HostInboundFact,
+    install_inbox_schema,
+    read_inbound_facts,
+)
+from base.cluster.authority.generation import UnsupportedGenerationError
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
+from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
@@ -29,6 +39,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
+from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
@@ -52,6 +63,7 @@ from services.agent_runner.agent_host.invocation.agent_message_wire import (
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 
 _KEY = OperationKey("operation-1")
+_PACKET = TypeAdapter(dict[str, str])
 
 
 class _NoWake:
@@ -71,6 +83,9 @@ class _Directory:
 
     def forget(self, agent: UUID) -> None:
         self.forgotten.append(agent)
+
+    async def refresh(self) -> set[str]:
+        return set()
 
 
 def _database(delivery: AgentMessageDelivery, agent: UUID) -> Path:
@@ -99,6 +114,9 @@ def _delivery(
 def _activate(delivery: AgentMessageDelivery, chain: tuple[PlacementLink, ...]) -> None:
     _database(delivery, chain[-1].agent).parent.mkdir(exist_ok=True)
     delivery.writes.activate(chain[-1].agent, chain)
+    record_local(
+        delivery.writes.node.node_database, delivery.writes.node.local_node, chain[-1].agent
+    )
 
 
 def _pair(path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery, _Directory]:
@@ -151,6 +169,7 @@ def _move(previous: AgentMessageDelivery, successor: AgentMessageDelivery) -> No
     )
     previous.writes.observe(AGENT, (origin, handoff))
     successor.writes.activate(AGENT, (origin, handoff))
+    record_local(successor.writes.node.node_database, successor.writes.node.local_node, AGENT)
 
 
 def _port(server: Server) -> int:
@@ -345,3 +364,88 @@ async def test_same_node_and_fair_retry_when_first_target_has_no_host(tmp_path: 
     assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
     with pytest.raises(AgentFrozenError):
         _ = source.enqueue(OTHER_AGENT, OTHER_AGENT, OperationKey("too late"), "frozen")
+
+
+def _raw(packet: AgentMessagePacket) -> bytes:
+    return json.dumps(
+        {
+            "sender": packet.sender,
+            "audience": packet.audience,
+            "agent": str(packet.agent),
+            "action": packet.action,
+            "body": b64encode(packet.body).decode("ascii"),
+        }
+    ).encode()
+
+
+def _inbound(key: str, generation: int | None) -> bytes:
+    fields: dict[str, object] = {
+        "agent": str(AGENT),
+        "operation_key": key,
+        "kind": "message",
+        "content": key,
+        "payload_json": None,
+    }
+    if generation is not None:
+        fields["routed_generation"] = generation
+    return json.dumps(fields).encode()
+
+
+async def test_route_reads_an_absent_or_zero_generation_and_refuses_another(
+    tmp_path: Path,
+) -> None:
+    target = _delivery(tmp_path / "air", "air")
+    _activate(target, (signed_origin("air"),))
+    handler = agent_message_peer_route(target)
+    replies = [
+        await handler(
+            _raw(AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound(key, g)))
+        )
+        for key, g in (("absent", None), ("zero", 0), ("one", 1))
+    ]
+    assert [(status, body) for status, body, _ in replies][2] == (
+        422,
+        b'{"code":"unsupported_generation"}',
+    )
+    for status, raw, _ in replies[:2]:
+        assert status == 200
+        ack = AckBody.decode(b64decode(_PACKET.validate_json(raw)["body"]))
+        assert ack.receipt_generation == 0, "a sender still names generation 0"
+    assert [fact.content for fact in _facts(target)] == ["absent", "zero"]
+
+
+def test_ack_reads_an_absent_or_zero_generation_and_refuses_another() -> None:
+    fields = {"attempt": "a" * 64, "digest": "b" * 64, "inbox_id": 1}
+    assert AckBody.decode(json.dumps(fields, separators=(",", ":")).encode()).inbox_id == 1
+    zero = AckBody(attempt="a" * 64, digest="b" * 64, receipt_generation=0, inbox_id=1)
+    assert AckBody.decode(zero.body()) == zero
+    with pytest.raises(UnsupportedGenerationError):
+        _ = AckBody.decode(zero.model_copy(update={"receipt_generation": 1}).body())
+
+
+def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
+    tmp_path: Path,
+) -> None:
+    target = _delivery(tmp_path / "air", "air")
+    database = _database(target, AGENT)
+    database.parent.mkdir()
+    with write_transaction(database, darwin=False, timeout_s=2) as conn:
+        AgentAuthorityStore(CLUSTER, AGENT, local_node="air").create_schema(conn)
+        install_inbox_schema(conn)
+    node_db = target.writes.node.node_database
+    record_host(node_db, AGENT, "mini", local_node="air")
+    assert target.local_home(AGENT) is None
+    with (
+        pytest.raises(NotHomeError) as refused,
+        target.writes.local_turn_transaction(AGENT, write=False),
+    ):
+        pass
+    assert refused.value.host_node == "mini"
+
+    record_local(node_db, "air", AGENT)
+    assert target.local_home(AGENT) == AgentHome("air", 0)
+    reply = target.receive(
+        AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound("chainless", None))
+    )
+    assert reply.action == INBOX_ACK
+    assert [fact.content for fact in _facts(target)] == ["chainless"]

@@ -6,6 +6,7 @@ from threading import Lock
 from uuid import UUID
 
 from base.agents.inbox.host_write import HostWake, OriginPrincipal
+from base.cluster.authority.hosting import preflight_host
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import RouteHandler
 from base.db.sqlite.agent_migration import (
@@ -78,6 +79,7 @@ class HostLocalBoot:
         migrated = [path for path in sorted(agents.glob("*/agent.db")) if path.resolve() == path]
         for agent_db in migrated:
             _ = ensure_agent_db_migrated(agent_db, darwin=darwin, timeout_s=self.timeout_s)
+        preflight_host(host_database, agents, timeout_s=self.timeout_s)
         node = HostLocalNode(
             agents,
             host_database,

@@ -5,6 +5,42 @@ runner-local authority (pull request #9684). The runtime supplies parsed input,
 the pinned operator key, and the latest committed membership and agent state.
 `ed25519.verify_ed25519` is the production signature verifier.
 
+## The agent's host: `host_node`
+
+A host routes and writes an agent by one registry field:
+`host_agent_registry.host_node` in `state/host.db`. The agent is home on the
+node it names. `base/cluster/authority/hosting.py` reads and fills the column,
+and `hosted_authority` in `invocation/host_local.py` is the single place a
+host combines it with the agent's local authority row:
+`AuthorityState.writable` holds when `host_node` names this node and the row is
+`active`. The commit gate and the writer fence still guard each write. An agent
+whose database has no `placement_link` rows is hosted, routed and written by
+its registry row alone.
+
+A node asked to serve an agent it does not host refuses with `not_home` and the
+`host_node` its registry names, when it names one: an Agent call or message
+answers HTTP 421 with `{"code":"not_home","host_node":...}`, and the operator
+relay answers a wrapped 404 with `"code":"not_home"`. The caller refreshes the
+peer directory once and retries; a second refusal reaches the caller.
+
+The column is nullable: it was added by the expand release of
+[the target process topology](../../../docs/decisions/runtime/2026-12-18-target-process-topology.md)
+(section 8), and a host that rolls back inserts rows without it. Every boot
+fills the rows that lack it: a configured or managed agent gets this node, a
+route row gets the host of its route database's head link. Before that, the
+boot refuses to start when any agent database records a placement generation
+other than 0, or a route database has no placement link; the error names the
+agent and the file.
+
+The placement chain described below is legacy evidence. It is still written,
+at generation 0, and no routing or write decision reads its generation. Peer
+wire fields that carried a generation (`routed_generation`,
+`receipt_generation`, an Agent call's `generation` and its selection's
+`generation`) are optional on receipt: a receiver accepts them absent or 0 and
+refuses any other value with `unsupported_generation` (HTTP 422). Senders still
+send 0 so a peer of the previous release accepts the request. Later releases
+stop writing and then drop the chain.
+
 ## Membership and placement
 
 Persist the membership revision with the cluster, version, SHA-256 digest of
@@ -70,8 +106,8 @@ links in one agent-database transaction. The committed row is the authority,
 including after a lost reply. Commit failure leaves the previous row and
 prefix in force.
 
-The inbox writer reads the committed generation and status inside its write
-transaction. The shared vocabulary is `AuthorityStatus`, with storage values
+The inbox writer reads the committed status, and the registry's host, inside
+its write transaction. The shared vocabulary is `AuthorityStatus`, with storage values
 `active`, `frozen`, and `relinquished`. The database consumer parses the status
 with `AuthorityStatus(raw_status)`, which rejects unknown values. `active`
 permits writes, `frozen` pauses them, and `relinquished` requires a fresh
@@ -84,9 +120,9 @@ peer network (the Tailscale overlay) and requires the cluster token as a bearer
 credential on every request. The token authenticates a cluster host; it does not
 say which host. Each request body names its sending node, and the receiving
 route requires that node to be another active member of the committed signed
-membership (`ClusterTrust.require_active`). The receiving node then checks in
-its own Agent database that it hosts the addressed Agent at the named
-generation, and applies its local principal admission. The membership log stays
+membership (`ClusterTrust.require_active`). The receiving node then checks
+that its registry names it the addressed Agent's host (`host_node`), and
+applies its local principal admission. The membership log stays
 signed by the operator because it is the cluster's identity bootstrap: it names
 the member hosts and their enrolled keys, which a shared token cannot express.
 

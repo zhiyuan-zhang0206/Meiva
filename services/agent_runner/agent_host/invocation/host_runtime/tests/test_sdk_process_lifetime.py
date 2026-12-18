@@ -17,11 +17,11 @@ from base.cluster.authority.peer_contract.tests.signing import (
     KEYS,
     OTHER_AGENT,
     public_key,
-    signed_handoff,
     signed_membership,
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
@@ -60,6 +60,7 @@ def _host(home: Path) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     _ = writes.accept(
         InboundRequest(
             AGENT,
@@ -190,14 +191,7 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
         registration = await _settled_turn(writes, sdk, cli.pid, _config(home))
         assert await _request(cli, b"identity") == str(AGENT)
 
-        origin = signed_origin()
-        away = signed_handoff(origin, "air")
-        writes.observe(AGENT, (origin, away))
+        record_host(writes.node.node_database, AGENT, "air", local_node=writes.node.local_node)
         assert (await _request(cli, b"identity")).endswith("unavailable")
         assert (await _request(cli, b"set_steps")).endswith("unavailable")
-
-        writes.activate(AGENT, (origin, away, signed_handoff(away, "mini")))
-        with writes.local_turn_transaction(AGENT, write=False) as (_conn, state):
-            assert state.writable and state.placement.generation == 2
-        assert (await _request(cli, b"identity")).endswith("unavailable")
         registration.close()

@@ -109,7 +109,7 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
         conn.set_authorizer(_deny_commit)
     with write() as conn:
         assert store.read(conn) == AuthorityState(
-            verified_placement(origin), AuthorityStatus.FROZEN, local_node="mini"
+            verified_placement(origin), AuthorityStatus.FROZEN, local_node="mini", host_node="mini"
         )
         _ = conn.execute("""
             CREATE TEMP TRIGGER fail_authority_update BEFORE UPDATE ON host_authority BEGIN
@@ -120,13 +120,16 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
             store.observe(conn, trust=trust, chain=(origin, next_host))
     with write() as conn:
         assert store.read(conn) == AuthorityState(
-            verified_placement(origin), AuthorityStatus.FROZEN, local_node="mini"
+            verified_placement(origin), AuthorityStatus.FROZEN, local_node="mini", host_node="mini"
         )
         store.observe(conn, trust=trust, chain=(origin, next_host))
     with write() as conn:
         state = store.read(conn)
         assert state == AuthorityState(
-            verified_placement(origin, next_host), AuthorityStatus.RELINQUISHED, local_node="mini"
+            verified_placement(origin, next_host),
+            AuthorityStatus.RELINQUISHED,
+            local_node="mini",
+            host_node=next_host.host_node,
         )
         with pytest.raises(PeerContractError, match="requires active local"):
             store.freeze_for_transfer(conn)

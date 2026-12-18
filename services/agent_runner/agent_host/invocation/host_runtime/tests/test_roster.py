@@ -23,6 +23,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_membership,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_hosts
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
@@ -95,6 +96,7 @@ def _seed_roster(home: Path, count: int, *, darwin: bool) -> HostLocalWrites:
                 authority.activate(conn, trust=trust, chain=[origin])
             else:
                 authority.observe(conn, trust=trust, chain=[origin])
+        record_hosts(node.node_database, node.local_node, origin)
     return HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())
 
 

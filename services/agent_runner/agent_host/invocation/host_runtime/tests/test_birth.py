@@ -392,9 +392,8 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
         user_home=request.home,
     ).local_agents
     assert active == active_restarted == {old_agent.agent, _BIRTH_AGENT}
-    _, place, evidence = writes.read_route_snapshot(_BIRTH_AGENT)
-    assert (place.generation, place.host_node) == (0, "mini")
-    assert evidence == result.route.chain()
+    _, place, _ = writes.read_route_snapshot(_BIRTH_AGENT)
+    assert (place.generation, place.host_node) == (0, result.route.chain()[-1].host_node)
 
 
 def test_birth_rejects_other_enrolled_key_and_replaced_workspace(tmp_path: Path) -> None:

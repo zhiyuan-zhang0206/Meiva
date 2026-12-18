@@ -24,6 +24,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
@@ -82,6 +83,7 @@ async def test_settle_unresolved_frees_a_generation_zero_agent(tmp_path: Path) -
     writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
     assert stuck.generation == 0
     queued = writes.accept(_inbound("queued behind the stuck turn")).receipt
@@ -113,6 +115,7 @@ async def test_settle_unresolved_rejects_an_unknown_turn(
     writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
     with pytest.raises(HostTurnNotFoundError):
         _ = settle_unresolved(turns, AGENT, stuck.inbox_id + 50)
@@ -127,9 +130,11 @@ async def test_settle_frees_a_turn_claimed_under_an_earlier_placement(tmp_path: 
     writes.append_membership(signed_membership())
     origin = signed_origin()
     writes.activate(AGENT, (origin,))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
     away = signed_handoff(origin, "air")
     writes.activate(AGENT, (origin, away, signed_handoff(away, "mini")))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     with writes.local_turn_transaction(AGENT, write=False) as (_, state):
         assert (stuck.generation, state.placement.generation) == (0, 2)
     settled = settle_unresolved(turns, AGENT, stuck.inbox_id)
