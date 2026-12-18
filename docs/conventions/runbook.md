@@ -224,6 +224,13 @@ Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`
 `host rollback` on one host, `fleet` across the hosts named in the fleet deploy config. Merging a PR
 does not deploy it.
 
+### Remote loops and deleting archives
+
+`ssh` reads stdin and swallows the rest of a pipeline's input: in a `while read` loop or any
+pipeline, use `ssh -n`. Before deleting anything archived (a backup, a workspace, a release),
+verify the archive end to end: it opens, its contents match the source, and a restore path is
+named. Prefer the least destructive option, and delete only what you have verified.
+
 ### Agent continuation after a provider error
 
 One permanent provider rejection suppresses background wakes. Fix the provider
