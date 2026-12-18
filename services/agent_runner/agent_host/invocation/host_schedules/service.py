@@ -269,6 +269,7 @@ class HostSchedulesService:
             reason = f"legacy schedules not imported: {error}; repair agent.db and restart the host"
             local.issues.append(self._issue(agent, reason))
         self._read_local_agent_entries(local)
+        self._read_agent_outboxes(local)
         return local
 
     # meiva:note
@@ -284,8 +285,10 @@ class HostSchedulesService:
             parts
         )
 
-    def _read_agent_outboxes(self, local: _Local, agents: Sequence[UUID]) -> None:
-        for agent in agents:
+    def _read_agent_outboxes(self, local: _Local) -> None:
+        for agent in sorted(self.agents(), key=str):
+            if _agent_db_stamp(self.agent_state_dir, agent) is None:
+                continue
             try:
                 waiting = tuple(self.undelivered(agent))
             except (NotCurrentHostError, SQLiteError, OSError) as exc:
@@ -371,7 +374,6 @@ class HostSchedulesService:
         for agent_uuid in active_agents:
             if agent_uuid in hits:
                 local.entries.extend(hits[agent_uuid])
-        self._read_agent_outboxes(local, [uid for uid, _, stamp in agent_meta if stamp is not None])
 
     @staticmethod
     def _scope(target: HostScheduleTarget) -> ScheduleScope:
