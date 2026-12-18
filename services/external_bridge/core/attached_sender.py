@@ -97,6 +97,13 @@ class AttachedSender:
                             return found
                     await asyncio.sleep(_ADMISSION_POLL_S)
         except TimeoutError as error:
+            if self.slot_path.exists():
+                _log.error(
+                    "Submitting slot %s stalled for inbox ID %s. "
+                    "To resume manually, stop the bridge, remove this slot file, then restart.",
+                    self.slot_path,
+                    slot.inbox_id,
+                )
             raise AdmissionUncertainError(
                 f"App admission is unconfirmed for inbox ID {slot.inbox_id}"
             ) from error

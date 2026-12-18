@@ -198,6 +198,7 @@ async def read_submission_witness(
     total = await _read_step_count(server, cascade, http)
     if total is None or total < anchor:
         return None
+    # The desktop RPC accepts only a start offset. The whole suffix must fit the byte budget.
     result = await antigravity_rpc_async(
         "GetCascadeTrajectorySteps",
         {

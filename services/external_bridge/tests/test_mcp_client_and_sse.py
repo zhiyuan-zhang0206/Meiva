@@ -620,7 +620,7 @@ class _DelayedAdmission:
 
 @pytest.mark.parametrize("reveal", [True, False], ids=["late-witness", "missing-witness"])
 async def test_attached_sender_waits_for_admission_after_app_success(
-    tmp_path: Path, reveal: bool
+    tmp_path: Path, reveal: bool, caplog: pytest.LogCaptureFixture
 ) -> None:
     home = _ClientHome()
     home.lose_ack = False
@@ -672,6 +672,7 @@ async def test_attached_sender_waits_for_admission_after_app_success(
                 await asyncio.wait_for(sender.run(read_status=_running), timeout=5)
     (key,) = app.sent
     assert app.samples >= 2
+    assert caplog.text.count(f"Submitting slot {slot} stalled for inbox ID 1.") == int(not reveal)
     if reveal:
         assert home.ack_keys == [key]
         assert not slot.exists()
@@ -679,3 +680,4 @@ async def test_attached_sender_waits_for_admission_after_app_success(
         assert not home.ack_keys
         saved = _OBJ.validate_json(slot.read_bytes())
         assert (saved["phase"], saved["native_key"], saved["inbox_id"]) == ("submitting", key, 1)
+        assert "stop the bridge, remove this slot file, then restart" in caplog.text

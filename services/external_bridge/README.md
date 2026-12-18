@@ -10,9 +10,10 @@ failures before submission, the home keeps the pending inbox item and the
 next sender derives the same key. A possibly submitted slot stays in place.
 After a successful send or when resuming a submitting slot, the sender waits
 up to 55 seconds for evidence and tolerates read failures. Before submission,
-the sender records the trajectory step count in the slot. Admission polls read
-from that position within a 32 MiB response budget, even after a restart.
-An incomplete read leaves admission unknown.
+the sender records the trajectory step count in the slot. The app only accepts
+a start offset, so the entire suffix from that position must fit within the
+32 MiB response budget, even after a restart. An incomplete read leaves
+admission unknown.
 
 Publication linking requires a full transcript with the admission key.
 Antigravity CLI clients are unsupported for publication linking.
@@ -33,8 +34,17 @@ Add `--install-launchd 18 --host-home "$HOST_HOME"` to these arguments to
 write `io.meiva.bridge.antigravity.18.plist` in the local LaunchAgents
 directory. The unit uses the deployed Host entrypoint, automatic discovery,
 and the paired arguments above. The command writes the plist without loading it.
-Forward Host activation verifies bridge startup. When restoring an older
-release, a bridge startup failure warns the operator and Host recovery continues.
+
+For a manual rollback to a release before this pairing cutover, unload the bridge
+with `launchctl bootout "gui/$(id -u)/io.meiva.bridge.antigravity.18"` and restore
+its saved old plist with `cp "$SAVED_BRIDGE_PLIST" "$HOME/Library/LaunchAgents/io.meiva.bridge.antigravity.18.plist"`
+before rolling back the Host. If the job is still unloaded after the rollback,
+load it with `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/io.meiva.bridge.antigravity.18.plist"`.
+
+If a submitting slot stalls, the sender logs its path. When it is safe to
+resubmit the pending input, stop the bridge, remove `send-slot.json` from its
+configured `--state-dir`, and restart the bridge. The pending item keeps the
+same admission key.
 
 Use `--transcript-path` to select a full record outside the default app data
 directory. The pairing file authenticates only the selected ordinary home and
