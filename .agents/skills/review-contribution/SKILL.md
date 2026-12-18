@@ -32,13 +32,6 @@ Use [docs/contributing.md](../../../docs/contributing.md) for the contribution p
    fix for the rare leftover. Example: agent transfer between hosts needs no
    placement generation or RECOVERY link, because a transfer either succeeds or
    fails.
-   Ask the deletion question for every new mechanism, flag, column and
-   compatibility path: which real failure does it prevent? A design review adds one
-   reviewer whose job is to argue for deletion. A migration must preserve current
-   behavior; turning something on is a separate decision, and a missing required
-   input fails fast ([defensive patterns](../../../docs/conventions/defensive-patterns.md#a-migration-preserves-current-behavior)).
-   When the user corrected something, check that the principle was applied to every
-   other instance and recorded in the owning doc.
 4. Match validation to the changed behavior and its consumers using
    [testing](../../../docs/conventions/testing.md). Check that evidence exercised
    the defect or contract, and distinguish skipped, missing and successful checks.

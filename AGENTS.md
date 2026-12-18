@@ -43,15 +43,6 @@ permanent repository code. Do not bake transitional shims into the repository.
   (`meiva agents ls`, `meiva agents timeline <id>`; `meiva agents send <id> <text>`
   carries operator chat only; see [meiva-guide](.agents/skills/meiva-guide/SKILL.md)),
   never `.venv/bin/meiva` against the production home.
-- One owner per fact: the host is the only reader and writer of its databases,
-  an external CLI owns its own truth, and `host.json` is a closed static bootstrap
-  ([philosophy](docs/conventions/philosophy.md)). A data migration preserves
-  current behavior ([defensive patterns](docs/conventions/defensive-patterns.md#a-migration-preserves-current-behavior)).
-- Every Meiva host is production. On a host that also serves production run only
-  targeted checks and kill only your own PIDs
-  ([load limit](docs/contributing.md#a-host-that-also-serves-production)); decide
-  from these principles and ask the user only for value, money or authority choices
-  ([team rules](docs/contributing.md#work-as-a-team-of-agents)).
 - Merged migrations are immutable. Fix forward, synchronize `db/schema.sql`,
   and use expand-contract for lossy changes. See the migration guide.
 
