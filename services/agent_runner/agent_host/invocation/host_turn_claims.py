@@ -23,10 +23,12 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_HANDOFF_KIND,
     QUOTA_RETRY_KIND,
     QUOTA_RETRY_PREFIX,
+    QUOTA_WARNING_PREFIX,
     HostTurnFailure,
     HostTurnInput,
     HostTurnRecord,
     HostTurnStatus,
+    is_quota_warning,
 )
 
 INBOX_PAGE_SIZE = 128
@@ -77,11 +79,21 @@ def require_claim_receipt(conn: Connection, agent: UUID, claim: HostTurnRecord) 
 def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
     while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=INBOX_PAGE_SIZE):
         for row in rows:
-            if row.kind in _TURN_INBOUND_KINDS and row.kind not in (
-                QUOTA_RETRY_KIND,
-                HARNESS_HANDOFF_KIND,
+            if (
+                row.kind in _TURN_INBOUND_KINDS
+                and row.kind not in (QUOTA_RETRY_KIND, HARNESS_HANDOFF_KIND)
+                and not is_quota_warning(row)
             ):
                 return row
+        after_id = rows[-1].receipt.inbox_id
+    return None
+
+
+def next_steering_input(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
+    while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=INBOX_PAGE_SIZE):
+        for row in rows:
+            if not is_quota_warning(row):
+                return row if row.kind == "chat" else None
         after_id = rows[-1].receipt.inbox_id
     return None
 
@@ -180,9 +192,22 @@ def _quota_retry(conn: Connection, agent: UUID, cursor: int) -> HostInboundFact 
         JOIN host_inbox_receipts AS receipt ON receipt.inbox_id = input.id
         WHERE input.id > ? AND input.kind = ?
         AND NOT EXISTS (SELECT 1 FROM host_turns WHERE inbox_id = input.id)
+        AND NOT EXISTS (
+            SELECT 1 FROM host_inbox_receipts AS original
+            WHERE original.inbox_id = CAST(substr(receipt.operation_key, ?) AS INTEGER)
+              AND original.principal = 'system'
+              AND substr(original.operation_key, 1, ?) = ?
+        )
         ORDER BY CAST(substr(receipt.operation_key, ?) AS INTEGER), input.id LIMIT 1
         """,
-            (cursor, QUOTA_RETRY_KIND, len(QUOTA_RETRY_PREFIX) + 1),
+            (
+                cursor,
+                QUOTA_RETRY_KIND,
+                len(QUOTA_RETRY_PREFIX) + 1,
+                len(QUOTA_WARNING_PREFIX),
+                QUOTA_WARNING_PREFIX,
+                len(QUOTA_RETRY_PREFIX) + 1,
+            ),
         ).fetchone
     )
     if row is None:

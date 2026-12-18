@@ -23,6 +23,7 @@ from base.lm.harness.claude.transcript.output_evidence import (
     capture_claude_record_floor,
 )
 from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 
@@ -251,6 +252,7 @@ class HostClaudeResident:
         work: ProviderWorkSteps | None = None,
         steering: ProviderChatSteering | None = None,
         observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
+        prepare_input: InputPreparation | None = None,
     ) -> HostHarnessOutcome:
         unavailable = HostHarnessOutcome("not_submitted", self.session_id, RESIDENT_UNAVAILABLE)
         if not self.usable:
@@ -270,7 +272,14 @@ class HostClaudeResident:
                 floor = read
             self._fresh = False
             outcome = await self._deliver(
-                input, events, tools, drafts, work, steering, observe_claude_rate_limit
+                input,
+                events,
+                tools,
+                drafts,
+                work,
+                steering,
+                observe_claude_rate_limit,
+                prepare_input,
             )
         finally:
             self._wanted = self._wanted_key = None
@@ -294,6 +303,7 @@ class HostClaudeResident:
         work: ProviderWorkSteps | None,
         steering: ProviderChatSteering | None,
         observe_claude_rate_limit: ClaudeRateLimitObserver | None,
+        prepare_input: InputPreparation | None,
     ) -> HostHarnessOutcome:
         observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
         submitted = False
@@ -302,7 +312,7 @@ class HostClaudeResident:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
             submitted = self._submitted = True
-            return entry
+            return entry if prepare_input is None else prepare_input(entry)
 
         try:
             await self._session.deliver((prepare(input),))

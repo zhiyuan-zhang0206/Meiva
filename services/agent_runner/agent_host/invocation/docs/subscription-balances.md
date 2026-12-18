@@ -89,9 +89,10 @@ receipts live beside the balance receipts in the private Host home. The Host
 uses one configured account per provider home, or the designated Claude
 source. If the account is ambiguous, the fault stays on the failed turn.
 
-At 90% used, the Host records one system note per Agent and identified quota
-window. Its durable inbox key includes the provider, account, window and reset.
-Agents with an ordered fallback can receive it as chat with the catch-up
-instructions. For Agents without a list, the note appears on the timeline and
-does not start a turn. See
+When a fresh reading reaches 90% used, the Host records a system note for
+Agents with a claimed or running turn. An Agent that starts a turn later in the
+same window gets the note with that turn's input. The Host records at most one
+note per Agent and window, keyed by provider, account, window and reset. The
+Host drops expired warnings. Agents with no turn in the window receive no
+note. A warning never starts a turn. See
 [Subscription quota fallback](../../../../../base/agents/docs/harness/harness.md#subscription-quota-fallback).

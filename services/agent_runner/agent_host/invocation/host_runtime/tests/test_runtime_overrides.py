@@ -13,7 +13,8 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.agents.history.live_timeline import LiveTimelinePage
+from base.agents.history.live_timeline import LiveTimelineEntry, LiveTimelinePage
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentRoster
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
@@ -29,7 +30,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     read_config,
 )
 
-from .birth_fixture import birth_fixture
+from .birth_fixture import birth_fixture, birth_writer
 
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
 _RUNTIME = "/host-local/agents/runtime"
@@ -539,13 +540,6 @@ async def test_quota_reading_switches_both_agents_on_the_account_and_survives_re
             )
             assert response.status_code == 200, response.text
         assert await _read_quota_roster(client) == dict.fromkeys(expected, "claude_code")
-        _write_subscription_window(request.home, account, 9, reset)
-        await _await_quota_warning(client, str(entry.agent))
-        _write_subscription_window(request.home, account, 8, reset)
-        await asyncio.sleep(1.5)
-        history = await _read_quota_timeline(client, str(entry.agent))
-        assert sum("has used" in row.input for row in history.entries) == 1
-
         _write_subscription_window(request.home, account, 0, reset)
         for _ in range(240):
             if await _read_quota_roster(client) == expected:
@@ -563,9 +557,10 @@ async def test_quota_reading_switches_both_agents_on_the_account_and_survives_re
             await _assert_single_switch(client, agent)
 
 
-async def test_quota_account_without_fallback_keeps_admission_and_warns_without_a_turn(
-    tmp_path: Path, unused_tcp_port: int
-) -> None:
+@asynccontextmanager
+async def _quota_host(
+    tmp_path: Path, port: int, remaining: float, reset: datetime
+) -> AsyncGenerator[tuple[httpx.AsyncClient, str, Path]]:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
     _ = raw.local_token_file.write_text(_TOKEN)
@@ -574,31 +569,78 @@ async def test_quota_account_without_fallback_keeps_admission_and_warns_without_
     executable = tmp_path / "claude"
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)
-    config = raw.model_copy(
-        update={"agents": [entry], "claude": executable, "port": unused_tcp_port}
-    )
+    config = raw.model_copy(update={"agents": [entry], "claude": executable, "port": port})
     _ = request.config.write_text(config.model_dump_json())
     agent = str(entry.agent)
+    _write_subscription_window(request.home, "claude", remaining, reset)
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        if reset <= system_clock().now():
+            # An undelivered synthetic chat from the previous implementation.
+            writes = await asyncio.to_thread(birth_writer, request, config)
+            _ = await asyncio.to_thread(
+                writes.accept,
+                InboundRequest(
+                    entry.agent,
+                    OriginPrincipal("system"),
+                    OperationKey("quota-warning:old"),
+                    "chat",
+                    "Previous window warning",
+                    None,
+                ),
+            )
+        yield client, agent, request.home
+
+
+async def test_quota_warning_at_crossing_reaches_a_running_turn(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
     reset = system_clock().now() + timedelta(hours=1)
-
-    _write_subscription_window(request.home, "claude", 9, reset)
-    async with _host(request.home, request.config, config.port) as client:
-        client.headers["Authorization"] = f"Bearer {_TOKEN}"
-        await _await_quota_warning(client, agent)
-        await _assert_quota_chat_completes(client, agent, "before exhaustion")
+    async with _quota_host(tmp_path, unused_tcp_port, 100, reset) as (client, agent, home):
+        await _send_quota_chat(client, agent, "fixture interruptible wait")
+        _ = await _await_quota_entry(client, agent, "fixture interruptible wait", "running")
+        _write_subscription_window(home, "claude", 9, reset)
+        warning = await _await_quota_warning(client, agent)
+        assert warning.status == "received"
         history = await _read_quota_timeline(client, agent)
-        warnings = [item for item in history.entries if "has used" in item.input]
-        assert len(warnings) == 1
-        assert warnings[0].kind == "quota_warning" and warnings[0].status == "received"
+        assert [row.input for row in history.entries if row.status == "running"] == [
+            "fixture interruptible wait"
+        ]
+        assert len(history.entries) == 2
 
-    _write_subscription_window(request.home, "claude", 0, reset)
-    async with _host(request.home, request.config, config.port) as client:
-        client.headers["Authorization"] = f"Bearer {_TOKEN}"
-        await _assert_quota_chat_completes(client, agent, "after exhaustion")
+
+@pytest.mark.parametrize("when", ["at_start", "after_reset", "exhausted"])
+async def test_quota_warning_waits_for_a_claim_before_reset(
+    tmp_path: Path, unused_tcp_port: int, when: str
+) -> None:
+    reset = system_clock().now() + timedelta(hours=-1 if when == "after_reset" else 1)
+    remaining = 0 if when == "exhausted" else 9
+    async with _quota_host(tmp_path, unused_tcp_port, remaining, reset) as (client, agent, _):
+        # Allow a queue sweep while the agent is dormant.
+        await asyncio.sleep(1.1)
+        history = await _read_quota_timeline(client, agent)
+        assert all(
+            row.input == "Previous window warning" and row.status == "received"
+            for row in history.entries
+        )
+
+        await _send_quota_chat(client, agent, "first real turn")
+        first = await _await_quota_entry(client, agent, "first real turn", "completed")
+        await _send_quota_chat(client, agent, "next real turn")
+        second = await _await_quota_entry(client, agent, "next real turn", "completed")
+        history = await _read_quota_timeline(client, agent)
+        warnings = [row for row in history.entries if row.kind == "quota_warning"]
+        if when == "at_start":
+            assert len(warnings) == 1 and warnings[0].status == "received"
+            assert first.reply is not None and "has used 91%" in first.reply
+        else:
+            assert not warnings
+            assert first.reply == "reply 1: first real turn"
+        assert second.reply == "reply 2: next real turn"
         assert await _read_quota_roster(client) == {agent: "claude_code"}
 
 
-async def _assert_quota_chat_completes(client: httpx.AsyncClient, agent: str, text: str) -> None:
+async def _send_quota_chat(client: httpx.AsyncClient, agent: str, text: str) -> None:
     result = await client.post(
         "/host-local/inbox",
         json={
@@ -608,12 +650,18 @@ async def _assert_quota_chat_completes(client: httpx.AsyncClient, agent: str, te
         },
     )
     assert result.is_success, result.text
+
+
+async def _await_quota_entry(
+    client: httpx.AsyncClient, agent: str, text: str, status: str
+) -> LiveTimelineEntry:
     for _ in range(160):
         history = await _read_quota_timeline(client, agent)
-        if any(item.input == text and item.status == "completed" for item in history.entries):
-            return
+        for item in history.entries:
+            if item.input == text and item.status == status:
+                return item
         await asyncio.sleep(0.05)
-    pytest.fail(f"Fixture chat did not complete: {text}")
+    pytest.fail(f"Expected {status} fixture chat: {text}")
 
 
 async def _read_quota_roster(client: httpx.AsyncClient) -> dict[str, str]:
@@ -631,11 +679,12 @@ async def _read_quota_timeline(client: httpx.AsyncClient, agent: str) -> LiveTim
     return LiveTimelinePage.model_validate_json(response.content)
 
 
-async def _await_quota_warning(client: httpx.AsyncClient, agent: str) -> None:
-    for _ in range(160):
+async def _await_quota_warning(client: httpx.AsyncClient, agent: str) -> LiveTimelineEntry:
+    for _ in range(240):
         history = await _read_quota_timeline(client, agent)
-        if any("has used 91%" in item.input for item in history.entries):
-            return
+        for item in history.entries:
+            if item.kind == "quota_warning" and "has used 91%" in item.input:
+                return item
         await asyncio.sleep(0.05)
     pytest.fail("The near-limit warning did not reach the timeline")
 

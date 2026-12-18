@@ -31,6 +31,8 @@ from base.lm.system_note import unwrap_system_note
 from base.log import logger
 
 HARNESS_HANDOFF_KIND = "harness_handoff"
+QUOTA_WARNING_KIND = "quota_warning"
+QUOTA_WARNING_PREFIX = "quota-warning:"
 QUOTA_RETRY_KIND = "quota_retry"
 QUOTA_RETRY_PREFIX = "quota-retry:"
 CHAT_INBOUND_KINDS = frozenset({"chat", QUOTA_RETRY_KIND, HARNESS_HANDOFF_KIND})
@@ -132,6 +134,12 @@ LEGACY_HARNESS_TURN_KIND = "harness_turn"
 
 
 @dataclass(frozen=True, slots=True)
+class QuotaWarningNote:
+    text: str
+    resets_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class HostTurnInput:
     inbound: HostInboundFact
     previous: HostTurnResult | None
@@ -139,6 +147,14 @@ class HostTurnInput:
     sender_lookup: SenderLookup | None = None
     opening_notes: tuple[HumanMessage, ...] = ()
     handoff: HostInboundFact | None = None
+    quota_warnings: tuple[QuotaWarningNote, ...] = ()
+
+
+def is_quota_warning(fact: HostInboundFact) -> bool:
+    return fact.receipt.principal.value == "system" and (
+        fact.kind == QUOTA_WARNING_KIND
+        or fact.receipt.operation_key.value.startswith(QUOTA_WARNING_PREFIX)
+    )
 
 
 def _operator_source(payload_json: str | None) -> str:

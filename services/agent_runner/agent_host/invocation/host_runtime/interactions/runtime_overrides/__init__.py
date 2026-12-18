@@ -40,6 +40,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
+    QuotaWarningNote,
     SenderLookup,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
@@ -265,6 +266,10 @@ class RuntimeQuota(Protocol):
     async def record_fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None: ...
 
     async def admit(self, agent: UUID, harness: Harness) -> bool: ...
+    async def warn(
+        self, agent: UUID, harness: Harness, inbox_id: int
+    ) -> tuple[QuotaWarningNote, ...]: ...
+
     def can_steer(self, agent: UUID, harness: Harness) -> bool: ...
     def can_retry(self, agent: UUID, harness: Harness) -> bool: ...
 
@@ -287,6 +292,7 @@ class RuntimeHarnesses:
         self.clock = clock
         self.sender_lookup: SenderLookup | None = None
         self.quota: RuntimeQuota | None = None
+        self._warning_claims: dict[UUID, tuple[Harness, int]] = {}
         self.revisions: dict[UUID, _Revision] = {}
         # Told of each turn a CLI ran by itself once it is on the timeline (`HostResidents`).
         self.cli_turn_observers: list[CliTurnObserver] = []
@@ -412,6 +418,10 @@ class RuntimeHarnesses:
     async def monitor(self, stop: asyncio.Event, *, poll_s: float) -> None:
         while not stop.is_set():
             await self.quiesce_frozen_residents()
+            if self.quota is not None:
+                for agent, (harness, inbox_id) in tuple(self._warning_claims.items()):
+                    if self._warning_claims.get(agent) == (harness, inbox_id):
+                        _ = await self.quota.warn(agent, harness, inbox_id)
             with suppress(TimeoutError):
                 _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)
 
@@ -446,12 +456,30 @@ class RuntimeHarnesses:
             request = replace(request, previous=previous)
             if profile.external_handoff is not None:
                 adapter = self.make_adapter({agent: replace(profile, external_handoff=None)})
+        return await self._run_provider(adapter, profile.harness, request, draft, on_work_step)
+
+    async def _run_provider(
+        self,
+        adapter: HostHarnessAdapter,
+        harness: Harness,
+        request: HostTurnInput,
+        draft: Callable[[int, int, str], None] | None,
+        on_work_step: Callable[[], None] | None,
+    ) -> HostTurnResult:
+        quota = self.quota
+        receipt = request.inbound.receipt
+        if quota is not None:
+            warnings = await quota.warn(receipt.agent, harness, receipt.inbox_id)
+            request = replace(request, quota_warnings=warnings)
+            self._warning_claims[receipt.agent] = (harness, receipt.inbox_id)
         try:
             return await adapter.run_turn(request, draft=draft, on_work_step=on_work_step)
         except HarnessQuotaExhaustedError as error:
-            if self.quota is not None:
-                await self.quota.record_fault(profile.harness, error)
+            if quota is not None:
+                await quota.record_fault(harness, error)
             raise
+        finally:
+            _ = self._warning_claims.pop(receipt.agent, None)
 
     async def run_inbox(
         self, turns: HostTurnExecutor, agent: UUID, wake: asyncio.Event, stop: asyncio.Event

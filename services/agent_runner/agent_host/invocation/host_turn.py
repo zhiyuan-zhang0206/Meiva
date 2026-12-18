@@ -23,6 +23,7 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     bind_handoff,
+    next_steering_input,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     claim_input as _claim_input,
@@ -734,9 +735,8 @@ class HostTurnExecutor:
             _require_claim_receipt(conn, agent, current)
             prior = steered_turns(conn, current.inbox_id)
             after = prior[-1].inbox_id if prior else current.inbox_id
-            facts = read_inbound_facts(conn, agent, after_id=after, limit=1)
-            fact = facts[0] if facts else None
-            if fact is None or fact.kind != "chat":
+            fact = next_steering_input(conn, agent, after_id=after)
+            if fact is None:
                 return None
             record = set_running(conn, fact)
             reserve_steered_turn(conn, current, record)
