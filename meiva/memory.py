@@ -35,9 +35,8 @@ The inheritance file is `INHERIT.md` in this folder.
 
 
 @functools.cache
-def _documented_pool(home: Path) -> Path:
-    """The pool root for `home`, wrapped once so every read of one home is one object."""
-    return const(base.paths.memory_dir(home=home), doc=_SHARED_PATH_DOC)
+def _documented_pool(path: Path) -> Path:
+    return const(path, doc=_SHARED_PATH_DOC)
 
 
 def __getattr__(name: str) -> Path:
@@ -47,19 +46,32 @@ def __getattr__(name: str) -> Path:
     An assignment (`memory.SHARED_PATH = ...`, the isolated-evaluation boot in
     `agent/process_boot.py`) creates a real attribute that shadows this hook.
     """
+    if name not in ("SHARED_PATH", "PERSONAL_PATH"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    ctx = (
+        process_context.current_context()
+        if name == "SHARED_PATH"
+        else process_context.ambient_context()
+    )
+    if ctx is None:
+        raise AttributeError("meiva.memory.PERSONAL_PATH needs an established agent identity")
+    host = host_sdk_client(ctx.environ or {})
     if name == "SHARED_PATH":
-        return _documented_pool(process_context.current_context().require_meiva_home())
-    if name == "PERSONAL_PATH":
-        from meiva.sdk_surface.agent_identity import agent_id
+        if ctx.hosted_context is not None:
+            return _documented_pool(ctx.hosted_context.shared_memory)
+        fallback = None if host is None else ctx.require_user_home() / ".meiva"
+        return _documented_pool(
+            base.paths.memory_dir(home=ctx.require_meiva_home(), fallback_home=fallback)
+        )
+    if host is not None:
+        return const(host.identity().workspace / "memory", doc=_PERSONAL_PATH_DOC)
 
-        owner = agent_id()
-        if owner is None:
-            # An AttributeError, as for any name the module does not have: `hasattr` and the help
-            # renderer ask about it before an identity exists.
-            raise AttributeError("meiva.memory.PERSONAL_PATH needs an established agent identity")
-        home = process_context.current_context().require_meiva_home()
-        return const(base.paths.workspace_dir(owner, home=home) / "memory", doc=_PERSONAL_PATH_DOC)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from meiva.sdk_surface.agent_identity import agent_id
+
+    owner = agent_id(ctx)
+    if owner is None:
+        raise AttributeError("meiva.memory.PERSONAL_PATH needs an established agent identity")
+    return const(ctx.agent_workspace(owner) / "memory", doc=_PERSONAL_PATH_DOC)
 
 
 def pool_root() -> Path:

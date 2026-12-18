@@ -14,6 +14,7 @@ import psutil
 import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import system_clock
@@ -611,3 +612,54 @@ async def test_the_recorded_memory_of_a_cli_counts_its_descendants() -> None:
         child.kill()
         _ = await child.wait()
     assert process_tree_rss(child.pid) is None
+
+
+@pytest.mark.parametrize(
+    ("prompt", "compactions"),
+    [
+        ("fixture ordinary", 0),
+        ("fixture compact once", 1),
+        ("fixture compact twice", 2),
+    ],
+)
+async def test_claude_restores_the_standing_window(
+    tmp_path: Path, prompt: str, compactions: int
+) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(10), host.adapter.resident_scope():
+        host.accept(prompt)
+        first = await host.next()
+        assert first.result is not None
+        host.accept("follow-up")
+        _ = await host.next()
+
+    transcript = (_record_dir(host.config) / f"{first.result.session_id}.jsonl").read_text()
+    assert transcript.count("The harness compacted its context.") == compactions
+    assert transcript.count("Notice from MMH (turn guidance)") == 1 + compactions
+    assert transcript.count(REPLY_VISIBILITY_RULE) == 1 + compactions
+    assert transcript.count("Your Agent ID") == 1 + compactions
+
+
+@pytest.mark.parametrize("mismatch", [False, True])
+async def test_claude_only_sends_startup_again_for_a_new_session(
+    tmp_path: Path, mismatch: bool
+) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(10), host.adapter.resident_scope():
+        host.accept("first")
+        first = await host.next()
+        assert first.result is not None
+        old = first.result.session_id
+        await host.adapter.retire(AGENT)
+        if mismatch:
+            (host.config.provider_home / "resume-mismatch").touch()
+        host.accept("follow-up")
+        second = await host.next()
+        assert second.result is not None
+
+    new = second.result.session_id
+    assert (new != old) is mismatch
+    assert len(host.launches()) == 2 + int(mismatch)
+    for session in {old, new}:
+        record = (_record_dir(host.config) / f"{session}.jsonl").read_text()
+        assert record.count("Notice from MMH (turn guidance)") == 1

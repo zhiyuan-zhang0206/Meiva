@@ -34,6 +34,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_resident import 
     HostCodexResident,
     OpenCodexSession,
 )
+from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
@@ -158,6 +159,7 @@ class HostResidents:
         work: ProviderWorkSteps,
         steering: ProviderChatSteering | None,
         prepare_input: InputPreparation | None = None,
+        window: WindowRequest | None = None,
     ) -> HostHarnessOutcome:
         validate_directories(config)
         if resume is not None and str(UUID(resume)) != resume:
@@ -172,7 +174,7 @@ class HostResidents:
                 if self._record_writer is not None:
                     await asyncio.to_thread(self._record_writer, agent, opened.pid)
                 outcome = await self._turn(
-                    agent, opened, config, input, draft, work, steering, prepare_input
+                    agent, opened, config, input, draft, work, steering, prepare_input, window
                 )
                 if outcome.status in ("completed", "interrupted"):
                     return outcome
@@ -194,6 +196,7 @@ class HostResidents:
         work: ProviderWorkSteps,
         steering: ProviderChatSteering | None,
         prepare_input: InputPreparation | None,
+        window: WindowRequest | None,
     ) -> HostHarnessOutcome:
         try:
             return await resident.turn(
@@ -204,6 +207,7 @@ class HostResidents:
                 steering=steering,
                 observe_claude_rate_limit=config.observe_claude_rate_limit,
                 prepare_input=prepare_input,
+                window=window,
             )
         except asyncio.CancelledError:
             if resident.submitted:

@@ -27,6 +27,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
+from base.cluster.machine import MachineFacts
 from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.dotenv_boot import load_meiva_env
@@ -127,14 +128,14 @@ class NativeGraph:
         llm = self.llm
         if isinstance(llm, NativeModelUnavailable):
             raise HostTurnNotSubmittedError(llm.reason)
-        machine = executor.writes.node.local_node
+        host_name = executor.writes.node.local_node
         # The incarnation id and lease epoch once derived from the retired placement generation,
         # always 0. Native checkpoints persist both, so they keep that value.
         generation = uuid5(agent, "meiva:placement:0")
-        owner = uuid5(generation, f"meiva:owner:{machine}")
+        owner = uuid5(generation, f"meiva:owner:{host_name}")
         lease = RuntimeWriteLease(
             new_uuid(self.rng),
-            machine,
+            host_name,
             "meiva",
             0,
             None,
@@ -166,7 +167,11 @@ class NativeGraph:
                 agent_uuid=agent,
             ),
             agent=self.slices,
-            extensions=EMPTY,
+            extensions=(
+                EMPTY if request.hosted_context is None else request.hosted_context.extensions
+            ),
+            hosted_context=request.hosted_context,
+            machine=MachineFacts.of(name=host_name, role="agent-runner"),
             commands=CommandCatalog.system(
                 skills=(
                     tuple

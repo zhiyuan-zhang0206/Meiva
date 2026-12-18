@@ -27,10 +27,10 @@ from base.agents.upload_delivery.host_attachments import (
     read_claimed_attachment,
 )
 from base.api_contracts.agent_contract import Harness
+from base.clock import Clock
 from base.lm.attach.files import image_dimensions_from_bytes
 from base.lm.harness import HarnessInput, HarnessQuotaExhaustedError, ImageBlock
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
-from base.lm.harness.base_session import SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
@@ -80,6 +80,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     read_codex_input_timestamp,
     read_codex_reply_with_work,
 )
+from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
@@ -110,7 +111,7 @@ from .host_turn_interruption import (
     prepare_agy_interruption,
 )
 from .host_writer_fence import WriterFence
-from .input_context import compose_external_context
+from .input_context import compose_external_context, render_external_window
 from .reply import public_reply, public_reply_blocks
 from .resident_policy import ResidentPolicy
 
@@ -123,7 +124,7 @@ def _require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
         raise result.quota
     if result.status == "auth_failed":
         logger.warning("Provider authentication failed; the turn failed as not submitted")
-    if result.status in ("not_submitted", "auth_failed"):
+    if result.status in ("not_submitted", "auth_failed", "resume_mismatch"):
         raise HostTurnNotSubmittedError(result.detail or "Provider startup failed")
     if result.status == "interrupted":
         raise HostTurnInterruptedError(result.detail or "The provider ended the turn on request")
@@ -144,7 +145,7 @@ class HostHarnessAdapter:
         configs: Mapping[UUID, HostHarnessConfig],
         writes: HostLocalWrites,
         *,
-        clock: SessionClock,
+        clock: Clock,
         register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None = None,
         load_skills: SkillLoader | None = None,
         fence: WriterFence | None = None,
@@ -342,7 +343,8 @@ class HostHarnessAdapter:
             config,
             raw_content,
             source,
-            machine=self._writes.node.local_node,
+            host_name=self._writes.node.local_node,
+            clock=self._clock,
             fresh_session=fresh_session,
             history=history,
             prompted=prompted,
@@ -512,28 +514,38 @@ class HostHarnessAdapter:
             if request.quota_warnings
             else None
         )
-        if config.harness is Harness.ANTIGRAVITY:
-            drafts = ProviderReplyDrafts(config.harness, draft)
-            return await self._agy.run(
+        window = WindowRequest(
+            partial(
+                render_external_window,
+                request,
+                config,
+                host_name=self._writes.node.local_node,
+                clock=self._clock,
+                inputs=TimestampPolicy.off()
+                if self._timestamps is None
+                else self._timestamps.policy(),
+            ),
+            prefilled=resume is None,
+        )
+        deliver = (
+            partial(
+                self._agy.run,
                 request,
                 config,
                 input,
-                resume,
-                drafts=drafts,
-                work=work,
-                steering=steering,
-                prepare_input=prepare_input,
+                drafts=ProviderReplyDrafts(config.harness, draft),
             )
-        return await self._cli.run(
-            agent,
-            config,
-            input,
-            resume,
-            draft=draft,
-            work=work,
-            steering=steering,
-            prepare_input=prepare_input,
+            if config.harness is Harness.ANTIGRAVITY
+            else partial(self._cli.run, agent, config, input, draft=draft)
         )
+        result = await deliver(
+            resume, work=work, steering=steering, prepare_input=prepare_input, window=window
+        )
+        if resume is not None and result.status == "resume_mismatch":
+            return await deliver(
+                None, work=work, steering=steering, prepare_input=prepare_input, window=window
+            )
+        return result
 
     def _with_quota_warnings(
         self, notes: tuple[QuotaWarningNote, ...], entry: HarnessInput

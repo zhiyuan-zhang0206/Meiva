@@ -23,7 +23,7 @@ from base.lm.harness.process import (
     iter_lines,
     stderr_lines,
 )
-from base.lm.harness.session import SessionClosedError
+from base.lm.harness.session import ResumeIdentityMismatchError, SessionClosedError
 from base.lm.harness.session.acp.frames import validate_envelope
 
 # meiva:link base/lm/harness/session/acp/README.md
@@ -264,8 +264,10 @@ class AcpTransport:
             params["_meta"] = metadata
         result = await self.request("session/load" if resume else "session/new", params)
         session_id = result.get("sessionId", resume)
-        if not isinstance(session_id, str) or not session_id or (resume and session_id != resume):
+        if not isinstance(session_id, str) or not session_id:
             raise RuntimeError(f"{self._label} returned an unexpected ACP session id")
+        if resume is not None and session_id != resume:
+            raise ResumeIdentityMismatchError(f"{self._label} opened another ACP session")
         self._conversation_id = session_id
         return session_id
 

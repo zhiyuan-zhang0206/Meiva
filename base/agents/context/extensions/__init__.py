@@ -63,6 +63,7 @@ DEFAULT_SECTION_RANK = 100
 class PromptSection:
     build: SectionFn
     rank: int = DEFAULT_SECTION_RANK
+    portable: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,25 @@ class FeatureContributions:
 @dataclass(frozen=True)
 class ExtensionRegistry:
     features: tuple[tuple[str, FeatureContributions], ...] = ()
+
+    def hosted_prompt(self) -> ExtensionRegistry:
+        """Standing contributions supported by every MMH harness."""
+        return ExtensionRegistry(
+            tuple(
+                (
+                    feature,
+                    FeatureContributions(
+                        system_prompt_sections=tuple(
+                            section
+                            for section in contributions.system_prompt_sections
+                            if section.portable
+                        ),
+                        context_notes=contributions.context_notes,
+                    ),
+                )
+                for feature, contributions in self.features
+            )
+        )
 
     def system_prompt_sections(self) -> Iterator[tuple[str, PromptSection]]:
         for feature, contributions in self.features:

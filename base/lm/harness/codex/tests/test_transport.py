@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -328,3 +329,14 @@ async def test_thread_handshake_reports_buffer_overflow_before_dispatch(tmp_path
         await session.close()
     events = [event async for event in session.events()]
     assert not any(isinstance(event, SessionStarted | TurnStarted) for event in events)
+
+
+def test_session_command_disables_native_memory(tmp_path: Path) -> None:
+    config = CodexConfig(cwd=tmp_path, extra_args=("-c", "features.memories=true"))
+    command = config.session_command()
+    enable = command.index("features.memories=true")
+    disable = command.index("features.memories=false")
+    assert command[enable - 1] == command[disable - 1] == "-c"
+    assert enable < disable
+    assert ("-c", "memories.generate_memories=false") in pairwise(command)
+    assert ("-c", "memories.use_memories=false") in pairwise(command)
