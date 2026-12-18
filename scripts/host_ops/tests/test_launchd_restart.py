@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from scripts.host_ops.host_deploy.launchd import (
+from services.agent_runner.host_deploy import (
     graceful_restart_launchd_service,
+    parse_launchctl_arguments,
     parse_launchctl_pid,
 )
-from services.agent_runner.host_deploy import parse_launchctl_arguments
 
 
 def test_parse_launchctl_pid_cases() -> None:

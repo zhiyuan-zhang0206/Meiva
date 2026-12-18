@@ -676,6 +676,17 @@ them to their `base.host.host_bootstrap` conventions. The drain fails closed: it
 when the host drained (exit 0), will settle its remaining turns on SIGTERM (3), or has no
 listener on its local port (4). Any other exit refuses the cutover with nothing activated.
 
+After the drain, and before it installs anything, the cutover takes a recovery point of
+`host.db`: the staged release's venv copies `state/host.db` with the SQLite online backup API to
+`state/backups/cutover-<release>/host.db` and runs `PRAGMA quick_check` on the copy. A copy that
+fails, or a check that does not return `ok`, refuses the cutover with nothing activated. The report
+names the copy as `host_db_backup`; like the rest of `cutover-<release>/` it is never pruned. The
+per-agent `agent.db` files are not copied: the host is their sole writer and their migrations are
+fix-forward, so a rollback never needs a pre-migration copy. To restore the copy, stop the host
+(`launchctl bootout gui/$(id -u)/<host label>`), delete `state/host.db-wal` and
+`state/host.db-shm`, copy the backup over `state/host.db`, and start the host again
+(`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<host label>.plist`).
+
 The host LaunchAgent's `ProgramArguments` are derived state, never carried from an older release.
 The plan re-renders the installed host plist with the target release's `render_host_plist` and
 its host command line (`build_arg_parser` in `host_runtime/__main__.py`). It keeps the config path,
