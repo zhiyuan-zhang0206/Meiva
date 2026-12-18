@@ -14,6 +14,7 @@ from uuid import UUID
 import httpx
 
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, NotCurrentHostError
+from base.agents.incarnation.identity import try_parse_agent_alias
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
@@ -70,21 +71,17 @@ def _collect_cluster_alias_candidates(
     aliases: LegacyAgentAliases | None,
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
-    local_node: str,
-) -> dict[str, tuple[str | None, str]]:
-    cluster: dict[str, tuple[str | None, str]] = {}
+) -> set[str]:
+    cluster: set[str] = set()
     if aliases is not None and (found := aliases.by_alias.get(target)) is not None:
-        cluster[str(found)] = (None, local_node)
+        cluster.add(str(found))
     if birth_service is not None and (found := birth_service.lookup(target)) is not None:
-        _ = cluster.setdefault(str(found), (None, local_node))
-    for uid, birth in managed_births.items():
-        if birth.alias == target:
-            cluster[str(uid)] = (birth.label, local_node)
+        cluster.add(str(found))
+    cluster.update(str(uid) for uid, birth in managed_births.items() if birth.alias == target)
     for summary in summaries:
         if summary.agent_id == target:
             with suppress(ValueError):
-                _ = UUID(summary.agent_uuid)
-                cluster[summary.agent_uuid] = (summary.name, summary.host)
+                cluster.add(str(UUID(summary.agent_uuid)))
     return cluster
 
 
@@ -95,7 +92,6 @@ def _resolve_target_int(
     aliases: LegacyAgentAliases | None,
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
-    local_node: str,
     open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> ExternalAgentRecord | UUID | None:
     with open_db() as conn:
@@ -107,21 +103,13 @@ def _resolve_target_int(
         aliases=aliases,
         birth_service=birth_service,
         managed_births=managed_births,
-        local_node=local_node,
     )
+    cluster.difference_update(agent.uuid for agent in ext_matches)
     if not ext_matches and not cluster:
         return None
     if len(ext_matches) + len(cluster) == 1:
         return ext_matches[0] if ext_matches else UUID(next(iter(cluster)))
-    if not cluster:
-        raise AmbiguousAgentAliasError(target, ext_matches)
-    choices = [
-        *(f"(uuid={e.uuid}, label={e.label!r}, host={e.connected_host!r})" for e in ext_matches),
-        *(f"(uuid={u}, label={lbl!r}, host={h!r})" for u, (lbl, h) in sorted(cluster.items())),
-    ]
-    raise ValueError(
-        f"Alias {target} is ambiguous across multiple agents: {', '.join(choices)}; address by UUID."
-    )
+    raise AmbiguousAgentAliasError(target, [*cluster, *(agent.uuid for agent in ext_matches)])
 
 
 def resolve_agent_target(
@@ -132,28 +120,29 @@ def resolve_agent_target(
     aliases: LegacyAgentAliases | None,
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
-    local_node: str,
     writes: HostLocalWrites,
     open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> ExternalAgentRecord | UUID | None:
-    if not isinstance(target, str):
+    parsed = None
+    if isinstance(target, str):
+        with suppress(ValueError):
+            parsed = UUID(target)
+    if parsed is None:
+        alias = try_parse_agent_alias(target)
+        if alias is None or alias > 2**63 - 1:
+            return None
         return _resolve_target_int(
-            target,
+            alias,
             store=store,
             aliases=aliases,
             birth_service=birth_service,
             managed_births=managed_births,
-            local_node=local_node,
             open_db=open_db,
         )
     with open_db() as conn:
-        if (ext := store.get_by_uuid(conn, target)) is not None:
+        if (ext := store.get_by_uuid(conn, str(parsed))) is not None:
             return ext
         summaries = read_cluster_agent_summaries(conn)
-    try:
-        parsed = UUID(target)
-    except ValueError:
-        return None
     if parsed in provider_roster or (aliases is not None and parsed in aliases.by_agent):
         return parsed
     if any(s.agent_uuid == str(parsed) for s in summaries):

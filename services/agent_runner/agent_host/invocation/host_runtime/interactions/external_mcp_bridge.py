@@ -165,10 +165,13 @@ class HostExternalMcpBridge(
             aliases=self.aliases,
             birth_service=self.birth_service,
             managed_births=self.managed_births,
-            local_node=self.local_node,
             writes=self.writes,
             open_db=lambda: self.open_db(read_only=True),
         )
+
+    def resolve_alias(self, alias: int) -> UUID | None:
+        agent = self.resolve_target(alias)
+        return UUID(agent.uuid) if isinstance(agent, ExternalAgentRecord) else agent
 
     def _cluster_alias_for(self, agent: UUID) -> int | None:
         if self.aliases is not None and (found := self.aliases.by_agent.get(agent)) is not None:

@@ -596,9 +596,9 @@ class LocalRoutes:
         return _json(200, await asyncio.to_thread(snapshot))
 
     async def agent_by_alias(self, alias: int) -> UUID | None:
+        if self.lookup_number is not None:
+            return await asyncio.to_thread(self.lookup_number, alias)
         agent = None if self.aliases is None else self.aliases.by_alias.get(alias)
-        if agent is None and self.lookup_number is not None:
-            agent = await asyncio.to_thread(self.lookup_number, alias)
         if agent is None and self.external_bridge is not None:
             ext = await asyncio.to_thread(self.external_bridge.resolve_external, alias)
             if ext is not None:
