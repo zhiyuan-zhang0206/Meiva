@@ -1,58 +1,18 @@
 # The ci.yml workflow
 
-Which events start it is `ci.yml`'s own `on:` block: this node does not restate the
-trigger list. The copy is what drifts, and here the drift had teeth — this section once
-claimed a `pull_request` trigger the file no longer declared, and that stale sentence was
-cited when the temporary PR-body receipt gate was retired. A pull request runs this
-workflow again as of the user's 2026-11-01 ruling (`#8091`), so its required checks are
-what judge a change before it lands on `main`. A dispatch carries no pull-request
-context, so `classify` defaults to a full run and the structure guard compares against the
-merge-base with `origin/main`; jobs that exist only for a pull request stay skipped by
-their own `event_name` guards. Every push to `main` starts a read-only full-matrix verification of the pushed commit in
-`workflows/release-gate.yml`, and the post-merge Release Train in the same workflow certifies
-builds every 6 hours, reusing a verification of the same tree when one exists. Shard timings, the test-count baseline, warm
-dependency caches and incremental `main` static test-cache seeding
-(`workflows/cache-warm.yml`) have other owners ([Repository Automation](repository-automation.md)).
+[`ci.yml`](workflows/ci.yml) gates ready pull requests with `PR CI result`.
+The Linux job runs the diff checks, bounded Gitleaks scan, and short Python
+work. Frontend tests and the broader backend checks run only when their paths
+apply. See [CI test selection](test-selection.md) for the selection policy.
 
-Sharded fan-out behind stable check names, every job capped by
-`timeout-minutes` so a hang cannot run to GitHub's global limit. A `classify`
-job maps the PR diff through `base/toolchain/git/repo_change.py` (the shared CI path
-classifier) and gates the suites: docs-only skips both suites, frontend-only
-skips backend, backend-only skips the frontend unit suite; e2e runs whenever
-either side changed. Draft PRs skip CI until ready_for_review.
-The classifier recognizes component `docs/` layers containing `.meiva.okf.md`
-files, excluding test data. The job decides both sides from the diff alone and
-only passes the head ref through; a non-PR run sets both sides. Independent documentation,
-language, content-manifest and security gates still run for documentation PRs.
+Pushes to main run full CI for the merged revision. That run owns whole-tree
+type checks, full static and native pytest, frontend coverage, host smoke,
+dependency auditing, and test-cache reporting. The separate Release gate
+workflow owns release certification when enabled.
 
-[CI test selection](test-selection.md) covers enforced backend selection; see
-[docs/conventions/engineering/test-selection.md](../docs/conventions/engineering/test-selection.md).
-
-The required Gitleaks job scans only a change's added commits (PRs and
-dispatched topic branches against `origin/main`, or a bounded 50-commit window
-on `main`); the `secret-scan-history` job of `scheduled-audits.yml` re-scans all history nightly.
-`.gitleaks.toml` is also the local pre-commit policy (one owner for fixture
-exceptions). A separate dependency-audit job runs `uv audit --frozen` and `pnpm
-audit` as informational checks while the remediation policy matures; its
-failure does not block the workflow yet.
-
-There is no separate merged-tree preview job: the suite runs on the merge ref
-itself (`refs/pull/N/merge`), so it already sees main's contribution. See
-[merged-tree lint](../docs/conventions/engineering/merged-tree-lint.md) for what
-that does and does not cover.
-
-| CI check name | Composition |
-|---|---|
-| backend (pytest + pyright) | aggregator over `backend-static` (ruff, migration + clock-lattice lints, migration smoke and pyright), parallel `backend-static-tests` (8-shard full static pytest contracts with JUnit, counts and coverage — narrowed to 1 shard over selected static files on `SELECTED` pull requests — inside the runner container without native toolchain setup) + 8 checked whole-file shards (`-n 4` each, pytest-split LPT with fresh runner-local full plans and the cached `.test_durations`); combines per-shard coverage and applies the 85% line gate |
-| backend structure (pre-commit lint + codegen freshness) | structure and source-note checks cover every eligible change class; Node/pnpm supplies the parser; four freshness hooks run on matching paths, selector errors and manual dispatch |
-| frontend (eslint + tsc + vitest) | one job: `pnpm install --frozen-lockfile`, route typegen, `tsc --noEmit`, eslint with a warning baseline, `vitest run --coverage`, serial flaky lane |
-| e2e (Playwright happy path) | aggregator over 4 shards, Playwright chromium `-n 2` each (browser dir cached) |
-
-The backend test gate is fail-closed: [CI test gate and executed-test counts](test-gate.md).
-
-Full Pyright uses `--threads 2`; `time` records wall/CPU cost. Threads reject
-`--stats`; use `uv run pyright --stats` for manual phase profiling.
-`pyproject.toml` owns scope and diagnostics.
+Backend execution and coverage evidence come from [the CI test gate](test-gate.md).
+The protected PR result includes the applicable frontend and Node gateway
+verdicts. GitGuardian is the separate required app check.
 
 Parent: [.github](README.md).
 
@@ -66,9 +26,7 @@ logged and killed, including the successful-exit case: a child retaining stdout
 can otherwise keep Docker exec's output stream open. No cache deletion,
 dependency re-resolution, or package-manager upgrade is part of recovery.
 A runner/container transport stall outside the process group still hits the
-step backstop. The [failed-job rerun](workflows/ci-rerun.yml) provides an additional
-job retry for the CI workflow and for the Release gate's push verifications; it does not
-cover release certification runs or scheduled workflows.
+step backstop. The [failed-job rerun](workflows/ci-rerun.yml) retries failed jobs once when runner or artifact-service faults are identified.
 
 The two reported incidents were:
 

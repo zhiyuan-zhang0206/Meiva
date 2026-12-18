@@ -30,15 +30,20 @@ def _assert_no_raw_finding_fields(script: str) -> None:
         assert field not in script, f"secret-scan script must never reference {field!r}"
 
 
+def _scan_step(workflow: dict[object, Any]) -> dict[str, Any]:
+    steps = workflow["jobs"]["classify"]["steps"]
+    return next(step for step in steps if step.get("name") == "Scan the commits this change adds")
+
+
 def _assert_secret_scan_job_runs_gitleaks(workflow: dict[object, Any]) -> None:
-    secret_scan = workflow["jobs"]["secret-scan"]
-    assert secret_scan["name"] == "secret scan (Gitleaks)"
-    assert secret_scan["timeout-minutes"] == 35
-    assert secret_scan.get("continue-on-error") is not True
-    secret_steps = secret_scan["steps"]
-    assert "fetch-depth" not in secret_steps[0].get("with", {})
-    assert "github.com/zricethezav/gitleaks/v8@v8.30.1" in secret_steps[1]["run"]
-    scan = secret_steps[2]["run"]
+    job = workflow["jobs"]["classify"]
+    assert job.get("continue-on-error") is not True
+    steps = {step.get("name"): step for step in job["steps"]}
+    assert steps["Cache the pinned Gitleaks binary"]["with"]["key"].startswith("gitleaks-v")
+    install = steps["Install Gitleaks"]["run"]
+    assert "sha256sum -c -" in install
+    assert "gitleaks/releases/download/" in install
+    scan = _scan_step(workflow)["run"]
     for snippet in (
         '--redact --no-banner --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" .',
         "git fetch --no-tags --depth=64 origin",
@@ -144,9 +149,9 @@ def test_ci_secret_and_dependency_audits_are_wired_to_one_policy() -> None:
 
 def test_secret_scan_workflow_dispatch_contract() -> None:
     workflow = _load_yaml(_WORKFLOW)
-    secret_scan = workflow["jobs"]["secret-scan"]
-    scan_script = secret_scan["steps"][2]["run"]
-    env = secret_scan["steps"][2]["env"]
+    step = _scan_step(workflow)
+    scan_script = step["run"]
+    env = step["env"]
 
     assert env["EVENT"] == "${{ github.event_name }}"
     assert 'if [ "$EVENT" = "pull_request" ]; then' in scan_script
@@ -209,7 +214,7 @@ def _build_origin_with_prs(origin: Path) -> tuple[str, str, str, str]:
 # meiva:note
 # Runs the checked-in ci.yml shell step against temporary shallow git repositories and a local stand-in gitleaks script.
 def test_secret_scan_pull_request_shallow_fetch_and_fail_closed(tmp_path: Path) -> None:
-    scan_script = _load_yaml(_WORKFLOW)["jobs"]["secret-scan"]["steps"][2]["run"]
+    scan_script = _scan_step(_load_yaml(_WORKFLOW))["run"]
     origin = tmp_path / "origin"
     base_sha, small_tip, small_merge, deep_merge = _build_origin_with_prs(origin)
 
@@ -313,7 +318,7 @@ def _assert_redacted_projection(
 def test_secret_scan_projects_location_metadata_without_leaking_secret_or_match(
     tmp_path: Path,
 ) -> None:
-    ci_script = _load_yaml(_WORKFLOW)["jobs"]["secret-scan"]["steps"][2]["run"]
+    ci_script = _scan_step(_load_yaml(_WORKFLOW))["run"]
     nightly_script = _load_yaml(_NIGHTLY_WORKFLOW)["jobs"]["secret-scan-history"]["steps"][2]["run"]
 
     origin = tmp_path / "origin"
@@ -468,7 +473,7 @@ def _seed_policy_origin(origin: Path) -> tuple[tuple[str, str, str, str, bool, b
 # meiva:note
 # Verifies ci.yml widens shallow pull-request scans to unshallowed full-history scans when .gitleaks.toml is added, modified, or deleted.
 def test_secret_scan_widens_to_full_history_when_gitleaks_policy_changes(tmp_path: Path) -> None:
-    scan_script = _load_yaml(_WORKFLOW)["jobs"]["secret-scan"]["steps"][2]["run"]
+    scan_script = _scan_step(_load_yaml(_WORKFLOW))["run"]
     origin = tmp_path / "origin"
     cases = _seed_policy_origin(origin)
     bin_dir = tmp_path / "bin"
@@ -590,7 +595,7 @@ def _seed_main_window_cases(base_dir: Path) -> tuple[tuple[str, Path, bool], ...
 def test_secret_scan_main_dispatch_bounds_policy_check_to_recent_50_commits(
     tmp_path: Path,
 ) -> None:
-    scan_script = _load_yaml(_WORKFLOW)["jobs"]["secret-scan"]["steps"][2]["run"]
+    scan_script = _scan_step(_load_yaml(_WORKFLOW))["run"]
     cases = _seed_main_window_cases(tmp_path)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

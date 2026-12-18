@@ -69,47 +69,41 @@ def test_an_exemption_that_is_not_required_is_a_problem() -> None:
     assert problems == ["app-provided checks that are not required: spare"]
 
 
-# meiva:note
-# A path-filtered suite reports SKIPPED on the pull requests it does not apply to, so its own name can
-# never be a required check. These two gates are the always-reporting face of `frontend (eslint + tsc
-# + vitest)` and `e2e (Playwright happy path)`: on draft pull requests they skip alongside `classify`
-# until `ready_for_review`; on non-draft pull requests and non-PR runs they run unconditionally,
-# pass when the suite passed or was skipped, and fail when it failed or classification did not
-# succeed. The assertions below pin the properties that make that true.
-_EXPECTED_GATE_IF = "${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}"
-
-
-def _eval_gate_if(condition: str, *, event_name: str, draft: bool | None) -> bool:
-    assert condition == _EXPECTED_GATE_IF
-    always = True
-    is_non_pr = event_name != "pull_request"
-    is_ready_pr = draft is False
-    return always and (is_non_pr or is_ready_pr)
-
-
-def test_always_reporting_gates_front_the_path_filtered_suites() -> None:
-    ci_path = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
-    document = yaml.safe_load(ci_path.read_text(encoding="utf-8"))
-    assert isinstance(document, dict)
-    jobs = cast("dict[str, dict[str, Any]]", document["jobs"])
-
-    for gate, suite in (("frontend-gate", "frontend"), ("e2e-gate", "e2e")):
-        job = jobs[gate]
-        assert job["name"] == gate.replace("-", " ")
-        assert job["if"] == _EXPECTED_GATE_IF
-        expected_needs = {"classify", suite}
-        if suite == "e2e":
-            expected_needs.add("backend-static-tests")
-        assert set(cast("list[str]", job["needs"])) == expected_needs
-        steps = cast("list[dict[str, Any]]", job["steps"])
-        env = cast("dict[str, str]", steps[0]["env"])
-        assert env["CLASSIFY"] == "${{ needs.classify.result }}"
-        assert env["SUITE"] == "${{ needs." + suite + ".result }}"
-
-        assert _eval_gate_if(str(job["if"]), event_name="pull_request", draft=True) is False
-        assert _eval_gate_if(str(job["if"]), event_name="pull_request", draft=False) is True
-        assert _eval_gate_if(str(job["if"]), event_name="workflow_dispatch", draft=None) is True
-        assert _eval_gate_if(str(job["if"]), event_name="schedule", draft=None) is True
+@pytest.mark.parametrize(
+    ("results", "expected"),
+    [
+        ({"CLASSIFY": "success"}, 0),
+        ({"CLASSIFY": "cancelled"}, 1),
+        ({"EXPECT_FRONTEND": "true", "FRONTEND": "success"}, 0),
+        ({"EXPECT_FRONTEND": "true"}, 1),
+        ({"BROAD": "true", "BACKEND": "success", "E2E": "success"}, 0),
+        ({"BROAD": "true", "BACKEND": "success", "E2E": "failure"}, 1),
+        ({"BACKEND": "failure"}, 1),
+    ],
+)
+def test_pr_result_requires_every_applicable_lane(results: dict[str, str], expected: int) -> None:
+    path = _REPO_ROOT / ".github/workflows/ci.yml"
+    job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["pr-result"]
+    assert job["name"] == "PR CI result"
+    assert set(job["needs"]) == {"classify", "backend", "frontend", "e2e-gate"}
+    assert "github.event.pull_request.draft == false" in job["if"]
+    run = subprocess.run(  # noqa: S603 - execute the checked-in gate with fixture outcomes
+        ["bash", "-e", "-c", job["steps"][0]["run"]],
+        env={
+            "CLASSIFY": "success",
+            "BACKEND": "skipped",
+            "FRONTEND": "skipped",
+            "EXPECT_FRONTEND": "false",
+            "E2E": "skipped",
+            "BROAD": "false",
+            **results,
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    assert run.returncode == expected, run.stdout + run.stderr
 
 
 @pytest.mark.parametrize(

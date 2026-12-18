@@ -330,7 +330,7 @@ def test_pre_commit_and_workflows_wire_domain_owner_gate() -> None:
 
     ci = _load_yaml_dict(root / ".github/workflows/ci.yml")
     jobs = _as_dict(ci["jobs"])
-    repo_lang = _as_dict(jobs["repo-language"])
+    repo_lang = _as_dict(jobs["classify"])
     repo_lang_runs = [
         run
         for step in _as_list(repo_lang["steps"])

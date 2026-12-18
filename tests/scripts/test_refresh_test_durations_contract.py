@@ -75,8 +75,7 @@ def test_coverage_args_track_the_ci_backend_shard() -> None:
         sorted(re.findall(r"--cov=(\w+)", attempt))
         for attempt in command.split("uv run pytest")[1:]
     ]
-    assert len(attempts) == 2
-    assert attempts[0] == attempts[1] == expected
+    assert attempts == [expected]
 
 
 def test_coverage_args_track_the_ci_static_shard() -> None:

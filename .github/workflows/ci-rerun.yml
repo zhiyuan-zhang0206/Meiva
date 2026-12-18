@@ -11,21 +11,17 @@ jobs:
   rerun-failed-jobs:
     permissions:
       actions: write
-      pull-requests: write
+      pull-requests: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # Payload-level prefilter (evaluation #4627 R1): a run whose conclusion /
-    # attempt / event already disqualifies it never schedules a runner. The guard
-    # chain in the step stays as defense in depth.
+    outputs:
+      reran: ${{ steps.rerun.outputs.reran }}
     if: >-
-      contains(fromJSON('["failure","timed_out","action_required","startup_failure","cancelled"]'),
-               github.event.workflow_run.conclusion)
+      contains(fromJSON('["failure","startup_failure","cancelled"]'), github.event.workflow_run.conclusion)
       && github.event.workflow_run.run_attempt == 1
-      && ((github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.name == 'CI')
-          || (github.event.workflow_run.event == 'push'
-              && startsWith(github.event.workflow_run.path, '.github/workflows/release-gate.yml')
-              && github.event.workflow_run.conclusion != 'cancelled'
-              && github.event.workflow_run.head_branch == 'main'))
+      && (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.name == 'CI'
+          || github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
+             && github.event.workflow_run.conclusion != 'cancelled')
     env:
       GH_TOKEN: ${{ github.token }}
       RUN_ID: ${{ github.event.workflow_run.id }}
@@ -43,14 +39,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # `cancelled` covers the cap-cancel shape: a job that hits its own
-          # timeout-minutes cancels the run, and the next attempt usually passes
-          # (2026-09-12: shards cancelled at the 20-minute cap on two runs). The
-          # guards below (single attempt, superseded head, newest run) bound the
-          # residual: a deliberately cancelled run is re-run at most once.
-          conclusion="${RUN_CONCLUSION,,}"
+          conclusion="$RUN_CONCLUSION"
           case "$conclusion" in
-            failure|timed_out|action_required|startup_failure|cancelled) ;;
+            failure|startup_failure|cancelled) ;;
             *) echo "CI conclusion $conclusion does not need a rerun"; exit 0 ;;
           esac
           case "$RUN_EVENT" in
@@ -74,10 +65,6 @@ jobs:
               exit 0
             fi
           else
-            # Check current authority, not merely the newest run of an obsolete SHA.
-            # This GET cannot fence a later synchronize event. A rerun admitted
-            # just after one cancels the new head's run, which then ends
-            # `cancelled` and passes these guards for its own single retry.
             if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
               echo "Cannot confirm a PR for this run; refusing automatic retry"
               exit 0
@@ -103,46 +90,49 @@ jobs:
             exit 0
           fi
 
-          # The first job-level rerun starts a new attempt, making later calls fail with 403.
-          # Rerun all failed jobs and their dependents atomically at the run level instead.
-          gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/rerun-failed-jobs"
-          echo "reran=true" >> "$GITHUB_OUTPUT"
-
-      - name: Remind maintainers after a PR rerun
-        if: ${{ steps.rerun.outputs.reran == 'true' && env.PR_NUMBER != '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          marker="<!-- ci-rerun-reminder:${HEAD_SHA} -->"
-          if gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments?per_page=100" \
-            --jq '.[].body' | grep -Fq "$marker"; then
-            echo "PR ${PR_NUMBER} already has the rerun reminder for ${HEAD_SHA}"
+          # Inspect every failed leaf before rerunning failed jobs together. Verdict
+          # jobs and skipped downstream jobs cannot identify the root cause.
+          failures="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/1/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion | IN("failure", "cancelled", "startup_failure", "timed_out")) |
+              select(.name | IN("PR CI result", "backend (pytest + pyright)", "e2e gate", "certify") | not) |
+              [.id, ([.steps[]? | select(.conclusion == "failure") | .name] | first // "")] | @tsv')"
+          if [[ -z "$failures" ]]; then
+            echo "No failed leaf job with retry evidence."
             exit 0
           fi
-          gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR_NUMBER}/comments" \
-            -f body="$marker
-          Failed jobs were re-run once. Inspect the current PR head and remaining failures before requesting another action. This workflow does not change merge-queue membership."
+          while IFS=$'\t' read -r job step; do
+            log="$(gh api --allow-escape-sequences "repos/$GITHUB_REPOSITORY/actions/jobs/$job/logs")" || exit 0
+            if [[ -z "$step" || "$step" == "Set up job" ]] &&
+                grep -Eiq '##\[error\].*(runner.*lost communication|runner.*unexpectedly shut down|hosted runner encountered an error)' <<< "$log"; then
+              echo "Runner failure in job $job."
+              continue
+            fi
+            case "$step" in
+              Upload*|Download*|Publish*|Retry*artifact*)
+                if grep -Eiq '##\[error\].*(artifact|ArtifactService).*(HTTP |status code[: ]+)(429|500|502|503|504)' <<< "$log"; then
+                  echo "Artifact service failure in job $job."
+                  continue
+                fi
+                ;;
+            esac
+            echo "Job $job has no verified infrastructure fault. Leaving the failure visible."
+            exit 0
+          done <<< "$failures"
+
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs"
+          echo "reran=true" >> "$GITHUB_OUTPUT"
 
   report-main-result:
     needs: [rerun-failed-jobs]
-    # A successful first attempt can close the issue. A first failure must earn
-    # its retry, or explicitly report that GitHub could not start the retry.
     if: >-
       !cancelled() &&
       github.repository == 'zhiyuan-zhang0206/Meiva' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      (github.event.workflow_run.conclusion == 'success' ||
-       contains(fromJSON('["failure","timed_out","action_required","startup_failure"]'),
-                github.event.workflow_run.conclusion)) &&
-      ((github.event.workflow_run.event == 'push' &&
-        startsWith(github.event.workflow_run.path, '.github/workflows/release-gate.yml') &&
-        (github.event.workflow_run.conclusion == 'success' ||
-         github.event.workflow_run.run_attempt > 1 ||
-         needs.rerun-failed-jobs.result == 'failure')) ||
-       (github.event.workflow_run.event == 'schedule' &&
-        (github.event.workflow_run.name == 'CI' ||
-         startsWith(github.event.workflow_run.path, '.github/workflows/release-gate.yml'))))
+      contains(fromJSON('["success","failure","timed_out","action_required","startup_failure"]'),
+               github.event.workflow_run.conclusion) &&
+      needs.rerun-failed-jobs.outputs.reran != 'true' &&
+      contains(fromJSON('["push","schedule"]'), github.event.workflow_run.event)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -164,10 +154,14 @@ jobs:
           SOURCE_RUN: ${{ github.event.workflow_run.id }}
           SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          RERUN_JOB: ${{ needs.rerun-failed-jobs.result }}
+          RERAN: ${{ needs.rerun-failed-jobs.outputs.reran }}
         run: |
           set -euo pipefail
           case "$SOURCE_EVENT:${SOURCE_PATH%%@*}" in
+            push:.github/workflows/ci.yml)
+              marker='ci-failure: ci-main'
+              title='Main CI failed'
+              ;;
             push:.github/workflows/release-gate.yml)
               marker='ci-failure: release-gate-push'
               title='Release gate push verification failed'
@@ -183,8 +177,7 @@ jobs:
             *) exit 0 ;;
           esac
 
-          if [[ "$SOURCE_EVENT" == push && "$CONCLUSION" != success &&
-                "$SOURCE_ATTEMPT" == 1 && "$RERUN_JOB" != failure ]]; then
+          if [[ "$RERAN" == true ]]; then
             exit 0
           fi
 
@@ -206,8 +199,6 @@ jobs:
           if [[ "$CONCLUSION" == success ]]; then
             result=success
             detail=''
-          elif [[ "$SOURCE_EVENT" == push && "$SOURCE_ATTEMPT" == 1 && "$RERUN_JOB" == failure ]]; then
-            detail='The first attempt failed and the retry job could not start a new attempt.'
           fi
           printf 'marker=%s\ntitle=%s\nresult=%s\ndetail=%s\n' "$marker" "$title" "$result" "$detail" >> "$GITHUB_OUTPUT"
 

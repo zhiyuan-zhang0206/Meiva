@@ -108,7 +108,6 @@ def _assert_backend_verdicts(script: str, dependencies: list[str]) -> None:
 
 def _assert_pr_verdicts(script: str, results: dict[str, str]) -> None:
     skipped = (
-        "backend-structure",
         "backend-shard",
         "backend-serial",
         "helper-signing-smoke",
@@ -126,7 +125,12 @@ def _assert_pr_verdicts(script: str, results: dict[str, str]) -> None:
         ("true", "shadow", "SELECTED", {"backend-static": "failure", **no_sel}, 1),
         *(
             ("true", "enforce", "SELECTED", {job: "failure"}, 1)
-            for job in ("backend-static", "backend-selected", "backend-static-tests")
+            for job in (
+                "backend-static",
+                "backend-selected",
+                "backend-static-tests",
+                "backend-structure",
+            )
         ),
     ]
     for backend, mode, decision, overrides, expected in cases:
@@ -137,6 +141,8 @@ def _assert_pr_verdicts(script: str, results: dict[str, str]) -> None:
             event_name="pull_request",
             mode=mode,
             decision=decision,
+            run_helper_smoke="false",
+            run_host_marks="false",
         ).returncode
         assert rc == expected, (backend, mode, decision, overrides)
 
@@ -198,7 +204,9 @@ def test_enforce_is_the_default_and_classify_republishes_the_mode() -> None:
     assert classify["outputs"]["mode"] == "${{ steps.selector.outputs.mode }}"
     assert classify["outputs"]["decision"] == "${{ steps.selector.outputs.decision }}"
     assert classify["outputs"]["selector"] == "${{ steps.selector.outcome }}"
-    assert classify["steps"][0]["with"]["fetch-depth"] == 0
+    assert classify["steps"][0]["with"]["fetch-depth"] == (
+        "${{ github.event_name == 'pull_request' && 2 || 0 }}"
+    )
 
 
 def test_selector_step_is_non_fatal_and_computes_its_own_diff() -> None:
@@ -229,9 +237,9 @@ def test_shards_are_skipped_only_on_the_enforced_subset_path(tmp_path: Path) -> 
     run = _step(shard, "Run pytest shard")["run"]
     assert "-m scripts.ci.pull_requests.plan_file_shards" in run
     assert "--count 8 --plan tmp/file-shards/plan.json" in run
-    assert run.count("--file-shard-check=tmp/file-shards/plan.json") == 2
-    assert run.count("--file-shard-group=${{ matrix.group }}") == 2
-    assert run.count("--file-shard-execute") == 2
+    assert run.count("--file-shard-check=tmp/file-shards/plan.json") == 1
+    assert run.count("--file-shard-group=${{ matrix.group }}") == 1
+    assert run.count("--file-shard-execute") == 1
     assert "--splits" not in run
     _assert_shard_failure_verdicts(tmp_path, run)
 
@@ -253,29 +261,26 @@ def _assert_shard_failure_verdicts(root: Path, script: str) -> None:
         "path.write_text(json.dumps(calls))\n"
         "if sys.argv[2] == 'python':\n"
         "    sys.exit(int(os.environ['PLAN_STATUS']))\n"
-        "attempt = sum(call[1] == 'pytest' for call in calls)\n"
-        "sys.exit(int(os.environ['FIRST_STATUS' if attempt == 1 else 'FINAL_STATUS']))\n"
+        "sys.exit(int(os.environ['TEST_STATUS']))\n"
     )
     uv.chmod(0o755)
     cases = [
-        (23, 0, 0, 1, 23, 0),
-        (0, 2, 0, 1, 2, 1),
-        (0, 3, 0, 1, 3, 1),
-        (0, 4, 0, 1, 4, 1),
-        (0, 1, 0, 1, 0, 2),
-        (0, 1, 19, 1, 19, 2),
-        (0, 1, 0, 8, 1, 1),
-        (0, 0, 0, 1, 0, 1),
+        (23, 0, 1, 23, 0),
+        (0, 2, 1, 2, 1),
+        (0, 3, 1, 3, 1),
+        (0, 4, 1, 4, 1),
+        (0, 1, 1, 1, 1),
+        (0, 1, 8, 1, 1),
+        (0, 0, 1, 0, 1),
     ]
-    for index, (plan_status, first, final, group, expected, attempts) in enumerate(cases):
+    for index, (plan_status, first, group, expected, attempts) in enumerate(cases):
         directory = root / str(index)
         directory.mkdir()
         env = {
             **os.environ,
             "PATH": str(binary) + os.pathsep + os.environ["PATH"],
             "PLAN_STATUS": str(plan_status),
-            "FIRST_STATUS": str(first),
-            "FINAL_STATUS": str(final),
+            "TEST_STATUS": str(first),
             "GROUP": str(group),
             "COVERAGE_FILE": "coverage-data",
             "GITHUB_OUTPUT": str(directory / "outputs"),
@@ -535,7 +540,7 @@ def test_aggregator_requires_whichever_pytest_path_ran() -> None:
     ]
     assert aggregator["if"] == (
         "${{ !cancelled() && (github.event_name != 'pull_request' || "
-        "github.event.pull_request.draft == false) }}"
+        "needs.classify.outputs.broad == 'true') }}"
     )
     verify = _step(aggregator, "Verify backend job results")["run"]
     assert '"$EVENT_NAME" = "pull_request"' in verify
@@ -549,19 +554,19 @@ def test_aggregator_requires_whichever_pytest_path_ran() -> None:
     _assert_backend_verdicts(verify, aggregator["needs"][1:])
 
 
-def test_backend_admission_preserves_draft_skip_and_propagates_classify_failure() -> None:
+def test_backend_gate_runs_on_full_runs_and_broad_prs() -> None:
     condition = _workflow_jobs()["backend"]["if"].removeprefix("${{").removesuffix("}}")
-    for event_name, draft, cancelled, expected in (
-        ("pull_request", True, False, False),  # draft PR
-        ("pull_request", False, False, True),
-        ("pull_request", False, True, False),
+    for event_name, broad, cancelled, expected in (
+        ("pull_request", False, False, False),
+        ("pull_request", True, False, True),
+        ("pull_request", True, True, False),
         ("schedule", False, False, True),  # non-PR runs always evaluate backend admission
         ("workflow_dispatch", True, False, True),
         ("schedule", False, True, False),
     ):
         closed = condition.replace("!cancelled()", "0 == 1" if cancelled else "1 == 1")
         closed = closed.replace("github.event_name", repr(event_name))
-        closed = closed.replace("github.event.pull_request.draft", "true" if draft else "false")
+        closed = closed.replace("needs.classify.outputs.broad", repr(str(broad).lower()))
         assert "needs." not in closed
         assert "github." not in closed
         result = subprocess.run(  # noqa: S603 - repository predicate with closed test-owned values
@@ -571,7 +576,7 @@ def test_backend_admission_preserves_draft_skip_and_propagates_classify_failure(
             check=False,
         )
         assert result.returncode in (0, 1), result.stderr
-        assert (result.returncode == 0) is expected, (event_name, draft, cancelled)
+        assert (result.returncode == 0) is expected, (event_name, broad, cancelled)
 
 
 def test_static_contracts_job_has_no_native_toolchain() -> None:
@@ -656,31 +661,11 @@ def test_coverage_gate_stays_on_the_full_fanout() -> None:
     )
 
 
-def test_shadow_report_stands_down_under_enforce() -> None:
-    """The comparison report needs a full pytest result; under enforce a
-    SELECTED PR has none, so the report only runs in shadow mode."""
+def test_advisory_jobs_stay_off_the_pull_request_path() -> None:
     jobs = _workflow_jobs()
-    report = jobs["test-selection-shadow-report"]
-    assert "needs.classify.outputs.mode != 'enforce'" in report["if"]
-    assert report["needs"] == [
-        "classify",
-        "backend",
-        "backend-shard",
-        "backend-selected",
-    ]
-    report_step = report["steps"][0]
-    assert report_step["env"] == {
-        "FULL_BACKEND_RESULT": "${{ needs.backend.result }}",
-        "FULL_PYTEST_RESULT": "${{ needs.backend-shard.result }}",
-        "SUBSET_RESULT": "${{ needs.backend-selected.result }}",
-        "DECISION": "${{ needs.classify.outputs.decision }}",
-        "REASON": "${{ needs.classify.outputs.reason }}",
-        "EST_SECONDS": "${{ needs.classify.outputs.est_seconds }}",
-        "FULL_EST_SECONDS": "${{ needs.classify.outputs.full_est_seconds }}",
-        "PR_NUMBER": "${{ github.event.pull_request.number }}",
-        "HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
-    }
-    assert '"$FULL_PYTEST_RESULT" = "failure"' in report_step["run"]
+    assert jobs["dependency-audit"]["if"] == "github.event_name != 'pull_request'"
+    assert "github.event_name != 'pull_request'" in jobs["test-cache-report"]["if"]
+    assert "test-selection-shadow-report" not in jobs
 
 
 def test_the_retired_shadow_job_name_is_gone() -> None:

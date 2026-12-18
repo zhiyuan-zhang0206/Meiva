@@ -17,20 +17,7 @@ from scripts.audit.analysis import (
     report_text,
 )
 
-_ADMISSION_CHECKS = frozenset(
-    {
-        "GitGuardian Security Checks",
-        "backend (pytest + pyright)",
-        "backend static (ruff + pyright + migration smoke)",
-        "backend structure (pre-commit lint + codegen freshness)",
-        "classify change",
-        "doc lints (pre-commit family)",
-        "e2e gate",
-        "frontend gate",
-        "repo language (no raw CJK)",
-        "secret scan (Gitleaks)",
-    }
-)
+_ADMISSION_CHECKS = frozenset({"GitGuardian Security Checks", "PR CI result"})
 _EXPECTED_CHECKS = _ADMISSION_CHECKS
 
 
@@ -72,13 +59,6 @@ def _fake_gh(protection: dict[str, object], workflows: dict[str, object]):
 
 def test_expected_checks_is_the_branch_admission_gate() -> None:
     assert expected_checks() == _ADMISSION_CHECKS
-    assert "doc lints (pre-commit family)" in _ADMISSION_CHECKS
-    # meiva:note
-    # These two reported SKIPPED on most measured pull requests, so a required check carrying
-    # their own name would block every pull request that does not touch them. The always-reporting
-    # gates above are required in their place: each one reports a conclusion on every pull request.
-    assert "frontend (eslint + tsc + vitest)" not in _ADMISSION_CHECKS
-    assert "e2e (Playwright happy path)" not in _ADMISSION_CHECKS
 
 
 def test_drift_report_accepts_the_exact_live_contract() -> None:
@@ -86,9 +66,9 @@ def test_drift_report_accepts_the_exact_live_contract() -> None:
 
 
 def test_drift_report_names_missing_contexts() -> None:
-    contexts = sorted(_EXPECTED_CHECKS - {"backend (pytest + pyright)"})
+    contexts = sorted(_EXPECTED_CHECKS - {"PR CI result"})
     assert drift_report(_protection(contexts), _EXPECTED_CHECKS, _workflows()) == [
-        "missing required status checks: backend (pytest + pyright)"
+        "missing required status checks: PR CI result"
     ]
 
 
@@ -142,7 +122,7 @@ def test_cli_reports_ok_and_exits_zero(capsys: pytest.CaptureFixture[str]) -> No
 
 
 def test_cli_reports_drift_and_exits_one(capsys: pytest.CaptureFixture[str]) -> None:
-    protection = _protection(sorted(_EXPECTED_CHECKS - {"doc lints (pre-commit family)"}))
+    protection = _protection(sorted(_EXPECTED_CHECKS - {"PR CI result"}))
 
     assert (
         audit.main(

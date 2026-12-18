@@ -355,7 +355,12 @@ def test_lint_steps_run_both_hook_stages() -> None:
         "env -u VIRTUAL_ENV uv run pre-commit run --all-files",
         "env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --all-files",
     ]
-    assert INCREMENTAL_LINT["env"]["SKIP"] == LINT["env"]["SKIP"]
+    assert set(INCREMENTAL_LINT["env"]["SKIP"].split(",")) == {
+        *LINT["env"]["SKIP"].split(","),
+        "lint-vocabulary",
+        "check-doc-references",
+        "lint-skill-descriptions",
+    }
     assert "pre-commit run --files" in INCREMENTAL_LINT["run"]
     assert "pre-commit run --all-files" in INCREMENTAL_LINT["run"]
     assert "pre-commit run --hook-stage manual --files" in INCREMENTAL_LINT["run"]
