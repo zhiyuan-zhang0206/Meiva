@@ -1,6 +1,0 @@
-exports = ["fakes"]
-
-[uses]
-"fakes" = ["_ports.py"]
-
-[loads]

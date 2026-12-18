@@ -162,7 +162,7 @@ jobs:
           timeout --kill-after=15s 4m uv run python -u -m scripts.ci.pull_requests.plan_file_shards \
             --count 8 --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
             2>&1 | tee tmp/file-shards/plan-collection.log
-          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e -m "not flaky" -n 4 --dist=loadfile \
+          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
             -p scripts.ci.file_shard_shadow --file-shard-execute \
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection.json \

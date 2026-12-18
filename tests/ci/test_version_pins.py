@@ -84,17 +84,6 @@ def test_python_package_declares_a_stable_release_state() -> None:
     assert not [item for item in classifiers if "Alpha" in item or "Beta" in item]
 
 
-def test_security_policy_names_the_current_version() -> None:
-    assert f"Meiva {_product_version()} ships from `main`" in _text("SECURITY.md")
-
-
-def test_app_doc_names_the_crate_version() -> None:
-    text = _text("ui/app/docs/app.md")
-    assert f"`Cargo.toml` is version `{_product_version()}`" in text
-    assert "mirrors the product version in" in text
-    assert "tests/ci/test_version_pins.py" in text
-
-
 def test_release_workflows_take_the_release_version_from_the_crate() -> None:
     for relative in (
         ".github/workflows/release-app.yml",

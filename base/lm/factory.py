@@ -1,7 +1,7 @@
 """LLM provider factory — picks LangChain's chat model by model name prefix.
 
 For test / multi-instance / debug scenarios, a custom factory can be
-injected via `MEIVA_LLM_OVERRIDE=mod:factory` env (see tests/e2e/README.md);
+injected via `MEIVA_LLM_OVERRIDE=mod:factory` env;
 if the env is not set, the original path is used.
 
 
@@ -497,7 +497,7 @@ def build_chat_model_bound(
     llm_override: str,
 ) -> tuple[BaseChatModel, provider_api.ProviderBinding | None]:
     """Internal companion: return the client and binding selected by this build."""
-    # e2e tests inject fake chat model via MEIVA_LLM_OVERRIDE (tests/e2e/README.md);
+    # Process tests can inject a fake chat model via MEIVA_LLM_OVERRIDE;
     # if set, warn loudly — a dev accidentally leaving it in .env would route
     # all agents through a fake LLM, and production observability must be fail-loud.
     override = llm_override

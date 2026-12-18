@@ -4,8 +4,7 @@ The split balance depends on the .test_durations format staying compact
 (sorted keys, 3-decimal values, one trailing newline) and the file never
 being left truncated: every backend shard loads it at collection time, so a
 corrupt file breaks CI repo-wide. These tests lock the format contract, the
-atomic-write guarantee, and the failure semantics (backend abort, e2e
-fallback).
+atomic-write guarantee, and the failure semantics of a backend abort.
 """
 
 from __future__ import annotations
@@ -136,18 +135,6 @@ def _forbid_process(
     raise AssertionError(f"unexpected suite command: {argv}, {cwd}, {check}")
 
 
-def _duration_process(backend_data: dict[str, float], e2e_data: dict[str, float]):
-    def _run_process(
-        argv: Sequence[str], *, cwd: Path, check: Literal[False]
-    ) -> subprocess.CompletedProcess[bytes]:
-        pytest_args, durations_path, _coverage = _suite_arguments(argv, cwd, check)
-        data = e2e_data if any(arg.startswith("tests/e2e") for arg in pytest_args) else backend_data
-        durations_path.write_text(json.dumps(data))
-        return subprocess.CompletedProcess(argv, 0)
-
-    return _run_process
-
-
 def test_main_aborts_on_backend_failure_and_leaves_file_alone(tmp_path: Path) -> None:
     target = tmp_path / ".test_durations"
     target.write_text('{"tests/a::test_x": 1.5}\n')
@@ -160,45 +147,6 @@ def test_main_aborts_on_backend_failure_and_leaves_file_alone(tmp_path: Path) ->
 
     assert refresh.main(python=sys.executable, target_path=target, run_process=_fail) == 1
     assert target.read_text() == '{"tests/a::test_x": 1.5}\n'
-
-
-def test_main_keeps_previous_e2e_entries_when_e2e_records_nothing(tmp_path: Path) -> None:
-    target = tmp_path / ".test_durations"
-    target.write_text(
-        json.dumps(
-            {
-                "tests/components/agent/test_a.py::test_one": 1.0,
-                "tests/e2e/test_b.py::test_two": 5.0,
-            }
-        )
-    )
-    fake = _duration_process(
-        backend_data={"tests/components/agent/test_a.py::test_one": 1.1},
-        e2e_data={},
-    )
-
-    assert refresh.main(python=sys.executable, target_path=target, run_process=fake) == 0
-    data = json.loads(target.read_text())
-    assert data == {
-        "tests/components/agent/test_a.py::test_one": 1.1,
-        "tests/e2e/test_b.py::test_two": 5.0,
-    }
-
-
-def test_main_merges_both_suite_durations(tmp_path: Path) -> None:
-    target = tmp_path / ".test_durations"
-    target.write_text("{}")
-    fake = _duration_process(
-        backend_data={"tests/components/agent/test_a.py::test_one": 1.1},
-        e2e_data={"tests/e2e/test_b.py::test_two": 0.5},
-    )
-
-    assert refresh.main(python=sys.executable, target_path=target, run_process=fake) == 0
-    data = json.loads(target.read_text())
-    assert data == {
-        "tests/components/agent/test_a.py::test_one": 1.1,
-        "tests/e2e/test_b.py::test_two": 0.5,
-    }
 
 
 def test_measure_backend_retries_and_reseeds_the_ci_durations(tmp_path: Path) -> None:
@@ -217,7 +165,6 @@ def test_measure_backend_retries_and_reseeds_the_ci_durations(tmp_path: Path) ->
         assert pytest_args == [
             "-q",
             "--omit-static-tests",
-            "--ignore=tests/e2e",
             "-m",
             "not flaky",
             "-n",
@@ -251,43 +198,6 @@ def test_measure_backend_retries_and_reseeds_the_ci_durations(tmp_path: Path) ->
     assert json.loads(output.read_text()) == {
         "tests/components/agent/test_recorded.py::test_one": 1.0
     }
-
-
-def test_measure_e2e_uses_the_ci_pytest_arguments(tmp_path: Path) -> None:
-    """An e2e measurement must include CI's verbosity, worker, and split flags."""
-    source = tmp_path / ".test_durations"
-    source.write_text('{"tests/e2e/test_existing.py::test_one": 1.5}\n')
-    output = tmp_path / "e2e-2.json"
-
-    def _record_e2e_arguments(
-        argv: Sequence[str], *, cwd: Path, check: Literal[False]
-    ) -> subprocess.CompletedProcess[bytes]:
-        pytest_args, durations_path, coverage = _suite_arguments(argv, cwd, check)
-        assert pytest_args == [
-            "tests/e2e/",
-            "-v",
-            "-n",
-            "2",
-            "--splits",
-            "4",
-            "--group",
-            "2",
-            "--splitting-algorithm",
-            "least_duration",
-        ]
-        assert coverage is False
-        durations_path.write_text('{"tests/e2e/test_recorded.py::test_one": 1.0}\n')
-        return subprocess.CompletedProcess(argv, 0)
-
-    assert (
-        refresh.main(
-            ["measure", "e2e", "--group", "2", "--output", str(output)],
-            target_path=source,
-            run_process=_record_e2e_arguments,
-            python=sys.executable,
-        )
-        == 0
-    )
 
 
 def test_measure_static_uses_the_ci_pytest_arguments_and_coverage(tmp_path: Path) -> None:
@@ -338,10 +248,6 @@ def _write_complete_measurements(durations_dir: Path) -> None:
         (durations_dir / f"backend-{group}.json").write_text(
             json.dumps({f"tests/components/agent/test_{group}.py::test_one": 1.0})
         )
-    for group in range(1, 5):
-        (durations_dir / f"e2e-{group}.json").write_text(
-            json.dumps({f"tests/e2e/test_{group}.py::test_one": 1.0})
-        )
 
 
 def test_merge_refuses_incomplete_shard_measurements_without_overwriting(tmp_path: Path) -> None:
@@ -352,7 +258,7 @@ def test_merge_refuses_incomplete_shard_measurements_without_overwriting(tmp_pat
     durations_dir.mkdir()
 
     _write_complete_measurements(durations_dir)
-    (durations_dir / "e2e-4.json").unlink()
+    (durations_dir / "static-4.json").unlink()
 
     assert (
         refresh.main(
@@ -431,11 +337,10 @@ def test_merge_all_ci_shards_writes_the_compact_combined_durations(tmp_path: Pat
         == 0
     )
     combined = json.loads(target.read_text())
-    assert len(combined) == 20
+    assert len(combined) == 16
     assert combined["tests/ci/test_static_8.py::test_one"] == 0.5
     assert combined["tests/components/agent/test_1.py::test_one"] == 0.019
     assert combined["tests/components/agent/test_8.py::test_one"] == 1.0
-    assert combined["tests/e2e/test_4.py::test_one"] == 1.0
 
 
 def test_real_pytest_split_clean_recording_preserves_selection_and_partition(

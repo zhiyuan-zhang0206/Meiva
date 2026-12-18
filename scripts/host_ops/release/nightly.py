@@ -104,7 +104,6 @@ class Options:
     sha: str
     static_shards: int
     backend_shards: int
-    e2e_shards: int
     output: Path
     run_url: str
 
@@ -117,7 +116,6 @@ def main(argv: Sequence[str]) -> int:
     parser.add_argument("--sha", required=True, help="the commit the nightly run tested")
     parser.add_argument("--static-shards", type=int, default=8)
     parser.add_argument("--backend-shards", type=int, default=8)
-    parser.add_argument("--e2e-shards", type=int, default=4)
     parser.add_argument(
         "--output", type=Path, required=True, help="path of the nightly record to write"
     )
@@ -134,7 +132,6 @@ def main(argv: Sequence[str]) -> int:
         {
             "static": [f"static-{group}" for group in range(1, arguments.static_shards + 1)],
             "backend": [f"backend-{group}" for group in range(1, arguments.backend_shards + 1)],
-            "e2e": [f"e2e-{group}" for group in range(1, arguments.e2e_shards + 1)],
         },
     )
     record = {

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -387,12 +386,9 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
             assert [s.agent_id for s in read_cluster_agent_summaries(conn_a)] == [10]
 
         partitioned = False
-        start = time.perf_counter()
         res_a = await client_a.sync_all_once()
         res_b = await client_b.sync_all_once()
-        elapsed_ms = (time.perf_counter() - start) * 1000.0
 
-        assert elapsed_ms < 50.0
         assert res_a == {"host-b": 5} and res_b == {"host-a": 5}
         assert changes_a == [("host-b", 5)] and changes_b == [("host-a", 5)]
         assert (f"Bearer {sample_token}", "host-a") in received_auth

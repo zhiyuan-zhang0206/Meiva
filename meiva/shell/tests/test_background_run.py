@@ -6,7 +6,6 @@ import contextlib
 import os
 import signal
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -112,7 +111,7 @@ def test_the_notice_receives_the_exit_code_in_a_real_bash(tmp_path: Path) -> Non
 
 def _seed_logs(directory: Path, count: int, *, first_id: int = 0) -> None:
     directory.mkdir(parents=True, exist_ok=True)
-    base = time.time() - 3600
+    base = directory.stat().st_mtime - 3600
     for i in range(count):
         path = directory / f"{first_id + i}_seed.log"
         path.write_text("old")
@@ -141,7 +140,7 @@ def test_allocating_a_path_never_evicts_the_log_of_a_live_session(tmp_path: Path
     live_log.write_text("standing watcher")
     live_launch = live_log.with_suffix(".sh")
     live_launch.write_text("still needed")
-    oldest = time.time() - 7200
+    oldest = live_log.stat().st_mtime - 7200
     os.utime(live_log, (oldest, oldest))
 
     background.allocate_output_path(999, "fresh", log_dir=logs, live={7})

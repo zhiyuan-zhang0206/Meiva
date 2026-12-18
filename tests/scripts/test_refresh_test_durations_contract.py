@@ -57,14 +57,12 @@ def test_shard_counts_track_both_workflow_matrices(tmp_path: Path) -> None:
     release_static = _workflow_matrix_groups("release-gate.yml", "backend-static")
     ci_backend = _workflow_matrix_groups("ci.yml", "backend-shard")
     nightly_backend = _workflow_matrix_groups("refresh-test-durations.yml", "measure-backend")
-    nightly_e2e = _workflow_matrix_groups("refresh-test-durations.yml", "measure-e2e")
 
     assert refresh.STATIC_SHARDS == 8
     assert (
         ci_static == nightly_static == release_static == list(range(1, refresh.STATIC_SHARDS + 1))
     )
     assert refresh.BACKEND_SHARDS == len(ci_backend) == len(nightly_backend)
-    assert len(nightly_e2e) == refresh.E2E_SHARDS
 
 
 def test_coverage_args_track_the_ci_backend_shard() -> None:

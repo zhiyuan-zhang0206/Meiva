@@ -177,91 +177,6 @@ jobs:
           path: ${{ runner.temp }}/verdict/backend-${{ matrix.group }}.xml
           if-no-files-found: warn
 
-  measure-e2e:
-    needs: plan
-    name: Measure e2e durations (${{ matrix.group }}/4)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.plan.outputs.key }}
-
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
-        with:
-          version: '0.13.1'
-          enable-cache: true
-
-      - name: Install Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: "11.9.0"
-          cache: true
-          cache_dependency_path: ui/web/pnpm-lock.yaml
-
-      - name: Install locked Python environment
-        run: uv sync --frozen
-
-      - name: Install frontend deps
-        timeout-minutes: 5
-        uses: ./.github/actions/pnpm-install
-
-      # Restore and save the browser cache around installation.
-      - name: Restore Playwright chromium cache
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Install Playwright chromium
-        # The runner image supplies the browser system libraries.
-        timeout-minutes: 10
-        run: timeout 300 uv run playwright install chromium
-      - name: Save Playwright chromium cache
-        if: success() && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-      - name: Install Playwright system deps
-        uses: ./.github/actions/install-playwright-deps
-        timeout-minutes: 15
-
-      - name: Measure e2e shard
-        run: >
-          uv run python scripts/ci/refresh_test_durations.py measure e2e
-          --group ${{ matrix.group }}
-          --junit-xml "$RUNNER_TEMP/verdict/e2e-${{ matrix.group }}.xml"
-          --output "$RUNNER_TEMP/durations/e2e-${{ matrix.group }}.json"
-
-      - name: Upload e2e duration measurement
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-durations-e2e-${{ matrix.group }}
-          path: ${{ runner.temp }}/durations/e2e-${{ matrix.group }}.json
-          if-no-files-found: error
-
-      - name: Upload e2e test results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: verdict-junit-e2e-${{ matrix.group }}
-          path: ${{ runner.temp }}/verdict/e2e-${{ matrix.group }}.xml
-          if-no-files-found: warn
-
   verdict:
     # The nightly full-suite verdict for this commit. It is deliberately independent of the
     # duration leg: `publish`/`verify` own the timing model, this job owns "was main green".
@@ -269,7 +184,7 @@ jobs:
     # step cannot turn the nightly red, and a retried shard cannot turn it green.
     # A red verdict is an alert: it fails this job and records the shard that failed, and it
     # blocks the release gate. It does not touch main's merge ability.
-    needs: [measure-static, measure-backend, measure-e2e]
+    needs: [measure-static, measure-backend]
     if: always() && !cancelled()
     name: Nightly verdict (regression)
     runs-on: ubuntu-24.04
@@ -324,11 +239,10 @@ jobs:
           fi
 
   publish:
-    needs: [plan, measure-static, measure-backend, measure-e2e]
+    needs: [plan, measure-static, measure-backend]
     if: >-
       !cancelled() && needs.measure-static.result == 'success' &&
-      needs.measure-backend.result == 'success' &&
-      needs.measure-e2e.result == 'success'
+      needs.measure-backend.result == 'success'
     name: Merge and save the test durations
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -352,7 +266,7 @@ jobs:
           path: ${{ runner.temp }}/durations
           merge-multiple: true
 
-      # Fails unless all 20 shard artifacts arrived and none is empty or overlaps another,
+      # Fails unless all 16 shard artifacts arrived and none is empty or overlaps another,
       # so a partial timing model is never saved.
       - name: Merge complete shard measurements
         run: >
