@@ -18,19 +18,25 @@ type _Classify = Callable[[FileRow], _Marker | None]
 
 
 class WindowRecord:
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        watch_signature: Callable[
+            [RecordFile], tuple[int, ...] | None
+        ] = RecordFile.watch_signature,
+    ) -> None:
+        self._watch_signature = watch_signature
         self._files: dict[Path, tuple[tuple[int, ...], int, _Marker | None]] = {}
 
-    def claude_due(self, home: Path, workspace: Path, session: str) -> bool:
+    def claude_pending(self, home: Path, workspace: Path, session: str) -> int | None:
         marker = self._latest(project_record_path(home, workspace, session), _claude_marker)
-        return marker is not None and marker[1]
+        return marker[0] if marker is not None and marker[1] else None
 
-    def codex_due(self, home: Path, session: str) -> bool:
+    def codex_pending(self, home: Path, session: str) -> int | None:
         path = session_file({"CODEX_HOME": str(home)}, session)
         marker = self._latest(path, _codex_marker) if path is not None else None
-        return marker is not None and marker[1]
+        return marker[0] if marker is not None and marker[1] else None
 
-    def agy_due(self, home: Path, session: str) -> bool:
+    def agy_pending(self, home: Path, session: str) -> int | None:
         # Full and lite views can become available in either order. Compare their
         # latest relevant rows in the conversation's shared step numbering.
         markers = (self._latest(path, _agy_marker) for path in transcript_paths(session, home=home))
@@ -39,19 +45,23 @@ class WindowRecord:
             key=lambda marker: (marker[0], not marker[1]),
             default=None,
         )
-        return latest is not None and latest[1]
+        return latest[0] if latest is not None and latest[1] else None
 
     def _latest(self, path: Path, classify: _Classify) -> _Marker | None:
         record = RecordFile(path)
         cached = self._files.get(path)
-        signature = record.watch_signature()
+        signature = self._watch_signature(record)
         if signature is None or (cached is not None and cached[0] == signature):
             return cached[2] if cached is not None else None
         floor, previous = 0, None
         if cached is not None and signature[:2] == cached[0][:2] and signature[2] > cached[0][2]:
             _, floor, previous = cached
-        end = record.complete_end()
-        latest = _scan(record, classify, end=end, floor=floor) or previous
+        try:
+            end = record.complete_end()
+            latest = _scan(record, classify, end=end, floor=floor) or previous
+        except FileNotFoundError:
+            # A transcript view can disappear between stat and any of the reads.
+            return cached[2] if cached is not None else None
         self._files[path] = signature, end, latest
         return latest
 

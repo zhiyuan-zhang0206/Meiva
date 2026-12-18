@@ -14,6 +14,7 @@ from base.lm.harness import (
 from base.lm.system_note import context_window_key
 
 type WindowRenderer = Callable[[int], Awaitable[str]]
+type ReadCompaction = Callable[[], Awaitable[int | None]]
 type Steer = Callable[[HarnessInput, str, int], Awaitable[bool]]
 
 
@@ -30,8 +31,11 @@ class ContextWindow:
     resumed: bool = False
     revision: int = field(init=False, default=0)
     _delivered: int = field(init=False)
-    _offered: dict[str, int] = field(default_factory=dict[str, int])
-    _active: tuple[str, WindowRenderer] | None = None
+    _delivered_boundary: int | None = None
+    _offered: dict[str, tuple[int, int | None]] = field(
+        default_factory=dict[str, tuple[int, int | None]]
+    )
+    _active: tuple[str, WindowRenderer, ReadCompaction] | None = None
     _target: tuple[str, int] | None = None
 
     def __post_init__(self) -> None:
@@ -42,20 +46,27 @@ class ContextWindow:
         entry: HarnessInput,
         request: WindowRequest | None,
         *,
-        compaction_due: bool | None = None,
+        read_compaction: ReadCompaction,
     ) -> HarnessInput:
         if request is None:
             return entry
-        if compaction_due and self.revision <= self._delivered:
+        boundary = await read_compaction()
+        if (
+            boundary != self._delivered_boundary
+            and boundary is not None
+            and self.revision <= self._delivered
+        ):
             self.compacted()
-        self._active = (entry.key, request.render)
+        self._active = (entry.key, request.render, read_compaction)
         revision = self.revision
-        if revision <= self._delivered or revision in self._offered.values():
+        if revision <= self._delivered or any(
+            revision == offered for offered, _ in self._offered.values()
+        ):
             return entry
         if not request.prefilled or revision:
             text = await request.render(revision)
             entry = entry.with_lead_text(lambda rest: f"{text}\n\n{rest}" if rest else text)
-        self._offered[entry.key] = revision
+        self._offered[entry.key] = (revision, boundary)
         return entry
 
     def finish(self) -> None:
@@ -73,17 +84,29 @@ class ContextWindow:
             return
 
         if isinstance(event, InputInContext):
-            revision = self._offered.pop(event.key, -1)
-            self._delivered = max(self._delivered, revision)
+            await self._accept(event.key)
         elif isinstance(event, (InputLost, InputRejected)):
             _ = self._offered.pop(event.key, None)
 
         self._observe_target(event)
 
+    async def _accept(self, key: str) -> None:
+        offer = self._offered.pop(key, None)
+        if offer is None or offer[0] <= self._delivered:
+            return
+        revision, boundary = offer
+        active = self._active
+        if active is not None and key != active[0]:
+            # A live steer can be accepted before its own note reaches the record.
+            boundary = await active[2]()
+        self._delivered = revision
+        if boundary is not None:
+            self._delivered_boundary = boundary
+
     def _observe_target(self, event: BridgeEvent) -> None:
         if self._active is None:
             return
-        key, _ = self._active
+        key = self._active[0]
         if (isinstance(event, TurnStarted) and key in event.keys) or (
             isinstance(event, InputInContext) and key == event.key
         ):
@@ -99,9 +122,9 @@ class ContextWindow:
         active = self._active
         if active is None:
             return
-        root_key, render = active
+        root_key, render, _ = active
         revision = self.revision
         key = context_window_key(root_key, revision)
         entry = HarnessInput.of(key, await render(revision))
         if self._active is active and self._target == target and await steer(entry, *target):
-            self._offered[key] = revision
+            self._offered[key] = (revision, None)

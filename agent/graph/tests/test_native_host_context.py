@@ -23,11 +23,37 @@ from base.lm.providers.registry import build_model_catalog
 from base.paths import skills_dir
 
 
+def _write_project_skills(home: Path, workspace: Path) -> None:
+    _ = (workspace / ".git").write_text("gitdir: fixture\n", encoding="utf-8")
+    project_skills = workspace / ".agents" / "skills"
+    for root, name, description in (
+        (skills_dir(home), "shared-skill", "Skill already indexed by the SDK."),
+        (project_skills, "shared-skill", "Skill already indexed by the SDK."),
+        (project_skills, "project-only", "Skill only available in the project."),
+    ):
+        path = root / name
+        path.mkdir(parents=True)
+        _ = (path / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {description}\n---\n\nBODY\n",
+            encoding="utf-8",
+        )
+
+
+def _skill_occurrences(messages: list[AnyMessage]) -> tuple[int, int]:
+    text = "\n".join(message.text for message in messages)
+    return (
+        text.count("Skill already indexed by the SDK."),
+        text.count("Skill only available in the project."),
+    )
+
+
 async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: Path) -> None:
     workspace = tmp_path / "host-workspace"
     workspace.mkdir()
     home = tmp_path / "node"
     home.mkdir()
+
+    _write_project_skills(home, workspace)
 
     def plugin_note(_ctx: MeivaContext) -> HumanMessage:
         return HumanMessage(
@@ -81,6 +107,7 @@ async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: 
     established = command_update(first)
     first_messages = cast("list[AnyMessage]", established["messages"])
     assert established["cwd"] == str(workspace)
+    assert _skill_occurrences(first_messages) == (1, 1)
     assert [m.additional_kwargs.get("meiva_note_tag") for m in first_messages[:4]] == [
         None,
         "native-host-plugin",
@@ -107,6 +134,7 @@ async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: 
         config,
     )
     rebuilt_messages = cast("list[AnyMessage]", command_update(rebuilt)["messages"])
+    assert _skill_occurrences(rebuilt_messages) == (1, 1)
     assert rebuilt_messages[-2].text == "summary"
     assert "Host-local open question" in rebuilt_messages[-1].text
     assert "read from your host state" in rebuilt_messages[-1].text

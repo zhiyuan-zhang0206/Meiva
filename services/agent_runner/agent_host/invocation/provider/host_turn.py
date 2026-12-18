@@ -463,7 +463,13 @@ class HostAgyResident:
                 return identity
             events = asyncio.Queue[BridgeEvent]()
             self._wanted, self._submitted, self._interrupted = events, False, None
-            entry = await self._prepare_window(input, window)
+            entry = await self._window.prepare(
+                input,
+                window,
+                read_compaction=lambda: asyncio.to_thread(
+                    self._window_record.agy_pending, self._home, identity
+                ),
+            )
             await self._session.deliver_with_opening((entry,), prepare=prepare)
             outcome = await observed.wait(
                 self._session, input.key, identity, events=queued_events(events)
@@ -488,16 +494,6 @@ class HostAgyResident:
                 self._unconfirmed_isolation = True
             if events is not None:
                 self._wanted = None
-
-    async def _prepare_window(
-        self, entry: HarnessInput, window: WindowRequest | None
-    ) -> HarnessInput:
-        due = (
-            await asyncio.to_thread(self._window_record.agy_due, self._home, self._identity)
-            if window is not None and self._identity is not None
-            else None
-        )
-        return await self._window.prepare(entry, window, compaction_due=due)
 
     @property
     def in_turn(self) -> bool:

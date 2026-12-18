@@ -198,12 +198,13 @@ class HostCodexResident:
                 except CodexHostRecordError as error:
                     return HostHarnessOutcome("not_submitted", session_id, str(error))
             self._recorded = True
-            due = (
-                await asyncio.to_thread(self._window_record.codex_due, self._home, session_id)
-                if window is not None and floor is not None
-                else None
+            prepared = await self._window.prepare(
+                input,
+                window,
+                read_compaction=lambda: asyncio.to_thread(
+                    self._window_record.codex_pending, self._home, session_id
+                ),
             )
-            prepared = await self._window.prepare(input, window, compaction_due=due)
             outcome = await self._deliver(
                 prepared, events, session_id, tools, drafts, work, steering, prepare_input
             )
