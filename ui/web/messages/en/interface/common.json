@@ -3,6 +3,8 @@
   "deployReconnecting": "Connection lost. Reconnecting…",
   "deployUpdated": "Updated to a new version",
   "deployRefresh": "Refresh",
+  "deployAttachmentDraft": "Send or remove the unsent attachments before refreshing.",
+  "deployDraftSaveFailed": "Could not save your text draft. Copy or send it before refreshing.",
   "close": "Close",
   "delete": "Delete",
   "restart": "Restart",
