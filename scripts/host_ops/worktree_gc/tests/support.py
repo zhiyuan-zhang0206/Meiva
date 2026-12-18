@@ -19,11 +19,6 @@ def settings(tmp_path: Path) -> Settings:
         probe=None,
         probe_ledger=tmp_path / "probe-ledger.jsonl",
         hold=tmp_path / "hold.json",
-        manifests=tmp_path / "manifests.json",
         ledger=tmp_path / "ledger.jsonl",
         never=tmp_path / "never.txt",
-        blind_state=tmp_path / "blind-state.json",
-        home_env=tmp_path / ".env",
-        owner=1818,
-        gateway="",
     )

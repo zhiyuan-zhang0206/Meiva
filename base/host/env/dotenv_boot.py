@@ -42,45 +42,19 @@ from dotenv.variables import parse_variables
 from base.host.env.boot_policy import PLACEHOLDER_DB_URL
 from base.host.env.bootstrap import (
     LAUNCHER_PROFILE_ENV_KEY,
-    EnvBootResult,
     launcher_context,
 )
 
 __all__ = [
     "LAUNCHER_PROFILE_ENV_KEY",
     "PLACEHOLDER_DB_URL",
-    "EnvBootResult",
     "enforce_cluster_env_authority",
     "load_meiva_env",
     "project_watcher_runner_env",
-    "read_database_delivery",
 ]
 
 # See `_is_launcher_runner_projection`.
 _RUNNER_LOGIN = re.compile(r"meiva_runner|meiva_g(?:0|[1-9][0-9]*)_runner")
-
-
-# meiva:note
-# Read existing login admission without consuming or delivering credentials.
-#
-# A controller can read startup configuration without repeating dotenv boot.
-# A credential-free endpoint on an authority-managed home still must refuse
-# before its first dial, even when that controller has no startup owner to borrow.
-# `home` is the home `environment` names (`base.paths.home.home_from_env`).
-def read_database_delivery(environment: Mapping[str, str], *, home: Path) -> EnvBootResult:
-    authority = home / "db-authority"
-    if not ((authority / "ledger.json").exists() or (authority / "unit.json").exists()):
-        return EnvBootResult()
-    raw = environment.get("MEIVA_DB_URL")
-    try:
-        password = urlsplit(raw or "").password
-    except ValueError:
-        return EnvBootResult()  # Domain validation reports the malformed URL.
-    if password:
-        return EnvBootResult()
-    return EnvBootResult(
-        db_authority_refusal="no database login was delivered by this process's startup entry"
-    )
 
 
 # meiva:note
@@ -140,11 +114,11 @@ def _load_dotenv_layer(env: MutableMapping[str, str], path: Path) -> None:
 # UV_INDEX_URL represent one setting across these layers; an inherited legacy
 # alias is normalized before a lower-priority layer can supply the other alias.
 # Additional index settings remain separate and are never merged here.
-def load_meiva_env(env: MutableMapping[str, str], *, home: Path) -> EnvBootResult:
+def load_meiva_env(env: MutableMapping[str, str], *, home: Path) -> None:
     env.setdefault("MEIVA_HOME", str(home))
     _load_dotenv_layer(env, home / ".env")
     _load_dotenv_layer(env, home / "mirror.env")
-    return enforce_cluster_env_authority(env, home)
+    enforce_cluster_env_authority(env, home)
 
 
 def _identity_env_only() -> frozenset[str]:
@@ -364,7 +338,7 @@ def _drop_undeclared(
 # agent process again. The host-scoped gateway URL key (MEIVA_GATEWAY_URL) stays exempt for the
 # same reason as the host-scope keys above: a remote unit's first start writes it to
 # `.env`, but a not-yet-started runner and the test suites supply it from the environment alone.
-def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> EnvBootResult:
+def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> None:
     # The force/drop families come from the env registry's projections
     # (base/host/env/registry.py): cluster-scope and machine-identity aliases
     # derived from Settings metadata. Declared in .env -> force; undeclared ->
@@ -420,7 +394,6 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
     if env.get("MEIVA_PROCESS_PROFILE") == "agent":
         for key in ADMIN_DATA_PLANE_ALIASES:
             env.pop(key, None)
-    return EnvBootResult()
 
 
 def _is_gateway_process(env: Mapping[str, str]) -> bool:

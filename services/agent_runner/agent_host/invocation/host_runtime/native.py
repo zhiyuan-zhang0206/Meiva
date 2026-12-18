@@ -344,7 +344,7 @@ def native_graphs(
     # meiva:note
     # The defaults an agent's unpinned settings fall back to: this environment plus the home's
     # `.env` it names, loaded into the same mapping the children are launched with.
-    _ = load_meiva_env(environment, home=Path(environment.get("MEIVA_HOME") or home))
+    load_meiva_env(environment, home=Path(environment.get("MEIVA_HOME") or home))
     read_default = environment_field_reader(environment)
     catalog = build_model_catalog(home=home)
     source_root = current_interpreter_source_root(executable)
