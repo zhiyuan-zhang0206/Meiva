@@ -6,13 +6,12 @@ import type { AgentStepsSnapshot, StepItem } from "@/lib/contracts/types";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AgentStepsCard } from "./agent-steps";
 
-const messages = { toUser: { stepsLabel: "Progress steps", stepsBlockedPrefix: "Waiting:" } };
+const messages = { toUser: { stepsLabel: "Progress steps" } };
 
-function makeStep(index: number, status: StepItem["status"] = "pending", blocked_reason: string | null = null): StepItem {
+function makeStep(index: number, status: StepItem["status"] = "pending", title = `Step ${index}`): StepItem {
   return {
-    title: `Step ${index}`,
+    title,
     status,
-    blocked_reason,
     status_changed_at: "2026-12-15T09:00:00Z",
   };
 }
@@ -37,12 +36,12 @@ describe("AgentStepsCard", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("stays expanded for active, blocked, and all-done lists without scrolling up to max_visible_items", () => {
+  it("shows a waiting title with the neutral active styling and no scrolling", () => {
     renderCard({
       steps: [
         makeStep(1, "done"),
-        makeStep(2, "in_progress"),
-        makeStep(3, "blocked", "Waiting for CI"),
+        makeStep(2, "in_progress", "Waiting for CI to finish"),
+        makeStep(3, "skipped"),
         makeStep(4, "pending"),
       ],
       updated_at: "2026-12-15T09:05:00Z",
@@ -50,11 +49,12 @@ describe("AgentStepsCard", () => {
     });
     expect(screen.getByTestId("agent-steps")).toBeTruthy();
     expect(screen.getByText("Step 1")).toBeTruthy();
-    expect(screen.getByText("Step 2")).toBeTruthy();
     const rings = screen.getByTestId("agent-steps-list").querySelectorAll("[data-testid=working-ring]");
     expect(rings).toHaveLength(1);
     expect(rings[0].closest("li")?.getAttribute("data-step-status")).toBe("in_progress");
-    expect(screen.getByText(/Waiting for CI/)).toBeTruthy();
+    const waiting = screen.getByText("Waiting for CI to finish");
+    expect(waiting.closest("li")?.textContent).toBe("Waiting for CI to finish");
+    expect(waiting.classList.contains("text-foreground")).toBe(true);
     const list = screen.getByTestId("agent-steps-list");
     expect(list.getAttribute("data-scrollable")).toBe("false");
     expect(screen.queryByTestId("agent-steps-viewport")).toBeNull();
@@ -127,7 +127,7 @@ describe("AgentStepsCard", () => {
   it("shows no tooltips: no title attribute, SVG title or tooltip element anywhere in the card, hover included", () => {
     renderCard({
       steps: [
-        makeStep(1, "done"), makeStep(2, "in_progress"), makeStep(3, "blocked", "Waiting for CI"),
+        makeStep(1, "done"), makeStep(2, "done"), makeStep(3, "in_progress", "Waiting for CI to finish"),
         makeStep(4, "pending"), makeStep(5, "skipped"), makeStep(6), makeStep(7),
       ],
       updated_at: null,
@@ -142,7 +142,7 @@ describe("AgentStepsCard", () => {
       expect(document.querySelectorAll('[role="tooltip"], [data-slot*="tooltip"]')).toHaveLength(0);
     };
     noTooltips();
-    for (const el of [toggle, screen.getByText("Step 1"), screen.getByText(/Waiting for CI/), ...card.querySelectorAll("svg")]) {
+    for (const el of [toggle, screen.getByText("Step 1"), screen.getByText("Waiting for CI to finish"), ...card.querySelectorAll("svg")]) {
       fireEvent.pointerEnter(el);
       fireEvent.mouseOver(el);
       fireEvent.focus(el);

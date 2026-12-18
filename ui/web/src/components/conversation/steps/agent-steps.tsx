@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, ChevronUp, Circle, MinusCircle, PauseCircle } from "lucide-react";
+import { CheckCircle2, ChevronUp, Circle, MinusCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -20,8 +20,6 @@ function StepIcon({ status }: { status: StepItem["status"] }) {
       return <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />;
     case "in_progress":
       return <WorkingRing className="text-foreground" />;
-    case "blocked":
-      return <PauseCircle aria-hidden className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />;
     case "skipped":
       return <MinusCircle aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
     case "pending":
@@ -40,14 +38,13 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
   const steps = snapshot?.steps ?? [];
   const maxVisible = snapshot?.max_visible_items ?? DEFAULT_MAX_VISIBLE_ITEMS;
   const activeIndex = steps.findIndex((step) => step.status === "in_progress");
-  const focusIndex = activeIndex >= 0 ? activeIndex : steps.findIndex((step) => step.status === "blocked");
 
   useEffect(() => {
     const row = activeRowRef.current;
-    if (expanded && focusIndex >= 0 && steps.length > maxVisible && row && typeof row.scrollIntoView === "function") {
+    if (expanded && activeIndex >= 0 && steps.length > maxVisible && row && typeof row.scrollIntoView === "function") {
       row.scrollIntoView({ block: "nearest" });
     }
-  }, [expanded, focusIndex, steps.length, maxVisible, snapshot?.updated_at]);
+  }, [expanded, activeIndex, steps.length, maxVisible, snapshot?.updated_at]);
 
   if (steps.length === 0) return null;
 
@@ -63,30 +60,24 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
       {steps.map((step, index) => (
         <li
           key={`${index}:${step.title}`}
-          ref={index === focusIndex ? activeRowRef : undefined}
+          ref={index === activeIndex ? activeRowRef : undefined}
           data-step-status={step.status}
           className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
         >
           <StepIcon status={step.status} />
-          <div className={cn("items-baseline gap-1.5 truncate", FLEX_1, MIN_W_0, FLEX)}>
-            <span
-              className={cn(
-                "truncate",
-                step.status === "in_progress" && "font-medium text-foreground",
-                step.status === "done" && "text-muted-foreground",
-                step.status === "blocked" && "font-medium text-foreground",
-                step.status === "pending" && "text-foreground/80",
-                step.status === "skipped" && "text-muted-foreground/70 line-through",
-              )}
-            >
-              {step.title}
-            </span>
-            {step.status === "blocked" && step.blocked_reason ? (
-              <span className="truncate text-xs text-amber-700 dark:text-amber-300">
-                · {t("stepsBlockedPrefix")} {step.blocked_reason}
-              </span>
-            ) : null}
-          </div>
+          <span
+            className={cn(
+              "truncate",
+              FLEX_1,
+              MIN_W_0,
+              step.status === "in_progress" && "font-medium text-foreground",
+              step.status === "done" && "text-muted-foreground",
+              step.status === "pending" && "text-foreground/80",
+              step.status === "skipped" && "text-muted-foreground/70 line-through",
+            )}
+          >
+            {step.title}
+          </span>
         </li>
       ))}
     </ol>

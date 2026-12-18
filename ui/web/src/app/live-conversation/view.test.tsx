@@ -1046,13 +1046,13 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
 
 it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/405 legacy hosts", async () => {
   let stepsSnapshot: {
-    steps: { title: string; status: string; blocked_reason: string | null; status_changed_at: string }[];
+    steps: { title: string; status: string; status_changed_at: string }[];
     updated_at: string | null;
     max_visible_items: number;
   } | { status: 404 | 405 } = {
     steps: [
-      { title: "Inspect host", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
-      { title: "Run tests", status: "in_progress", blocked_reason: null, status_changed_at: "2026-12-15T09:01:00Z" },
+      { title: "Inspect host", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
+      { title: "Run tests", status: "in_progress", status_changed_at: "2026-12-15T09:01:00Z" },
     ],
     updated_at: "2026-12-15T09:01:00Z",
     max_visible_items: 6,
@@ -1096,26 +1096,26 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
 
   stepsSnapshot = {
     steps: [
-      { title: "Inspect host", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
-      { title: "Run tests", status: "blocked", blocked_reason: "Waiting for CI", status_changed_at: "2026-12-15T09:02:00Z" },
+      { title: "Inspect host", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
+      { title: "Waiting for CI to finish", status: "in_progress", status_changed_at: "2026-12-15T09:02:00Z" },
     ],
     updated_at: "2026-12-15T09:02:00Z",
     max_visible_items: 6,
   };
   act(() => emit?.({ kind: "steps_updated" }));
-  expect(await screen.findByText(/Waiting for CI/)).toBeTruthy();
+  expect(await screen.findByText("Waiting for CI to finish")).toBeTruthy();
   expect(timelineReads).toBe(initialTimelineReads);
 
   stepsSnapshot = {
     steps: [
-      { title: "Inspect host", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
-      { title: "Run tests", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:03:00Z" },
+      { title: "Inspect host", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
+      { title: "Run tests", status: "done", status_changed_at: "2026-12-15T09:03:00Z" },
     ],
     updated_at: "2026-12-15T09:03:00Z",
     max_visible_items: 6,
   };
   act(() => emit?.({ kind: "timeline_head" }));
-  await waitFor(() => expect(screen.queryByText(/Waiting for CI/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Waiting for CI to finish")).toBeNull());
   expect(screen.getByText("Run tests")).toBeTruthy();
 
   stepsSnapshot = { status: 404 };

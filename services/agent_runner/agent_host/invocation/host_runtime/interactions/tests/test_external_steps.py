@@ -219,7 +219,7 @@ async def _assert_update_and_clear(
             "steps": [
                 {"title": "Audit MCP", "status": "done"},
                 {"title": "Wire UI", "status": "pending"},
-                {"title": "Await deploy", "status": "blocked", "blocked_reason": "Needs approval"},
+                {"title": "Waiting for deploy approval", "status": "in_progress"},
             ],
         },
         sess_hdrs,
@@ -227,10 +227,10 @@ async def _assert_update_and_clear(
     assert res2["isError"] is False
     snap2 = await _read_http_steps(bridge, ext_uuid)
     assert snap2.updated_at == t1
-    assert [(s.title, s.status, s.blocked_reason, s.status_changed_at) for s in snap2.steps] == [
-        ("Audit MCP", "done", None, t1),
-        ("Wire UI", "pending", None, t0),
-        ("Await deploy", "blocked", "Needs approval", t1),
+    assert [(s.title, s.status, s.status_changed_at) for s in snap2.steps] == [
+        ("Audit MCP", "done", t1),
+        ("Wire UI", "pending", t0),
+        ("Waiting for deploy approval", "in_progress", t1),
     ]
     page2 = await bridge.external_watch.wait(ext_uuid, cursor1)
     assert len(page2.events) == 1

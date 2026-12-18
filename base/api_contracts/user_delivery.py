@@ -39,11 +39,10 @@ class PublishMessage(BaseModel):
         return self
 
 
-StepStatus = Literal["pending", "in_progress", "done", "blocked", "skipped"]
+StepStatus = Literal["pending", "in_progress", "done", "skipped"]
 
 MAX_AGENT_STEPS = 30
 MAX_STEP_TITLE_CHARS = 200
-MAX_STEP_BLOCKED_REASON_CHARS = 500
 
 
 class StepItemIn(BaseModel):
@@ -51,7 +50,6 @@ class StepItemIn(BaseModel):
 
     title: str = Field(min_length=1, max_length=MAX_STEP_TITLE_CHARS)
     status: StepStatus
-    blocked_reason: str | None = Field(default=None, max_length=MAX_STEP_BLOCKED_REASON_CHARS)
 
     @field_validator("title")
     @classmethod
@@ -60,22 +58,6 @@ class StepItemIn(BaseModel):
         if not cleaned:
             raise ValueError("step title must be nonblank")
         return cleaned
-
-    @field_validator("blocked_reason")
-    @classmethod
-    def _clean_blocked_reason(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = " ".join(value.split())
-        return cleaned or None
-
-    @model_validator(mode="after")
-    def _coherent_blocked_reason(self) -> "StepItemIn":
-        if self.status == "blocked" and self.blocked_reason is None:
-            raise ValueError("blocked steps require a nonblank blocked_reason")
-        if self.status != "blocked" and self.blocked_reason is not None:
-            raise ValueError("blocked_reason is only allowed when status is 'blocked'")
-        return self
 
 
 class StepItem(StepItemIn):
@@ -89,7 +71,7 @@ class SetStepsRequest(BaseModel):
 
 
 class AgentStepsSnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_serialization_defaults_required=True)
 
     steps: list[StepItem]
     updated_at: datetime | None

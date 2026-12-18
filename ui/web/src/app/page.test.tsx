@@ -414,8 +414,8 @@ function renderStepsHome(pending: boolean) {
       : [],
     steps: {
       steps: [
-        { title: "Build UI", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
-        { title: "Verify tests", status: "in_progress", blocked_reason: null, status_changed_at: "2026-12-15T09:01:00Z" },
+        { title: "Build UI", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
+        { title: "Verify tests", status: "in_progress", status_changed_at: "2026-12-15T09:01:00Z" },
       ],
       updated_at: "2026-12-15T09:01:00Z",
       max_visible_items: 6,

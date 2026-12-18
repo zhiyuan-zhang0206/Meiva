@@ -132,9 +132,7 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
             conn,
             [
                 StepItemIn(title="Collect metrics", status="done"),
-                StepItemIn(
-                    title="Await deploy", status="blocked", blocked_reason="Operator approval"
-                ),
+                StepItemIn(title="Waiting for operator approval to deploy", status="in_progress"),
             ],
             now=_NOW,
         )
@@ -397,8 +395,11 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
         r_steps = await http.get(f"/api/agents/{_RELAY_AGENT}/steps")
         assert r_steps.status_code == 200
         snap = AgentStepsSnapshot.model_validate_json(r_steps.content)
-        assert [step.title for step in snap.steps] == ["Collect metrics", "Await deploy"]
-        assert snap.steps[1].blocked_reason == "Operator approval"
+        assert [step.title for step in snap.steps] == [
+            "Collect metrics",
+            "Waiting for operator approval to deploy",
+        ]
+        assert snap.steps[1].status == "in_progress"
         assert snap.updated_at == _NOW
 
         # A browser tab from before the placement generation was removed still names one.

@@ -45,7 +45,6 @@ def _parse_steps(steps_json: str) -> tuple[AgentStep, ...]:
         AgentStep(
             title=item.title,
             status=item.status,
-            blocked_reason=item.blocked_reason,
             status_changed_at=item.status_changed_at,
         )
         for item in items

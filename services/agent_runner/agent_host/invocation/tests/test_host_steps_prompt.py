@@ -167,7 +167,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
             conn,
             [
                 StepItemIn(title="Audit routes", status="done"),
-                StepItemIn(title="Wait review", status="blocked", blocked_reason="Need sign-off"),
+                StepItemIn(title="Waiting for review sign-off", status="in_progress"),
             ],
             now=_T0,
         )
@@ -227,7 +227,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     assert ("# Responding to the user" in prompt_fresh.text) == with_startup_guidelines
     assert prompt_fresh.text.count(REPLY_VISIBILITY_RULE) == 1
     assert "Audit routes" in prompt_fresh.text
-    assert "Need sign-off" in prompt_fresh.text
+    assert "[~] (in_progress) Waiting for review sign-off" in prompt_fresh.text
     assert STEPS_COMPACT_REMINDER in prompt_fresh.text
 
     prompt_hidden = await adapter._prepare_input(user_req, hidden_cfg, fresh_session=True)

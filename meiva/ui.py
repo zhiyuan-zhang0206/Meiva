@@ -65,10 +65,10 @@ def set_steps(
     """Replace the user-visible progress checklist shown beside your conversation.
 
     Pass the full ordered list of high-level steps (pass [] to clear). Each item is a dict
-    with ``title`` (concise phrase), ``status`` (``pending``, ``in_progress``, ``done``,
-    ``blocked``, or ``skipped``), and ``blocked_reason`` (required when ``status == "blocked"``,
-    omitted otherwise). Update at stage transitions, replans, completion, or cross-turn waits —
-    not on every tool call. Returns the updated checklist snapshot.
+    with a concise ``title`` and a ``status`` of ``pending``, ``in_progress``, ``done``, or
+    ``skipped``. Describe a wait in the title, for example "Waiting for CI to finish".
+    Update at stage transitions, replans, completion, or cross-turn waits.
+    Returns the updated checklist snapshot.
     """
     from base.api_contracts.user_delivery import parse_steps_items
 

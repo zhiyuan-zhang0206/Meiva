@@ -79,6 +79,11 @@ export interface components {
             incomplete_nodes: string[];
         };
         AgentStatus: "running" | "idling";
+        AgentStepsSnapshot: {
+            steps: components["schemas"]["StepItem"][];
+            updated_at: string | null;
+            max_visible_items: number;
+        };
         AgentVisibilityResult: {
             display_to_user: boolean;
             supported: boolean;
@@ -969,6 +974,11 @@ export interface components {
             cache_hit_pct: number | null;
         };
         StatsWindowHours: 0 | 1 | 6 | 24 | 72 | 168 | 720;
+        StepItem: {
+            title: string;
+            status: "pending" | "in_progress" | "done" | "skipped";
+            status_changed_at: string;
+        };
         SubscriptionAccountID: string;
         SubscriptionBalance: {
             account: components["schemas"]["SubscriptionAccountID"];
