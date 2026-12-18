@@ -70,8 +70,10 @@ no ssh. The phases are not operator steps:
 3. **Commit.** The controller commits only when all hosts are healthy; otherwise it tells
    all hosts to roll back.
 
-Read the per-host result the command prints: `ok`, `rolled back` or `failed`. Merging a
-PR does not deploy it.
+Read the per-host result the command prints: `ok`, `rolled back` or `failed`. The rollout
+runs in its own session and logs to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`,
+which the command relays. Merging a PR does not deploy it. A host whose serving release
+predates the fleet command first needs the one-time `cutover_bootstrap`.
 
 If a host did not end `ok`, read its error, fix the cause and re-run the command. To undo
 a host by hand, point `current` back at `previous` and restart it:
