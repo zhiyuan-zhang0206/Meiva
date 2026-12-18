@@ -87,5 +87,21 @@ every time:
    whose public interface is unchanged is proved locally by its own unit tests
    ([self-describing signatures](python-conventions.md#self-describing-signatures-and-local-contract-tests)).
 
+9. **One owner per fact, one writer.** The host owns its databases and is the only reader and
+   writer of `state/host.db` and `state/agents/<uuid>/agent.db`. An external harness CLI owns
+   its own truth (its transcript); the host translates and manages the CLI's lifecycle (start,
+   idle reclaim, a graceful interrupt on restart, then a System Note on resume). CLI, MCP and
+   web are thin transports that converge on the host's capability service: no lookup, routing
+   or assembly in a front end, callers pass business identifiers such as the agent id, and
+   internal concepts never leak into an argument. `host.json` is a closed static bootstrap and
+   running-host data lives in SQLite
+   ([where host data lives](data/host-state-placement.md),
+   [external CLI owns its truth](../decisions/2026-12-18-external-cli-owns-its-truth.md),
+   [thin front ends](../decisions/api/2026-12-18-thin-front-ends-one-capability-service.md)).
+
+10. **A rare feature fails atomically.** Make it succeed or fail as one operation with a
+    documented manual fix; no generation counters, fencing or recovery chains
+    ([defensive patterns](defensive-patterns.md#complexity-must-name-the-failure-it-prevents)).
+
 In one line: every design choice asks *"can a stronger invariant make this
 problem not exist?"* Strong model + strong invariants = the least scaffolding.

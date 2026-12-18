@@ -27,7 +27,7 @@ Every mechanism beyond that design must name the failure it prevents: one that h
 
 Make the simplest path run end to end on the real topology before adding breadth. A path exercised only through stubs has not been built.
 
-Review asks "can this be deleted, and what would handle the case on site?" as well as "is this correct?".
+Review asks "can this be deleted, and what would handle the case on site?" as well as "is this correct?". Before patching a symptom, ask whether the mechanism should exist at all; a compatibility shim or a "just in case" flag, column or parameter that cannot name its failure is deleted.
 For a rarely used feature, an extremely rare failure that an operator can fix by hand gets an atomic operation and a documented manual fix, not recovery machinery; the review rule is in [review-contribution](../../.agents/skills/review-contribution/SKILL.md).
 Evidence: [`docs/postmortems/0009`](../postmortems/0009-complexity-must-name-the-failure-it-prevents.md).
 
@@ -38,6 +38,13 @@ A migration moves what is in use today and changes nothing observable. Turning s
 explicit decision, never a side effect. For example, moving secrets out of `.env` into the
 credential file does not deliver provider keys that had no consumer before the move. A missing
 required input fails fast and visibly (one failed turn naming it), never an endless retry.
+
+### Design from what the domain object owns, then probe
+
+Start from what the object owns (an agent owns its database, workspace and transcripts), not
+from the current code structure, and audit every mechanism against that target. Check key
+runtime behavior with a small real probe before concluding; a theory about a CLI or a host is a
+hypothesis until a probe confirms it.
 
 ## Release and long-lived processes
 
