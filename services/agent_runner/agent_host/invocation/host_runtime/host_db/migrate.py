@@ -7,7 +7,7 @@ from pathlib import Path
 
 from base.db.sqlite.write import read_transaction, write_transaction
 
-from ...host_boot import HOST_DB_BUSY_TIMEOUT_MS, migrate_node_db_to_host_db
+from ...host_local import HOST_DB_BUSY_TIMEOUT_MS, migrate_node_db_to_host_db
 from .schema import ensure_host_schema
 
 

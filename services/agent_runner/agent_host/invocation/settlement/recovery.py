@@ -70,6 +70,17 @@ MAX_RESTART_NOTES_IN_A_ROW = 3
 _METADATA = TypeAdapter(dict[str, object])
 
 
+def not_submitted(running: HostTurnRecord, error: Exception) -> HostTurnRecord:
+    """The terminal for a refusal before submit; the refusal's message is the operator's detail."""
+    logger.warning("Turn {} was not submitted: {}", running.inbox_operation_id, error)
+    return replace(
+        running,
+        status=HostTurnStatus.FAILED,
+        failure_reason=HostTurnFailure.NOT_SUBMITTED,
+        failure_detail=str(error) or None,
+    )
+
+
 def interrupted(running: HostTurnRecord) -> HostTurnRecord:
     """The Path A and Path B terminal for a turn whose writer is isolated and has no result."""
     return replace(
