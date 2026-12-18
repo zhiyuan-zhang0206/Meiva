@@ -1,7 +1,5 @@
 import asyncio
 import json
-import os
-import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
@@ -34,6 +32,7 @@ from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     configure_node,
     get_when,
+    operator_cli,
     serve_fixture,
     start_host,
     write_cluster_token,
@@ -152,17 +151,17 @@ async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(
             assert _RECEIPT.validate_json(replay.content)["inserted"] is False
             assert _RECEIPT.validate_json(replay.content)["inbox_id"] == 1
             operation = ("send", str(AGENT), "a distinct new operation", "--source", "user")
-            code, output, error = await _operator_cli(home, *operation, "--client-message-id", old)
+            code, output, error = await operator_cli(home, *operation, "--client-message-id", old)
             assert (code, output) == (1, "")
             assert "legacy operation requires reconciliation" in error
-            code, output, error = await _operator_cli(home, *operation, "--new-operation")
+            code, output, error = await operator_cli(home, *operation, "--new-operation")
             assert code == 0, error
             accepted = _RECEIPT.validate_json(output)
             new_key = str(accepted["operation_key"])
             assert new_key.startswith("node-send-v2:") and error.endswith(f"{new_key}\n")
             assert accepted["inserted"] is True
             _ = await _completed(web, accepted["inbox_id"], "reply 2: a distinct new operation")
-            code, output, error = await _operator_cli(
+            code, output, error = await operator_cli(
                 home, *operation, "--client-message-id", new_key
             )
             assert (code, error) == (0, "")
@@ -390,33 +389,8 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     assert (home / "state" / "agents" / str(AGENT) / "agent.db").is_file()
 
 
-async def _operator_cli(home: Path, *args: str) -> tuple[int, str, str]:
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "cli",
-        "agents",
-        "--node-config",
-        str(home / "operator.json"),
-        *args,
-        env={
-            "HOME": str(home),
-            "PATH": os.defpath,
-            "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
-            "MEIVA_HOME": str(home / "absent-legacy-home"),
-            "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
-        },
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await process.communicate()
-    assert not (home / "absent-legacy-home").exists()
-    assert process.returncode is not None
-    return process.returncode, stdout.decode(), stderr.decode()
-
-
 async def _operator_send(home: Path, agent: str, content: str) -> tuple[int, str, str]:
-    return await _operator_cli(
+    return await operator_cli(
         home,
         "send",
         agent,
@@ -447,7 +421,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
         "token_file": str(home / "gateway-token"),
     }
     _ = operator_file.write_text(json.dumps(operator), encoding="utf-8")
-    code, out, error = await _operator_cli(home, "ls")
+    code, out, error = await operator_cli(home, "ls")
     assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
     host = partial(start_host, home, config, browser_port=gateway_port)
     async with httpx.AsyncClient(
@@ -458,7 +432,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
         roster_path = "/api/agents"
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
-            code, out, error = await _operator_cli(home, "ls", "--query", "42")
+            code, out, error = await operator_cli(home, "ls", "--query", "42")
             assert (code, error) == (0, "")
             assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"
             await _assert_unknown_alias_refused(home)
@@ -476,16 +450,16 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
             assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 409\n")
 
             first = await _completed(web, receipt["inbox_id"], "reply 1: first CLI message")
-            code, out, error = await _operator_cli(home, "timeline", "42", "--limit", "1")
+            code, out, error = await operator_cli(home, "timeline", "42", "--limit", "1")
             assert (code, error) == (0, "")
             assert _PAGE.validate_json(out) == {"entries": [first], "next_after_id": None}
-            code, out, error = await _operator_cli(
+            code, out, error = await operator_cli(
                 home, "timeline", str(AGENT), "--after-id", str(first["inbox_id"])
             )
             assert (code, error) == (0, "")
             assert _PAGE.validate_json(out) == {"entries": [], "next_after_id": None}
 
-    code, out, error = await _operator_cli(home, "ls")
+    code, out, error = await operator_cli(home, "ls")
     assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
 
 
