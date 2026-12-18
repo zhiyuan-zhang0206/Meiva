@@ -16,7 +16,6 @@ from base.agents.inbox.host_write import (
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     PeerContractError,
@@ -28,7 +27,11 @@ from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.telemetry.host_telemetry import record_peer_rpc, record_roster_fanout
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    HostRoute,
+    RosterCache,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 from ..config import NodeConfig
@@ -152,9 +155,7 @@ class OperatorRelay:
     directory: PeerDirectory | None = None
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     agent_rows: ReadAgentRows | None = None
-    placements: RosterCache[PlacementPrefix] = field(
-        default_factory=RosterCache[PlacementPrefix], init=False
-    )
+    placements: RosterCache[HostRoute] = field(default_factory=RosterCache[HostRoute], init=False)
 
     def __post_init__(self) -> None:
         if self.directory is None and self.exchange is not None:
