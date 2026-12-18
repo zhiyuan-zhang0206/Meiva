@@ -80,6 +80,19 @@ This station separates the Meiva Meta-Harness (MMH) from the Meiva Harness (MH).
 Rejected: keeping the manifest engine for third-party plugins (MCP already covers that
 boundary with a process isolation story).
 
+### Addendum (2026-12-18) — MH on the shared adapter contract
+
+Station 3 will bring MH onto the same
+[adapter contract](../../base/lm/harness/docs/harness.md) as the external harnesses.
+MMH will use `HarnessCapabilities` for harness-specific behavior.
+
+At `ed10033df8`, direct equality and identity comparisons with `Harness.MEIVA`,
+`Harness.MEIVA.value`, or the string `"meiva"` on harness values accounted for
+37 sites in 21 non-test Python files. Of these, 20 sites in nine files were under
+`services/agent_runner/agent_host/`, including `invocation/host_native.py`,
+`invocation/host_turn.py`, and the `host_runtime/interactions` usage ledger and
+activity code.
+
 ## Station 4: config, schedules, semantic memory and observability
 
 - `base/config` (`ConfigBoot`, `MEIVA_CONFIG_FETCH`) is retired. `host.json` shrinks to a
