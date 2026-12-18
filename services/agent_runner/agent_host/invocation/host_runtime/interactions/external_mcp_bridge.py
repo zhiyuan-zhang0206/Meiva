@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
@@ -57,6 +58,7 @@ from .external_host_state import (
     configured_agent_maps,
     external_sender_payload,
     inbox_sender_principal,
+    mcp_inbox_message,
     read_cluster_running_inbox,
     resolve_agent_target,
 )
@@ -78,7 +80,6 @@ from .mcp_ops.external_mcp_ops import (
     spawn_op_key,
 )
 from .mcp_ops.external_oauth import HostOAuthMixin
-from .quote_admission import format_external_inbox_content
 
 
 @dataclass(slots=True)
@@ -307,18 +308,12 @@ class HostExternalMcpBridge(
                 items = self.store.read_inbox(
                     conn, ext.uuid, unread_only=unread_only, after_id=after_id, limit=limit
                 )
-            return [
-                {
-                    "id": i.id,
-                    "from_principal": inbox_sender_principal(i.from_principal),
-                    "from_alias": i.from_alias,
-                    "content": format_external_inbox_content(i.content, i.quote_json),
-                    "operation_key": i.operation_key,
-                    "created_at": i.created_at,
-                    "acked_at": i.acked_at,
-                }
-                for i in items
-            ]
+
+            @cache
+            def read_peer(uuid: UUID) -> AgentDirectoryRow:
+                return self._peer_row(self.resolve_external(str(uuid)) or uuid)
+
+            return [mcp_inbox_message(item, read_peer) for item in items]
 
         return await asyncio.to_thread(run)
 

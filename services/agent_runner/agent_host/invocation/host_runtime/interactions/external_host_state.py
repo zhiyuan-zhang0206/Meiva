@@ -13,12 +13,25 @@ from uuid import UUID
 
 import httpx
 
-from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, NotCurrentHostError
+from base.agents.inbox.host_write import (
+    EXTERNAL_MCP_PRINCIPAL,
+    NotCurrentHostError,
+    OriginPrincipal,
+)
+from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.agents.incarnation.identity import try_parse_agent_alias
+from base.agents.messages.envelope import REPLY_SOURCE, wrap_inbound
+from base.agents.messages.inbound import InboundPeer
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
+from base.lm.system_note import unwrap_system_note
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    inbound_schedule_id,
+    inbound_source_from_origin,
+)
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
 from ..birth import ManagedBirthService
@@ -32,6 +45,7 @@ from ..host_db import (
     ClusterAgentSummary,
     ExternalAgentRecord,
     ExternalAgentStore,
+    ExternalInboxItem,
     HostSyncClient,
     PeerSyncTarget,
     ensure_external_agent_outbox_seeded,
@@ -59,9 +73,48 @@ def external_sender_payload(ext: ExternalAgentRecord | None, from_alias: int | N
 
 
 def inbox_sender_principal(principal: str) -> str:
+    if principal == REPLY_SOURCE:
+        return "user"
     if principal == EXTERNAL_MCP_PRINCIPAL.value or not principal.startswith("external:"):
         return principal
     return f"agent:{principal.removeprefix('external:')}"
+
+
+def mcp_inbox_message(
+    item: ExternalInboxItem, read_peer: Callable[[UUID], AgentDirectoryRow]
+) -> dict[str, object]:
+    principal = OriginPrincipal(item.from_principal)
+    source = (
+        REPLY_SOURCE
+        if item.legacy_question_reply
+        else inbound_source_from_origin(principal, item.operation_key)
+    )
+    content = item.content
+    if principal.value == "system":
+        content = unwrap_system_note(content)
+    peer = None
+    if source.startswith("agent:"):
+        sender = source.removeprefix("agent:")
+        row = None if sender.isdecimal() else read_peer(UUID(sender))
+        peer = InboundPeer(
+            item.from_alias if row is None or row.alias is None else row.alias,
+            None if row is None else row.label,
+            inbound_schedule_id(item.operation_key, owner=sender),
+        )
+    return {
+        "id": item.id,
+        "from_principal": inbox_sender_principal(item.from_principal),
+        "from_alias": item.from_alias,
+        "content": wrap_inbound(
+            format_external_inbox_content(content, item.quote_json),
+            source,
+            inputs=TimestampPolicy.off(),
+            peer=peer,
+        ),
+        "operation_key": item.operation_key,
+        "created_at": item.created_at,
+        "acked_at": item.acked_at,
+    }
 
 
 def _collect_cluster_alias_candidates(

@@ -291,7 +291,7 @@ def _assert_answer_inbox(
     inbox_items = store.read_inbox(conn, agent_uuid, unread_only=True)
     assert len(inbox_items) == 1
     assert inbox_items[0].id == inbox_id
-    assert inbox_items[0].from_principal == "user"
+    assert inbox_items[0].from_principal == "reply"
     assert f'Re: question #{q_single} "Target environment"' in inbox_items[0].content
     assert f'Re: question #{q_multi} "Feature flags"' in inbox_items[0].content
     assert (

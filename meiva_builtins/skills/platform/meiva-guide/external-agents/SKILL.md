@@ -163,8 +163,8 @@ require your own UUID.
     replies).
   - `ask` / `close_question` / `list_open_questions`: structured persistent
     questions (`text`, `single_select`, `multi_select`) in Meiva UI; answers
-    reach hosted harnesses in an MMH system note with `Re: question #<id>`
-    blocks. Standalone MCP clients still read those blocks through `get_inbox`.
+    reach hosted harnesses and standalone MCP clients in an MMH system note
+    headed `Reply from the human:`. MCP clients read it through `get_inbox`.
   - `set_steps`: replaces (or clears with `[]`) the pinned user-facing progress
     checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, at most
     30 items; each has a `title` and a `status` of `pending`, `in_progress`,

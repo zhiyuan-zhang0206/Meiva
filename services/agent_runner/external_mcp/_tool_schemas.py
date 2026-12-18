@@ -96,7 +96,10 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     },
     {
         "name": "get_inbox",
-        "description": "Read messages delivered to the calling external agent's cluster inbox.",
+        "description": (
+            "Read the caller's inbox. Message content is human chat or an MMH system note "
+            "whose first line identifies the input and sender."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
