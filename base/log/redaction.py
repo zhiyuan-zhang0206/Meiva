@@ -1,7 +1,7 @@
 # meiva:note
 # The process-wide loguru patcher, installed at the seams that open a process's sinks. It runs
-# before every handler, so the human stream, the per-process file sink and the event pipeline all
-# see the same masked record -- and on the way to disk only: what the caller saw is unchanged.
+# before every handler, so the human stream and the per-process file sink both see the same
+# masked record -- and on the way to disk only: what the caller saw is unchanged.
 #
 # One rule: a value handed to the log call as a structured field (`record["extra"]`), or nested in a
 # mapping there, is masked when its key is named `token`, `secret`, `password`, `api_key` or

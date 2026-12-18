@@ -17,8 +17,8 @@
 # - **`identity`**: who the run acts as (`AgentIdentity`);
 # - **`clients`**: the lazily-built connections the process holds (SQL, Redis and the SDK layer's
 #   own), closed with `close()`.
-# - **`machine`**: the composition root's read-only machine identity, shared with its database,
-#   logger and event pipeline. It can be supplied without an agent or live clients;
+# - **`machine`**: the composition root's read-only machine identity, shared with its database
+#   and logger. It can be supplied without an agent or live clients;
 #   `require_machine()` rejects a context that did not receive one.
 # - **root values** (`user_home`, `meiva_home`, `environ`, `rng`): what the process's composition
 #   root read or built once, for code below it to ask by `require_*()` instead of reading the

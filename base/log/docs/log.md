@@ -6,8 +6,7 @@ both `python -m` paths use `cli.main.entry`; embedded `main()` retains caller
 logging. The exec-child executable branch prepares before SDK/configuration,
 while direct calls to its `main()` retain the enclosing process sinks.
 `base.log.process` owns the process-level sinks and their idempotency guard;
-`base.telemetry.process_logging` owns the event-pipeline binding and the gateway/CLI
-entry points.
+`base.telemetry.process_logging` owns the long-running service entry point.
 
 The lightweight entry declares only its own `prepare_process_logging`
 operation. The compatible `base.log.logger` access borrows Loguru's unchanged
@@ -18,50 +17,39 @@ migration of logger consumers.
 
 `base/log/process.py` is the concrete process logging owner spanning kernel / gateway / SDK subprocesses / all daemons. A global loguru logger singleton, with per-process entry `init_*` called once to bind process-level fields (`agent_id`) and assemble sinks. All `from base.log import logger` get the same logger that automatically carries these fields.
 
-`agent_id` comes from an explicit caller or the process startup binding. Shared services default to the `-` sentinel (NULL in events); exec subprocesses bind their own agent. `logger.bind(agent_id=N)` and `telemetry.emit(..., agent_id=N)` provide explicit attribution. Ordinary unannotated host logs retain their process and machine dimensions, but do not appear in an agent-filtered view. Business audit, cancellation and lifecycle operations still require their explicit owner; ordinary logging is not an identity source.
+`agent_id` comes from an explicit caller or the process startup binding. Shared services default to the `-` sentinel; exec subprocesses bind their own agent. `logger.bind(agent_id=N)` and `telemetry.emit(..., agent_id=N)` provide explicit attribution. Business audit, cancellation and lifecycle operations still require their explicit owner; ordinary logging is not an identity source.
 
-Every log line is also an **event** in the unified event stream (event-system design §1): the loguru side derives `(ts, agent_id, level, event, payload, source)` and enqueues into `base/telemetry` — the unified emitter — which exports it over OTLP, to Loki and Prometheus (the legacy `agent_events` mirror was removed with the migration window). Business (audit) events are recorded in Postgres (`audit_events`, append-only) by `base/telemetry/audit_events.py` first and flow through the same emitter afterwards as a projection. Telemetry and log events are stored in Loki for seven days only: no Postgres table and no local event file holds them.
+Logs stay on the machine that wrote them. A structured event (`base.telemetry.emit`) is one more log line: the record carries `event`, `event_category`, `event_source` and `event_attributes` in its `extra`, and the line lands in the process's own log file like any other. Nothing exports logs or events off the machine, and no database table holds them.
 
 ## Core Responsibilities
 
 ### Three process entry points
 - `init_subprocess_logger(agent_id, home)` (`base.log.process`) — exec subprocess: **only** file sink, no stderr (subprocess stderr is captured by the parent and injected as exec_output fed to the LLM; framework logs on stderr would pollute the agent context). Writes `agent-{N}.log`.
-- `init_gateway_process(name, home)` (`base.telemetry.process_logging`) — gateway and every long-running daemon (agent-host, ops, watchdog, ...): stderr + `<name>.log` + unified event pipeline (process=`name`, agent_id NULL on rows); each daemon has its own `<name>.log` for easier postmortem. Every root supplies its immutable loaded image, machine reader and owned pipeline producer; logging does not capture Git or discover a database factory. The image is any object with a `sha` (`LoadedImage`); production passes `base/native_process/loaded_commit.py`'s `LoadedCommit`.
-- `init_cli_process(name, home)` (`base.telemetry.process_logging`) — CLI verbs that bring a unit up (`cli-<verb>`): gateway's sinks, no `service_started` row.
+- `init_gateway_process(name, *, machine_reader, image, home)` (`base.telemetry.process_logging`) — every long-running daemon (ops, watchdog, the desktop sidecars, ...): stderr + `<name>.log`, then one `service_started` line naming the pid, the loaded commit and the machine; each daemon has its own `<name>.log` for easier postmortem. The image is any object with a `sha` (`LoadedImage`); production passes `base/native_process/loaded_commit.py`'s `LoadedCommit`.
 - Every entry passes the `home` it resolved; the file sinks write under `<home>/logs/`.
 - The agent host (`services/agent_runner/agent_host/invocation/host_runtime/__main__.py`) uses none of these: it opens one [flat JSON file](sinks.md#the-flat-json-file), `<host home>/logs/host.jsonl`, plus the stdlib intercept, and writes no log record to stderr. See [host logs](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md#logs-and-stdio).
 - All are **idempotent** (`init_done` guard): `logger.add` is not, and repeated calls (a watchdog reusing healthcheck every 60s) would accumulate sinks until fd exhaustion (errno 24).
 
-`add_event_sink(producer=..., machine_reader=...)` binds the root's actual writer at the existing eager logging startup point. The loguru adapter captures that same producer, while ordinary direct events share its concrete process binding. Startup rejects replacing another live writer; it never substitutes an unrelated database factory. Quiet SDK attachments retain their lazy factory without opening logging or a thread.
-
-### Three sink types
-stderr, a rotated JSONL file and the unified event pipeline (plus the flat JSON file the agent host writes), and how every sink is registered: [log sinks](sinks.md).
+### Sink types
+stderr and a rotated JSONL file (plus the flat JSON file the agent host writes), and how every sink is registered: [log sinks](sinks.md).
 
 ### Key mechanism
-- The emitter's bounded queue + daemon drain thread (`base/telemetry.EventPipeline`) replaces loguru's `enqueue=True`, which uses `multiprocessing.SimpleQueue` allocating POSIX named semaphores; when an agent is SIGKILLed (routine operation) they leak permanently, eventually hitting `kern.posix.sem.max`, after which new agent startups fail with errno 28. The thread queue uses no kernel resources. A sink failure is contained on the drain thread (`catch=True`); the loguru file sinks keep a local copy of every log line. Queue loss is an error: local diagnostics and loss summaries bypass the saturated queue, and an independent metric drives the cluster alert. See [Queue loss](../../telemetry/otlp/docs/telemetry-otlp/export-backpressure.md).
+- No sink uses loguru's `enqueue=True`: it uses `multiprocessing.SimpleQueue`, which allocates POSIX named semaphores; when an agent is SIGKILLed (routine operation) they leak permanently, eventually hitting `kern.posix.sem.max`, after which new agent startups fail with errno 28. Every sink writes synchronously on the logging thread.
 
-## Two surfaces, and where they diverge
+## Where to look
 
-The sinks produce two places to look — the file `$MEIVA_HOME/logs/<name>.log` and
-the unified event stream (Loki, which the Stats Dashboard and
-`GET /api/cluster/admin/events` read) — carrying the same lines. One exception:
-
-- **the CLI** opens no sinks; the legacy lifecycle verbs that did were
-  retired with the cluster lifecycle CLI. CLI `print()` output remains stdout/stderr and belongs to its
-  launch owner's log.
+A process's lines are in its own file, `$MEIVA_HOME/logs/<name>.log` (the agent host's in
+`host.jsonl`). The CLI opens no sinks: CLI `print()` output remains stdout/stderr and belongs to
+its launch owner's log.
 
 **Crash diagnosability**: every daemon wraps `asyncio.run(main())` in a top-level
 `except Exception` that `logger.exception(...)`s before re-raising, so a crash
 leaves a traceback in the file instead of vanishing into terminal scrollback.
 
-## Event retention and partitioning
+## Retention
 
-The PG `events` table was RANGE-partitioned by month on `ts`; the
-events-maintenance daemon kept the current and next month ahead of the write
-frontier so nothing stranded in the DEFAULT catch-all. Retention DROP was
-never enabled: the archive cleanup dropped the table whole (task
-#1281/#1823). Live retention is Loki's seven days. The usage ledger
-(`llm_usage_ledger`) keeps since-birth usage independent of that retention.
+A log file rotates by size and its rotated copies expire by age ([log sinks](sinks.md)). The
+usage ledger (`llm_usage_ledger`) keeps since-birth usage independent of log retention.
 
 ## Notes
 
@@ -70,6 +58,4 @@ never enabled: the archive cleanup dropped the table whole (task
 
 ## Key Dependencies
 
-- [Database Layer](../../db/docs/db.md) — Postgres connection pool (the `events` archive is dropped)
-- [Metrics](../../telemetry/metrics/docs/metrics.md) — computes system-level metrics on top of the event stream
-- `base/telemetry/emitter.py` — the unified emitter (queue + drain + batch writer)
+- `base/telemetry/emitter.py` — `emit()`, the structured-event line on top of this logger

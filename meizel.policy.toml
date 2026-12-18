@@ -297,6 +297,7 @@ config-readers = [
 [ambient-state.sink-facades]
 "agent/graph/node_log/_lifecycle.py" = "snapshot cursor and node-exit aggregate buffered for the log/event stream; written by node exits, read only by the flush that emits them"
 "base/log/process.py" = "the concrete loguru startup and sink facade: its idempotency guard is read only by process logging initialization"
+"base/telemetry/emitter.py" = "the per-process facts bound once at the boot seam (the clock metered usage is stamped with, the agent an exec child runs for) and the best-effort failure counters read only by their reporter"
 
 # Repo functions that return a constant derived from literals only. A listed function that no
 # longer exists fails as stale.

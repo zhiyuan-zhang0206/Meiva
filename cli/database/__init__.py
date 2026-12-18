@@ -1,1 +1,1 @@
-"""The operator command's runtime (`cli.database.runtime`) and its host-node source."""
+"""The operator command's composition: its runtime lives in `cli.database.runtime`."""

@@ -8,12 +8,10 @@ clock fails explicitly rather than borrowing the installation.
 first-load code fact and does not reread a moved checkout on reload or late
 attachment.
 
-SDK recorders capture the installation's retained clients (`Installation.clients`,
-whose event pipeline builds lazily), or the bound caller's ClientSet with
-identity and tally. Changing context mid-call cannot redirect that event.
-Sampling precedes pipeline construction. An unbound Python caller uses
-the installation's retained clients as a system caller without creating an
-MeivaContext, and reload preserves those clients.
+SDK recorders capture the bound caller's identity and tally when a call is
+admitted, so changing context mid-call cannot redirect its `sdk_call` event. An
+unbound Python caller is recorded as a system caller without creating a
+MeivaContext.
 
 ## The reversal ledger is data
 
