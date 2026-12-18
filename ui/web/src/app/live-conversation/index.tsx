@@ -110,18 +110,18 @@ export function LiveChat({ children, client, getJournal }: {
   }, [answeredFocus, missing, queryClient, rosterKey, selected]);
   const failed = (isError || failureReason !== null) &&
     (roster.data === undefined || (selected !== null && continuing === undefined));
-  const { agent, node, generation, harness, alias, kind } = continuing ?? {};
+  const { agent, node, harness, alias, kind } = continuing ?? {};
   const { submit, stop, attachments, workspace_files: workspaceFiles, activity } = continuing?.capabilities ?? {};
   const grant = useMemo<LiveChatAgent | undefined>(() => {
-    if (agent === undefined || node === undefined || generation === undefined || harness === undefined ||
+    if (agent === undefined || node === undefined || harness === undefined ||
         alias === undefined || submit === undefined || stop === undefined) return undefined;
     return {
-      agent, node, generation, harness, alias,
+      agent, node, harness, alias,
       ...(kind !== undefined ? { kind } : {}),
       capabilities: { submit, stop, attachments, workspace_files: workspaceFiles, activity },
     };
-  }, [activity, agent, alias, attachments, generation, harness, kind, node, stop, submit, workspaceFiles]);
-  const fileScope = grant && `${grant.agent}:${grant.node}:${grant.generation}`;
+  }, [activity, agent, alias, attachments, harness, kind, node, stop, submit, workspaceFiles]);
+  const fileScope = grant && `${grant.agent}:${grant.node}`;
   const workspace = useMemo(() => grant?.capabilities.workspace_files ? client.workspace(grant) : undefined, [client, grant]);
   const files = useLiveWorkspaceTabs(workspace ? fileScope : undefined);
   const fileActions = useRef({ workspace, open: files.open, close: files.close });
@@ -144,7 +144,7 @@ export function LiveChat({ children, client, getJournal }: {
     : undefined, [client, grant]);
   const attachmentUploads = useMemo(() => grant?.capabilities.attachments && journal !== null ? client.attachmentUploads(grant, journal.subtle) : undefined, [client, grant, journal]);
   const hostCommands = useMemo<HostCommandCatalog | undefined>(() => grant ? {
-    key: `${grant.node}:${grant.agent}:${grant.generation}:${grant.harness}`,
+    key: `${grant.node}:${grant.agent}:${grant.harness}`,
     load: (signal?: AbortSignal) => client.agentCommands(grant, signal),
   } : undefined, [client, grant]);
   const readAttachment = useMemo(() => grant?.capabilities.attachments
@@ -239,7 +239,7 @@ export function LiveChat({ children, client, getJournal }: {
     agents: liveAgents, updateView, loading,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || liveContinuing === undefined ? undefined : {
-      ...continuation, address: selected, agent: liveContinuing.agent, generation: liveContinuing.generation,
+      ...continuation, address: selected, agent: liveContinuing.agent,
       label: liveContinuing.alias === null ? liveConversationLabel(liveContinuing) : `Agent ${liveConversationLabel(liveContinuing)}`,
       inspector: liveContinuing,
       onReadingTail,

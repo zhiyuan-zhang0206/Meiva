@@ -372,7 +372,7 @@ async def _start_peer_node(
         if include_parent
         else None
     )
-    activity = OperatorActivity(writes, roster, aliases, lambda _agent, _gen: (), {}, identities)
+    activity = OperatorActivity(writes, roster, aliases, lambda _agent: (), {}, identities)
 
     def on_remote_child(agent: UUID, alias: int) -> None:
         birth.record_remote_alias(agent, alias)

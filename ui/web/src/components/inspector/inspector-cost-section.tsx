@@ -52,7 +52,6 @@ export function CurrentCostActivitySection() {
   return (
     <CurrentCostActivityQuery
       agent={continuation.agent}
-      generation={continuation.generation}
       readActivity={continuation.readActivity}
     />
   );
@@ -60,16 +59,14 @@ export function CurrentCostActivitySection() {
 
 function CurrentCostActivityQuery({
   agent,
-  generation,
   readActivity,
 }: {
   agent: string;
-  generation: number;
   readActivity: (hours: number | null, signal: AbortSignal) => Promise<AgentInspectStatistics>;
 }) {
   const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
   const query = useQuery({
-    queryKey: ["current-agent-activity", agent, generation, hours] as const,
+    queryKey: ["current-agent-activity", agent, hours] as const,
     queryFn: ({ signal }) => readActivity(hours, signal),
     retry: false,
     staleTime: 0,

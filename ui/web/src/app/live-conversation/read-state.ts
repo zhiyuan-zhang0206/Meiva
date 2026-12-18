@@ -10,7 +10,7 @@ export function useLiveReadState(
   update: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>,
 ) {
   const visible = useDocumentVisible();
-  const scope = row && `${row.agent}:${row.node}:${row.generation}`;
+  const scope = row && `${row.agent}:${row.node}`;
   const [reading, setReading] = useState<string>();
   const attempt = useRef<{
     scope: string;

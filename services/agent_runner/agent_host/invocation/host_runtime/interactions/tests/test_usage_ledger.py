@@ -112,20 +112,19 @@ def _commit_settled_turn(
 ) -> int:
     principal = OriginPrincipal(f"operator:{CLUSTER}")
     inbound = InboundRequest(
-        _AGENT, 0, principal, OperationKey(f"node-send-v2:{uuid4()}"), "chat", op_key, None
+        _AGENT, principal, OperationKey(f"node-send-v2:{uuid4()}"), "chat", op_key, None
     )
     accepted = writes.accept(inbound)
     with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
         ensure_turn_schema(conn)
         fact = read_inbound_fact(conn, _AGENT, accepted.receipt.inbox_id)
         assert fact is not None
-        running = set_running(conn, fact, generation=0)
+        running = set_running(conn, fact)
         start_turn_timing(conn, running.inbox_id, started_at)
         terminal = running.__class__(
             running.inbox_id,
             running.inbox_operation_id,
             running.receipt_digest,
-            running.generation,
             HostTurnStatus.COMPLETED,
             result=result,
         )
@@ -621,11 +620,11 @@ def test_activity_snapshot_merges_local_turns_and_host_db_cluster_usage(tmp_path
     activity.initialize()
     activity.record(
         _AGENT,
-        HostTurnRecord(1, "op-1", "d", 0, HostTurnStatus.RUNNING, None, None, None),
+        HostTurnRecord(1, "op-1", "d", HostTurnStatus.RUNNING, None, None, None),
     )
     activity.record(
         _AGENT,
-        HostTurnRecord(1, "op-1", "d", 0, HostTurnStatus.COMPLETED, claude_result, 1, None),
+        HostTurnRecord(1, "op-1", "d", HostTurnStatus.COMPLETED, claude_result, 1, None),
     )
 
     homes = {"claude_code": (claude_home, workspace, "claude-sonnet-5-5")}

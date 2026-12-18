@@ -258,7 +258,7 @@ async def _verify_sync_wake_and_no_duplicates(
     )
     _key, sse_queue = air_bridge.hub.subscribe_stream(ext_uuid)
     try:
-        watch_before = await air_bridge.external_watch.wait(UUID(ext_uuid), 0, None)
+        watch_before = await air_bridge.external_watch.wait(UUID(ext_uuid), None)
         _ = await air_sync.sync_all_once()
         sse_event = await asyncio.wait_for(sse_queue.get(), timeout=2.0)
         assert sse_event.payload["content"] == "Cross-host wake ping"
@@ -272,7 +272,7 @@ async def _verify_sync_wake_and_no_duplicates(
         assert _OBJ.validate_python(json.loads(wh_body.decode("utf-8")))["name"] == (
             "inbox.message_received"
         )
-        watch_after = await air_bridge.external_watch.wait(UUID(ext_uuid), 0, watch_before.cursor)
+        watch_after = await air_bridge.external_watch.wait(UUID(ext_uuid), watch_before.cursor)
         assert watch_after.events
 
         _ = await air_bridge.ack_inbox(ext_uuid, [int(str(sse_event.payload["inbox_id"]))])

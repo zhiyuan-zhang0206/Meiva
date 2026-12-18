@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
-from typing import Literal, Protocol
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
@@ -15,7 +15,6 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_roster import RosterAgent
-from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -73,9 +72,7 @@ from .operator_wire import (
 
 type JSONAnswer = tuple[int, bytes, str]
 type ReadAgentRows = Callable[[], Awaitable[tuple[RosterAgent, ...]]]
-type ApplyOperator = Callable[
-    [OperatorAction, UUID, int, bytes, HostScopeCheck], Awaitable[JSONAnswer]
-]
+type ApplyOperator = Callable[[OperatorAction, UUID, bytes, HostScopeCheck], Awaitable[JSONAnswer]]
 
 
 class ReadActivity(Protocol):
@@ -106,7 +103,6 @@ _NOT_FOUND: JSONAnswer = (
 )
 NOT_HOSTED_HERE = "agent is not hosted on this node"
 _NOT_HOME = "not_home"
-_PLACEMENT_MOVED = "operator placement has changed"
 _PEER_REFUSED: JSONAnswer = (403, b'{"error":"operator peer refused"}', _JSON_CONTENT)
 _PLACEMENT_CHANGED: JSONAnswer = (
     409,
@@ -120,14 +116,14 @@ class OperatorReplyVerificationError(PeerContractError):
 
 
 # meiva:note
-# The authorization of an operator action applied on `local` at placement `generation` for a call
-# that entered the cluster on `ingress` (the local node itself for a local caller): both nodes are
-# active members and `local` still holds the writable placement at that generation.
-def placement_scope(ingress: str, local: str, generation: int) -> HostScopeCheck:
+# The authorization of an operator action applied on `local` for a call that entered the cluster
+# on `ingress` (the local node itself for a local caller): both nodes are active members and
+# `local` still hosts the Agent writably.
+def placement_scope(ingress: str, local: str) -> HostScopeCheck:
     def authorize(trust: ClusterTrust, state: AuthorityState) -> None:
         _ = trust.require_active(ingress)
         _ = trust.require_active(local)
-        if not state.writable or state.host_node != local or generation != PLACEMENT_GENERATION:
+        if not state.writable or state.host_node != local:
             raise NotCurrentHostError("operator placement changed during authorization")
 
     return authorize
@@ -162,8 +158,8 @@ class OperatorRelay:
             directory = PeerDirectory(self.exchange, self.writes.node.local_node, self.peer_nodes)
             object.__setattr__(self, "directory", directory)
 
-    def _member_scope(self, ingress: str, generation: int) -> HostScopeCheck:
-        return placement_scope(ingress, self.writes.node.local_node, generation)
+    def _member_scope(self, ingress: str) -> HostScopeCheck:
+        return placement_scope(ingress, self.writes.node.local_node)
 
     def _hosted_here(self, agent: UUID) -> bool:
         return agent in self.local_agents()
@@ -207,7 +203,6 @@ class OperatorRelay:
         outgoing = PeerOperatorRequest(
             ingress=self.writes.node.local_node,
             agent=route.agent,
-            generation=route.generation,
             action=action,
             values=values,
         ).wire()
@@ -225,28 +220,22 @@ class OperatorRelay:
         except ValueError:
             return 400, b'{"error":"invalid operator request"}', _JSON_CONTENT
         raw_values = canonical_json(dict[str, object](call.values))
-        answer = await self.forward(
-            call.action, call.agent, raw_values, expected_generation=call.generation
-        )
+        answer = await self.forward(call.action, call.agent, raw_values)
         if answer is not None:
             return answer
         if not self._hosted_here(call.agent):
             return _NOT_FOUND
-        return await self._apply_here(call.action, call.agent, call.generation, raw_values)
+        return await self._apply_here(call.action, call.agent, raw_values)
 
-    async def _apply_here(
-        self, action: OperatorAction, agent: UUID, generation: int, raw: bytes
-    ) -> JSONAnswer:
+    async def _apply_here(self, action: OperatorAction, agent: UUID, raw: bytes) -> JSONAnswer:
         local = self.writes.node.local_node
         placements = await asyncio.to_thread(
             lambda: list(self.writes.read_roster_placements((agent,)))
         )
-        if not any(p.host_node == local and p.generation == generation for p in placements):
+        if not any(p.host_node == local for p in placements):
             return _PLACEMENT_CHANGED
         try:
-            return await self.apply(
-                action, agent, generation, raw, self._member_scope(local, generation)
-            )
+            return await self.apply(action, agent, raw, self._member_scope(local))
         except NotCurrentHostError:
             return _PLACEMENT_CHANGED
 
@@ -255,14 +244,12 @@ class OperatorRelay:
         action: OperatorAction,
         agent: UUID,
         raw: bytes,
-        *,
-        expected_generation: int | None = None,
     ) -> JSONAnswer | None:
         """None when the Agent is hosted here (the local handler answers); else the peer's answer."""
         if self._hosted_here(agent) or self.exchange is None:
             return None
         try:
-            return await self._forward_remote(action, agent, raw, expected_generation)
+            return await self._forward_remote(action, agent, raw)
         except NotCurrentHostError:
             if action == "workspace_files":
                 return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
@@ -277,7 +264,6 @@ class OperatorRelay:
         action: OperatorAction,
         agent: UUID,
         raw: bytes,
-        expected_generation: int | None,
         *,
         refreshed: bool = False,
     ) -> JSONAnswer | None:
@@ -286,28 +272,22 @@ class OperatorRelay:
             return None
         route = self._route(agent)
         unreachable: set[str] = set()
-        if route is None or (
-            expected_generation is not None and route.generation != expected_generation
-        ):
+        if route is None:
             unreachable = await directory.refresh()
             route = self._route(agent)
             refreshed = True
         if route is None:
             return _UNAVAILABLE if unreachable else None
-        if expected_generation is not None and route.generation != expected_generation:
-            return _PLACEMENT_CHANGED
         values = _JSON_OBJECT.validate_json(raw)
         answer = await self._remote(route, action, values)
-        if _stale_route(answer, expected_generation) and agent in directory.homes and not refreshed:
+        if _stale_route(answer) and agent in directory.homes and not refreshed:
             directory.forget(agent)
-            return await self._forward_remote(
-                action, agent, raw, expected_generation, refreshed=True
-            )
+            return await self._forward_remote(action, agent, raw, refreshed=True)
         return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
 
     def _route(self, agent: UUID) -> AgentRoute | None:
         home = None if self.directory is None else self.directory.homes.get(agent)
-        return None if home is None else AgentRoute(agent, home.node, home.generation)
+        return None if home is None else AgentRoute(agent, home.node)
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
         try:
@@ -370,9 +350,7 @@ class OperatorRelay:
         placements = await asyncio.to_thread(
             lambda: list(self.writes.read_roster_placements(agents, self.placements))
         )
-        return [
-            AgentRoute(p.agent, local, p.generation) for p in placements if p.host_node == local
-        ]
+        return [AgentRoute(p.agent, local) for p in placements if p.host_node == local]
 
     # meiva:note
     # The roster's own rows: every local Agent except hidden workers, which reach the roster as
@@ -474,7 +452,7 @@ class OperatorRelay:
             return await self.activity(
                 route.agent,
                 live_operations(),
-                self._member_scope(self.writes.node.local_node, route.generation),
+                self._member_scope(self.writes.node.local_node),
                 include_schedules=True,
                 include_workers=True,
                 trust=trust,
@@ -505,7 +483,7 @@ class OperatorRelay:
             return _UNAVAILABLE
         reply = PeerDirectoryReply(
             node=self.writes.node.local_node,
-            agents=tuple(PeerHostedAgent(agent=r.agent, generation=r.generation) for r in routes),
+            agents=tuple(PeerHostedAgent(agent=r.agent) for r in routes),
         )
         return 200, reply.wire(), _JSON_CONTENT
 
@@ -535,7 +513,7 @@ class OperatorRelay:
             return await self.activity(
                 route.agent,
                 live_operations(),
-                self._member_scope(ingress, route.generation),
+                self._member_scope(ingress),
                 include_schedules=True,
                 include_workers=True,
                 trust=trust,
@@ -561,14 +539,11 @@ class OperatorRelay:
             return _not_home(None)
         if target.host_node != local:
             return _not_home(target.host_node)
-        if call.generation != PLACEMENT_GENERATION:
-            return _wrapped(409, _PLACEMENT_MOVED)
         status, body, _ = await self.apply(
             call.action,
             call.agent,
-            call.generation,
             canonical_json(dict[str, object](call.values)),
-            self._member_scope(call.ingress, call.generation),
+            self._member_scope(call.ingress),
         )
         try:
             values = _JSON_OBJECT.validate_json(body)
@@ -582,16 +557,12 @@ class OperatorRelay:
 
 # meiva:note
 # The peer's answer says the directory's route was stale and nothing was applied: the peer is not
-# the Agent's host (`not_home`; an older peer says only `NOT_HOSTED_HERE`), or an older peer saw
-# another placement generation for a caller that pinned none. Both are refused before the peer
+# the Agent's host (`not_home`; an older peer says only `NOT_HOSTED_HERE`). It refuses before it
 # applies the action, so the relay refreshes the directory and asks once more.
-def _stale_route(answer: OperatorReply, expected_generation: int | None) -> bool:
-    error = answer.values.get("error")
-    if answer.status == 404 and (
-        answer.values.get("code") == _NOT_HOME or error == NOT_HOSTED_HERE
-    ):
-        return True
-    return expected_generation is None and answer.status == 409 and error == _PLACEMENT_MOVED
+def _stale_route(answer: OperatorReply) -> bool:
+    return answer.status == 404 and (
+        answer.values.get("code") == _NOT_HOME or answer.values.get("error") == NOT_HOSTED_HERE
+    )
 
 
 def _not_home(host_node: str | None) -> JSONAnswer:
@@ -615,10 +586,6 @@ def _roster_focus(raw: bytes) -> RosterFocus | None:
             return RosterFocus(agent=parse_agent_uuid(value))
         case _:
             raise ValueError("operator live roster takes only a focus")
-
-
-def _wrapped(status: Literal[404, 409], error: str) -> JSONAnswer:
-    return 200, OperatorReply(status=status, values={"error": error}).wire(), _JSON_CONTENT
 
 
 def configure_operator_relay(

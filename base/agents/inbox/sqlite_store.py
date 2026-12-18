@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS host_inbox_received (
     received_at TEXT NOT NULL
 ) STRICT
 """
+# `generation` is the retired placement generation: always written 0 and never read. Dropping
+# the column is left to a table rebuild in the contract release.
 _RECEIPT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_inbox_receipts (
     principal TEXT NOT NULL,
@@ -66,7 +68,7 @@ def read_receipt(
             SELECT id FROM host_inbox WHERE inbox_operation_id = ?
         )
         SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
-               receipts.generation, receipts.digest, receipts.inbox_operation_id,
+               receipts.digest, receipts.inbox_operation_id,
                inbox.principal, inbox.inbox_operation_id,
                inbox.kind, inbox.content, inbox.payload_json
         FROM inbox_ids
@@ -96,9 +98,7 @@ def read_inbound_replay(conn: Connection, request: InboundRequest) -> DeliveryRe
     return DeliveryResult(receipt, inserted=False)
 
 
-def insert_inbound(
-    conn: Connection, request: InboundRequest, *, generation: int, digest: str
-) -> DeliveryReceipt:
+def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) -> DeliveryReceipt:
     if (
         request.kind == "chat"
         and request.principal.value.startswith("operator:")
@@ -126,18 +126,17 @@ def insert_inbound(
         case _:
             raise RuntimeError("host inbox insert did not return an id")
     receipt = DeliveryReceipt(
-        request.agent, generation, request.principal, request.operation_key, digest, inbox_id
+        request.agent, request.principal, request.operation_key, digest, inbox_id
     )
     _ = conn.execute(
         """
         INSERT INTO host_inbox_receipts
             (principal, operation_key, generation, digest, inbox_id, inbox_operation_id)
-        VALUES (?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, 0, ?, ?, ?)
         """,
         (
             request.principal.value,
             request.operation_key.value,
-            generation,
             digest,
             inbox_id,
             operation_id,
@@ -200,7 +199,6 @@ def read_inbound_facts(
     limit: int,
     before_id: int | None = None,
     descending: bool = False,
-    generation: int | None = None,
 ) -> list[HostInboundFact]:
     if (
         type(after_id) is not int
@@ -221,7 +219,6 @@ def read_inbound_facts(
         through_id=MAX_SEQ if before_id is None else before_id - 1,
         limit=limit,
         descending=descending,
-        generation=generation,
     )
 
 
@@ -235,10 +232,10 @@ def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> HostInbou
 _INBOX_FACT_QUERY = """
 WITH input_ids(id) AS (
     SELECT id FROM host_inbox
-    WHERE id > ? AND id <= ? {inbox_generation} ORDER BY id {order} LIMIT ?
+    WHERE id > ? AND id <= ? ORDER BY id {order} LIMIT ?
 ), receipt_ids(id) AS (
     SELECT inbox_id FROM host_inbox_receipts
-    WHERE inbox_id > ? AND inbox_id <= ? {receipt_generation} ORDER BY inbox_id {order} LIMIT ?
+    WHERE inbox_id > ? AND inbox_id <= ? ORDER BY inbox_id {order} LIMIT ?
 ), inbox_ids(id) AS (
     SELECT id FROM input_ids
     UNION
@@ -246,7 +243,7 @@ WITH input_ids(id) AS (
     ORDER BY id {order} LIMIT ?
 )
 SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
-       receipts.generation, receipts.digest, receipts.inbox_operation_id,
+       receipts.digest, receipts.inbox_operation_id,
        inbox.principal, inbox.inbox_operation_id,
        inbox.kind, inbox.content, inbox.payload_json
 FROM inbox_ids
@@ -255,17 +252,7 @@ LEFT JOIN host_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
 ORDER BY inbox_ids.id {order}
 """
 _INBOX_FACT_ASC, _INBOX_FACT_DESC = (
-    _INBOX_FACT_QUERY.format(order=order, inbox_generation="", receipt_generation="")
-    for order in ("ASC", "DESC")
-)
-_INBOX_GENERATION_ASC, _INBOX_GENERATION_DESC = (
-    _INBOX_FACT_QUERY.format(
-        order=order,
-        inbox_generation="AND EXISTS (SELECT 1 FROM host_inbox_receipts "
-        "WHERE inbox_id = host_inbox.id AND generation = ?)",
-        receipt_generation="AND generation = ?",
-    )
-    for order in ("ASC", "DESC")
+    _INBOX_FACT_QUERY.format(order=order) for order in ("ASC", "DESC")
 )
 
 
@@ -277,20 +264,12 @@ def _read_inbound_facts(
     through_id: int,
     limit: int,
     descending: bool = False,
-    generation: int | None = None,
 ) -> list[HostInboundFact]:
     if not conn.in_transaction:
         raise RuntimeError("inbox facts must share the owner snapshot transaction")
-    if generation is not None and (type(generation) is not int or not 0 <= generation <= MAX_SEQ):
-        raise ValueError("invalid inbox generation")
     cursor = (after_id, through_id)
-    if generation is None:
-        query = _INBOX_FACT_DESC if descending else _INBOX_FACT_ASC
-        parameters = (*cursor, limit, *cursor, limit, limit)
-    else:
-        query = _INBOX_GENERATION_DESC if descending else _INBOX_GENERATION_ASC
-        parameters = (*cursor, generation, limit, *cursor, generation, limit, limit)
-    rows = conn.execute(query, parameters)
+    query = _INBOX_FACT_DESC if descending else _INBOX_FACT_ASC
+    rows = conn.execute(query, (*cursor, limit, *cursor, limit, limit))
     return [_inbound_fact(agent, row) for row in object_sequence(rows.fetchall())]
 
 
@@ -300,7 +279,6 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
             int() as inbox_id,
             str() as principal,
             str() as key,
-            int() as generation,
             str() as digest,
             str() as operation_id,
             str() as inbox_principal,
@@ -311,7 +289,6 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
         ):
             receipt = DeliveryReceipt(
                 agent,
-                generation,
                 OriginPrincipal(principal),
                 OperationKey(key),
                 digest,
@@ -322,7 +299,7 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
             if inbox_principal != principal:
                 raise ValueError("stored inbox principal does not match its receipt")
             request = InboundRequest(
-                agent, generation, receipt.principal, receipt.operation_key, kind, content, payload
+                agent, receipt.principal, receipt.operation_key, kind, content, payload
             )
             if request_digest(request) != digest:
                 raise ValueError("stored inbox request digest does not match its receipt")

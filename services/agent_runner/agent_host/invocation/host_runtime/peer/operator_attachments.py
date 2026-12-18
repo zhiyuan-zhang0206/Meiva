@@ -66,7 +66,6 @@ class OperatorAttachments:
     writes: HostLocalWrites
     principal: OriginPrincipal
     agent: UUID
-    generation: int
     workspace: Path | None
     authorize: HostScopeCheck
 
@@ -92,11 +91,11 @@ class OperatorAttachments:
             self.agent, write=query.mode != "read", authorize=self.authorize
         ) as (conn, _):
             if isinstance(query, AttachmentPart):
-                return _Staged(received=stage_attachment(conn, self.generation, query))
+                return _Staged(received=stage_attachment(conn, query))
             if query.mode == "discard":
-                discard_attachment(conn, self.generation, query.id)
+                discard_attachment(conn, query.id)
                 return _Discarded()
-            return read_attachment(conn, self.generation, query)
+            return read_attachment(conn, query)
 
     async def _send(
         self, message: _Send, check_quote: Callable[[HostChatQuote], Awaitable[bool]]
@@ -111,7 +110,6 @@ class OperatorAttachments:
         payload = await asyncio.to_thread(self._payload, message)
         request = InboundRequest(
             self.agent,
-            self.generation,
             self.principal,
             OperationKey(message.operation_key),
             "chat",
@@ -128,7 +126,7 @@ class OperatorAttachments:
                 raise QuoteUnavailableError("The quoted message is unavailable")
 
         def assign(conn: Connection) -> None:
-            commit_chat_attachments(conn, self.generation, workspace, message.attachment_ids)
+            commit_chat_attachments(conn, workspace, message.attachment_ids)
 
         result = await asyncio.to_thread(
             self.writes.peer_inbound_receipt,
@@ -145,7 +143,7 @@ class OperatorAttachments:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
         ) as (conn, _):
-            files = chat_attachment_info(conn, self.generation, message.attachment_ids)
+            files = chat_attachment_info(conn, message.attachment_ids)
         payload = host_chat_payload(message.quote, [file.model_dump(mode="json") for file in files])
         if payload is None:
             raise ValueError("An attachment send requires a payload")

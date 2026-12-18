@@ -31,7 +31,6 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 from services.agent_runner.agent_host.invocation.host_runtime.quiesce import QuiesceGate
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
-    HostTurnGenerationMismatchError,
     HostTurnNotFoundError,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -77,28 +76,24 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_host(tmp_path: Pa
     turns = HostTurnExecutor(writes, execute, fixed_now, isolate_writer=isolate)
     processing = create_task(turns.run_next(AGENT))
     _ = await launched.wait()
-    with pytest.raises(HostTurnGenerationMismatchError):
-        _ = turns.request_cancel(AGENT, first, generation=1)
     with pytest.raises(HostTurnNotFoundError):
-        _ = turns.request_cancel(AGENT, queued, generation=0)
-    request = turns.request_cancel(AGENT, first, generation=0)
+        _ = turns.request_cancel(AGENT, queued)
+    request = turns.request_cancel(AGENT, first)
     assert request.status is HostTurnStatus.RUNNING and request.cancel_requested
-    assert turns.request_cancel(AGENT, first, generation=0) == request
-    # An operator who names only the turn leaves the placement to the host.
     assert turns.request_cancel(AGENT, first) == request
     clean_exit.set()
     settled = await processing
     assert settled is not None and settled.cancel_requested and isolations == [AGENT]
     assert settled.status is HostTurnStatus.FAILED
     assert settled.failure_reason is HostTurnFailure.INTERRUPTED
-    assert turns.request_cancel(AGENT, first, generation=0) == settled
+    assert turns.request_cancel(AGENT, first) == settled
     following = await turns.run_next(AGENT)
     assert following is not None and following.inbox_id == queued
     assert following.status is HostTurnStatus.COMPLETED and attempts == [first, queued]
     origin = signed_origin()
     writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
     with pytest.raises(NotCurrentHostError):
-        _ = turns.request_cancel(AGENT, first, generation=0)
+        _ = turns.request_cancel(AGENT, first)
 
 
 async def test_operator_stop_quarantines_when_the_writer_survives(tmp_path: Path) -> None:
@@ -117,7 +112,7 @@ async def test_operator_stop_quarantines_when_the_writer_survives(tmp_path: Path
     turns = HostTurnExecutor(writes, execute, fixed_now, isolate_writer=survives)
     processing = create_task(turns.run_next(AGENT))
     _ = await launched.wait()
-    _ = turns.request_cancel(AGENT, first, generation=0)
+    _ = turns.request_cancel(AGENT, first)
     settled = await processing
     assert settled is not None and settled.status is HostTurnStatus.RECONCILIATION_REQUIRED
     assert settled.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
@@ -150,7 +145,7 @@ async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_al
     started_at = fixed_now().isoformat()
     assert not running.work_steps and running.timing == (started_at, None)
     assert queued.timing is None
-    assert turns.request_cancel(AGENT, first, generation=0).cancel_requested
+    assert turns.request_cancel(AGENT, first).cancel_requested
     completed = await active
     assert completed is not None and completed.result == fixed_reply("first")
     assert completed.cancel_requested and completed.status is HostTurnStatus.COMPLETED
@@ -159,7 +154,7 @@ async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_al
 
     next_turn = create_task(turns.run_next(AGENT))
     _ = await second_launched.wait()
-    assert turns.request_cancel(AGENT, first, generation=0) == completed
+    assert turns.request_cancel(AGENT, first) == completed
     finish_second.set()
     next_completed = await next_turn
     assert next_completed is not None and next_completed.inbox_id == second
@@ -186,7 +181,7 @@ async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
     previous = HostTurnExecutor(writes, execute, fixed_now)
     processing = create_task(previous.run_next(AGENT))
     _ = await launched.wait()
-    assert previous.request_cancel(AGENT, first, generation=0).cancel_requested
+    assert previous.request_cancel(AGENT, first).cancel_requested
     _ = await interrupted.wait()
     _ = processing.cancel()
     with pytest.raises(CancelledError):
@@ -197,7 +192,7 @@ async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
     assert recovered is not None and recovered.cancel_requested
     assert recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
     assert recovered.failure_reason is HostTurnFailure.DAEMON_RESTART
-    assert cold.request_cancel(AGENT, first, generation=0) == recovered
+    assert cold.request_cancel(AGENT, first) == recovered
     assert cold.read(AGENT, second) is None
     assert await cold.run_next(AGENT) is None
 
@@ -306,8 +301,8 @@ async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
             {},
             watch=watch,
         )
-        before = await watch.wait(AGENT, 0, None)
-        listening = create_task(watch.wait(AGENT, 0, before.cursor))
+        before = await watch.wait(AGENT, None)
+        listening = create_task(watch.wait(AGENT, before.cursor))
         await sleep(0)
         body = json.dumps(
             {
@@ -329,8 +324,8 @@ async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
         if fenced:
             _ = turns.reconcile(AGENT, first, proven_outcome=HostTurnFailure.NOT_SUBMITTED)
         else:
-            assert turns.request_cancel(AGENT, first, generation=0).cancel_requested
-        changed = await wait_for(watch.wait(AGENT, 0, queued.cursor), timeout=1)
+            assert turns.request_cancel(AGENT, first).cancel_requested
+        changed = await wait_for(watch.wait(AGENT, queued.cursor), timeout=1)
         assert changed.events[0] == TimelineHead()
     finally:
         finish.set()
@@ -338,8 +333,8 @@ async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
             _ = await processing
 
 
-def publish_timeline_head(watch: LiveChatWatch, agent: UUID, generation: int) -> None:
-    watch.publish(agent, generation, TimelineHead())
+def publish_timeline_head(watch: LiveChatWatch, agent: UUID) -> None:
+    watch.publish(agent, TimelineHead())
 
 
 @pytest.mark.parametrize("native_start", [True, False])
@@ -385,7 +380,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
     assert await turns.run_next(AGENT) is not None
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute("DELETE FROM host_turn_timing")
-    (entry,) = turns.read_page(AGENT, limit=1, current_generation_only=True)
+    (entry,) = turns.read_page(AGENT, limit=1, replay_work=True)
     assert entry.timing is None and not entry.work_steps and entry.may_replay_work
     received_at = fixed_now().isoformat()
     for _ in range(2):
@@ -406,7 +401,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
 def _peer_chat(writes: HostLocalWrites, text: str) -> int:
     return writes.accept(
         InboundRequest(
-            AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+            AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
         )
     ).receipt.inbox_id
 
@@ -494,7 +489,7 @@ async def _end_steering_fixture(
         assert await cold.run_next(AGENT) is None
         return cold
     if end == "cancel":
-        row = turns.request_cancel(AGENT, latest, generation=0)
+        row = turns.request_cancel(AGENT, latest)
         assert row.inbox_id == latest and row.cancel_requested
     else:
         release.set()

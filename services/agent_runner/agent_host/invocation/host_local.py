@@ -29,7 +29,6 @@ from base.agents.to_user.delivery.read_state import (
     initialize_read_state,
 )
 from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
-from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.hosting import Hosting, preflight_host, read_hosting
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -51,8 +50,6 @@ class HostRoute:
 
     agent: UUID
     host_node: str
-    # The legacy placement generation peers still exchange; always `PLACEMENT_GENERATION`.
-    generation: int = PLACEMENT_GENERATION
 
 
 # meiva:note
@@ -333,15 +330,13 @@ class HostLocalWrites:
         state = self.authority(conn, target)
         self._require_local_head(state)
         facts = HostFacts(target, state.status, self.admit_inbound(request.principal, target))
-        generation = require_inbound_authority(request, facts=facts)
+        require_inbound_authority(request, facts=facts)
         receipt = sqlite_store.read_receipt(conn, target, request.principal, request.operation_key)
-        decision = decide_inbound(receipt, request, host_generation=generation)
+        decision = decide_inbound(receipt, request)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
         return DeliveryResult(
-            sqlite_store.insert_inbound(
-                conn, request, generation=generation, digest=decision.digest
-            ),
+            sqlite_store.insert_inbound(conn, request, digest=decision.digest),
             inserted=True,
         )
 

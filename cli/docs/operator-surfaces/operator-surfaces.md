@@ -27,8 +27,7 @@
   the local Agent Host, which serves them on the host that runs the agent: this node, or another
   node through its operator relay (a peer on an older release refuses the relayed action).
   Reconcile and settle select the turn by agent and `--inbox-id` alone and work on the agent's
-  quarantined turn whatever placement claimed it. No CLI verb takes a placement generation; `timeline` and
-  `send` print the host's JSON as it is.
+  quarantined turn. `timeline` and `send` print the host's JSON as it is.
 - `meiva agents questions ID` / `meiva agents answer ID`: `ID` is the agent's number or UUID,
   sent as typed. The host resolves a number, finds where the agent lives (this node, another
   node through its operator relay, or the External MCP bridge) and serves it there; the CLI

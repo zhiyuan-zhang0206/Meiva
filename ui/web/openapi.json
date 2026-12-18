@@ -3205,12 +3205,6 @@
             "title": "Publication Id Decimal",
             "type": "string"
           },
-          "generation": {
-            "maximum": 9223372036854775807,
-            "minimum": 0,
-            "title": "Generation",
-            "type": "integer"
-          },
           "result": {
             "additionalProperties": true,
             "title": "Result",
@@ -3248,18 +3242,12 @@
         "required": [
           "publication_id",
           "publication_id_decimal",
-          "generation",
           "result",
           "reply",
           "reply_created_at"
         ],
         "title": "LiveCliTurn",
         "type": "object"
-      },
-      "LiveGeneration": {
-        "maximum": 9223372036854775807,
-        "minimum": 0,
-        "type": "integer"
       },
       "LiveHostModel": {
         "additionalProperties": false,
@@ -3587,9 +3575,6 @@
             "title": "Agent",
             "type": "string"
           },
-          "generation": {
-            "$ref": "#/components/schemas/LiveGeneration"
-          },
           "harness": {
             "$ref": "#/components/schemas/Harness"
           },
@@ -3806,7 +3791,6 @@
         },
         "required": [
           "agent",
-          "generation",
           "harness",
           "node",
           "capabilities"
@@ -4149,12 +4133,6 @@
             "title": "Inbox Id Decimal",
             "type": "string"
           },
-          "generation": {
-            "maximum": 9223372036854775807,
-            "minimum": 0,
-            "title": "Generation",
-            "type": "integer"
-          },
           "status": {
             "enum": [
               "received",
@@ -4494,7 +4472,6 @@
         "required": [
           "inbox_id",
           "inbox_id_decimal",
-          "generation",
           "status",
           "input",
           "reply"

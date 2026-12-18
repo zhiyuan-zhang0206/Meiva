@@ -46,7 +46,7 @@ function reportSkippedRow(problem: string) {
 }
 
 function sameGrant(left: LiveChatAgent, right: LiveChatAgent): boolean {
-  return left.node === right.node && left.generation === right.generation &&
+  return left.node === right.node &&
     left.harness === right.harness && left.alias === right.alias;
 }
 
@@ -101,7 +101,6 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     return async (path: string, signal?: AbortSignal, body?: unknown, query = new URLSearchParams()) => {
       requireScope(session, row);
       requireGrant(row, action);
-      query.set("generation", String(row.generation));
       const result = await request(resource(row, path, query), signal, body);
       requireScope(session, row);
       requireGrant(row, action);
@@ -183,7 +182,6 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       }
       const query = new URLSearchParams({ order: "desc", limit: "32" });
       if (before !== null) query.set("before_id", String(before));
-      query.set("generation", String(row.generation));
       if (prior !== undefined) query.set("before_prior_id", prior);
       const payload = await request(resource(row, "timeline", query), signal);
       const signedIn = authorize();
@@ -191,17 +189,13 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       if (signedIn !== session || !current || !sameGrant(current, row)) {
         throw new ApiError(409, "The live Chat scope changed.");
       }
-      const page = readLiveTimeline(payload, before, reportSkippedRow);
-      if (page.entries.some(({ generation }) => generation !== row.generation)) {
-        throw new ApiError(409, "The live Chat scope changed.");
-      }
-      return page;
+      return readLiveTimeline(payload, before, reportSkippedRow);
     },
     async earlierTimeline(row: LiveChatAgent, before: string, signal: AbortSignal) {
       const session = authorize();
       requireScope(session, row);
       const query = new URLSearchParams({
-        order: "desc", generation: String(row.generation), before_prior_id: before,
+        order: "desc", before_prior_id: before,
       });
       const payload = await request(resource(row, "timeline", query), signal);
       requireScope(session, row);
@@ -210,8 +204,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async questions(row: LiveChatAgent, signal: AbortSignal) {
       const session = authorize();
       requireScope(session, row);
-      const query = new URLSearchParams({ generation: String(row.generation) });
-      const payload = await request(resource(row, "questions", query), signal);
+      const payload = await request(resource(row, "questions"), signal);
       requireScope(session, row);
       return readLiveQuestions(payload);
     },
@@ -223,17 +216,15 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async agentCommands(row: LiveChatAgent, signal?: AbortSignal): Promise<CommandItem[]> {
       const session = authorize();
       requireScope(session, row);
-      const query = new URLSearchParams({ generation: String(row.generation) });
-      const payload = await request(resource(row, "commands", query), signal);
+      const payload = await request(resource(row, "commands"), signal);
       requireScope(session, row);
       return readLiveCommands(payload);
     },
     async steps(row: LiveChatAgent, signal?: AbortSignal): Promise<AgentStepsSnapshot | undefined> {
       const session = authorize();
       requireScope(session, row);
-      const query = new URLSearchParams({ generation: String(row.generation) });
       try {
-        const payload = await request(resource(row, "steps", query), signal);
+        const payload = await request(resource(row, "steps"), signal);
         requireScope(session, row);
         return parseAgentStepsSnapshot(payload);
       } catch (error: unknown) {
@@ -248,15 +239,14 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const session = authorize();
       requireGrant(row, "submit");
       const operationKey = `node-send-v2:${key}`;
-      const query = new URLSearchParams({ generation: String(row.generation) });
-      const reply = await request(resource(row, "questions/answers", query), undefined, {
+      const reply = await request(resource(row, "questions/answers"), undefined, {
           operation_key: operationKey, answers,
       });
       requireScope(session, row);
       if (record(reply) && reply.code === "questions_changed") {
         return { kind: "changed", open: readLiveQuestions(reply) } as const;
       }
-      if (!record(reply) || reply.agent !== row.agent || reply.generation !== row.generation ||
+      if (!record(reply) || reply.agent !== row.agent ||
           reply.operation_key !== operationKey || typeof reply.inbox_id !== "number" ||
           !Number.isSafeInteger(reply.inbox_id) || reply.inbox_id < 1) {
         throw new ApiError(502, "Invalid question response receipt.");
@@ -266,15 +256,14 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async workspaceDocument(row: LiveChatAgent, kind: LiveWorkspaceDocumentKind, signal: AbortSignal) {
       const session = authorize();
       requireScope(session, row);
-      const query = new URLSearchParams({ generation: String(row.generation) });
-      const payload = await request(resource(row, `workspace/${kind}`, query), signal);
+      const payload = await request(resource(row, `workspace/${kind}`), signal);
       requireScope(session, row);
       return readLiveWorkspaceDocument(payload);
     },
     async activity(row: LiveChatAgent, hours: number | null, signal: AbortSignal): Promise<AgentInspectStatistics> {
       const session = authorize();
       requireGrant(row, "activity");
-      const query = new URLSearchParams({ generation: String(row.generation) });
+      const query = new URLSearchParams();
       if (hours !== null) query.set("hours", String(hours));
       const payload = await request(resource(row, "activity", query), signal);
       requireScope(session, row);
@@ -283,7 +272,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) {
       const session = authorize();
       requireScope(session, row);
-      const url = resource(row, "stream", new URLSearchParams({ generation: String(row.generation) }));
+      const url = resource(row, "stream");
       await stream(url, signal, (frame) => {
         if (signal.aborted) return;
         requireScope(session, row);
@@ -297,7 +286,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         if (authorize() !== session) throw new ApiError(403, "The live Chat session changed.");
         const current = requireGrant(row, "submit");
         if (attachments.length > 0) requireGrant(row, "attachments");
-        const receipt = await request(resource(current, "inbox", new URLSearchParams({ generation: String(current.generation) })), undefined, {
+        const receipt = await request(resource(current, "inbox"), undefined, {
           operation_key: operationKey, content, ...(quote ? { quote } : {}), ...(attachments.length > 0 ? { attachment_ids: attachments } : {}),
         });
         return checkLiveSubmission(receipt, current, operationKey);
@@ -306,8 +295,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async changeChatView(row: LiveChatAgent, change: LiveChatViewChange, key: string) {
       const session = authorize();
       const current = requireGrant(row, change.action);
-      const query = new URLSearchParams({ generation: String(current.generation) });
-      const reply = await request(resource(current, "view", query), undefined, {
+      const reply = await request(resource(current, "view"), undefined, {
         ...change, operation_key: key,
       });
       requireScope(session, row);
@@ -316,14 +304,11 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async stop(row: LiveChatAgent, turn: LiveTurn) {
       const current = requireGrant(row, "stop");
       const inbox = turn.inbox_id_decimal;
-      if (turn.status !== "running" || turn.cancel_requested !== false || turn.generation !== current.generation ||
+      if (turn.status !== "running" || turn.cancel_requested !== false ||
           !Number.isSafeInteger(turn.inbox_id) || turn.inbox_id <= 0 || inbox !== String(turn.inbox_id)) {
         throw new ApiError(409, "The live turn cannot be stopped.");
       }
-      const query = new URLSearchParams({ generation: String(current.generation) });
-      const reply = await request(resource(current, `turns/${inbox}/cancel`, query), undefined, {
-        generation: current.generation,
-      });
+      const reply = await request(resource(current, `turns/${inbox}/cancel`), undefined, {});
       return readLiveCancellation(reply, current, inbox);
     },
   };

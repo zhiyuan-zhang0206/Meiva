@@ -207,7 +207,6 @@ class HostScheduleSink:
         _ = self.writes.accept(
             InboundRequest(
                 target,
-                route.generation,
                 machine_schedule_principal(node),
                 OperationKey(key),
                 "chat",

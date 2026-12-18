@@ -290,7 +290,9 @@ def _allows_start(
         if current.status is AuthorityStatus.FROZEN and offered == current.placement:
             return False
     if head.generation != 0 and (
-        current is None or not current.writable or current.placement.generation != head.generation
+        current is None
+        or not current.writable
+        or len(current.placement.digests) != head.generation + 1
     ):
         raise PeerContractError("a noninitial placement must be activated by the transfer protocol")
     return True

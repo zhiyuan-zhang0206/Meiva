@@ -16,10 +16,6 @@ AGENT_SPAWN_NODE = "agent.sdk.spawn-node"
 AGENT_SPAWN_REPLY = "agent.sdk.spawn.reply"
 
 type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
-# The legacy placement generation. A receiver accepts it absent or 0 and refuses any other value
-# with `unsupported_generation` (`require_generation_zero`); a sender still sends 0, because an
-# older receiver requires the field.
-type Generation = Annotated[int, Field(ge=0, le=MAX_SEQ)]
 type Token = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 
 
@@ -36,7 +32,6 @@ class LastMessage(_Wire):
 
 
 class Selection(_Wire):
-    generation: Generation | None = None
     inbox_id: InboxID | None
 
 
@@ -49,7 +44,6 @@ class Interrupt(_Wire):
 
 class AgentCall(_Wire):
     target: UUID7
-    generation: Generation | None = None
     nonce: Token
     operation: Annotated[Snapshot | LastMessage | Interrupt, Field(discriminator="action")]
 

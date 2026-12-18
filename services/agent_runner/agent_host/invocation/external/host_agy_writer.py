@@ -27,25 +27,19 @@ class HostAgyWriter:
     writes: HostLocalWrites
     now: Callable[[], datetime]
 
-    def reserve(self, agent: UUID, generation: int, writer: UUID) -> None:
+    def reserve(self, agent: UUID, writer: UUID) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
-            if authority.placement.generation != generation:
-                raise NotCurrentHostError("Provider writer has a stale generation")
             if not authority.writable:
                 raise AgentFrozenError("Agent is frozen for transfer")
-            acquire_provider_writer(conn, writer=writer, generation=generation)
+            acquire_provider_writer(conn, writer=writer)
 
-    def writable(self, agent: UUID, generation: int, writer: UUID) -> bool:
+    def writable(self, agent: UUID, writer: UUID) -> bool:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, authority):
-            return (
-                authority.writable
-                and authority.placement.generation == generation
-                and holds_provider_writer(conn, writer=writer, generation=generation)
-            )
+            return authority.writable and holds_provider_writer(conn, writer=writer)
 
-    def retired(self, agent: UUID, generation: int, writer: UUID) -> None:
+    def retired(self, agent: UUID, writer: UUID) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _authority):
-            release_provider_writer(conn, writer=writer, generation=generation)
+            release_provider_writer(conn, writer=writer)
 
     def retire_stale_writer(self, agent: UUID) -> bool:
         """Retire a dead-process provider writer lock on startup recovery if writable."""
@@ -53,18 +47,14 @@ class HostAgyWriter:
             if not authority.writable or not provider_writer_pending(conn):
                 return False
             row = object_of(
-                conn.execute(
-                    "SELECT writer, generation FROM host_provider_writer WHERE singleton = 1"
-                ).fetchone
+                conn.execute("SELECT writer FROM host_provider_writer WHERE singleton = 1").fetchone
             )
             match row:
-                case (str() as raw_writer, int() as writer_generation):
+                case (str() as raw_writer,):
                     writer = UUID(raw_writer)
                 case _:
                     raise ValueError("Invalid Antigravity provider writer row")
-            if writer_generation > authority.placement.generation:
-                return False
-            release_provider_writer(conn, writer=writer, generation=writer_generation)
+            release_provider_writer(conn, writer=writer)
         logger.warning(
             "Retired stale Antigravity provider writer {} for agent {} on startup recovery",
             writer,
@@ -72,14 +62,10 @@ class HostAgyWriter:
         )
         return True
 
-    def record_turn(
-        self, agent: UUID, generation: int, writer: UUID, result: HostTurnResult
-    ) -> int | None:
+    def record_turn(self, agent: UUID, writer: UUID, result: HostTurnResult) -> int | None:
         """Record a turn of Antigravity's own: the inbox id it follows, or None if known."""
         key = f"meiva.agy-cli-turn.v1:{result.session_id}:{result.provider_turn_id}"
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
-            if authority.placement.generation != generation or not holds_provider_writer(
-                conn, writer=writer, generation=generation
-            ):
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            if not holds_provider_writer(conn, writer=writer):
                 raise NotCurrentHostError("A turn of Antigravity's own has no current writer")
             return record_cli_turn(conn, key, result, now=self.now())
