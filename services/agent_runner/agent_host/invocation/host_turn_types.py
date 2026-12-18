@@ -139,6 +139,7 @@ class HostTurnRecord:
     publication_id: int | None = None
     failure_reason: HostTurnFailure | None = None
     cancel_requested: bool = False
+    failure_detail: str | None = None
 
     def matches(self, receipt: DeliveryReceipt) -> bool:
         return (self.inbox_id, self.inbox_operation_id, self.receipt_digest) == (

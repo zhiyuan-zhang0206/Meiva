@@ -31,6 +31,14 @@ Review asks "can this be deleted, and what would handle the case on site?" as we
 For a rarely used feature, an extremely rare failure that an operator can fix by hand gets an atomic operation and a documented manual fix, not recovery machinery; the review rule is in [review-contribution](../../.agents/skills/review-contribution/SKILL.md).
 Evidence: [`docs/postmortems/0009`](../postmortems/0009-complexity-must-name-the-failure-it-prevents.md).
 
+### A migration preserves current behavior
+
+A migration moves what is in use today and changes nothing observable. Turning something on
+(delivering unused provider keys, enabling dormant agents, starting billing) is a separate,
+explicit decision, never a side effect. For example, moving secrets out of `.env` into the
+credential file does not deliver provider keys that had no consumer before the move. A missing
+required input fails fast and visibly (one failed turn naming it), never an endless retry.
+
 ## Release and long-lived processes
 
 ### A rollout cannot deliver its own protection

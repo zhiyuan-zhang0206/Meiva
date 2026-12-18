@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from base.host.boundary.untyped import object_of, object_sequence
-from services.agent_runner.agent_host.invocation.host_boot import (
+from services.agent_runner.agent_host.invocation.host_local import (
     HOST_DB_BUSY_TIMEOUT_MS,
     migrate_node_db_to_host_db,
 )

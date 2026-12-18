@@ -96,6 +96,14 @@ class _GraphHooks:
         return False
 
 
+# meiva:note
+# Why a native model could not be bound at host start. Each turn the agent then receives fails as
+# not submitted with this reason, so the operator reads which credential to supply on the turn itself.
+@dataclass(frozen=True, slots=True)
+class NativeModelUnavailable:
+    reason: str
+
+
 @dataclass(frozen=True, slots=True)
 class NativeGraph:
     thread_id: int
@@ -103,7 +111,7 @@ class NativeGraph:
     parent: ParentFacts
     slices: AgentSlices
     catalog: ModelCatalog
-    llm: BaseChatModel | None
+    llm: BaseChatModel | NativeModelUnavailable
     rng: random.Random
     imported: bool = False
 
@@ -118,8 +126,8 @@ class NativeGraph:
     ) -> HostTurnResult:
         agent = request.inbound.receipt.agent
         llm = self.llm
-        if llm is None:
-            raise HostTurnNotSubmittedError("Native model is unavailable")
+        if isinstance(llm, NativeModelUnavailable):
+            raise HostTurnNotSubmittedError(llm.reason)
         machine = executor.writes.node.local_node
         generation = uuid5(agent, f"meiva:placement:{request.generation}")
         owner = uuid5(generation, f"meiva:owner:{machine}")
@@ -254,11 +262,10 @@ def _bind_native_model(
     key_file: Path | None,
     home: Path,
     runner_provider_environment: Mapping[str, str],
-) -> BaseChatModel | None:
+) -> BaseChatModel | NativeModelUnavailable:
     alias = _model_key_alias(model, catalog)
     if alias is None:
-        _log.warning("Native model %s is not in the configured catalog", model)
-        return None
+        return _unavailable(f"native model {model} is not in the configured catalog")
     try:
         keys = (
             ProviderKeys.read((alias,), environ=runner_provider_environment, env_file={})
@@ -266,8 +273,7 @@ def _bind_native_model(
             else ProviderKeys({alias: read_native_model_key(key_file, home=home)})
         )
         if not keys.present(alias):
-            _log.warning("Native model credential for %s has not been delivered", model)
-            return None
+            return _unavailable(f"missing model credential {alias} for {model}")
         llm, _ = build_chat_model_bound(
             model,
             overrides=slices.overrides,
@@ -277,9 +283,13 @@ def _bind_native_model(
             llm_override="",
         )
         return llm
-    except (OSError, ValueError):
-        _log.warning("Native model profile %s is unavailable", model)
-        return None
+    except (OSError, ValueError) as error:
+        return _unavailable(f"native model profile {model} is unavailable ({type(error).__name__})")
+
+
+def _unavailable(reason: str) -> NativeModelUnavailable:
+    _log.warning("Native model unbound: %s", reason)
+    return NativeModelUnavailable(reason)
 
 
 # meiva:note
@@ -337,7 +347,7 @@ def native_graphs(
     catalog = build_model_catalog(home=home)
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
-    models: dict[tuple[str, str | None, Path | None], BaseChatModel | None] = {}
+    models: dict[tuple[str, str | None, Path | None], BaseChatModel | NativeModelUnavailable] = {}
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
         _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")

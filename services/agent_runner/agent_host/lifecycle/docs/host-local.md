@@ -114,7 +114,11 @@ registration ends with the turn. The input is never replayed automatically.
   `failed / interrupted` once the writer is isolated, and the next queued input
   runs. A shutdown interruption also queues one `system` chat note telling the
   Agent the turn was interrupted, so its next turn can decide how to continue.
-  A refusal before submit settles `failed / not_submitted`.
+  A refusal before submit settles `failed / not_submitted`, with the refusal's
+  message as the timeline entry's `failure_detail` (a Native agent whose model
+  credential is missing names the variable there, for example
+  `missing model credential OPENAI_API_KEY for <model>`). It is not retried;
+  the next input runs as a new turn.
 - **Unexpected end.** A provider crash, transport failure or unconfirmed stop
   during the turn, and a running turn found on daemon startup, settle from the
   provider record by operation id: `completed` with the backfilled reply when

@@ -326,6 +326,7 @@ async def render_turn(
         "publication_id": turn.publication_id,
         "publication_id_decimal": None if turn.publication_id is None else str(turn.publication_id),
         "failure_reason": turn.failure_reason,
+        "failure_detail": turn.failure_detail,
     }
     reply = None
     unavailable = False

@@ -9,6 +9,10 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
 from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
+from services.agent_runner.agent_host.invocation.host_turn_failure_detail import (
+    record_failure_detail,
+    with_failure_detail,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     LEGACY_HARNESS_TURN_KIND,
     HostTurnFailure,
@@ -152,12 +156,8 @@ def read_work_steps(
 
 
 def _table_exists(conn: Connection, name: str) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
-        ).fetchone()
-        is not None
-    )
+    query = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?"
+    return conn.execute(query, (name,)).fetchone() is not None
 
 
 def start_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
@@ -342,11 +342,8 @@ def record_cancel_request(conn: Connection, record: HostTurnRecord) -> HostTurnR
 
 
 def _with_cancel_request(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:
-    if object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_turn_cancel_requests'"
-        ).fetchone
-    ) != (1,):
+    record = with_failure_detail(conn, record)
+    if not _table_exists(conn, "host_turn_cancel_requests"):
         return record
     found = object_of(
         conn.execute(
@@ -483,6 +480,7 @@ def settle_turn(
     )
     if cursor.rowcount != 1:
         raise RuntimeError("host turn claim no longer matches the journal")
+    record_failure_detail(conn, terminal)
     return _with_cancel_request(conn, terminal)
 
 

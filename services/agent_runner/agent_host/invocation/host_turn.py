@@ -92,6 +92,7 @@ from services.agent_runner.agent_host.invocation.settlement.recovery import (
     ConsumedInputs,
     interrupted,
     native_admission_seal,
+    not_submitted,
     note_turn_stop,
     quarantine,
     release_unconsumed,
@@ -230,9 +231,8 @@ class HostTurnExecutor:
         try:
             result = await self.execute(turn_input)
             result = HostTurnResult.model_validate(result)
-        except HostTurnNotSubmittedError:
-            failure = HostTurnFailure.NOT_SUBMITTED
-            return replace(running, status=HostTurnStatus.FAILED, failure_reason=failure), False
+        except HostTurnNotSubmittedError as error:
+            return not_submitted(running, error), False
         except (HostAgyStopWithoutProjectionError, HostTurnInterruptedError) as error:
             logger.warning("Host-local turn {}: {}", running.inbox_operation_id, error)
             return interrupted(running), False

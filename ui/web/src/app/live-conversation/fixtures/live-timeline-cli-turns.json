@@ -22,6 +22,7 @@
             }
           ],
           "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_detail": null,
           "failure_reason": null,
           "generation": 0,
           "inbox_id": 3,
@@ -49,6 +50,7 @@
         {
           "cancel_requested": false,
           "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_detail": null,
           "failure_reason": null,
           "generation": 0,
           "inbox_id": 2,
@@ -98,6 +100,7 @@
             }
           ],
           "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_detail": null,
           "failure_reason": null,
           "generation": 0,
           "inbox_id": 1,
