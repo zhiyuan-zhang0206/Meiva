@@ -28,6 +28,7 @@ from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
     HostLayout,
+    read_deploy_decision,
 )
 from services.agent_runner.host_deploy.fs_ops import atomic_symlink
 from services.agent_runner.host_deploy.launchd import (
@@ -49,6 +50,7 @@ from services.agent_runner.host_deploy.updater import (
 )
 from services.agent_runner.host_deploy.wire import (
     DEPLOY_ACTIVATE_PATH,
+    DEPLOY_DECIDE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
     DeployActionRequest,
@@ -412,6 +414,31 @@ async def _exercise_activate_and_status(
     assert st_resp.status_code == 200
     st_doc = _OBJ.validate_python(st_resp.json())
     assert st_doc["status"] == "active" and st_doc["ok"] is True
+
+    await _exercise_decide(client, port, layout, st_req)
+
+
+async def _exercise_decide(
+    client: httpx.AsyncClient, port: int, layout: HostLayout, base: DeployActionRequest
+) -> None:
+    def signed(action: str, nonce: str) -> bytes:
+        req = base.model_copy(update={"action": action, "nonce": nonce})
+        return (
+            sign_deploy_action(req, KEYS["air"].sign, signer_kind="node", signer_node="air")
+            .model_dump_json()
+            .encode()
+        )
+
+    # A decision signed for one route is refused on another.
+    wrong = await client.post(
+        f"http://127.0.0.1:{port}{DEPLOY_ACTIVATE_PATH}", content=signed("commit", "dc-v2-0001")
+    )
+    assert wrong.status_code == 400
+    decided = await client.post(
+        f"http://127.0.0.1:{port}{DEPLOY_DECIDE_PATH}", content=signed("commit", "dc-v2-0002")
+    )
+    assert decided.status_code == 200
+    assert read_deploy_decision(layout, "rel-v2") == "commit"
 
 
 async def test_deploy_activate_schedules_launchd_and_transient_updater_runs_end_to_end(

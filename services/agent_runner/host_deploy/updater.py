@@ -30,6 +30,8 @@ from .contracts import (
     Sleep,
     SubprocessRunner,
     UrlProbe,
+    deploy_decision_path,
+    read_deploy_decision,
 )
 from .deploy_prune import PruneFn, prune_superseded, run_post_active_prune
 from .deploy_timings import (
@@ -72,6 +74,11 @@ _log = logging.getLogger(__name__)
 
 DiffFn = Callable[..., tuple[str, ...] | None]
 
+# While a healthy release waits for the fleet commit: how often it looks, and how many health
+# probes in a row may fail before it flips back on its own.
+_COMMIT_POLL_S = 0.5
+_HEALTH_FAILURES_TO_ROLL_BACK = 3
+
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
 
@@ -106,12 +113,14 @@ class _Activation:
         http_post: HttpPost,
         recorder: StageRecorder,
         diff_paths: DiffFn,
+        status_path: Path,
     ) -> None:
         self.spec = spec
         self.layout = HostLayout(Path(spec.host_home).resolve())
         self.clock, self.monotonic, self.sleep = clock, monotonic, sleep
         self.run, self.probe_health, self.probe_url = run_subprocess, probe_health, probe_url
         self.http_post, self.recorder, self.diff_paths = http_post, recorder, diff_paths
+        self.status_path = status_path
         self.quiesce_started_at: float | None = None
         # The host plist to reload the host from (bootout and bootstrap) instead of a signal restart.
         self.host_plist: Path | None = None
@@ -221,19 +230,59 @@ class _Activation:
             return None
         return _parse_ts(body.get("ready_at")) if status == 200 else None
 
-    def wait_host_healthy(self, expected_sha: str | None) -> bool:
+    def host_healthy(self, expected_sha: str | None) -> bool:
+        """One probe of the host's local and browser `/healthz`, at `expected_sha` when given."""
         spec = self.spec
         urls = [f"http://127.0.0.1:{spec.port}/healthz"]
         if spec.browser_port is not None:
             urls.append(f"http://127.0.0.1:{spec.browser_port}/healthz")
-        deadline = self.monotonic() + spec.health_timeout_s
-        while True:
-            results = [self.probe_health(url, 2.0) for url in urls]
-            if all(ok and (expected_sha is None or sha == expected_sha) for ok, sha in results):
-                return True
+        results = [self.probe_health(url, 2.0) for url in urls]
+        return all(ok and (expected_sha is None or sha == expected_sha) for ok, sha in results)
+
+    def wait_host_healthy(self, expected_sha: str | None) -> bool:
+        deadline = self.monotonic() + self.spec.health_timeout_s
+        while not self.host_healthy(expected_sha):
             if self.monotonic() >= deadline:
                 return False
             self.sleep(0.25)
+        return True
+
+    def await_commit(self, extra: dict[str, object], *, expected_sha: str | None) -> None:
+        """Hold the healthy release until the controller commits the fleet; raise to flip back.
+
+        The controller commits only when every host reports healthy, and sends rollback to every
+        host when any fails. Without either within `commit_timeout_s`, or when health fails here
+        meanwhile, this host flips back on its own: the fleet is all on the new release or none.
+        `expected_sha` is the commit the host must report, None when the host kept running.
+        """
+        spec = self.spec
+        if spec.commit_timeout_s is None:
+            return
+        write_deploy_status(
+            self.status_path,
+            DeployResult(
+                release_id=spec.release_id,
+                status="activating",
+                current_target=str(read_symlink_target(self.layout.current_link)),
+                previous_target=str(read_symlink_target(self.layout.previous_link)),
+                backup_dir=None,
+                message=f"{spec.release_id} is healthy; waiting for the fleet commit",
+            ),
+            now=self.clock(),
+            extra={"commit_sha": spec.commit_sha, **extra, "phase": "awaiting_commit"},
+        )
+        deadline = self.monotonic() + spec.commit_timeout_s
+        failures = 0
+        with self.recorder.stage("await_commit"):
+            while (decision := read_deploy_decision(self.layout, spec.release_id)) != "commit":
+                if decision == "rollback":
+                    raise RuntimeError("the controller rolled the fleet back")
+                failures = 0 if self.host_healthy(expected_sha) else failures + 1
+                if failures >= _HEALTH_FAILURES_TO_ROLL_BACK:
+                    raise RuntimeError("host health failed while waiting for the fleet commit")
+                if self.monotonic() >= deadline:
+                    raise RuntimeError(f"no fleet commit within {spec.commit_timeout_s:g}s")
+                self.sleep(_COMMIT_POLL_S)
 
     def wait_web_ready(self) -> bool:
         deadline = self.monotonic() + self.spec.web_health_timeout_s
@@ -387,6 +436,7 @@ class _Activation:
         try:
             self.install_units(release_dir, host_plist)
             extra.update(self.verify(restarted, installed))
+            self.await_commit(extra, expected_sha=spec.commit_sha if "host" in restarted else None)
             status, message = "active", f"Activated release {spec.release_id}"
         except Exception as exc:
             _log.warning("Activation of %s failed: %s", spec.release_id, exc)
@@ -459,6 +509,7 @@ def run_transient_update(
             http_post=http_post,
             recorder=recorder,
             diff_paths=diff_paths,
+            status_path=status_path,
         )
         try:
             result, extra = activation.run_activation()
@@ -486,6 +537,7 @@ def run_transient_update(
             )
         return result
     finally:
+        deploy_decision_path(layout, spec.release_id).unlink(missing_ok=True)
         Path(spec.plist_path).unlink(missing_ok=True)
         if spec_path is not None:
             spec_path.unlink(missing_ok=True)

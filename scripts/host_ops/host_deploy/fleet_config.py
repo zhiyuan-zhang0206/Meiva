@@ -146,6 +146,10 @@ class HostRolloutResult:
     # Controller-side and target-side stage records for this host, plus flat ``<stage>_s`` totals.
     stages: tuple[dict[str, object], ...] = ()
     timings: dict[str, float] = field(default_factory=dict)
+    # "ok" (committed), "rolled back" or "failed"; and the controller-measured seconds of each
+    # phase this host went through: prepare, activate, commit or rollback.
+    outcome: str = ""
+    phase_s: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
