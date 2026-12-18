@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import plistlib
 import pwd
 import secrets
 import shlex
@@ -28,6 +27,7 @@ from typing import Final
 
 from base.native_process.code_version import first_parent_count
 from base.native_process.loaded_commit import ReleaseRecord
+from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
 from services.agent_runner.host_deploy.git_store import (
     release_ref,
     stage_controller_git_bundles,
@@ -37,7 +37,6 @@ from services.agent_runner.host_deploy.plist import (
     BINARY_KINDS,
     SIDECAR_MODULES,
     render_sidecar_plist,
-    validate_clean_plist,
 )
 
 from .cluster_token import (
@@ -49,6 +48,16 @@ from .cluster_token import (
 )
 from .fleet_config import FleetHostTarget, load_fleet_config
 from .fleet_services import FleetServices, wanted_kinds
+from .plist import (
+    STRIPPED_ENV,
+    HostPlan,
+    load_plist,
+    loaded_differs,
+    plan_host,
+    plan_web,
+    plist_environment,
+    string_list,
+)
 from .sidecar_units import (
     LGTM_KINDS,
     desktop_launch_args,
@@ -146,20 +155,21 @@ restore_config() {{ for f in $CFGS; do [ -f "$CB/$f" ] && cp -p "$CB/$f" "$H/$f"
 boot() {{ for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$U" "$A/$1.plist" && break; sleep 1; done
   launchctl kickstart -k "gui/$U/$1"; }}
 reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true; sleep 1; boot "$1"; }}
-restart_host() {{
+# launchd runs a job with the arguments it loaded, so the host is always booted out (SIGTERM, no
+# respawn), awaited and bootstrapped again from the plist on disk; a plain restart keeps stale ones.
+reload_host() {{
   pid=$(launchctl list | awk -v l={host_label} '$3==l && $1!="-" {{print $1}}')
-  if [ -n "$pid" ]; then launchctl kill SIGTERM "gui/$U/{host_label}"
-    for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-    kill -0 "$pid" 2>/dev/null && launchctl kickstart -k "gui/$U/{host_label}"
-  fi
+  launchctl bootout "gui/$U/{host_label}" >/dev/null 2>&1 || true
+  [ -n "$pid" ] && for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+  for _ in $(seq 1 10); do launchctl bootstrap "gui/$U" "$A/{host_file}" && break; sleep 1; done
   launchctl kickstart "gui/$U/{host_label}" >/dev/null 2>&1 || true; }}
 restart() {{ if launchctl print "gui/$U/$1" >/dev/null 2>&1; then launchctl kickstart -k "gui/$U/$1"
   else boot "$1"; fi; }}
 BB="$H/state/backups/cutover-$R/bin"; mkdir -p "$BB"
-for f in {backup_files}; do [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"; done
+for f in {backup_files} {host_file}; do [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"; done
 for e in node_entry.py web_entry.py; do [ -f "$H/bin/$e" ] && cp -p "$H/bin/$e" "$BB/$e"; done
 NEWF=""; for f in {install_files}; do [ -f "$A/$f" ] || NEWF="$NEWF $f"; done
-[ -d "$H/current" ] && [ ! -L "$H/current" ] && {{ restart_host; finish false "current is a real directory"; }}
+[ -d "$H/current" ] && [ ! -L "$H/current" ] && {{ reload_host; finish false "current is a real directory"; }}
 OLD=$(readlink "$H/current" 2>/dev/null || true); OLD_PREV=$(readlink "$H/previous" 2>/dev/null || true)
 flip() {{ ln -sfn "$2" "$H/$1.new" && mv -f -h "$H/$1.new" "$H/$1"; }}
 rollback() {{
@@ -167,6 +177,7 @@ rollback() {{
   [ -n "$OLD" ] && flip current "$OLD"; [ -n "$OLD_PREV" ] && flip previous "$OLD_PREV"
   for e in node_entry.py web_entry.py; do [ -f "$BB/$e" ] && cp -p "$BB/$e" "$H/bin/$e"; done
   for f in $NEWF; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; rm -f "$A/$f"; done
+  [ -f "$B/{host_file}" ] && cp -p "$B/{host_file}" "$A/{host_file}"
   RESTORED=" "
   for f in {backup_files}; do
     [ -f "$B/$f" ] && cp -p "$B/$f" "$A/$f" && reload "${{f%.plist}}" && RESTORED="$RESTORED${{f%.plist}} "
@@ -174,7 +185,7 @@ rollback() {{
   for l in {reload_labels}; do
     case "$RESTORED" in *" $l "*) ;; *) [ -f "$A/$l.plist" ] && restart "$l";; esac
   done
-  restart_host
+  reload_host
 }}
 for f in $CFGS; do
   {{ cp -p "$CB/$f" "$H/$f.new" && cat "$S/$f" > "$H/$f.new" && mv -f "$H/$f.new" "$H/$f"; }} \
@@ -193,11 +204,11 @@ UH={user_home}
 && mv -f -h "$UH/.local/bin/meiva.new" "$UH/.local/bin/meiva"; }} || true
 for f in {retired_files}; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; \
 rm -f "$A/$f"; done
-for f in {install_files}; do cp "$S/plists/$f" "$A/$f"; done
+for f in {install_files} {host_file}; do cp "$S/plists/$f" "$A/$f"; done
 for l in {reload_labels}; do
   case " {install_labels} " in *" $l "*) reload "$l";; *) restart "$l";; esac
 done
-restart_host
+reload_host
 ok=false
 for _ in $(seq 1 {tries}); do
   curl -fsS "http://127.0.0.1:{sidecar_port}/healthz" >/dev/null 2>&1 \
@@ -223,6 +234,7 @@ class SidecarPlan:
     changed: bool
     rendered: bytes = field(repr=False)
     blocked: str | None = None
+    loaded_differs: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,8 +243,8 @@ class TargetPlan:
     sidecars: tuple[SidecarPlan, ...]
     web_label: str | None
     web_rendered: bytes | None
-    host_clean: bool | None
-    host_error: str | None
+    web_loaded_differs: bool | None
+    host: HostPlan
     host_config: HostConfigPlan | None = None
     managed_births: HostConfigPlan | None = None
 
@@ -244,6 +256,7 @@ class TargetPlan:
                 "daemon_args": list(c.daemon_args),
                 "retire": list(c.retire),
                 "changed": c.changed,
+                "loaded_differs_from_disk": c.loaded_differs,
                 **({"blocked": c.blocked} if c.blocked else {}),
             }
             for c in self.sidecars
@@ -251,8 +264,12 @@ class TargetPlan:
         return {
             "name": self.name,
             "sidecars": sidecars,
-            "web": {"label": self.web_label, "changed": self.web_rendered is not None},
-            "host_plist": {"clean": self.host_clean, "error": self.host_error},
+            "web": {
+                "label": self.web_label,
+                "changed": self.web_rendered is not None,
+                "loaded_differs_from_disk": self.web_loaded_differs,
+            },
+            "host_plist": self.host.report(),
             "host_config": None if self.host_config is None else self.host_config.report(),
             "managed_births": None if self.managed_births is None else self.managed_births.report(),
         }
@@ -347,27 +364,6 @@ def match_sidecar(filename: str, node: str) -> tuple[str, bool] | None:
     return None
 
 
-def _load(raw: bytes) -> dict[str, object]:
-    loaded: object = plistlib.loads(raw)  # pyright: ignore[reportAny]
-    if not isinstance(loaded, dict):
-        raise TypeError("plist root is not a dict")
-    return {str(k): v for k, v in loaded.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
-
-
-def _strs(value: object) -> list[str]:
-    return [str(v) for v in value] if isinstance(value, list) else []  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
-
-
-def _env_of(plist: dict[str, object]) -> dict[str, str]:
-    env = plist.get("EnvironmentVariables")
-    return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
-
-
-# `MEIVA_CONFIG_FETCH` is the retired fetch opt-out that units rendered before its removal still
-# carry; it is stripped so a re-rendered unit does not inherit it.
-_STRIPPED_ENV: Final[frozenset[str]] = frozenset({"HOME", "PATH", "MEIVA_CONFIG_FETCH"})
-
-
 def _discover(
     ops: Ops, agents: str, node: str, *, skip: frozenset[str] = frozenset()
 ) -> dict[str, dict[str, dict[str, object]]]:
@@ -378,18 +374,19 @@ def _discover(
             hit = None
         raw = ops.read(f"{agents}/{filename}") if hit else None
         if hit is not None and raw is not None:
-            found.setdefault(hit[0], {})["legacy" if hit[1] else "canonical"] = _load(raw)
+            found.setdefault(hit[0], {})["legacy" if hit[1] else "canonical"] = load_plist(raw)
     return found
 
 
 def _plan_sidecar(
-    target: FleetHostTarget, home: Path, kind: str, variants: dict[str, dict[str, object]]
+    ops: Ops, target: FleetHostTarget, home: Path, kind: str, variants: dict[str, dict[str, object]]
 ) -> SidecarPlan:
     node, host_home = target.node_name or target.name, Path(target.host_home)
     old = variants.get("canonical") or variants["legacy"]
-    env = {k: v for k, v in _env_of(old).items() if k not in _STRIPPED_ENV}
+    env = {k: v for k, v in plist_environment(old).items() if k not in STRIPPED_ENV}
     env["PYTHONPATH"] = str(host_home / "current")
-    args = desktop_launch_args(kind, node, unit_args(kind, _strs(old.get("ProgramArguments"))), env)
+    prog = string_list(old.get("ProgramArguments"))
+    args = desktop_launch_args(kind, node, unit_args(kind, prog), env)
     kept_cwd = old.get("WorkingDirectory") if kind in BINARY_KINDS else None
     rendered = render_sidecar_plist(
         host_home=host_home,
@@ -405,30 +402,10 @@ def _plan_sidecar(
     )
     retire = (f"io.meiva.metaharness.sidecar.{kind}.plist",) if "legacy" in variants else ()
     label = f"io.meiva.host.{node}.sidecar.{kind}"
-    changed = bool(retire) or _load(rendered) != old
-    return SidecarPlan(kind, label, tuple(args), retire, changed, rendered)
-
-
-def _plan_web(ops: Ops, target: FleetHostTarget, agents: str) -> bytes | None:
-    raw = ops.read(f"{agents}/{target.web_label}.plist") if target.web_label else None
-    if raw is None:
-        return None
-    web = _load(raw)
-    if web.get("WorkingDirectory") == target.host_home:
-        return None
-    web["WorkingDirectory"] = target.host_home
-    return plistlib.dumps(web, fmt=plistlib.FMT_XML, sort_keys=False)
-
-
-def _check_host(ops: Ops, target: FleetHostTarget, agents: str) -> tuple[bool | None, str | None]:
-    raw = ops.read(f"{agents}/{target.host_label}.plist")
-    if raw is None:
-        return None, None
-    try:
-        validate_clean_plist(raw)
-    except ValueError as exc:
-        return False, str(exc)
-    return True, None
+    # A canonical unit whose loaded arguments are not its plist's is reloaded even when unchanged.
+    stale = None if retire else loaded_differs(ops.sh, label, old)
+    changed = bool(retire) or load_plist(rendered) != old or stale is True
+    return SidecarPlan(kind, label, tuple(args), retire, changed, rendered, loaded_differs=stale)
 
 
 def _new_sidecar(
@@ -484,7 +461,7 @@ def plan_target(
     skip: frozenset[str] = frozenset() if services.enabled else frozenset(BINARY_KINDS)
     found = _discover(ops, agents, target.node_name or target.name, skip=skip)
     refusal = lgtm_refusal(services, target.name, set(found))
-    planned = {k: _plan_sidecar(target, home, k, v) for k, v in found.items()}
+    planned = {k: _plan_sidecar(ops, target, home, k, v) for k, v in found.items()}
     if refusal is not None:
         planned = {
             k: replace(p, blocked=refusal) if k in LGTM_KINDS else p for k, p in planned.items()
@@ -494,10 +471,10 @@ def plan_target(
         if kind not in planned:
             planned[kind] = _new_sidecar(ops, target, home, kind, services)
     sidecars = tuple(planned[k] for k in sorted(planned))
-    clean, error = _check_host(ops, target, agents)
-    web = _plan_web(ops, target, agents)
+    host = plan_host(ops.read, ops.sh, target, home, build_arg_parser(exit_on_error=False))
+    web, stale = plan_web(ops.read, ops.sh, target, agents)
     config, managed = plan_config_files(ops.read, target.host_home)
-    return TargetPlan(target.name, sidecars, target.web_label, web, clean, error, config, managed)
+    return TargetPlan(target.name, sidecars, target.web_label, web, stale, host, config, managed)
 
 
 def _local_run(
@@ -526,6 +503,8 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
         installs[f"{plan.web_label}.plist"] = plan.web_rendered
     for name, data in installs.items():
         ops.write(f"{stage}/plists/{name}", data)
+    if plan.host.rendered is not None:
+        ops.write(f"{stage}/plists/{plan.host.label}.plist", plan.host.rendered)
     for config in (plan.host_config, plan.managed_births):
         if config is not None and config.rendered is not None:
             write_private(ops, f"{stage}/{config.name}", config.rendered)
@@ -554,7 +533,13 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
     bins = ":".join(str(Path(b).parent) for b in (target.node_bin, target.uv_bin, target.pnpm_bin))
     env = f"PATH={q(bins)}:{q(target.extra_path)} PYTHONPATH={q(release)}"
     gateway = f"MEIVA_NODE_GATEWAY_URL=http://127.0.0.1:{target.browser_port}"
-    preflight = "import base.config, services.agent_runner.agent_host.invocation.host_runtime"
+    # Parse only: the staged release's own host command line must accept the plist cutover installs.
+    preflight = (
+        "import base.config, plistlib, sys; from services.agent_runner.agent_host.invocation"
+        ".host_runtime.__main__ import build_arg_parser; build_arg_parser().parse_args("
+        "plistlib.load(open(sys.argv[1], 'rb'))['ProgramArguments'][2:])"
+    )
+    host_plist = f"{stage}/plists/{target.host_label}.plist"
     venv = f"{release}/.venv"
     bare = f'env -i HOME="$HOME" PATH=/usr/bin:/bin {py} -I'
     steps = (
@@ -575,7 +560,8 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
         ),
         (
             "backend preflight",
-            f"MEIVA_HOME={q(h)} PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)}",
+            f"MEIVA_HOME={q(h)} PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)} "
+            f"{q(host_plist)}",
         ),
         ("bytecode", _COMPILE_SOURCE_SH),
     )
@@ -610,6 +596,7 @@ def cutover_script(
         install_labels=" ".join(n.removesuffix(".plist") for n in installs),
         reload_labels=" ".join(q(n) for n in reloads),
         host_label=q(target.host_label),
+        host_file=q(f"{target.host_label}.plist"),
         tries=max(1, int(target.health_timeout_s / 2)),
         sidecar_port=SIDECAR_HEALTH_PORT,
         browser_port=target.browser_port,
@@ -684,8 +671,8 @@ def run_cutover(
 ) -> dict[str, object]:
     """`token_peers` are further cluster hosts whose held cluster token must be reused."""
     sha, rid, record = resolve_release(repo, ref)
+    planned, refused = _plan_all(targets, ops_factory, ssh_config, services, apply=apply)
     bundle = _stage_bundle(repo, sha, rid, record) if apply else None
-    planned = {t.name: _planned(t, ops_factory(t, ssh_config), services) for t in targets}
     token = _token_for(planned, token_peers, ops_factory, ssh_config) if apply else None
 
     def one(target: FleetHostTarget) -> dict[str, object]:
@@ -711,7 +698,28 @@ def run_cutover(
             futures = {t.name: pool.submit(one, t) for t in remote}
             done = {name: fut.result() for name, fut in futures.items()}
     rows = [done[t.name] if t.name in done else one(t) for t in targets]
-    return {"mode": "apply" if apply else "dry-run", "sha": sha, "release_id": rid, "targets": rows}
+    mode = "apply" if apply else "dry-run"
+    return {"mode": mode, "sha": sha, "release_id": rid, "targets": rows, "refused": refused}
+
+
+def _plan_all(
+    targets: Sequence[FleetHostTarget],
+    ops_factory: Callable[[FleetHostTarget, str | None], Ops],
+    ssh_config: str | None,
+    services: FleetServices | None,
+    *,
+    apply: bool,
+) -> tuple[dict[str, tuple[Ops, TargetPlan]], dict[str, str]]:
+    """Every target's plan; one refused host plist stops the apply everywhere (hosts before and
+    after a cutover cannot relay)."""
+    planned: dict[str, tuple[Ops, TargetPlan]] = {}
+    for target in targets:
+        ops = ops_factory(target, ssh_config)
+        planned[target.name] = (ops, plan_target(ops, target, services))
+    refused = {name: plan.host.error for name, (_ops, plan) in planned.items() if plan.host.error}
+    if apply and refused:
+        raise RuntimeError(f"host plist refused; nothing was changed: {refused}")
+    return planned, refused
 
 
 def _stage_bundle(repo: Path, sha: str, rid: str, record: ReleaseRecord) -> Path:
@@ -740,12 +748,6 @@ def _token_for(
         peer_ops = ops_factory(peer, ssh_config)
         configs.append((peer_ops, plan_config_files(peer_ops.read, peer.host_home)[0]))
     return held_cluster_token(configs, lambda: secrets.token_urlsafe(32))
-
-
-def _planned(
-    target: FleetHostTarget, ops: Ops, services: FleetServices | None
-) -> tuple[Ops, TargetPlan]:
-    return ops, plan_target(ops, target, services)
 
 
 class _Args(argparse.Namespace):
@@ -786,6 +788,9 @@ def main(argv: Sequence[str]) -> int:
         token_peers=list(hosts.values()),
     )
     print(json.dumps(report, indent=2))
+    if report["refused"]:
+        print(f"refused: {report['refused']}", file=sys.stderr)
+        return 1
     return 0
 
 

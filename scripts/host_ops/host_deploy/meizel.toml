@@ -1,7 +1,7 @@
 exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover_bootstrap.py", "deploy_report.py", "fleet.py", "fleet_config.py", "fleet_services.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "sidecar_units.py", "single_origin.py", "tailscale_keeper.py", "web_entry.py"]
 
 [uses]
-"cutover_bootstrap.py" = ["cluster_token.py", "fleet_config.py", "fleet_services.py", "sidecar_units.py"]
+"cutover_bootstrap.py" = ["cluster_token.py", "fleet_config.py", "fleet_services.py", "plist.py", "sidecar_units.py"]
 "fleet_config.py" = ["fleet_services.py"]
 "sidecar_units.py" = ["fleet_services.py"]
 "single_origin.py" = ["cutover_bootstrap.py", "fleet_config.py"]
@@ -10,6 +10,7 @@ exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover
 "cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py"]
 "deploy_report.py" = ["contracts.py", "fleet_config.py"]
 "fleet.py" = ["fleet_config.py"]
+"plist.py" = ["fleet_config.py"]
 "tailscale_keeper.py" = ["cutover_bootstrap.py", "fleet_config.py"]
 
 [roots]
