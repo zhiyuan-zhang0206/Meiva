@@ -28,13 +28,6 @@ Tool and artifact owners: [Code generation tools](../codegen/docs/codegen.md).
 CI tool owners, explicit evidence contexts and test feedback contracts:
 [CI Test Infrastructure](../ci/docs/ci.md).
 
-### `verify/` — the verification boundaries (Linux container, Tart macOS VM)
-Host side, stdlib only: `boundary.py` (what both recipes share: the start profile, the CLI's init and start argv, the refusal to let host state in, the commit resolution, the evidence directory and bounded logged steps), `container.py` (builds the image on input change, starts one container per commit, clones the commit into `~/.meiva/source`, runs the CLI's init and its first start, copies the evidence out, removes the container) over `Dockerfile` (the image: the repository's own provisioning scripts, an ordinary user, no source or secret), and `tart_run.py` (clones the golden Tart image into a throwaway VM, fetches the commit from a read-only export, provisions the toolchain, runs the CLI's init, retires the golden image's loaded helper with a guest-local stop before the first start, observes, copies the evidence out, deletes the VM) over `tart_vm.py` (the Tart driver: the two-VM ceiling, the one read-only share, deletion limited to run VMs) and `tart_golden.py` (builds the golden image once, with a person for the two desktop grants). `observe.py` runs inside either boundary: toolchain, service identity probes, frontend, CORS and a scripted agent executing `print(1 + 2)`, plus on macOS the signed helper chain (launchd, helper, root, every unit) and its desktop grants. Both recipes still drive the init, start and stop verbs of the legacy cluster lifecycle CLI, which was retired, so they do not run against the current tree. Design and claims: [verification boundaries](../../future/infra/engineering/verification-boundaries.md).
-
-Golden-build unit tests use a nonexistent Tart binary to check dry-run step
-rendering and absence of an evidence directory, then synthetic guest records to
-check grant verdicts. They do not build a VM or establish real desktop grants.
-Dry-run still resolves the commit through a read-only Git query.
 
 ## Key Dependencies
 
