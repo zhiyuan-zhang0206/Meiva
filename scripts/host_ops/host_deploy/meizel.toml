@@ -4,7 +4,6 @@ exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover
 "cluster_token.py" = ["owner_only.py"]
 "cutover_bootstrap.py" = ["cluster_token.py", "fleet_config.py", "fleet_services.py", "owner_only.py", "plist.py", "running_host.py", "sidecar_units.py"]
 "fleet_config.py" = ["fleet_services.py"]
-"sidecar_units.py" = ["fleet_services.py"]
 "single_origin.py" = ["cutover_bootstrap.py", "fleet_config.py", "owner_only.py"]
 "__init__.py" = ["contracts.py", "fleet.py", "node_deploy.py", "plist.py"]
 "__main__.py" = ["cli.py"]

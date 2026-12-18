@@ -1,4 +1,4 @@
-exports = ["core", "grafana_dashboard.py", "logql.py", "plugin_metrics.py", "tests"]
+exports = ["core", "logql.py", "plugin_metrics.py", "tests"]
 
 [uses]
 "__init__.py" = ["core"]

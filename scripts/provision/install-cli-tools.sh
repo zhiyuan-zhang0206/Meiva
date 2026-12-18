@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Single install entry for system CLI tools — install-system.sh (and so the
-# verification image, scripts/verify/Dockerfile) RUNs it.
+# Single install entry for system CLI tools — install-system.sh RUNs it.
 #
 # Installs: apt baseline (gnupg / ca-cert / curl) + GitHub CLI keyring +
 # high-frequency CLI tools used by the agent (git / rg / jq / fd /
