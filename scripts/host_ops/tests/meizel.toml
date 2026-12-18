@@ -1,2 +1,1 @@
 [uses]
-"test_admission_run.py" = ["admission_support.py"]

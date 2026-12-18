@@ -48,7 +48,6 @@ _ENTRIES = [
     ("scripts/content_lint/lint_no_tailnet.py", None),
     ("scripts/hooks/affected_tests.py", None),
     ("scripts/host_ops/guard_editable_venv.py", None),
-    ("scripts/host_ops/host_memory_sample.py", None),
     ("scripts/host_ops/onboarding/harness_onboarding.py", None),
     ("scripts/host_ops/release/base.py", None),
     ("scripts/host_ops/release/bisect_train.py", None),
