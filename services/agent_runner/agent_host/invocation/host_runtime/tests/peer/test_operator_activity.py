@@ -15,7 +15,6 @@ from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
-    PrincipalNotAuthorizedError,
 )
 from base.agents.incarnation.host_sdk import AllocateShellSession, SpawnAgent
 from base.api_contracts.agent_contract import Harness
@@ -359,20 +358,12 @@ def _birth_selection_config(
     parent: AgentConfig,
     parent_harness: Harness,
     *,
-    disable_spawn: bool = False,
     enable_antigravity: bool = True,
 ) -> NodeConfig:
     executable = Path("/usr/bin/false").resolve()
     return original.config.model_copy(
         update={
-            "agents": [
-                parent.model_copy(
-                    update={
-                        "harness": parent_harness,
-                        "sdk_disable": ("agents.spawn",) if disable_spawn else (),
-                    }
-                )
-            ],
+            "agents": [parent.model_copy(update={"harness": parent_harness})],
             "claude": executable,
             "codex": executable,
             "antigravity": executable if enable_antigravity else None,
@@ -381,45 +372,39 @@ def _birth_selection_config(
 
 
 @pytest.mark.parametrize(
-    ("disable_spawn", "enable_antigravity", "parent_harness", "spawn", "expected"),
+    ("enable_antigravity", "parent_harness", "spawn", "expected"),
     [
         (
-            False,
             True,
             Harness.ANTIGRAVITY,
             SpawnAgent(model="child-model"),
             (Harness.ANTIGRAVITY, "child-model", None),
         ),
         (
-            False,
             True,
             Harness.CLAUDE_CODE,
             SpawnAgent(model="gemini-4-hydrogen"),
             (Harness.ANTIGRAVITY, "gemini-4-hydrogen", None),
         ),
         (
-            False,
             True,
             Harness.ANTIGRAVITY,
             SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", reasoning_effort="xhigh"),
             (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
         ),
         (
-            False,
             True,
             Harness.CODEX,
             SpawnAgent(model="gpt-6.3-astra"),
             (Harness.CODEX, "gpt-6.3-astra", None),
         ),
         (
-            False,
             True,
             Harness.CODEX,
             SpawnAgent(model="claude-sonnet-4-6"),
             (Harness.CLAUDE_CODE, "claude-sonnet-4-6", None),
         ),
         (
-            False,
             True,
             Harness.CLAUDE_CODE,
             SpawnAgent(model="child-model"),
@@ -427,23 +412,14 @@ def _birth_selection_config(
         ),
         (
             False,
-            False,
             Harness.CLAUDE_CODE,
             SpawnAgent(harness=Harness.ANTIGRAVITY, model="gemini-4-hydrogen"),
-            None,
-        ),
-        (
-            True,
-            True,
-            Harness.CLAUDE_CODE,
-            SpawnAgent(model="child-model"),
             None,
         ),
     ],
 )
 async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     tmp_path: Path,
-    disable_spawn: bool,
     enable_antigravity: bool,
     parent_harness: Harness,
     spawn: SpawnAgent,
@@ -454,7 +430,6 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         original,
         parent,
         parent_harness,
-        disable_spawn=disable_spawn,
         enable_antigravity=enable_antigravity,
     )
     state = prepare_managed_birth(
@@ -481,8 +456,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     assert not birth.permits_spawn(UUID(int=5), SpawnAgent(model="child-model"))
     if expected is None:
         assert not birth.permits_spawn(parent.agent, spawn)
-        error = PrincipalNotAuthorizedError if disable_spawn else ValueError
-        with pytest.raises(error):
+        with pytest.raises(ValueError):
             _ = await birth.create_child(parent.agent, spawn, nullcontext)
         assert not registered
         return

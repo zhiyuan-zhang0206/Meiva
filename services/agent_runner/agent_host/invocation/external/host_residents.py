@@ -65,10 +65,6 @@ def _unregistered(_pid: int | None) -> AbstractContextManager[None]:
     raise AssertionError("A resident identity never registers a process")
 
 
-def _unrenewed(_pid: int | None) -> None:
-    raise AssertionError("A resident identity never renews grants")
-
-
 def process_tree_rss(pid: int) -> int | None:
     """The resident set size of a CLI and its descendants, in bytes; None once it is gone."""
     try:
@@ -88,11 +84,9 @@ def process_tree_rss(pid: int) -> int | None:
 
 
 def _identity(config: HostHarnessConfig, *, live_reply: bool) -> tuple[object, ...]:
-    """What shapes the CLI and its SDK registration (sdk_disable included): a change reopens it."""
+    """What shapes the CLI and its SDK registration: a change reopens it."""
     tools = config.tools
-    launch = (
-        None if tools is None else replace(tools, register=_unregistered, renew_grants=_unrenewed)
-    )
+    launch = None if tools is None else replace(tools, register=_unregistered)
     return replace(config, tools=None, observe_claude_rate_limit=None), launch, live_reply
 
 

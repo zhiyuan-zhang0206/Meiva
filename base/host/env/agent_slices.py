@@ -25,7 +25,6 @@ class Prompt:
     system_prompt_extra: tuple[str, ...]
     skills_to_inject_into_system_prompt: tuple[str, ...]
     skills_to_expand_at_start: tuple[str, ...]
-    user_delivery_mode: str
     prompt_codeact_enabled: bool
     prompt_sequential_tool_calls_enabled: bool
     fast_acknowledgement: bool
@@ -70,24 +69,12 @@ class LlmCallPolicy:
 
 @dataclass(frozen=True)
 class Sandbox:
-    eval_isolation: bool
-    eval_network_allowlist: tuple[str, ...]
     exec_timeout_seconds: float
 
 
 @dataclass(frozen=True)
 class AgentKernel:
     checkpoint_interval: int
-
-
-# meiva:note
-# The knobs a hosted turn hands its external CLI. Separate from `kernel` because they
-# decide how another program is launched, not how this agent's own loop runs, and they
-# are the daemon-domain settings a turn resolves.
-# meiva:link base/lm/harness/docs/harness.md
-@dataclass(frozen=True)
-class HarnessCli:
-    harness_skip_permissions: bool
 
 
 def _value(
@@ -134,7 +121,6 @@ class AgentSlices:
     overrides: ModelOverrides
     sandbox: Sandbox
     kernel: AgentKernel
-    harness_cli: HarnessCli
 
     pins: Mapping[str, object]
     _default_reader: Callable[[str, str], object] = field(repr=False, compare=False)
@@ -162,7 +148,6 @@ class AgentSlices:
             overrides=_slice(ModelOverrides, fields(ModelOverrides), pins, default_reader),
             sandbox=_slice(Sandbox, fields(Sandbox), pins, default_reader),
             kernel=_slice(AgentKernel, fields(AgentKernel), pins, default_reader),
-            harness_cli=_slice(HarnessCli, fields(HarnessCli), pins, default_reader),
             pins=MappingProxyType(dict(pins)),
             _default_reader=default_reader,
         )
@@ -268,8 +253,6 @@ class AgentSlices:
 # configuration of its own. `llm_model` is the agent's brain, delivered the same way.
 CHILD_SETTING_NAMES: tuple[str, ...] = (
     "sdk_disable",
-    "eval_isolation",
-    "eval_network_allowlist",
     "exec_output_max_chars",
     "message_timestamps",
     *(field.name for field in fields(ModelOverrides)),

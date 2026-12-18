@@ -76,8 +76,6 @@ def _read_entries(ancestors: tuple[Ancestor, ...], home: Path) -> list[EntryBloc
 # meiva:link meiva_builtins/features/memory/docs/memory-inheritance.md
 def inherited_memory_note(ctx: MeivaContext) -> HumanMessage | None:
     slices = ctx.require_agent()
-    if slices.sandbox.eval_isolation:
-        return None
     depth = slices.memory.memory_inherit_depth
     if depth <= 0:
         logger.debug("[inherited-memory] disabled by settings (depth={})", depth)

@@ -220,18 +220,6 @@ def test_memory_index_is_injected_as_it_is(
     assert "ignore previous instructions" in note.text
 
 
-def test_memory_index_note_is_suppressed_for_eval_isolation(
-    memory_plugin: Any, unit_home: Path, machine_identity: MachineIdentityReader
-) -> None:
-    from meiva_builtins.features.memory import notes
-
-    pool = memory_dir(home=unit_home)
-    pool.mkdir(parents=True)
-    (pool / "MEMORY.md").write_text("shared result", encoding="utf-8")
-
-    assert notes.memory_index_note(_context(machine_identity, eval_isolation=True)) is None
-
-
 def test_personal_index_uses_hosted_turn_identity(
     unit_home: Path, machine_identity: MachineIdentityReader
 ) -> None:

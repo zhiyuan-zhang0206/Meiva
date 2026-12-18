@@ -69,9 +69,6 @@ def main() -> None:
                 reply = _set_steps(client)
             elif action in _AGENT_CALLS:
                 reply = _agent_call(client, action)
-            elif action.startswith("workspace "):
-                _, name, session = action.split()
-                reply = client.read_workspace(name, UUID(session))
             else:
                 client.send(target, "stale host write", operation_key="stale-host")
                 reply = "accepted"

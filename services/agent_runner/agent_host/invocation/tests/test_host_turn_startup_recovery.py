@@ -147,7 +147,6 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
         {"HOME": str(home)},
         home / "never-launch",
         provider,
-        user_delivery_mode="prefix",
     )
     observed: list[HostTurnStatus] = []
     reopened = _host(home)

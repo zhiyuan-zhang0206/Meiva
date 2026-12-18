@@ -23,13 +23,6 @@ elif mode == "skip_defers_prepare":
         f"DEFER {prepared_before} {c.boot_state()['prepared']} {value} "
         f"{os.environ.get('MEIVA_DB_URL') == PLACEHOLDER_DB_URL}\n"
     )
-elif mode == "eval_isolation":
-    from base.config.domains.agent.eval import AgentEvalSettings
-
-    config = AgentEvalSettings()
-    assert config.eval_isolation is True
-    assert config.eval_network_allowlist == ["web", "understand"]
-    sys.stdout.write("ok\n")
 elif mode == "meiva_home":
     import base.paths as p
 

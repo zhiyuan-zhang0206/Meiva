@@ -54,15 +54,6 @@ class IdentifyCaller(_Wire):
     action: Literal["identity"] = "identity"
 
 
-type WorkspaceReadName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
-
-
-class ReadWorkspace(_Wire):
-    action: Literal["workspace_read"] = "workspace_read"
-    tool: WorkspaceReadName
-    session: UUID
-
-
 class SpawnAgent(_Wire):
     action: Literal["spawn"] = "spawn"
     operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
@@ -332,11 +323,6 @@ class SendAccepted(_Wire):
     result: Literal["accepted"] = "accepted"
 
 
-class WorkspaceRead(_Wire):
-    result: Literal["workspace_read"] = "workspace_read"
-    content: str
-
-
 class ReservedScheduleCall(_Wire):
     result: Literal["schedule_reserved"] = "schedule_reserved"
     ordinal: ScheduleCallOrdinal
@@ -364,7 +350,6 @@ type HostSDKRequest = (
     | ReserveScheduleCall
     | SendFromSchedule
     | HostSDKRead
-    | ReadWorkspace
     | SpawnAgent
     | HostAgentCall
     | AskUser
@@ -379,7 +364,6 @@ type HostSDKResult = (
     | ReservedScheduleCall
     | AgentDirectoryRead
     | ScheduleDirectoryRead
-    | WorkspaceRead
     | SpawnAccepted
     | HostAgentResult
     | QuestionsAsked
@@ -406,12 +390,6 @@ class HostSDKClient:
         if not isinstance(reply, CallerIdentity):
             raise HostSDKError("Node host SDK returned another response")
         return reply
-
-    def read_workspace(self, tool: str, session: UUID) -> str:
-        reply = self._request(ReadWorkspace(tool=tool, session=session))
-        if not isinstance(reply, WorkspaceRead):
-            raise HostSDKError("Node host SDK returned another response")
-        return reply.content
 
     def spawn(self, request: SpawnAgent) -> int:
         reply = self._request(request)

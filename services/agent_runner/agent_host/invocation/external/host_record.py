@@ -100,14 +100,14 @@ def verified_result(
         blocks = (read_host_reply(config.provider_home, config.workspace, claude),)
         evidence, harness = claude, "claude_code"
     ref = evidence.model_dump_json()
-    body = public_reply_blocks(blocks, config.user_delivery_mode)
+    body = public_reply_blocks(blocks, "prefix")
     return HostTurnResult(
         harness=harness,
         session_id=evidence.session_id,
         provider_turn_id=evidence.turn_id,
         evidence_ref=ref,
         reply_ref=ref if body is not None else None,
-        reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
+        reply_mode="prefix",
         provider_status=provider_status,
         input_keys=outcome.input_keys if len(outcome.input_keys) > 1 else (),
     )
@@ -141,7 +141,7 @@ def cli_turn_result(config: HostHarnessConfig, claude: ClaudeHostRecord) -> Host
         raise ValueError("The record does not describe a turn of the CLI's own")
     body = public_reply_blocks(
         (read_host_reply(config.provider_home, config.workspace, claude),),
-        config.user_delivery_mode,
+        "prefix",
     )
     ref = claude.model_dump_json()
     return HostTurnResult(
@@ -150,7 +150,7 @@ def cli_turn_result(config: HostHarnessConfig, claude: ClaudeHostRecord) -> Host
         provider_turn_id=claude.turn_id,
         evidence_ref=ref,
         reply_ref=ref if body is not None else None,
-        reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
+        reply_mode="prefix",
     )
 
 

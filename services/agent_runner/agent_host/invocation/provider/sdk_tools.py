@@ -7,11 +7,6 @@ from pathlib import Path
 
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.harness_binaries import meiva_python_env
-from base.lm.harness.session.acp.transport import StdioMcpToolScope
-
-
-def _no_grants(_pid: int | None) -> None:
-    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,8 +14,6 @@ class HostToolLaunch:
     socket_path: Path
     python: Path
     register: Callable[[int | None], AbstractContextManager[None]]
-    renew_grants: Callable[[int | None], None] = _no_grants
-    workspace_mcp: tuple[StdioMcpToolScope, ...] = ()
     may_spawn: bool = False
     may_identify: bool = True
     may_send: bool = True
@@ -53,9 +46,9 @@ class HostToolLaunch:
 # meiva:note
 # The `meiva.*` SDK registration of one provider process. A provider calls `follow` before it
 # writes each input and `close` once the process is gone. The first `follow` registers the process
-# for the agent and generation its tools were made for; later inputs to the same process only renew
-# their per-input grants (Antigravity workspace reads), so a turn the CLI starts by itself, a
-# background sub-agent and a background shell keep the SDK between and after host turns. A process
+# for the agent and generation its tools were made for; later inputs to the same process keep that
+# registration, so a turn the CLI starts by itself, a background sub-agent and a background shell
+# keep the SDK between and after host turns. A process
 # that replaced an earlier one (Antigravity reopens its transport) gets a fresh registration.
 # meiva:link base/lm/harness/docs/host-turn.md
 class ProcessSDKRegistration:
@@ -67,7 +60,6 @@ class ProcessSDKRegistration:
         if tools is None:
             return
         if self._pid is not None and pid == self._pid:
-            tools.renew_grants(pid)
             return
         self.close()
         _ = self._stack.enter_context(tools.register(pid))

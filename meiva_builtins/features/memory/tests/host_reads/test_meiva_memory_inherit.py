@@ -228,9 +228,6 @@ def test_a_layer_that_is_off_reads_nothing(
     off = _context(host, machine_identity, memory_inherit_depth=0)
     assert inherit.inherited_memory_note(off) is None
 
-    isolated = _context(host, machine_identity, memory_inherit_depth=1, eval_isolation=True)
-    assert inherit.inherited_memory_note(isolated) is None
-
     assert host.received == []
 
 

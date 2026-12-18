@@ -39,7 +39,7 @@ class SkillRecallHook(Hook):
         /,
     ) -> dict[str, object] | None:
         agent = runtime.context.require_agent()
-        if not agent.skill_recall.skill_recall_enabled or agent.sandbox.eval_isolation:
+        if not agent.skill_recall.skill_recall_enabled:
             return None
 
         version = state.compact.version

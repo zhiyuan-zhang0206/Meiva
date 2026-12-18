@@ -758,8 +758,6 @@ def test_self_agents_and_shell_help_surfaces() -> None:
         "def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) -> bool:"
         in agents_out
     )
-    assert "eval_isolation" not in agents_out
-    assert "eval_network_allowlist" not in agents_out
 
     shell_out = _render(meiva.shell)
     sessions_out = _render(meiva.shell.sessions)

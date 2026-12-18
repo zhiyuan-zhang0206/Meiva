@@ -63,9 +63,3 @@ def test_the_timezone_check_names_the_zone() -> None:
     assert _parse("str", "Asia/Shanghai", check="iana") == "Asia/Shanghai"
     with pytest.raises(ValueError, match="not a valid IANA timezone"):
         _parse("str", "Not/A_Zone", check="iana")
-
-
-def test_the_eval_allowlist_check_lists_unsupported_entries() -> None:
-    assert _parse("csv_str_list", "web,understand", check="eval_allowlist") == ["web", "understand"]
-    with pytest.raises(ValueError, match=r"unsupported entries: \['shell'\]"):
-        _parse("csv_str_list", "web,shell", check="eval_allowlist")

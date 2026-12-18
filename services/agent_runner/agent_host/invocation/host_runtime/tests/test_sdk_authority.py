@@ -4,9 +4,8 @@ import os
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
-from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -78,10 +77,6 @@ from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecut
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
-)
-from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
-    PinnedWorkspaceRead,
-    read_pinned_workspace_file,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
@@ -291,9 +286,9 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
             sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
-            denied = sdk.tools(claim, replace(configs, sdk_disable=("agents.send_message",)))
-            assert not denied.may_send and denied.may_identify
-            with denied.register(caller.pid):
+            with sdk.register_native_child(
+                claim, home, caller.pid, disabled=("agents.send_message",)
+            ):
                 assert await _request(caller, b"identity") == str(AGENT)
                 await _reject_unauthorized(caller, b"send")
             with sdk.tools(claim, configs).register(caller.pid):
@@ -313,89 +308,6 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
         _ = processing.cancel()
         with pytest.raises(asyncio.CancelledError):
             _ = await processing
-
-
-async def test_workspace_reads_require_a_current_claim_and_consume_individual_permissions(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path.resolve()
-    writes = _host(home)
-    content, supplement = b"pinned primary text", b"pinned supplement"
-    _ = (home / "primary.txt").write_bytes(content)
-    _ = (home / "supplement.txt").write_bytes(supplement)
-    entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
-
-    async def execute(request: HostTurnInput) -> HostTurnResult:
-        entered.put_nowait(request)
-        _ = await asyncio.Event().wait()
-        raise AssertionError("test provider unexpectedly completed")
-
-    turns = HostTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
-    processing = asyncio.create_task(turns.run_next(AGENT))
-    try:
-        claim = await asyncio.wait_for(entered.get(), 5)
-        config = HostHarnessConfig(
-            Harness.ANTIGRAVITY,
-            home,
-            {"HOME": str(home)},
-            Path(sys.executable),
-            home,
-            antigravity_workspace_reads={
-                "primary": PinnedWorkspaceRead(Path("primary.txt"), sha256(content).digest()),
-                "supplement": PinnedWorkspaceRead(
-                    Path("supplement.txt"), sha256(supplement).digest()
-                ),
-            },
-        )
-        async with AsyncExitStack() as lifetime:
-            path = host_sdk_socket_path(home, lifetime)
-            sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-            _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-            caller = await lifetime.enter_async_context(_tool_process(path))
-            tools = sdk.tools(claim, config)
-            primary, secondary = tools.workspace_mcp
-            assert not primary.authorize(caller.pid, str(AGENT))
-            request = f"workspace primary {AGENT}".encode()
-            other_read = f"workspace supplement {AGENT}".encode()
-            with tools.register(caller.pid):
-                await _reject_unauthorized(caller, request)
-                assert primary.authorize(caller.pid, str(AGENT))
-                assert not primary.authorize(caller.pid, str(AGENT))
-                await _reject_unauthorized(caller, f"workspace primary {OTHER_AGENT}".encode())
-                await _reject_unauthorized(caller, other_read)
-                assert await _request(caller, request) == content.decode()
-                await _reject_unauthorized(caller, request)
-                assert secondary.authorize(caller.pid, str(AGENT))
-                assert await _request(caller, other_read) == supplement.decode()
-                await _reject_unauthorized(caller, other_read)
-            await _reject_unauthorized(caller, request)
-            with tools.register(caller.pid):
-                assert not primary.authorize(caller.pid, str(AGENT))
-                await _reject_unauthorized(caller, request)
-    finally:
-        _ = processing.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            _ = await processing
-
-
-def test_workspace_read_rejects_changed_bytes_and_symlink_components(tmp_path: Path) -> None:
-    directory = tmp_path / "notes"
-    directory.mkdir()
-    file = directory / "daily.txt"
-    text = b"approved text"
-    _ = file.write_bytes(text)
-    digest = sha256(text).digest()
-    scope = PinnedWorkspaceRead(Path("notes/daily.txt"), digest)
-    assert read_pinned_workspace_file(tmp_path, scope) == text.decode()
-    _ = file.write_bytes(b"changed text")
-    with pytest.raises(ValueError, match="configured digest"):
-        _ = read_pinned_workspace_file(tmp_path, scope)
-    _ = file.write_bytes(text)
-    (tmp_path / "alias").symlink_to(directory, target_is_directory=True)
-    with pytest.raises(OSError):
-        _ = read_pinned_workspace_file(
-            tmp_path, PinnedWorkspaceRead(Path("alias/daily.txt"), digest)
-        )
 
 
 class _AgentDirectory:
@@ -466,11 +378,7 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 assert await _request(caller, b"status") == "running"
                 assert await _request(caller, b"last") == "None"
             disabled = ("agents.get_last_message", "agents.interrupt")
-            scoped = sdk.tools(
-                claim, replace(configs, harness=Harness.ANTIGRAVITY, sdk_disable=disabled)
-            )
-            assert scoped.peer_tools == ("list_agents", "get_status")
-            with sdk.tools(claim, replace(configs, sdk_disable=disabled)).register(caller.pid):
+            with sdk.register_native_child(claim, home, caller.pid, disabled=disabled):
                 assert await _request(caller, b"status") == "running"
                 await _reject_unauthorized(caller, b"last")
                 await _reject_unauthorized(caller, b"interrupt")
@@ -569,9 +477,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
             )
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
-            disabled = sdk.tools(claim, replace(configs, sdk_disable=("ui.set_steps",)))
-            assert not disabled.may_set_steps
-            with disabled.register(caller.pid):
+            with sdk.register_native_child(claim, home, caller.pid, disabled=("ui.set_steps",)):
                 await _reject_unauthorized(caller, b"set_steps")
             enabled = sdk.tools(claim, configs)
             assert enabled.may_set_steps

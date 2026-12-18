@@ -268,7 +268,6 @@ class HostExternalMcpBridge(
             return build_external_roster_rows(self.store, conn, live=live)
 
     def _active_used_aliases(self) -> set[int]:
-        dir_only = {e.agent for e in self.configured_agents if e.directory_only}
         agents = (
             {e.agent for e in self.configured_agents}
             | set(self.managed_births)
@@ -276,11 +275,7 @@ class HostExternalMcpBridge(
         )
         if self.aliases is not None:
             agents.update(self.aliases.by_agent)
-        return {
-            alias
-            for uid in agents - dir_only
-            if (alias := self._cluster_alias_for(uid)) is not None
-        }
+        return {alias for uid in agents if (alias := self._cluster_alias_for(uid)) is not None}
 
     async def claim_identity(
         self, client_name: str, label: str, harness: str, *, principal: str | None = None

@@ -22,7 +22,7 @@ def state_handle() -> PluginStateHandle[MeivaToUserState]:
 async def _panel_words(ctx: MeivaContext) -> int | None:
     agent = ctx.require_agent()
     agent_id = None if ctx.identity is None else ctx.identity.agent_id
-    if agent.sandbox.eval_isolation or agent_id is None:
+    if agent_id is None:
         return None
     return await read_panel_words(
         agent_id,

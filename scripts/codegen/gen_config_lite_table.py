@@ -145,7 +145,7 @@ class LiteField(NamedTuple):
 
     name: str
     default_kind: str  # literal | none | factory_empty_list | otel_endpoint_from_port
-    check: str | None  # None | iana | port | eval_allowlist — a named rule in _lite.py
+    check: str | None  # None | iana | port — a named rule in _lite.py
     why: str  # the read site that put this field on the boot path
 
 
@@ -169,16 +169,6 @@ LITE_MANIFEST: tuple[LiteField, ...] = (
         "machine_serve_observability_station", "none", None, "machine_role() capability detection"
     ),
     LiteField("gateway_url", "literal", None, "sdk_call_policy / ClientSet gateway endpoint"),
-    LiteField(
-        "user_delivery_mode", "literal", "user_delivery", "exec child protocol surface selection"
-    ),
-    LiteField("eval_isolation", "literal", None, "process_boot.apply_per_agent_eval_isolation"),
-    LiteField(
-        "eval_network_allowlist",
-        "factory_empty_list",
-        "eval_allowlist",
-        "eval isolation network gate (conditional: isolation on)",
-    ),
     LiteField(
         "telemetry_otlp_enabled", "literal", None, "base/telemetry/otlp/telemetry_otlp boot read"
     ),
@@ -205,7 +195,7 @@ LITE_MANIFEST: tuple[LiteField, ...] = (
 )
 
 # The named validity rules `_lite.py` implements for the `check` column.
-_ALLOWED_CHECKS = frozenset({"iana", "port", "eval_allowlist", "user_delivery"})
+_ALLOWED_CHECKS = frozenset({"iana", "port"})
 _ALLOWED_DEFAULT_KINDS = frozenset(
     {"literal", "none", "factory_empty_list", "otel_endpoint_from_port"}
 )
@@ -213,10 +203,6 @@ _ALLOWED_DEFAULT_KINDS = frozenset(
 
 def _kind(annotation: object) -> str:
     """Map a field annotation to a `_lite.py` parse kind — fail loud on anything new."""
-    from base.api_contracts.user_delivery import UserDeliveryMode
-
-    if annotation is UserDeliveryMode:
-        return "str"
     if annotation is str:
         return "str"
     if annotation is bool:

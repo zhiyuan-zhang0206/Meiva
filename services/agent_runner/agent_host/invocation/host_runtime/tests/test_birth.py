@@ -119,12 +119,9 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
             _ = policy.target(workspace, private.as_uri(), legacy_alias=405)
 
 
-@pytest.mark.parametrize(
-    ("node_opt_in", "agent_opt_in", "expected"),
-    [(False, False, False), (True, False, True), (False, True, True)],
-)
-def test_external_provider_permissions_use_approved_node_or_agent_settings(
-    tmp_path: Path, node_opt_in: bool, agent_opt_in: bool, expected: bool
+@pytest.mark.parametrize("node_opt_in", [False, True])
+def test_external_provider_permissions_follow_the_node_setting(
+    tmp_path: Path, node_opt_in: bool
 ) -> None:
     request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
@@ -133,28 +130,18 @@ def test_external_provider_permissions_use_approved_node_or_agent_settings(
         {
             **node.model_dump(),
             "harness_skip_permissions": node_opt_in,
-            "agents": [
-                {
-                    **agent.model_dump(),
-                    "harness_skip_permissions": agent_opt_in,
-                    "sdk_disable": ("agents",),
-                }
-            ],
+            "agents": [agent.model_dump()],
         }
     )
-    entry = configured.agents[0]
-    assert entry.unavailable_policy() is None
-    assert entry.model_copy(update={"eval_isolation": True}).unavailable_policy() is not None
     options = harness_config(
         configured,
         request.home,
-        entry,
+        configured.agents[0],
         {"HOME": str(tmp_path)},
         user_home=tmp_path,
         clock=system_clock().now,
     )
-    assert options.harness_skip_permissions is expected
-    assert options.sdk_disable == ("agents",)
+    assert options.harness_skip_permissions is node_opt_in
 
 
 def test_live_host_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path) -> None:

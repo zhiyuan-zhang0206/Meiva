@@ -789,7 +789,6 @@ def operator_worker_identities(
                         src_sha,
                         alias=alias,
                         euid=euid,
-                        directory_only=False,
                     )
             if facts is not None:
                 worker = directory_worker(entry, facts, aliases)

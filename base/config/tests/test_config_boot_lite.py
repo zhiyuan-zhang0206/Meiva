@@ -25,8 +25,6 @@ _CHILD = str(Path(__file__).with_name("_boot_lite_child.py"))
 # BLK-1): what the request's launch block carries in production.
 _PINMAP: dict[str, object] = {
     "claude_thinking_budget_tokens": None,
-    "eval_isolation": False,
-    "eval_network_allowlist": [],
     "llm_model": "deepseek-v4-flash",
     "reasoning_effort": None,
     "sdk_disable": [],

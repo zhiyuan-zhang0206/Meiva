@@ -284,7 +284,6 @@ async def _seed_reconcile_agy_routes(
         {"HOME": str(home)},
         executable,
         home,
-        user_delivery_mode="prefix",
     )
 
     def submit(content: str) -> int:

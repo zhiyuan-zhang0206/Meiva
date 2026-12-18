@@ -90,7 +90,6 @@ async def _finalize_turn_observability(
     handler: StreamObserver,
     model: str,
     *,
-    delivery_mode: str | None,
     non_human_wake: bool,
     catalog: ModelCatalog,
     now: datetime,
@@ -98,9 +97,8 @@ async def _finalize_turn_observability(
 ) -> None:
     kw = read_meiva_kwargs(final_msg)
     kw["meiva_created_at"] = now.isoformat()
-    kw["meiva_explicit_visibility"] = delivery_mode == "prefix"
-    if delivery_mode is not None:
-        kw["meiva_user_delivery_mode"] = UserDeliveryMode(delivery_mode).value
+    kw["meiva_explicit_visibility"] = True
+    kw["meiva_user_delivery_mode"] = UserDeliveryMode.PREFIX.value
     if non_human_wake:
         kw["meiva_non_human_wake"] = True
     reasoning_ms_by_block = handler.reasoning_ms_by_block
@@ -343,11 +341,7 @@ async def _llm_node_impl(
 
     chunks: list[AIMessageChunk] = []
 
-    messages = (
-        _messages_with_current_visibility_rule(state.messages)
-        if ctx.require_agent().prompt.user_delivery_mode == "prefix"
-        else list(state.messages)
-    )
+    messages = _messages_with_current_visibility_rule(state.messages)
 
     cancelled_cmd = await race_stream_vs_cancel(
         ctx,
@@ -384,7 +378,6 @@ async def _llm_node_impl(
         final_msg,
         handler,
         ctx.require_agent().brain.llm_model,
-        delivery_mode=ctx.require_agent().prompt.user_delivery_mode,
         non_human_wake=state.non_human_wake,
         catalog=ctx.require_catalog(),
         now=ctx.require_clock().now(),

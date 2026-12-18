@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final, Literal
 
 from pydantic import TypeAdapter
@@ -21,7 +22,7 @@ from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 
 type RegistryKind = Literal["configured", "managed", "route"]
-type RegistryStatus = Literal["active", "inactive", "directory", "remote"]
+type RegistryStatus = Literal["active", "inactive", "remote"]
 
 REGISTRY_KINDS: Final[tuple[RegistryKind, ...]] = ("configured", "managed", "route")
 REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("membership", "legacy_aliases")
@@ -93,29 +94,52 @@ class StoredRegistry:
 
 
 # meiva:note
-# The schedule keys of `host.json` and of the Agent entries that the schedule engine retired
-# (docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md). An older release
-# configured machine schedules (`machine_schedules`) and per-Agent schedule approval
-# (`enable_schedules`, `schedule_script_digests`, `schedule_message_targets`) there. A
-# configuration written by that release must keep loading, so loading drops exactly these keys;
-# the host rewrites `host.json` and the registry bodies without them on its first start
-# (`capabilities/schedule_engine.py`). Preflight reads a configuration while the old release still
-# runs, so loading never writes. This block is deleted, with its callers, once every host has
-# started this release.
+# The retired keys of `host.json` and of the stored Agent entries. An older release configured
+# machine schedules (`machine_schedules`) and per-Agent schedule approval (`enable_schedules`,
+# `schedule_script_digests`, `schedule_message_targets`) there
+# (docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md); those are dropped whatever
+# they hold. It also wrote per-Agent settings that no host ever changed from their default
+# (`sdk_disable`, `eval_isolation`, `eval_network_allowlist`, `user_delivery_mode`,
+# `harness_skip_permissions`); those are dropped only while they hold that default, and any other
+# value fails loudly instead of being discarded. A configuration written by an older release must
+# keep loading, so loading drops exactly these keys; the host rewrites `host.json` and the registry
+# bodies without them on its first start (`capabilities/schedule_engine.py`). Preflight reads a
+# configuration while the old release still runs, so loading never writes. This block is deleted,
+# with its callers, once every host has started this release.
 NODE_KEY: Final = "machine_schedules"
-AGENT_KEYS: Final[tuple[str, ...]] = (
+_SCHEDULE_AGENT_KEYS: Final[tuple[str, ...]] = (
     "enable_schedules",
     "schedule_script_digests",
     "schedule_message_targets",
 )
+_DEFAULT_AGENT_KEYS: Final[Mapping[str, tuple[object, ...]]] = MappingProxyType(
+    {
+        "sdk_disable": ([],),
+        "eval_isolation": (False,),
+        "eval_network_allowlist": ([],),
+        "user_delivery_mode": ("prefix", None),
+        "harness_skip_permissions": (False,),
+    }
+)
+AGENT_KEYS: Final[tuple[str, ...]] = (*_SCHEDULE_AGENT_KEYS, *_DEFAULT_AGENT_KEYS)
 
 _OBJECT = TypeAdapter(dict[str, object])
 _OBJECTS = TypeAdapter(list[dict[str, object]])
 
 
 def without_agent_keys(entry: Mapping[str, object]) -> dict[str, object]:
-    """An Agent entry object without the retired approval keys."""
+    """An Agent entry object without the retired keys; a retired setting off its default raises."""
+    for key, defaults in _DEFAULT_AGENT_KEYS.items():
+        if key in entry and not any(_same(entry[key], default) for default in defaults):
+            raise ValueError(
+                f"the retired Agent setting {key!r} holds a non-default value; "
+                "remove it from the entry by hand before this release loads it"
+            )
     return {key: value for key, value in entry.items() if key not in AGENT_KEYS}
+
+
+def _same(value: object, default: object) -> bool:
+    return type(value) is type(default) and value == default
 
 
 def without_retired_node_config(document: Mapping[str, object]) -> dict[str, object]:
@@ -128,7 +152,7 @@ def without_retired_node_config(document: Mapping[str, object]) -> dict[str, obj
 
 
 def agent_entry_json(body: str) -> str:
-    """A stored Agent entry as text without the retired approval keys, as stored when it has none."""
+    """A stored Agent entry as text without the retired keys, as stored when it has none."""
     entry = _OBJECT.validate_json(body)
     if not any(key in entry for key in AGENT_KEYS):
         return body

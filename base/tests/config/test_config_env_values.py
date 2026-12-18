@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +13,6 @@ from base.config.service_read import ConfigAuthority
 from base.host.boundary.json_values import is_object_list
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
-
-_CONFIG_CHILD = Path(__file__).with_name("_config_child.py")
 
 
 @pytest.fixture
@@ -137,29 +132,6 @@ def test_retired_env_aliases_are_not_read() -> None:
     assert ServiceSettings.from_environment(legacy_env).permissions_helper_port == 9223
     assert not hasattr(AgentSettings.from_environment(legacy_env), "agent_communication_style")
     assert AlertsSettings.from_environment(legacy_env).webhook_token is None
-
-
-def test_eval_isolation_env_aliases_parse(tmp_path: Path) -> None:
-    """The child process receives the aliases before its Settings singleton loads."""
-    proc = subprocess.run(  # noqa: S603 -- fixed argv, sys.executable is trusted
-        [
-            sys.executable,
-            str(_CONFIG_CHILD),
-            "eval_isolation",
-        ],
-        capture_output=True,
-        text=True,
-        env={
-            **os.environ,
-            "MEIVA_HOME": str(tmp_path),
-            "MEIVA_EVAL_ISOLATION": "true",
-            "MEIVA_EVAL_NETWORK_ALLOWLIST": "web, understand",
-        },
-        check=False,
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "ok"
 
 
 # ─── current_field_values warns on an undecodable .env value ───

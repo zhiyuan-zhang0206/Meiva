@@ -118,11 +118,7 @@ def _legacy_active_agent_ids(config_path: Path) -> tuple[str, ...] | None:
         raise ValueError(f"{config_path} agents is not a list")
     ids: list[str] = []
     for entry in raw_agents:
-        if (
-            is_object_dict(entry)
-            and entry.get("activate", True)
-            and not entry.get("directory_only", False)
-        ):
+        if is_object_dict(entry) and entry.get("activate", True):
             agent_id = entry.get("agent")
             if isinstance(agent_id, str) and agent_id:
                 ids.append(agent_id)

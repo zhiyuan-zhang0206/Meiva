@@ -315,10 +315,9 @@ def _permission_reply() -> str:
 
 
 def _reply_with_file_link(prompt: str) -> str | None:
-    request = prompt.rsplit("\n\n", 1)[-1]
-    if request not in {"publish a file link", "keep a file link private"}:
+    if prompt not in {"publish a file link", "keep a file link private"}:
         return None
-    marker = "MEIVA_DISPLAY_TO_USER" if request == "publish a file link" else "MEIVA_HIDE_FROM_USER"
+    marker = "MEIVA_DISPLAY_TO_USER" if prompt == "publish a file link" else "MEIVA_HIDE_FROM_USER"
     report = Path.cwd().parent / "artifacts" / "live report.md"
     return f"{marker}\n[Live report]({report.as_uri()}#heading)"
 
@@ -386,8 +385,11 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     content = inbound["message"]
     if not _object(content):
         raise TypeError("expected the input message")
-    prompt, images = _input_blocks(content.get("content"))
-    _assert_inline_image(prompt, images)
+    sent, images = _input_blocks(content.get("content"))
+    _assert_inline_image(sent, images)
+    # Like a model, answer the request after the host's reply rules and mark the reply.
+    ruled = sent.startswith("Start each non-empty assistant text block")
+    prompt = sent.partition("\n\n")[2] if ruled else sent
     common: dict[str, object] = {
         "sessionId": session,
         "timestamp": datetime.now(UTC).isoformat(),
@@ -400,13 +402,15 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         record, dict(common, type="user", uuid=key, parentUuid=parent, message=inbound["message"])
     )
     _emit(dict(inbound, session_id=session))
-    answer = _reply_to_attachment(prompt) or f"reply {count + 1}: {prompt}"
+    answer = _reply_to_attachment(sent) or f"reply {count + 1}: {prompt}"
     if prompt == "disconnect":
         raise SystemExit(3)
     if prompt in {"wait", *_INTERRUPTIBLE}:
         _WAITING[:] = [(prompt, session)] if prompt in _INTERRUPTIBLE else []
         return
     answer = _fixture_answer(prompt, answer, record, common, session, key)
+    if ruled and not answer.startswith("MEIVA_") and prompt != "render unmarked fixture":
+        answer = f"MEIVA_DISPLAY_TO_USER\n{answer}"
     stop_parent = (
         _work_fixture(record, common, key, prompt)
         if prompt in {"fixture work step", "fixture legacy work", "fixture long work"}
@@ -432,12 +436,11 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
 def _fixture_answer(
     prompt: str, answer: str, record: Path, common: dict[str, object], session: str, key: str
 ) -> str:
-    if "\n\n" in prompt:
-        answer = {
-            "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
-            "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
-            "render unmarked fixture": "unmarked fixture reply",
-        }.get(prompt.rsplit("\n\n", 1)[-1], answer)
+    answer = {
+        "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
+        "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
+        "render unmarked fixture": "unmarked fixture reply",
+    }.get(prompt, answer)
     answer = _reply_with_file_link(prompt) or answer
     if prompt.startswith("sdk send to "):
         answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
@@ -571,6 +574,7 @@ def _own_turn_rows(
     if absorb is not None:
         parent = _tool_boundary(record, common, session, name, parent)
         parent = _absorb_queued(record, common, session, parent, absorb.get(timeout=30))
+    answer = f"MEIVA_DISPLAY_TO_USER\n{answer}"  # the session's reply rules bind its own turns
     message = _assistant(f"msg-{name}", [{"type": "text", "text": answer}], "end_turn")
     stamp = datetime.now(UTC).isoformat()
     _log(

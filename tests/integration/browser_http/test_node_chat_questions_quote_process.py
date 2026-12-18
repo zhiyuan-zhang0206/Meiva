@@ -50,7 +50,7 @@ def _timeline_completed(response: httpx.Response, *, input_contains: str | None 
 
 @asynccontextmanager
 async def _relay_fixture(
-    home: Path, port: Callable[[], int], *, prefix: bool = False
+    home: Path, port: Callable[[], int]
 ) -> AsyncGenerator[tuple[httpx.AsyncClient, Path, Path]]:
     source, target = home / "ingress", home / "host"
     source.mkdir()
@@ -59,10 +59,6 @@ async def _relay_fixture(
     origin, host = configure_operator_relay(source, target, ingress, local, relay, peer, peer)
     config = _OBJECT.validate_json(host.read_bytes())
     config["enable_sdk"] = True
-    if prefix:
-        (agent,) = _ROWS.validate_python(config["agents"])
-        agent["user_delivery_mode"] = "prefix"
-        config["agents"] = [agent]
     _ = host.write_text(json.dumps(config))
     async with (
         serve_fixture(
@@ -387,7 +383,7 @@ async def test_public_quote_survives_losing_its_original_body(
     unused_tcp_port_factory: Callable[[], int],
     interrupt: str,
 ) -> None:
-    async with _relay_fixture(tmp_path.resolve(), unused_tcp_port_factory, prefix=True) as (
+    async with _relay_fixture(tmp_path.resolve(), unused_tcp_port_factory) as (
         client,
         target,
         host,

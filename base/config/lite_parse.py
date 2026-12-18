@@ -74,32 +74,9 @@ def _check_port(alias: str, value: FieldValue) -> None:
         raise ValueError(f"{alias}={value!r} must be a TCP port between 1 and 65535")
 
 
-# meiva:note
-# Mirror of AgentEvalSettings._validate_eval_network_allowlist (same message).
-def _check_eval_allowlist(alias: str, value: FieldValue) -> None:
-    if not isinstance(value, list):
-        raise TypeError(f"{alias} requires a list of allowlist entries")
-    unsupported = sorted(set(value) - {"web", "understand"})
-    if unsupported:
-        raise ValueError(
-            f"{alias}: eval network allowlist only accepts 'web' and 'understand'; "
-            f"unsupported entries: {unsupported}"
-        )
-
-
-def _check_user_delivery(alias: str, value: FieldValue) -> str:
-    from base.api_contracts.user_delivery import UserDeliveryMode
-
-    if not isinstance(value, str):
-        raise TypeError(f"{alias} requires a string")
-    return UserDeliveryMode(value)
-
-
 _CHECKS = {
-    "user_delivery": _check_user_delivery,
     "iana": _check_iana,
     "port": _check_port,
-    "eval_allowlist": _check_eval_allowlist,
 }
 _PARSE_KINDS = frozenset({"str", "int", "float", "bool", "bool_or_none", "path", "csv_str_list"})
 
@@ -127,8 +104,6 @@ def parse_field(name: str, alias: str, kind: str, check: str | None, raw: str) -
             f"{alias}={raw!r} is not a valid {kind} for config field {name!r} "
             f"(boot-lite parse; the field type is declared in base/config/)"
         ) from exc
-    if check == "user_delivery":
-        return _check_user_delivery(alias, value)
     if check is not None:
         _CHECKS[check](alias, value)
     return value

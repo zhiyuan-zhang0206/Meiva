@@ -30,7 +30,7 @@ def shared_index_framing(shared: Path) -> str:
 # meiva:link meiva_builtins/features/memory/docs/memory-index-notes.md
 def memory_index_note(ctx: MeivaContext) -> HumanMessage | None:
     slices = ctx.require_agent()
-    if slices.sandbox.eval_isolation or not slices.read("agent", "memory_index_inject_enabled"):
+    if not slices.read("agent", "memory_index_inject_enabled"):
         return None
     shared = memory_dir(home=ctx.require_meiva_home())
     text = read_shared_memory_index(shared)

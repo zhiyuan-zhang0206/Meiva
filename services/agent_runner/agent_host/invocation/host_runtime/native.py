@@ -67,13 +67,6 @@ _LEGACY_SDK = (
 )
 
 
-def _native_sdk_disable(
-    configured: tuple[str, ...], disabled: tuple[str, ...], *, isolated: bool
-) -> tuple[str, ...]:
-    result_reads = ("agents.get_last_message",) if isolated else ()
-    return (*configured, *result_reads, *disabled)
-
-
 class _GraphHooks:
     flush_node_logs = staticmethod(flush_node_exit_aggregate)
     link_trace = staticmethod(attach_trace_checkpoint_ref)
@@ -298,32 +291,17 @@ def _entry_slices(
     entry: AgentConfig,
     *,
     model: str,
-    delivery: str,
-    profiles: dict[
-        tuple[str, str | None, str, bool, tuple[str, ...], tuple[str, ...]], AgentSlices
-    ],
+    profiles: dict[tuple[str, str | None], AgentSlices],
     disabled_sdk: tuple[str, ...],
     read_default: Callable[[str, str], object],
 ) -> AgentSlices:
     """The agent's resolved settings slices, shared by every entry with the same profile."""
-    scope = (
-        model,
-        entry.reasoning_effort,
-        delivery,
-        entry.eval_isolation,
-        entry.eval_network_allowlist,
-        entry.sdk_disable,
-    )
+    scope = (model, entry.reasoning_effort)
     if scope not in profiles:
         profiles[scope] = AgentSlices.resolve(
             {
                 "llm_model": model,
-                "user_delivery_mode": delivery,
-                "eval_isolation": entry.eval_isolation,
-                "eval_network_allowlist": entry.eval_network_allowlist,
-                "sdk_disable": _native_sdk_disable(
-                    disabled_sdk, entry.sdk_disable, isolated=entry.eval_isolation
-                ),
+                "sdk_disable": disabled_sdk,
                 "reasoning_effort": entry.reasoning_effort or "",
             },
             default_reader=read_default,
@@ -341,11 +319,7 @@ def native_graphs(
     runner_provider_environment: Mapping[str, str],
     timezone: str,
 ) -> dict[UUID, NativeGraph]:
-    entries = [
-        entry
-        for entry in config.agents
-        if entry.activate and entry.native is not None and entry.unavailable_policy() is None
-    ]
+    entries = [entry for entry in config.agents if entry.activate and entry.native is not None]
     if not entries:
         return {}
     environment = native_child_environment(environ, node=config.node, timezone=timezone)
@@ -358,9 +332,7 @@ def native_graphs(
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
     models: dict[tuple[str, str | None, Path | None], BaseChatModel | None] = {}
-    profiles: dict[
-        tuple[str, str | None, str, bool, tuple[str, ...], tuple[str, ...]], AgentSlices
-    ] = {}
+    profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
         _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")
     )
@@ -371,7 +343,6 @@ def native_graphs(
         slices = _entry_slices(
             entry,
             model=model,
-            delivery=entry.user_delivery_mode or native.delivery,
             profiles=profiles,
             disabled_sdk=disabled_sdk,
             read_default=read_default,

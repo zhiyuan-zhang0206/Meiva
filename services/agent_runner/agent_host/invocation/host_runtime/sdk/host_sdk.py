@@ -45,7 +45,6 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
-    ReadWorkspace,
     ReleaseShellSession,
     RenewShellSession,
     ReservedScheduleCall,
@@ -58,7 +57,6 @@ from base.agents.incarnation.host_sdk import (
     SpawnAccepted,
     SpawnAgent,
     StepsUpdatedResult,
-    WorkspaceRead,
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -70,10 +68,6 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules.store import format_instant
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
-from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
-    read_pinned_workspace_file,
-    workspace_read_scopes,
-)
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
 )
@@ -89,7 +83,6 @@ from ..interactions.sdk_contracts import (
     ScheduleClusterDirectory,
     ScheduleProcess,
     UnverifiedCallerError,
-    WorkspaceReadPermit,
     sdk_allowed,
 )
 from ..interactions.steps import HostSteps
@@ -123,7 +116,6 @@ _DispatchRequest = (
     | ReserveScheduleCall
     | SendFromSchedule
     | SendToAgent
-    | ReadWorkspace
     | AskUser
     | CloseUserQuestion
     | SetSteps
@@ -189,42 +181,21 @@ class HostSDKServer:
     # The launch's `register` is bound to the agent and the generation of `turn`, not to the turn:
     # a provider enters it once, when its process opens, and leaves it when the process closes.
     def tools(self, turn: HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
-        disabled = config.sdk_disable
-        reads = {
-            name: WorkspaceReadPermit(scope)
-            for name, scope in config.antigravity_workspace_reads.items()
-            if sdk_allowed(disabled, "files.read")
-        }
-        may_identify = _can_identify(disabled)
-        may_send = sdk_allowed(disabled, "agents.send_message")
-        may_ask = self._questions is not None and sdk_allowed(disabled, "ui.ask")
-        may_close = self._questions is not None and sdk_allowed(disabled, "ui.close_question")
-        may_set_steps = self._steps is not None and sdk_allowed(disabled, "ui.set_steps")
         births, parent = self._births, turn.inbound.receipt.agent
-        register = partial(
-            self._register, parent, turn.generation, config.workspace, reads, disabled=disabled
-        )
-        may_spawn = (
-            births is not None
-            and sdk_allowed(disabled, "agents.spawn")
-            and births.allows_parent(parent)
-        )
+        register = partial(self._register, parent, turn.generation, config.workspace, disabled=())
         return HostToolLaunch(
             self.path,
             self.interpreter,
             register,
-            partial(self._renew_grants, reads),
-            workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
-            may_spawn=may_spawn,
-            may_identify=may_identify,
-            may_send=may_send and self._delivery is not None,
-            peer_tools=self._provider_peer_tools(disabled),
-            may_ask=may_ask,
-            may_close_question=may_close,
-            may_set_steps=may_set_steps,
+            may_spawn=births is not None and births.allows_parent(parent),
+            may_send=self._delivery is not None,
+            peer_tools=self._provider_peer_tools(),
+            may_ask=self._questions is not None,
+            may_close_question=self._questions is not None,
+            may_set_steps=self._steps is not None,
         )
 
-    def _provider_peer_tools(self, disabled: tuple[str, ...]) -> tuple[str, ...]:
+    def _provider_peer_tools(self) -> tuple[str, ...]:
         point_calls = self._peer_calls is not None and (
             self._aliases is not None or self._births is not None
         )
@@ -232,7 +203,6 @@ class HostSDKServer:
             name
             for name in ("list_agents", "get_status", "get_last_message", "interrupt")
             if (self._directory is not None if name == "list_agents" else point_calls)
-            and sdk_allowed(disabled, "agents." + name)
         )
 
     @contextmanager
@@ -240,7 +210,7 @@ class HostSDKServer:
         self, turn: HostTurnInput, workspace: Path, pid: int, *, disabled: tuple[str, ...] = ()
     ) -> Generator[None]:
         agent = turn.inbound.receipt.agent
-        with self._register(agent, turn.generation, workspace, {}, pid, disabled=disabled):
+        with self._register(agent, turn.generation, workspace, pid, disabled=disabled):
             yield
 
     @contextmanager
@@ -249,69 +219,18 @@ class HostSDKServer:
         agent: UUID,
         generation: int,
         workspace: Path,
-        reads: dict[str, WorkspaceReadPermit],
         cli_pid: int | None,
         *,
         disabled: tuple[str, ...],
     ) -> Generator[None]:
         provider = self._child_identity(cli_pid)
         self._launched[provider.pid] = LaunchSession(
-            provider, agent, generation, workspace, reads, disabled
+            provider, agent, generation, workspace, disabled
         )
         try:
             yield
         finally:
             del self._launched[provider.pid]
-            for permit in reads.values():
-                if permit.session is not None:
-                    permit.used = True
-
-    def _renew_grants(self, reads: dict[str, WorkspaceReadPermit], pid: int | None) -> None:
-        """Give a still-registered process the read grants of its next input, one read per claim."""
-        launch = None if pid is None else self._launched.get(pid)
-        if not isinstance(launch, LaunchSession) or launch.workspace_reads is reads:
-            return
-        for permit in launch.workspace_reads.values():
-            if permit.session is not None:
-                permit.used = True
-        launch.workspace_reads.clear()
-        launch.workspace_reads.update(reads)
-
-    def _approve_workspace_read(self, name: str, pid: int, session: str) -> bool:
-        launch = self._launched.get(pid)
-        if not isinstance(launch, LaunchSession):
-            return False
-        permit = launch.workspace_reads.get(name)
-        if permit is None or permit.session is not None:
-            return False
-        if not self._approve_current_provider(pid, session):
-            return False
-        permit.session = UUID(session)
-        return True
-
-    def _approve_current_provider(self, pid: int, session: str) -> bool:
-        launch = self._launched.get(pid)
-        if not isinstance(launch, LaunchSession):
-            return False
-        try:
-            if str(UUID(session)) != session or not launch.process.birth_matches(
-                psutil.Process(pid)
-            ):
-                return False
-            self._require_active(launch)
-        except (AgentFrozenError, NotCurrentHostError, Error, OSError, psutil.Error, ValueError):
-            return False
-        return True
-
-    def _read_workspace(self, launch: LaunchSession, request: ReadWorkspace) -> WorkspaceRead:
-        permit = launch.workspace_reads.get(request.tool)
-        if permit is None or permit.session != request.session or permit.used:
-            raise UnverifiedCallerError("Workspace read permission is absent or spent")
-        self._require_active(launch)
-        permit.used = True
-        content = read_pinned_workspace_file(launch.workspace, permit.scope)
-        self._require_active(launch)
-        return WorkspaceRead(content=content)
 
     def _child_identity(self, pid: int | None) -> OwnedProcess:
         if pid is None or pid in self._launched:
@@ -432,8 +351,6 @@ class HostSDKServer:
                 return HostSDKRefusal(reason="unauthorized")
             auth = self._claim_authorizer(launch, peer, "Steps require their live SDK caller")
             return StepsUpdatedResult(snapshot=self._steps.set(agent, request.steps, auth))
-        if isinstance(request, ReadWorkspace):
-            return self._read_workspace(launch, request)
         if isinstance(request, IdentifyCaller):
             if not _can_identify(launch.disabled):
                 return HostSDKRefusal(reason="unauthorized")

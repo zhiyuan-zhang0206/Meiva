@@ -1,20 +1,13 @@
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.user_delivery import UserDeliveryMode
 
 from .live import SectionInputs, resolved_setting
 
-_VISIBILITY_SYNTAX = {
-    UserDeliveryMode.PREFIX: (
-        f"{REPLY_VISIBILITY_RULE} Text with a missing or invalid prefix is folded into "
-        "Details. A system note may ask you to resend it with a valid prefix. "
-        "Tool calls without accompanying text, tool results and reasoning need no prefix."
-    ),
-    UserDeliveryMode.NAIVE: (
-        "Ordinary assistant text is user-visible. Keep internal activity in tool feedback "
-        "or working records."
-    ),
-}
+_VISIBILITY_SYNTAX = (
+    f"{REPLY_VISIBILITY_RULE} Text with a missing or invalid prefix is folded into "
+    "Details. A system note may ask you to resend it with a valid prefix. "
+    "Tool calls without accompanying text, tool results and reasoning need no prefix."
+)
 
 _CLAUDE_CODE_VISIBILITY_WHY = (
     "In Meiva, a terminal-style final summary follows the same visibility syntax as any "
@@ -100,11 +93,8 @@ def harness_user_reply_section(inputs: SectionInputs) -> str:
 
 def _reply_section(inputs: SectionInputs, *, claude_code: bool = False) -> str:
     prompt = inputs.slices.prompt
-    mode = UserDeliveryMode(prompt.user_delivery_mode)
-    syntax = _VISIBILITY_SYNTAX.get(mode)
-    if syntax is None:
-        raise ValueError(f"no reply syntax for the {mode.value} user-delivery mode")
-    if claude_code and mode is UserDeliveryMode.PREFIX:
+    syntax = _VISIBILITY_SYNTAX
+    if claude_code:
         syntax = f"{syntax}\n\n{_CLAUDE_CODE_VISIBILITY_WHY}"
     acknowledgement = _FAST_ACK_ON if prompt.fast_acknowledgement else _FAST_ACK_OFF
     return (

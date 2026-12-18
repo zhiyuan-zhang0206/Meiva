@@ -139,7 +139,7 @@ def _live_work_burst(record: Path, step: int) -> int:
 
 def _background(record: Path, release: Path) -> None:
     _wait_for_marker(release, seconds=8)
-    text = "detached fixture reply"
+    text = "MEIVA_DISPLAY_TO_USER\ndetached fixture reply"  # the session's reply rule binds it
     rows: list[dict[str, object]] = [
         {
             "type": "SYSTEM_MESSAGE",
@@ -165,7 +165,9 @@ def _background(record: Path, release: Path) -> None:
 def _prompt(record: Path, req: int, text: str, home: Path, images: int) -> None:
     rows = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
     step = len(rows)
-    answer = f"reply {step // 2 + 1}: {text}"
+    # A model that was given the visibility rule follows it.
+    marker = "MEIVA_DISPLAY_TO_USER\n" if "MEIVA_DISPLAY_TO_USER" in text else ""
+    answer = f"{marker}reply {step // 2 + 1}: {text}"
     intermediate = "intermediate planner step"
     blocks = home / "reply-blocks.json"
     if blocks.exists():

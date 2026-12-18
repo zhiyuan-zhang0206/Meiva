@@ -64,9 +64,8 @@ def memory_request(
     settings: MemoryRecall,
     *,
     excluded: Collection[str],
-    isolated: bool,
 ) -> MemoryRecallRequest | None:
-    if isolated or not settings.passive_memory_recall_enabled or not query:
+    if not settings.passive_memory_recall_enabled or not query:
         return None
     if settings.memory_recall_inject_max == 0:
         return None

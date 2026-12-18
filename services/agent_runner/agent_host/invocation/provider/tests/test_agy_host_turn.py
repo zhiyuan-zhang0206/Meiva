@@ -500,7 +500,9 @@ async def test_antigravity_native_background_reply_has_its_own_sealed_span(tmp_p
                     assert session.session_id
                     proof = prove_agy_background_reply(root, session.session_id, started, event)
                     reopened = AgyBackgroundRecord.model_validate_json(proof.model_dump_json())
-                    assert read_agy_background_reply(root, reopened) == "detached fixture reply"
+                    assert read_agy_background_reply(root, reopened) == (
+                        "MEIVA_DISPLAY_TO_USER\ndetached fixture reply"
+                    )
                     with pytest.raises(AgyHostRecordError, match="live attribution"):
                         _ = prove_agy_background_reply(
                             root, session.session_id, started, replace(event, text="foreign text")
@@ -556,7 +558,6 @@ async def test_agy_resident_registers_its_process_once_and_renews_grants_per_inp
         root / "sdk.sock",
         Path(sys.executable),
         register,
-        lambda pid: events.append(("renew", pid)),
         may_identify=False,
         may_send=False,
     )
@@ -573,7 +574,7 @@ async def test_agy_resident_registers_its_process_once_and_renews_grants_per_inp
             assert first.status == second.status == "completed"
             (pid,) = {pid for _, pid in events}
             assert pid is not None
-            assert events == [("open", pid), ("renew", pid)]
+            assert events == [("open", pid)], "a later input keeps the registration"
         finally:
             assert await resident.close() is True
     assert events[-1] == ("close", pid)

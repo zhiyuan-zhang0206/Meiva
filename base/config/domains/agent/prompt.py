@@ -7,31 +7,10 @@ from typing import Annotated, Literal
 from pydantic import Field, field_validator
 from pydantic_settings import NoDecode
 
-from base.api_contracts.user_delivery import UserDeliveryMode
 from base.config.base import EnvSettings
 
 
 class AgentPromptSettings(EnvSettings):
-    user_delivery_mode: UserDeliveryMode = Field(
-        title="User-facing message delivery mode",
-        default=UserDeliveryMode.PREFIX,
-        alias="MEIVA_USER_DELIVERY_MODE",
-        description=(
-            "User delivery protocol: naive displays ordinary assistant text; prefix requires "
-            "an explicit display/Details prefix. Details remain expandable by the user. "
-            "sdk is retired and refused."
-        ),
-        json_schema_extra={
-            "capability": "common",
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-default",
-            "per_agent": True,
-            "lifecycle": "frozen",
-        },
-    )
-
     sdk_disable: Annotated[list[str], NoDecode] = Field(
         title="Disabled SDK paths",
         default_factory=list,

@@ -463,26 +463,6 @@ def test_child_applies_per_agent_sdk_disable_from_the_framework_overlay(tmp_path
     assert "web unavailable" in proc.stdout
 
 
-def test_child_applies_per_agent_eval_isolation_from_the_framework_overlay(tmp_path: Path) -> None:
-    proc, _request, result = spawn_real_child(
-        tmp_path,
-        (
-            "import meiva\n"
-            "try:\n"
-            "    meiva.ui\n"
-            "except AttributeError as error:\n"
-            "    print('ui unavailable:', type(error).__name__)\n"
-            "else:\n"
-            "    print('ui available')\n"
-        ),
-        config_overlay={"eval_isolation": True},
-    )
-
-    assert proc.returncode == 0, proc.stderr
-    assert read_result(result).kind == "done"
-    assert "ui unavailable" in proc.stdout
-
-
 def _declare_machine_name(tmp_path: Path) -> None:
     (tmp_path / "home").mkdir(exist_ok=True)
     (tmp_path / "home" / ".env").write_text("MEIVA_MACHINE_NAME=test-host\n", encoding="utf-8")

@@ -471,7 +471,6 @@ class _Registrations:
             config.workspace / "sdk.sock",
             Path(sys.executable),
             self._register,
-            renew_grants=lambda pid: self.events.append(("renew", pid)),
             may_identify=False,
             may_send=False,
         )
@@ -495,7 +494,7 @@ async def test_the_sdk_registration_lives_as_long_as_the_resident_cli(tmp_path: 
         assert registrations.events == [("open", pid)], "the settled turn keeps the CLI's SDK"
         host.accept("while it runs")
         _ = await host.next()
-        assert registrations.events == [("open", pid), ("renew", pid)]
+        assert registrations.events == [("open", pid)]
 
         os.kill(pid, signal.SIGKILL)
         while host.adapter.schedule_work(AGENT, first.generation):

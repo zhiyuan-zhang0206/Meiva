@@ -12,9 +12,6 @@ from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
-from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
-    PinnedWorkspaceRead,
-)
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     ClaudeRateLimitObserver,
     HostHarnessConfig,
@@ -63,17 +60,11 @@ def harness_config(
         ),
         model=entry.model,
         reasoning_effort=entry.reasoning_effort,
-        sdk_disable=entry.sdk_disable,
-        user_delivery_mode="prefix" if entry.user_delivery_mode == "prefix" else "naive",
-        harness_skip_permissions=config.harness_skip_permissions or entry.harness_skip_permissions,
+        harness_skip_permissions=config.harness_skip_permissions,
         external_handoff=resolved_external_handoff(config, home, entry, user_home=user_home),
         codex_workspace_tools=entry.codex_workspace_tools,
         managed_claude_credentials=managed_claude_credentials
         and entry.harness is Harness.CLAUDE_CODE,
-        antigravity_workspace_reads={
-            name: PinnedWorkspaceRead(read.path, bytes.fromhex(read.sha256))
-            for name, read in entry.antigravity_workspace_reads.items()
-        },
         observe_claude_rate_limit=_claude_observer(
             config, home, entry, clock, on_persist=on_persist_balance
         ),
