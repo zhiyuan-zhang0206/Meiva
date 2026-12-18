@@ -313,7 +313,7 @@ def ensure_external_agent_outbox_seeded(
     rows = object_sequence(
         conn.execute(
             """
-            SELECT e.alias, e.uuid, e.client_name, e.label, e.harness,
+            SELECT e.alias, e.uuid, e.label, e.harness,
                    e.connected_host, e.status, e.last_seen_at, e.created_at, e.metadata_json
             FROM external_agents AS e
             WHERE e.connected_host = ?
@@ -336,14 +336,13 @@ def ensure_external_agent_outbox_seeded(
             payload={
                 "alias": _cell_int(raw_row[0]),
                 "uuid": _cell_str(raw_row[1]),
-                "client_name": _cell_str(raw_row[2]),
-                "label": _cell_str(raw_row[3]),
-                "harness": _cell_str(raw_row[4]),
-                "connected_host": _cell_str(raw_row[5]),
-                "status": _cell_str(raw_row[6]),
-                "last_seen_at": _cell_str(raw_row[7]),
-                "created_at": _cell_str(raw_row[8]),
-                "metadata_json": _cell_str(raw_row[9]),
+                "label": _cell_str(raw_row[2]),
+                "harness": _cell_str(raw_row[3]),
+                "connected_host": _cell_str(raw_row[4]),
+                "status": _cell_str(raw_row[5]),
+                "last_seen_at": _cell_str(raw_row[6]),
+                "created_at": _cell_str(raw_row[7]),
+                "metadata_json": _cell_str(raw_row[8]),
             },
             updated_at=now,
             compact_entity=True,

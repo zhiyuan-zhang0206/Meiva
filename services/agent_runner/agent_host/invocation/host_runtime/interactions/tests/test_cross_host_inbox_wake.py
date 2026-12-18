@@ -179,8 +179,8 @@ async def _register_and_subscribe(
                 "id": 2,
                 "method": "tools/call",
                 "params": {
-                    "name": "claim_identity",
-                    "arguments": {"client_name": "air-bridge", "label": "Air Bridge"},
+                    "name": "register_agent",
+                    "arguments": {"label": "Air Bridge"},
                 },
             },
             headers=sess_hdrs,
@@ -198,6 +198,7 @@ async def _register_and_subscribe(
                 "method": "events/subscribe",
                 "params": {
                     "name": "inbox.message_received",
+                    "arguments": {"agent_uuid": ext_uuid},
                     "delivery": {"mode": "webhook", "url": url, "secret": secret},
                 },
             },
@@ -382,15 +383,16 @@ async def test_bridge_webhook_dispatch_through_mcp_router(tmp_path: Path) -> Non
                     "id": 2,
                     "method": "tools/call",
                     "params": {
-                        "name": "claim_identity",
-                        "arguments": {"client_name": "duet", "label": "Duet"},
+                        "name": "register_agent",
+                        "arguments": {"label": "Duet"},
                     },
                 },
                 headers=hdrs,
             )
-            alias = OBJ.validate_python(
+            identity = OBJ.validate_python(
                 OBJ.validate_python(claimed.json()["result"])["structuredContent"]
-            )["alias"]
+            )
+            alias = identity["alias"]
             assert isinstance(alias, int)
             sub_resp = await client.post(
                 "/mcp",
@@ -400,6 +402,7 @@ async def test_bridge_webhook_dispatch_through_mcp_router(tmp_path: Path) -> Non
                     "method": "events/subscribe",
                     "params": {
                         "name": "inbox.message_received",
+                        "arguments": {"agent_uuid": identity["uuid"]},
                         "delivery": {
                             "mode": "webhook",
                             "url": "https://hooks.example.com/meiva",
@@ -436,11 +439,9 @@ async def test_bridge_webhook_dispatch_through_mcp_router(tmp_path: Path) -> Non
 def test_an_outbox_message_for_an_external_agent_lands_in_its_inbox(tmp_path: Path) -> None:
     bridge, _ = _make_bridge(tmp_path, node="mini", now=datetime(2026, 1, 1, tzinfo=UTC))
     with bridge.open_db() as conn:
-        ext = bridge.store.claim_identity(
+        ext = bridge.store.register_agent(
             conn,
-            client_name="air-bridge",
             label="Air Bridge",
-            harness="antigravity",
             connected_host="air",
             now=bridge.now_iso(),
             allocate_uuid=lambda: str(UUID(int=77)),

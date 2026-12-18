@@ -642,8 +642,8 @@ routing: the host that runs the Agent is the only writer and stores it in the Ag
 `agent.db` (`peer/agent_label.py`), where it overrides the birth label and moves with the
 database. That host projects it into its `/host-local/roster` rows and the live rows peers read
 through `/host-local/operator-peer-roster`, so no separate replication carries it. An External
-MCP Agent's label stays in `external_agents`, where its own `set_label` and `claim_identity`
-also write; the last write wins. A peer still on an older build rejects a roster reply whose
+MCP Agent's label stays in `external_agents`. After registration, `set_label(caller, label)`
+updates that same field by agent UUID. A peer still on an older build rejects a roster reply whose
 rows carry `label` and lists that host as incomplete until it is upgraded. Every other surface
 that names a local Agent reads the same store through `ShownLabels` (`peer/agent_label.py`): the
 Agent's own ID note (read at each native turn), the agent-facing `list_agents`, timeline sender

@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from sqlite3 import Connection
-from typing import Protocol, TypeGuard
+from typing import Literal, Protocol
 from uuid import UUID
 
 from pydantic import TypeAdapter
@@ -20,6 +20,8 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
 )
 from base.agents.incarnation.host_sdk import (
+    AgentDirectoryRead,
+    AgentDirectoryRow,
     AgentLastMessageRead,
     AgentStatusRead,
     InterruptAgent,
@@ -34,7 +36,6 @@ from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecut
 from ...birth import ManagedBirthService
 from ...config import ManagedBirthFacts
 from ...host_db import (
-    ExternalAgentRecord,
     ExternalAgentStore,
     read_all_peer_cursors,
     read_cluster_agent_summaries,
@@ -50,78 +51,10 @@ def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
     return f"{prefix}:{allocate_uuid()}"
 
 
-def _is_int_alias(value: object) -> TypeGuard[int]:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _matches_query(row: Mapping[str, object], lowered_query: str) -> bool:
-    for key in ("alias", "uuid", "label", "client_name"):
-        val = row.get(key)
-        if val is not None and lowered_query in str(val).lower():
-            return True
-    return False
-
-
-def _row_matches_filters(
-    row: Mapping[str, object],
-    *,
-    display_to_user: bool | None,
-    lowered_query: str | None,
-    exact_fields: tuple[tuple[str, str | None], ...],
-    before_alias: int | None,
-) -> bool:
-    if (
-        display_to_user is not None
-        and bool(row.get("display_to_user", True)) is not display_to_user
-    ):
+def _directory_match(row: AgentDirectoryRow, query: str, before_alias: int | None) -> bool:
+    if before_alias is not None and (row.alias is None or row.alias >= before_alias):
         return False
-    for field_name, expected in exact_fields:
-        if expected is not None and row.get(field_name) != expected:
-            return False
-    row_alias = row.get("alias")
-    if before_alias is not None and (not _is_int_alias(row_alias) or row_alias >= before_alias):
-        return False
-    return lowered_query is None or _matches_query(row, lowered_query)
-
-
-def _agent_sort_key(row: Mapping[str, object]) -> tuple[bool, int, str]:
-    alias_val = row.get("alias")
-    if _is_int_alias(alias_val):
-        return (True, alias_val, str(row.get("uuid") or ""))
-    return (False, 0, str(row.get("uuid") or ""))
-
-
-def filter_and_paginate_agents(
-    rows: list[dict[str, object]],
-    *,
-    display_to_user: bool | None = None,
-    query: str | None = None,
-    kind: str | None = None,
-    host: str | None = None,
-    harness: str | None = None,
-    status: str | None = None,
-    before_alias: int | None = None,
-    limit: int = 100,
-) -> dict[str, object]:
-    lowered_query = None if query is None or not query.strip() else query.strip().lower()
-    exact_fields = (("kind", kind), ("host", host), ("harness", harness), ("status", status))
-    filtered = [
-        row
-        for row in rows
-        if _row_matches_filters(
-            row,
-            display_to_user=display_to_user,
-            lowered_query=lowered_query,
-            exact_fields=exact_fields,
-            before_alias=before_alias,
-        )
-    ]
-    filtered.sort(key=_agent_sort_key, reverse=True)
-    total = len(filtered)
-    page = filtered[:limit]
-    last_alias = page[-1].get("alias") if total > limit and page else None
-    next_cursor = last_alias if _is_int_alias(last_alias) else None
-    return {"agents": page, "next_cursor": next_cursor, "total": total}
+    return not query or query in (row.uuid, str(row.alias)) or query in (row.label or "").lower()
 
 
 def collect_agents_page(
@@ -130,88 +63,49 @@ def collect_agents_page(
     store: ExternalAgentStore,
     provider_roster: Mapping[UUID, Harness],
     managed_births: Mapping[UUID, ManagedBirthFacts],
-    local_node: str,
     cluster_alias_for: Callable[[UUID], int | None],
-    is_cluster_running: Callable[[UUID], bool],
     labels: Callable[[Sequence[UUID]], Mapping[UUID, str | None]],
-    configured_display: Mapping[UUID, bool] | None = None,
-    display_to_user: bool | None = None,
-    query: str | None = None,
-    kind: str | None = None,
-    host: str | None = None,
-    harness: str | None = None,
-    status: str | None = None,
-    before_alias: int | None = None,
-    limit: int = 100,
-) -> dict[str, object]:
-    rows: list[dict[str, object]] = []
-    seen_uuids: set[str] = set()
+    configured_display: Mapping[UUID, bool],
+    display_to_user: bool | None,
+    query: str | None,
+    before_alias: int | None,
+    limit: int,
+) -> AgentDirectoryRead:
     shown = labels(tuple(provider_roster))
-    for agent_uuid, agent_harness in provider_roster.items():
-        alias = cluster_alias_for(agent_uuid)
-        running = is_cluster_running(agent_uuid)
-        uid_str = str(agent_uuid)
-        seen_uuids.add(uid_str)
-        birth = managed_births.get(agent_uuid)
-        cfg_disp = True if configured_display is None else configured_display.get(agent_uuid, True)
-        rows.append(
-            {
-                "kind": "cluster",
-                "alias": alias,
-                "uuid": uid_str,
-                "label": shown[agent_uuid],
-                "harness": agent_harness.value,
-                "host": local_node,
-                "status": "running" if running else "idling",
-                "display_to_user": cfg_disp if birth is None else birth.display_to_user,
-            }
+    roster = {
+        str(uid): (
+            AgentDirectoryRow(uuid=str(uid), alias=cluster_alias_for(uid), label=shown[uid]),
+            managed_births[uid].display_to_user
+            if uid in managed_births
+            else configured_display.get(uid, True),
         )
+        for uid in provider_roster
+    }
     with open_db() as conn:
         for summary in read_cluster_agent_summaries(conn):
-            if summary.agent_uuid in seen_uuids:
-                continue
-            seen_uuids.add(summary.agent_uuid)
-            norm_status = "idling" if summary.status == "idle" else summary.status
-            rows.append(
-                {
-                    "kind": "cluster",
-                    "alias": summary.agent_id,
-                    "uuid": summary.agent_uuid,
-                    "label": summary.name,
-                    "harness": summary.harness,
-                    "model": summary.model,
-                    "host": summary.host,
-                    "status": norm_status,
-                    "display_to_user": summary.display_to_user,
-                }
-            )
+            if summary.agent_uuid not in roster:
+                roster[summary.agent_uuid] = (
+                    AgentDirectoryRow(
+                        uuid=summary.agent_uuid, alias=summary.agent_id, label=summary.name
+                    ),
+                    summary.display_to_user,
+                )
         for ext in store.list_agents(conn):
-            rows.append(
-                {
-                    "kind": "external",
-                    "alias": ext.alias,
-                    "uuid": ext.uuid,
-                    "client_name": ext.client_name,
-                    "label": ext.label,
-                    "harness": ext.harness,
-                    "host": ext.connected_host,
-                    "status": ext.status,
-                    "last_seen_at": ext.last_seen_at,
-                    "chat_view": store.read_chat_view(conn, ext.uuid).model_dump(mode="json"),
-                    "display_to_user": bool(ext.metadata.get("display_to_user", True)),
-                }
+            roster[ext.uuid] = (
+                AgentDirectoryRow(uuid=ext.uuid, alias=ext.alias, label=ext.label),
+                ext.metadata.get("display_to_user") is not False,
             )
-    return filter_and_paginate_agents(
-        rows,
-        display_to_user=display_to_user,
-        query=query,
-        kind=kind,
-        host=host,
-        harness=harness,
-        status=status,
-        before_alias=before_alias,
-        limit=limit,
-    )
+    needle = (query or "").strip().lower()
+    rows = [
+        row
+        for row, visible in roster.values()
+        if (display_to_user is None or visible is display_to_user)
+        and _directory_match(row, needle, before_alias)
+    ]
+    rows.sort(key=lambda row: (row.alias or 0, row.uuid), reverse=True)
+    page = tuple(rows[:limit])
+    next_cursor = page[-1].alias if len(rows) > limit else None
+    return AgentDirectoryRead(agents=page, next_cursor=next_cursor, total=len(rows))
 
 
 def memory_read_safe(memory_root: Path | None, raw_path: str) -> dict[str, object]:
@@ -309,40 +203,23 @@ async def cluster_get_status(
     cluster_uuid: UUID,
     host_node: str | None,
     local_node: str,
-    alias: int | None,
     read_running: Callable[[UUID], int | None],
     agent_calls: AgentPeerCalls | None,
     open_db: Callable[[], AbstractContextManager[Connection]],
-) -> dict[str, object]:
+) -> Literal["running", "idling"]:
     if host_node == local_node or host_node is None:
         running = await asyncio.to_thread(read_running, cluster_uuid)
-        return {
-            "kind": "cluster",
-            "alias": alias,
-            "uuid": str(cluster_uuid),
-            "host": local_node,
-            "status": "running" if running is not None else "idling",
-        }
+        return "running" if running is not None else "idling"
     if agent_calls is not None:
-        res = await agent_calls.call(NODE_CALLER, cluster_uuid, ReadAgentStatus(target=alias or 1))
+        res = await agent_calls.call(
+            NODE_CALLER, cluster_uuid, ReadAgentStatus(target=cluster_uuid)
+        )
         if isinstance(res, AgentStatusRead):
-            return {
-                "kind": "cluster",
-                "alias": alias,
-                "uuid": str(cluster_uuid),
-                "host": host_node,
-                "status": res.status,
-            }
+            return res.status
     with open_db() as conn:
         for summary in read_cluster_agent_summaries(conn):
             if summary.agent_uuid == str(cluster_uuid):
-                return {
-                    "kind": "cluster",
-                    "alias": alias or summary.agent_id,
-                    "uuid": str(cluster_uuid),
-                    "host": host_node,
-                    "status": "idling" if summary.status == "idle" else summary.status,
-                }
+                return "running" if summary.status == "running" else "idling"
     raise RuntimeError(f"Cannot query remote status on {host_node}: peer agent calls unavailable")
 
 
@@ -351,31 +228,17 @@ async def cluster_get_last_message(
     cluster_uuid: UUID,
     host_node: str | None,
     local_node: str,
-    alias: int | None,
     turns: HostTurnExecutor,
     agent_calls: AgentPeerCalls | None,
-) -> dict[str, object]:
+) -> str | None:
     if host_node == local_node or host_node is None:
-        text = await turns.read_latest_reply(cluster_uuid, authorize=lambda _trust, _state: None)
-        return {
-            "kind": "cluster",
-            "alias": alias,
-            "uuid": str(cluster_uuid),
-            "host": local_node,
-            "text": text,
-        }
+        return await turns.read_latest_reply(cluster_uuid, authorize=lambda _trust, _state: None)
     if agent_calls is not None:
         res = await agent_calls.call(
-            NODE_CALLER, cluster_uuid, ReadAgentLastMessage(target=alias or 1)
+            NODE_CALLER, cluster_uuid, ReadAgentLastMessage(target=cluster_uuid)
         )
         if isinstance(res, AgentLastMessageRead):
-            return {
-                "kind": "cluster",
-                "alias": alias,
-                "uuid": str(cluster_uuid),
-                "host": host_node,
-                "text": res.text,
-            }
+            return res.text
     raise RuntimeError(
         f"Cannot read remote last message on {host_node}: peer agent calls unavailable"
     )
@@ -441,17 +304,16 @@ async def cluster_send_message(
     local_node: str,
     cluster_uuid: UUID,
     host_node: str | None = None,
-    alias: int | None,
     principal: str,
     op_key: str,
     content: str,
     payload_json: str | None = None,
-) -> dict[str, object]:
+) -> int | None:
     target_node, routed = await asyncio.to_thread(
         _resolve_send_route, writes, cluster_uuid, host_node, local_node
     )
     if target_node == local_node and routed:
-        inbox_id = await asyncio.to_thread(
+        return await asyncio.to_thread(
             _accept_local_cluster_message,
             writes,
             cluster_uuid,
@@ -460,14 +322,6 @@ async def cluster_send_message(
             content=content,
             payload_json=payload_json,
         )
-        return {
-            "delivered": True,
-            "kind": "cluster",
-            "host": local_node,
-            "agent_alias": alias,
-            "agent_uuid": str(cluster_uuid),
-            "inbox_id": inbox_id,
-        }
     if target_node is not None and target_node != local_node and host_deliver is not None:
         res = await host_deliver(
             target_node=target_node,
@@ -478,37 +332,23 @@ async def cluster_send_message(
             kind="chat",
             payload_json=payload_json,
         )
-        return {
-            "delivered": True,
-            "queued": False,
-            "kind": "cluster",
-            "host": target_node,
-            "agent_alias": alias,
-            "agent_uuid": str(cluster_uuid),
-            "inbox_id": res.get("inbox_id"),
-        }
+        inbox_id = res.get("inbox_id")
+        return inbox_id if isinstance(inbox_id, int) and not isinstance(inbox_id, bool) else None
     raise RuntimeError(
         f"Cannot route message to remote host {target_node}: peer delivery unavailable"
     )
-
-
-def _known_spawner(spawner: ExternalAgentRecord | None) -> UUID:
-    if spawner is None:
-        raise LookupError("Unknown spawning external agent")
-    return UUID(spawner.uuid)
 
 
 async def cluster_spawn_agent(
     *,
     births: ManagedBirthService,
     params: Mapping[str, object],
-    spawner: ExternalAgentRecord | None,
+    spawner_uuid: UUID,
     local_node: str,
     provider_roster: Mapping[UUID, Harness],
     agent_calls: AgentPeerCalls | None,
     resolve_fork_parent: Callable[[int | str], UUID],
 ) -> dict[str, object]:
-    spawner_uuid = _known_spawner(spawner)
     raw = dict(params)
     fork_from = raw.pop("fork_from", None)
     if isinstance(raw.get("harness"), str):

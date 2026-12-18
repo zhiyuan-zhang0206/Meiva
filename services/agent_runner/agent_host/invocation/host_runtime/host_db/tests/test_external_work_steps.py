@@ -129,11 +129,9 @@ def test_runtime_state_and_subagents_peer_sync_convergence(tmp_path: Path) -> No
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009042"))
 
     with host_db_connection(db_a) as conn_a:
-        _ = store.claim_identity(
+        _ = store.register_agent(
             conn_a,
-            client_name="agy-runtime-peer",
             label="Agy 18",
-            harness="antigravity",
             connected_host="mini",
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: agent_uuid,

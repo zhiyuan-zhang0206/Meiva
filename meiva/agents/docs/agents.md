@@ -20,12 +20,12 @@ Agents move between working and idle. Report results and end the turn when work 
 ### Communication
 - `send_message(agent_id, content)` — send a message to a peer agent and wake it if idle. The call returns without waiting for a reply.
 - Slash commands: send `/name <command>` as the message text to invoke a command the peer accepts. One message may invoke several (`/a … /b …`) — the receiver expands the whole chain in order inside that single message. Every command expands the same way; no combination is special-cased or refused.
-- `get_last_message(agent_id) → str | None` — read the last AI message text from the agent (None if none).
+- `get_last_message(agent_id) → AgentMessageRow` — returns the peer row and its most recent text, if any.
 
 ### Discovery
-- `list_agents(*, display_to_user=None, query="", before_id=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact ID. `display_to_user=True` returns visible agents, `False` returns hidden agents, and `None` returns both. Continue with `next_cursor` and the same filters; no implicit traversal.
-- `get_status(agent_id) → Literal["running", "idling"]` — current status read directly by ID, independent of directory pages.
-Use `AgentRow.spawner` for the recorded spawner (`agent:<id>` for agent spawns).
+- Directory rows use `uuid`, `alias`, and `label` for every peer.
+- `list_agents(*, display_to_user=None, query="", before_alias=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact alias or UUID. `display_to_user=True` returns visible agents, `False` returns hidden agents, and `None` returns both. Continue with `next_cursor` and the same filters; no implicit traversal.
+- `get_status(agent_id) → AgentStatusRow` — returns the peer row and its current status by alias or UUID.
 
 ### Host runtime
 
@@ -40,7 +40,7 @@ runtime. When using `interrupt` across an uncertain response, retain the same
 
 ### Data Types
 - `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive ID cursor, or None at the end)
-- `AgentRow`: agent_id, label, status, machine, spawner, last_active_at, display_to_user
+- `AgentRow` exposes the peer UUID, alias, and label.
   Relative-age display: [Agent and open-task relative ages](relative-age.md).
   Status is `"running"` or `"idling"`. Legacy `"terminated"` rows read as `"idling"`. The Gateway API and CLI JSON carry the full operator metadata.
 

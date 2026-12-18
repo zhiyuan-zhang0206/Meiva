@@ -47,36 +47,23 @@ def test_external_agent_identity_inbox_replies_and_peer_sync(tmp_path: Path) -> 
 
     with host_db_connection(db_a) as conn:
         with pytest.raises(ValueError, match="non-empty label"):
-            _ = store.claim_identity(
+            _ = store.register_agent(
                 conn,
-                client_name="claude-duet",
                 label="   ",
-                harness="claude_duet",
                 connected_host="mini",
                 now="2026-12-15T12:00:00Z",
                 allocate_uuid=lambda: next(ids),
             )
-        first = store.claim_identity(
+        first = store.register_agent(
             conn,
-            client_name="claude-duet",
             label="Claude Duet",
-            harness="claude_duet",
             connected_host="mini",
             now="2026-12-15T12:00:00Z",
             allocate_uuid=lambda: next(ids),
         )
-        reclaimed = store.claim_identity(
-            conn,
-            client_name="claude-duet",
-            label="Claude Duet",
-            harness="claude_duet",
-            connected_host="air",
-            now="2026-12-15T12:01:00Z",
-            allocate_uuid=lambda: next(ids),
-        )
-        assert (reclaimed.alias, reclaimed.uuid) == (first.alias, first.uuid)
-        assert reclaimed.alias == 1
-        assert reclaimed.connected_host == "air"
+        returning = store.get_by_uuid(conn, first.uuid)
+        assert returning is not None and returning.alias == 1
+        assert returning.connected_host == "mini"
 
         item, created = store.enqueue_inbox(
             conn,
@@ -134,7 +121,7 @@ def test_external_agent_identity_inbox_replies_and_peer_sync(tmp_path: Path) -> 
         )
         assert applied == len(events)
         synced = store.get_by_alias(conn_b, first.alias)
-        assert synced is not None and synced.uuid == first.uuid and synced.connected_host == "air"
+        assert synced is not None and synced.uuid == first.uuid and synced.connected_host == "mini"
         assert len(store.read_inbox(conn_b, first.uuid, unread_only=False)) == 1
         latest_reply = store.read_latest_reply(conn_b, first.uuid)
         assert latest_reply is not None and latest_reply.content == reply.content
@@ -217,11 +204,9 @@ def test_update_label_validation_and_peer_sync(tmp_path: Path) -> None:
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009020"))
 
     with host_db_connection(db_a) as conn:
-        created = store.claim_identity(
+        created = store.register_agent(
             conn,
-            client_name="codex-ext",
             label="Codex Initial",
-            harness="codex",
             connected_host="mini",
             now="2026-12-15T12:00:00Z",
             allocate_uuid=lambda: agent_uuid,
@@ -496,7 +481,7 @@ def test_external_questions_conflicts_and_open_cap(tmp_path: Path) -> None:
             )
 
 
-def test_claim_identity_allocates_smallest_unused_alias(tmp_path: Path) -> None:
+def test_registration_allocates_smallest_unused_alias(tmp_path: Path) -> None:
     db_path = ensure_host_db(tmp_path / "state")
     store = ExternalAgentStore()
     uuids = iter(
@@ -514,41 +499,29 @@ def test_claim_identity_allocates_smallest_unused_alias(tmp_path: Path) -> None:
             "INSERT INTO peer_agent_summary_cache (agent_id, agent_uuid, host, updated_at, synced_at) "
             "VALUES (2, 'peer-2', 'air', '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z')"
         )
-        first = store.claim_identity(
+        first = store.register_agent(
             conn,
-            client_name="client-one",
             label="One",
-            harness="claude",
             connected_host="mini",
             now="2026-12-15T12:01:00Z",
             allocate_uuid=lambda: next(uuids),
         )
         assert first.alias == 3
 
-        second = store.claim_identity(
+        second = store.register_agent(
             conn,
-            client_name="client-two",
-            label="Two",
-            harness="codex",
+            label="One",
             connected_host="mini",
             now="2026-12-15T12:02:00Z",
             allocate_uuid=lambda: next(uuids),
             used_aliases=(4, 5),
         )
-        assert second.alias == 6
+        assert second.alias == 6 and second.uuid != first.uuid
 
-        reclaimed = store.claim_identity(
-            conn,
-            client_name="client-one",
-            label="One Updated",
-            harness="claude",
-            connected_host="air",
-            now="2026-12-15T12:03:00Z",
-            allocate_uuid=lambda: next(uuids),
+        updated = store.update_label(
+            conn, agent_uuid=first.uuid, label="One Updated", now="2026-12-15T12:03:00Z"
         )
-        assert (reclaimed.uuid, reclaimed.alias) == (first.uuid, 3)
-        assert reclaimed.label == "One Updated"
-        assert reclaimed.connected_host == "air"
+        assert (updated.uuid, updated.alias, updated.label) == (first.uuid, 3, "One Updated")
 
 
 def test_external_agents_allows_shared_alias(tmp_path: Path) -> None:
@@ -583,21 +556,6 @@ def test_external_agents_allows_shared_alias(tmp_path: Path) -> None:
         assert "uuid-1" in str(err) and "uuid-2" in str(err) and "UUID" in str(err)
 
 
-def test_principal_identity_binding_upsert_and_lookup(tmp_path: Path) -> None:
-    db_path = ensure_host_db(tmp_path / "state")
-    store = ExternalAgentStore()
-    with host_db_connection(db_path) as conn:
-        assert store.get_principal_identity(conn, "oauth:client-1") is None
-        store.bind_principal_identity(
-            conn, principal="oauth:client-1", agent_uuid="uuid-1", now="2026-12-15T12:00:00Z"
-        )
-        assert store.get_principal_identity(conn, "oauth:client-1") == "uuid-1"
-        store.bind_principal_identity(
-            conn, principal="oauth:client-1", agent_uuid="uuid-2", now="2026-12-15T12:05:00Z"
-        )
-        assert store.get_principal_identity(conn, "oauth:client-1") == "uuid-2"
-
-
 def test_external_inbox_quote_syncs(tmp_path: Path) -> None:
     db_a = ensure_host_db(tmp_path / "a")
     db_b = ensure_host_db(tmp_path / "b")
@@ -606,11 +564,9 @@ def test_external_inbox_quote_syncs(tmp_path: Path) -> None:
         '{"source_item_id":"host-live:ext-q-1:0:1:1","role":"assistant","text":"Earlier reply"}'
     )
     with host_db_connection(db_a) as conn_a:
-        ext = store.claim_identity(
+        ext = store.register_agent(
             conn_a,
-            client_name="claude-quote",
             label="Duet",
-            harness="claude_duet",
             connected_host="mini",
             now="2026-12-16T00:00:00Z",
             allocate_uuid=lambda: "ext-q-1",

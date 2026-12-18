@@ -52,7 +52,7 @@ class _ParsedBridgeArgs(BaseModel):
     token_file: Path | None = None
     token: str | None = None
     agent_alias: int | None = None
-    client_name: str | None = None
+    agent_uuid: str | None = None
     label: str | None = None
     session_id: str
     transcript_path: Path | None = None
@@ -88,10 +88,10 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument("--token", help="Literal Meiva bearer token (prefer --token-file).")
     _ = parser.add_argument("--agent-alias", type=int, help="Existing Meiva external agent alias.")
     _ = parser.add_argument(
-        "--client-name",
-        help="Client name sent to claim_identity when allocating a new external agent identity.",
+        "--agent-uuid",
+        help="UUID of an existing Meiva agent.",
     )
-    _ = parser.add_argument("--label", help="Optional label passed to claim_identity.")
+    _ = parser.add_argument("--label", help="Label for registering a new Meiva agent.")
     _ = parser.add_argument(
         "--session-id",
         "--conversation-id",
@@ -153,12 +153,6 @@ def _resolve_transcript_path(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
     )
 
 
-def _resolve_client_name(args: _ParsedBridgeArgs) -> str:
-    if args.client_name is not None and args.client_name.strip():
-        return args.client_name.strip()
-    return f"{args.provider}-bridge"
-
-
 def _make_token_provider(args: _ParsedBridgeArgs, environ: Mapping[str, str]) -> Callable[[], str]:
     token_file = args.token_file
     if token_file is not None:
@@ -181,13 +175,7 @@ def _make_token_provider(args: _ParsedBridgeArgs, environ: Mapping[str, str]) ->
 def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> tuple[Path, str]:
     if args.token_file is None:
         raise ValueError("--install-launchd requires --token-file")
-    agent_id: int | str = (
-        args.agent_alias if args.agent_alias is not None else _resolve_client_name(args)
-    )
-    explicit_client = args.client_name.strip() if args.client_name else ""
-    client_name: str | None = (
-        explicit_client or None if args.agent_alias is not None else _resolve_client_name(args)
-    )
+    agent_id = args.agent_uuid or args.agent_alias
     label_arg = args.label.strip() if args.label and args.label.strip() else None
     host_home = ctx.home_dir / ".meiva" / "host"
     entry = node_entry_script(host_home)
@@ -206,14 +194,13 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> tuple[Pa
         agent_id=agent_id,
         session_id=args.session_id,
         state_dir=args.state_dir,
-        client_name=client_name,
         label=label_arg,
         transcript_path=args.transcript_path,
         endpoint=args.ls_address,
         start_from_end=args.from_end,
     )
     target = install_launchd_plist(options, launch_agents_dir=launch_dir)
-    return target, plist_label(args.provider, agent_id)
+    return target, plist_label(args.provider, agent_id or args.state_dir.name)
 
 
 async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
@@ -232,11 +219,10 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
                 app_data_dir=ctx.home_dir / ".gemini" / "antigravity",
             )
         )
-        client_name = _resolve_client_name(args)
         config = ExternalBridgeConfig(
             mcp_url=args.mcp_url,
             agent_alias=args.agent_alias,
-            client_name=client_name,
+            agent_uuid=args.agent_uuid,
             label=args.label,
             session_id=args.session_id,
             transcript_path=transcript_path,
@@ -249,7 +235,6 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
             mcp_url=args.mcp_url,
             token_provider=token_provider,
             http_client=http_client,
-            client_name=client_name,
         )
         state_store = BridgeStateStore(args.state_dir / "bridge_state.json")
         service = ExternalBridgeService(
@@ -266,6 +251,8 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
     ns = build_parser().parse_args(list(argv))
     args = _ParsedBridgeArgs.model_validate(vars(ns))
+    if args.agent_uuid is not None and args.agent_alias is not None:
+        raise ValueError("Choose --agent-uuid or --agent-alias")
     if args.load and not args.install_launchd:
         raise ValueError("--load requires --install-launchd")
     if args.install_launchd:

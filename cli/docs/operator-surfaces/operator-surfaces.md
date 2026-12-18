@@ -18,8 +18,8 @@
   timeline sender names, the agent-facing `list_agents` and the agent's own ID note; `""`
   clears it. The host that runs the agent is the only writer: the gateway routes the call there
   (this node, a peer through its operator relay, or the External MCP bridge), so another node's
-  roster shows the new label from the next read. An external agent's own MCP `set_label` and
-  its `claim_identity` on reconnect write the same field, and the last write wins. The label is
+  roster shows the new label from the next read. The agent can update the same field with
+  MCP `set_label(caller, label)`, where `caller` is its UUID. The last write wins. The label is
   at most 256 printable characters; the command prints `uuid / label` as the host stored it.
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
   agent's runtime for subsequent turns (`--clear` restores the birth configuration), and

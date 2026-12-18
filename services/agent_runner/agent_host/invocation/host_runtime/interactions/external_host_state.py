@@ -14,7 +14,6 @@ from uuid import UUID
 import httpx
 
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, NotCurrentHostError
-from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
@@ -60,29 +59,6 @@ def external_sender_context(
             {"external_sender": {"alias": from_alias}}, separators=(",", ":")
         )
     return EXTERNAL_MCP_PRINCIPAL.value, None
-
-
-def external_directory_rows(
-    ext_list: Sequence[ExternalAgentRecord], now: datetime
-) -> tuple[AgentDirectoryRow, ...]:
-    rows: list[AgentDirectoryRow] = []
-    for ext in ext_list:
-        try:
-            last_dt = datetime.fromisoformat(ext.last_seen_at.replace("Z", "+00:00"))
-        except ValueError:
-            last_dt = now
-        rows.append(
-            AgentDirectoryRow(
-                agent_id=ext.alias,
-                label=ext.label,
-                status="running" if ext.status == "running" else "idling",
-                spawner=ext.harness,
-                machine=ext.connected_host,
-                last_active_at=last_dt,
-                display_to_user=True,
-            )
-        )
-    return tuple(rows)
 
 
 def _collect_cluster_alias_candidates(

@@ -8,7 +8,6 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.agents.history.live_timeline import LiveTimelineEntry
-from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalAgentStore,
     WorkStepInput,
@@ -34,11 +33,9 @@ def _served(conn: Connection, agent: str) -> list[dict[str, object]]:
 def _register_external_agent(store: ExternalAgentStore, db_path: Path) -> str:
     ext_uuid = str(UUID(int=901))
     with host_db_connection(db_path) as conn:
-        rec = store.claim_identity(
+        rec = store.register_agent(
             conn,
-            client_name="agy-remote",
             label="Agy Remote",
-            harness=Harness.ANTIGRAVITY.value,
             connected_host="workstation-1",
             now="2026-12-15T12:00:00Z",
             allocate_uuid=lambda: ext_uuid,

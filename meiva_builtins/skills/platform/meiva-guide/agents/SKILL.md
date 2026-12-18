@@ -43,8 +43,8 @@ Agent-to-agent and external-to-agent communication:
 
 - **Inside a Meiva agent (SDK):** `meiva.agents.send_message(agent_id, content)` —
   accept a message and wake the target if idle, without waiting for a reply. Use
-  `list_agents(query=...)` to find agents by label or exact ID. Each row's
-  `spawner` names its recorded spawner.
+  `list_agents(query=...)` to find agents by label, alias, or UUID. Its rows show
+  the same three fields for every peer.
 - **From a shell (human operator or external coding agent):** use the host's
   `meiva` CLI (`meiva agents ls`, `meiva agents timeline <agent_id> [--limit N] [--after-id ID]`,
   and `meiva agents send <agent_id> "<content>" --new-operation`).

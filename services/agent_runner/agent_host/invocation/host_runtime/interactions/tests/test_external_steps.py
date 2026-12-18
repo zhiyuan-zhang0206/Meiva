@@ -155,8 +155,8 @@ async def test_external_mcp_set_steps_persists_reads_via_http_and_publishes_watc
         claimed = await _mcp_call(
             client,
             2,
-            "claim_identity",
-            {"client_name": "duet-steps", "label": "Duet Steps", "harness": "claude_duet"},
+            "register_agent",
+            {"label": "Duet Steps"},
             sess_hdrs,
         )
         assert claimed["isError"] is False
@@ -175,10 +175,11 @@ async def test_external_mcp_set_steps_persists_reads_via_http_and_publishes_watc
             3,
             "set_steps",
             {
+                "caller": str(ext_uuid),
                 "steps": [
                     {"title": "Audit MCP", "status": "in_progress"},
                     {"title": "Wire UI", "status": "pending"},
-                ]
+                ],
             },
             sess_hdrs,
         )
@@ -214,11 +215,12 @@ async def _assert_update_and_clear(
         4,
         "set_steps",
         {
+            "caller": str(ext_uuid),
             "steps": [
                 {"title": "Audit MCP", "status": "done"},
                 {"title": "Wire UI", "status": "pending"},
                 {"title": "Await deploy", "status": "blocked", "blocked_reason": "Needs approval"},
-            ]
+            ],
         },
         sess_hdrs,
     )
@@ -235,7 +237,9 @@ async def _assert_update_and_clear(
 
     t2 = t1 + timedelta(minutes=1)
     now_box[0] = t2
-    cleared = await _mcp_call(client, 5, "set_steps", {"steps": []}, sess_hdrs)
+    cleared = await _mcp_call(
+        client, 5, "set_steps", {"caller": str(ext_uuid), "steps": []}, sess_hdrs
+    )
     assert cleared["isError"] is False
     assert await _read_http_steps(bridge, ext_uuid) == AgentStepsSnapshot(
         steps=[], updated_at=t2, max_visible_items=6
@@ -245,36 +249,16 @@ async def _assert_update_and_clear(
     assert json.loads(json.dumps({"ok": True})) == {"ok": True}
 
 
-async def test_antigravity_bridge_oauth_immutability_status_transitions_and_subscription_guard(
+async def test_antigravity_bridge_identity_refresh_status_transitions_and_subscription_guard(
     tmp_path: Path,
 ) -> None:
     now_box = [datetime(2026, 12, 16, 10, 0, tzinfo=UTC)]
     bridge, _app = _setup_bridge(tmp_path, now_box)
-    claimed = await bridge.claim_identity(
-        "agy-oauth-client",
-        "AGY OAuth",
-        "antigravity",
-        principal="oauth:agy-client-1",
-    )
+    claimed = await bridge.register_agent("AGY OAuth")
     agent_uuid = str(claimed["uuid"])
-    assert claimed["harness"] == "antigravity"
-    assert claimed["status"] == "online"
-
-    refreshed = await bridge.claim_identity(
-        "agy-oauth-client",
-        "AGY OAuth Updated",
-        "antigravity",
-        principal="oauth:agy-client-1",
-    )
-    assert refreshed["uuid"] == agent_uuid
-
-    with pytest.raises(ValueError, match="already bound"):
-        _ = await bridge.claim_identity(
-            "someone-else",
-            "Hijack",
-            "antigravity",
-            principal="oauth:agy-client-1",
-        )
+    assert set(claimed) == {"uuid", "alias", "label"}
+    refreshed = await bridge.set_label(agent_uuid, "AGY Updated")
+    assert refreshed["agent_uuid"] == agent_uuid
 
     _ = await bridge.report_work_steps(
         agent_uuid,

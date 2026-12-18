@@ -23,7 +23,8 @@ from base.agents.incarnation.host_sdk import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
     HOST_SDK_REQUEST,
-    AgentDirectoryRead,
+    AgentDirectoryRow,
+    AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
     AllocateShellSession,
@@ -203,7 +204,11 @@ class HostSDKServer:
         return tuple(
             name
             for name in ("list_agents", "get_status", "get_last_message", "interrupt")
-            if (self._directory is not None if name == "list_agents" else point_calls)
+            if (
+                (self._directory is not None or self._external_bridge is not None)
+                if name == "list_agents"
+                else point_calls
+            )
         )
 
     @contextmanager
@@ -305,25 +310,22 @@ class HostSDKServer:
         if self._delivery is None:
             raise NotCurrentHostError("This host has no agent delivery configured")
         target = request.target
+        self._require_active(launch)
+        bridge = self._external_bridge
+        if (
+            bridge is not None
+            and bridge.deliver_to_external(
+                target,
+                OriginPrincipal(f"agent:{agent}"),
+                request.content,
+                OperationKey(request.operation_key),
+            )
+            is not None
+        ):
+            return SendAccepted()
         if isinstance(target, int):
-            # An external agent's number may also be in the imported alias map; its messages go
-            # to its external inbox, never to an agent outbox no host can deliver.
-            bridge = self._external_bridge
-            if (
-                bridge is not None
-                and bridge.deliver_to_external(
-                    target,
-                    OriginPrincipal(f"agent:{agent}"),
-                    request.content,
-                    OperationKey(request.operation_key),
-                )
-                is not None
-            ):
-                self._require_active(launch)
-                return SendAccepted()
             resolved = self._resolve_agent_number(target)
             if resolved is None:
-                self._require_active(launch)
                 return HostSDKRefusal(reason="unknown_alias")
             target = resolved
         _ = self._delivery.enqueue(
@@ -451,15 +453,22 @@ class HostSDKServer:
             launch.disabled, "agents.list_agents"
         ):
             return HostSDKRefusal(reason="unauthorized")
-        if directory is None:
+        bridge = self._external_bridge
+        if directory is None and bridge is None:
             return HostSDKRefusal(reason="cluster_unavailable")
         require = partial(self._require_active, launch)
         await asyncio.to_thread(require)
-        result = await directory.read_collaborators(request)
-        if isinstance(result, AgentDirectoryRead) and self._external_bridge is not None:
-            ext_rows = await asyncio.to_thread(self._external_bridge.list_external_directory_rows)
-            if ext_rows and request.before_id is None:
-                result = result.model_copy(update={"agents": (*result.agents, *ext_rows)})
+        if bridge is not None:
+            result = await bridge.read_agent_directory(
+                display_to_user=request.display_to_user,
+                query=request.query,
+                before_alias=request.before_alias,
+                limit=request.limit,
+            )
+        elif directory is not None:
+            result = await directory.read_collaborators(request)
+        else:
+            return HostSDKRefusal(reason="cluster_unavailable")
         await asyncio.to_thread(require)
         return result
 
@@ -517,20 +526,14 @@ class HostSDKServer:
         if not isinstance(launch, LaunchSession) or not sdk_allowed(launch.disabled, method):
             return HostSDKRefusal(reason="unauthorized")
         await asyncio.to_thread(self._require_active, launch)
-        if self._external_bridge is not None:
-            if isinstance(request, ReadAgentStatus):
-                ext_status = await asyncio.to_thread(
-                    self._external_bridge.read_external_status, request.target
-                )
-                if ext_status is not None:
-                    return AgentStatusRead(status=ext_status)
-            if isinstance(request, ReadAgentLastMessage):
-                found, text = await asyncio.to_thread(
-                    self._external_bridge.read_external_last_message, request.target
-                )
-                if found:
-                    return AgentLastMessageRead(text=text)
-        target = self._resolve_agent_number(request.target)
+        bridge = self._external_bridge
+        if bridge is not None:
+            result = await self._bridge_agent_call(launch, request, bridge)
+            if result is not None:
+                return result
+        target = request.target
+        if isinstance(target, int):
+            target = self._resolve_agent_number(target)
         if target is None:
             return HostSDKRefusal(reason="unknown_alias")
         if self._peer_calls is None:
@@ -538,9 +541,45 @@ class HostSDKServer:
         result = await self._peer_calls.call(
             launch.agent, target, request, partial(self._require_registered, launch)
         )
-        if not isinstance(request, InterruptAgent):
+        if isinstance(result, AgentStatusRead | AgentLastMessageRead):
             await asyncio.to_thread(self._require_active, launch)
+            row = AgentDirectoryRow(uuid=str(target), alias=self._agent_number(target), label=None)
+            return result.model_copy(update={"agent": row})
         return result
+
+    async def _bridge_agent_call(
+        self, launch: LaunchSession, request: HostAgentCall, bridge: HostExternalMcpBridge
+    ) -> HostSDKResult | HostSDKRefusal | None:
+        target = request.target if isinstance(request.target, int) else str(request.target)
+        if isinstance(request, ReadAgentStatus):
+            row = await bridge.read_peer_status(target)
+            return AgentStatusRead(
+                status=row.status,
+                agent=AgentDirectoryRow(
+                    uuid=row.uuid,
+                    alias=row.alias,
+                    label=row.label,
+                ),
+            )
+        if isinstance(request, ReadAgentLastMessage):
+            row = await bridge.read_peer_message(target)
+            return AgentLastMessageRead(
+                text=row.text,
+                agent=AgentDirectoryRow(
+                    uuid=row.uuid,
+                    alias=row.alias,
+                    label=row.label,
+                ),
+            )
+        operation_key = request.operation_key or f"interrupt:{bridge.allocate_uuid()}"
+        inbox_id = await asyncio.to_thread(
+            bridge.deliver_to_external,
+            request.target,
+            OriginPrincipal(f"agent:{launch.agent}"),
+            request.message,
+            OperationKey(operation_key),
+        )
+        return AgentInterruptResult(interrupted=False) if inbox_id is not None else None
 
     async def _capability(
         self, launch: LaunchSession | ScheduleProcess, request: HostCapabilityCall
