@@ -893,6 +893,9 @@ root = "scripts/lint/diagnostics/tests"
 root = "scripts/lint/locks/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "scripts/lint/ratchets/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "scripts/lint/tests"
 
 [[tool.pyright.executionEnvironments]]

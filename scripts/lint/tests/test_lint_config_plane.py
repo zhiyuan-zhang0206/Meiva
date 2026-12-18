@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from scripts.lint import config_plane as _lint
+from scripts.lint.ratchets import count_ratchet as _ratchet
 
 _EMPTY: dict[str, dict[str, int]] = {kind: {} for kind in _lint.KINDS}
 
@@ -25,7 +26,7 @@ def _repo(tmp_path: Path, files: dict[str, str], baseline: dict[str, dict[str, i
     _git(tmp_path, "init", "-q", "-b", "main")
     _git(tmp_path, "config", "user.email", "lint@example.invalid")
     _git(tmp_path, "config", "user.name", "lint")
-    for path, text in {**files, _lint.BASELINE: json.dumps(baseline)}.items():
+    for path, text in {**files, _lint.RATCHET.baseline: json.dumps(baseline)}.items():
         target = tmp_path / path
         target.parent.mkdir(parents=True, exist_ok=True)
         _ = target.write_text(text, encoding="utf-8")
@@ -92,7 +93,9 @@ def test_an_unrecorded_shrink_fails_until_the_baseline_is_rewritten(tmp_path: Pa
     _ = (root / "svc/a.py").write_text("x = 1\n", encoding="utf-8")
     assert _lint.main([], repo_root=root, base_ref="HEAD") == 1
     assert _lint.main(["--write-baseline"], repo_root=root, base_ref="HEAD") == 0
-    recorded = _lint.parse_baseline((root / _lint.BASELINE).read_text(encoding="utf-8"), "test")
+    recorded = _ratchet.parse_baseline(
+        _lint.RATCHET, (root / _lint.RATCHET.baseline).read_text(encoding="utf-8"), "test"
+    )
     assert recorded["base-config-import"] == {}
 
 
@@ -114,14 +117,18 @@ def test_a_moved_reader_keeps_the_total(tmp_path: Path) -> None:
 
 def test_the_baseline_names_exactly_the_kinds(tmp_path: Path) -> None:
     root = _repo(tmp_path, {"svc/a.py": "x = 1\n"}, _EMPTY)
-    _ = (root / _lint.BASELINE).write_text(json.dumps({"base-config-import": {}}), encoding="utf-8")
+    _ = (root / _lint.RATCHET.baseline).write_text(
+        json.dumps({"base-config-import": {}}), encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="exactly the kinds"):
         _ = _lint.main([], repo_root=root, base_ref="HEAD")
 
 
 def test_the_repository_baseline_matches_the_tree() -> None:
-    measured = _lint.measure(_lint.REPO_ROOT)
-    baseline = _lint.parse_baseline(
-        (_lint.REPO_ROOT / _lint.BASELINE).read_text(encoding="utf-8"), _lint.BASELINE
+    measured = _ratchet.measure(_lint.RATCHET, _lint.REPO_ROOT)
+    baseline = _ratchet.parse_baseline(
+        _lint.RATCHET,
+        (_lint.REPO_ROOT / _lint.RATCHET.baseline).read_text(encoding="utf-8"),
+        _lint.RATCHET.baseline,
     )
-    assert _lint.tree_problems(measured, baseline) == []
+    assert _ratchet.tree_problems(_lint.RATCHET, measured, baseline) == []

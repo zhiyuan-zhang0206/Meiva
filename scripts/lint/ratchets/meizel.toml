@@ -1,0 +1,8 @@
+exports = ["count_ratchet.py"]
+
+[uses]
+"vocabulary.py" = ["count_ratchet.py"]
+"tests" = ["count_ratchet.py", "vocabulary.py"]
+
+[roots]
+"vocabulary.py" = { kinds = ["environ", "argv"], why = "LINT_STRUCTURE_BASELINE_BASE is a live per-invocation CI input naming the comparison commit, and the __main__ guard reads argv[1:] once and hands it to main" }
