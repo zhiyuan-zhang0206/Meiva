@@ -733,8 +733,9 @@ file, so a restart by signal keeps stale ones.
 
 The peer fleet deploy (`python -m scripts.host_ops.host_deploy fleet`, see the
 [runbook](../../../../../docs/conventions/runbook.md#updating-a-networked-cluster)) derives the host
-plist inside prepare: the staged release runs its own `host preflight`, which writes
-`state/deploy-runs/<release>.host.plist` and keeps the installed interpreter and `PATH`. The
+plist inside prepare: the staged release checks that it can read the host bootstrap and
+placement roster, then its `host preflight` writes `state/deploy-runs/<release>.host.plist`
+with the installed interpreter and `PATH`. Agent provider settings are validated by the runtime. The
 transient updater installs that plist and the release's entrypoints after the flip and reloads the
 host through `bootout` and `bootstrap` whenever it restarts the host, and also when only the plist
 or launchd's loaded arguments differ. A rollback restores the replaced files and reloads the same

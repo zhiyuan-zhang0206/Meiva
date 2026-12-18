@@ -1,13 +1,11 @@
-exports = ["__init__.py", "cli.py", "contracts.py", "deploy_report.py", "fleet.py", "fleet_config.py", "fleet_services.py", "node_deploy.py", "node_entry.py", "owner_only.py", "plist.py", "web_entry.py"]
+exports = ["__init__.py", "cli.py", "contracts.py", "deploy_report.py", "fleet.py", "fleet_config.py", "node_deploy.py", "node_entry.py", "owner_only.py", "plist.py", "web_entry.py"]
 
 [uses]
-"fleet_config.py" = ["fleet_services.py"]
 "__init__.py" = ["contracts.py", "fleet.py", "node_deploy.py", "plist.py"]
 "__main__.py" = ["cli.py"]
 "cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py", "plist.py"]
 "deploy_report.py" = ["contracts.py", "fleet_config.py"]
 "fleet.py" = ["fleet_config.py"]
-"plist.py" = ["fleet_config.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }

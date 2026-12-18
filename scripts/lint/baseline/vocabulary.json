@@ -567,7 +567,6 @@
     "scripts/codegen/web_schemas/inspector.py": 2,
     "scripts/content_lint/lint_no_domain_owner.py": 1,
     "scripts/host_ops/check_worktree_remove.py": 1,
-    "scripts/host_ops/host_deploy/fleet_services.py": 1,
     "scripts/host_ops/onboarding/harness_onboarding.py": 6,
     "scripts/host_ops/onboarding/hostfs.py": 2,
     "scripts/host_ops/onboarding/transport.py": 1,

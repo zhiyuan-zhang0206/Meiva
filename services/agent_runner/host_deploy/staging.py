@@ -276,7 +276,6 @@ async def prepare_peer_release(
         extra={
             "cache_hits": list(outcome.cache_hits),
             "bundle_kind": kind,
-            "changed_paths_count": outcome.changed_paths_count,
         }
     )
     result = DeployResult(
@@ -295,7 +294,6 @@ async def prepare_peer_release(
             "commit_sha": announcement.commit_sha,
             "bundle_kind": kind,
             "cache_hits": list(outcome.cache_hits),
-            "changed_paths_count": outcome.changed_paths_count,
         },
     )
     return result

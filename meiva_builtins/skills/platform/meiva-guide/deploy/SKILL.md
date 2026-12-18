@@ -60,10 +60,13 @@ checkout that contains the target commit:
 
 It reads the fleet deploy config (`--config`, default `~/.meiva/fleet-deploy.json`) and
 deploys all hosts named there in parallel through each host's peer API (`:18282`), with
-no ssh. The phases are not operator steps:
+no ssh. The config holds `controller_home` and a `hosts` map with peer addresses and rollout
+timeouts. Each peer reads its build settings from its own `host.json` and restarts services
+based on its installed units. The phases are not operator steps:
 
-1. **Prepare.** Every host stages the release while it keeps serving. If any host fails to
-   prepare, nothing switches.
+1. **Prepare.** Every host stages the release while it keeps serving. Prepare reads the host
+   bootstrap and placement roster and validates the derived host plist. The runtime validates
+   Agent provider settings. If any host fails to prepare, nothing switches.
 2. **Activate.** Every host switches `current` to the release and restarts. Each host's
    updater waits for the controller's commit and rolls itself back if it sees failed health
    or gets no commit within its timeout.

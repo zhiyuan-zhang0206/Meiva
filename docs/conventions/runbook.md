@@ -228,9 +228,15 @@ controller's own host included. No host is reached over ssh:
 python -m scripts.host_ops.host_deploy fleet --ref <sha>
 ```
 
-Every host prepares while serving (it fetches the release, builds, and runs the staged
-release's own `host preflight` to derive and validate the host plist). Claude Code uses the
-user's default login when an agent runs. If any prepare fails, nothing switches. Then every host
+The fleet config holds `controller_home` and a `hosts` map. Each host can override its
+`node_name`, `peer_url`, `drain_timeout_s`, `health_timeout_s`, `web_health_timeout_s` or
+`force`. An optional `name` must match the map key. Each peer uses its own `host.json`
+deploy settings and discovers its installed units.
+
+Every host prepares while serving. It fetches and builds the release, checks that the
+host bootstrap and placement roster can be read, and runs the staged release's
+`host preflight` to derive and validate the host plist. Agent provider settings are checked
+by the host runtime. If any prepare fails, nothing switches. Then every host
 activates, and each host's updater rolls itself back on failed health or when no commit
 arrives within its timeout (the slowest host's drain and health timeouts plus 120 s). The
 controller commits only when all hosts are healthy, otherwise it tells all hosts to roll

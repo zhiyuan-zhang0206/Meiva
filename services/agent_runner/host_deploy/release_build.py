@@ -11,9 +11,7 @@ from base.native_process.loaded_commit import read_release_record
 from .config import LocalDeployConfig
 from .contracts import HostLayout, SubprocessRunner
 from .deploy_timings import StageRecorder
-from .fs_ops import read_symlink_target
 from .git_store import (
-    diff_release_paths,
     fetch_and_materialize_worktree,
     release_ref,
     remove_release_worktree,
@@ -28,7 +26,6 @@ from .wire import ReleaseAnnouncement
 class BuildOutcome:
     release_dir: Path
     cache_hits: tuple[str, ...]
-    changed_paths_count: int | None
 
 
 def base_release_available(
@@ -213,18 +210,7 @@ def _build(
         if hit:
             cache_hits.append("web_build")
 
-    active = read_symlink_target(layout.current_link)
-    changed = diff_release_paths(
-        layout.host_home,
-        previous_release_id=active.name if active else None,
-        release_id=release_id,
-        run=run_subprocess,
-    )
-    return BuildOutcome(
-        release_dir=release_dir,
-        cache_hits=tuple(cache_hits),
-        changed_paths_count=None if changed is None else len(changed),
-    )
+    return BuildOutcome(release_dir, tuple(cache_hits))
 
 
 __all__ = ["BuildOutcome", "base_release_available", "build_release"]

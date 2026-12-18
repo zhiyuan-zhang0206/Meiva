@@ -49,8 +49,8 @@ _log = logging.getLogger(__name__)
 DEFAULT_HOST_LABEL: Final[str] = "com.meiva.agent-host"
 PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
-    "from services.agent_runner.agent_host.invocation.host_runtime.config import read_config; "
-    "read_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
+    "from services.agent_runner.agent_host.invocation.host_runtime.config import read_deploy_config; "
+    "read_deploy_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
 )
 
 
