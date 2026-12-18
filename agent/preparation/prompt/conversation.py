@@ -1,17 +1,11 @@
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
-from base.api_contracts.agent_contract import Harness
 
-from .live import SectionInputs, resolved_setting
+from .live import SectionInputs
 
 _VISIBILITY_SYNTAX = (
     f"{REPLY_VISIBILITY_RULE} Text with a missing or invalid prefix is folded into "
     "Details. A system note may ask you to resend it with a valid prefix. "
     "Tool calls without accompanying text, tool results and reasoning need no prefix."
-)
-
-_CLAUDE_CODE_VISIBILITY_WHY = (
-    "In Meiva, a terminal-style final summary follows the same visibility syntax as any "
-    "other assistant text."
 )
 
 _USER_ATTENTION = (
@@ -49,56 +43,15 @@ _FAST_ACK_OFF = (
 )
 
 
-_CODEX_USER_TONE = (
-    "Lead with the useful fact, conclusion or action. State what something is "
-    "and what the evidence supports. Use corrective framing such as 'not X, "
-    "but Y' only to correct a concrete misunderstanding raised by the user or "
-    "established in the conversation; otherwise state Y directly. Put scope, "
-    "conditions and uncertainty into the claim itself. Include a limitation "
-    "when it materially changes the interpretation, decision or next action, "
-    "and state it once beside the relevant claim. Once the positive statement "
-    "conveys the point, move on. Before sending, remove imagined contrasts, "
-    "repeated caveats and defensive lists of what the work is not. Preserve "
-    "substantive corrections, honest disagreement and factual uncertainty. "
-    "Apply this guidance in every language, including progress updates and reports."
-)
-
-_CODEX_GOAL_OWNERSHIP = (
-    "Carry the user's goal through the steps they authorized. When a requested step finishes, "
-    "check the result against the goal and carry out the next reversible step within scope. "
-    "Use your judgment for routine choices and carry forward the user's prior approval for "
-    "the same scope. When a material change in scope, cost, or risk needs the user's decision, "
-    "give your recommendation and the trade-off, and continue any independent work that is authorized. "
-    "Lead a user-facing update with the result and any decision the user needs to make. "
-    "Keep routine handoff receipts in working records."
-)
-
-
-def codex_handoff_section(inputs: SectionInputs) -> str:
-    if inputs.harness is not Harness.CODEX:
-        return ""
-    parts = ["# Working with the user in Codex", _CODEX_GOAL_OWNERSHIP]
-    if resolved_setting("prompt_user_tone_enabled", inputs):
-        parts.append(_CODEX_USER_TONE)
-    return "\n\n".join(parts)
-
-
 def user_reply_section(inputs: SectionInputs) -> str:
     return _reply_section(inputs)
 
 
-def harness_user_reply_section(inputs: SectionInputs) -> str:
-    return _reply_section(inputs, claude_code=inputs.harness is Harness.CLAUDE_CODE)
-
-
-def _reply_section(inputs: SectionInputs, *, claude_code: bool = False) -> str:
+def _reply_section(inputs: SectionInputs) -> str:
     prompt = inputs.slices.prompt
-    syntax = _VISIBILITY_SYNTAX
-    if claude_code:
-        syntax = f"{syntax}\n\n{_CLAUDE_CODE_VISIBILITY_WHY}"
     acknowledgement = _FAST_ACK_ON if prompt.fast_acknowledgement else _FAST_ACK_OFF
     return (
         "# Responding to the user\n\n"
-        f"## Visibility syntax\n\n{syntax}\n\n"
+        f"## Visibility syntax\n\n{_VISIBILITY_SYNTAX}\n\n"
         f"## When to surface to the user\n\n{_USER_ATTENTION}\n\n{acknowledgement}"
     )

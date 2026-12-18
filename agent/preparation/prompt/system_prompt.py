@@ -20,8 +20,6 @@ from ._base_prompt import (
 from ._codeact import codeact_section as codeact_section
 from .capabilities import capabilities_section, capability_index_is_empty
 from .conversation import (
-    codex_handoff_section,
-    harness_user_reply_section,
     user_reply_section,
 )
 from .history_dump_hint import workspace_section_hint
@@ -437,85 +435,3 @@ def build_system_prompt(
             parts.append(f"Knowledge cutoff: {cutoff}")
 
     return _join_prompt_parts(parts) + "\n"
-
-
-HARNESS_NATIVE_OVERLAP_NAMESPACES: frozenset[str] = frozenset({"cwd", "files", "shell", "web"})
-
-HARNESS_DEFAULT_SDK_EXPANSIONS: tuple[str, ...] = ("self",)
-
-HARNESS_EXCLUDED_PLUGIN_SECTIONS: frozenset[str] = frozenset({"coding_tools_section"})
-
-
-def harness_sdk_expand_section(inputs: SectionInputs) -> str:
-    from meiva.sdk_surface.help import HARNESS_HIDDEN_SELF_MEMBERS
-
-    wanted = [
-        path
-        for path in effective_sdk_expand(
-            (
-                *HARNESS_DEFAULT_SDK_EXPANSIONS,
-                *inputs.slices.read("agent", "sdk_expand_in_system_prompt"),
-            ),
-            disabled=inputs.live.view.disabled,
-        )
-        if path.split(".", 1)[0] not in HARNESS_NATIVE_OVERLAP_NAMESPACES
-    ]
-    if not wanted:
-        return ""
-    return render_expanded_reference(
-        wanted,
-        disabled=inputs.live.view.disabled,
-        model=inputs.slices.brain.llm_model,
-        catalog=inputs.catalog,
-        report=False,
-        extra_hidden_members=HARNESS_HIDDEN_SELF_MEMBERS,
-    )
-
-
-HARNESS_FRAMEWORK_SECTIONS: tuple[FrameworkSection, ...] = (
-    FrameworkSection(harness_sdk_expand_section, RANK_SDK_EXPAND),
-    FrameworkSection(keep_it_simple_section, RANK_KEEP_IT_SIMPLE),
-    FrameworkSection(harness_user_reply_section, RANK_USER_REPLY),
-    FrameworkSection(codex_handoff_section, RANK_USER_TONE),
-    FrameworkSection(user_tone_section, RANK_USER_TONE),
-    FrameworkSection(_output_conciseness_section, RANK_OUTPUT_CONCISENESS),
-    FrameworkSection(ui_delivery_section, RANK_UI_DELIVERY),
-    FrameworkSection(_action_caution_section, RANK_ACTION_CAUTION),
-    FrameworkSection(delegation_check_section, RANK_DELEGATION_CHECK),
-    FrameworkSection(_long_running_operation_section, RANK_LONG_RUNNING),
-    FrameworkSection(temporal_awareness_section, RANK_TEMPORAL_AWARENESS),
-    FrameworkSection(invest_in_the_future_section, RANK_INVEST_IN_THE_FUTURE),
-    FrameworkSection(_capabilities_section, RANK_CAPABILITIES),
-)
-
-
-def build_harness_system_prompt(
-    extensions: ExtensionRegistry,
-    slices: AgentSlices,
-    *,
-    agent_id: int | None,
-    catalog: ModelCatalog,
-    home: Path,
-    environ: Mapping[str, str],
-    harness: Harness | None = None,
-) -> str:
-    inputs = SectionInputs(
-        slices,
-        catalog,
-        read_live_sdk(slices.prompt, home=home, environ=environ),
-        harness=harness,
-    )
-    parts = _assemble_sections(
-        HARNESS_FRAMEWORK_SECTIONS,
-        inputs,
-        extensions,
-        agent_id=agent_id,
-        excluded=HARNESS_EXCLUDED_PLUGIN_SECTIONS,
-    )
-
-    if slices.read("agent", "prompt_knowledge_cutoff_enabled"):
-        cutoff = catalog.knowledge_cutoffs.get(slices.brain.llm_model)
-        if cutoff:
-            parts.append(f"Knowledge cutoff: {cutoff}")
-
-    return _join_prompt_parts(parts)

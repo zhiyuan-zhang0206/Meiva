@@ -12,7 +12,7 @@
 # - the `agent.graph` package init is lazy (PEP 562): importing a light
 #   submodule must not pull the node set (`_build`/`claim.node`/`llm.node`/`exec.node`) or
 #   any langchain/langgraph module;
-# - `read_request` on a state-less envelope must not pull the langgraph serde
+# - `read_request_deferring_report` on a state-less envelope must not pull the langgraph serde
 #   or `agent.state` (they load only when a state snapshot exists);
 # - importing `agent.process_boot` must stay off the LM stack;
 # - importing `base.lm.registry` (the media-capability data leaf) must not
@@ -24,7 +24,7 @@
 #   surfaces only — no agent-runtime faces, no `agent.state` / `agent.hooks` / `agent.graph.*`, no
 #   graph/LM stack (leg-1 B6);
 # - a stateful request reads raw and its child boot arms a lazy state slot —
-#   `read_request` + the surface load stay off the serde / `agent.state` / the
+#   `read_request_deferring_report` + the surface load stay off the serde / `agent.state` / the
 #   faces; the first state use (materialize) resolves them (leg-2 B3).
 # - the first state use goes through the plugin surface's own call sites too:
 #   `meiva.cwd.set` as the child's very first state touch (absolute and relative)
@@ -194,9 +194,13 @@ def _craft_stateful_envelope(tmp_path: Path) -> Path:
 def test_stateful_request_reads_raw_and_stays_off_the_serde(tmp_path: Path) -> None:
     report = _run_probe("stateful_request_raw", str(_craft_stateful_envelope(tmp_path)))
     assert report["raw"] is True, "the stateful envelope did not carry a raw blob"
-    assert report["state"] is None, "read_request decoded eagerly — leg-2 wants it raw"
-    assert report["agent_state"] is False, "read_request pulled agent.state"
-    assert report["heavy"] == [], f"read_request pulled the serde/LM stack: {report['heavy']}"
+    assert report["state"] is None, (
+        "read_request_deferring_report decoded eagerly — leg-2 wants it raw"
+    )
+    assert report["agent_state"] is False, "read_request_deferring_report pulled agent.state"
+    assert report["heavy"] == [], (
+        f"read_request_deferring_report pulled the serde/LM stack: {report['heavy']}"
+    )
 
 
 @pytest.mark.parametrize("mutate_module_names", [False, True])

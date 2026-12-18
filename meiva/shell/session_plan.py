@@ -42,10 +42,6 @@ def validate_name(name: str | None) -> None:
         )
 
 
-def session_full_name(shell_prefix: str, session_id: int, name: str | None) -> str:
-    return f"{shell_prefix}{session_id}" + (f"-{name}" if name is not None else "")
-
-
 # meiva:note
 # The backend answers for every session it holds; this agent's are the ones under its shell prefix.
 def own_names(names: Sequence[str], shell_prefix: str) -> list[str]:

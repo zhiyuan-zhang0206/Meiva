@@ -1,7 +1,6 @@
-exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py", "config.py", "idempotency.py", "launch_retry.py", "live_chat.py", "memory_search.py", "metric_spec.py", "preparation.py", "question.py", "runtime_event.py", "status.py", "usage.py", "user_delivery.py", "web"]
+exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py", "config.py", "idempotency.py", "launch_retry.py", "live_chat.py", "memory_search.py", "metric_spec.py", "question.py", "runtime_event.py", "status.py", "usage.py", "user_delivery.py", "web"]
 
 [purity]
-"preparation.py" = "strict"
 "." = "ratchet"
 "ask.py" = "strict"
 "agent_roster.py" = "strict"

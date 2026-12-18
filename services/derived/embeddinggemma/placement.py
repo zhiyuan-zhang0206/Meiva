@@ -8,7 +8,6 @@ from services.derived.embeddinggemma.contract import (
     DEFAULT_MODEL,
     EMBEDDINGS_PATH,
     LOOPBACK,
-    require_artifact_sha256,
 )
 
 _SELF_UNSET = "localhost"
@@ -22,18 +21,6 @@ def _normalize(host: str) -> str:
 def hosted_here(host: str, *, self_host: str) -> bool:
     placement = _normalize(host)
     return bool(placement) and placement == (_normalize(self_host) or _SELF_UNSET)
-
-
-def hosting_problem(host: str, *, self_host: str, revision: str | None) -> str | None:
-    if not host.strip():
-        return "no managed EmbeddingGemma service (MEIVA_EMBEDDINGGEMMA_HOST is empty)"
-    if not hosted_here(host, self_host=self_host):
-        return f"EmbeddingGemma is hosted on {host.strip()}, not on this machine"
-    try:
-        require_artifact_sha256(revision)
-    except ValueError as exc:
-        return str(exc)
-    return None
 
 
 def managed_endpoint(host: str, port: int, *, self_host: str) -> str:

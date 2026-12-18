@@ -186,17 +186,6 @@ class DesktopHelper(ScreenHelper, Protocol):
     ) -> AxActResult: ...
 
 
-def png_size(path: Path) -> tuple[int, int]:
-    """Physical pixel size of a PNG from its IHDR (signature + 4-byte length +
-    'IHDR' + width + height, big-endian). No image library needed."""
-    with Path(path).open("rb") as f:
-        head = f.read(24)
-    if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
-        raise ComputerUseError(f"captured file {path} is not a PNG")
-    width, height = struct.unpack(">II", head[16:24])
-    return width, height
-
-
 def image_size(path: Path) -> tuple[int, int]:
     with Path(path).open("rb") as f:
         head = f.read(24)

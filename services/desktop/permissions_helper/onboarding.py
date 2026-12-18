@@ -188,15 +188,6 @@ def restart_helper() -> str:
     )
 
 
-def missing_summary(report: GateReport) -> str:
-    if report.state is GateState.UNAVAILABLE:
-        return report.diagnostic
-    if not report.missing:
-        return ""
-    names = ", ".join(status.item.title for status in report.missing)
-    return f"{len(report.missing)} permission(s) still missing: {names}"
-
-
 # meiva:note
 # The gate as the gateway serves it: the host it was built for, the clock every pass is stamped
 # with, and the generator its run ids are drawn from. Each call is one pass.

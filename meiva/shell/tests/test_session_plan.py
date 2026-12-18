@@ -12,7 +12,6 @@ from meiva.shell.session_plan import (
     MAX_TTL_SECONDS,
     match_session,
     own_names,
-    session_full_name,
     session_table,
     validate_name,
     validate_ttl,
@@ -53,11 +52,6 @@ def test_a_lowercase_slug_or_no_name_is_accepted() -> None:
     validate_name("dev-server")
     validate_name("page-preview")
     validate_name(None)
-
-
-def test_full_name_carries_the_id_and_the_optional_label() -> None:
-    assert session_full_name(PREFIX, 3, None) == f"{PREFIX}3"
-    assert session_full_name(PREFIX, 3, "build") == f"{PREFIX}3-build"
 
 
 def test_own_names_keeps_the_agents_sessions_only() -> None:

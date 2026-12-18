@@ -76,15 +76,6 @@ def run_probe(argv: list[str]) -> ProbeResult:
 
 
 # meiva:note
-# The current process account on macOS and its home directory. Account-derived on purpose, not
-# inherited from shell environment variables, which may describe the SSH caller rather than the
-# launch context of the detached service.
-def current_account() -> tuple[str, Path]:
-    _uid, user, home_dir = process_account()
-    return user, home_dir
-
-
-# meiva:note
 # Build the four read-only macOS system probe command lines for `uid` and `home`.
 def macos_probe_commands(uid: int, home: Path) -> tuple[list[str], list[str], list[str], list[str]]:
     keychain = home / "Library" / "Keychains" / "login.keychain-db"
