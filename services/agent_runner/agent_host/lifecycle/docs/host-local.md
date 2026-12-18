@@ -700,6 +700,16 @@ target rejects, or an installed plist that is not the `node_entry.py --home --co
 the dry run (exit 1, `refused`) and the apply, on every target, before anything changes. Staging
 parses the staged plist once more with the staged release's own parser.
 
+`<host home>/bin/node_entry.py` is the stdlib-only launcher every unit plist runs. It accepts three
+forms. `--home H --config C <flags>` execs the host from `current`, and `--home H --module M --
+<args>` execs a sidecar module. `--unit <name> [--instance <id>]` resolves `current` once, reads
+that release's `.meiva-units/units.json` (rendered by `scripts/host_ops/host_deploy/units`) and
+execs the matching spec. It replaces `{release}` with the release directory and `{units}` with the
+rendered units directory in the spec's argv, environment overlay and working directory. A unit the
+release does not define, or a malformed spec, fails the start and execs nothing. In every form the
+launcher reads no secret and writes no record. The first two forms remain until every host runs
+`--unit` plists.
+
 launchd runs a job with the arguments it loaded, not those in the plist file, so a restart by
 signal keeps stale ones. The cutover therefore installs the derived host plist and reloads the host
 through `launchctl bootout`, a wait for the old process, and `bootstrap`; a rollback restores the
