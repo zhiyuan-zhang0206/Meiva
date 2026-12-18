@@ -5,7 +5,7 @@ import pytest
 
 import meiva
 from base.agents.context import MeivaContext
-from base.clock import Clock
+from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
 from meiva.tests.fixtures.pin_agent import pin_agent
@@ -25,7 +25,7 @@ def test_sdk_context_uses_the_prepared_owner_with_a_bare_home(
     assert process_config.view.data_plane.cluster_secret != ""
     assert meiva.context.clock_factory is not None
     clock = meiva.context.clock_factory()
-    system = Clock.system(os.environ)
+    system = system_clock(os.environ)
     assert (clock.timezone, clock.authoritative_timezone) == (
         system.timezone,
         system.authoritative_timezone,

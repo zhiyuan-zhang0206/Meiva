@@ -304,7 +304,7 @@ and the clock; the endpoint table is indexed by service name, a daemon taking on
 - **Removed, the event bus**: the in-process live-events `EventBus` was deleted with
   `base/events`; there is no bus handle to inject.
 - **Done, the clock** (`base/clock`): a process's wall clock is the host's system zone, read once
-  by `Clock.system(environ)` (`TZ`, else `/etc/localtime`) at the root that builds it; the handle
+  by `base.clock.system_zone.system_clock(environ)` (`TZ`, else `/etc/localtime`) at the root that builds it; the handle
   gives `timezone`, `authoritative_timezone`, `zone()`, `explicit_zone()`, the injectable `now()`
   and the one agent-facing `format_timestamp` / `now_timestamp`. The cluster timezone setting
   (`MEIVA_TIMEZONE`), `Clock.from_settings()`, `apply_cluster_timezone` and `host_tz_name` are

@@ -28,6 +28,7 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from base.clock import Clock, Timers
+from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config.domains.daemon.settings import DaemonSettings
@@ -648,7 +649,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     general = GeneralSettings.from_environment(env)
     observability = ObservabilitySettings.from_environment(env)
     machine = ConfiguredMachineIdentity(general)
-    clock = Clock.system(env)
+    clock = system_clock(env)
     pipeline = build_pipeline(
         machine=machine,
         home=process_home,

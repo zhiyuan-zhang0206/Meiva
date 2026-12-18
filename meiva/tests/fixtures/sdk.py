@@ -11,7 +11,7 @@ import pytest
 import meiva
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.clock import Clock
+from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import ConfigBoot
@@ -40,7 +40,7 @@ def sdk_environment(
         identity=AgentIdentity(agent_id=1, owns_loop=True),
         clients=derived_clients(process_config, machine_identity),
         machine=machine_identity,
-        clock_factory=lambda: Clock.system(os.environ),
+        clock_factory=lambda: system_clock(os.environ),
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),
         environ=os.environ,

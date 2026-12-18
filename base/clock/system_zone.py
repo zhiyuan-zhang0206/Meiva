@@ -8,10 +8,12 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Mapping
-from datetime import tzinfo
+from datetime import UTC, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-__all__ = ["system_timezone", "zone_name"]
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig, utc_now
+
+__all__ = ["system_clock", "system_timezone", "zone_name"]
 
 
 # meiva:note
@@ -51,3 +53,13 @@ def system_timezone(
 # timestamps rather than guessing a region.
 def zone_name(zone: str | tzinfo) -> str:
     return zone if isinstance(zone, str) else "UTC"
+
+
+# meiva:note
+# The wall clock of this host: UTC instants, formatted for people in the system timezone (`TZ` in
+# `environ` when set, else the operating system's zone). The system timezone is the only timezone
+# authority, so the clock is authoritative for it.
+def system_clock(environ: Mapping[str, str]) -> Clock:
+    local = utc_now().astimezone().tzinfo or UTC
+    name = zone_name(system_timezone(environ, local_zone=local))
+    return Clock(ClockConfig(name, name, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)

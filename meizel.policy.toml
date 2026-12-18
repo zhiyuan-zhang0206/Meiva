@@ -176,7 +176,7 @@ db = [
 
 [ambient-readers.clock]
 "base.clock.Clock()" = "builds the clock a root hands down; its Timers decide what time it is"
-"base.clock.Clock.system()" = "builds the system wall clock: it reads the current instant to resolve the local zone, and runs on the system timers"
+"base.clock.system_zone.system_clock()" = "builds the system wall clock: it reads the current instant to resolve the local zone, and runs on the system timers"
 "base.clock.SYSTEM_TIMERS" = "the real interval clock, sleep and wall-clock source of the process"
 
 [ambient-readers.settings]

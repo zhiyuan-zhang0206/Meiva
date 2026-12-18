@@ -8,7 +8,7 @@ controls time without patching `time` or `asyncio`.
 `Clock` carries a timezone, whether that name is authoritative for this process, and
 whether agent-facing timestamps carry the weekday. The host's system timezone is the only
 timezone authority ([host config topology](../../docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md)):
-a composition root builds its clock once with `Clock.system(environ)`, which resolves `TZ` (else
+a composition root builds its clock once with `system_clock(environ)` (in `system_zone.py`), which resolves `TZ` (else
 the `/etc/localtime` link, `base.clock.system_zone`) and is authoritative for that zone. A
 schedule that runs in another zone is launched with `TZ` set to it. Components take the `Clock`,
 never a setting. `now()` is the injectable time source and `format_timestamp` is the single
@@ -22,7 +22,7 @@ across DST or regions.
 
 `base.clock` never imports configuration. The cold test launches a fresh isolated interpreter
 with an uncreated home. Its stdlib-only child installs an import blocker for `base.config` before
-importing any Clock symbol, then exercises wall formatting, `Clock.system` and
+importing any Clock symbol, then exercises wall formatting, `system_clock` and
 synchronous/asynchronous timer delegation. The parent checks the complete child exit and confirms
 that the home is still absent. A subprocess is essential here: the pytest worker has already
 imported application configuration.
@@ -44,7 +44,7 @@ blocking operations into virtual-time operations.
 - `Clock` carries a `Timers` and satisfies `Timers` by delegating to it, so a component
   that needs both the wall clock and elapsed time takes one `Clock` and one argument
   goes all the way down. `Clock(config, timers=...)` requires it; there is no default.
-  A root writes `Clock(config, timers=SYSTEM_TIMERS)`; `Clock.system(environ)` is the
+  A root writes `Clock(config, timers=SYSTEM_TIMERS)`; `system_clock(environ)` is the
   production constructor and uses `SYSTEM_TIMERS` itself. `now=` replaces only the wall
   clock.
 - `ManualTimers` (`base/clock/tests/manual_timers.py`) is the test double. It never

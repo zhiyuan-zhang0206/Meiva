@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.system_zone import system_clock
 
 
 def _clock(
@@ -44,7 +45,7 @@ def test_now_is_the_injected_source() -> None:
 
 def test_the_system_clock_follows_tz_and_is_authoritative_for_it() -> None:
     moment = datetime(2026, 5, 6, 6, 32, 5, tzinfo=UTC)
-    clock = Clock.system({"TZ": "Asia/Shanghai"})
+    clock = system_clock({"TZ": "Asia/Shanghai"})
     assert clock.timezone == "Asia/Shanghai"
     assert clock.authoritative_timezone == "Asia/Shanghai"
     assert clock.format_timestamp(moment) == "[2026-05-06 14:32:05]"

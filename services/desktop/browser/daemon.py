@@ -36,6 +36,7 @@ from typing import Literal
 from loguru import logger
 
 from base.clock import Clock, Timers
+from base.clock.system_zone import system_clock
 from base.config.domains.services.settings import ServiceSettings
 from base.host.env.boot_actions import boot_process_environment
 from base.host.system.hostport import Host
@@ -364,7 +365,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         home=home,
         profile=profile,
         logs=logs_dir(home=home),
-        clock=Clock.system(env),
+        clock=system_clock(env),
         mcp_socket=args.mcp_socket.expanduser().resolve() if args.mcp_socket is not None else None,
     )
 

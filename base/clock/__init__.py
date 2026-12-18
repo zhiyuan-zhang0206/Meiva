@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -92,18 +92,6 @@ class Clock:
         self._config = config
         self._timers = timers
         self._now = now
-
-    # meiva:note
-    # The wall clock of this host: UTC instants, formatted for people in the system timezone
-    # (`TZ` in `environ` when set, else the operating system's zone; `base.clock.system_zone`).
-    # The system timezone is the only timezone authority.
-    @classmethod
-    def system(cls, environ: Mapping[str, str]) -> Clock:
-        from base.clock.system_zone import system_timezone, zone_name
-
-        local = utc_now().astimezone().tzinfo or UTC
-        name = zone_name(system_timezone(environ, local_zone=local))
-        return cls(ClockConfig(name, name, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
 
     @property
     def timezone(self) -> str:

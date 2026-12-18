@@ -5,7 +5,7 @@
 import os
 
 from base.agents.context.clients import ClientSet
-from base.clock import Clock
+from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
 from meiva.boot import ClientInputs, process_clients
@@ -15,7 +15,7 @@ __all__ = ["derived_clients"]
 
 def derived_clients(config: ConfigBoot, machine: MachineIdentityReader) -> ClientSet:
     inputs = ClientInputs(
-        now=lambda: Clock.system(os.environ).now(),
+        now=lambda: system_clock(os.environ).now(),
         otlp_enabled=lambda: config.view.observability.telemetry_otlp_enabled,
         otlp_endpoint=lambda: config.view.observability.telemetry_otlp_endpoint,
         mcp_connect_timeout_seconds=lambda: config.view.sandbox.mcp_connect_timeout_seconds,

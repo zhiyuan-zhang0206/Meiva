@@ -29,6 +29,7 @@ from base.agents.sdk.call_policy import SamplingPolicyOwner
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.caller_identity import CallerIdentity
 from base.clock import SYSTEM_TIMERS, Clock
+from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV
@@ -105,7 +106,7 @@ class ClientInputs:
 # The wall clock of a launched process: UTC instants, formatted for people in the system timezone
 # (`TZ` in `environment` when the launcher set one, else the operating system's zone).
 def launched_clock(environment: Mapping[str, str]) -> Clock:
-    return Clock.system(environment)
+    return system_clock(environment)
 
 
 # meiva:note
