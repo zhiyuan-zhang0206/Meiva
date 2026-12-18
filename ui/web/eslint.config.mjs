@@ -89,6 +89,7 @@ export default tseslint.config(
       ".builds/**",
       "node_modules/**",
       "src/lib/contracts/types-generated.ts",
+      "src/lib/transport/host/wire-validators-generated.*",
       "*.config.*",
       // Local ESLint plugin source — plain .mjs outside the TS project, so the
       // type-aware base configs must not try to lint it.

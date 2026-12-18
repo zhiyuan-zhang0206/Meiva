@@ -1,9 +1,12 @@
 import { HARNESSES } from "@/lib/contracts/models";
+import {
+  validateLiveCliTurn, validateLivePriorMessage, validateLiveTimelineEntry, validateLiveTimelinePage, type Validator,
+} from "./wire-validators-generated.cjs";
 
-import { isAgentUuid, type BackendTimelineItem, type HostQuoteInput, type LiveChatCapabilities, type LiveConversationLink, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
+import { isAgentUuid, type LiveChatCapabilities, type LivePriorMessageWire, type LiveTimelineEntryWire, type LiveWorkItemWire, type LiveConversationLink, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
-import { isBrowserSendId, isChatAttachment, type ChatAttachment } from "./inbox-wire";
+import { isChatAttachment, type ChatAttachment } from "./inbox-wire";
 import { positiveInt64, record } from "./wire-values";
 
 export interface LiveChatAgent extends LiveConversationLink {
@@ -17,56 +20,22 @@ export interface LiveChatAgent extends LiveConversationLink {
 const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
 type TurnStatus = (typeof STATUS)[number];
 
-type WorkKind = "agent_reasoning" | "agent_code" | "code_output" | "agent_chat";
+type WireEntry = LiveTimelineEntryWire;
 
-export interface LiveWorkItem {
-  readonly started_at?: string;
-  readonly ended_at?: string;
-  readonly item_id: string;
-  readonly kind: WorkKind;
-  readonly payload: string;
-  readonly source?: string;
-  readonly created_at?: string;
-  readonly user_facing?: boolean;
-  readonly activity_pending?: boolean;
-  readonly sdk_calls?: BackendTimelineItem["sdk_calls"];
-}
+type WireWorkItem = LiveWorkItemWire;
 
-export interface LiveTurn {
-  readonly inbox_id: number;
+/** A step of a turn's work as served; the flags the host always sends default when a step is built locally. */
+export type LiveWorkItem = Omit<WireWorkItem, "show_timestamp" | "user_facing"> &
+  Partial<Pick<WireWorkItem, "show_timestamp" | "user_facing">>;
+
+/** A timeline entry: an inbox row as served, or a CLI turn laid out right after the row it follows. */
+export type LiveTurn = Omit<WireEntry, "entry_kind" | "cli_turns" | "inbox_id_decimal" | "work_items"> & {
   readonly inbox_id_decimal?: string;
-  readonly foreground_inbox_id?: number;
-  readonly generation: number;
-  readonly status: TurnStatus;
-  readonly failure_reason?: string | null;
-  readonly input: string;
-  readonly input_created_at?: string | null;
-  readonly input_source?: "operator" | "other";
-  readonly quote?: HostQuoteInput;
-  readonly browser_send_id?: string;
-  readonly reply: string | null;
-  readonly reply_created_at?: string | null;
-  readonly publication_id_decimal?: string | null;
-  readonly reply_unavailable?: boolean;
-  readonly cancel_requested?: boolean;
-  readonly attachments?: readonly ChatAttachment[];
-  readonly input_origin?: string;
-  readonly input_sender_label?: string;
-  readonly input_sender_alias?: string;
-  readonly started_at?: string | null;
-  readonly ended_at?: string | null;
-  readonly work_items?: readonly LiveWorkItem[];
-  readonly entry_kind?: "turn" | "display_to_user" | "cli_turn";
-  readonly display_id?: number;
-  readonly suggestions?: readonly string[];
-}
+  readonly entry_kind?: WireEntry["entry_kind"] | "cli_turn";
+  readonly work_items?: readonly LiveWorkItem[] | null;
+};
 
-export interface PriorChatMessage {
-  readonly id: string;
-  readonly role: "user" | "assistant";
-  readonly content: string;
-  readonly created_at: string;
-}
+export type PriorChatMessage = LivePriorMessageWire;
 
 export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
@@ -89,13 +58,6 @@ export function readLiveWorkspaceDocument(value: unknown): LiveWorkspaceDocument
 
 function integer(value: unknown, minimum: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum;
-}
-
-function hostQuote(value: unknown): value is HostQuoteInput {
-  return record(value) && typeof value.source_item_id === "string" &&
-    value.source_item_id.length > 0 && value.source_item_id.length <= 200 &&
-    (value.role === "user" || value.role === "assistant") &&
-    typeof value.text === "string" && value.text.trim() !== "" && Array.from(value.text).length <= 4000;
 }
 
 function status(value: unknown): value is TurnStatus {
@@ -258,148 +220,74 @@ export function readLiveRosterResult(value: unknown): {
   return { agents: value.agents.map(liveAgent), incompleteNodes: new Set<string>(Array.isArray(nodes) ? nodes : []) };
 }
 
-function workItem(value: unknown): value is LiveWorkItem {
-  return record(value) && typeof value.item_id === "string" && value.item_id.length > 0 &&
-    typeof value.payload === "string" &&
-    (value.kind === "agent_code" || value.kind === "code_output" ||
-     value.kind === "agent_reasoning" || (value.kind === "agent_chat" && typeof value.user_facing === "boolean")) &&
-    (value.source === undefined || typeof value.source === "string") &&
-    (value.created_at === undefined || utcMessageInstant(value.created_at)) &&
-    (value.started_at === undefined || utcMessageInstant(value.started_at)) &&
-    (value.ended_at === undefined || utcMessageInstant(value.ended_at)) &&
-    (value.activity_pending === undefined || typeof value.activity_pending === "boolean") &&
-    (value.sdk_calls === undefined || (Array.isArray(value.sdk_calls) && value.sdk_calls.every((call: unknown) =>
-      record(call) && typeof call.method === "string" && integer(call.count, 1))));
-}
-
-function workItems(value: unknown): value is readonly LiveWorkItem[] {
-  return Array.isArray(value) && value.every(workItem) &&
-    new Set(value.map(({ item_id }) => item_id)).size === value.length;
-}
-
-function utcMessageInstant(value: unknown): value is string {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$/.test(value) &&
-    Number.isFinite(Date.parse(value));
-}
-
-function turn(value: unknown): value is LiveTurn {
-  return record(value) && integer(value.inbox_id, 1) &&
-    (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
-    (value.foreground_inbox_id === undefined || integer(value.foreground_inbox_id, 1)) &&
-    integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
-    (value.input_created_at == null || utcMessageInstant(value.input_created_at)) &&
-    (value.quote === undefined || hostQuote(value.quote)) &&
-    (value.browser_send_id === undefined || isBrowserSendId(value.browser_send_id)) &&
-    (value.failure_reason == null || typeof value.failure_reason === "string") &&
-    (value.input_source === undefined || value.input_source === "operator" || value.input_source === "other") &&
-    (value.reply === null || typeof value.reply === "string") &&
-    (value.reply_created_at == null || utcMessageInstant(value.reply_created_at)) &&
-    (value.publication_id_decimal == null || positiveInt64(value.publication_id_decimal)) &&
-    (value.reply_unavailable === undefined || typeof value.reply_unavailable === "boolean") &&
-    (value.reply_unavailable !== true || value.reply === null) &&
-    (value.cancel_requested === undefined || typeof value.cancel_requested === "boolean") &&
-    (value.input_origin === undefined || typeof value.input_origin === "string") &&
-    (value.input_sender_label === undefined || typeof value.input_sender_label === "string") &&
-    (value.input_sender_alias === undefined || positiveInt64(value.input_sender_alias)) &&
-    (value.started_at == null || utcMessageInstant(value.started_at)) &&
-    (value.ended_at == null || utcMessageInstant(value.ended_at)) &&
-    (value.work_items === undefined || workItems(value.work_items)) &&
-    (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment))) &&
-    (value.entry_kind === undefined || value.entry_kind === "turn" || value.entry_kind === "display_to_user") &&
-    (value.display_id === undefined || integer(value.display_id, 1)) &&
-    (value.suggestions === undefined || (Array.isArray(value.suggestions) && value.suggestions.every((s: unknown) => typeof s === "string")));
-}
-
-function priorMessage(value: unknown): value is PriorChatMessage {
-  return record(value) && typeof value.id === "string" && /^[0-9a-f]{64}$/.test(value.id) &&
-    (value.role === "user" || value.role === "assistant") && typeof value.content === "string" &&
-    utcMessageInstant(value.created_at);
-}
-
-function readPriorMessages(value: unknown, cursor: number | null): readonly PriorChatMessage[] {
-  if (cursor !== null || !Array.isArray(value) || !value.every(priorMessage)) {
-    throw new Error("Invalid prior Chat messages.");
+function readPriorMessages(value: readonly unknown[], cursor: number | null): readonly PriorChatMessage[] {
+  const messages: PriorChatMessage[] = [];
+  for (const message of value) {
+    if (cursor !== null || !validateLivePriorMessage(message)) throw new Error("Invalid prior Chat messages.");
+    messages.push(message);
   }
   const seen = new Set<string>();
   let previous = -Infinity;
-  for (const message of value) {
+  for (const message of messages) {
     const at = Date.parse(message.created_at);
     if (seen.has(message.id) || at < previous) throw new Error("Invalid prior Chat ordering.");
     seen.add(message.id);
     previous = at;
   }
+  return messages;
+}
+
+function readPriorCursor(value: string | null | undefined): string | null | undefined {
+  if (value === "latest") throw new Error("Invalid earlier Chat cursor.");
   return value;
 }
 
-function readPriorCursor(value: unknown): string | null | undefined {
-  if (value === undefined || value === null) return value;
-  if (typeof value !== "string" || value === "latest" || !/^[0-9a-z:]{1,234}$/.test(value)) {
-    throw new Error("Invalid earlier Chat cursor.");
-  }
-  return value;
-}
+type Report = (problem: string) => void;
 
-interface WireCliTurn {
-  readonly publication_id_decimal: string;
-  readonly generation: number;
-  readonly reply: string | null;
-  readonly reply_created_at: string;
-  readonly reply_unavailable?: true;
-}
-
-function cliTurn(value: unknown): value is WireCliTurn {
-  return record(value) && positiveInt64(value.publication_id_decimal) && integer(value.generation, 0) &&
-    (value.reply === null || typeof value.reply === "string") && utcMessageInstant(value.reply_created_at) &&
-    (value.reply_unavailable === undefined || (value.reply_unavailable === true && value.reply === null));
-}
-
-/** A CLI turn as a display-only entry placed right after the inbox row it follows (0: before them all). */
-function cliEntry(turn: WireCliTurn, after: number): LiveTurn {
-  return {
-    entry_kind: "cli_turn", inbox_id: after, generation: turn.generation, status: "completed",
-    input: "", input_source: "other", input_origin: "cli", reply: turn.reply,
-    reply_created_at: turn.reply_created_at, publication_id_decimal: turn.publication_id_decimal,
-    ...(turn.reply_unavailable ? { reply_unavailable: true } : {}),
-  };
-}
-
-/** The CLI turns following inbox row `after`, newest first like the page; malformed ones reported. */
-function cliEntries(value: unknown, after: number, report: (problem: string) => void): LiveTurn[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) {
-    report(`CLI turns after inbox row ${after} are not a list`);
-    return [];
-  }
-  const entries: LiveTurn[] = [];
-  for (const turn of value) {
-    if (cliTurn(turn)) entries.push(cliEntry(turn, after));
-    else report(`malformed CLI turn after inbox row ${after}`);
-  }
-  return entries.reverse();
+function problem(validate: Validator<unknown>): string {
+  const first = validate.errors?.at(0);
+  return first === undefined ? "invalid" : `${first.instancePath || "/"} ${first.message ?? "invalid"}`;
 }
 
 function rowLabel(value: unknown): string {
   return record(value) && integer(value.inbox_id, 0) ? `inbox row ${value.inbox_id}` : "a row without an inbox id";
 }
 
+/** The CLI turns following `row` (0: before every row) as entries, newest first like the page. */
+function cliEntries(turns: readonly unknown[] | null | undefined, row: number, report: Report): LiveTurn[] {
+  const entries: LiveTurn[] = [];
+  for (const turn of turns ?? []) {
+    if (!validateLiveCliTurn(turn)) {
+      report(`malformed CLI turn after inbox row ${row}: ${problem(validateLiveCliTurn)}`);
+      continue;
+    }
+    const { result: _result, publication_id: _id, ...fields } = turn;
+    entries.push({ ...fields, entry_kind: "cli_turn", inbox_id: row, inbox_id_decimal: String(row), status: "completed", input: "", input_source: "other", input_origin: "cli" });
+  }
+  return entries.reverse();
+}
+
 // meiva:note
-// A page is read row by row. A row the reader cannot vouch for, or one out of order, is reported and
-// left out, so one unknown or malformed row never blanks the whole conversation. Rows are keyed and
-// ordered by inbox id, newest first; the cursor is the inbox id of the page's last row. A CLI turn has
-// no inbox row: it rides on the row it follows (`cli_turns`) or, before every row, on the page that
-// reaches the start (`leading_cli_turns`), and is laid out as a display-only entry after its row.
-export function readLiveTimeline(
-  value: unknown, before: number | null, report: (problem: string) => void,
-): LiveTimelinePage {
-  if (!record(value) || !Array.isArray(value.entries)) {
-    throw new Error("Invalid live Chat timeline.");
+// A page is checked as an envelope and then row by row, each against the validator generated from
+// the host's own model (`base/agents/history/live_timeline.py`). A row that fails, or one out of
+// order, is reported and left out, so one bad row never blanks the conversation. Rows are keyed and
+// ordered by inbox id, newest first; the cursor is the inbox id of the page's last row. A CLI turn
+// has no inbox row: it rides on the row it follows (`cli_turns`) or, before every row, on the page
+// that reaches the start (`leading_cli_turns`), and is laid out as a display-only entry.
+export function readLiveTimeline(value: unknown, before: number | null, report: Report): LiveTimelinePage {
+  if (!validateLiveTimelinePage(value)) {
+    throw new Error(`Invalid live Chat timeline: ${problem(validateLiveTimelinePage)}.`);
   }
   const entries: LiveTurn[] = [];
   let last = before;
   let accepted: number | null = null;
   for (const row of value.entries) {
-    if (!turn(row)) {
-      report(`malformed ${rowLabel(row)}`);
+    if (!validateLiveTimelineEntry(row)) {
+      report(`malformed ${rowLabel(row)}: ${problem(validateLiveTimelineEntry)}`);
+      continue;
+    }
+    if (row.inbox_id_decimal !== String(row.inbox_id)) {
+      report(`${rowLabel(row)} lost precision`);
       continue;
     }
     if (last !== null && row.inbox_id >= last) {
@@ -407,26 +295,26 @@ export function readLiveTimeline(
       continue;
     }
     last = accepted = row.inbox_id;
-    const { cli_turns: following, ...fields }: LiveTurn & { cli_turns?: unknown } = row;
+    const { cli_turns: following, ...fields } = row;
     entries.push(...cliEntries(following, row.inbox_id, report), fields);
   }
   const cursor = value.next_before_id;
-  if (cursor !== null && (!integer(cursor, 1) || value.entries.length === 0 ||
+  if (cursor !== null && (value.entries.length === 0 ||
       (before !== null && cursor >= before) || (accepted !== null && cursor > accepted))) {
     throw new Error("Invalid live Chat timeline cursor.");
   }
-  if (value.leading_cli_turns !== undefined) {
+  if (value.leading_cli_turns != null) {
     if (cursor === null) entries.push(...cliEntries(value.leading_cli_turns, 0, report));
     else report("leading CLI turns on a page that does not reach the start");
   }
   const earlier = readPriorCursor(value.next_before_prior_id);
-  const prior = value.prior_messages === undefined ? undefined : readPriorMessages(value.prior_messages, cursor);
+  const prior = value.prior_messages == null ? undefined : readPriorMessages(value.prior_messages, cursor);
   if ((earlier !== undefined && cursor !== null) || (earlier != null && !prior?.length)) {
     throw new Error("Invalid earlier Chat cursor.");
   }
   return {
     entries,
-    ...(utcMessageInstant(value.server_now) ? { server_now: value.server_now } : {}),
+    ...(value.server_now == null ? {} : { server_now: value.server_now }),
     next_before_id: cursor,
     ...(prior === undefined ? {} : { prior_messages: prior }),
     ...(earlier === undefined ? {} : { next_before_prior_id: earlier }),

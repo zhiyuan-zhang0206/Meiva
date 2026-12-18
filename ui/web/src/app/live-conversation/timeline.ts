@@ -129,7 +129,7 @@ function makeInputItem(
     created_at: inputTime,
     show_timestamp: inputTime !== null,
     source: entry.input_source === "operator" ? "user"
-      : agentSource(entry.input_origin ?? null, entry.input_sender_label, entry.input_sender_alias),
+      : agentSource(entry.input_origin ?? null, entry.input_sender_label ?? undefined, entry.input_sender_alias ?? undefined),
     hostWorkTurn,
     inbound_id: entry.inbox_id,
     browser_send_id: entry.browser_send_id,
@@ -150,8 +150,9 @@ function makeWorkItem(
   const origin = liveOrigin(agent, originEntry);
   const partial = hostWorkTurn?.active === true && item.activity_pending === true;
   return {
-    show_timestamp: item.created_at !== undefined,
     ...item,
+    show_timestamp: item.show_timestamp ?? item.created_at !== undefined,
+    user_facing: item.user_facing ?? undefined,
     runtimeQuoteEligible: !partial,
     item_id: `${origin}:work:${item.item_id}`,
     source: item.source ?? null,
@@ -408,7 +409,7 @@ function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
   const activeRootByGen = new Map<number, { id: number; running: boolean; endedMs: number | null }>();
   for (const entry of entries) {
     if (entry.entry_kind === "cli_turn") continue;
-    let rootId = entry.foreground_inbox_id;
+    let rootId = entry.foreground_inbox_id ?? undefined;
     if (rootId === undefined) {
       const prev = activeRootByGen.get(entry.generation);
       const hasNoOwnWork = (entry.work_items?.length ?? 0) === 0;

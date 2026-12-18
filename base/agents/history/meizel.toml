@@ -1,9 +1,10 @@
-exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.py", "context_breakdown.py", "delta_read_compat.py", "hierarchy", "runtime_locators.py", "timeline.py", "timeline_item.py", "transcript_timeline"]
+exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.py", "context_breakdown.py", "delta_read_compat.py", "hierarchy", "live_timeline.py", "runtime_locators.py", "timeline.py", "timeline_item.py", "transcript_timeline"]
 
 [uses]
 "checkpoint_serializer.py" = ["checkpoint_serde.py"]
 "context_breakdown.py" = ["message_tokens.py"]
 "hierarchy" = [ "timeline.py"]
+"live_timeline.py" = ["timeline_item.py"]
 "message_tokens.py" = ["closing_request.py"]
 "tests" = ["checkpoint_serde.py", "checkpoint_serializer.py", "runtime_locators.py", "timeline.py", "timeline_item.py"]
 "timeline.py" = ["native_source.py", "timeline_item.py"]

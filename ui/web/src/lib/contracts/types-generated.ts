@@ -215,6 +215,13 @@ export interface components {
             expected_ids: number[];
             results: components["schemas"]["QuestionResult"][];
         };
+        AttachmentId: string;
+        AttachmentInfo: {
+            id: components["schemas"]["AttachmentId"];
+            name: string;
+            size: number;
+            content_type: string;
+        };
         AttentionCounts: {
             unread_agents: number;
             open_questions: number;
@@ -377,6 +384,11 @@ export interface components {
             quiet_seconds: number | null;
             messages: number;
         };
+        HostChatQuote: {
+            source_item_id: string;
+            role: "user" | "assistant";
+            text: string;
+        };
         HostScheduleEntry: {
             schedule_key: string;
             host: string;
@@ -455,6 +467,17 @@ export interface components {
             created_by_agent_id?: number | null;
             machine: string;
         };
+        LiveCliTurn: {
+            publication_id: number;
+            publication_id_decimal: string;
+            generation: number;
+            result: {
+                [key: string]: unknown;
+            };
+            reply: string | null;
+            reply_created_at: string;
+            reply_unavailable?: true | null;
+        };
         LiveGeneration: number;
         LiveHostModel: {
             model: components["schemas"]["_DisplayText"];
@@ -522,6 +545,12 @@ export interface components {
             client_name?: string | null;
             last_seen_at?: string | null;
         };
+        LivePriorMessage: {
+            id: string;
+            role: "user" | "assistant";
+            content: string;
+            created_at: string;
+        };
         LiveShell: {
             task_id: string;
             kind: "shell";
@@ -556,6 +585,74 @@ export interface components {
             observed_at: string;
             entries: components["schemas"]["SubscriptionBalance"][];
             unavailable_nodes: string[];
+        };
+        LiveTimelineEntry: {
+            inbox_id: number;
+            inbox_id_decimal: string;
+            generation: number;
+            status: "received" | "running" | "completed" | "failed" | "reconciliation_required";
+            input: string;
+            reply: string | null;
+            entry_kind?: ("turn" | "display_to_user") | null;
+            kind?: string | null;
+            input_source?: ("operator" | "other") | null;
+            input_origin?: string | null;
+            input_sender_label?: string | null;
+            input_sender_alias?: string | null;
+            input_created_at?: string | null;
+            foreground_inbox_id?: number | null;
+            quote?: components["schemas"]["HostChatQuote"] | null;
+            attachments?: components["schemas"]["AttachmentInfo"][] | null;
+            browser_send_id?: string | null;
+            cancel_requested?: boolean | null;
+            result?: {
+                [key: string]: unknown;
+            } | null;
+            publication_id?: number | null;
+            publication_id_decimal?: string | null;
+            failure_reason?: string | null;
+            failure_detail?: string | null;
+            reply_created_at?: string | null;
+            reply_unavailable?: true | null;
+            started_at?: string | null;
+            ended_at?: string | null;
+            work_items?: components["schemas"]["LiveWorkItem"][] | null;
+            cli_turns?: components["schemas"]["LiveCliTurn"][] | null;
+            display_id?: number | null;
+            suggestions?: string[] | null;
+        };
+        LiveTimelinePage: {
+            entries: components["schemas"]["LiveTimelineEntry"][];
+            next_before_id: number | null;
+            leading_cli_turns?: components["schemas"]["LiveCliTurn"][] | null;
+            server_now?: string | null;
+            prior_messages?: components["schemas"]["LivePriorMessage"][] | null;
+            next_before_prior_id?: string | null;
+        };
+        LiveWorkItem: {
+            item_id: string;
+            browser_send_id?: string | null;
+            publication_key?: string | null;
+            quote?: components["schemas"]["Quote"] | null;
+            activity_pending?: boolean | null;
+            kind: "agent_reasoning" | "agent_code" | "code_output" | "agent_chat";
+            source?: string | null;
+            payload: string;
+            created_at?: string | null;
+            started_at?: string | null;
+            ended_at?: string | null;
+            inbound_id?: number | null;
+            source_message_id?: string | null;
+            source_inbound_id?: number | null;
+            source_block_idx?: number | null;
+            reasoning_tokens?: number | null;
+            show_timestamp?: boolean | null;
+            user_facing?: boolean | null;
+            images?: string[] | null;
+            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
+            files?: components["schemas"]["TimelineUploadFile"][] | null;
+            image_captions?: string[] | null;
+            sdk_calls?: components["schemas"]["SdkCall"][] | null;
         };
         LivenessState: "online" | "offline" | "unknown";
         MachineStatus: {

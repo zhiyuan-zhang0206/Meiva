@@ -16,6 +16,7 @@ cd "$(dirname "$0")/../.."  # repo root
 
 .venv/bin/python scripts/codegen/dump_openapi.py "$types_scratch/openapi.json" >/dev/null
 node scripts/codegen/typescript-types.mjs "$types_scratch/openapi.json" "$types_scratch/types-generated.ts"
+node scripts/codegen/web-validators.mjs "$types_scratch/openapi.json" "$types_scratch/wire-validators-generated.cjs"
 
 if ! diff -q ui/web/openapi.json "$types_scratch/openapi.json" >/dev/null; then
     echo "ERROR: ui/web/openapi.json is out of sync with Pydantic schema"
@@ -30,3 +31,12 @@ if ! diff -q ui/web/src/lib/contracts/types-generated.ts "$types_scratch/types-g
     diff ui/web/src/lib/contracts/types-generated.ts "$types_scratch/types-generated.ts" | head -30
     exit 1
 fi
+
+for generated in wire-validators-generated.cjs wire-validators-generated.d.cts; do
+    if ! diff -q "ui/web/src/lib/transport/host/$generated" "$types_scratch/$generated" >/dev/null; then
+        echo "ERROR: ui/web/src/lib/transport/host/$generated is out of sync with OpenAPI spec"
+        echo "   run ./scripts/codegen/codegen-types.sh to regenerate"
+        diff "ui/web/src/lib/transport/host/$generated" "$types_scratch/$generated" | head -30
+        exit 1
+    fi
+done
