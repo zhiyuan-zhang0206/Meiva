@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ from .core import (
     install_launchd_plist,
     launchctl_activation_command,
     load_launchd_plist,
+    node_entry_script,
     plist_label,
 )
 from .providers import (
@@ -40,7 +40,6 @@ class BridgeCliContext:
     python_executable: str
     clock: Callable[[], datetime]
     make_uuid: Callable[[], str]
-    working_directory: Path | None = None
     uid: int | None = None
     run_command: CommandRunner | None = None
 
@@ -68,7 +67,6 @@ class _ParsedBridgeArgs(BaseModel):
     install_launchd: bool = False
     load: bool = False
     launch_agents_dir: Path | None = None
-    working_directory: Path | None = None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -141,9 +139,6 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument(
         "--launch-agents-dir", type=Path, help="Override ~/Library/LaunchAgents."
     )
-    _ = parser.add_argument(
-        "--working-directory", type=Path, help="WorkingDirectory for LaunchAgent."
-    )
     return parser
 
 
@@ -183,41 +178,6 @@ def _make_token_provider(args: _ParsedBridgeArgs, environ: Mapping[str, str]) ->
     raise ValueError("One of --token-file, --token, or MEIVA_MCP_TOKEN is required")
 
 
-def _resolve_working_directory(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Path | None:
-    if args.working_directory is not None:
-        return args.working_directory
-    if ctx.working_directory is not None:
-        return ctx.working_directory
-    pkg_root = Path(__file__).resolve().parents[2]
-    if (pkg_root / "services" / "external_bridge").is_dir():
-        return pkg_root
-    return None
-
-
-def _resolve_pythonpath(working_directory: Path | None, ctx: BridgeCliContext) -> str | None:
-    pkg_root = Path(__file__).resolve().parents[2]
-    repo_root: Path | None = None
-    if (
-        working_directory is not None
-        and (working_directory / "services" / "external_bridge").is_dir()
-    ):
-        repo_root = working_directory
-    elif (pkg_root / "services" / "external_bridge").is_dir():
-        repo_root = pkg_root
-    elif working_directory is not None:
-        repo_root = working_directory
-    existing = ctx.environ.get("PYTHONPATH", "").strip()
-    if repo_root is None:
-        return existing or None
-    root_str = str(repo_root)
-    if not existing:
-        return root_str
-    parts = [part for part in existing.split(os.pathsep) if part]
-    if root_str in parts:
-        return existing
-    return os.pathsep.join([root_str, *parts])
-
-
 def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> tuple[Path, str]:
     if args.token_file is None:
         raise ValueError("--install-launchd requires --token-file")
@@ -229,11 +189,17 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> tuple[Pa
         explicit_client or None if args.agent_alias is not None else _resolve_client_name(args)
     )
     label_arg = args.label.strip() if args.label and args.label.strip() else None
-    working_directory = _resolve_working_directory(args, ctx)
-    pythonpath = _resolve_pythonpath(working_directory, ctx)
+    host_home = ctx.home_dir / ".meiva" / "host"
+    entry = node_entry_script(host_home)
+    if not entry.is_file():
+        raise ValueError(
+            f"--install-launchd launches the bridge through the deployed host's {entry}, "
+            f"which does not exist; deploy a Meiva host on this machine first"
+        )
     launch_dir = args.launch_agents_dir or (ctx.home_dir / "Library" / "LaunchAgents")
     options = LaunchdOptions(
         python_executable=ctx.python_executable,
+        host_home=host_home,
         provider=args.provider,
         mcp_url=args.mcp_url,
         token_file=args.token_file,
@@ -244,8 +210,6 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> tuple[Pa
         label=label_arg,
         transcript_path=args.transcript_path,
         endpoint=args.ls_address,
-        working_directory=working_directory,
-        pythonpath=pythonpath,
         start_from_end=args.from_end,
     )
     target = install_launchd_plist(options, launch_agents_dir=launch_dir)
