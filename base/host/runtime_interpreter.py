@@ -162,9 +162,3 @@ def admit_loaded_source(checkout: Path) -> tuple[Path, LoadedRuntimeIdentity]:
     if not interpreter.is_absolute():
         raise LoadedRuntimeError("runtime interpreter must be an explicit absolute path")
     return interpreter, verify_loaded_source(checkout, loaded=loaded_runtime())
-
-
-def capture_loaded_runtime() -> LoadedRuntimeIdentity:
-    """Capture the checkout that is executing this code."""
-    loaded = loaded_runtime()
-    return verify_loaded_source(loaded[2], loaded=loaded)

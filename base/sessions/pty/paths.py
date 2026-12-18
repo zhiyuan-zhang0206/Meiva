@@ -20,8 +20,6 @@ from base.sessions.pty.socket_dir import check_fallback_socket, ensure_private_s
 # and every client compute identically.
 SUN_PATH_MAX = 100
 
-# The roster unit (and root unit id) of the pty-sessions service.
-SERVICE_UNIT = "pty-sessions"
 
 # Terminal geometry defaults (the classic pane shape). Defined here so the service
 # reads them without importing the screen module, whose import pulls pyte (kept lazy

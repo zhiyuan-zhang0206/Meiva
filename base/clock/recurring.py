@@ -55,27 +55,6 @@ def next_fire(
     return nxt.astimezone(_dt.UTC)
 
 
-def previous_fire(
-    expr: str,
-    before: _dt.datetime,
-    timezone: str | None = None,
-) -> _dt.datetime:
-    base = before
-    if base.tzinfo is None:
-        base = base.replace(tzinfo=_dt.UTC)
-
-    compute_tz = ZoneInfo(timezone) if timezone else _dt.UTC
-    base_in_tz = base.astimezone(compute_tz)
-    try:
-        iterator = croniter(expr, base_in_tz)
-    except (ValueError, KeyError) as exc:
-        raise CronExprError(f"invalid cron expression: {expr!r}") from exc
-    previous: _dt.datetime = iterator.get_prev(_dt.datetime)
-    if previous.tzinfo is None:
-        previous = previous.replace(tzinfo=compute_tz)
-    return previous.astimezone(_dt.UTC)
-
-
 @dataclass(frozen=True)
 class RecurringTrigger:
     kind: RecurringTriggerKind

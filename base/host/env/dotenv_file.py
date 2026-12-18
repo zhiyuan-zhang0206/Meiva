@@ -49,13 +49,6 @@ def env_lock_path(env_path: Path) -> Path:
     return env_path.with_name(env_path.name + ".lock")
 
 
-def capture_env_bytes(path: Path) -> bytes:
-    """Return one exact `.env` image under the lock shared by every writer."""
-
-    with file_lock(env_lock_path(path), timeout_s=ENV_LOCK_TIMEOUT_S):
-        return path.read_bytes() if path.exists() else b""
-
-
 def snapshot_env(path: Path, *, keep: int = ENV_BACKUP_KEEP) -> Path | None:
     """Copy `path` to a timestamped backup under `<home>/backups/env/` before it is
     rewritten, so any `.env` write — including one that unsets keys — is recoverable.
@@ -105,20 +98,6 @@ def snapshot_env(path: Path, *, keep: int = ENV_BACKUP_KEEP) -> Path | None:
 # (`base.paths.home.resolve_meiva_home()`) and passes it down.
 def env_file_path(home: Path) -> Path:
     return home / ".env"
-
-
-# meiva:note
-# The `.env` of this process's own home: the ambient door for a composition root.
-#
-# Code below a root takes the home or the `.env` path as a value (`env_file_path(home)`).
-# The door keeps its one recorded read: its callers are modules that hold no home to pass
-# (`base/config`, `base/lm`, the plugin config view), so handing the home in would move the
-# same `resolve_meiva_home()` to each of them instead of removing it.
-# meiva:note
-# The exact bytes of this process's `.env` — the image a config candidate is judged against and
-# digested from, captured once by the caller that is about to write it.
-def capture_process_env_bytes() -> bytes:
-    return capture_env_bytes(process_env_file())
 
 
 def process_env_file() -> Path:

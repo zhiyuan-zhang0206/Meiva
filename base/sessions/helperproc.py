@@ -21,7 +21,6 @@ from base.clock import Timers
 from base.host.permissions_helper.client import (
     HelperFactory,
     PermissionsHelperClient,
-    PermissionsHelperError,
 )
 from base.log import logger
 from base.native_process.kernel_identity import pid_starttime_ticks
@@ -31,8 +30,6 @@ from base.paths import logs_path, permissions_helper_socket, run_dir
 from base.sessions.protocol import SessionBackend
 from base.sessions.record import SessionRecord
 
-# What a helper must answer `ping` with before the lifecycle trusts it.
-HELPER_PROTOCOLS = ("helper_shutdown_v1",)
 _GONE = (psutil.NoSuchProcess, psutil.AccessDenied, OSError)
 _CREATE_TIME_TOLERANCE_S = 2.0
 _DEAD_CHILD_SENTINEL = -1.0
@@ -140,16 +137,6 @@ def helper_for(platform: Platform, *, home: Path, port: Callable[[], int]) -> He
     if platform.system == "linux":
         return None
     raise ValueError(f"no permissions-helper decision for platform {platform.system!r}")
-
-
-def helper_wire_ok(helper: HelperFactory) -> bool:
-    """Whether the permission helper answers on this cluster's socket."""
-    try:
-        ping = helper().ping()
-    except (PermissionsHelperError, OSError):
-        # Socket absent / refused / timed out / helper error reply: not answering.
-        return False
-    return all(ping.get(capability) is True for capability in HELPER_PROTOCOLS)
 
 
 def spawn_via_helper(

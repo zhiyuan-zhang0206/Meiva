@@ -554,11 +554,6 @@ def criticals(findings: list[Finding]) -> list[Finding]:
     return [f for f in findings if f.severity == "critical"]
 
 
-def rule_ids(findings: list[Finding]) -> list[str]:
-    """Sorted distinct rule ids — what `--accept-risk` records in the registry."""
-    return sorted({f.rule_id for f in findings})
-
-
 def render(findings: list[Finding], *, package: str) -> str:
     """The scan report a human reads before deciding. Empty findings render as
     an explicit 'nothing matched', never as silence."""
