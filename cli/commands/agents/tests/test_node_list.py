@@ -4,7 +4,9 @@ import json
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
+from base.api_contracts.agent_roster import AgentRoster, RosterAgent
 from cli.commands.agents.node_client import (
     LabelOptions,
     ListOptions,
@@ -16,27 +18,34 @@ from cli.commands.agents.node_client import (
 
 _CODEX_WORKER = "0190a000-0000-7f97-859e-d676265c011b"
 _NATIVE = "0198c1a0-0000-7000-8000-000000000001"
-_ROSTER = {
-    "agents": [
-        {
-            "agent": _NATIVE,
-            "generation": 0,
-            "harness": "meiva",
-            "node": "air",
-            "display_to_user": True,
-            "label": "Reviewer",
-            "alias": 7,
-        },
-        {
-            "agent": _CODEX_WORKER,
-            "generation": 0,
-            "harness": "codex",
-            "node": "air",
-            "display_to_user": False,
-            "alias": 9759,
-        },
-    ]
-}
+_UNNUMBERED = "0190a000-0000-7000-8000-00000000f00e"
+
+
+def _row(
+    agent: str, harness: str, visible: bool, alias: int | None, label: str | None
+) -> RosterAgent:
+    return RosterAgent.model_validate_json(
+        json.dumps(
+            {
+                "agent": agent,
+                "generation": 0,
+                "harness": harness,
+                "node": "air",
+                "display_to_user": visible,
+                "alias": alias,
+                "label": label,
+            }
+        )
+    )
+
+
+_ROSTER = AgentRoster(
+    agents=(
+        _row(_NATIVE, "meiva", True, 7, "Reviewer"),
+        _row(_CODEX_WORKER, "codex", False, 9759, None),
+        _row(_UNNUMBERED, "claude_code", True, None, None),
+    )
+).model_dump(mode="json")
 
 
 def _client(seen: list[str]) -> httpx.Client:
@@ -58,6 +67,7 @@ def test_ls_prints_every_harness_and_hidden_workers_without_a_cap(
         "alias\tuuid\tnode\tharness\tvisible\tlabel",
         f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer",
         f"9759\t{_CODEX_WORKER}\tair\tcodex\tno\t-",
+        f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-",
     ]
     assert err == ""
 
@@ -66,7 +76,7 @@ def test_ls_says_how_many_agents_a_limit_left_out(capsys: pytest.CaptureFixture[
     print_agents(_client([]), ListOptions(query="", limit=1))
     out, err = capsys.readouterr()
     assert out.splitlines()[1:] == [f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer"]
-    assert err == "1 more agent(s); raise --limit or narrow --query\n"
+    assert err == "2 more agent(s); raise --limit or narrow --query\n"
 
 
 def test_timeline_sends_a_codex_worker_number_as_typed(
@@ -116,5 +126,16 @@ def test_ls_names_a_host_that_did_not_answer(capsys: pytest.CaptureFixture[str])
     client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
     print_agents(client, ListOptions(query="", limit=None))
     out, err = capsys.readouterr()
-    assert len(out.splitlines()) == 3
+    assert len(out.splitlines()) == 4
     assert err == "incomplete: mini\n"
+
+
+def test_ls_prints_why_a_row_does_not_fit(capsys: pytest.CaptureFixture[str]) -> None:
+    roster = {"agents": [{**_ROSTER["agents"][0], "display_to_user": "yes"}]}
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=roster)
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    with pytest.raises(ValidationError, match=r"agents\.0\.display_to_user"):
+        print_agents(client, ListOptions(query="", limit=None))

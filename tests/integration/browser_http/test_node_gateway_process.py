@@ -357,6 +357,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
                         "harness": "claude_code",
                         "node": "mini",
                         "display_to_user": True,
+                        "alias": None,
                         "label": None,
                     }
                 ]

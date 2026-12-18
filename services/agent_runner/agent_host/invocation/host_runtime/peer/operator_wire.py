@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.live_chat import (
     ActiveSchedule,
     ChatViewAction,
@@ -19,7 +20,7 @@ from base.api_contracts.live_chat import (
 from base.api_contracts.live_chat import (
     LiveNodeID as NodeID,
 )
-from base.api_contracts.runtime_event import ConfirmedSeq, LegacyAgentAlias
+from base.api_contracts.runtime_event import ConfirmedSeq
 from base.cluster.authority.peer_contract.trust import canonical_json
 
 OPERATOR_PEER_PATH = "/host-local/operator-peer"
@@ -68,7 +69,6 @@ __all__ = [
     "NodeID",
     "OperatorAction",
     "OperatorReply",
-    "PeerAgentRow",
     "PeerAgentsReply",
     "PeerDirectoryReply",
     "PeerDirectoryRequest",
@@ -143,25 +143,13 @@ class PeerDirectoryReply(_Wire):
     agents: tuple[PeerHostedAgent, ...]
 
 
-# meiva:note
-# One row of a peer's operator roster (`meiva agents ls`): every Agent it runs, hidden workers
-# and External MCP Agents included. The live roster (`PeerRosterReply`) cannot carry these: it
-# lists only Agents shown in Chat and computes full activity for each, while `ls` needs every
-# Agent's identity and no activity. Its fields carry the `/host-local/roster` row's own types (the
-# alias is the roster's integer number), so a row passes through unconverted.
-class PeerAgentRow(_Wire):
-    agent: UUID7
-    generation: Generation
-    harness: Annotated[str, Field(min_length=1, max_length=64)]
-    node: Annotated[str, Field(min_length=1, max_length=128)]
-    display_to_user: bool
-    alias: LegacyAgentAlias | None = None
-    label: str | None = None
-
-
+# A peer's operator roster rows for `meiva agents ls` (`RosterAgent`, the roster's own row): every
+# Agent it runs, hidden workers and External MCP Agents included. The live roster
+# (`PeerRosterReply`) cannot carry these: it lists only Agents shown in Chat and computes full
+# activity for each, while `ls` needs every Agent's identity and no activity.
 class PeerAgentsReply(_Wire):
     node: NodeID
-    agents: tuple[PeerAgentRow, ...]
+    agents: tuple[RosterAgent, ...]
 
 
 class PeerRosterReply(_Wire):

@@ -9,11 +9,11 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
+from base.api_contracts.agent_roster import RosterAgent
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
 
 from ...peer.operator_relay import OperatorRelay, ReadAgentRows
-from ...peer.operator_wire import PeerAgentRow
 from ..operator_contracts import JSONAnswer, operator_json
 
 _ROSTER = TypeAdapter(dict[str, JsonValue])
@@ -23,24 +23,27 @@ _ROSTER_ROUTE = ("POST", "/host-local/roster")
 type RouteMap = Mapping[tuple[str, str], RouteHandler]
 
 
-def agent_rows(payload: Mapping[str, JsonValue]) -> tuple[PeerAgentRow, ...]:
-    """The identity fields of a host's own `/host-local/roster` rows, as a peer sends them; a row
-    that does not fit the wire fails the listing with the row's agent named."""
+def agent_rows(payload: Mapping[str, JsonValue]) -> tuple[RosterAgent, ...]:
+    """A host's own `/host-local/roster` rows as a peer sends them; a row that does not fit
+    fails the listing with the row's agent named."""
     return tuple(_agent_row(row) for row in _ROWS.validate_python(payload.get("agents", [])))
 
 
-def _agent_row(row: Mapping[str, JsonValue]) -> PeerAgentRow:
-    fields = PeerAgentRow.model_fields.keys()
+def roster_row(row: Mapping[str, object]) -> dict[str, object]:
+    """A roster row whose identity fields are checked and spelled as `RosterAgent` spells them."""
+    identity = _agent_row(row).model_dump(mode="json")
+    return {**row, **identity}
+
+
+def _agent_row(row: Mapping[str, object]) -> RosterAgent:
     try:
-        return PeerAgentRow.model_validate_json(
-            canonical_json({k: row[k] for k in fields if k in row})
-        )
+        return RosterAgent.model_validate_json(canonical_json(dict(row)))
     except ValidationError as error:
         raise ValueError(f"roster row of agent {row.get('agent')} does not fit: {error}") from error
 
 
 def local_agent_rows(read_local: RouteHandler) -> ReadAgentRows:
-    async def read() -> tuple[PeerAgentRow, ...]:
+    async def read() -> tuple[RosterAgent, ...]:
         status, body, _ = await read_local(b"{}")
         if status != 200:
             raise ValueError(f"local roster answered {status}")
@@ -72,7 +75,7 @@ def with_cluster_roster(routes: RouteMap, relay: OperatorRelay | None) -> RouteM
 
 
 def _merge(
-    local: Sequence[dict[str, JsonValue]], peers: Mapping[str, Sequence[PeerAgentRow]]
+    local: Sequence[dict[str, JsonValue]], peers: Mapping[str, Sequence[RosterAgent]]
 ) -> list[JsonValue]:
     seen = {str(row.get("agent")) for row in local}
     merged: list[JsonValue] = list(local)

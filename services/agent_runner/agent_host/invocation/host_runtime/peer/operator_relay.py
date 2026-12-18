@@ -14,6 +14,7 @@ from base.agents.inbox.host_write import (
     NotCurrentHostError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.agent_roster import RosterAgent
 from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import (
@@ -58,7 +59,6 @@ from .operator_wire import (
     LiveOperatorAgent,
     OperatorAction,
     OperatorReply,
-    PeerAgentRow,
     PeerAgentsReply,
     PeerDirectoryReply,
     PeerDirectoryRequest,
@@ -72,7 +72,7 @@ from .operator_wire import (
 )
 
 type JSONAnswer = tuple[int, bytes, str]
-type ReadAgentRows = Callable[[], Awaitable[tuple[PeerAgentRow, ...]]]
+type ReadAgentRows = Callable[[], Awaitable[tuple[RosterAgent, ...]]]
 type ApplyOperator = Callable[
     [OperatorAction, UUID, int, bytes, HostScopeCheck], Awaitable[JSONAnswer]
 ]
@@ -414,9 +414,9 @@ class OperatorRelay:
                     _ = tasks.create_task(ask(node))
         return rosters, failed
 
-    async def peer_agent_rows(self) -> tuple[dict[str, tuple[PeerAgentRow, ...]], set[str]]:
+    async def peer_agent_rows(self) -> tuple[dict[str, tuple[RosterAgent, ...]], set[str]]:
         """Every peer's own operator roster rows, each peer bounded by the roster deadline."""
-        rows: dict[str, tuple[PeerAgentRow, ...]] = {}
+        rows: dict[str, tuple[RosterAgent, ...]] = {}
         failed: set[str] = set()
         request = PeerDirectoryRequest(ingress=self.writes.node.local_node).wire()
 
