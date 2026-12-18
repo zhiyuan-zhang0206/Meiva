@@ -1,9 +1,11 @@
 # Generated API types
 
 Run `bash scripts/codegen/codegen-types.sh` to export the backend schema to
-`ui/web/openapi.json` and generate `ui/web/src/lib/contracts/types-generated.ts`.
-`check-types-fresh.sh` runs the same generator into a temporary directory and
-compares both artifacts. Neither generated artifact is edited by hand.
+`ui/web/openapi.json`, generate `ui/web/src/lib/contracts/types-generated.ts`
+and compile the runtime validators in `validators-generated.cjs` (with its
+`.d.cts` declarations). `check-types-fresh.sh` runs the same generators into a
+temporary directory and compares every artifact. No generated artifact is
+edited by hand.
 
 ## Type projection
 
@@ -19,3 +21,13 @@ Generated TypeScript hover descriptions disappear; read their schema owner in
 `@typescript-eslint/no-deprecated` rule. Types, literal values, nullability,
 requiredness and references remain unchanged. This does not authorize deleting
 backend docstrings or Pydantic field descriptions that feed OpenAPI.
+
+## Runtime validators
+
+`web-validators.mjs` compiles the schemas named in its `VALIDATORS` table with
+ajv's standalone code generation ([why](../../../docs/decisions/engineering/design/contracts/2026-12-18-generated-web-validators-ajv-standalone.md)).
+The browser runs plain functions: no compiler and no `eval`. Fields the schema
+does not name are allowed, so a newer host can add one. A list named as rows is
+not checked as part of its parent; the reader checks each row with that row's
+own validator, then skips and reports a row that fails instead of failing the
+page. A schema `format` the generator does not define fails generation.

@@ -1512,6 +1512,41 @@
         "title": "AnswerQuestions",
         "type": "object"
       },
+      "AttachmentId": {
+        "format": "uuid4",
+        "type": "string"
+      },
+      "AttachmentInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/AttachmentId"
+          },
+          "name": {
+            "pattern": "^[^/\\\\\\x00-\\x1f]+$",
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "exclusiveMinimum": 0,
+            "maximum": 52428800,
+            "title": "Size",
+            "type": "integer"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "content_type"
+        ],
+        "title": "AttachmentInfo",
+        "type": "object"
+      },
       "AttentionCounts": {
         "properties": {
           "unread_agents": {
@@ -1707,6 +1742,10 @@
         ],
         "title": "BackgroundTaskUnavailable",
         "type": "object"
+      },
+      "BrowserSendId": {
+        "pattern": "^web-send:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "type": "string"
       },
       "ChatViewState": {
         "additionalProperties": false,
@@ -2363,6 +2402,11 @@
         "title": "FileRoot",
         "type": "object"
       },
+      "Generation": {
+        "maximum": 9223372036854775807,
+        "minimum": 0,
+        "type": "integer"
+      },
       "Harness": {
         "enum": [
           "meiva",
@@ -2557,6 +2601,38 @@
           "messages"
         ],
         "title": "HostAttentionSummary",
+        "type": "object"
+      },
+      "HostChatQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "source_item_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Source Item Id",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_item_id",
+          "role",
+          "text"
+        ],
+        "title": "HostChatQuote",
         "type": "object"
       },
       "HostScheduleEntry": {
@@ -2948,6 +3024,11 @@
         "title": "ImageDimensions",
         "type": "object"
       },
+      "InboxId": {
+        "maximum": 9223372036854775807,
+        "minimum": 1,
+        "type": "integer"
+      },
       "InspectorBackgroundWork": {
         "properties": {
           "tasks": {
@@ -3121,6 +3202,67 @@
           "machine"
         ],
         "title": "InspectorScheduleInfo",
+        "type": "object"
+      },
+      "JsonValue": {},
+      "LiveCliTurn": {
+        "additionalProperties": false,
+        "description": "A turn the agent's CLI ran by itself; it rides on the inbox row it follows.",
+        "properties": {
+          "publication_id": {
+            "$ref": "#/components/schemas/InboxId"
+          },
+          "publication_id_decimal": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Publication Id Decimal",
+            "type": "string"
+          },
+          "generation": {
+            "$ref": "#/components/schemas/Generation"
+          },
+          "result": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Result",
+            "type": "object"
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply"
+          },
+          "reply_created_at": {
+            "$ref": "#/components/schemas/UtcInstant"
+          },
+          "reply_unavailable": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Unavailable"
+          }
+        },
+        "required": [
+          "publication_id",
+          "publication_id_decimal",
+          "generation",
+          "result",
+          "reply",
+          "reply_created_at"
+        ],
+        "title": "LiveCliTurn",
         "type": "object"
       },
       "LiveGeneration": {
@@ -3681,6 +3823,40 @@
         "title": "LiveOperatorAgent",
         "type": "object"
       },
+      "LivePriorMessage": {
+        "additionalProperties": false,
+        "description": "A message the agent's earlier incarnation exchanged, before its live timeline.",
+        "properties": {
+          "id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/UtcInstant"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "content",
+          "created_at"
+        ],
+        "title": "LivePriorMessage",
+        "type": "object"
+      },
       "LiveShell": {
         "additionalProperties": false,
         "properties": {
@@ -3963,6 +4139,687 @@
           "entries"
         ],
         "title": "LiveSubscriptionBalances",
+        "type": "object"
+      },
+      "LiveTimelineEntry": {
+        "additionalProperties": false,
+        "description": "One inbox row of an agent's timeline: its input, its turn, and the CLI turns after it.",
+        "properties": {
+          "inbox_id": {
+            "$ref": "#/components/schemas/InboxId"
+          },
+          "inbox_id_decimal": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Inbox Id Decimal",
+            "type": "string"
+          },
+          "generation": {
+            "$ref": "#/components/schemas/Generation"
+          },
+          "status": {
+            "enum": [
+              "received",
+              "running",
+              "completed",
+              "failed",
+              "reconciliation_required"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "input": {
+            "title": "Input",
+            "type": "string"
+          },
+          "reply": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply"
+          },
+          "entry_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "turn",
+                  "display_to_user"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Kind"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "input_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "operator",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Source"
+          },
+          "input_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Origin"
+          },
+          "input_sender_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Sender Label"
+          },
+          "input_sender_alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Sender Alias"
+          },
+          "input_created_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtcInstant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "foreground_inbox_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostChatQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attachments": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AttachmentInfo"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachments"
+          },
+          "browser_send_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrowserSendId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancel_requested": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "publication_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publication_id_decimal": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Id Decimal"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
+          "reply_created_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtcInstant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reply_unavailable": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Unavailable"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtcInstant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtcInstant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "work_items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveWorkItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Items"
+          },
+          "cli_turns": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveCliTurn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli Turns"
+          },
+          "display_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suggestions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggestions"
+          }
+        },
+        "required": [
+          "inbox_id",
+          "inbox_id_decimal",
+          "generation",
+          "status",
+          "input",
+          "reply"
+        ],
+        "title": "LiveTimelineEntry",
+        "type": "object"
+      },
+      "LiveTimelinePage": {
+        "additionalProperties": false,
+        "description": "A newest-first page; `next_before_id` is the inbox id of its last row, None at the start.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/LiveTimelineEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "next_before_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leading_cli_turns": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveCliTurn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leading Cli Turns"
+          },
+          "server_now": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtcInstant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prior_messages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LivePriorMessage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prior Messages"
+          },
+          "next_before_prior_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriorCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "entries",
+          "next_before_id"
+        ],
+        "title": "LiveTimelinePage",
+        "type": "object"
+      },
+      "LiveWorkItem": {
+        "additionalProperties": false,
+        "description": "One step of a turn's work, as the timeline item it renders.",
+        "properties": {
+          "item_id": {
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "browser_send_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Send Id"
+          },
+          "publication_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Key"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Quote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "activity_pending": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activity Pending"
+          },
+          "kind": {
+            "enum": [
+              "agent_reasoning",
+              "agent_code",
+              "code_output",
+              "agent_chat"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "payload": {
+            "title": "Payload",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtcInstant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtcInstant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UtcInstant"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inbound_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inbound Id"
+          },
+          "source_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Message Id"
+          },
+          "source_inbound_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Inbound Id"
+          },
+          "source_block_idx": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Block Idx"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
+          },
+          "show_timestamp": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Show Timestamp"
+          },
+          "user_facing": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Facing"
+          },
+          "images": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Images"
+          },
+          "image_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ImageDimensions"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Dimensions"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TimelineUploadFile"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
+          "image_captions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Captions"
+          },
+          "sdk_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SdkCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sdk Calls"
+          }
+        },
+        "required": [
+          "item_id",
+          "kind",
+          "payload"
+        ],
+        "title": "LiveWorkItem",
         "type": "object"
       },
       "LivenessState": {
@@ -4893,6 +5750,10 @@
         ],
         "title": "PendingInbound",
         "type": "object"
+      },
+      "PriorCursor": {
+        "pattern": "^[0-9a-z:]{1,234}$",
+        "type": "string"
       },
       "QuestionAnswer": {
         "additionalProperties": false,
@@ -7998,6 +8859,10 @@
           "prefix"
         ],
         "title": "UserDeliveryMode",
+        "type": "string"
+      },
+      "UtcInstant": {
+        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
         "type": "string"
       },
       "WorkerObservation": {

@@ -202,12 +202,12 @@ describe("live Chat transport", () => {
     const running = { ...page, entries: [{ ...turn, status: "running", reply: null, work_items: [progress] }] };
     expect(readLiveTimeline(running, null, ignore)).toEqual(running);
     for (const invalid of [
-      [item, item], [{ ...item, item_id: "" }], [{ ...progress, user_facing: undefined }],
-      [{ ...item, payload: 1 }], [{ ...item, sdk_calls: [{ method: "Read", count: 0 }] }],
+      [{ ...item, item_id: "" }], [{ ...item, kind: "system_prompt" }],
+      [{ ...item, payload: 1 }], [{ ...item, sdk_calls: [{ method: "Read" }] }],
     ]) {
       const report = vi.fn();
       expect(readLiveTimeline({ ...page, entries: [{ ...turn, work_items: invalid }] }, null, report).entries).toEqual([]);
-      expect(report).toHaveBeenCalledWith("malformed inbox row 37");
+      expect(report).toHaveBeenCalledWith(expect.stringContaining("malformed inbox row 37: /work_items/0"));
     }
   });
 
@@ -596,6 +596,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   };
   const displayEntry: LiveTurn = {
     inbox_id: 50,
+    inbox_id_decimal: "50",
     generation: 0,
     status: "completed",
     input: "",

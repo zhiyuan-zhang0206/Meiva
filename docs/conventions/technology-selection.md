@@ -90,3 +90,12 @@ Two five-question records written after the fact, as examples of the format:
 [WAL-G over pgBackRest](../decisions/data/backup/2026-10-02-walg-over-pgbackrest-five-questions.md) (a rung-3
 choice that replaced rung-4 code; superseded when the previous data plane was retired) and
 [`meiva-root`](../decisions/runtime/processes/startup/2026-10-02-meiva-root-five-questions.md) (a rung-4 choice kept, with its exit written down).
+
+[ajv standalone validators](../decisions/engineering/design/contracts/2026-12-18-generated-web-validators-ajv-standalone.md)
+are a rung-3 choice that replaced rung-4 code. The web checks host JSON with ajv, the usual
+JSON Schema validator, compiled at codegen time from the same `openapi.json` as the generated
+types. The other options were:
+- hand-written guards, a second definition that drifted (#10134);
+- zod or valibot, a schema parallel to Pydantic;
+- compiling in the browser, which needs `new Function`, and the production content security
+  policy has no `'unsafe-eval'`.

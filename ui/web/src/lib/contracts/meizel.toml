@@ -1,4 +1,4 @@
-exports = ["constants-generated.ts", "errors.ts", "models.ts", "types.ts"]
+exports = ["constants-generated.ts", "errors.ts", "models.ts", "types.ts", "validators-generated.cjs"]
 
 [uses]
 "chat-address.ts" = ["types-generated.ts"]
@@ -9,6 +9,7 @@ exports = ["constants-generated.ts", "errors.ts", "models.ts", "types.ts"]
 "types-events.ts" = ["types-generated.ts", "types-quote.ts"]
 "types-node-status.ts" = ["types-generated.ts"]
 "types.ts" = ["chat-address.ts", "types-node-status.ts", "types-events.ts", "types-generated.ts", "types-quote.ts"]
+"validators-generated.cjs" = ["types-generated.ts"]
 
 [purity]
 "." = "strict"

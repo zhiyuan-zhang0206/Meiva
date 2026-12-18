@@ -29,6 +29,9 @@ export interface AgentStepsSnapshot {
 }
 
 type Schemas = components["schemas"];
+export type LiveTimelineEntryWire = Schemas["LiveTimelineEntry"];
+export type LiveWorkItemWire = Schemas["LiveWorkItem"];
+export type LivePriorMessage = Schemas["LivePriorMessage"];
 
 // meiva:note
 // QuestionItem is the standalone feed element; QuestionSpec is what one question asks.
