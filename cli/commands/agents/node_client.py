@@ -439,6 +439,11 @@ def run_node_command(args: argparse.Namespace) -> int:
         )
         return 1
     except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            error = _NODE_ERROR.validate_json(exc.response.content)
+            if error.get("code") == "ambiguous_alias":
+                print(f"meiva agents: {error.get('error')}", file=sys.stderr)
+                return 1
         print(
             f"meiva agents: Node gateway returned HTTP {exc.response.status_code}", file=sys.stderr
         )

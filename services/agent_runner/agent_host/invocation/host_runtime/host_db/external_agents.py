@@ -157,15 +157,12 @@ def _taken_aliases(conn: sqlite3.Connection, used_aliases: Collection[int]) -> s
 
 class AmbiguousAgentAliasError(ValueError):
     alias: int
-    candidates: tuple[ExternalAgentRecord, ...]
+    candidates: tuple[str, ...]
 
-    def __init__(self, alias: int, candidates: Sequence[ExternalAgentRecord]) -> None:
+    def __init__(self, alias: int, candidates: Sequence[str]) -> None:
         self.alias = alias
-        self.candidates = tuple(candidates)
-        choices = ", ".join(
-            f"(uuid={item.uuid}, label={item.label!r}, connected_host={item.connected_host!r})"
-            for item in self.candidates
-        )
+        self.candidates = tuple(sorted(candidates))
+        choices = ", ".join(self.candidates)
         super().__init__(
             f"Alias {alias} is ambiguous across multiple agents: {choices}; address by UUID."
         )
@@ -254,7 +251,7 @@ class ExternalAgentStore:
         if not matches:
             return None
         if len(matches) > 1:
-            raise AmbiguousAgentAliasError(alias, matches)
+            raise AmbiguousAgentAliasError(alias, [agent.uuid for agent in matches])
         return matches[0]
 
     def get_by_uuid(self, conn: sqlite3.Connection, agent_uuid: str) -> ExternalAgentRecord | None:

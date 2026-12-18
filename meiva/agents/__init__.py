@@ -8,7 +8,7 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentDirectory,
     SpawnAgent,
 )
-from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.incarnation.identity import parse_agent_uuid, try_parse_agent_alias
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
 # Redundant-alias re-exports: importable from this module but deliberately not
@@ -174,6 +174,8 @@ def spawn_impl(
 
 
 def _peer_target(agent_id: object) -> int | UUID:
+    if isinstance(agent_id, str) and (alias := try_parse_agent_alias(agent_id)) is not None:
+        return alias
     if isinstance(agent_id, str | UUID):
         return parse_agent_uuid(agent_id)
     return coerce_typed(agent_id, "agent_id", int)

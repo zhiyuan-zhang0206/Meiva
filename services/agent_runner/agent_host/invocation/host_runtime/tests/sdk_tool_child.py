@@ -28,6 +28,8 @@ def _agent_call(client: HostSDKClient, action: str) -> str:
     os.environ[HOST_SDK_SOCKET_ENV] = str(client.path)
     from meiva import agents
 
+    if action.startswith("alias-status:"):
+        return agents.get_status(action.removeprefix("alias-status:")).uuid
     match action:
         case "list":
             return str([row.alias for row in agents.list_agents(limit=1).agents])
@@ -67,7 +69,7 @@ def main() -> None:
                 )
             elif action == "set_steps":
                 reply = _set_steps(client)
-            elif action in _AGENT_CALLS:
+            elif action in _AGENT_CALLS or action.startswith("alias-status:"):
                 reply = _agent_call(client, action)
             else:
                 client.send(target, "stale host write", operation_key="stale-host")
