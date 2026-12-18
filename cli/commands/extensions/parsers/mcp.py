@@ -78,14 +78,27 @@ def _h_mcp_disable(args: argparse.Namespace) -> int:
     return cmd_mcp_disable(name=options(args, _McpName).name, home=runtime_of(args).home)
 
 
+@dataclass(frozen=True)
+class _MemoryInitOptions:
+    remote: str
+    keep_local: bool
+
+
+# meiva:note
+# The pool's provisioning choice is the operator's, stated on the command line: `--keep-local`
+# for a pool that never leaves this machine, `--remote` for the git remote a new remote-backed
+# pool pushes to. Neither reads the environment or the home's `.env`.
 def h_memory_init(args: argparse.Namespace) -> int:
-    from cli.commands.extensions.memory import cmd_memory_init, scaffold_facts
+    from cli.commands.extensions.memory import cmd_memory_init
     from cli.database.runtime import runtime_of
+    from meiva_builtins.features.memory.setup import MemoryInitFacts
 
     runtime = runtime_of(args)
-    return cmd_memory_init(
-        machine=runtime.machine, facts=scaffold_facts(runtime.environment(), home=runtime.home)
+    chosen = options(args, _MemoryInitOptions)
+    facts = MemoryInitFacts(
+        home=runtime.home, memory_keep_local=chosen.keep_local, memory_remote=chosen.remote
     )
+    return cmd_memory_init(machine=runtime.machine, facts=facts)
 
 
 def _server_object_json(value: str) -> str:
@@ -162,4 +175,16 @@ def add_memory_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     memory_sub = memory_p.add_subparsers(dest="memory_cmd", required=True)
 
     init_p = memory_sub.add_parser("init", help="initialize memory pool resources")
+    source = init_p.add_mutually_exclusive_group()
+    source.add_argument(
+        "--remote",
+        default="",
+        metavar="GIT_URL",
+        help="git remote a new remote-backed pool pushes to (required to create one)",
+    )
+    source.add_argument(
+        "--keep-local",
+        action="store_true",
+        help="keep the pool on this machine only: no remote, no push or pull",
+    )
     init_p.set_defaults(func=h_memory_init)

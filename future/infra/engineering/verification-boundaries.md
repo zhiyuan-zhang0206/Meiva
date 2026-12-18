@@ -162,7 +162,7 @@ Steps, each logged to its own file in the evidence directory:
 
 The start profile is the deleted controller's, plus a declared time zone:
 `MEIVA_OS_JOBS_ENABLED=0`, `MEIVA_PROVISION_BUILTIN_SCHEDULES=0`, `MEIVA_BROWSER_ENABLED=0`,
-`MEIVA_MEMORY_KEEP_LOCAL=1`, `MEIVA_CROSS_MACHINE_TRANSFER_BACKEND=none`,
+`MEIVA_CROSS_MACHINE_TRANSFER_BACKEND=none`,
 `MEIVA_REQUIRE_GITHUB_PR=0`, `MEIVA_TELEMETRY_OTLP_ENABLED=0`, `TZ=UTC`, and
 `MEIVA_LLM_OVERRIDE=tests.e2e.fakes.scenarios.message_flow:build` for the scripted
 scenario. It contains no key of any kind. A branch under test can read everything in its

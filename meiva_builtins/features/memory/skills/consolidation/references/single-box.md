@@ -14,7 +14,7 @@ no pull-request fan-out.
 
 Check the actual pool's remotes before choosing a command. A keep-local pool
 has no remote. The current `../scripts/consolidate.py` unconditionally pushes;
-it does not implement an `MEIVA_MEMORY_KEEP_LOCAL` switch. Do not use that wrapper
+it has no local-only mode. Do not use that wrapper
 for local-only consolidation or add a remote to make it work.
 
 For a local-only pool, inspect and validate the intended changes, rebuild the

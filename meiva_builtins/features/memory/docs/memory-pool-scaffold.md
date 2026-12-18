@@ -25,9 +25,9 @@ Parent: [meiva_memory](meiva_memory.md).
 
 ## Provisioning targets and configuration stages
 
-`meiva memory init` calls `scaffold(*, machine, facts)` directly: it reads the
-Meiva home and the two memory provisioning settings (`MEIVA_MEMORY_KEEP_LOCAL`, `MEIVA_MEMORY_REMOTE`)
-once from the command's environment and hands that frozen value
+`meiva memory init` calls `scaffold(*, machine, facts)` directly: it takes the
+Meiva home and the operator's provisioning choice from its flags (`--keep-local`, or
+`--remote <git-url>`; it reads no environment and no `.env`) and hands that frozen value
 (`MemoryInitFacts`, `meiva_builtins/features/memory/setup.py`) to the scaffold. The scaffold reads no settings of its own and has no root. It derives the checkout
 path from `facts.home` through the foundation path helpers, and every later initialization,
 template and hook operation uses that target; the next invocation of the command reads the facts again.
@@ -38,7 +38,7 @@ intervening filesystem change is not hidden behind a cached boolean. This is not
 an initialization mutex or a concurrency transaction.
 
 Existing and local-only checkouts do not need a remote. A fresh remote operation uses
-`facts.memory_remote`; with none set and keep-local off, initialization fails with
+`facts.memory_remote` (`--remote`); with neither flag given, initialization fails with
 `MemoryRemoteMissing` rather than starting an empty pool.
 
 ## Vault and optional Git LFS
