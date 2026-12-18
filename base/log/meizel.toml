@@ -7,7 +7,7 @@ exports = ["diagnose.py", "process.py", "redaction.py", "secret_text.py", "sinks
 "redaction.py" = ["secret_text.py"]
 "secret_text.py" = []
 "sinks.py" = ["diagnose.py", "redaction.py"]
-"tests" = ["__init__.py", "diagnose.py", "process.py", "redaction.py", "secret_text.py", "sinks.py"]
+"tests" = ["__init__.py", "diagnose.py", "process.py", "secret_text.py", "sinks.py"]
 
 [purity]
 "secret_text.py" = "strict"
