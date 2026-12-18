@@ -11,7 +11,7 @@ import { createHostApi } from "@/lib/transport/host/api";
 import type { HttpTransport } from "@/lib/transport/transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
-import { LAYOUT_INVARIANTS, LAYOUT_VIEWPORT_TIERS } from "@/lib/layout/layout";
+import { LAYOUT_INVARIANTS } from "@/lib/layout/layout";
 import { Composer } from "@/components/conversation/composer";
 import { useStore } from "@/lib/state/store";
 import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, makeContinuation, makeItem, resetHomePageTestState, wrap } from "./page-test-mock";
@@ -271,13 +271,8 @@ describe("HomePage top-level render", () => {
     expect(surface.contains(composer)).toBe(true);
   });
 
-  // R4 (Task #1024): the jsdom class-contract layer covers every timeline
-  // invariant in LAYOUT_INVARIANTS (the shared checklist with the
-  // Playwright layer). The timeline-surface classes asserted above are the
-  // raw material of I1 (no page scroll), I2 (surface not wider than parent),
-  // I3 (composer fits) and I6 (single scroll region) — this guard fails when
-  // someone adds an invariant to lib/layout.ts without a jsdom contract for
-  // the timeline page.
+  // Home renders the primitives behind the timeline's named layout invariants.
+  // The shared layout unit test owns the viewport tier list.
   it("jsdom contract covers every timeline invariant in LAYOUT_INVARIANTS", () => {
     const timelineInvariants = LAYOUT_INVARIANTS.filter((i) => i.pages.includes("timeline"));
     expect(timelineInvariants.map((i) => i.id).sort()).toEqual(["I1", "I2", "I3", "I6"]);
@@ -288,10 +283,6 @@ describe("HomePage top-level render", () => {
     for (const c of [FLEX, FLEX_COL, FLEX_1, MIN_H_0, MIN_W_0]) {
       expect(classes).toContain(c);
     }
-    // Three viewport tiers are the engine-test contract (asserted for real in
-    // tests/e2e/visual/test_layout_invariants.py); keep them pinned here so the
-    // shared checklist cannot drift.
-    expect(LAYOUT_VIEWPORT_TIERS).toEqual([320, 390, 768]);
   });
 
   it("narrow viewport → content column full-width (no maxWidth)", () => {
