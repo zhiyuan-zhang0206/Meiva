@@ -27,7 +27,7 @@ import type { LiveContinuationView } from "@/lib/transport/transport-context";
 // panel, a tree on the left once the viewer fills the page — then the file on show, or the
 // inspector while that mode is on.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, inspecting, onDocument, onInspect, focusSection, onSectionFocused }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectSubagentActivity }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
@@ -35,7 +35,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   inspecting: boolean;
   onDocument: () => void;
   onInspect: () => void;
-} & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused">) {
+} & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "onInspectSubagentActivity">) {
   const t = useTranslations("toUser");
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const [browsing, setBrowsing] = useState(false);
@@ -107,7 +107,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             <HostFileTree workspace={workspace} scope={operatorScope} visible={showTree} selected={currentFile?.path} choose={choose} />
           </div>
         )}
-        {effectiveInspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} /> : (
+        {effectiveInspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} onInspectSubagentActivity={onInspectSubagentActivity} /> : (
           <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
             {currentFile && workspace && openWorkspace ? <WorkspaceFileView
               key={JSON.stringify([operatorScope, currentFile])} target={currentFile}
