@@ -277,8 +277,10 @@ it("omits External badge while rendering unread bar, search row, and hover metad
     expect(within(clusterRow).queryByTestId("unread-count-badge")).toBeNull();
 
     fireEvent.mouseEnter(within(extRow).getByRole("button", { name: "#9001 · Duet Lead" }));
-    await act(() => vi.advanceTimersByTimeAsync(500));
-    const card = screen.getByTestId("agent-hover-card");
+    await act(() => vi.advanceTimersByTimeAsync(399));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    const card = screen.getByRole("tooltip");
     expect(card.textContent).not.toContain("External");
     expect(card.textContent).toContain("Online");
     expect(card.textContent).toContain("Claude Duet");

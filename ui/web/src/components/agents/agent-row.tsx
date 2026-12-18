@@ -11,7 +11,7 @@ import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { WorkingRing } from "@/components/ui/working-ring";
 
-export { AgentHoverGroup, CurrentAgentHoverCard, useAgentRowHover } from "./agent-hover-card";
+export { AgentHoverDetails, AgentHoverGroup, CurrentAgentHoverCard, useAgentRowHover } from "./agent-hover-card";
 
 /** Per-level indent (px). 14 = 1px guide line + surrounding spacing. */
 const INDENT = 14;

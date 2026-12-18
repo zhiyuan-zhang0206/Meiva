@@ -1,12 +1,17 @@
-import { cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import { useStore } from "@/lib/state/store";
+import { LiveChatViewProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { renderWithProviders as render } from "@/test-support/render";
 
 import { CurrentInspector } from "./inspector-panel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useStore.getState().setActiveId(null);
+  vi.useRealTimers();
+});
 
 it("focuses current Subagents and renders background activity on idling hidden agents", () => {
   const common = {
@@ -16,9 +21,11 @@ it("focuses current Subagents and renders background activity on idling hidden a
     status: "idling", display_to_user: false,
   } as const;
   const focused = vi.fn();
+  const inspect = vi.fn();
   const { container } = render(<WallClockProvider wallNow={() => 0}><CurrentInspector
     focusSection="subagents"
     onSectionFocused={focused}
+    onInspectSubagentActivity={inspect}
     metadata={{ node: "mini", harness: "codex", subagents: [
       { ...common, agent: "0190a000-0000-7000-8000-000000000010", alias: "9101", status: "running", label: "Running checks" },
       { ...common, agent: "0190a000-0000-7000-8000-000000000011", alias: "9122", status: "running", label: "Visible checks", display_to_user: true },
@@ -30,12 +37,16 @@ it("focuses current Subagents and renders background activity on idling hidden a
   const section = container.querySelector('[data-inspector-section="subagents"]');
   expect(section).toBe(document.activeElement);
   expect(focused).toHaveBeenCalledOnce();
-  const runningLink = screen.getByText("#9694 · Running checks").closest("a");
-  expect(runningLink?.getAttribute("href")).toBe("/?agent_id=9694");
+  const running = screen.getByRole("button", { name: "#9101 · Running checks Working" });
+  expect(within(running.closest("li")!).getByTestId("working-slot")).toBeTruthy();
+  fireEvent.click(running);
+  expect(useStore.getState().activeId).toBe("0190a000-0000-7000-8000-000000000010");
+  expect(running.getAttribute("aria-current")).toBe("true");
   expect(screen.queryByText(/Visible checks|Finished checks/)).toBeNull();
   expect(screen.getByText("#9102 · Background checks")).toBeTruthy();
-  expect(screen.getByTitle("1 running shell")).toBeTruthy();
-  expect(screen.getByTitle("1 active schedule")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "1 running shell" }));
+  expect(useStore.getState().activeId).toBe("0190a000-0000-7000-8000-000000000013");
+  expect(inspect).toHaveBeenCalledWith("0190a000-0000-7000-8000-000000000013", "shells");
   expect(screen.getByTitle("1 active sub-agent")).toBeTruthy();
   const configuration = screen.getByText("Configuration").closest("section")!;
   expect(within(configuration).getByText("mini")).toBeTruthy();
@@ -92,9 +103,9 @@ it("renders harness-internal subagents and active shells in CurrentInspector", (
 
   const subagentsRegion = screen.getByRole("region", { name: "Sub-Agents" });
   expect(within(subagentsRegion).getByText("2")).toBeTruthy();
-  expect(within(subagentsRegion).getByText("Codebase Researcher").closest("a")).toBeNull();
+  expect(within(subagentsRegion).getByText("Codebase Researcher").closest("a, button")).toBeNull();
   expect(within(subagentsRegion).getByText("Antigravity session")).toBeTruthy();
-  expect(within(subagentsRegion).getByText("Explore repo").closest("a")).toBeNull();
+  expect(within(subagentsRegion).getByText("Explore repo").closest("a, button")).toBeNull();
   expect(within(subagentsRegion).getByText("Claude Code session")).toBeTruthy();
   expect(within(subagentsRegion).getByTitle("1 active sub-agent")).toBeTruthy();
 });
@@ -128,6 +139,51 @@ it("navigates to live platform subagent UUID when alias is absent", () => {
       />
     </WallClockProvider>,
   );
-  const link = screen.getByText("Unnamed worker").closest("a");
-  expect(link?.getAttribute("href")).toBe(`/?agent_id=${workerUuid}`);
+  fireEvent.click(screen.getByRole("button", { name: "Unnamed worker Working" }));
+  expect(useStore.getState().activeId).toBe(workerUuid);
+});
+
+it("opens the shared Inspector hover card with the sidebar delay and warm transition", async () => {
+  vi.useFakeTimers();
+  const agent = "0190a000-0000-7000-8000-000000000041";
+  const other = "0190a000-0000-7000-8000-000000000042";
+  const worker = {
+    source: "platform", alias: "41", status: "running", harness: "codex", node: "mini",
+    display_to_user: false, active_shells_count: 0, active_schedules_count: 2, active_workers_count: 0,
+  } as const;
+  render(
+    <LiveChatViewProvider value={{ loading: false, agents: [{
+      agent, alias: "41", label: "Index worker", llm_model: "worker-model", reasoning_effort: "high",
+      last_seen_at: "2026-12-16T00:04:00Z",
+      chat_view: { hidden: true, unread: true, seen_id: "0", manual_unread_revision: null },
+    }] }}>
+      <CurrentInspector metadata={{ node: "mini", harness: "codex", subagents: [
+        { ...worker, agent },
+        { ...worker, agent: other, label: "Check worker", started_at: "2026-12-16T00:03:00Z" },
+      ] }} />
+    </LiveChatViewProvider>,
+    { wallNow: () => Date.parse("2026-12-16T00:05:00Z") },
+  );
+
+  const first = screen.getByRole("button", { name: "#41 · Index worker Working" });
+  const second = screen.getByRole("button", { name: "#41 · Check worker Working" });
+  fireEvent.mouseEnter(first);
+  await act(() => vi.advanceTimersByTimeAsync(399));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  const card = within(screen.getByRole("tooltip"));
+  for (const text of ["#41 · Index worker", "Working", "Codex", "mini", "Worker Model", "High",
+    "Active 1m ago", "2 active schedules", "Unread update from the agent"]) {
+    expect(card.getByText(text)).toBeTruthy();
+  }
+
+  fireEvent.mouseLeave(first);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.mouseEnter(second);
+  expect(within(screen.getByRole("tooltip")).getByText("#41 · Check worker")).toBeTruthy();
+  expect(within(screen.getByRole("tooltip")).getByText("2m ago").getAttribute("datetime"))
+    .toBe("2026-12-16T00:03:00Z");
+  fireEvent.click(second);
+  expect(useStore.getState().activeId).toBe(other);
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });

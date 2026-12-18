@@ -1,4 +1,4 @@
-exports = ["icon-button.tsx"]
+exports = ["icon-button.tsx", "live-tree.tsx"]
 
 [uses]
 "agent-sidebar.test.tsx" = ["index.tsx", "sidebar-test-mock.tsx"]

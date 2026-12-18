@@ -1,7 +1,7 @@
 exports = ["inspector-panel.tsx", "inspector-section.tsx"]
 
 [uses]
-"background-tasks-section.tsx" = ["meiva-worker-row.tsx", "inspector-section.tsx"]
+"background-tasks-section.tsx" = ["inspector-section.tsx"]
 "inspector-cost-section.tsx" = ["inspector-section.tsx"]
 "inspector-live-sections.tsx" = ["inspector-cost-section.tsx", "inspector-section.tsx"]
 "inspector-panel-chrome.test.tsx" = ["inspector-panel.tsx"]
