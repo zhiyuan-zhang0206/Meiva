@@ -78,7 +78,7 @@ reclaim. On 2026-11-03 the probe lost its `rows.append` for trees that exist —
 it landed inside the path-gone branch — so it reported `trees: []` for two days
 while a dozen trees stood there, and every round skipped as "no candidates". The
 round therefore compares the probe's rows against `git worktree list`, and a
-mismatch is an alert, not a quiet night. Deleting on the deletion gate alone in
+mismatch is reported in the round's output every round, not a quiet night. Deleting on the deletion gate alone in
 that state needs `--allow-blind-judge`; without it the round only reports.
 
 The same asymmetry, in the other direction: a probe that is not installed is a
@@ -120,12 +120,3 @@ groupby over it.
 The output is a contract with the schedule that runs this: the per-tree line once
 gained a verdict column and the alert's regex silently stopped matching, so the
 one-line `tally: ...` summary exists and is the thing to grep.
-
-## Reporting without an agent
-
-A schedule process has no agent identity, so the SDK's message call cannot be the
-channel that reports a blind judge. The alert goes over the gateway's own HTTP
-interface with the agent-host unit's token, and the address is configuration of
-the home (`--gateway`, `WORKTREE_GC_GATEWAY`, the unit's `MEIVA_GATEWAY_URL`,
-then the home's `.env`). An empty address means "cannot alert" and says so; no
-address is ever guessed.
