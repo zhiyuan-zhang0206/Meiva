@@ -86,14 +86,9 @@ def reconcile_builtins(
         if row.script_ref is not None and row.script_ref.startswith(BUILTIN_PREFIX)
     }
     wanted = {builtin_ref(builtin.name): builtin for builtin in builtins}
-    dropped = [row for ref, row in rows.items() if ref not in wanted]
-    deleted = tuple(
-        row.name for row in dropped if _unused(conn, row) and delete_schedule(conn, row.id)
+    deleted, kept = _settle_dropped(
+        conn, [row for ref, row in rows.items() if ref not in wanted], now=now
     )
-    kept = tuple(row.name for row in dropped if row.name not in deleted)
-    for row in dropped:
-        if row.name in kept:
-            set_last_error(conn, row.id, error=_dropped_reason(row), now=now)
     created: list[str] = []
     resynced: list[str] = []
     for ref, builtin in wanted.items():
@@ -133,6 +128,20 @@ def reconcile_builtins(
         )
         resynced.append(builtin.name)
     return BuiltinsReconciled(tuple(created), tuple(resynced), deleted, kept)
+
+
+def _settle_dropped(
+    conn: sqlite3.Connection, dropped: Sequence[ScheduleRow], *, now: datetime
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    deleted: list[str] = []
+    kept: list[str] = []
+    for row in dropped:
+        if _unused(conn, row) and delete_schedule(conn, row.id):
+            deleted.append(row.name)
+            continue
+        set_last_error(conn, row.id, error=_dropped_reason(row), now=now)
+        kept.append(row.name)
+    return tuple(deleted), tuple(kept)
 
 
 # A dropped built-in is deleted only while nothing says an operator relied on it: the release
