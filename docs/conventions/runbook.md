@@ -534,21 +534,6 @@ create), and one that a per-file verdict cannot see:
   that is why it takes no load threshold and no lock (a load-dependent skip
   would leave rebased commits unchecked at random). Missing scope is an error;
   missing `.venv/bin/pre-commit` still reports unverified local execution.
-- `lint-prepush-artifact-freshness` (`scripts/provision/prepush_freshness.py`)
-  re-checks, over the whole repository, the generated-artifact hooks (types and
-  constants codegen, the events registry, the config-lite table, the Pyright
-  tests environments, doc references) whose inputs the branch
-  DELETED. A `files:`-filtered hook never sees a purely deleted path on any
-  range — pre-commit's own diff selection passes it only
-  Added/Copied/Modified/Renamed paths — so a change that only deletes the last
-  file behind an event or config field can otherwise reach `git push` with a
-  stale artifact and nothing local catching it. A whole-repository hook whose
-  inputs the branch also added or changed already ran in the branch-diff run,
-  which judges the deletion with it, so it is not repeated; a per-file hook
-  sees only the files it is handed and is re-checked whenever
-  a deleted path matches. A rename counts as deleting the old path; an unknown
-  range fails explicitly. `types-codegen-fresh` alone skips when
-  `ui/web/node_modules` is missing, same as the frontend pre-push hooks.
 - `meizel-check-full` runs the whole `python -m meizel check` when the branch touches any `.py` or
   `meizel.toml` path, deleted ones included (`scripts/hooks/prepush-meizel.sh`). Other `.sh`, `.toml`,
   `.yaml` and `.yml` changes run `check --changed` with the actual branch paths, including deleted

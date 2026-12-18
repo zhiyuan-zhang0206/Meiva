@@ -9,8 +9,8 @@
 #
 # This closes that gap by nesting a nested `pre-commit run` invocation scoped
 # to the real branch diff. It does NOT close the separate delete-only gap
-# (a files:-filtered hook never sees a purely deleted path, on any range) —
-# see scripts/provision/prepush_freshness.py for that companion fix.
+# (a files:-filtered hook never sees a purely deleted path, on any range): CI re-checks every
+# generated-artifact hook over the whole tree.
 #
 # The commit-stage hooks judge only the files they are handed, so this run costs about
 # what one commit over the same files costs. That is why it takes no load threshold and no

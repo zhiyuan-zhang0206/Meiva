@@ -17,8 +17,6 @@ from typing import Literal
 import pytest
 import yaml
 
-from scripts.provision import prepush_freshness
-
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = ROOT / "scripts/hooks/prepush-guard.sh"
 CHECK = ROOT / "scripts/provision/check_git_hooks.py"
@@ -147,43 +145,6 @@ def test_prepush_parity_hooks_configured() -> None:
     assert branch_diff["verbose"] is True
     assert branch_diff["pass_filenames"] is False
     assert branch_diff["entry"] == "bash scripts/hooks/prepush-branch-lint.sh"
-
-    freshness = hooks["lint-prepush-artifact-freshness"]
-    assert freshness["stages"] == ["manual"]
-    assert freshness["always_run"] is True
-    assert freshness["verbose"] is True
-    assert freshness["pass_filenames"] is False
-    assert freshness["entry"] == ".venv/bin/python scripts/provision/prepush_freshness.py"
-
-
-def test_artifact_freshness_hook_list_matches_config() -> None:
-    # Drift guard: scripts/provision/prepush_freshness.py names the generated-artifact hook
-    # family it re-runs when a branch only deletes their inputs. A new files:-filtered artifact
-    # hook added to .pre-commit-config.yaml without also joining this list would silently keep
-    # the delete-only blind spot the hook exists to close.
-    listed = list(prepush_freshness.HOOKS)
-    expected = {
-        "types-codegen-fresh",
-        "constants-codegen-fresh",
-        "events-registry-fresh",
-        "config-lite-table-fresh",
-        "lint-pyright-test-environments",
-        "check-doc-references",
-    }
-    assert len(listed) == len(expected), "duplicate id in prepush_freshness.HOOKS"
-    assert set(listed) == expected
-
-    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
-    hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
-    for hook_id in listed:
-        hook = hooks[hook_id]
-        # Each must remain a files:-filtered manual-stage hook (not always_run): the freshness
-        # script decides when to re-run it over the whole repository on delete-only diffs.
-        assert hook.get("stages", config["default_stages"]) == ["manual"]
-        assert hook.get("always_run") is not True
-        assert hook["files"], (
-            f"{hook_id} must be files:-filtered for the delete-only test to mean anything"
-        )
 
 
 def test_branch_lint_rejects_unknown_scope(checkout: Path) -> None:
@@ -792,3 +753,33 @@ def test_machine_scan_dedupes_linked_worktrees(tmp_path: Path) -> None:
     result = _scan(home)
     assert result.returncode == 0
     assert "hook check: OK (1 clone(s))" in result.stdout
+
+
+# meiva:note
+# A hook that starts a whole-repository `pre-commit run` starts every hook of the stage it names, and
+# the hook itself is one of them. `lint-prepush-artifact-freshness` once ran one such `--all-files`
+# run per generated-artifact hook (about 60 processes on a branch with a rename), and
+# `prepush-branch-checks` re-entered its own manual stage without end. The single dispatcher below is
+# guarded against re-entry and has its own test; any other hook script that names `pre-commit` and
+# `--all-files` together is a new fan-out.
+_WHOLE_REPO_DISPATCHERS = {"scripts/hooks/prepush-base.sh"}
+
+
+def test_no_hook_script_fans_out_whole_repository_pre_commit_runs() -> None:
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
+    offenders: set[str] = set()
+    for repo in config["repos"]:
+        for hook in repo["hooks"]:
+            for token in shlex.split(hook.get("entry", "")):
+                script = ROOT / token
+                if token.startswith("scripts/") and script.is_file():
+                    code = [
+                        line
+                        for line in script.read_text().splitlines()
+                        if not line.lstrip().startswith("#")
+                    ]
+                    if token not in _WHOLE_REPO_DISPATCHERS and any(
+                        "pre-commit" in line and "--all-files" in line for line in code
+                    ):
+                        offenders.add(token)
+    assert offenders == set()
