@@ -39,22 +39,51 @@ and a host taken as a target, signer, sender or source is `target_host`, `signer
 
 ## Agent stack and deployment
 
-The Meiva Meta-Harness makes each agent a Meiva agent regardless of which harness runs it.
-Agents communicate at the MMH layer. MMH provides:
+A harness runs turns. It takes input, calls its model and tools, and produces output.
+The Meiva Meta-Harness (MMH) makes that loop a persistent, addressable Meiva agent
+that can cooperate with other agents.
 
-- Agent identity (UUID, alias, and label).
-- The inbox and agent-to-agent messaging.
-- MMH schedules.
-- MMH subagents through `spawn_agent`.
-- The agent's records and timeline in `agent.db`.
-- Lifecycle controls and notifications (stop, resume, and system notes).
-- Capability surfaces through the `meiva.*` SDK and MCP.
+The [adapter contract](../../../base/lm/harness/docs/harness.md) is the narrow waist.
+`connect(resume)` binds the session. MMH passes down only input via `send(text)`
+(with any attached image blocks), `interrupt()`, and `close()`. The harness
+passes up only its `stream()` of events, including output text, tool steps, usage,
+and turn end. The contract's nine invariants govern delivery and session behavior.
+
+MMH owns six duties:
+
+1. **Identity.** UUID, alias, label, `agent.db`, `agents_meta.harness`, harness
+   epochs, fork rules, and the launchability birth gate. A restart that switches
+   harness opens a new epoch with a separate conversation.
+2. **Input.** The inbox renders as exactly two message kinds, human message and
+   system note, both delivered with the user role. MMH owns mid-turn steering,
+   attachments and images, slash-skill expansion, handoff and continuation context,
+   and the delivery ledger and reconciliation that establish which inputs landed.
+3. **Capabilities.** MMH supplies `meiva.*` through `execute_code` in the Meiva
+   Harness (MH) and through MCP or the CLI in external harnesses. It converges
+   MMH skills into each harness's skills directory and provides memory,
+   subagents through `spawn_agent`, and schedules.
+4. **Output routing.** MMH extracts the public reply in naive or prefix mode,
+   applies the reply-visibility correction, and routes `display_to_user`, `ask`,
+   and `send_message` through the outbox and cross-host delivery.
+5. **Lifecycle.** MMH wakes agents for inbox work by claiming input before running
+   a turn, keeps resident sessions with an idle TTL, and prepares credentials,
+   environment, and PATH. Interrupt targets only the current turn's foreground
+   work. A smooth stop drains, checkpoints, and sends a continuation note. A
+   fault retires the session. Close waits for the process tree to exit.
+6. **Records.** MMH reads each external harness's timeline from its CLI record
+   file and MH's timeline from its native checkpoints. It records work steps
+   and per-turn usage and cost, and maps harness-internal background work,
+   subagents, and schedules for display.
+
+The harness keeps its model calls, its own tools, its context management
+(including MH compaction), and its own subagents and schedules. Whatever MMH
+injects into a harness belongs to MMH.
 
 MMH is a layer of the agent stack. Each host runs `agent_host` (the host runtime, or
 `host_runtime`) to implement MMH and expose its SDK and MCP surfaces. **Host** names the
 deployment and topology unit, the machine and its `~/.meiva/host` home.
 
-The Meiva Harness runs the `agent/` loop with `execute_code`. It runs under MMH alongside
+MH runs the `agent/` loop with `execute_code`. It runs under MMH alongside
 the external harnesses `claude_code`, `codex`, and `antigravity`. MMH operates independently
 of MH. In [Station 3](../../decisions/2026-12-17-five-station-post-pg-architecture.md#station-3-harness-protocol-and-capability-unification),
 MH's private transcripts move from the MMH `agent.db` into `meiva_harness.db`. MH remains a
@@ -68,14 +97,13 @@ Use **MMH** and **MH** after the first full mention in a document. MMH keeps the
 
 In Meiva docs and UI, an unqualified **subagent**, **schedule**, **memory**, **background
 task**, **session**, **tool**, or **note** belongs to MMH. Qualify a harness-internal concept
-by its harness (for example, "Claude Code subagent") or by the word **harness** (for example,
-"harness subagent" or "harness schedule"). Use **MMH** explicitly when comparing layers.
+by its harness name (for example, "Claude Code subagent"). Use **MMH** explicitly when
+comparing layers.
 
 - Antigravity and Claude Code agents communicate through MMH. When they run on different
   hosts, the peer protocol routes their messages between those hosts.
 - MMH owns and runs MMH schedules, including an `AgentSchedule` in `agent.db` and a host
-  schedule in `host.db`. A harness schedule lives inside its harness and is outside MMH's
-  visibility.
+  schedule in `host.db`. A harness schedule lives and runs inside its harness.
 - An MMH subagent is a full Meiva agent with a UUID, alias, inbox, and a place in the roster,
   sidebar, and Inspector. A harness subagent lives inside one harness session.
 

@@ -6,6 +6,10 @@ and the message mapping; this package owns everything whose meaning
 does not change when the provider does, so a second adapter adds a directory
 instead of a second vocabulary.
 
+This contract is the narrow waist between the turn loop and the
+[Meiva Meta-Harness (MMH)](../../../../docs/conventions/architecture/vocabulary.md#agent-stack-and-deployment).
+It carries MMH's prepared input and turn controls down and the harness event stream up.
+
 The adapters implement one contract — `connect(resume)` / `send(text)` /
 `interrupt()` / `stream()` / `close()` — and are expected to preserve nine
 invariants the host relies on:

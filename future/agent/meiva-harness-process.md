@@ -23,6 +23,19 @@ and [a restart interrupts after a grace](../../docs/decisions/runtime/processes/
 - The checkpoint move is a two-phase host boot step: copy every agent and compare row counts,
   failing the boot and deleting the new files on any error; only then drop the old tables.
 
+## One MMH input composer
+
+After the system-note change lands, move inbox and context rendering into one MMH
+composer. It will produce human messages and system notes for every harness, both
+with the user role. MH will consume the same composed input as the other harnesses.
+
+Today MH builds MMH context in
+[`context_notes.py`](../../agent/preparation/prompt/context_notes.py), which has two
+`is not Harness.MEIVA` checks and imports `NoteTag` through
+[`agent.messages`](../../agent/messages/__init__.py). External harness assembly
+runs separately in `HostHarnessAdapter._prepare_input` in
+[`host_harness.py`](../../services/agent_runner/agent_host/invocation/external/host_harness.py).
+
 ## Inventory: what the in-process loop gets from the host today
 
 Every row was read in code. "Design" is the target topology §5.1 table; rows marked **new** are
