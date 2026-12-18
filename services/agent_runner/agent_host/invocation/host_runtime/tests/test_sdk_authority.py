@@ -103,7 +103,6 @@ def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
         _ = writes.accept(
             InboundRequest(
                 AGENT,
-                0,
                 OriginPrincipal("operator:fixture"),
                 OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f01b"),
                 "chat",
@@ -474,7 +473,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
                 os.getpid(),
                 writes,
                 None,
-                question_changed=lambda a, g: watch.publish(a, g, TimelineHead()),
+                question_changed=lambda a: watch.publish(a, TimelineHead()),
                 steps=steps,
             )
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
@@ -483,8 +482,8 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
                 await _reject_unauthorized(caller, b"set_steps")
             enabled = sdk.tools(claim, configs)
             assert enabled.may_set_steps
-            before = await watch.wait(AGENT, 0, None)
-            listening = asyncio.create_task(watch.wait(AGENT, 0, before.cursor))
+            before = await watch.wait(AGENT, None)
+            listening = asyncio.create_task(watch.wait(AGENT, before.cursor))
             await asyncio.sleep(0)
             with enabled.register(caller.pid):
                 assert await _request(caller, b"set_steps") == "1"

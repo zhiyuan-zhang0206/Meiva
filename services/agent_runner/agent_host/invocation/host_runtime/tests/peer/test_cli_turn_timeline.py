@@ -44,7 +44,7 @@ PEER = UUID("0190a000-0000-7484-873b-dc20576b7fed")
 def _peer_says(writes: HostLocalWrites, content: str) -> None:
     origin = OriginPrincipal(f"agent:{PEER}")
     key = OperationKey(f"node-send-v2:{UUID(int=len(content), version=4)}")
-    _ = writes.accept(InboundRequest(AGENT, 0, origin, key, "chat", content))
+    _ = writes.accept(InboundRequest(AGENT, origin, key, "chat", content))
 
 
 def _cli_turn(writes: HostLocalWrites, name: str) -> None:
@@ -77,9 +77,9 @@ async def _host(tmp_path: Path) -> tuple[HostLocalWrites, HostTurnExecutor, Loca
 
 
 async def _page(routes: LocalRoutes, limit: int = 2, **query: JsonValue) -> dict[str, JsonValue]:
-    body = json.dumps({"agent": str(AGENT), "scope_generation": 0, "limit": limit, **query})
+    body = json.dumps({"agent": str(AGENT), "limit": limit, **query})
     status, raw, _ = await routes.apply_operator(
-        "timeline", AGENT, 0, body.encode(), lambda _trust, _state: None
+        "timeline", AGENT, body.encode(), lambda _trust, _state: None
     )
     assert status == 200
     return _OBJECT.validate_json(raw)

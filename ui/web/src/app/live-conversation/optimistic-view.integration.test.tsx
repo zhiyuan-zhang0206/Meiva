@@ -27,7 +27,6 @@ function makeAgent(
     agent: AGENT_ID,
     alias: "42",
     node: "mini",
-    generation: 0,
     harness: capabilities.kind === "external" ? "antigravity" : "claude_code",
     ...(capabilities.kind !== undefined ? { kind: capabilities.kind } : {}),
     ...(capabilities.status !== undefined ? { status: capabilities.status } : {}),
@@ -48,7 +47,6 @@ function makeAgent(
 const replyTurn: LiveTurn = {
   inbox_id: 1,
   inbox_id_decimal: "1",
-  generation: 0,
   input: "Status check",
   input_source: "operator",
   status: "completed",
@@ -88,13 +86,13 @@ function setupLiveHarness(
         }
         return Promise.resolve({ agents: serverAgents });
       }
-      if (path.includes("/view?")) {
+      if (path.endsWith("/view")) {
         const reply = deferred<unknown>();
         viewCalls.push({ body: body as Record<string, unknown>, reply });
         return reply.promise;
       }
-      if (path.includes("/questions?")) return Promise.resolve({ open: [] });
-      if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
+      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
       if (path.includes("/timeline?")) return Promise.resolve({ entries: [replyTurn], next_before_id: null });
       throw new Error(`Unexpected request: ${path}`);
     },
@@ -208,7 +206,6 @@ it("applies optimistic mark_chat_unread at 0ms while POST is pending and settles
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
       agent: AGENT_ID,
-      generation: 0,
       operation_key: opKey,
       chat_view: confirmed,
     });
@@ -247,7 +244,6 @@ it("applies optimistic clear_chat_unread and advance_chat_seen at 0ms while POST
     for (const call of harness.viewCalls) {
       call.reply.resolve({
         agent: AGENT_ID,
-        generation: 0,
         operation_key: call.body.operation_key,
         chat_view: confirmed,
       });
@@ -284,7 +280,6 @@ it("applies optimistic hide and unhide at 0ms while POST is pending", async () =
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
       agent: AGENT_ID,
-      generation: 0,
       operation_key: harness.viewCalls[0].body.operation_key,
       chat_view: hiddenConfirmed,
     });
@@ -300,7 +295,6 @@ it("applies optimistic hide and unhide at 0ms while POST is pending", async () =
   await act(async () => {
     harness.viewCalls[1].reply.resolve({
       agent: AGENT_ID,
-      generation: 0,
       operation_key: harness.viewCalls[1].body.operation_key,
       chat_view: initial,
     });
@@ -379,7 +373,6 @@ it("avoids flicker on stale roster polls while in-flight and after settlement, b
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
       agent: AGENT_ID,
-      generation: 0,
       operation_key: harness.viewCalls[0].body.operation_key,
       chat_view: confirmed,
     });

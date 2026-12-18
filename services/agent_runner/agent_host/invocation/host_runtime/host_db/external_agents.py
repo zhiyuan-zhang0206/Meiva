@@ -149,8 +149,6 @@ def _taken_aliases(conn: sqlite3.Connection, used_aliases: Collection[int]) -> s
             SELECT agent_id FROM local_agent_summary
             UNION ALL
             SELECT agent_id FROM peer_agent_summary_cache
-            UNION ALL
-            SELECT agent_id FROM host_agents
             """
         ).fetchall()
     )

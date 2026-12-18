@@ -11,7 +11,6 @@ from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
     body_digest,
 )
-from base.db.sqlite.agent_migration import migrate_host_number_tables
 from base.host.boundary.untyped import object_of
 
 
@@ -42,7 +41,6 @@ class AgentNumberStore:
         _ = self.source.alias(self.node, 0)
 
     def initialize(self, conn: Connection) -> None:
-        _ = migrate_host_number_tables(conn)
         _ = conn.execute("""
             CREATE TABLE IF NOT EXISTS host_agent_number_head (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

@@ -59,7 +59,7 @@ describe("live Chat timeline pages from the host", () => {
   it("skips and reports a row it cannot read instead of failing the conversation", () => {
     const [three, two] = newest.entries;
     // The shape that blanked an agent: a CLI turn that borrowed the inbox id of the row it follows.
-    const borrowed = { entry_kind: "cli_turn", inbox_id: three.inbox_id, generation: 0, status: "completed", input: "", reply: "x" };
+    const borrowed = { entry_kind: "cli_turn", inbox_id: three.inbox_id, status: "completed", input: "", reply: "x" };
     const unknown = { ...two, inbox_id: 9, entry_kind: "future_kind" };
     const report = vi.fn();
     const page = readLiveTimeline({ ...newest, entries: [unknown, three, borrowed, two] }, null, report);

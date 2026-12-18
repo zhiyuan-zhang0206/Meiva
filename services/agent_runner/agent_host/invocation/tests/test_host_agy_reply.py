@@ -113,7 +113,6 @@ async def test_antigravity_publication_projects_each_sealed_planner_block(tmp_pa
             _ = (home / "reply-blocks.json").write_text(json.dumps([intermediate, terminal]))
             request = InboundRequest(
                 AGENT,
-                0,
                 OriginPrincipal(f"agent:{OTHER_AGENT}"),
                 OperationKey(f"input-{index}"),
                 "chat",
@@ -160,7 +159,7 @@ async def test_antigravity_unsealed_stop_allows_the_next_input_in_the_same_sessi
 
     def accept(text: str) -> int:
         request = InboundRequest(
-            AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+            AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
         )
         return writes.accept(request).receipt.inbox_id
 
@@ -182,7 +181,7 @@ async def test_antigravity_unsealed_stop_allows_the_next_input_in_the_same_sessi
         next_id = accept("next new input")
         _assert_unsealed_turn(executor, missing_id, await executor.run_next(AGENT))
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert holds_provider_writer(conn, writer=writer, generation=0)
+            assert holds_provider_writer(conn, writer=writer)
         (home / "unattributed").unlink()
         if not restart:
             await run_followup(executor)
@@ -224,7 +223,7 @@ async def test_antigravity_first_unsealed_stop_settles_interrupted(tmp_path: Pat
     for text in ("first unsealed input", "queued input"):
         _ = writes.accept(
             InboundRequest(
-                AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+                AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
             )
         )
     async with asyncio.timeout(10), adapter.resident_scope():
@@ -242,7 +241,7 @@ async def _assert_replayed_work(
         AGENT,
         after_id=record.inbox_id - 1,
         limit=1,
-        current_generation_only=True,
+        replay_work=True,
     )
     assert entry.may_replay_work and entry.timing is not None and entry.timing[1] is not None
     replayed = await executor.replay_timeline_work(AGENT, record, authorize=lambda _, __: None)
@@ -272,7 +271,7 @@ async def test_legacy_antigravity_timestamp_requires_a_bound_input(tmp_path: Pat
         resolve_input_timestamp=adapter.read_input_timestamp,
     )
     sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
-    request = InboundRequest(AGENT, 0, sender, OperationKey("legacy"), "chat", "fixture input")
+    request = InboundRequest(AGENT, sender, OperationKey("legacy"), "chat", "fixture input")
     receipt = writes.accept(request).receipt
     (new,) = executor.read_page(AGENT, limit=1)
     assert new.received_at is not None and datetime.fromisoformat(new.received_at).tzinfo == UTC
@@ -386,7 +385,6 @@ def _receive_peer_chat(writes: HostLocalWrites, content: str) -> None:
     _ = writes.accept(
         InboundRequest(
             AGENT,
-            0,
             OriginPrincipal(f"agent:{OTHER_AGENT}"),
             OperationKey(content),
             "chat",
@@ -407,7 +405,6 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
     handoff = ExternalHarnessHandoff(
         from_harness="codex",
         from_provider_home=old_home,
-        generation=0,
         inbox_id=1,
         session_id=previous.session_id,
         provider_turn_id=previous.provider_turn_id,
@@ -430,7 +427,7 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
     assert await adapter.read_reply(AGENT, previous) == "old answer"
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         fact = read_inbound_fact(conn, AGENT, 1)
-        assert fact is not None and has_published_reply(conn, fact, 0)
+        assert fact is not None and has_published_reply(conn, fact)
         _ = conn.execute("DELETE FROM host_inbox_received WHERE inbox_id = ?", (1,))
     work = adapter.read_work_steps(AGENT, previous, fact.receipt.inbox_operation_id)
     assert work is not None and work[0] == "old answer"
@@ -448,7 +445,7 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
         pending = read_inbound_fact(conn, AGENT, 2)
     assert pending is not None
     with pytest.raises(HostTurnNotSubmittedError, match="outside the external handoff boundary"):
-        _ = await rejected.run_turn(HostTurnInput(pending, 0, previous))
+        _ = await rejected.run_turn(HostTurnInput(pending, previous))
     assert not (new_home / "launches").exists()
 
     async with adapter.resident_scope():
@@ -500,22 +497,22 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
     home = tmp_path.resolve()
     writes, config = _configured(home)
     first_req = InboundRequest(
-        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("crashed"), "chat", "first"
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("crashed"), "chat", "first"
     )
     second_req = InboundRequest(
-        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("follow-up"), "chat", "next"
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("follow-up"), "chat", "next"
     )
     first = writes.accept(first_req).receipt
     _ = writes.accept(second_req).receipt
 
     async def crash_mid_turn(turn: HostTurnInput) -> HostTurnResult:
         HostAgyWriter(writes, system_clock().now).reserve(
-            AGENT, 0, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
+            AGENT, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
         )
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
             assert provider_writer_pending(conn)
             assert holds_provider_writer(
-                conn, writer=uuid5(AGENT, turn.inbound.receipt.inbox_operation_id), generation=0
+                conn, writer=uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
             )
         raise asyncio.CancelledError
 
@@ -548,7 +545,6 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
     settled, session_id = await restarted.reconcile_agy_turn(
         AGENT,
         first.inbox_id,
-        generation=0,
         operator=f"operator:{CLUSTER}",
         decided_at=datetime(2026, 12, 16, tzinfo=UTC),
     )
@@ -568,7 +564,7 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
 def test_startup_recovery_preserves_frozen_transfer_writer_fence(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = _configured(home)
-    HostAgyWriter(writes, system_clock().now).reserve(AGENT, 0, uuid5(AGENT, "before-handoff"))
+    HostAgyWriter(writes, system_clock().now).reserve(AGENT, uuid5(AGENT, "before-handoff"))
     writes.freeze_for_transfer(AGENT)
     restarted = HostHarnessAdapter(
         {AGENT: config},
@@ -597,7 +593,7 @@ async def test_an_idle_antigravity_process_closes_after_its_ttl_and_releases_its
     sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
 
     async def answered(text: str) -> HostTurnRecord:
-        _ = writes.accept(InboundRequest(AGENT, 0, sender, OperationKey(text), "chat", text))
+        _ = writes.accept(InboundRequest(AGENT, sender, OperationKey(text), "chat", text))
         record = await executor.run_next(AGENT)
         assert record is not None and record.status is HostTurnStatus.COMPLETED, record
         return record
@@ -625,7 +621,7 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
     observed: asyncio.Queue[int] = asyncio.Queue()
     loop = asyncio.get_running_loop()
 
-    def observe(_agent: UUID, _generation: int, after: int, usage: tuple[object, ...]) -> None:
+    def observe(_agent: UUID, after: int, usage: tuple[object, ...]) -> None:
         assert usage == (), "Antigravity's own turn names no planner rows to price"
         _ = loop.call_soon_threadsafe(observed.put_nowait, after)
 
@@ -633,7 +629,7 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
     executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
     _ = writes.accept(
         InboundRequest(
-            AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("one"), "chat", "one"
+            AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("one"), "chat", "one"
         )
     )
     async with asyncio.timeout(10), adapter.resident_scope():

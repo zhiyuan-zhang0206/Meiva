@@ -51,7 +51,6 @@ function makeLiveContinuation(
   return {
     address: 405,
     agent: CURRENT_AGENT_UUID,
-    generation: 0,
     label: "an agent",
     readDocument: vi.fn(),
     readActivity,

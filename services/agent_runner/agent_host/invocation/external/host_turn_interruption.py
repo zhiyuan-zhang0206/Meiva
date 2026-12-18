@@ -20,10 +20,7 @@ from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
-from services.agent_runner.agent_host.invocation.host_turn import (
-    HostTurnGenerationMismatchError,
-    HostTurnNotFoundError,
-)
+from services.agent_runner.agent_host.invocation.host_turn import HostTurnNotFoundError
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     finish_steered_group,
     has_turn_schema,
@@ -44,7 +41,6 @@ class AgyTurnInterruption(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     agent: UUID
-    generation: int = Field(ge=0)
     writer: UUID
     writer_inbox_id: int = Field(gt=0)
     session_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
@@ -61,17 +57,14 @@ def _validate_interruption(
     conn: Connection,
     *,
     writable: bool,
-    placement_generation: int,
     interruption: AgyTurnInterruption,
     verify_isolation: Callable[[AgyTurnInterruption], str],
 ) -> tuple[HostTurnRecord, bool]:
-    if not writable or placement_generation != interruption.generation:
-        raise ValueError("Antigravity interruption requires the current writable Host generation")
+    if not writable:
+        raise ValueError("Antigravity interruption requires the writable Host")
     current = _require_interruption_target(conn, interruption)
     has_writer = provider_writer_pending(conn)
-    if has_writer and not holds_provider_writer(
-        conn, writer=interruption.writer, generation=interruption.generation
-    ):
+    if has_writer and not holds_provider_writer(conn, writer=interruption.writer):
         raise ValueError("Antigravity interruption requires the exact reserved writer")
     if verify_isolation(interruption) != interruption.isolation_sha256:
         raise ValueError("Antigravity writer isolation evidence does not match")
@@ -93,7 +86,6 @@ def dry_run_unknown_agy_turn(
         current, _ = _validate_interruption(
             conn,
             writable=state.writable,
-            placement_generation=state.placement.generation,
             interruption=interruption,
             verify_isolation=verify_isolation,
         )
@@ -114,7 +106,6 @@ def interrupt_unknown_agy_turn(
         current, has_writer = _validate_interruption(
             conn,
             writable=state.writable,
-            placement_generation=state.placement.generation,
             interruption=interruption,
             verify_isolation=verify_isolation,
         )
@@ -130,9 +121,7 @@ def interrupt_unknown_agy_turn(
             settle_turn,
         )
         if has_writer:
-            release_provider_writer(
-                conn, writer=interruption.writer, generation=interruption.generation
-            )
+            release_provider_writer(conn, writer=interruption.writer)
         return terminal
 
 
@@ -173,7 +162,7 @@ def _require_interruption_target(
     current = latest_turn(conn) if has_turn_schema(conn) else None
     if (
         current is None
-        or not _matches_turn(interruption, interruption.agent, interruption.generation, current)
+        or not _matches_turn(interruption, current)
         or has_native_admission(conn, current.inbox_id)
     ):
         raise ValueError("Antigravity interruption must match the latest unresolved turn")
@@ -182,7 +171,6 @@ def _require_interruption_target(
     origin = read_turn(conn, interruption.writer_inbox_id)
     if (
         origin is None
-        or origin.generation != interruption.generation
         or uuid5(interruption.agent, origin.inbox_operation_id) != interruption.writer
     ):
         raise ValueError("Antigravity interruption does not match the writer and confirmed session")
@@ -199,26 +187,18 @@ def _same_session(turn: HostTurnRecord, session_id: str) -> bool:
     )
 
 
-def _matches_turn(
-    interruption: AgyTurnInterruption, agent: UUID, generation: int, turn: HostTurnRecord
-) -> bool:
-    return (
-        turn.status is HostTurnStatus.RECONCILIATION_REQUIRED
-        and (interruption.agent, interruption.generation) == (agent, generation)
-        and (
-            interruption.inbox_id,
-            interruption.operation_id,
-            interruption.receipt_digest,
-            interruption.generation,
-        )
-        == (turn.inbox_id, turn.inbox_operation_id, turn.receipt_digest, turn.generation)
-    )
+def _matches_turn(interruption: AgyTurnInterruption, turn: HostTurnRecord) -> bool:
+    return turn.status is HostTurnStatus.RECONCILIATION_REQUIRED and (
+        interruption.inbox_id,
+        interruption.operation_id,
+        interruption.receipt_digest,
+    ) == (turn.inbox_id, turn.inbox_operation_id, turn.receipt_digest)
 
 
 def _require_chat_receipt(conn: Connection, agent: UUID, turn: HostTurnRecord) -> None:
     result = conn.execute(
         """
-        SELECT receipt.principal, receipt.operation_key, receipt.generation, receipt.digest
+        SELECT receipt.principal, receipt.operation_key, receipt.digest
         FROM host_inbox_receipts AS receipt JOIN host_inbox AS inbox ON inbox.id = receipt.inbox_id
         WHERE receipt.inbox_id = ? AND receipt.inbox_operation_id = ?
           AND inbox.inbox_operation_id = receipt.inbox_operation_id
@@ -227,10 +207,9 @@ def _require_chat_receipt(conn: Connection, agent: UUID, turn: HostTurnRecord) -
         (turn.inbox_id, turn.inbox_operation_id),
     )
     match object_of(result.fetchone):
-        case (str() as principal, str() as key, int() as generation, str() as digest):
+        case (str() as principal, str() as key, str() as digest):
             if (
-                generation <= turn.generation
-                and digest == turn.receipt_digest
+                digest == turn.receipt_digest
                 and inbox_operation_id(agent, OriginPrincipal(principal), OperationKey(key))
                 == turn.inbox_operation_id
             ):
@@ -241,14 +220,9 @@ def _require_chat_receipt(conn: Connection, agent: UUID, turn: HostTurnRecord) -
 
 
 def agy_isolation_digest(
-    agent: UUID,
-    generation: int,
-    writer: UUID,
-    writer_inbox_id: int,
-    inbox_id: int,
-    operation_id: str,
+    agent: UUID, writer: UUID, writer_inbox_id: int, inbox_id: int, operation_id: str
 ) -> str:
-    payload = f"{agent}:{generation}:{writer}:{writer_inbox_id}:{inbox_id}:{operation_id}"
+    payload = f"{agent}:{writer}:{writer_inbox_id}:{inbox_id}:{operation_id}"
     return sha256(payload.encode()).hexdigest()
 
 
@@ -257,7 +231,6 @@ def prepare_agy_interruption(
     agent: UUID,
     inbox_id: int,
     *,
-    generation: int,
     operator: str,
     decided_at: datetime,
     session_id: str | None,
@@ -267,8 +240,6 @@ def prepare_agy_interruption(
         turn = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
         if turn is None:
             raise HostTurnNotFoundError("turn has not been claimed")
-        if turn.generation != generation:
-            raise HostTurnGenerationMismatchError("turn placement generation has changed")
         current = latest_turn(conn)
         if (
             turn.status is not HostTurnStatus.RECONCILIATION_REQUIRED
@@ -278,10 +249,9 @@ def prepare_agy_interruption(
             raise LookupError("turn is not awaiting reconciliation")
         previous = latest_completed(conn)
         resolved_session = _resolved_agy_session(previous, session_id)
-        writer, writer_inbox_id = _agy_writer_origin(conn, agent, generation, current, previous)
+        writer, writer_inbox_id = _agy_writer_origin(conn, agent, current, previous)
     digest = agy_isolation_digest(
         agent,
-        generation,
         writer,
         writer_inbox_id,
         current.inbox_id,
@@ -290,7 +260,6 @@ def prepare_agy_interruption(
     return (
         AgyTurnInterruption(
             agent=agent,
-            generation=generation,
             writer=writer,
             writer_inbox_id=writer_inbox_id,
             session_id=resolved_session,
@@ -321,7 +290,6 @@ def _resolved_agy_session(previous: HostTurnRecord | None, session_id: str | Non
 def _agy_writer_origin(
     conn: Connection,
     agent: UUID,
-    generation: int,
     current: HostTurnRecord,
     previous: HostTurnRecord | None,
 ) -> tuple[UUID, int]:
@@ -334,13 +302,12 @@ def _agy_writer_origin(
                 writer = UUID(raw_writer)
             case _:
                 raise ValueError("Invalid Antigravity provider writer row")
-        origin = _find_writer_turn(conn, agent, generation, writer, current, previous)
+        origin = _find_writer_turn(conn, agent, writer, current, previous)
         return writer, origin.inbox_id
     origin = (
         previous
         if (
             previous is not None
-            and previous.generation == generation
             and previous.result is not None
             and previous.result.harness == Harness.ANTIGRAVITY.value
         )
@@ -352,23 +319,15 @@ def _agy_writer_origin(
 def _find_writer_turn(
     conn: Connection,
     agent: UUID,
-    generation: int,
     writer: UUID,
     current: HostTurnRecord,
     previous: HostTurnRecord | None,
 ) -> HostTurnRecord:
     for candidate in (current, previous):
-        if (
-            candidate is not None
-            and candidate.generation == generation
-            and uuid5(agent, candidate.inbox_operation_id) == writer
-        ):
+        if candidate is not None and uuid5(agent, candidate.inbox_operation_id) == writer:
             return candidate
     rows = object_sequence(
-        conn.execute(
-            "SELECT inbox_id FROM host_turns WHERE generation = ? ORDER BY inbox_id DESC",
-            (generation,),
-        ).fetchall()
+        conn.execute("SELECT inbox_id FROM host_turns ORDER BY inbox_id DESC").fetchall()
     )
     for row in rows:
         match row:

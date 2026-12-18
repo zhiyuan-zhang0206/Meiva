@@ -20,8 +20,6 @@ from base.agents.inbox.host_write import (
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
-    StaleHostRouteError,
-    UnprovenFutureHostError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.prior_messages import (
@@ -46,7 +44,6 @@ from services.agent_runner.agent_host.invocation.external.host_commands import (
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
-    HostTurnGenerationMismatchError,
     HostTurnNotFoundError,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -130,8 +127,6 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (PrincipalNotAuthorizedError, 404, {"error": "agent is not registered on this host"}),
     (AgentFrozenError, 503, {"error": "local host is unavailable"}),
     (NotCurrentHostError, 503, {"error": "local host is unavailable"}),
-    (StaleHostRouteError, 503, {"error": "local host is unavailable"}),
-    (UnprovenFutureHostError, 503, {"error": "local host is unavailable"}),
     (
         PriorChatCursorStaleError,
         409,
@@ -140,7 +135,6 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (PriorChatPageUnavailableError, 503, {"error": "prior message page is unavailable"}),
     (HistoryEvidenceUnavailableError, 503, {"error": "migration history evidence is unavailable"}),
     (HostTurnNotFoundError, 404, {"error": "turn has not been claimed"}),
-    (HostTurnGenerationMismatchError, 409, {"error": "turn belongs to a superseded placement"}),
     (
         LegacyOperatorRetryError,
         409,
@@ -315,7 +309,6 @@ class LocalRoutes:
         self,
         action: OperatorAction,
         agent: UUID,
-        generation: int,
         body: bytes,
         authorize: HostScopeCheck,
     ) -> JSONAnswer:
@@ -325,9 +318,7 @@ class LocalRoutes:
                 request = ChatViewSubmission.model_validate_json(raw)
                 if request.agent != agent or request.command.action != action:
                     raise ValueError("operator view change differs from its scoped action")
-                return await asyncio.to_thread(
-                    self._write_chat_view, request, generation, authorize
-                )
+                return await asyncio.to_thread(self._write_chat_view, request, authorize)
 
             return await _errors(change_view)(body)
 
@@ -377,7 +368,6 @@ class LocalRoutes:
                     self._timeline_changed,
                     action=action,
                     agent=agent,
-                    generation=generation,
                     body=raw,
                     authorize=authorize,
                 )
@@ -388,43 +378,38 @@ class LocalRoutes:
                     self.writes,
                     self.local_principal,
                     agent,
-                    generation,
                     self.workspaces.get(agent),
                     authorize,
                     self.linked_files,
                     self.turns.read_reply,
                     alias,
-                    partial(self._timeline_changed, agent, generation),
+                    partial(self._timeline_changed, agent),
                 )
                 return await files.respond(action, raw)
             if action == "send":
                 message = OperatorSubmit.model_validate_json(raw)
                 if message.agent != agent:
                     raise ValueError("operator input targets a different Agent")
-                return await self._commit_message(
-                    message, generation=generation, authorize=authorize
-                )
+                return await self._commit_message(message, authorize=authorize)
             if action == "cancel":
                 query = OperatorCancelTurn.model_validate_json(raw)
-                if query.agent != agent or query.generation not in (None, generation):
-                    raise HostTurnGenerationMismatchError("operator cancellation scope changed")
+                if query.agent != agent:
+                    raise ValueError("operator cancellation targets a different Agent")
                 return self._commit_cancel(query, authorize=authorize)
             if "watch" in json.loads(raw):
                 request = OperatorScopedWatch.model_validate_json(raw)
                 if request.agent != agent:
                     raise ValueError("operator watch targets a different Agent")
-                return await self._watch_timeline(request, generation, authorize)
+                return await self._watch_timeline(request, authorize)
             timeline = OperatorTimelinePage.model_validate_json(raw)
             if timeline.agent != agent:
                 raise ValueError("operator timeline targets a different Agent")
-            if timeline.scope_generation is not None and timeline.scope_generation != generation:
-                raise HostTurnGenerationMismatchError("operator timeline scope changed")
             return await self._query_timeline(timeline, authorize=authorize)
 
         return await _errors(call)(body)
 
     def _write_chat_view(
-        self, request: ChatViewSubmission, generation: int, authorize: HostScopeCheck
+        self, request: ChatViewSubmission, authorize: HostScopeCheck
     ) -> JSONAnswer:
         agent = self.require_agent(request.agent)
         born = self.birth_displays(agent)
@@ -437,14 +422,13 @@ class LocalRoutes:
             200,
             {
                 "agent": str(agent),
-                "generation": generation,
                 "operation_key": request.command.operation_key,
                 "chat_view": view.model_dump(mode="json"),
             },
         )
 
     async def _watch_timeline(
-        self, request: OperatorScopedWatch, generation: int, authorize: HostScopeCheck
+        self, request: OperatorScopedWatch, authorize: HostScopeCheck
     ) -> JSONAnswer:
         agent = self.require_agent(request.agent)
         if self.watch is None:
@@ -456,7 +440,7 @@ class LocalRoutes:
 
         await asyncio.to_thread(check_authority)
         try:
-            page = await self.watch.wait(agent, generation, request.watch.cursor)
+            page = await self.watch.wait(agent, request.watch.cursor)
         except ConnectionError:
             return _json(503, {"error": "live Chat watch is unavailable"})
         if page.events:
@@ -476,7 +460,6 @@ class LocalRoutes:
         self,
         message: OperatorSubmit,
         *,
-        generation: int | None = None,
         authorize: HostScopeCheck | None = None,
     ) -> JSONAnswer:
         ext = await handle_external_http_action(
@@ -484,18 +467,16 @@ class LocalRoutes:
             "send",
             parse_agent_uuid(message.agent),
             message.model_dump_json().encode(),
-            expected_generation=generation,
         )
         if ext is not None:
             return ext
         agent = self.require_agent(message.agent)
         operation_key = OperationKey(message.operation_key)
         if (quote := message.quote) is not None:
-            if authorize is None or generation is None:
+            if authorize is None:
                 return _json(400, {"error": "A quote requires the current conversation scope"})
             prior = InboundRequest(
                 agent,
-                generation,
                 self.local_principal,
                 operation_key,
                 "chat",
@@ -514,7 +495,6 @@ class LocalRoutes:
                 self.writes,
                 self.local_principal,
                 agent,
-                generation,
                 quote,
                 authorize,
             ):
@@ -523,13 +503,8 @@ class LocalRoutes:
                 )
 
         def commit() -> DeliveryResult:
-            current = generation
-            if current is None:
-                _, placement, _ = self.writes.read_route_snapshot(agent)
-                current = placement.generation
             request = InboundRequest(
                 agent,
-                current,
                 self.local_principal,
                 operation_key,
                 "chat",
@@ -547,14 +522,14 @@ class LocalRoutes:
 
         result = await asyncio.to_thread(commit)
         if result.inserted:
-            self._timeline_changed(agent, result.receipt.generation)
+            self._timeline_changed(agent)
             if self.on_user_send is not None:
                 self.on_user_send(agent, operation_key=result.receipt.inbox_operation_id)
         return _json(200, {**_receipt(result.receipt), "inserted": result.inserted})
 
-    def _timeline_changed(self, agent: UUID, generation: int) -> None:
+    def _timeline_changed(self, agent: UUID) -> None:
         if self.watch is not None:
-            self.watch.publish(agent, generation, TimelineHead())
+            self.watch.publish(agent, TimelineHead())
 
     async def read_turn(self, body: bytes) -> JSONAnswer:
         query = OperatorReadTurn.model_validate_json(body)
@@ -573,15 +548,12 @@ class LocalRoutes:
         self, query: OperatorCancelTurn, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
-        record = self.turns.request_cancel(
-            agent, int(query.inbox_id), generation=query.generation, authorize=authorize
-        )
+        record = self.turns.request_cancel(agent, int(query.inbox_id), authorize=authorize)
         return _json(
             200,
             {
                 "agent": str(agent),
                 "inbox_id_decimal": str(record.inbox_id),
-                "generation": record.generation,
                 "status": record.status.value,
                 "cancel_requested": record.cancel_requested,
             },
@@ -609,7 +581,6 @@ class LocalRoutes:
                     model = self.models.get(agent)
                     row = RosterAgent(
                         agent=agent,
-                        generation=placement.generation,
                         harness=harness.value,
                         node=self.writes.node.local_node,
                         display_to_user=self.birth_displays(agent),
@@ -645,7 +616,6 @@ class LocalRoutes:
             "timeline",
             parse_agent_uuid(query.agent),
             query.model_dump_json(exclude_unset=True).encode(),
-            expected_generation=query.scope_generation,
         )
         if ext is not None:
             return ext
@@ -673,7 +643,7 @@ class LocalRoutes:
             descending=descending,
             limit=query.limit + 1,
             authorize=authorize,
-            current_generation_only=authorize is not None and query.scope_generation is not None,
+            replay_work=authorize is not None,
         )
         more, cursor = len(page) > query.limit, query.before_id if descending else query.after_id
         placement = await asyncio.to_thread(

@@ -79,7 +79,7 @@ def _setup(database: Path) -> None:
 
 def _required_original_writer(conn: sqlite3.Connection) -> None:
     authority = _SCOPE.read(conn)
-    if not authority.writable or authority.placement.generation != 0:
+    if not authority.writable or len(authority.placement.digests) > 1:
         raise StaleIncarnationError("the original checkpoint owner cannot write")
 
 

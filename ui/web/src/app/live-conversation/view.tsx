@@ -89,9 +89,9 @@ export function useLiveConversation(
   const agent = row?.agent;
   const pendingSend = useMemo(() => agent === undefined ? null : savedSend(journal, agent), [agent, journal]);
   const sendIssue = agent === undefined ? null : sendIssues.has(agent) ? sendIssues.get(agent) : pendingSend;
-  const { node, generation, alias } = row ?? {};
-  const key = useMemo(() => ["original-chat", "live-timeline", agent, node, generation, alias] as const,
-    [agent, node, generation, alias]);
+  const { node, alias } = row ?? {};
+  const key = useMemo(() => ["original-chat", "live-timeline", agent, node, alias] as const,
+    [agent, node, alias]);
   const scope = JSON.stringify(key);
   const bestClock = useRef<{ scope: string; rttMs: number; offsetMs: number } | null>(null);
   const olderRead = useRef<{ scope: string; done: Promise<unknown> } | null>(null);
@@ -115,8 +115,8 @@ export function useLiveConversation(
     getNextPageParam: (page) => page.next_before_id,
     retry: false,
   });
-  const questionKey = useMemo(() => ["original-chat", "live-questions", agent, node, generation] as const,
-    [agent, node, generation]);
+  const questionKey = useMemo(() => ["original-chat", "live-questions", agent, node] as const,
+    [agent, node]);
   const questions = useQuery({
     queryKey: questionKey, enabled: row !== undefined,
     queryFn: ({ signal }) => {
@@ -128,8 +128,8 @@ export function useLiveConversation(
   const refreshQuestions = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: questionKey, exact: true });
   }, [queryClient, questionKey]);
-  const stepsKey = useMemo(() => ["original-chat", "live-steps", agent, node, generation] as const,
-    [agent, node, generation]);
+  const stepsKey = useMemo(() => ["original-chat", "live-steps", agent, node] as const,
+    [agent, node]);
   const stepsQuery = useQuery({
     queryKey: stepsKey,
     enabled: row !== undefined,
@@ -189,7 +189,7 @@ export function useLiveConversation(
   const drafts = useLiveStream(row, client, refresh, settledInboxes, refreshSteps);
   const priorStart = scopedData?.pages.at(-1)?.next_before_prior_id;
   const prior = useInfiniteQuery({
-    queryKey: ["original-chat", "prior-timeline", agent, node, generation, alias, priorStart],
+    queryKey: ["original-chat", "prior-timeline", agent, node, alias, priorStart],
     enabled: false,
     initialPageParam: priorStart,
     queryFn: ({ pageParam, signal }) => {
@@ -209,9 +209,9 @@ export function useLiveConversation(
   const unavailable = t("replyUnavailable");
   const items = useMemo(() => agent === undefined ? [] : currentTimelineItems(scopedData?.pages, entries, unavailable, agent, olderPages),
     [scopedData, entries, agent, unavailable, olderPages]);
-  const active = row === undefined ? null : currentLiveTurn(entries, row);
+  const active = currentLiveTurn(entries);
   const target = active !== null && stop.variables?.turn.inbox_id === active.inbox_id &&
-    stop.variables.grant.agent === row?.agent && stop.variables.turn.generation === active.generation ? stop : null;
+    stop.variables.grant.agent === row?.agent ? stop : null;
   const requested = active?.cancel_requested === true || target?.data?.cancel_requested === true;
   const canStop = available && row?.capabilities.stop === true && active?.inbox_id_decimal !== undefined &&
     active.cancel_requested === false && !target?.isPending && !target?.isSuccess;
@@ -266,7 +266,7 @@ export function useLiveConversation(
         const message: PendingChatMessage = {
           id: receipt.inboxId, content, quote, images: null, source: "user", sender: "user",
           browser_send_id: browserSendId,
-          files: hostFiles({ attachments: receipt.attachments, generation: row.generation }, row.agent),
+          files: hostFiles({ attachments: receipt.attachments }, row.agent),
         };
         setReceipts((current) => [...current, { scope, message }]);
       }

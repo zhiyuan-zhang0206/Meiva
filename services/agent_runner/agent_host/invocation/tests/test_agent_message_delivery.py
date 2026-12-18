@@ -1,7 +1,6 @@
 import json
 import sqlite3
 from asyncio import Server
-from base64 import b64decode, b64encode
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, field, replace
@@ -25,7 +24,6 @@ from base.agents.inbox.sqlite_store import (
     install_inbox_schema,
     read_inbound_facts,
 )
-from base.cluster.authority.generation import UnsupportedGenerationError
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
@@ -123,7 +121,7 @@ def _activate(delivery: AgentMessageDelivery, chain: tuple[PlacementLink, ...]) 
 
 
 def _pair(path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery, _Directory]:
-    directory = _Directory({AGENT: AgentHome("air", 0)})
+    directory = _Directory({AGENT: AgentHome("air")})
     source = _delivery(path / "mini", "mini", directory)
     target = _delivery(path / "air", "air")
     origin = signed_link(
@@ -255,7 +253,7 @@ async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
     target = _delivery(tmp_path / "air", "air", revoked=frozenset({"laptop-air"}))
     _activate(target, (signed_origin("air"),))
     body = (
-        b'{"agent":"' + str(AGENT).encode() + b'","routed_generation":0,"operation_key":"k",'
+        b'{"agent":"' + str(AGENT).encode() + b'","operation_key":"k",'
         b'"kind":"message","content":"hi","payload_json":null}'
     )
     async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
@@ -341,7 +339,7 @@ async def test_moved_target_is_located_again_and_keeps_its_original_receipt(
         return {"air": target, "laptop-air": successor}[packet.audience].receive(packet)
 
     assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
-    directory.homes[AGENT] = AgentHome("laptop-air", 1)
+    directory.homes[AGENT] = AgentHome("laptop-air")
     assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
     assert addressed == ["air", "laptop-air"]
     assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "moving target").receipt == committed.receipt
@@ -424,61 +422,9 @@ async def test_a_message_for_an_external_agent_settles_in_its_inbox(tmp_path: Pa
     assert receipt is not None and receipt.inbox_id == 7
 
 
-def _raw(packet: AgentMessagePacket) -> bytes:
-    return json.dumps(
-        {
-            "sender": packet.sender,
-            "audience": packet.audience,
-            "agent": str(packet.agent),
-            "action": packet.action,
-            "body": b64encode(packet.body).decode("ascii"),
-        }
-    ).encode()
-
-
-def _inbound(key: str, generation: int | None) -> bytes:
-    fields: dict[str, object] = {
-        "agent": str(AGENT),
-        "operation_key": key,
-        "kind": "message",
-        "content": key,
-        "payload_json": None,
-    }
-    if generation is not None:
-        fields["routed_generation"] = generation
-    return json.dumps(fields).encode()
-
-
-async def test_route_reads_an_absent_or_zero_generation_and_refuses_another(
-    tmp_path: Path,
-) -> None:
-    target = _delivery(tmp_path / "air", "air")
-    _activate(target, (signed_origin("air"),))
-    handler = agent_message_peer_route(target)
-    replies = [
-        await handler(
-            _raw(AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound(key, g)))
-        )
-        for key, g in (("absent", None), ("zero", 0), ("one", 1))
-    ]
-    assert [(status, body) for status, body, _ in replies][2] == (
-        422,
-        b'{"code":"unsupported_generation"}',
-    )
-    for status, raw, _ in replies[:2]:
-        assert status == 200
-        ack = AckBody.decode(b64decode(_PACKET.validate_json(raw)["body"]))
-        assert ack.receipt_generation == 0, "a sender still names generation 0"
-    assert [fact.content for fact in _facts(target)] == ["absent", "zero"]
-
-
-def test_ack_reads_an_absent_or_zero_generation_and_refuses_another() -> None:
-    fields = {"attempt": "a" * 64, "digest": "b" * 64, "inbox_id": 1}
-    assert AckBody.decode(json.dumps(fields, separators=(",", ":")).encode()).inbox_id == 1
-    zero = AckBody(attempt="a" * 64, digest="b" * 64, receipt_generation=0, inbox_id=1)
-    assert AckBody.decode(zero.body()) == zero
-    with pytest.raises(UnsupportedGenerationError):
-        _ = AckBody.decode(zero.model_copy(update={"receipt_generation": 1}).body())
+def _inbound(key: str) -> bytes:
+    fields = {"agent": str(AGENT), "operation_key": key, "kind": "message", "content": key}
+    return json.dumps({**fields, "payload_json": None}).encode()
 
 
 def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
@@ -501,9 +447,9 @@ def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
     assert refused.value.host_node == "mini"
 
     record_local(node_db, "air", AGENT)
-    assert target.local_home(AGENT) == AgentHome("air", 0)
+    assert target.local_home(AGENT) == AgentHome("air")
     reply = target.receive(
-        AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound("chainless", None))
+        AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound("chainless"))
     )
     assert reply.action == INBOX_ACK
     assert [fact.content for fact in _facts(target)] == ["chainless"]

@@ -23,7 +23,6 @@ from base.api_contracts.question import (
     validate_answer,
 )
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -33,6 +32,10 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from .operator_contracts import OperatorAgentTarget, OperatorAnswerQuestions, operator_json
 
 _MAX_OPEN = 32
+# meiva:note
+# `generation` in both tables is the retired placement generation: always 0, never read. It stays
+# in the schema because `host_question_operations` keys on it, and dropping it there needs a table
+# rebuild in every agent.db; inserts write the literal 0.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_questions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,7 +74,7 @@ _IDS = TypeAdapter(list[int])
 _INBOX_ID = TypeAdapter(int)
 
 
-def _open(conn: Connection, generation: int) -> list[PendingQuestion]:
+def _open(conn: Connection) -> list[PendingQuestion]:
     table = object_of(
         conn.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_questions'"
@@ -81,8 +84,7 @@ def _open(conn: Connection, generation: int) -> list[PendingQuestion]:
         return []
     rows = object_sequence(
         conn.execute(
-            "SELECT item FROM host_questions WHERE generation=? AND resolution IS NULL ORDER BY id",
-            (generation,),
+            "SELECT item FROM host_questions WHERE resolution IS NULL ORDER BY id"
         ).fetchall()
     )
     return [PendingQuestion.model_validate_json(_text_column(row)) for row in rows]
@@ -96,14 +98,12 @@ def _text_column(row: object) -> str:
             raise ValueError("Invalid persisted Host question")
 
 
-def _receipt(
-    conn: Connection, generation: int, action: str, key: OperationKey, digest: str
-) -> str | None:
+def _receipt(conn: Connection, action: str, key: OperationKey, digest: str) -> str | None:
     row = object_of(
         conn.execute(
             "SELECT digest, result FROM host_question_operations "
-            "WHERE generation=? AND action=? AND operation_key=?",
-            (generation, action, key.value),
+            "WHERE action=? AND operation_key=?",
+            (action, key.value),
         ).fetchone
     )
     match row:
@@ -115,13 +115,11 @@ def _receipt(
             raise OperationKeyConflictError("Operation key identifies a different question request")
 
 
-def _record(
-    conn: Connection, generation: int, action: str, key: OperationKey, digest: str, result: bytes
-) -> None:
+def _record(conn: Connection, action: str, key: OperationKey, digest: str, result: bytes) -> None:
     _ = conn.execute(
         "INSERT INTO host_question_operations "
-        "(generation, action, operation_key, digest, result) VALUES (?, ?, ?, ?, ?)",
-        (generation, action, key.value, digest, result.decode()),
+        "(generation, action, operation_key, digest, result) VALUES (0, ?, ?, ?, ?)",
+        (action, key.value, digest, result.decode()),
     )
 
 
@@ -144,9 +142,9 @@ class HostQuestions:
     def read(self, agent: UUID, authorize: HostScopeCheck | None = None) -> list[PendingQuestion]:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
-            state,
+            _,
         ):
-            return _open(conn, state.placement.generation)
+            return _open(conn)
 
     def ask(
         self, agent: UUID, body: AskBatch, key: OperationKey, authorize: QuestionClaimCheck
@@ -158,24 +156,20 @@ class HostQuestions:
             raise ValueError("Every question has a Note; Other is not an option")
         digest = body_digest(canonical_json(body.model_dump(mode="json")))
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            generation = state.placement.generation
             if not state.writable:
                 raise NotCurrentHostError("Questions require the current writable Host")
             authorize(conn)
-            _ = migrate_agent_db(conn)
             _ = conn.execute(_SCHEMA)
             _ = conn.execute(_OPERATIONS)
-            previous = _receipt(conn, generation, "ask", key, digest)
+            previous = _receipt(conn, "ask", key, digest)
             if previous is not None:
                 return AskResult(ids=_IDS.validate_json(previous))
-            if len(_open(conn, generation)) + len(body.questions) > _MAX_OPEN:
+            if len(_open(conn)) + len(body.questions) > _MAX_OPEN:
                 raise ValueError("Too many open questions")
             ids: list[int] = []
             created_at = self.now()
             for item in body.questions:
-                insert = conn.execute(
-                    "INSERT INTO host_questions(generation, item) VALUES(?, '')", (generation,)
-                )
+                insert = conn.execute("INSERT INTO host_questions(generation, item) VALUES(0, '')")
                 identifier = insert.lastrowid
                 if identifier is None:
                     raise RuntimeError("Host question did not receive an id")
@@ -191,21 +185,20 @@ class HostQuestions:
                     (question.model_dump_json(), identifier),
                 )
                 ids.append(identifier)
-            _record(conn, generation, "ask", key, digest, _IDS.dump_json(ids))
+            _record(conn, "ask", key, digest, _IDS.dump_json(ids))
             return AskResult(ids=ids)
 
     def close(self, agent: UUID, question_id: int, authorize: QuestionClaimCheck) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            generation = state.placement.generation
             if not state.writable:
                 raise NotCurrentHostError("Questions require the current writable Host")
             authorize(conn)
-            if not any(item.id == question_id for item in _open(conn, generation)):
+            if not any(item.id == question_id for item in _open(conn)):
                 row = (
                     object_of(
                         conn.execute(
-                            "SELECT resolution FROM host_questions WHERE generation=? AND id=?",
-                            (generation, question_id),
+                            "SELECT resolution FROM host_questions WHERE id=?",
+                            (question_id,),
                         ).fetchone
                     )
                     if object_of(
@@ -241,16 +234,14 @@ class HostQuestions:
             conn,
             state,
         ):
-            generation = state.placement.generation
             if not state.writable:
                 raise NotCurrentHostError("Question answers require the current writable Host")
-            _ = migrate_agent_db(conn)
             _ = conn.execute(_OPERATIONS)
-            previous = _receipt(conn, generation, "answer", key, digest)
+            previous = _receipt(conn, "answer", key, digest)
             if previous is not None:
                 inbox_id = _INBOX_ID.validate_json(previous)
             else:
-                open_questions = _open(conn, generation)
+                open_questions = _open(conn)
                 if [item.id for item in open_questions] != [item.id for item in ordered]:
                     return open_questions
                 blocks: list[str] = []
@@ -261,16 +252,14 @@ class HostQuestions:
                         (resolution, answer, question.id),
                     )
                     blocks.append(f'Re: question #{question.id} "{question.title}"\n\n{reply}')
-                request = InboundRequest(
-                    agent, generation, principal, key, "chat", "\n\n".join(blocks)
-                )
+                request = InboundRequest(agent, principal, key, "chat", "\n\n".join(blocks))
                 accepted = self.writes.stage_inbound(conn, request, target=agent)
                 if not accepted.inserted:
                     raise OperationKeyConflictError(
                         "Question response key already identifies an inbox item"
                     )
                 inbox_id = accepted.receipt.inbox_id
-                _record(conn, generation, "answer", key, digest, _INBOX_ID.dump_json(inbox_id))
+                _record(conn, "answer", key, digest, _INBOX_ID.dump_json(inbox_id))
         self.writes.waker.wake(agent)
         return ResolvedQuestions(inbox_id, inserted=previous is None)
 
@@ -279,11 +268,10 @@ async def apply_operator_questions(
     questions: HostQuestions | None,
     local_principal: OriginPrincipal,
     require_agent: Callable[[UUID], UUID],
-    on_changed: Callable[[UUID, int], None],
+    on_changed: Callable[[UUID], None],
     *,
     action: str,
     agent: UUID,
-    generation: int,
     body: bytes,
     authorize: HostScopeCheck,
 ) -> tuple[int, bytes, str]:
@@ -308,12 +296,11 @@ async def apply_operator_questions(
         )
         if isinstance(answer, ResolvedQuestions):
             if answer.inserted:
-                on_changed(agent, generation)
+                on_changed(agent)
             return operator_json(
                 200,
                 {
                     "agent": str(agent),
-                    "generation": generation,
                     "operation_key": query.operation_key,
                     "inbox_id": answer.inbox_id,
                 },

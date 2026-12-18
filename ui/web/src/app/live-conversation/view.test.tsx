@@ -20,7 +20,6 @@ import { useLiveConversation } from "./view";
 const agent: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000001",
   alias: "228",
-  generation: 0,
   node: "mini",
   harness: "claude_code",
   capabilities: { submit: true, stop: true },
@@ -29,7 +28,6 @@ const agent: LiveChatAgent = {
 const initial: LiveTurn = {
   inbox_id: 1,
   inbox_id_decimal: "1",
-  generation: 0,
   input: "A current message",
   input_source: "operator",
   status: "completed",
@@ -65,9 +63,9 @@ function renderTurn(
   const client = createLiveChatClient(
     () => scope,
     (path) => {
-      if (path.includes("/cancel?") && cancel) return cancel();
-      if (path.includes("/questions?")) return Promise.resolve({ open: [] });
-      if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/cancel") && cancel) return cancel();
+      if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
+      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
       return timeline ? timeline(path) : Promise.resolve({ entries: [entry], next_before_id: null });
     },
     (_path, signal) => new Promise<void>((resolve) => {
@@ -118,9 +116,9 @@ it("keeps counting Host work across SSE updates and freezes the proven duration"
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
   const client = createLiveChatClient(
     () => scope,
-    (path) => Promise.resolve(path.includes("/questions?")
+    (path) => Promise.resolve(path.endsWith("/questions")
       ? { open: [] }
-      : path.includes("/steps?")
+      : path.endsWith("/steps")
         ? { steps: [], updated_at: null, max_visible_items: 6 }
         : {
           entries: [entry], next_before_id: null, server_now: new Date(Date.now() - clockSkewMs).toISOString(),
@@ -229,9 +227,9 @@ it("shows the selected Agent's cached timeline immediately while the network is 
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent], [nextAgent.agent, nextAgent]]) };
   const client = createLiveChatClient(
     () => scope,
-    (path) => path.includes("/questions?")
+    (path) => path.endsWith("/questions")
       ? Promise.resolve({ open: [] })
-      : path.includes("/steps?")
+      : path.endsWith("/steps")
         ? Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 })
         : new Promise(() => undefined),
     (_path, signal) => new Promise<void>((resolve) => {
@@ -240,7 +238,7 @@ it("shows the selected Agent's cached timeline immediately while the network is 
   );
   const { queryClient, rerender } = renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
   for (const row of [agent, nextAgent]) {
-    queryClient.setQueryData(["original-chat", "live-timeline", row.agent, row.node, row.generation, row.alias], {
+    queryClient.setQueryData(["original-chat", "live-timeline", row.agent, row.node, row.alias], {
       pages: [{ entries: [{ ...initial, reply: `Cached Agent ${row.alias}` }], next_before_id: null }],
       pageParams: [0],
     });
@@ -364,9 +362,9 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   const listeners = new Map<string, (frame: LiveChatFrame) => void>();
   const client = createLiveChatClient(
     () => scope,
-    (path) => Promise.resolve(path.includes("/questions?")
+    (path) => Promise.resolve(path.endsWith("/questions")
       ? { open: [] }
-      : path.includes("/steps?")
+      : path.endsWith("/steps")
         ? { steps: [], updated_at: null, max_visible_items: 6 }
         : { entries: path.includes(agent.agent) ? [entry] : [], next_before_id: null }),
     (path, signal, emit) => new Promise<void>((resolve) => {
@@ -453,14 +451,14 @@ function renderPendingConversation({ upload = false } = {}) {
   const client = createLiveChatClient(
     () => scope,
     async (path, _signal, body) => {
-      if (path.includes("/inbox?")) {
+      if (path.endsWith("/inbox")) {
         requests.push(body);
         const submission = Promise.withResolvers<unknown>();
         submissions.push(submission);
         return await submission.promise;
       }
-      if (path.includes("/questions?")) return { open: [] };
-      if (path.includes("/steps?")) return { steps: [], updated_at: null, max_visible_items: 6 };
+      if (path.endsWith("/questions")) return { open: [] };
+      if (path.endsWith("/steps")) return { steps: [], updated_at: null, max_visible_items: 6 };
       if (path.includes("/attachments/")) {
         attachmentReads.push(path);
         return { size: 1, content_type: "image/png", content_base64: "AA==", next_offset: null };
@@ -532,7 +530,7 @@ it("spins the Send button until receipt and moves the pending card into the time
   await waitFor(() => expect(submissions).toHaveLength(1));
   const request = requests[0] as { operation_key: string };
   act(() => submissions[0].resolve({
-    ...request, agent: agent.agent, generation: 0, inbox_id: 2, inserted: true,
+    ...request, agent: agent.agent, inbox_id: 2, inserted: true,
     attachment_payload: JSON.stringify({ attachments: files }),
   }));
   const dock = within(screen.getByTestId("composer-bottom-dock"));
@@ -623,7 +621,7 @@ it("waits for the receipt when a timeline read sees the queued row first and pre
   expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy();
   expect(screen.queryByTestId("pending-strip")).toBeNull();
   fireEvent.change(composer, { target: { value: "Next draft" } });
-  act(() => submissions[0].resolve({ ...request, agent: agent.agent, generation: 0, inbox_id: 2, inserted: true }));
+  act(() => submissions[0].resolve({ ...request, agent: agent.agent, inbox_id: 2, inserted: true }));
   expect(await screen.findByText("1 pending")).toBeTruthy();
   expect(composer.value).toBe("Next draft");
   expect(screen.queryByRole("button", { name: "Sending" })).toBeNull();
@@ -653,8 +651,8 @@ it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with
   const client = createLiveChatClient(
     () => scope,
     (path) => {
-      if (path.includes("/questions?")) return Promise.resolve({ open: [] });
-      if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
+      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
       timelineFetches += 1;
       return Promise.resolve({ entries: [entry], next_before_id: null });
     },
@@ -698,7 +696,6 @@ it("renders at most one active Working block across steered operator and agent m
     {
       inbox_id: 75,
       inbox_id_decimal: "75",
-      generation: 0,
       status: "running",
       input: "First operator request",
       input_source: "operator",
@@ -727,7 +724,6 @@ it("renders at most one active Working block across steered operator and agent m
       inbox_id: 76,
       inbox_id_decimal: "76",
       foreground_inbox_id: 75,
-      generation: 0,
       status: "running",
       input: "Mid-turn operator steer",
       input_source: "operator",
@@ -740,7 +736,6 @@ it("renders at most one active Working block across steered operator and agent m
       inbox_id: 77,
       inbox_id_decimal: "77",
       foreground_inbox_id: 75,
-      generation: 0,
       status: "running",
       input: "Peer subagent update",
       input_source: "other",
@@ -755,7 +750,6 @@ it("renders at most one active Working block across steered operator and agent m
       inbox_id: 78,
       inbox_id_decimal: "78",
       foreground_inbox_id: 75,
-      generation: 0,
       status: "running",
       input: "Latest operator steer",
       input_source: "operator",
@@ -769,9 +763,9 @@ it("renders at most one active Working block across steered operator and agent m
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
   const client = createLiveChatClient(
     () => scope,
-    (path) => Promise.resolve(path.includes("/questions?")
+    (path) => Promise.resolve(path.endsWith("/questions")
       ? { open: [] }
-      : path.includes("/steps?")
+      : path.endsWith("/steps")
         ? { steps: [], updated_at: null, max_visible_items: 6 }
         : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:10Z" }),
     (_path, signal, emit) => new Promise<void>((resolve) => {
@@ -831,7 +825,6 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
       {
         inbox_id: 80,
         inbox_id_decimal: "80",
-        generation: 0,
         status: "running",
         input: "Run long job",
         input_source: "operator",
@@ -853,7 +846,6 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
         inbox_id: 81,
         inbox_id_decimal: "81",
         foreground_inbox_id: 80,
-        generation: 0,
         status: "running",
         input: "Subagent status ping",
         input_source: "other",
@@ -868,9 +860,9 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
     const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
     const client = createLiveChatClient(
       () => scope,
-      (path) => Promise.resolve(path.includes("/questions?")
+      (path) => Promise.resolve(path.endsWith("/questions")
         ? { open: [] }
-        : path.includes("/steps?")
+        : path.endsWith("/steps")
           ? { steps: [], updated_at: null, max_visible_items: 6 }
           : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:01Z" }),
       (_path, signal) => new Promise<void>((resolve) => {
@@ -914,7 +906,6 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
     alias: "17",
     label: "Claude Duet",
     kind: "external",
-    generation: 0,
     node: "mac-mini",
     harness: "claude_duet",
     status: "online",
@@ -931,7 +922,6 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
   const priorTurn: LiveTurn = {
     inbox_id: 1,
     inbox_id_decimal: "1",
-    generation: 0,
     input: "Status check",
     input_source: "operator",
     status: "completed",
@@ -942,7 +932,6 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
   const displayTurn: LiveTurn = {
     inbox_id: 2,
     inbox_id_decimal: "2",
-    generation: 0,
     input: "",
     input_source: "other",
     status: "completed",
@@ -978,15 +967,14 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
       if (path.includes("/questions/answers")) {
         answeredRequests.push(body);
         openQuestions = [];
-        return Promise.resolve({ agent: externalAgent.agent, generation: 0, operation_key: (body as { operation_key: string }).operation_key, inbox_id: 3 });
+        return Promise.resolve({ agent: externalAgent.agent, operation_key: (body as { operation_key: string }).operation_key, inbox_id: 3 });
       }
-      if (path.includes("/questions?")) return Promise.resolve({ open: openQuestions });
-      if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
-      if (path.includes("/view?")) {
+      if (path.endsWith("/questions")) return Promise.resolve({ open: openQuestions });
+      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/view")) {
         viewCalls.push(body);
         return Promise.resolve({
           agent: externalAgent.agent,
-          generation: 0,
           operation_key: (body as { operation_key: string }).operation_key,
           chat_view: { hidden: false, unread: false, seen_id: "9", manual_unread_revision: null },
         });
@@ -1017,7 +1005,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
           onReadingTail={onReadingTail}
         />
         <QuestionPanel
-          agentId={`${externalAgent.agent}:${externalAgent.generation}`}
+          agentId={externalAgent.agent}
           questions={turn.pendingQuestions}
           failed={turn.questionsFailed}
           answer={(body, key) => turn.answerQuestions(body, key)}
@@ -1075,8 +1063,8 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
   const client = createLiveChatClient(
     () => scope,
     (path) => {
-      if (path.includes("/questions?")) return Promise.resolve({ open: [] });
-      if (path.includes("/steps?")) {
+      if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
+      if (path.endsWith("/steps")) {
         if ("status" in stepsSnapshot) {
           return Promise.reject(new ApiError(stepsSnapshot.status, "Legacy host"));
         }
@@ -1158,7 +1146,6 @@ it("fetches past steered running head pages to include the cohort root on initia
       inbox_id: 65,
       inbox_id_decimal: "65",
       foreground_inbox_id: 51,
-      generation: 0,
       status: "running",
       input: "Second steer",
       input_source: "operator",
@@ -1172,7 +1159,6 @@ it("fetches past steered running head pages to include the cohort root on initia
       inbox_id: 64,
       inbox_id_decimal: "64",
       foreground_inbox_id: 51,
-      generation: 0,
       status: "running",
       input: "First steer",
       input_source: "operator",
@@ -1197,7 +1183,6 @@ it("fetches past steered running head pages to include the cohort root on initia
             {
               inbox_id: 51,
               inbox_id_decimal: "51",
-              generation: 0,
               status: "running",
               input: "Cohort root request",
               input_source: "operator",
@@ -1253,7 +1238,6 @@ it("fetches older head pages on legacy hosts omitting foreground_inbox_id when h
             {
               inbox_id: 51,
               inbox_id_decimal: "51",
-              generation: 0,
               status: "running",
               input: "Legacy cohort root",
               input_source: "operator",
@@ -1280,7 +1264,6 @@ it("fetches older head pages on legacy hosts omitting foreground_inbox_id when h
           {
             inbox_id: 65,
             inbox_id_decimal: "65",
-            generation: 0,
             status: "running",
             input: "Legacy second steer",
             input_source: "operator",
@@ -1293,7 +1276,6 @@ it("fetches older head pages on legacy hosts omitting foreground_inbox_id when h
           {
             inbox_id: 64,
             inbox_id_decimal: "64",
-            generation: 0,
             status: "running",
             input: "Legacy first steer",
             input_source: "operator",
@@ -1356,7 +1338,6 @@ it("stops head continuation cleanly after 8 pages", async () => {
             inbox_id: id,
             inbox_id_decimal: String(id),
             foreground_inbox_id: 51,
-            generation: 0,
             status: "running",
             input: `Steered message ${id}`,
             input_source: "operator",

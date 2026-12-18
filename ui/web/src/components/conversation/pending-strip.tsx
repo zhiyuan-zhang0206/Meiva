@@ -13,13 +13,12 @@ import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
 
 interface AttachmentReader {
   agent: string;
-  generation: number;
   readAttachment?: (id: string, signal: AbortSignal) => Promise<Blob>;
 }
 
 function PendingHostImage({ host, id, alt }: { host: AttachmentReader; id: string; alt: string }) {
   const read = host.readAttachment;
-  const { url } = useHostFileUrl(`${host.agent}:${host.generation}`, id,
+  const { url } = useHostFileUrl(host.agent, id,
     read ? (signal) => read(id, signal) : undefined);
   if (url === null) return null;
   return <picture><img src={url} alt={alt} className="h-10 w-10 rounded border border-border object-cover" /></picture>;
@@ -78,7 +77,7 @@ export function PendingStrip({
 }) {
   const t = useTranslations("pendingStrip");
   const queued = userPending(items);
-  const hostPrefix = host && `host-attachment:${host.agent}:${host.generation}:`;
+  const hostPrefix = host && `host-attachment:${host.agent}:`;
   const totalCount = queued.length;
   if (totalCount === 0) return null;
   // meiva:note

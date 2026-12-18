@@ -14,10 +14,9 @@ from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from base.cluster.machine import GatewayAccess
 from cli.commands.observability.tests import scripted_http
 
-__all__ = ["SECRET", "Reply", "ScriptedGateway", "Seen", "access_to", "serving"]
+__all__ = ["SECRET", "Reply", "ScriptedGateway", "Seen", "serving"]
 
 # meiva:note
 # The secret is a literal of the throwaway gateway these tests serve; it never leaves the
@@ -74,20 +73,6 @@ class ScriptedGateway:
             )
             for request in self.served.received
         ]
-
-
-# meiva:note
-# What a command dials with when its gateway is `url`: the human cluster secret is the
-# bearer, as on a gateway home.
-def access_to(url: str) -> GatewayAccess:
-    return GatewayAccess(
-        gateway_url=url,
-        cluster_secret=SECRET,
-        remote_plane=False,
-        machine_token=None,
-        launcher_profile=None,
-        gateway_home=True,
-    )
 
 
 # meiva:note

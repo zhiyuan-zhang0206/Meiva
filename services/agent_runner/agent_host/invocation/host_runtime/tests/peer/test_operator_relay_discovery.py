@@ -70,7 +70,7 @@ class _NoWake:
         _ = agent
 
 
-def _no_schedules(_agent: UUID, _generation: int) -> tuple[()]:
+def _no_schedules(_agent: UUID) -> tuple[()]:
     return ()
 
 
@@ -207,7 +207,7 @@ async def test_agent_spawned_on_another_host_is_readable_and_controllable_withou
     tmp_path: Path,
 ) -> None:
     async with _cluster(tmp_path) as cluster:
-        steps = f"/api/agents/{_SPAWNED}/steps?generation=0"
+        steps = f"/api/agents/{_SPAWNED}/steps"
         assert (await cluster.gateway.get(steps)).status_code == 404
 
         cluster.spawn(_SPAWNED)
@@ -217,19 +217,16 @@ async def test_agent_spawned_on_another_host_is_readable_and_controllable_withou
 
         sent = await cluster.gateway.post(
             f"/api/agents/{_SPAWNED}/inbox",
-            params={"generation": 0},
             json={"operation_key": f"{NODE_SEND_OPERATION_PREFIX}{_SEND_ID}", "content": "hi"},
         )
         assert sent.status_code == 200, sent.text
         assert _JSON.validate_json(sent.content)["inserted"] is True
-        stale = await cluster.gateway.get(f"/api/agents/{_SPAWNED}/steps?generation=1")
-        assert stale.status_code == 409
 
 
 async def test_unknown_agent_is_404_only_when_every_peer_answered(tmp_path: Path) -> None:
     async with _cluster(tmp_path) as cluster:
         cluster.spawn(_SPAWNED)
-        unknown = f"/api/agents/{_UNKNOWN}/steps?generation=0"
+        unknown = f"/api/agents/{_UNKNOWN}/steps"
         assert (await cluster.gateway.get(unknown)).status_code == 404
         cluster.offline.add("mini")
         assert (await cluster.gateway.get(unknown)).status_code == 503
@@ -246,7 +243,6 @@ async def test_host_refuses_non_members_and_answers_only_for_its_own_agents(
                 {
                     "ingress": ingress,
                     "agent": str(agent),
-                    "generation": 0,
                     "action": "steps",
                     "values": {"agent": str(agent)},
                 }

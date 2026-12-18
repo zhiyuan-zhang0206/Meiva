@@ -108,7 +108,7 @@ from ..birth_fixture import (
 
 class _AirHostsTarget:
     async def locate(self, agent: UUID) -> AgentHome | None:
-        return AgentHome("air", 0) if agent == OTHER_AGENT else None
+        return AgentHome("air") if agent == OTHER_AGENT else None
 
     def forget(self, agent: UUID) -> None:
         del agent
@@ -155,7 +155,6 @@ def _submit(writes: HostLocalWrites, key: str) -> None:
     _ = writes.accept(
         InboundRequest(
             OTHER_AGENT,
-            0,
             OriginPrincipal(f"agent:{AGENT}"),
             OperationKey(key),
             "chat",
@@ -585,7 +584,6 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
         _ = mini.writes.accept(
             InboundRequest(
                 AGENT,
-                0,
                 OriginPrincipal(f"agent:{AGENT}"),
                 OperationKey("turn-1"),
                 "chat",
@@ -652,7 +650,7 @@ class _MovingLocator:
         self.refreshed = 0
 
     async def locate(self, agent: UUID) -> AgentHome | None:
-        return AgentHome(self.homes[0], 0) if agent == OTHER_AGENT else None
+        return AgentHome(self.homes[0]) if agent == OTHER_AGENT else None
 
     def forget(self, agent: UUID) -> None:
         del agent
@@ -663,7 +661,7 @@ class _MovingLocator:
         return set()
 
 
-async def test_agent_call_reads_an_absent_or_zero_generation_and_names_its_home(
+async def test_agent_call_names_its_home(
     tmp_path: Path,
 ) -> None:
     source = signed_origin("mini")
@@ -694,17 +692,7 @@ async def test_agent_call_reads_an_absent_or_zero_generation_and_names_its_home(
         return status, body
 
     snapshot = {"action": "snapshot"}
-    unsupported = (422, b'{"code":"unsupported_generation"}')
     assert (await post(operation=snapshot))[0] == 200
-    assert (await post(generation=0, operation=snapshot))[0] == 200
-    assert await post(generation=1, operation=snapshot) == unsupported
-    interrupt = {
-        "action": "interrupt",
-        "selection": {"generation": 1, "inbox_id": None},
-        "operation_key": "stop",
-        "message": "stop",
-    }
-    assert await post(operation=interrupt) == unsupported
     record_host(tmp_path / "air" / "node.db", OTHER_AGENT, "laptop-air", local_node="air")
     assert await post(operation=snapshot) == (421, b'{"code":"not_home","host_node":"laptop-air"}')
 

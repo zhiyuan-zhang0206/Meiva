@@ -18,7 +18,6 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.tests.fake_host_writer import FakeHostInboxWriter, RecordingWake
 from base.agents.incarnation.identity import InvalidAgentIdentityError
-from base.cluster.authority.generation import UnsupportedGenerationError
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 AGENT = "0190a000-0000-7000-8000-00000000f003"
@@ -29,11 +28,10 @@ def _writer() -> FakeHostInboxWriter:
 
 
 def _request(
-    *, key: str = "op-1", content: str = "hello", generation: int = 0, principal: str = "user:u1"
+    *, key: str = "op-1", content: str = "hello", principal: str = "user:u1"
 ) -> InboundRequest:
     return InboundRequest(
         agent=uuid.UUID(AGENT),
-        routed_generation=generation,
         principal=OriginPrincipal(principal),
         operation_key=OperationKey(key),
         kind="chat",
@@ -69,7 +67,7 @@ def test_inbox_operation_identity_uses_authenticated_scope_and_key() -> None:
         replace(receipt, operation_key=OperationKey("op-2")),
     )
     assert len({r.inbox_operation_id for r in (receipt, *changed_scope)}) == 4
-    moved = replace(receipt, generation=2, inbox_id=19)
+    moved = replace(receipt, inbox_id=19)
     assert moved.inbox_operation_id == receipt.inbox_operation_id
 
 
@@ -89,14 +87,6 @@ def test_lost_response_is_recoverable_after_writer_restart() -> None:
     replay = restarted.accept(sent)
     assert replay.receipt == receipt and not replay.inserted
     assert not restarted.inbox
-
-
-def test_routed_generation_zero_is_the_only_one_accepted() -> None:
-    writer = _writer()
-    assert writer.accept(_request(generation=0)).inserted
-    with pytest.raises(UnsupportedGenerationError):
-        _ = writer.accept(_request(key="op-2", generation=1))
-    assert len(writer.inbox) == 1
 
 
 def test_commit_precedes_wake_and_replay_wakes_again() -> None:
@@ -140,7 +130,6 @@ def test_request_for_another_agent_is_rejected() -> None:
     writer = _writer()
     other = InboundRequest(
         agent=uuid.UUID("0190a000-0000-7000-8000-00000000f005"),
-        routed_generation=0,
         principal=OriginPrincipal("user:u1"),
         operation_key=OperationKey("op-1"),
         kind="chat",

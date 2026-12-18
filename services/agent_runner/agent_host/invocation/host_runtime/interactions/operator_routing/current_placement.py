@@ -9,8 +9,7 @@
 # - a local Agent (its registry `host_node` is this node) is served here, authorized the way the
 #   scoped route authorizes it (`placement_scope`).
 #
-# Callers that pin a generation (an open Chat view, which must not act on a newer placement) keep
-# `/host-local/operator-scoped`. Any action `apply` serves can be routed this way.
+# Any action `apply` serves can be routed this way.
 
 import asyncio
 from collections.abc import Awaitable, Callable
@@ -18,7 +17,6 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.cluster.authority.generation import PLACEMENT_GENERATION
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
 from ...peer.operator_relay import NOT_HOSTED_HERE, ApplyOperator, placement_scope
@@ -65,7 +63,6 @@ class CurrentPlacement:
         return await self.apply(
             action,
             agent,
-            PLACEMENT_GENERATION,
             raw,
-            placement_scope(local, local, PLACEMENT_GENERATION),
+            placement_scope(local, local),
         )

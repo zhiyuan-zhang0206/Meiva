@@ -9,7 +9,6 @@ from .runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 
 type LiveCursor = Annotated[str, Field(pattern=r"^[0-9a-f]{32}:(0|[1-9][0-9]{0,18})$")]
 type LiveNodeID = Annotated[str, Field(min_length=1, max_length=128)]
-type LiveGeneration = Annotated[int, Field(ge=0, le=2**63 - 1)]
 type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 MAX_DRAFT_CHARS = 2_048
 MAX_WATCH_EVENTS = 16
@@ -207,7 +206,6 @@ type ChatViewWrite = Annotated[
 
 class LiveOperatorAgent(_Wire):
     agent: UUID7
-    generation: LiveGeneration
     harness: Harness
     node: LiveNodeID
     capabilities: LiveOperations

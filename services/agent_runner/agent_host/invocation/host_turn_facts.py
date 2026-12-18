@@ -14,7 +14,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from sqlite3 import Connection
 
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnRecord
 
@@ -52,7 +51,6 @@ def _ensure_timing_schema(conn: Connection) -> None:
 
 
 def start_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
-    _ = migrate_agent_db(conn)
     _ensure_timing_schema(conn)
     _ = conn.execute(
         "INSERT INTO host_turn_timing (inbox_id, started_at) VALUES (?, ?)",
@@ -115,7 +113,6 @@ def record_interrupt_result(
     conn: Connection, reason_inbox_id: int, stopped_inbox_id: int | None
 ) -> None:
     """Keep which turn, if any, an interrupt input stopped, so its replay answers the same."""
-    _ = migrate_agent_db(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_interrupt_results (
             reason_inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox(id),

@@ -266,7 +266,7 @@ def test_traceloop_resource_carries_the_routing_identity(
     trace_readiness: TraceReadiness,
 ) -> None:
     from base.cluster import cluster_id
-    from base.host.db_authority.api import ensure_telemetry_token
+    from base.telemetry.relay_token import ensure_telemetry_token
 
     home = tmp_path / ".meiva-test"
     home.mkdir()

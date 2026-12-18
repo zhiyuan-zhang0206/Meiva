@@ -203,8 +203,8 @@ def generate_config(
     bearer_override: str | None = None,
 ) -> str:
     from base.cluster import cluster_id, home_label
-    from base.host.db_authority.unit import telemetry_bearer
     from base.telemetry.otlp.collector_listeners import LOCAL_INGRESS_HOST
+    from base.telemetry.relay_token import telemetry_bearer
 
     obs = settings.observability
     bearer = (

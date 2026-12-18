@@ -176,7 +176,7 @@ class HostExternalMcpBridge(
         birth = self.managed_births.get(agent)
         return None if birth is None else birth.alias
 
-    def _read_cluster_running_inbox(self, agent: UUID) -> tuple[int, int] | None:
+    def _read_cluster_running_inbox(self, agent: UUID) -> int | None:
         return read_cluster_running_inbox(self.writes, agent)
 
     def _cluster_host_node(self, cluster_uuid: UUID) -> str | None:

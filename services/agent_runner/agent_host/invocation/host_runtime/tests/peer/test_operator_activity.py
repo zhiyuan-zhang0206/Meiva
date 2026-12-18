@@ -149,7 +149,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
     work: dict[UUID, tuple[BackgroundItem, ...]] = {}
     aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
     activity = OperatorActivity(
-        writes, roster, aliases, lambda agent, _gen: work.get(agent, ()), {}, identities
+        writes, roster, aliases, lambda agent: work.get(agent, ()), {}, identities
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -247,7 +247,7 @@ async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: 
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
-    activity = OperatorActivity(writes, roster, aliases, lambda _agent, _gen: (), {}, {})
+    activity = OperatorActivity(writes, roster, aliases, lambda _agent: (), {}, {})
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
@@ -268,7 +268,6 @@ async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: 
             conn,
             InboundRequest(
                 parent.agent,
-                0,
                 OriginPrincipal(f"agent:{_BIRTH_AGENT}"),
                 OperationKey("parent-active-status"),
                 "chat",
@@ -292,7 +291,7 @@ async def test_live_rows_carry_the_operator_label_over_the_birth_label(tmp_path:
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     births = {parent.agent: "Born"}.get
     activity = OperatorActivity(
-        writes, {parent.agent: parent.harness}, None, lambda _a, _g: (), {}, {}, birth_labels=births
+        writes, {parent.agent: parent.harness}, None, lambda _a: (), {}, {}, birth_labels=births
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -319,7 +318,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
         writes,
         {parent.agent: parent.harness},
         None,
-        lambda _a, _g: (),
+        lambda _a: (),
         {},
         {},
         birth_displays={parent.agent: displayed}.__getitem__,
@@ -630,7 +629,6 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     _ = writes.accept(
         InboundRequest(
             parent.agent,
-            0,
             OriginPrincipal("operator:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
             "chat",
@@ -763,7 +761,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
         writes,
         roster,
         aliases,
-        lambda agent, _gen: work.get(agent, ()),
+        lambda agent: work.get(agent, ()),
         {},
         identities,
         shells.active_count,

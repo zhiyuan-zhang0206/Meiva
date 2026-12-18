@@ -40,9 +40,6 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     uncertain_turn as _uncertain,
 )
-from services.agent_runner.agent_host.invocation.host_turn_claims import (
-    validate_claim as _validate_claim,
-)
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     end_turn_timing,
     read_interrupt_result,
@@ -112,9 +109,6 @@ from services.agent_runner.agent_host.invocation.settlement.replay import (
 class HostTurnNotFoundError(LookupError): ...
 
 
-class HostTurnGenerationMismatchError(ValueError): ...
-
-
 type CompletionProof = Callable[[UUID, HostTurnResult | None, str], HostTurnResult | None]
 # meiva:note
 # The settled terminal and whether its writer is confirmed isolated, so a steered input that
@@ -147,7 +141,7 @@ class HostTurnExecutor:
     )
     cooperative_cancel: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     interrupt: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
-    on_timeline_head: Callable[[UUID, int], None] | None = field(default=None, kw_only=True)
+    on_timeline_head: Callable[[UUID], None] | None = field(default=None, kw_only=True)
     observe_activity: Callable[[UUID, HostTurnRecord], None] | None = field(
         default=None, kw_only=True
     )
@@ -182,14 +176,12 @@ class HostTurnExecutor:
         steering = None if wake is None else self._steering(agent, running, wake)
         turn_input = replace(turn_input, steering=steering)
         await self._observe_activity(agent, running)
-        self._notify_timeline(agent, running.generation)
+        self._notify_timeline(agent)
         cooperative = self.cooperative_cancel is not None and self.cooperative_cancel(agent)
         async with asyncio.TaskGroup() as tasks:
             child = tasks.create_task(self._execute_claim(running, turn_input))
             interrupt = None if self.interrupt is None else partial(self.interrupt, agent)
-            execution = TurnExecution(
-                running.inbox_id, running.generation, child, cooperative, interrupt
-            )
+            execution = TurnExecution(running.inbox_id, child, cooperative, interrupt)
             self._executions[agent] = execution
             try:
                 terminal, isolated = await child
@@ -209,7 +201,7 @@ class HostTurnExecutor:
         settled = self._settle(agent, running, terminal, steering, execution, isolated=isolated)
         emit_turn(self.writes.node.local_node, agent, turn_input, settled, started, self.now())
         await self._observe_activity(agent, settled)
-        self._notify_timeline(agent, running.generation)
+        self._notify_timeline(agent)
         return settled
 
     @property
@@ -225,9 +217,9 @@ class HostTurnExecutor:
         if self.observe_activity is not None:
             await asyncio.to_thread(self.observe_activity, agent, record)
 
-    def _notify_timeline(self, agent: UUID, generation: int) -> None:
+    def _notify_timeline(self, agent: UUID) -> None:
         if self.on_timeline_head is not None:
-            self.on_timeline_head(agent, generation)
+            self.on_timeline_head(agent)
 
     async def _execute_claim(self, running: HostTurnRecord, turn_input: HostTurnInput) -> _Terminal:
         agent = turn_input.inbound.receipt.agent
@@ -293,7 +285,6 @@ class HostTurnExecutor:
         agent: UUID,
         inbox_id: int,
         *,
-        generation: int | None = None,
         authorize: HostScopeCheck | None = None,
     ) -> HostTurnRecord:
         with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
@@ -305,9 +296,7 @@ class HostTurnExecutor:
             record = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
             if record is None:
                 raise HostTurnNotFoundError("host turn has no matching claim")
-            _validate_claim(conn, agent, record, current_generation=state.placement.generation)
-            if {record.generation, generation} - {None} != {state.placement.generation}:
-                raise HostTurnGenerationMismatchError("host turn belongs to a superseded placement")
+            _require_claim_receipt(conn, agent, record)
             foreground = _foreground_claim(conn, record)
             already_requested = foreground.cancel_requested
             foreground = record_cancel_request(conn, foreground)
@@ -316,7 +305,7 @@ class HostTurnExecutor:
             else:
                 record = record_cancel_request(conn, record)
         if record.cancel_requested and not already_requested:
-            self._notify_timeline(agent, record.generation)
+            self._notify_timeline(agent)
         self.signal_cancel(agent, foreground)
         return record
 
@@ -329,7 +318,7 @@ class HostTurnExecutor:
     ) -> tuple[bool, HostTurnRecord | None]:
         with self.writes.local_turn_transaction(request.agent, write=True, authorize=authorize) as (
             conn,
-            state,
+            _,
         ):
             accepted = self.writes.stage_inbound(conn, request, target=request.agent)
             inbox_id = accepted.receipt.inbox_id
@@ -339,16 +328,13 @@ class HostTurnExecutor:
                 if (
                     current is not None
                     and current.status is HostTurnStatus.RUNNING
-                    and current.generation == state.placement.generation
                     and selected is not None
                     and (
                         selected == current.inbox_id
                         or steered_foreground(conn, selected) == (current.inbox_id, True)
                     )
                 ):
-                    _validate_claim(
-                        conn, request.agent, current, current_generation=request.routed_generation
-                    )
+                    _require_claim_receipt(conn, request.agent, current)
                     stopped = record_cancel_request(conn, current)
                 record_interrupt_result(
                     conn, inbox_id, None if stopped is None else stopped.inbox_id
@@ -359,18 +345,18 @@ class HostTurnExecutor:
                 result = stopped_inbox_id is not None
                 stopped = None if stopped_inbox_id is None else read_turn(conn, stopped_inbox_id)
         if accepted.inserted:
-            self._notify_timeline(request.agent, accepted.receipt.generation)
+            self._notify_timeline(request.agent)
         self.writes.waker.wake(request.agent)
         return result, stopped
 
     def recover(self, agent: UUID) -> HostTurnRecord | None:
         if self.is_drained(agent):
             return None
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             current = latest_turn(conn) if has_turn_schema(conn) else None
             if current is None or current.status is not HostTurnStatus.RUNNING:
                 return None
-            _validate_claim(conn, agent, current, current_generation=state.placement.generation)
+            _require_claim_receipt(conn, agent, current)
             recovered = finish_steered_group(
                 conn,
                 current,
@@ -390,11 +376,11 @@ class HostTurnExecutor:
     ) -> HostTurnRecord | None:
         """Path B on host daemon startup: isolate the old writer, then settle from the record."""
         isolated = self.isolate_startup_writer is None or self.isolate_startup_writer(agent)
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             current = latest_turn(conn) if has_turn_schema(conn) else None
             if not _is_restart_recoverable(current):
                 return None
-            _validate_claim(conn, agent, current, current_generation=state.placement.generation)
+            _require_claim_receipt(conn, agent, current)
             native = has_native_admission(conn, current.inbox_id)
             proven = native_admission_seal(conn, current.inbox_id) if native else None
             previous_record = latest_completed(conn)
@@ -402,11 +388,11 @@ class HostTurnExecutor:
         if isolated and not native:
             prove = prove_completion or self.prove_completion
             proven = self._prove(agent, previous, current.inbox_operation_id, prove)
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             claimed = latest_turn(conn) if has_turn_schema(conn) else None
             if not _is_restart_recoverable(claimed) or claimed != current:
                 return None
-            _validate_claim(conn, agent, current, current_generation=state.placement.generation)
+            _require_claim_receipt(conn, agent, current)
             terminal = _startup_terminal(agent, current, isolated=isolated, proven=proven)
             settled = finish_steered_group(
                 conn, current, terminal, self.finish, settle_unconfirmed_interrupted=True
@@ -437,7 +423,7 @@ class HostTurnExecutor:
                 or current.status is not HostTurnStatus.RECONCILIATION_REQUIRED
             ):
                 raise LookupError("no unresolved host turn matches the inbox cursor")
-            _validate_claim(conn, agent, current, current_generation=state.placement.generation)
+            _require_claim_receipt(conn, agent, current)
             if has_native_admission(conn, inbox_id):
                 raise ValueError("An admitted Native turn requires checkpoint reconciliation")
             if proven_outcome is HostTurnFailure.NOT_SUBMITTED:
@@ -459,15 +445,15 @@ class HostTurnExecutor:
         if self.observe_activity is not None:
             self.observe_activity(agent, settled)
         self.writes.waker.wake(agent)
-        self._notify_timeline(agent, settled.generation)
+        self._notify_timeline(agent)
 
     def read(self, agent: UUID, inbox_id: int) -> HostTurnRecord | None:
         if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:
             raise ValueError("invalid numeric inbox cursor")
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             record = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
             if record is not None:
-                _validate_claim(conn, agent, record, current_generation=state.placement.generation)
+                _require_claim_receipt(conn, agent, record)
             return record
 
     async def read_reply(
@@ -489,7 +475,7 @@ class HostTurnExecutor:
         def snapshot() -> tuple[HostTurnRecord | HostTurnResult | None, str | None]:
             with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
                 conn,
-                state,
+                _,
             ):
                 record = latest_turn_with_reply(conn) if has_turn_schema(conn) else None
                 cli = latest_cli_turn(conn)
@@ -498,11 +484,9 @@ class HostTurnExecutor:
                 ):
                     return cli.result, None
                 if record is not None:
-                    _validate_claim(
-                        conn, agent, record, current_generation=state.placement.generation
-                    )
+                    _require_claim_receipt(conn, agent, record)
                     return record, None
-                return None, read_latest_prior_reply(conn, agent, state.placement.generation)
+                return None, read_latest_prior_reply(conn, agent)
 
         record, prior = await asyncio.to_thread(snapshot)
         if record is None:
@@ -520,7 +504,7 @@ class HostTurnExecutor:
         before_id: int | None = None,
         descending: bool = False,
         authorize: HostScopeCheck | None = None,
-        current_generation_only: bool = False,
+        replay_work: bool = False,
     ) -> tuple[HostTimelineEntry, ...]:
         if (
             type(after_id) is not int
@@ -531,7 +515,7 @@ class HostTurnExecutor:
             raise ValueError("invalid host turn page")
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
-            state,
+            _,
         ):
             facts = read_inbound_facts(
                 conn,
@@ -540,13 +524,11 @@ class HostTurnExecutor:
                 limit=limit,
                 before_id=before_id,
                 descending=descending,
-                generation=state.placement.generation if current_generation_only else None,
             )
             return timeline_entries(
                 conn,
                 facts,
-                state.placement.generation,
-                may_replay_work=current_generation_only and self.resolve_work_steps is not None,
+                may_replay_work=replay_work and self.resolve_work_steps is not None,
             )
 
     async def replay_input_timestamp(
@@ -577,9 +559,9 @@ class HostTurnExecutor:
     ) -> None:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
-            state,
+            _,
         ):
-            _validate_claim(conn, agent, turn, current_generation=state.placement.generation)
+            _require_claim_receipt(conn, agent, turn)
             if read_turn(conn, turn.inbox_id) != turn:
                 raise HostTurnNotFoundError("operator input history no longer has this turn")
 
@@ -611,10 +593,8 @@ class HostTurnExecutor:
     ) -> None:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
-            state,
+            _,
         ):
-            if state.placement.generation != turn.generation:
-                raise HostTurnGenerationMismatchError("operator work history scope changed")
             _require_claim_receipt(conn, agent, turn)
             if read_turn(conn, turn.inbox_id) != turn:
                 raise HostTurnNotFoundError("work history no longer has this turn")
@@ -631,16 +611,16 @@ class HostTurnExecutor:
 
     def _claim_next(self, agent: UUID) -> tuple[HostTurnRecord, HostTurnInput] | None:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
-            if not state.writable or _claim_input(conn, agent, state.placement.generation) is None:
+            if not state.writable or _claim_input(conn, agent) is None:
                 return None
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable:
                 return None
-            claim = _claim_input(conn, agent, state.placement.generation)
+            claim = _claim_input(conn, agent)
             if claim is None:
                 return None
             ensure_turn_schema(conn)
-            running = set_running(conn, claim.inbound, generation=claim.generation)
+            running = set_running(conn, claim.inbound)
             now = self.now()
             start_turn_timing(conn, running.inbox_id, now)
             record_directory_activity(conn, now)
@@ -656,14 +636,11 @@ class HostTurnExecutor:
         *,
         isolated: bool,
     ) -> HostTurnRecord:
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if state.placement.generation != running.generation:
-                raise NotCurrentHostError("turn claim belongs to a superseded host generation")
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             _require_claim_receipt(conn, agent, running)
             committed = read_turn(conn, running.inbox_id)
             if (
                 committed is not None
-                and committed.generation == running.generation
                 and committed.status is HostTurnStatus.COMPLETED
                 and committed.result is not None
                 and committed.result.harness == "meiva"
@@ -702,7 +679,6 @@ class HostTurnExecutor:
             current = read_turn(conn, foreground.inbox_id)
             if (
                 not state.writable
-                or state.placement.generation != foreground.generation
                 or current is None
                 or current.status is not HostTurnStatus.RUNNING
                 or current.cancel_requested
@@ -713,18 +689,18 @@ class HostTurnExecutor:
             after = prior[-1].inbox_id if prior else current.inbox_id
             facts = read_inbound_facts(conn, agent, after_id=after, limit=1)
             fact = facts[0] if facts else None
-            if fact is None or fact.kind != "chat" or fact.receipt.generation != current.generation:
+            if fact is None or fact.kind != "chat":
                 return None
-            record = set_running(conn, fact, generation=current.generation)
+            record = set_running(conn, fact)
             reserve_steered_turn(conn, current, record)
-            return HostTurnInput(fact, current.generation, None)
+            return HostTurnInput(fact, None)
 
     def _mark_steering(
         self, agent: UUID, foreground: HostTurnRecord, key: str, *, accepted: bool
     ) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if state.placement.generation != foreground.generation or not state.writable:
-                raise NotCurrentHostError("Steered input belongs to another host generation")
+            if not state.writable:
+                raise NotCurrentHostError("Steered input belongs to a frozen agent")
             root = read_turn(conn, foreground.inbox_id)
             if root is None or root.status is not HostTurnStatus.RUNNING:
                 raise NotCurrentHostError("Steered input no longer has a running foreground")
@@ -740,7 +716,7 @@ class HostTurnExecutor:
             else:
                 release_steered_turn(conn, turn)
         if accepted:
-            self._notify_timeline(agent, foreground.generation)
+            self._notify_timeline(agent)
 
     def commit_native_checkpoint(
         self, conn: Connection, request: HostTurnInput, result: HostTurnResult

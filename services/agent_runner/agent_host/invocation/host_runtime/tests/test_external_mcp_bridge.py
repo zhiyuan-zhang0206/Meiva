@@ -665,9 +665,7 @@ async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_
     caps = _OBJ.validate_python(ext_row["capabilities"])
     assert "mark_displays_read" not in caps and caps["advance_chat_seen"] is True
     assert "activity" not in caps
-    tl = await _ui_req(
-        ui, "GET", f"/api/agents/{ext_uuid}/timeline?order=desc&limit=32&generation=0"
-    )
+    tl = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/timeline?order=desc&limit=32")
     tl_entries = _ROWS.validate_python(tl["entries"])
     pub_id = tl_entries[0]["publication_id_decimal"]
     assert tl_entries[0]["entry_kind"] == "display_to_user" and "unread" not in tl_entries[0]
@@ -675,7 +673,7 @@ async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_
     inbox_res = await _ui_req(
         ui,
         "POST",
-        f"/api/agents/{ext_uuid}/inbox?generation=0",
+        f"/api/agents/{ext_uuid}/inbox",
         {"operation_key": "ui-send-1", "content": "Hi duet"},
     )
     assert inbox_res["inserted"] is True
@@ -685,11 +683,10 @@ async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_
 async def _assert_ui_questions_and_displays(
     ui: httpx.AsyncClient, ext_uuid: str, pub_id: str
 ) -> None:
-    qs = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions?generation=0")
+    qs = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions")
     qid = _ROWS.validate_python(qs["open"])[0]["id"]
-    assert await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions") == qs  # no generation
     assert isinstance(qid, int)
-    ans_path = f"/api/agents/{ext_uuid}/questions/answers?generation=0"
+    ans_path = f"/api/agents/{ext_uuid}/questions/answers"
     for status_code, op_key, target_id in ((200, "ans-1", qid), (409, "ans-2", 999999)):
         res = await _ui_req(
             ui,
@@ -706,22 +703,20 @@ async def _assert_ui_questions_and_displays(
         )
         if status_code == 409:
             assert res["code"] == "questions_changed"
-    tl2 = await _ui_req(
-        ui, "GET", f"/api/agents/{ext_uuid}/timeline?order=desc&limit=32&generation=0"
-    )
+    tl2 = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/timeline?order=desc&limit=32")
     ids = _INTS.validate_python([e["inbox_id"] for e in _ROWS.validate_python(tl2["entries"])])
     assert ids == sorted(ids, reverse=True) and len(set(ids)) == len(ids)
     seen = await _ui_req(
         ui,
         "POST",
-        f"/api/agents/{ext_uuid}/view?generation=0",
+        f"/api/agents/{ext_uuid}/view",
         {"action": "advance_chat_seen", "operation_key": "vs1", "up_to_id": pub_id},
     )
     cv = _OBJ.validate_python(seen["chat_view"])
     assert (cv["hidden"], cv["unread"], cv["seen_id"]) == (False, False, pub_id)
-    legacy = await ui.post(f"/api/agents/{ext_uuid}/displays/read?generation=0", json={})
+    legacy = await ui.post(f"/api/agents/{ext_uuid}/displays/read", json={})
     assert legacy.status_code in {404, 405}
-    assert await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/steps?generation=0") == {
+    assert await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/steps") == {
         "steps": [],
         "updated_at": None,
         "max_visible_items": 6,
@@ -751,8 +746,8 @@ async def test_bridge_node_http_routes(tmp_path: Path) -> None:
         )
     async with _browser_client(bridge) as ui:
         pub_id = await _assert_ui_roster_and_inbox(ui, ext_uuid, ext_alias)
-        for query in ("", "?generation=0"):  # the agent's number works where its UUID does
-            assert (await _ui_req(ui, "GET", f"/api/agents/{ext_alias}/questions{query}"))["open"]
+        # the agent's number works where its UUID does
+        assert (await _ui_req(ui, "GET", f"/api/agents/{ext_alias}/questions"))["open"]
         await _assert_ui_questions_and_displays(ui, ext_uuid, pub_id)
 
 

@@ -1,9 +1,8 @@
-exports = ["atomic_io.py", "boundary", "converge", "db_authority", "env", "exit_codes.py", "git", "host_bootstrap.py", "net", "permissions_helper", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system", "tests", "tool_pins.py"]
+exports = ["atomic_io.py", "boundary", "converge", "env", "exit_codes.py", "git", "host_bootstrap.py", "net", "permissions_helper", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system", "tests", "tool_pins.py"]
 
 [uses]
 "converge" = ["boundary", "system"]
-"db_authority" = ["net", "private_storage.py"]
-"env" = ["boundary", "db_authority", "private_storage.py", "proc.py"]
+"env" = ["boundary", "private_storage.py", "proc.py"]
 "git" = ["boundary", "proc.py"]
 "net" = ["__init__.py", "boundary"]
 "permissions_helper" = ["boundary", "converge", "net"]

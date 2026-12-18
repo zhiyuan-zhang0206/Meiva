@@ -86,7 +86,6 @@ async def _seed_prior_and_live(tmp_path: Path) -> tuple[HostLocalWrites, Path, i
     accepted = writes.accept(
         InboundRequest(
             AGENT,
-            0,
             _OPERATOR,
             OperationKey(f"node-send-v2:{op_uuid}"),
             "chat",
@@ -116,7 +115,7 @@ async def test_linked_reply_accepts_host_prefixes_only(tmp_path: Path) -> None:
     async def read_reply(_agent: UUID, target_inbox: int) -> str | None:
         return "assistant live reply" if target_inbox == inbox_id else None
 
-    linked = LinkedReply(writes, AGENT, 0, _authorize, read_reply)
+    linked = LinkedReply(writes, AGENT, _authorize, read_reply)
     assert await linked.text(f"host-doc:{AGENT}:0:to-user", workspace) == "See [report](report.md)"
     assert await linked.text(f"unknown-doc:{AGENT}:0:to-user", workspace) is None
     assert await linked.text(f"host-prior:{AGENT}:{_PRIOR_DIGEST}", workspace) == "prior reply text"
@@ -141,8 +140,8 @@ async def test_quote_admission_accepts_host_prefixes_only(tmp_path: Path) -> Non
         role="assistant",
         text="prior reply",
     )
-    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, host_prior, _authorize) is True
-    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, unknown_prior, _authorize) is False
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, host_prior, _authorize) is True
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, unknown_prior, _authorize) is False
 
     user_quote = HostChatQuote(
         source_item_id=f"host-live:{AGENT}:0:{inbox_id}:0",
@@ -159,15 +158,15 @@ async def test_quote_admission_accepts_host_prefixes_only(tmp_path: Path) -> Non
         role="assistant",
         text="assistant live",
     )
-    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, user_quote, _authorize) is True
-    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, asst_quote, _authorize) is True
-    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, unknown_live, _authorize) is False
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, user_quote, _authorize) is True
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, asst_quote, _authorize) is True
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, unknown_live, _authorize) is False
     wrong_agent = HostChatQuote(
         source_item_id=f"host-live:{OTHER_AGENT}:0:{inbox_id}:1",
         role="assistant",
         text="assistant live",
     )
-    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, wrong_agent, _authorize) is False
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, wrong_agent, _authorize) is False
 
 
 async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported_history(
@@ -180,7 +179,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
     peer_accepted = writes.accept(
         InboundRequest(
             AGENT,
-            0,
             OriginPrincipal(f"agent:{OTHER_AGENT}"),
             OperationKey(f"peer-send:{peer_op}"),
             "chat",
@@ -193,7 +191,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
     with writes.local_turn_transaction(AGENT, write=True, authorize=_authorize) as (conn, _):
         _ = write_work_step(
             conn,
-            0,
             inbox_id,
             TimelineItem(
                 item_id="pub:reply:1",
@@ -205,7 +202,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
         )
         _ = write_work_step(
             conn,
-            0,
             inbox_id,
             TimelineItem(
                 item_id="tool-call-1",
@@ -238,7 +234,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(
                 source_item_id=f"host-live:{AGENT}:0:{peer_inbox_id}:0",
                 role="user",
@@ -255,7 +250,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(
                 source_item_id=f"host-live:{AGENT}:0:{inbox_id}:work:pub:reply:1",
                 role="assistant",
@@ -270,7 +264,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(
                 source_item_id=f"host-live:{AGENT}:0:{inbox_id}:work:tool-call-1",
                 role="assistant",
@@ -286,7 +279,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(
                 source_item_id=f"host-live:{AGENT}:0:{inbox_id}:work:tool-call-1",
                 role="user",
@@ -301,7 +293,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(
                 source_item_id=f"host-live:{AGENT}:0:{inbox_id}:work:missing",
                 role="assistant",
@@ -318,7 +309,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(source_item_id="4.0", role="assistant", text="Imported assistant reply"),
             _authorize,
         )
@@ -329,7 +319,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(source_item_id="42", role="assistant", text="Imported assistant reply"),
             _authorize,
         )
@@ -340,7 +329,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(source_item_id="hist-in-1", role="user", text="Old user prompt"),
             _authorize,
         )
@@ -351,7 +339,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(source_item_id="hist-code-1", role="assistant", text="Old code"),
             _authorize,
         )
@@ -362,7 +349,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(source_item_id="hist-in-1", role="assistant", text="Wrong role"),
             _authorize,
         )
@@ -373,7 +359,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            0,
             HostChatQuote(source_item_id="does-not-exist", role="assistant", text="nope"),
             _authorize,
         )

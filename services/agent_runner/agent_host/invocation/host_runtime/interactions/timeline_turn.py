@@ -27,7 +27,6 @@ from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTimelineEntry,
     HostTurnExecutor,
-    HostTurnGenerationMismatchError,
     HostTurnNotFoundError,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -106,7 +105,6 @@ class TimelineRow:
 class TimelinePlacement:
     rows: list[TimelineRow]
     leading: tuple[CliTurn, ...]
-    generation: int
 
 
 def with_cli_turns(
@@ -124,9 +122,8 @@ def with_cli_turns(
     span = _cli_span(ids, cursor=cursor, beyond=beyond, descending=descending)
     with turns.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
         conn,
-        state,
+        _,
     ):
-        generation = state.placement.generation
         cli = () if span is None else read_cli_turns(conn, low=span[0], high=span[1])
     following: dict[int, list[CliTurn]] = {}
     leading: list[CliTurn] = []
@@ -136,7 +133,7 @@ def with_cli_turns(
     rows = [
         TimelineRow(entry, tuple(following.get(entry.fact.receipt.inbox_id, ()))) for entry in page
     ]
-    return TimelinePlacement(rows, tuple(leading), generation)
+    return TimelinePlacement(rows, tuple(leading))
 
 
 def _cli_span(
@@ -169,9 +166,7 @@ def timeline_cursor(rows: Sequence[TimelineRow], shown: int, *, more: bool) -> i
     return rows[shown - 1].entry.fact.receipt.inbox_id if shown else None
 
 
-async def render_cli_turn(
-    turns: HostTurnExecutor, agent: UUID, turn: CliTurn, generation: int
-) -> dict[str, object]:
+async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -> dict[str, object]:
     reply: str | None = None
     resolve = turns.resolve_reply
     try:
@@ -181,7 +176,6 @@ async def render_cli_turn(
     return {
         "publication_id": turn.publication_id,
         "publication_id_decimal": str(turn.publication_id),
-        "generation": generation,
         "result": turn.result.model_dump(mode="json"),
         "reply": reply,
         "reply_created_at": turn.created_at,
@@ -215,8 +209,7 @@ async def render_timeline_entries(
         )
         if row.cli_turns:
             entry["cli_turns"] = [
-                await render_cli_turn(turns, agent, turn, placement.generation)
-                for turn in row.cli_turns
+                await render_cli_turn(turns, agent, turn) for turn in row.cli_turns
             ]
         check_live_row(LiveTimelineEntry, entry)
         if bounded:
@@ -228,8 +221,7 @@ async def render_timeline_entries(
             break
     whole = len(entries) == len(placement.rows)
     leading = [
-        await render_cli_turn(turns, agent, turn, placement.generation)
-        for turn in (placement.leading if whole else ())
+        await render_cli_turn(turns, agent, turn) for turn in (placement.leading if whole else ())
     ]
     for turn in leading:
         check_live_row(LiveCliTurn, turn)
@@ -259,7 +251,7 @@ async def render_timeline_entry(
     details: dict[str, object] = (
         {
             "inbox_id": fact.receipt.inbox_id,
-            "generation": fact.receipt.generation,
+            "inbox_id_decimal": str(fact.receipt.inbox_id),
             "status": "received",
             "result": None,
             "publication_id": None,
@@ -337,7 +329,6 @@ async def render_turn(
         "inbox_id": turn.inbox_id,
         "inbox_id_decimal": str(turn.inbox_id),
         "cancel_requested": turn.cancel_requested,
-        "generation": turn.generation,
         "status": turn.status.value,
         "result": None if turn.result is None else turn.result.model_dump(mode="json"),
         "publication_id": turn.publication_id,
@@ -593,13 +584,12 @@ async def reconcile_operator_turn(
     agent: UUID,
     operator: str,
     query: OperatorReconcileTurn,
-    generation: int,
     *,
     prove: Callable[[UUID, str, str | None, str], HostTurnResult] | None,
     interrupt: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None,
 ) -> JSONAnswer:
     if harness is Harness.ANTIGRAVITY:
-        return await _reconcile_agy(turns, agent, operator, query, generation, interrupt)
+        return await _reconcile_agy(turns, agent, operator, query, interrupt)
     if prove is None or harness not in (Harness.CODEX, Harness.CLAUDE_CODE):
         return operator_json(409, {"error": "no recovery verifier for this harness"})
     if query.session_id is None:
@@ -614,7 +604,6 @@ async def _reconcile_agy(
     agent: UUID,
     operator: str,
     query: OperatorReconcileTurn,
-    generation: int,
     interrupt: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None,
 ) -> JSONAnswer:
     if interrupt is None:
@@ -623,13 +612,12 @@ async def _reconcile_agy(
         settled, resolved_session = await interrupt(
             agent,
             int(query.inbox_id),
-            generation=generation,
             operator=operator,
             decided_at=turns.now(),
             session_id=query.session_id,
             dry_run=query.dry_run,
         )
-    except (HostTurnNotFoundError, HostTurnGenerationMismatchError):
+    except HostTurnNotFoundError:
         raise
     except LookupError:
         return operator_json(409, {"error": "turn is not awaiting reconciliation"})

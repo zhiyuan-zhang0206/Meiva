@@ -5,9 +5,8 @@ Two auth methods for the gateway's human cluster secret:
 - Session cookie: `meiva_session=<opaque-id>` — browser (login flow); the gateway
   stores expiry and revocation state in Postgres.
 
-The secret (`MEIVA_CLUSTER_SECRET`) stays on the gateway; machine callers present
-their write generation's API token instead (`base.host.db_authority.api`),
-which an accepting side may verify by digest (`verify_bearer_digest`). Every
+The secret (`MEIVA_CLUSTER_SECRET`) stays on the gateway; an accepting side may
+also verify a bearer by digest (`verify_bearer_digest`). Every
 bearer is presented as an HTTP `Authorization: Bearer <token>` header and
 verified in constant time. Pure stdlib (no base.config import) so it is safe to use from
 base.host.env.bootstrap, which runs during the Settings import. Database-backed
@@ -21,7 +20,7 @@ import hashlib
 import hmac
 import random
 from base64 import urlsafe_b64encode
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 
 from base.host.net import (
     ClusterSecretMissingError as ClusterSecretMissingError,
@@ -33,10 +32,6 @@ from base.host.net import (
     require_cluster_secret as require_cluster_secret,
 )
 
-# The launch-environment key carrying this process's machine API token
-# (`base.host.db_authority.api`): set per process by the root launcher, or by
-# the boot pass for an admitted operator process; never in `.env`.
-API_TOKEN_ENV = "MEIVA_API_TOKEN"  # noqa: S105 — env key name, not a credential
 _SCHEME = "Bearer "
 _COOKIE_NAME = "meiva_session"
 _DEFAULT_SESSION_TTL_SECONDS = 24 * 3600
@@ -45,12 +40,6 @@ _DEFAULT_SESSION_TTL_SECONDS = 24 * 3600
 # sessions list can label its session rows and users can tell them apart from
 # their own browser sessions (and avoid revoking the wrong one).
 MANAGED_BROWSER_USER_AGENT = "meiva-managed-browser"
-
-
-# meiva:note
-# The machine API token `env` (a process's launch environment) carries, if any.
-def delivered_token(env: Mapping[str, str]) -> str | None:
-    return env.get(API_TOKEN_ENV) or None
 
 
 def verify_bearer(authorization: str | None, secret: str) -> bool:

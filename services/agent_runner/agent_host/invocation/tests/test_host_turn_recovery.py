@@ -69,7 +69,7 @@ def _host(path: Path) -> HostLocalWrites:
 
 def _accept(writes: HostLocalWrites, text: str) -> int:
     request = InboundRequest(
-        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
     )
     return writes.accept(request).receipt.inbox_id
 

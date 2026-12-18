@@ -110,7 +110,7 @@ def unindexed_settled_turns(
     raw_rows = object_sequence(
         conn.execute(
             f"""
-            SELECT inbox_id, inbox_operation_id, receipt_digest, generation, status,
+            SELECT inbox_id, inbox_operation_id, receipt_digest, status,
                    result_json, publication_id, failure_reason
             FROM host_turns
             {where}
@@ -138,7 +138,6 @@ def _decode_turn(row: object) -> HostTurnRecord:
             int() as inbox_id,
             str() as operation_id,
             str() as digest,
-            int() as generation,
             str() as raw_status,
             (str() | None) as result_json,
             (int() | None) as publication_id,
@@ -151,7 +150,6 @@ def _decode_turn(row: object) -> HostTurnRecord:
                 inbox_id,
                 operation_id,
                 digest,
-                generation,
                 HostTurnStatus(raw_status),
                 result,
                 publication_id,

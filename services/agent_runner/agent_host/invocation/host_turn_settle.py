@@ -10,7 +10,7 @@ from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
 )
-from services.agent_runner.agent_host.invocation.host_turn_claims import validate_claim
+from services.agent_runner.agent_host.invocation.host_turn_claims import require_claim_receipt
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     finish_steered_group,
     has_turn_schema,
@@ -28,7 +28,7 @@ def settle_unresolved(
 ) -> HostTurnRecord:
     """Settle the parked turn FAILED/INTERRUPTED and wake the agent so queued input is claimed.
 
-    Needs no provider proof, so it also covers generation-0 and Native turns the reconcile
+    Needs no provider proof, so it also covers Native turns the reconcile
     verifiers cannot prove. This is the operator's "confirm interrupted and unlock" for a
     quarantined turn: its effects stay unknown, the lane is freed, the input is never replayed.
     """
@@ -38,7 +38,7 @@ def settle_unresolved(
         current = latest_turn(conn) if has_turn_schema(conn) else None
         if current is None or current.inbox_id != inbox_id:
             raise HostTurnNotFoundError("host turn has no matching claim")
-        validate_claim(conn, agent, current, current_generation=state.placement.generation)
+        require_claim_receipt(conn, agent, current)
         if current.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
             raise LookupError("turn is not awaiting reconciliation")
         terminal = replace(

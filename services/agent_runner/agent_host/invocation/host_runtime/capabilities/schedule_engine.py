@@ -16,7 +16,6 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
-from functools import partial
 from pathlib import Path
 from typing import Final
 from uuid import UUID
@@ -42,9 +41,6 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     HostSchedulesService,
     ScriptLaunch,
-    import_legacy_schedules,
-    pending_import,
-    read_import_failures,
     reconcile_builtins,
 )
 
@@ -211,7 +207,6 @@ class HostScheduleSink:
         _ = self.writes.accept(
             InboundRequest(
                 target,
-                route.generation,
                 machine_schedule_principal(node),
                 OperationKey(key),
                 "chat",
@@ -221,48 +216,8 @@ class HostScheduleSink:
 
 
 # meiva:note
-# The first start after the switch: the legacy schedule tables of `host.db` and of every local
-# `agent.db` become `schedules` rows, once. It runs before any writer starts. A later start only
-# tries again the `agent.db` files an earlier start could not import, which is none on a host
-# whose import went through.
-def import_legacy_if_due(
-    writes: HostLocalWrites,
-    *,
-    home: Path,
-    legacy_workspace: Path | None,
-    now: datetime,
-) -> None:
-    node = writes.node
-    pending = pending_import(node.node_database)
-    if pending is None:
-        return
-    agents: list[tuple[UUID, Path]] = []
-    if pending.first:
-        for database in sorted(node.agent_state_dir.glob("*/agent.db")):
-            try:
-                agents.append((UUID(database.parent.name), database))
-            except ValueError:
-                _log.warning("Ignoring %s: its directory is not an agent id", database)
-    else:
-        agents = [
-            (agent, node.agent_state_dir / str(agent) / "agent.db")
-            for agent in sorted(pending.failed, key=str)
-        ]
-    import_legacy_schedules(
-        node.node_database,
-        node.local_node,
-        agents,
-        legacy_workspace=legacy_workspace,
-        work_root=home / "state" / WORK_DIRECTORY,
-        darwin=node.darwin,
-        now=now,
-    )
-
-
-# meiva:note
 # The first start after the switch also drops the retired schedule and Agent setting keys
-# (`registry_store.py`) from `host.json` and the registry bodies, after the import above has read
-# them. This file is the one temporary writer of `host.json`; the three functions
+# (`registry_store.py`) from `host.json` and the registry bodies. This file is the one temporary writer of `host.json`; the three functions
 # below are deleted once every host has started this release.
 def strip_host_json(path: Path) -> bool:
     """Rewrite `host.json` without the retired keys, keeping a copy; whether it changed."""
@@ -377,7 +332,6 @@ def build_schedule_service(
         work_root=home / "state" / WORK_DIRECTORY,
         agents=agents,
         agent_alias=agent_alias,
-        import_failures=partial(read_import_failures, writes.node.node_database),
         undelivered=_nothing_undelivered if delivery is None else delivery.pending,
     ).with_peer(
         None if peer is None else peer.exchange,

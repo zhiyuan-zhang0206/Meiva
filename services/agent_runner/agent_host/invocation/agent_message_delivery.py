@@ -19,13 +19,10 @@ from base.agents.inbox.host_write import (
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
-    StaleHostRouteError,
-    UnprovenFutureHostError,
     machine_schedule_principal,
     request_digest,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -79,7 +76,6 @@ class AgentMessage:
     def as_peer_inbound(self) -> PeerInbound:
         return PeerInbound(
             agent=str(self.target),
-            routed_generation=PLACEMENT_GENERATION,
             operation_key=self.operation_key.value,
             kind=self.kind,
             content=self.content,
@@ -89,7 +85,6 @@ class AgentMessage:
     def request(self) -> InboundRequest:
         return InboundRequest(
             self.target,
-            0,
             self.principal,
             self.operation_key,
             self.kind,
@@ -105,6 +100,8 @@ class AgentMessage:
 _OUTBOX_ADDED_COLUMNS = ("enqueued_at", "delivered_at")
 
 
+# `receipt_generation` is the retired placement generation: written 0 on delivery so the table
+# CHECKs hold, never read. Dropping it needs a table rebuild, left to the contract release.
 def install_outbox(conn: Connection) -> None:
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS agent_message_outbox (
@@ -175,16 +172,15 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
         ),
     )
     row = conn.execute(
-        "SELECT digest, receipt_generation, inbox_id FROM agent_message_outbox WHERE operation_key = ?",
+        "SELECT digest, inbox_id FROM agent_message_outbox WHERE operation_key = ?",
         (message.operation_key.value,),
     )
     match object_of(row.fetchone):
-        case (str() as stored, None, None):
+        case (str() as stored, None):
             receipt = None
-        case (str() as stored, int() as generation, int() as inbox_id):
+        case (str() as stored, int() as inbox_id):
             receipt = DeliveryReceipt(
                 message.target,
-                generation,
                 request.principal,
                 message.operation_key,
                 stored,
@@ -270,12 +266,11 @@ def settle_message(
 ) -> bool:
     result = conn.execute(
         """
-        UPDATE agent_message_outbox SET receipt_generation = ?, inbox_id = ?, ack_digest = ?,
+        UPDATE agent_message_outbox SET receipt_generation = 0, inbox_id = ?, ack_digest = ?,
             delivered_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
         WHERE operation_key = ? AND digest = ? AND inbox_id IS NULL
         """,
         (
-            receipt.generation,
             receipt.inbox_id,
             ack_digest,
             message.operation_key.value,
@@ -335,8 +330,6 @@ PeerMessageExchange = Callable[[AgentMessagePacket], Awaitable[AgentMessagePacke
 _RETRYABLE = (
     AgentFrozenError,
     NotCurrentHostError,
-    StaleHostRouteError,
-    UnprovenFutureHostError,
     PrincipalNotAuthorizedError,
     OperationKeyConflictError,
     PeerContractError,
@@ -346,10 +339,9 @@ _RETRYABLE = (
 
 @dataclass(frozen=True, slots=True)
 class AgentHome:
-    """The node that hosts an Agent and the placement generation it hosts the Agent at."""
+    """The node that hosts an Agent."""
 
     node: str
-    generation: int
 
 
 class AgentLocator(Protocol):
@@ -520,7 +512,6 @@ class AgentMessageDelivery:
         digest = request_digest(request)
         receipt = DeliveryReceipt(
             message.target,
-            PLACEMENT_GENERATION,
             request.principal,
             request.operation_key,
             digest,
@@ -569,7 +560,7 @@ class AgentMessageDelivery:
             AuthorityStatus.FROZEN,
         }:
             return None
-        return AgentHome(local, PLACEMENT_GENERATION)
+        return AgentHome(local)
 
     def receive(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         """Accept one message for an Agent this node hosts; the peer route admitted the sender."""
@@ -592,7 +583,6 @@ class AgentMessageDelivery:
         body = AckBody(
             attempt=packet.attempt_digest,
             digest=receipt.digest,
-            receipt_generation=PLACEMENT_GENERATION,
             inbox_id=receipt.inbox_id,
         ).body()
         return AgentMessagePacket(
@@ -631,7 +621,6 @@ class AgentMessageDelivery:
             raise PeerContractError("agent message acknowledgement does not match the attempt")
         receipt = DeliveryReceipt(
             message.target,
-            PLACEMENT_GENERATION,
             request.principal,
             request.operation_key,
             ack.digest,

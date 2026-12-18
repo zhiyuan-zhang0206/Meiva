@@ -40,7 +40,6 @@ def require_running_claim(conn: Connection, request: HostTurnInput) -> HostTurnR
     if (
         claim is None
         or claim.status is not HostTurnStatus.RUNNING
-        or claim.generation != request.generation
         or not claim.matches(request.inbound.receipt)
         or read_inbound_fact(conn, receipt.agent, receipt.inbox_id) != request.inbound
     ):
@@ -90,15 +89,6 @@ def require_claim_receipt(conn: Connection, agent: UUID, claim: HostTurnRecord) 
         raise ValueError("host turn no longer matches its accepted inbox receipt")
 
 
-def validate_claim(
-    conn: Connection, agent: UUID, claim: HostTurnRecord, *, current_generation: int
-) -> None:
-    """Verify a claim's host generation and inbox receipt match local authority."""
-    if claim.generation > current_generation:
-        raise ValueError("host turn was claimed by an uncommitted generation")
-    require_claim_receipt(conn, agent, claim)
-
-
 def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
     while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=INBOX_PAGE_SIZE):
         for row in rows:
@@ -108,22 +98,20 @@ def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboun
     return None
 
 
-def claim_input(conn: Connection, agent: UUID, generation: int) -> HostTurnInput | None:
+def claim_input(conn: Connection, agent: UUID) -> HostTurnInput | None:
     """Admit the next runnable chat/message inbox item when no turn blocks admission."""
     existing = has_turn_schema(conn)
     current = latest_turn(conn) if existing else None
     if current is not None:
-        validate_claim(conn, agent, current, current_generation=generation)
+        require_claim_receipt(conn, agent, current)
         if current.status in _BLOCKS_ADMISSION:
             return None
     fact = _next_inbound(conn, agent, after_id=0 if current is None else current.inbox_id)
     if fact is None:
         return None
-    if fact.receipt.generation > generation:
-        raise ValueError("inbox receipt belongs to a future host generation")
     previous = current if current is not None and current.result else None
     if previous is None and existing:
         previous = latest_completed(conn)
     if previous is not None and previous is not current:
-        validate_claim(conn, agent, previous, current_generation=generation)
-    return HostTurnInput(fact, generation, None if previous is None else previous.result)
+        require_claim_receipt(conn, agent, previous)
+    return HostTurnInput(fact, None if previous is None else previous.result)

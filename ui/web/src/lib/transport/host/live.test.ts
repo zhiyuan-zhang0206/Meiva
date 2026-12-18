@@ -11,10 +11,10 @@ const ignore = () => undefined;
 
 const live: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-00000045a121", alias: "42",
-  generation: 3, node: "node-x", harness: "claude_code", capabilities: { submit: true, stop: true },
+  node: "node-x", harness: "claude_code", capabilities: { submit: true, stop: true },
 };
 const turn: LiveTurn = {
-  inbox_id: 37, inbox_id_decimal: "37", generation: 3,
+  inbox_id: 37, inbox_id_decimal: "37",
   status: "running", input: "Fixture", reply: null, cancel_requested: false,
 };
 const signalled = new AbortController().signal;
@@ -236,12 +236,12 @@ describe("live Chat transport", () => {
     const base = `/api/agents/${live.agent}`;
     const { client, fetch } = await connected((path) => {
       if (path === rosterPath) return Promise.resolve(Response.json({ agents: [typed] }));
-      if (path === `${base}/inbox?generation=3`) {
+      if (path === `${base}/inbox`) {
         return Promise.resolve(Response.json({
-          agent: live.agent, operation_key: "node-send-v2:once", inbox_id: 37, generation: 3, inserted: true,
+          agent: live.agent, operation_key: "node-send-v2:once", inbox_id: 37, inserted: true,
         }));
       }
-      if (path === `${base}/turns/37/cancel?generation=3`) return Promise.resolve(Response.json({ ...turn, agent: live.agent, cancel_requested: true }));
+      if (path === `${base}/turns/37/cancel`) return Promise.resolve(Response.json({ ...turn, agent: live.agent, cancel_requested: true }));
       return Promise.resolve(Response.json({ entries: [turn], next_before_id: 37 }));
     });
     const [row] = await client.roster(signalled);
@@ -253,10 +253,10 @@ describe("live Chat transport", () => {
       path, request.method, request.body, request.mode, new Headers(request.headers).get("X-Meiva-Browser-Origin"),
     ])).toEqual([
       [rosterPath, "GET", undefined, "same-origin", nodeBrowserOrigin()],
-      [`${base}/timeline?order=desc&limit=32&generation=3`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
-      [`${base}/timeline?order=desc&limit=32&before_id=37&generation=3`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
-      [`${base}/inbox?generation=3`, "POST", '{"operation_key":"node-send-v2:once","content":"Hello"}', "same-origin", nodeBrowserOrigin()],
-      [`${base}/turns/37/cancel?generation=3`, "POST", '{"generation":3}', "same-origin", nodeBrowserOrigin()],
+      [`${base}/timeline?order=desc&limit=32`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
+      [`${base}/timeline?order=desc&limit=32&before_id=37`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
+      [`${base}/inbox`, "POST", '{"operation_key":"node-send-v2:once","content":"Hello"}', "same-origin", nodeBrowserOrigin()],
+      [`${base}/turns/37/cancel`, "POST", '{}', "same-origin", nodeBrowserOrigin()],
     ]);
   });
 
@@ -264,7 +264,7 @@ describe("live Chat transport", () => {
     const row = { ...live, capabilities: { submit: true, stop: false, attachments: true } } as const;
     const { client, fetch } = await connected((path) => Promise.resolve(Response.json(
       path === rosterPath ? { agents: [row] } : {
-        agent: row.agent, operation_key: "node-send-v2:combined", inbox_id: 37, generation: 3, inserted: true,
+        agent: row.agent, operation_key: "node-send-v2:combined", inbox_id: 37, inserted: true,
       },
     )));
     const [agent] = await client.roster(signalled);
@@ -310,7 +310,6 @@ describe("live Chat transport", () => {
     expect(fetch.mock.calls.slice(1).map(([path]) => {
       const url = new URL(path, "http://gateway");
       expect(url.pathname).toContain(`/api/agents/${live.agent}/files/`);
-      expect(url.searchParams.get("generation")).toBe("3");
       return ["path", "source_item_id", "offset", "version"].map((name) => url.searchParams.get(name));
     })).toEqual([
       [href, source, null, null], [href, source, "0", null], [href, source, "1", version],
@@ -378,25 +377,25 @@ describe("live Chat transport", () => {
     expect(result.next_before_id).toBeNull();
   });
 
-  it("reads only the two fixed documents through the current generation and discards old placement replies", async () => {
+  it("reads only the two fixed documents and discards replies from a moved placement", async () => {
     let row = live;
     let finishRead: ((response: Response) => void) | undefined;
     const { client, fetch } = await connected((path) => {
       if (path === rosterPath) return Promise.resolve(Response.json({ agents: [row] }));
-      if (path.endsWith("/to-user?generation=3")) {
+      if (path.endsWith("/to-user")) {
         return new Promise<Response>((resolve) => { finishRead = resolve; });
       }
       return Promise.resolve(Response.json({ content: null, modified_at: null }));
     });
     const [first] = await client.roster(signalled);
     const oldRead = client.workspaceDocument(first, "to-user", signalled);
-    row = { ...live, generation: 4, node: "node-new" };
+    row = { ...live, node: "node-new" };
     await client.roster(signalled);
     finishRead?.(Response.json({ content: "previous host", modified_at: "2026-09-15T00:00:00Z" }));
     await expect(oldRead).rejects.toMatchObject({ status: 409 });
     await expect(client.workspaceDocument(first, "to-user", signalled)).rejects.toMatchObject({ status: 409 });
     expect(fetch.mock.calls.map(([path]) => path).filter((path) => path.includes("/workspace/"))).toEqual([
-      `/api/agents/${live.agent}/workspace/to-user?generation=3`,
+      `/api/agents/${live.agent}/workspace/to-user`,
     ]);
   });
 
@@ -405,10 +404,10 @@ describe("live Chat transport", () => {
     const { api, client, fetch } = await connected(() => Promise.resolve(Response.json({ agents: [active] })));
     const [first] = await client.roster(signalled);
     const stale = client.prepareSubmit(first);
-    active = { ...live, node: "node-y", generation: 4, capabilities: { submit: true, stop: false } };
+    active = { ...live, node: "node-y", capabilities: { submit: true, stop: false } };
     const [second] = await client.roster(signalled);
     await expect(stale("once", "Hello")).rejects.toMatchObject({ status: 403 });
-    await expect(client.stop(second, { ...turn, generation: 4 })).rejects.toMatchObject({ status: 403 });
+    await expect(client.stop(second, turn)).rejects.toMatchObject({ status: 403 });
     const previousLogin = client.prepareSubmit(second);
     await api.logout();
     await api.login("fixture");
@@ -454,7 +453,6 @@ describe("live Chat transport", () => {
     const [row] = await client.roster(signalled);
     await expect(client.prepareSubmit(row)("once", "Hello")).rejects.toThrow("delivery receipt");
     await expect(client.stop(row, { ...turn, inbox_id_decimal: "38" })).rejects.toMatchObject({ status: 409 });
-    await expect(client.stop(row, { ...turn, generation: 2 })).rejects.toMatchObject({ status: 409 });
     await expect(client.stop(row, { ...turn, cancel_requested: true })).rejects.toMatchObject({ status: 409 });
     expect(fetch.mock.calls.filter(([, request]) => request.method === "POST")).toHaveLength(1);
   });
@@ -491,19 +489,6 @@ describe("live Chat transport", () => {
   });
 });
 
-
-it("rejects older and newer generations while keeping the Node session", async () => {
-  let reply = turn;
-  const { api, client } = await connected((path) => Promise.resolve(Response.json(path === rosterPath
-    ? { agents: [live] } : { entries: [reply], next_before_id: null })));
-  const [bound] = await client.roster(signalled);
-  expect(await client.timeline(bound.agent, null, signalled)).toMatchObject({ entries: [turn] });
-  for (const generation of [bound.generation - 1, bound.generation + 1]) {
-    reply = { ...turn, generation };
-    await expect(client.timeline(bound.agent, null, signalled)).rejects.toMatchObject({ status: 409 });
-    expect(await api.checkAuth()).toEqual({ authenticated: true });
-  }
-});
 
 it("signs in and restores a browser session while the live roster is held", async () => {
   const requested = Promise.withResolvers<"roster requested">();
@@ -544,10 +529,10 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
   const key = "node-send-v2:11111111-1111-4111-8111-111111111111";
   const fetch = vi.fn<HttpTransport["fetch"]>((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live, uuidOnly] }));
-    const found = [live, uuidOnly].find((row) => path === `/api/agents/${row.agent}/inbox?generation=${row.generation}`);
+    const found = [live, uuidOnly].find((row) => path === `/api/agents/${row.agent}/inbox`);
     if (!found) throw new Error("Unexpected route in live-only Chat.");
     return Promise.resolve(Response.json({
-      agent: found.agent, operation_key: key, inbox_id: 7, generation: found.generation, inserted: true,
+      agent: found.agent, operation_key: key, inbox_id: 7, inserted: true,
     }));
   });
   const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
@@ -558,7 +543,7 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
   expect(await api.liveChat.roster(signalled)).toEqual([live, uuidOnly]);
   for (const row of [live, uuidOnly]) await api.liveChat.prepareSubmit(row)(key, "new input");
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
-    rosterPath, ...[live, uuidOnly].map(({ agent, generation }) => `/api/agents/${agent}/inbox?generation=${generation}`),
+    rosterPath, ...[live, uuidOnly].map(({ agent }) => `/api/agents/${agent}/inbox`),
   ]);
 });
 
@@ -578,7 +563,6 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     alias: "9001",
     label: "Architect",
     kind: "external",
-    generation: 0,
     node: "mac-mini",
     harness: "claude_duet",
     status: "online",
@@ -597,7 +581,6 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   const displayEntry: LiveTurn = {
     inbox_id: 50,
     inbox_id_decimal: "50",
-    generation: 0,
     status: "completed",
     input: "",
     input_source: "other",
@@ -612,10 +595,9 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [external] }));
     if (path.startsWith(`${base}/timeline`)) return Promise.resolve(Response.json({ entries: [displayEntry], next_before_id: null }));
-    if (path === `${base}/view?generation=0`) {
+    if (path === `${base}/view`) {
       return Promise.resolve(Response.json({
         agent: external.agent,
-        generation: 0,
         operation_key: "view-op-1",
         chat_view: { hidden: false, unread: false, seen_id: "12", manual_unread_revision: null },
       }));
@@ -634,7 +616,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     seen_id: "12",
     manual_unread_revision: null,
   });
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/view?generation=0`);
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/view`);
   expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
     action: "advance_chat_seen",
     up_to_id: "12",
@@ -657,7 +639,7 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
   let mode: "ok" | 404 | 405 | 500 | "bad" = "ok";
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
-    if (path === `${base}/steps?generation=3`) {
+    if (path === `${base}/steps`) {
       if (mode === 404 || mode === 405 || mode === 500) return Promise.resolve(new Response(null, { status: mode }));
       if (mode === "bad") return Promise.resolve(Response.json({ steps: [{ title: "x", status: "bogus" }], updated_at: null, max_visible_items: 6 }));
       return Promise.resolve(Response.json(snapshot));
@@ -667,7 +649,7 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
 
   const [row] = await client.roster(signalled);
   expect(await client.steps(row, signalled)).toEqual(snapshot);
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/steps?generation=3`);
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/steps`);
 
   mode = 404;
   expect(await client.steps(row, signalled)).toBeUndefined();
@@ -695,7 +677,7 @@ it("fetches unscoped host commands and scoped per-agent commands", async () => {
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
     if (path === "/api/commands") return Promise.resolve(Response.json(catalog));
-    if (path === `${base}/commands?generation=3`) return Promise.resolve(Response.json(catalog));
+    if (path === `${base}/commands`) return Promise.resolve(Response.json(catalog));
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
@@ -704,7 +686,7 @@ it("fetches unscoped host commands and scoped per-agent commands", async () => {
   expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/commands");
 
   expect(await client.agentCommands(row, signalled)).toEqual(catalog);
-  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/commands?generation=3`);
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/commands`);
 });
 
 it("gates live activity reads on capabilities.activity", async () => {
@@ -742,7 +724,7 @@ it("gates live activity reads on capabilities.activity", async () => {
   };
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [withoutActivity, withActivity] }));
-    if (path === `/api/agents/${withActivity.agent}/activity?generation=3&hours=24`) {
+    if (path === `/api/agents/${withActivity.agent}/activity?hours=24`) {
       return Promise.resolve(Response.json(stats));
     }
     return Promise.resolve(new Response(null, { status: 404 }));

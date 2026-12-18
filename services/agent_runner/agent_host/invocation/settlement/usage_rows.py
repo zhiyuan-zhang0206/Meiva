@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from sqlite3 import Connection
 
-from base.db.sqlite.agent_migration import migrate_agent_db
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
 # The agent's LLM usage ledger: one row per model call (`call_id`), so writing a call twice writes
@@ -43,7 +42,6 @@ ON CONFLICT (call_id) DO NOTHING
 
 
 def ensure_ledger_schema(conn: Connection) -> None:
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_LEDGER_SCHEMA)
     _ = conn.execute(_LEDGER_INDEX)
 

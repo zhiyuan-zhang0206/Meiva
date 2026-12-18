@@ -214,7 +214,6 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
         )
         assert first["delivered"] is True
         assert first["host"] == "mini"
-        assert first["generation"] == 0
         assert isinstance(first["inbox_id"], int)
         assert waker.woken == [AGENT]
 
@@ -392,7 +391,6 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
     _ = writes.accept(
         InboundRequest(
             AGENT,
-            0,
             OriginPrincipal(f"external:{ext_uuid}"),
             OperationKey("op-with-payload"),
             "chat",
@@ -405,7 +403,6 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
     _ = writes.accept(
         InboundRequest(
             AGENT,
-            0,
             OriginPrincipal(f"external:{ext_other}"),
             OperationKey("op-without-payload"),
             "chat",
@@ -472,7 +469,7 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
                 "payload_json": payload_json,
             }
         )
-        return {"delivered": True, "inbox_id": 77, "generation": 0, "host": target_node}
+        return {"delivered": True, "inbox_id": 77, "host": target_node}
 
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(tmp_path / "state"),

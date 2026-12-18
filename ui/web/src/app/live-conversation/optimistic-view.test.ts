@@ -28,7 +28,6 @@ function makeAgent(
   return {
     agent: "0190a000-0000-7000-8000-000000000001",
     node: "mini",
-    generation: 2,
     harness: "claude_code",
     alias: "42",
     capabilities: {
@@ -45,8 +44,8 @@ function makeAgent(
 }
 
 describe("chatViewScope and chatViewsEqual", () => {
-  it("formats scope from agent, node, and generation", () => {
-    expect(chatViewScope(makeAgent())).toBe("0190a000-0000-7000-8000-000000000001:mini:2");
+  it("formats scope from agent and node", () => {
+    expect(chatViewScope(makeAgent())).toBe("0190a000-0000-7000-8000-000000000001:mini");
   });
 
   it("compares all four view fields", () => {

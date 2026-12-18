@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.cluster.authority.generation import PLACEMENT_GENERATION
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
@@ -74,7 +73,6 @@ async def reconcile_route(
         agent,
         operator,
         query,
-        PLACEMENT_GENERATION,
         prove=prove,
         interrupt=interrupt,
     )

@@ -28,7 +28,6 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.cluster.authority.generation import PLACEMENT_GENERATION, require_generation_zero
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -205,9 +204,7 @@ class AgentPeerCalls:
         authorize_source: _SourceClaim,
     ) -> _Reply:
         local = self.writes.node.local_node
-        query = AgentCall(
-            target=target, generation=PLACEMENT_GENERATION, nonce=self.nonce(), operation=operation
-        )
+        query = AgentCall(target=target, nonce=self.nonce(), operation=operation)
 
         def prepare() -> None:
             if source is not None:
@@ -270,7 +267,7 @@ class AgentPeerCalls:
         except NotCurrentHostError:
             return None
         local = self.writes.node.local_node
-        return AgentHome(local, PLACEMENT_GENERATION) if route.host_node == local else None
+        return AgentHome(local) if route.host_node == local else None
 
     def _forget(self, target: UUID) -> None:
         if self.delivery is not None:
@@ -364,9 +361,6 @@ class AgentPeerCalls:
         if packet.action in {AGENT_SPAWN, AGENT_SPAWN_NODE}:
             return await self.receive_spawn(packet)
         query = AgentCall.model_validate_json(packet.body)
-        require_generation_zero(query.generation)
-        if isinstance(query.operation, Interrupt):
-            require_generation_zero(query.operation.selection.generation)
         if packet.action == AGENT_CALL_NODE:
             # A call of the sending node itself; it names the target as `agent`.
             if packet.agent != query.target:
@@ -441,7 +435,6 @@ class AgentPeerCalls:
         key = sha256(operation.operation_key.encode()).hexdigest()
         request = InboundRequest(
             query.target,
-            PLACEMENT_GENERATION,
             principal,
             OperationKey(f"peer-interrupt:{key}"),
             "chat",
@@ -466,5 +459,5 @@ class AgentPeerCalls:
             inbox_id = None
             if turn is not None and turn.status is HostTurnStatus.RUNNING:
                 inbox_id = turn.inbox_id
-            selection = Selection(generation=PLACEMENT_GENERATION, inbox_id=inbox_id)
+            selection = Selection(inbox_id=inbox_id)
             return TurnSnapshot(selection=selection)

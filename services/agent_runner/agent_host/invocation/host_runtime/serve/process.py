@@ -34,7 +34,6 @@ from ..capabilities.schedule_engine import (
     HostScheduleDatabases,
     HostScheduleSink,
     build_schedule_service,
-    import_legacy_if_due,
     reconcile_builtins_at_start,
     release_builtins,
     run_schedule_engine,
@@ -129,7 +128,6 @@ def _host_turns(
             def draft(block: int, index: int, text: str) -> None:
                 publish(
                     receipt.agent,
-                    request.generation,
                     RuntimeDraft(
                         inbox_id=str(receipt.inbox_id), block=block, index=index, text=text
                     ),
@@ -138,7 +136,7 @@ def _host_turns(
             return await harness.run_turn(
                 request,
                 draft=draft,
-                on_work_step=lambda: timeline_changed(receipt.agent, request.generation),
+                on_work_step=lambda: timeline_changed(receipt.agent),
             )
         return await graph.execute(
             turns,
@@ -159,9 +157,9 @@ def _host_turns(
 
     loop = asyncio.get_running_loop()
 
-    def timeline_changed(agent: UUID, generation: int) -> None:
+    def timeline_changed(agent: UUID) -> None:
         if watch is not None:
-            _ = loop.call_soon_threadsafe(watch.publish, agent, generation, TimelineHead())
+            _ = loop.call_soon_threadsafe(watch.publish, agent, TimelineHead())
 
     quiesce = QuiesceGate(process.clock.now)
     turns = HostTurnExecutor(
@@ -195,12 +193,12 @@ def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) ->
     """
     loop = asyncio.get_running_loop()
 
-    def observe(agent: UUID, generation: int, after: int, rows: tuple[HostUsageRow, ...]) -> None:
+    def observe(agent: UUID, after: int, rows: tuple[HostUsageRow, ...]) -> None:
         _ = after
         if rows:
             usage.usage_sync.on_rows_indexed(agent, rows)
         if watch is not None:
-            _ = loop.call_soon_threadsafe(watch.publish, agent, generation, TimelineHead())
+            _ = loop.call_soon_threadsafe(watch.publish, agent, TimelineHead())
 
     return observe
 
@@ -237,13 +235,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         lambda _: {},
     )
     writes = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
-    await asyncio.to_thread(
-        import_legacy_if_due,
-        writes,
-        home=home,
-        legacy_workspace=process.legacy_schedule_workspace,
-        now=process.clock.now(),
-    )
     await asyncio.to_thread(
         strip_retired_config,
         HostRegistry(home, darwin=process.darwin, now=process.clock.now),
@@ -699,9 +690,7 @@ async def _start_sdk(
         aliases,
         None,
         HostQuestions(writes, process.clock.now),
-        None
-        if watch is None
-        else lambda agent, generation: watch.publish(agent, generation, TimelineHead()),
+        None if watch is None else lambda agent: watch.publish(agent, TimelineHead()),
         shells=shells,
         steps=steps,
         node_send=HostScheduleSink(writes, delivery).from_node,

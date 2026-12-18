@@ -13,7 +13,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 type HostWorkOutput = tuple[str | None, tuple[TimelineItem, ...]]
-type ReplayKey = tuple[UUID, int, int, str, HostTurnResult]
+type ReplayKey = tuple[UUID, int, str, HostTurnResult]
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,5 +52,5 @@ class SettledReplayCache:
 
 def replay_key(agent: UUID, turn: HostTurnRecord) -> ReplayKey | None:
     if turn.status is HostTurnStatus.COMPLETED and turn.result is not None:
-        return agent, turn.generation, turn.inbox_id, turn.inbox_operation_id, turn.result
+        return agent, turn.inbox_id, turn.inbox_operation_id, turn.result
     return None

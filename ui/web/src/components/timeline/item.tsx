@@ -362,7 +362,7 @@ const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
 
 function HostUploadedFileCard({ file }: { file: TimelineUploadFile }) {
   const current = useLiveChatView()?.continuation;
-  const key = `${current?.agent}:${current?.generation}`;
+  const key = String(current?.agent);
   const prefix = `host-attachment:${key}:`;
   const id = file.url.startsWith(prefix) ? file.url.slice(prefix.length) : "";
   const fetch = current?.readAttachment;
@@ -612,7 +612,7 @@ export const ItemView = memo(function ItemView({
               onOpenFile={openReplyFile ?
                 (href, lineRange) => openReplyFile(href, lineRange, replySource) : undefined}
               operatorImages={liveChat ? {
-                scope: `${current?.agent}:${current?.inspector?.node}:${current?.generation}`,
+                scope: `${current?.agent}:${current?.inspector?.node}`,
                 workspace: openReplyFile ? current?.workspace : undefined,
                 base: "", replyReference: true, sourceItemId: replySource,
               } : undefined} />

@@ -185,7 +185,6 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     user_delivery = writes.accept(
         InboundRequest(
             AGENT,
-            0,
             OriginPrincipal("operator:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
             "chat",
@@ -194,7 +193,6 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     )
     user_req = HostTurnInput(
         HostInboundFact(user_delivery.receipt, "chat", "Please ship this", None),
-        0,
         None,
     )
     prompt_fresh = await adapter._prepare_input(user_req, visible_cfg, fresh_session=True)
@@ -210,7 +208,6 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     peer_delivery = writes.accept(
         InboundRequest(
             AGENT,
-            0,
             OriginPrincipal(f"agent:{OTHER_AGENT}"),
             OperationKey("op-peer-1"),
             "chat",
@@ -219,7 +216,6 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     )
     peer_req = HostTurnInput(
         HostInboundFact(peer_delivery.receipt, "chat", "Peer ping", None),
-        0,
         None,
     )
     prompt_peer = await adapter._prepare_input(peer_req, visible_cfg, fresh_session=False)

@@ -29,7 +29,7 @@ import type { LiveContinuationView } from "@/lib/transport/transport-context";
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, inspecting, onDocument, onInspect, focusSection, onSectionFocused }: {
   metadata: LiveInspectorMetadata;
-  conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
+  conversation: Pick<LiveContinuationView, "agent" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
   onClose: () => void;
   inspecting: boolean;
@@ -39,7 +39,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const t = useTranslations("toUser");
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const [browsing, setBrowsing] = useState(false);
-  const operatorScope = `${conversation.agent}:${metadata.node}:${conversation.generation}`;
+  const operatorScope = `${conversation.agent}:${metadata.node}`;
   const currentFile = conversation.workspaceFile;
   const openWorkspace = conversation.openWorkspaceFile;
   const workspace = conversation.workspace;
@@ -63,7 +63,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
     viewport.scrollTop = readingPositions.current.get(documentKey) ?? 0;
     return () => { readingPositions.current.set(documentKey, viewport.scrollTop); };
   }, [documentKey]);
-  const sourceItemId = `host-doc:${conversation.agent}:${conversation.generation}:${kind}`;
+  const sourceItemId = `host-doc:${conversation.agent}:0:${kind}`;
   const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {
     setBrowsing(false);
     openWorkspace?.(path, lines, source, via);

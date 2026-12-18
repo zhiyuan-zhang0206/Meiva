@@ -18,7 +18,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 @dataclass(slots=True)
 class TurnExecution[T]:
     inbox_id: int
-    generation: int
     task: asyncio.Task[T]
     cooperative_cancel: bool
     interrupt: Callable[[], bool] | None = None
@@ -27,10 +26,7 @@ class TurnExecution[T]:
     shutdown_cancelling: bool = False
 
     def signal_cancel(self, record: HostTurnRecord) -> None:
-        if record.status is not HostTurnStatus.RUNNING or (record.inbox_id, record.generation) != (
-            self.inbox_id,
-            self.generation,
-        ):
+        if record.status is not HostTurnStatus.RUNNING or record.inbox_id != self.inbox_id:
             return
         try:
             running = asyncio.get_running_loop()

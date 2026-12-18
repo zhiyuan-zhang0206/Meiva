@@ -18,7 +18,6 @@ async def stream_live_chat(
     request: Request,
     call_host: CallHost,
     agent: UUID | int,
-    generation: int,
     authorized: Callable[[Request], bool],
 ) -> StreamingResponse:
     async def read(cursor: str | None) -> LiveWatchPage:
@@ -27,7 +26,6 @@ async def stream_live_chat(
             {
                 "action": "timeline",
                 "agent": str(agent),
-                "generation": generation,
                 "values": {"agent": str(agent), "watch": {"cursor": cursor}},
             },
         )

@@ -82,7 +82,6 @@ async def _run(
         system_clock(),
         key,
         resume,
-        generation=0,
         identity=None,
         live_reply=False,
         report=_drop,

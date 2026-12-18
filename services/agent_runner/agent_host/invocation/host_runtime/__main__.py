@@ -19,7 +19,6 @@ from base.clock.system_zone import system_timezone as system_timezone_of
 from base.clock.system_zone import zone_name
 from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.write import verify_sqlite_version
-from base.host.db_authority.unit import UnitCapabilityError
 from base.host.env.boot_policy import serve_flag
 from base.host.env.bootstrap import launcher_context
 from base.host.env.dotenv_boot import load_meiva_env
@@ -45,7 +44,6 @@ from .capabilities.schedule_engine import ScheduleLaunch
 from .config import (
     NodeConfig,
     read_config,
-    read_host_json,
     read_local_token,
     require_directory,
     validate_http_url,
@@ -56,7 +54,6 @@ from .peer.peer_worker import digest_local_token
 from .provider_settings import linked_file_policy
 from .registry.host_registry import HostRegistry
 from .registry.registry_import import import_legacy_registry
-from .registry_store import legacy_schedule_workspace
 from .serve.host_process import HostProcess, NativeTurnGraph
 from .serve.process import serve_host
 
@@ -173,7 +170,7 @@ def _managed_provider_projection(
     local = {"MEIVA_PROCESS_PROFILE": "agent"}
     try:
         _ = load_meiva_env(local, home=config_home)
-    except (ValueError, OSError, UnitCapabilityError):
+    except (ValueError, OSError):
         raise ValueError("the installed local configuration is unavailable") from None
     host = local.get("MEIVA_MACHINE_HOST")
     if not host or local.get("MEIVA_MACHINE_NAME") != config.node:
@@ -507,9 +504,6 @@ def main() -> None:
             user_home=user_home,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
-            legacy_schedule_workspace=legacy_schedule_workspace(
-                read_host_json(args.config, home=home)
-            ),
         )
         code, quiesced = run_to_exit_code(_run(instance, process, lifecycle))
         _record_stop(lifecycle, stop_reason(code, quiesced=quiesced))

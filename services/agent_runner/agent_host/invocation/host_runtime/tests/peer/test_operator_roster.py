@@ -87,7 +87,6 @@ def _peer_roster(node: str, agents: tuple[UUID, ...]) -> httpx.Response:
     rows = tuple(
         LiveOperatorAgent(
             agent=agent,
-            generation=0,
             harness=Harness.MEIVA,
             node=node,
             capabilities=LiveOperations(submit=False, stop=False),
@@ -173,7 +172,7 @@ async def test_live_roster_isolates_an_unavailable_host(
     writes, fleet = _roster_fixture(tmp_path.resolve())
     local = dict.fromkeys(fleet.mini, Harness.MEIVA)
     healthy = list(fleet.laptop)
-    activity = OperatorActivity(writes, local, None, lambda _agent, _generation: (), {}, {})
+    activity = OperatorActivity(writes, local, None, lambda _agent: (), {}, {})
     blocked = asyncio.Event()
     cancelled = 0
     children_calls: list[tuple[UUID, ...]] = []
@@ -253,9 +252,7 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
     writes, fleet = _roster_fixture(tmp_path.resolve())
     agent = fleet.mini[-1]
     node = writes.node
-    activity = OperatorActivity(
-        writes, {agent: Harness.MEIVA}, None, lambda _agent, _generation: (), {}, {}
-    )
+    activity = OperatorActivity(writes, {agent: Harness.MEIVA}, None, lambda _agent: (), {}, {})
     relay = OperatorRelay(
         writes,
         _unused,
@@ -290,7 +287,7 @@ async def test_operator_activity_caches_unchanged_worker_snapshots(tmp_path: Pat
         writes,
         {parent: Harness.MEIVA, child: Harness.MEIVA},
         None,
-        lambda _agent, _generation: (),
+        lambda _agent: (),
         {},
         {child: WorkerIdentity(parent, 9001, "cached-worker", False, "gemini-4-neon")},
     )
@@ -333,7 +330,6 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
     entries = {
         root_stale: LiveOperatorAgent(
             agent=root_stale,
-            generation=1,
             harness=Harness.ANTIGRAVITY,
             node="mini",
             capabilities=caps,
@@ -355,7 +351,6 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
         ),
         root_mixed: LiveOperatorAgent(
             agent=root_mixed,
-            generation=1,
             harness=Harness.ANTIGRAVITY,
             node="mini",
             capabilities=caps,
@@ -432,7 +427,6 @@ def _external_spawner_roster() -> list[dict[str, object]]:
     entries = {
         _SHOWN_WORKER: LiveOperatorAgent(
             agent=_SHOWN_WORKER,
-            generation=1,
             harness=Harness.CODEX,
             node="mini",
             capabilities=LiveOperations(submit=True, stop=True),
@@ -499,7 +493,6 @@ def _hidden_worker_relay(
             )
         return LiveOperatorAgent(
             agent=agent,
-            generation=0,
             harness=Harness.MEIVA,
             node="mini",
             capabilities=capabilities,

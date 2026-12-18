@@ -163,24 +163,6 @@ def agent_entry_json(body: str) -> str:
     return _OBJECT.dump_json(without_agent_keys(entry)).decode()
 
 
-def node_config_json(raw: bytes) -> bytes:
-    """A node configuration text without the retired keys, as given when it has none."""
-    document = _OBJECT.validate_json(raw)
-    kept = without_retired_node_config(document)
-    return raw if kept == document else _OBJECT.dump_json(kept)
-
-
-def legacy_schedule_workspace(raw: bytes) -> Path | None:
-    """`machine_schedules.workspace` of a `host.json`, where the old release kept script state."""
-    section = _OBJECT.validate_json(raw).get(NODE_KEY)
-    if section is None:
-        return None
-    workspace = _OBJECT.validate_python(section).get("workspace")
-    if not isinstance(workspace, str):
-        raise TypeError("host.json machine_schedules.workspace must be a path")
-    return Path(workspace)
-
-
 def registry_database(home: Path) -> Path:
     return home / "state" / "host.db"
 

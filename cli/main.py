@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Callable, MutableMapping, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,12 +34,7 @@ from base.native_process.os_platform import ensure_line_buffered_stdio
 # Only the settings-free parser composition entry is imported here. Domain
 # adapters lazy-import runtime commands when their bound handler is dispatched.
 from cli import parsers
-from cli.startup.entry_plan import (
-    LITE_VERBS,
-    normalize_profile_env,
-    select_lite_api_token,
-    uses_lite_config,
-)
+from cli.startup.entry_plan import normalize_profile_env
 from cli.startup.settings_failure import settings_failure_text
 
 if TYPE_CHECKING:
@@ -49,14 +44,12 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ProducerFactory",
-    "deliver_lite_api_token",
     "dispatch_command",
     "dispatch_parsed",
     "entry",
     "main",
     "normalize_process_profile",
     "operator_producer",
-    "opt_into_lite_config",
     "parse_command_args",
     "print_settings_load_failure",
 ]
@@ -67,8 +60,6 @@ __all__ = [
 type ProducerFactory = Callable[
     [MachineIdentityReader, Path, CommandRuntime], OperatorEventPipeline
 ]
-
-_LITE_VERBS = LITE_VERBS
 
 
 # meiva:note
@@ -98,56 +89,6 @@ def normalize_process_profile() -> None:
     it carries a fresh live marker of its own.
     """
     normalize_profile_env(os.environ)
-
-
-# meiva:note
-# The lite maintenance verbs receive the runner API token from the installed capability.
-def opt_into_lite_config(
-    args_in: Sequence[str], *, environ: MutableMapping[str, str], home: Path
-) -> None:
-    if uses_lite_config(args_in):
-        deliver_lite_api_token(environ, home=home)
-
-
-# meiva:note
-# Give an operator's lite CLI the runner token from its installed capability.
-#
-# A launcher
-# descendant must keep its delivered authority boundary, even when a token is
-# missing; no source leaves the existing bearer behavior in place.
-def deliver_lite_api_token(environ: MutableMapping[str, str], *, home: Path) -> None:
-    from base.host.env.bootstrap import config_source_is_local, launcher_context
-    from base.host.env.dotenv_file import read_env_aliases
-    from base.host.net.auth import API_TOKEN_ENV
-
-    resolved = home.resolve()
-    local_source = config_source_is_local(environ, env_file=read_env_aliases(resolved / ".env"))
-    if (
-        select_lite_api_token(
-            explicit_bearer=environ.get(API_TOKEN_ENV),
-            has_launcher_context=launcher_context(environ) is not None,
-            local_config_source=local_source,
-            capability_bearer="probe",
-        )
-        is None
-    ):
-        return
-
-    from base.host.db_authority.model import AuthorityRefusedError
-    from base.host.db_authority.unit import consume_unit
-
-    try:
-        capability = consume_unit(resolved)
-    except (AuthorityRefusedError, OSError, ValueError):
-        return
-    token = select_lite_api_token(
-        explicit_bearer=environ.get(API_TOKEN_ENV),
-        has_launcher_context=launcher_context(environ) is not None,
-        local_config_source=local_source,
-        capability_bearer=capability.api.token,
-    )
-    if token is not None:
-        environ[API_TOKEN_ENV] = token
 
 
 # meiva:note
@@ -286,13 +227,10 @@ def dispatch_command(argv: list[str], *, producer_factory: ProducerFactory) -> i
     # meiva:note
     # The home this command acts on is read here, once, before anything else. `declared` is the
     # path as the environment spells it (a symlinked home is refused when it is created); `home`
-    # is the resolved path every later owner (the lite-config opt-in, the command runtime, the
-    # producer) is handed.
+    # is the resolved path every later owner (the command runtime, the producer) is handed.
     from base.paths.home import resolve_meiva_home
 
     declared = resolve_meiva_home()
-    if argv and argv[0] in _LITE_VERBS:
-        opt_into_lite_config(argv, environ=os.environ, home=declared)
     args = parse_command_args(argv)
     return dispatch_parsed(args, declared=declared, producer_factory=producer_factory)
 

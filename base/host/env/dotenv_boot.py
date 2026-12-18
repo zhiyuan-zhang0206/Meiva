@@ -43,7 +43,6 @@ from base.host.env.boot_policy import PLACEHOLDER_DB_URL
 from base.host.env.bootstrap import (
     LAUNCHER_PROFILE_ENV_KEY,
     EnvBootResult,
-    is_delivered_unit_login,
     launcher_context,
 )
 
@@ -53,19 +52,12 @@ __all__ = [
     "EnvBootResult",
     "enforce_cluster_env_authority",
     "load_meiva_env",
-    "operator_db_delivery",
     "project_watcher_runner_env",
     "read_database_delivery",
 ]
 
 # See `_is_launcher_runner_projection`.
 _RUNNER_LOGIN = re.compile(r"meiva_runner|meiva_g(?:0|[1-9][0-9]*)_runner")
-
-# The non-secret launch-environment marker that makes a launcher-injected
-# MEIVA_DB_URL authoritative (mirrors base.host.db_authority.delivery.GENERATION_ENV),
-# and the delivered machine API token (base.host.db_authority.api).
-_GENERATION_ENV = "MEIVA_DB_GENERATION"
-_API_TOKEN_ENV = "MEIVA_API_TOKEN"  # noqa: S105 — env key name, not a credential
 
 
 # meiva:note
@@ -236,12 +228,8 @@ def _is_launcher_redis_url(env: Mapping[str, str], value: str | None) -> bool:
 # meiva:note
 # Return the launcher's validated data-plane URLs for a watcher session.
 #
-# This is an OVERRIDE, not the machine token's carrier. A shell's base env is the
-# pty-sessions service's own env, and since the daemon is started with the token its host
-# issues every session inherits `MEIVA_API_TOKEN` from there — including a
-# watcher whose launcher has no projection at all, which is the normal case for a seat
-# rebuilt from the launchd side. What this function adds is the launcher's own runner
-# data-plane URLs, which the base env does not carry. Only an agent launch tree may
+# This is an OVERRIDE. A shell's base env is the pty-sessions service's own env; what this
+# function adds is the launcher's own runner data-plane URLs, which the base env does not carry. Only an agent launch tree may
 # forward them. A profile-less process on the secured default-home gateway can carry the
 # owner URL after config import; refuse that launch before it creates a doomed watcher
 # session.
@@ -268,12 +256,7 @@ def project_watcher_runner_env(
         except ValueError:
             db_host = redis_user = redis_password = None
         if db_host and redis_user not in (None, "default") and redis_password:
-            carried = (_GENERATION_ENV, _API_TOKEN_ENV)
-            return {
-                "MEIVA_DB_URL": db_url,
-                "MEIVA_REDIS_URL": redis_url,
-                **{key: env[key] for key in carried if env.get(key)},
-            }
+            return {"MEIVA_DB_URL": db_url, "MEIVA_REDIS_URL": redis_url}
 
     if home.resolve() == (user_home / ".meiva").resolve() and env.get("MEIVA_CLUSTER_SECRET"):
         from base.host.env.bootstrap import config_source_is_local
@@ -295,7 +278,7 @@ def _force_declared(
     """Set each key the unit's own files declare, overriding an inherited value."""
     for key in keys:
         val = file_vals.get(key)
-        if key == "MEIVA_DB_URL" and _keeps_injected_db_url(env, val):
+        if key == "MEIVA_DB_URL" and env.get("MEIVA_PROCESS_PROFILE") == "agent":
             continue
         # The placeholder outranks the file: once a process tree carries it
         # (planted by a lite boot), no `.env` this pass reads may swap a real
@@ -309,16 +292,13 @@ def _drop_undeclared(
     env: MutableMapping[str, str],
     keys: Collection[str],
     file_vals: dict[str, str | None],
-    *,
-    home: Path,
 ) -> None:
     """Pop each key the unit's own files do not declare (bar the launcher-injected projections)."""
     for key in keys:
         if file_vals.get(key) is None and env.get(key) != PLACEHOLDER_DB_URL:
-            if key == "MEIVA_DB_URL" and _keeps_undeclared_db_url(env, env.get(key), home=home):
+            if key == "MEIVA_DB_URL" and _is_launcher_runner_projection(env, env.get(key)):
                 # Mirrored force-loop exemption: the launcher's runner
-                # projection is the agent child's DB source; a pure runner's
-                # launcher delivers its installed unit login to every class.
+                # projection is the agent child's DB source.
                 continue
             if key == "MEIVA_REDIS_URL" and _is_launcher_redis_url(env, env.get(key)):
                 # The Redis mirror: same launcher context, no username
@@ -406,8 +386,7 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
     #   re-rendered the old target (2026-09-14, up{job="tempo"}=0 for ~14 min;
     #   an earlier task).
     # MEIVA_CLUSTER_SECRET is an ordinary cluster-scope key: only the gateway's
-    # `.env` declares it, so a remote unit drops an inherited copy (it
-    # authenticates with its capability's machine API token instead).
+    # `.env` declares it, so a remote unit drops an inherited copy.
     _force_also = {
         "MEIVA_SERVICE_PATH",
         "MEIVA_GATEWAY_URL",
@@ -430,7 +409,6 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
         env,
         env_authority_drop_set(role) - _force_also - _identity_env_only(),
         file_vals,
-        home=home,
     )
 
     # Gateway profile: drop agent-runner capability keys. They pull agent
@@ -442,86 +420,7 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
     if env.get("MEIVA_PROCESS_PROFILE") == "agent":
         for key in ADMIN_DATA_PLANE_ALIASES:
             env.pop(key, None)
-    return _deliver_operator_authority(env, file_vals.get("MEIVA_DB_URL"), home=home)
-
-
-# meiva:note
-# Whether the force loop leaves the environment's MEIVA_DB_URL in place.
-#
-# The injected runner projection is authoritative for an agent process; the
-# drop loop mirrors this exemption. Any process carrying a launcher-
-# delivered write generation for THIS home's endpoint keeps it too: `.env`
-# holds only the credential-free endpoint and never overwrites a delivered
-# login.
-def _keeps_injected_db_url(env: Mapping[str, str], file_url: str | None) -> bool:
-    return env.get("MEIVA_PROCESS_PROFILE") == "agent" or _is_delivered_generation(env, file_url)
-
-
-def _endpoint_key(url: str | None) -> tuple[int | None, str] | None:
-    """(port, database) of a Postgres URL: what distinguishes one home's endpoint
-    from a co-located sibling's. None for a missing or unparseable URL."""
-    if not url:
-        return None
-    try:
-        parts = urlsplit(url)
-        return parts.port, parts.path
-    except ValueError:
-        return None
-
-
-# meiva:note
-# Whether the environment carries a launcher-delivered login for THIS home.
-#
-# A delivery is an MEIVA_DB_URL plus the non-secret generation marker, naming
-# the same (port, database) as the home's own `.env` endpoint — so a sibling
-# cluster's leaked delivery never survives the authority pass.
-def _is_delivered_generation(env: Mapping[str, str], file_url: str | None) -> bool:
-    if not env.get(_GENERATION_ENV):
-        return False
-    delivered = _endpoint_key(env.get("MEIVA_DB_URL"))
-    return delivered is not None and delivered == _endpoint_key(file_url)
-
-
-# meiva:note
-# `home` is the resolved home the boot entry read; this canonicalizes it and never
-# expands a tilde against the process's own user database.
-def operator_db_delivery(
-    env: Mapping[str, str], endpoint: str | None, *, home: Path
-) -> dict[str, str] | str:
-    """This operator process's gateway login on its home as environment, or why
-    it holds none (`base.host.db_authority.delivery.operator_environment`). Nothing for
-    a home without a ledger, or over a delivery naming this home's `endpoint`
-    that the process already carries."""
-    home = home.resolve()
-    if not endpoint or _is_delivered_generation(env, endpoint):
-        return {}
-    if not (home / "db-authority" / "ledger.json").exists():
-        return {}
-    from base.host.db_authority.delivery import operator_environment
-    from base.host.db_authority.model import AuthorityRefusedError
-
-    try:
-        return operator_environment(home, endpoint, launcher=launcher_context(env))
-    except AuthorityRefusedError as exc:
-        return str(exc)
-
-
-def _deliver_operator_authority(
-    env: MutableMapping[str, str], endpoint: str | None, *, home: Path
-) -> EnvBootResult:
-    """Deliver the operator login, returning this boot's authority result."""
-    if env.get(_GENERATION_ENV):
-        return EnvBootResult()
-    delivery = operator_db_delivery(env, endpoint, home=home)
-    if isinstance(delivery, str):
-        return EnvBootResult(db_authority_refusal=delivery)
-    env.update(delivery)
     return EnvBootResult()
-
-
-def _keeps_undeclared_db_url(env: Mapping[str, str], value: str | None, *, home: Path) -> bool:
-    """Whether the drop pass keeps an MEIVA_DB_URL the unit's `.env` omits."""
-    return _is_launcher_runner_projection(env, value) or is_delivered_unit_login(env, home=home)
 
 
 def _is_gateway_process(env: Mapping[str, str]) -> bool:

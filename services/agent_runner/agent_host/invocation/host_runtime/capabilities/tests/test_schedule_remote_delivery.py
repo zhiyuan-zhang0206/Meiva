@@ -92,7 +92,7 @@ def _host(path: Path, node: str, directory: _Directory | None = None) -> AgentMe
 
 def _cluster(tmp_path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery]:
     """`mini` runs OTHER_AGENT and the node schedules; `air` runs AGENT."""
-    mini = _host(tmp_path / "mini", "mini", _Directory({AGENT: AgentHome("air", 0)}))
+    mini = _host(tmp_path / "mini", "mini", _Directory({AGENT: AgentHome("air")}))
     air = _host(tmp_path / "air", "air")
     origin = signed_link(
         index=0,

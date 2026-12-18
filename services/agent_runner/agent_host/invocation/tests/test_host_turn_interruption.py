@@ -128,7 +128,7 @@ def _host(path: Path) -> HostLocalWrites:
 
 def _inbound(text: str) -> InboundRequest:
     return InboundRequest(
-        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
     )
 
 
@@ -294,7 +294,7 @@ async def _seed(
     async def execute(turn: HostTurnInput) -> HostTurnResult:
         if turn.inbound.receipt == first:
             with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-                acquire_provider_writer(conn, writer=writer, generation=0)
+                acquire_provider_writer(conn, writer=writer)
             return _CONFIRMED
         assert turn.inbound.receipt == second
         assert turn.previous == _CONFIRMED
@@ -306,7 +306,6 @@ async def _seed(
     assert pending and pending.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
     request = AgyTurnInterruption(
         agent=AGENT,
-        generation=0,
         writer=writer,
         writer_inbox_id=first.inbox_id,
         session_id=_SESSION,
@@ -408,7 +407,7 @@ async def test_automatic_interruption_preserves_legacy_work_and_timing(
         assert turn.previous == _CONFIRMED
         if receipt == interrupted:
             with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-                assert write_work_step(conn, 0, interrupted.inbox_id, step, now=_now())
+                assert write_work_step(conn, interrupted.inbox_id, step, now=_now())
             raise HostAgyStopWithoutProjectionError("missing projection")
         return _CONFIRMED.model_copy(update={"reply_ref": None, "provider_turn_id": "agy:999"})
 
@@ -459,7 +458,6 @@ def _assert_reopened_journal(writes: HostLocalWrites) -> None:
 @pytest.mark.parametrize(
     ("update", "error"),
     [
-        ({"generation": 1}, "writable Host generation"),
         ({"writer": OTHER_AGENT}, "writer and confirmed session"),
         ({"writer_inbox_id": 2}, "writer and confirmed session"),
         ({"session_id": "different-session"}, "writer and confirmed session"),
@@ -487,7 +485,7 @@ async def test_interruption_rejects_wrong_scope(
 
 def _assert_original(writes: HostLocalWrites, request: AgyTurnInterruption) -> None:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert holds_provider_writer(conn, writer=request.writer, generation=0)
+        assert holds_provider_writer(conn, writer=request.writer)
         assert object_of(
             conn.execute(
                 """
@@ -509,13 +507,13 @@ async def test_writer_isolation_and_the_exact_writer_are_required(tmp_path: Path
         _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=lambda _: "00" * 32)
     _assert_original(writes, request)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        release_provider_writer(conn, writer=request.writer, generation=0)
-        acquire_provider_writer(conn, writer=OTHER_AGENT, generation=0)
+        release_provider_writer(conn, writer=request.writer)
+        acquire_provider_writer(conn, writer=OTHER_AGENT)
     with pytest.raises(ValueError, match="exact reserved writer"):
         _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        release_provider_writer(conn, writer=OTHER_AGENT, generation=0)
-        acquire_provider_writer(conn, writer=request.writer, generation=0)
+        release_provider_writer(conn, writer=OTHER_AGENT)
+        acquire_provider_writer(conn, writer=request.writer)
     _assert_original(writes, request)
 
 
@@ -550,100 +548,6 @@ async def test_concurrent_maintenance_settles_once(tmp_path: Path) -> None:
         assert list(pool.map(interrupt, (writes, other))).count(HostTurnStatus.FAILED) == 1
 
 
-def test_pre_interruption_owner_turns_migrates_and_upgrades_cleanly(tmp_path: Path) -> None:
-    from base.db.sqlite.agent_migration import migrate_agent_db
-    from base.db.sqlite.write import read_transaction, write_transaction
-    from services.agent_runner.agent_host.invocation.host_turn_store import (
-        upgrade_turn_schema_for_interruption,
-    )
-
-    db_path = tmp_path / "legacy-pre-interruption.db"
-    origin = signed_origin()
-    with write_transaction(db_path, darwin=False, timeout_s=5.0) as conn:
-        # domain-owner-ok: sqlite migration from legacy owner schema
-        _ = conn.executescript(
-            """
-            CREATE TABLE agent_publications (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source_key TEXT NOT NULL UNIQUE,
-                runtime_source_key BLOB,
-                mode TEXT NOT NULL,
-                content TEXT,
-                suggestions TEXT NOT NULL DEFAULT '[]',
-                created_at TEXT NOT NULL
-            ) STRICT;
-            CREATE TABLE owner_inbox (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                inbox_operation_id TEXT NOT NULL UNIQUE,
-                principal TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                content TEXT NOT NULL,
-                payload_json TEXT
-            ) STRICT;
-            INSERT INTO owner_inbox (id, inbox_operation_id, principal, kind, content)
-            VALUES (1, '1111111111111111111111111111111111111111111111111111111111111111', 'operator:c', 'chat', 'hi');
-            """
-        )
-        # domain-owner-ok: sqlite migration from legacy owner schema
-        legacy_turns = _LEGACY_TURNS.replace("host_turns", "owner_turns").replace(
-            "host_inbox", "owner_inbox"
-        )
-        _ = conn.execute(legacy_turns)
-        # domain-owner-ok: sqlite migration from legacy owner schema
-        _ = conn.executescript(
-            """
-            INSERT INTO owner_turns (inbox_id, inbox_operation_id, receipt_digest, generation, status, failure_reason)
-            VALUES (
-                1,
-                '1111111111111111111111111111111111111111111111111111111111111111',
-                '2222222222222222222222222222222222222222222222222222222222222222',
-                0,
-                'reconciliation_required',
-                'execution_uncertain'
-            );
-            CREATE TABLE placement_link (
-                generation INTEGER PRIMARY KEY CHECK (generation >= 0),
-                digest TEXT NOT NULL,
-                owner_node TEXT NOT NULL,
-                payload BLOB NOT NULL,
-                signature BLOB NOT NULL,
-                evidence_digest TEXT NOT NULL
-            ) STRICT;
-            CREATE TABLE owner_authority (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                cluster_id TEXT NOT NULL,
-                agent TEXT NOT NULL,
-                generation INTEGER REFERENCES placement_link(generation),
-                status TEXT
-            ) STRICT;
-            """
-        )
-        _ = conn.execute(
-            "INSERT INTO placement_link VALUES (0, ?, 'mini', ?, ?, 'ev')",
-            (origin.digest(), origin.signing_bytes(), origin.signature),
-        )
-        # domain-owner-ok: sqlite migration from legacy owner schema
-        _ = conn.execute(
-            "INSERT INTO owner_authority VALUES (1, ?, ?, 0, 'active')",
-            (CLUSTER, str(AGENT)),
-        )
-
-    with write_transaction(db_path, darwin=False, timeout_s=5.0) as conn:
-        assert migrate_agent_db(conn)
-        upgrade_turn_schema_for_interruption(conn)
-        upgrade_turn_schema_for_interruption(conn)
-        _ = conn.execute(
-            "UPDATE host_turns SET status = 'failed', failure_reason = 'interrupted' WHERE inbox_id = 1"
-        )
-
-    with read_transaction(db_path, timeout_s=5.0) as conn:
-        assert conn.execute("SELECT status, failure_reason FROM host_turns").fetchall() == [
-            ("failed", "interrupted")
-        ]
-        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-
-
 @pytest.mark.parametrize("retired_on_restart", [False, True])
 async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_previous_completed(
     tmp_path: Path, retired_on_restart: bool
@@ -658,7 +562,7 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
 
     async def crash_first(turn: HostTurnInput) -> HostTurnResult:
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            acquire_provider_writer(conn, writer=writer, generation=0)
+            acquire_provider_writer(conn, writer=writer)
         raise RuntimeError("daemon crashed before first turn completed")
 
     turns = HostTurnExecutor(writes, crash_first, _now, isolate_writer=_writer_survives)
@@ -666,13 +570,12 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
     assert pending is not None and pending.status is HostTurnStatus.RECONCILIATION_REQUIRED
     if retired_on_restart:
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            release_provider_writer(conn, writer=writer, generation=0)
+            release_provider_writer(conn, writer=writer)
 
     interruption, session_id = prepare_agy_interruption(
         writes,
         AGENT,
         first.inbox_id,
-        generation=0,
         operator=f"operator:{CLUSTER}",
         decided_at=_now(),
         session_id=None,
@@ -685,7 +588,6 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
         interruption,
         verify_isolation=lambda item: agy_isolation_digest(
             item.agent,
-            item.generation,
             item.writer,
             item.writer_inbox_id,
             item.inbox_id,
@@ -709,7 +611,6 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
         interruption,
         verify_isolation=lambda item: agy_isolation_digest(
             item.agent,
-            item.generation,
             item.writer,
             item.writer_inbox_id,
             item.inbox_id,

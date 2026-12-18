@@ -229,7 +229,6 @@ async def test_host_conflicts_with_runtime_change_during_an_actual_turn(
                 json={
                     "agent": agent,
                     "inbox_id": str(reply_inbox),
-                    "generation": 0,
                 },
             )
             (entry.workspace / "release-provider").touch()
@@ -315,7 +314,6 @@ async def _seed_reconcile_agy_routes(
         return writes.accept(
             InboundRequest(
                 AGENT,
-                0,
                 OriginPrincipal("operator:fixture"),
                 OperationKey(f"node-send-v2:{key}"),
                 "chat",
@@ -330,7 +328,7 @@ async def _seed_reconcile_agy_routes(
 
     async def reserve_and_crash(turn: HostTurnInput) -> HostTurnResult:
         HostAgyWriter(writes, now).reserve(
-            AGENT, 0, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
+            AGENT, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
         )
         raise asyncio.CancelledError
 

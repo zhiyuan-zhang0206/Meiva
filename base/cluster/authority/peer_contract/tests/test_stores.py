@@ -192,4 +192,4 @@ def test_copied_active_authority_is_readable_without_foreign_write_rights(tmp_pa
         target_store.activate(conn, trust=trust, chain=(origin, handoff))
     with write_transaction(target, darwin=False, timeout_s=0) as conn:
         activated = target_store.read(conn)
-        assert activated.writable and activated.placement.generation == 1
+        assert activated.writable and len(activated.placement.digests) == 2

@@ -599,10 +599,6 @@ def test_claim_identity_allocates_smallest_unused_alias(tmp_path: Path) -> None:
             "INSERT INTO peer_agent_summary_cache (agent_id, agent_uuid, host, updated_at, synced_at) "
             "VALUES (2, 'peer-2', 'air', '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z')"
         )
-        _ = conn.execute(
-            "INSERT INTO host_agents (agent_id, agent_uuid, host, created_at, updated_at) "
-            "VALUES (4, 'host-4', 'mini', '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z')"
-        )
         first = store.claim_identity(
             conn,
             client_name="client-one",
@@ -622,7 +618,7 @@ def test_claim_identity_allocates_smallest_unused_alias(tmp_path: Path) -> None:
             connected_host="mini",
             now="2026-12-15T12:02:00Z",
             allocate_uuid=lambda: next(uuids),
-            used_aliases=(5,),
+            used_aliases=(4, 5),
         )
         assert second.alias == 6
 

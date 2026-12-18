@@ -7,7 +7,6 @@ from sqlite3 import Connection
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     read_turn_timings,
@@ -23,6 +22,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 
+# The `generation` columns of `host_turns` and `host_turn_work_items` are the retired placement
+# generation: every row holds 0 and no code reads them. Dropping them needs a table rebuild, which
+# the contract release does (docs/decisions/runtime/2026-12-18-target-process-topology.md).
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_turns (
     inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
@@ -60,7 +62,7 @@ _COLUMNS = (
     "result_json, publication_id, publication_key, failure_reason"
 )
 _SELECT = (
-    "SELECT inbox_id, inbox_operation_id, receipt_digest, generation, status, "
+    "SELECT inbox_id, inbox_operation_id, receipt_digest, status, "
     "result_json, publication_id, failure_reason FROM host_turns"
 )
 
@@ -88,7 +90,6 @@ def _has_column(conn: Connection, table: str, column: str) -> bool:
 
 def _ensure_work_schema(conn: Connection) -> None:
     if not _table_exists(conn, "host_turn_work_items"):
-        _ = migrate_agent_db(conn)
         _ = conn.execute(_WORK_SCHEMA)
     if not _has_column(conn, "host_turn_work_items", "ordinal"):
         _ = conn.execute("ALTER TABLE host_turn_work_items ADD COLUMN ordinal INTEGER")
@@ -96,7 +97,6 @@ def _ensure_work_schema(conn: Connection) -> None:
 
 def write_work_step(
     conn: Connection,
-    generation: int,
     inbox_id: int,
     item: TimelineItem,
     *,
@@ -110,14 +110,14 @@ def write_work_step(
     cursor = conn.execute(
         """
         INSERT INTO host_turn_work_items (inbox_id, generation, item_id, item_json, ordinal)
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (?, 0, ?, ?, ?)
         ON CONFLICT (generation, inbox_id, item_id) DO UPDATE SET
             item_json = excluded.item_json,
             ordinal = COALESCE(host_turn_work_items.ordinal, excluded.ordinal)
         WHERE host_turn_work_items.item_json <> excluded.item_json
            OR (host_turn_work_items.ordinal IS NULL AND excluded.ordinal IS NOT NULL)
         """,
-        (inbox_id, generation, item.item_id, item.model_dump_json(exclude_none=True), ordinal),
+        (inbox_id, item.item_id, item.model_dump_json(exclude_none=True), ordinal),
     )
     if cursor.rowcount != 1:
         return False
@@ -126,7 +126,7 @@ def write_work_step(
 
 
 def read_work_steps(
-    conn: Connection, generation: int, inbox_ids: Sequence[int]
+    conn: Connection, inbox_ids: Sequence[int]
 ) -> dict[int, tuple[TimelineItem, ...]]:
     if not inbox_ids or not _table_exists(conn, "host_turn_work_items"):
         return {}
@@ -139,10 +139,10 @@ def read_work_steps(
         conn.execute(
             f"""
         SELECT inbox_id, item_json FROM host_turn_work_items
-        WHERE generation = ? AND inbox_id IN (SELECT value FROM json_each(?))
+        WHERE inbox_id IN (SELECT value FROM json_each(?))
         {order_clause}
         """,  # noqa: S608
-            (generation, json.dumps(tuple(inbox_ids))),
+            (json.dumps(tuple(inbox_ids)),),
         ).fetchall()
     )
     grouped: dict[int, list[TimelineItem]] = {}
@@ -163,7 +163,6 @@ def _table_exists(conn: Connection, name: str) -> bool:
 def record_directory_activity(conn: Connection, happened_at: datetime) -> None:
     if not conn.in_transaction or happened_at.utcoffset() is None:
         raise ValueError("directory activity requires a committed turn transaction and aware clock")
-    _ = migrate_agent_db(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_directory_activity (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -199,14 +198,12 @@ def read_directory_activity(conn: Connection) -> tuple[int, datetime] | None:
 
 
 def ensure_turn_schema(conn: Connection) -> None:
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
 
 
 def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
     if not conn.in_transaction:
         raise ValueError("turn journal upgrade requires a Host write transaction")
-    _ = migrate_agent_db(conn)
     actual = object_of(
         conn.execute(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
@@ -286,7 +283,6 @@ def read_turn(conn: Connection, inbox_id: int) -> HostTurnRecord | None:
 def record_cancel_request(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:
     if record.status is not HostTurnStatus.RUNNING:
         return record
-    _ = migrate_agent_db(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_turn_cancel_requests (
             inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id)
@@ -340,25 +336,23 @@ def latest_completed(conn: Connection) -> HostTurnRecord | None:
     )
 
 
-def set_running(conn: Connection, inbound: HostInboundFact, *, generation: int) -> HostTurnRecord:
+def set_running(conn: Connection, inbound: HostInboundFact) -> HostTurnRecord:
     receipt = inbound.receipt
     record = HostTurnRecord(
         receipt.inbox_id,
         receipt.inbox_operation_id,
         receipt.digest,
-        generation,
         HostTurnStatus.RUNNING,
     )
     _ = conn.execute(
         """
         INSERT INTO host_turns (inbox_id, inbox_operation_id, receipt_digest, generation, status)
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, 0, ?)
         """,
         (
             record.inbox_id,
             record.inbox_operation_id,
             record.receipt_digest,
-            generation,
             record.status,
         ),
     )
@@ -379,11 +373,10 @@ def publication_source_key(record: HostTurnRecord) -> str:
     return f"{_REPLY_PUBLICATION_DOMAIN}:{record.inbox_operation_id}"
 
 
-def has_published_reply(conn: Connection, fact: HostInboundFact, generation: int) -> bool:
+def has_published_reply(conn: Connection, fact: HostInboundFact) -> bool:
     record = read_turn(conn, fact.receipt.inbox_id) if has_turn_schema(conn) else None
     return (
         record is not None
-        and record.generation == generation
         and record.matches(fact.receipt)
         and reply_publication_timestamp(conn, record) is not None
     )
@@ -421,7 +414,7 @@ def settle_turn(
         """
         UPDATE host_turns SET status = ?, result_json = ?, publication_id = ?,
                                publication_key = ?, failure_reason = ?
-        WHERE inbox_id = ? AND generation = ? AND status = ?
+        WHERE inbox_id = ? AND status = ?
           AND inbox_operation_id = ? AND receipt_digest = ?
         """,
         (
@@ -431,7 +424,6 @@ def settle_turn(
             None if terminal.publication_id is None else publication_key(expected),
             terminal.failure_reason,
             expected.inbox_id,
-            expected.generation,
             expected.status,
             expected.inbox_operation_id,
             expected.receipt_digest,
@@ -456,7 +448,6 @@ def _record(row: object) -> HostTurnRecord:
             int() as inbox_id,
             str() as operation_id,
             str() as digest,
-            int() as generation,
             str() as raw_status,
             (str() | None) as result_json,
             (int() | None) as publication_id,
@@ -473,7 +464,6 @@ def _record(row: object) -> HostTurnRecord:
                 inbox_id,
                 operation_id,
                 digest,
-                generation,
                 HostTurnStatus(raw_status),
                 result,
                 publication_id,
@@ -486,7 +476,6 @@ def _record(row: object) -> HostTurnRecord:
 def reserve_steered_turn(
     conn: Connection, foreground: HostTurnRecord, turn: HostTurnRecord
 ) -> None:
-    _ = migrate_agent_db(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_turn_steering (
             inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
@@ -654,13 +643,9 @@ def read_steered_foregrounds(conn: Connection, inbox_ids: Sequence[int]) -> dict
 
 
 def _turn_for_fact(
-    conn: Connection, fact: HostInboundFact, *, exists: bool, generation: int
+    conn: Connection, fact: HostInboundFact, *, exists: bool
 ) -> HostTurnRecord | None:
     record = read_turn(conn, fact.receipt.inbox_id) if exists else None
-    if fact.receipt.generation > generation or (
-        record is not None and record.generation > generation
-    ):
-        raise ValueError("inbox or turn receipt belongs to an uncommitted generation")
     if record is not None and not record.matches(fact.receipt):
         raise ValueError("host turn no longer matches its accepted inbox receipt")
     if record is not None and record.status is HostTurnStatus.RUNNING:
@@ -674,11 +659,10 @@ def _orphan_steered_carriers(
     claimed: Sequence[tuple[HostTurnRecord | None, HostInboundFact]],
     steered: dict[int, int],
     page_ids: set[int],
-    generation: int,
 ) -> dict[int, int]:
     carriers: dict[int, int] = {}
     for turn, fact in claimed:
-        if turn is None or turn.generation != generation:
+        if turn is None:
             continue
         fg_id = steered.get(fact.receipt.inbox_id)
         if fg_id is None or fg_id in page_ids:
@@ -712,21 +696,18 @@ def _without_unclaimed_legacy(
 def timeline_entries(
     conn: Connection,
     facts: Sequence[HostInboundFact],
-    generation: int,
     *,
     may_replay_work: bool,
 ) -> tuple[HostTimelineEntry, ...]:
     exists = has_turn_schema(conn)
     claimed = _without_unclaimed_legacy(
-        (_turn_for_fact(conn, fact, exists=exists, generation=generation), fact) for fact in facts
+        (_turn_for_fact(conn, fact, exists=exists), fact) for fact in facts
     )
     page_ids = {fact.receipt.inbox_id for _, fact in claimed}
     steered = read_steered_foregrounds(conn, tuple(page_ids))
-    orphan_carriers = _orphan_steered_carriers(claimed, steered, page_ids, generation)
-    owned_ids = [
-        turn.inbox_id for turn, _ in claimed if turn is not None and turn.generation == generation
-    ]
-    steps = read_work_steps(conn, generation, tuple(dict.fromkeys((*owned_ids, *orphan_carriers))))
+    orphan_carriers = _orphan_steered_carriers(claimed, steered, page_ids)
+    owned_ids = [turn.inbox_id for turn, _ in claimed if turn is not None]
+    steps = read_work_steps(conn, tuple(dict.fromkeys((*owned_ids, *orphan_carriers))))
     received = read_inbound_received_times(conn, tuple(fact.receipt.inbox_id for fact in facts))
     timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
     entries: list[HostTimelineEntry] = []
@@ -735,12 +716,7 @@ def timeline_entries(
         fg_id = None if turn is None else steered.get(inbox_id)
         work = _entry_work_steps(inbox_id, fg_id, steps, orphan_carriers)
         published = None if turn is None else reply_publication_timestamp(conn, turn)
-        replay = (
-            may_replay_work
-            and turn is not None
-            and turn.generation == generation
-            and turn.result is not None
-        )
+        replay = may_replay_work and turn is not None and turn.result is not None
         entries.append(
             HostTimelineEntry(
                 turn,

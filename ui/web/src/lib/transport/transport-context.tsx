@@ -66,7 +66,6 @@ export interface HostCommandCatalog {
 export interface LiveContinuationView {
   readonly address: ConversationAddress;
   readonly agent: AgentUuid;
-  readonly generation: number;
   readonly label: string;
   readonly inspector?: LiveInspectorMetadata;
   readonly workspace?: HostWorkspace;

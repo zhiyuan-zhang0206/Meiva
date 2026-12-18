@@ -17,8 +17,6 @@ from base.agents.inbox.host_write import (
     OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
-    StaleHostRouteError,
-    UnprovenFutureHostError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.peer_contract.trust import PeerContractError
@@ -91,7 +89,6 @@ def _handle_host_deliver_sync(
     try:
         request = InboundRequest(
             target_uuid,
-            place.generation,
             OriginPrincipal(env.sender_principal),
             OperationKey(env.operation_key),
             env.kind,
@@ -108,14 +105,11 @@ def _handle_host_deliver_sync(
         OperationKeyConflictError,
         NotCurrentHostError,
         AgentFrozenError,
-        StaleHostRouteError,
-        UnprovenFutureHostError,
     ):
         return 409, _error_json("target agent delivery conflict or ownership changed"), _JSON
     reply = {
         "delivered": True,
         "inbox_id": accepted.receipt.inbox_id,
-        "generation": accepted.receipt.generation,
         "host": local_node,
     }
     return 200, json.dumps(reply, separators=(",", ":")).encode("utf-8"), _JSON

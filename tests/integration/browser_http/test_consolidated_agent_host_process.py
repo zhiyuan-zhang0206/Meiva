@@ -96,14 +96,14 @@ async def _next_event(lines: AsyncIterator[str], target: str) -> str:
 async def _verify_sse_stream(client: httpx.AsyncClient, browser_port: int) -> None:
     async with client.stream(
         "GET",
-        f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/stream?generation=0",
+        f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/stream",
         timeout=10.0,
     ) as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
         assert await _next_event(lines, "reset") == "reset"
         send = await client.post(
-            f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/inbox?generation=0",
+            f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/inbox",
             headers={"Origin": _BROWSER_ORIGIN},
             json={"operation_key": operator_key("consolidated-sse"), "content": "hello"},
         )

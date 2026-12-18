@@ -29,7 +29,6 @@ from .test_node_operator_relay_process import (
 )
 
 _TARGET = f"/api/agents/{AGENT}"
-_GENERATION = {"generation": "0"}
 _HISTORY = "7" * 64
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
@@ -81,9 +80,7 @@ async def _fixture(
         _relay_fixture(home, port) as (client, target, host),
         serve_fixture(target, "host.log", partial(start_host, target, host)),
     ):
-        _ = await get_when(
-            client, f"{_TARGET}/questions?generation=0", lambda response: response.is_success
-        )
+        _ = await get_when(client, f"{_TARGET}/questions", lambda response: response.is_success)
         yield client, target / "state" / "agents" / str(AGENT) / "agent.db"
 
 
@@ -92,7 +89,6 @@ async def _send(
 ) -> httpx.Response:
     return await client.post(
         f"{_TARGET}/inbox",
-        params=_GENERATION,
         json={
             "operation_key": operator_key(key),
             "content": content,
@@ -107,12 +103,10 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
 ) -> None:
     async with _fixture(tmp_path.resolve(), unused_tcp_port_factory) as (client, database):
         assert (await _send(client, "ask", "fixture ask user")).is_success
-        _ = await get_when(
-            client, f"{_TARGET}/timeline?generation=0&order=desc", _timeline_completed
-        )
+        _ = await get_when(client, f"{_TARGET}/timeline?order=desc", _timeline_completed)
         response = await get_when(
             client,
-            f"{_TARGET}/questions?generation=0",
+            f"{_TARGET}/questions",
             lambda r: r.is_success and len(_open(r)) == 2,
         )
         assert [entry["title"] for entry in _open(response)] == [
@@ -123,7 +117,6 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
         route = f"{_TARGET}/questions/answers"
         wrong = await client.post(
             route,
-            params=_GENERATION,
             json={
                 "operation_key": operator_key("stale set"),
                 "answers": {"expected_ids": ids[:1], "results": [{"id": ids[0]}]},
@@ -141,13 +134,13 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
                 ],
             },
         }
-        first = await client.post(route, params=_GENERATION, json=sent)
-        retry = await client.post(route, params=_GENERATION, json=sent)
+        first = await client.post(route, json=sent)
+        retry = await client.post(route, json=sent)
         assert first.is_success and retry.json() == first.json()
         await _assert_question_scope(client, database)
         receipt = await get_when(
             client,
-            f"{_TARGET}/timeline?generation=0&order=desc",
+            f"{_TARGET}/timeline?order=desc",
             lambda r: _timeline_completed(r, input_contains="Skipped by the user."),
         )
         assert "Skipped by the user." in receipt.json()["entries"][0]["input"]
@@ -155,15 +148,11 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
 
 
 async def _assert_question_scope(client: httpx.AsyncClient, database: Path) -> None:
-    assert (await client.get(f"{_TARGET}/questions", params=_GENERATION)).json() == {"open": []}
-    assert (await client.get(f"{_TARGET}/questions", params={"generation": 1})).status_code == 409
-    assert (
-        await client.get(f"/api/agents/{OTHER_AGENT}/questions", params=_GENERATION)
-    ).status_code == 404
+    assert (await client.get(f"{_TARGET}/questions")).json() == {"open": []}
+    assert (await client.get(f"/api/agents/{OTHER_AGENT}/questions")).status_code == 404
     assert (
         await client.get(
             f"{_TARGET}/questions",
-            params=_GENERATION,
             headers={"Authorization": "Bearer denied"},
         )
     ).status_code == 401
@@ -208,7 +197,7 @@ async def test_signed_quote_uses_prior_and_current_visible_sources(
         invalid = {**quote, "source_item_id": f"host-prior:{OTHER_AGENT}:{_HISTORY}"}
         refused = await _send(client, "wrong source", "Please explain", quote=invalid)
         assert refused.status_code == 409 and refused.json()["code"] == "quote_unavailable"
-        timeline = f"{_TARGET}/timeline?generation=0&order=desc"
+        timeline = f"{_TARGET}/timeline?order=desc"
         response = await get_when(
             client,
             timeline,
@@ -230,7 +219,7 @@ async def test_signed_quote_uses_prior_and_current_visible_sources(
         assert ambiguous.status_code == 409
 
 
-_TIMELINE = f"{_TARGET}/timeline?order=desc&generation=0"
+_TIMELINE = f"{_TARGET}/timeline?order=desc"
 
 
 async def _completed_quote_pair(client: httpx.AsyncClient) -> tuple[JsonValue, JsonValue]:

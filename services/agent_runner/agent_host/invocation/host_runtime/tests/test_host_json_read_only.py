@@ -30,7 +30,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry_store imp
     REGISTRY_FIELDS,
     agent_entry_json,
     ensure_registry_schema,
-    legacy_schedule_workspace,
 )
 
 from .birth_fixture import fixture_registry
@@ -106,7 +105,6 @@ def test_a_bootstrap_with_the_retired_schedule_section_loads_and_the_first_start
         ' "script_digests": {"1": "a"}}, "agents": [{"agent": "x", "enable_schedules": true,'
         ' "schedule_script_digests": {}, "schedule_message_targets": {}, "other": 1}]}'
     )
-    assert legacy_schedule_workspace(legacy.read_bytes()) == Path("/srv/old")
     assert strip_host_json(legacy)
     assert _OBJECT.validate_json(legacy.read_bytes()) == {
         "node": "mini",
@@ -115,7 +113,6 @@ def test_a_bootstrap_with_the_retired_schedule_section_loads_and_the_first_start
     backup = legacy.with_name("host.json.pre-schedule-import")
     assert "machine_schedules" in backup.read_text(encoding="utf-8")
     assert not strip_host_json(legacy)
-    assert legacy_schedule_workspace(legacy.read_bytes()) is None
     document = host_json_document(
         b'{"node": "mini", "machine_schedules": {"workspace": "/srv/old"}}', home=home
     )

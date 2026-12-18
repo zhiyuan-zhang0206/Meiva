@@ -51,9 +51,9 @@ _SCHEDULE_KINDS = (BackgroundKind.SCHEDULE, BackgroundKind.CRON, BackgroundKind.
 _SAFE_TOKEN_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
 _MAX_TOKEN_LEN = 112
 
-type LiveScheduleWork = Callable[[UUID, int], tuple[BackgroundItem, ...]]
+type LiveScheduleWork = Callable[[UUID], tuple[BackgroundItem, ...]]
 type _WorkerStamp = tuple[int, int, int, int]
-type _CachedWorker = tuple[LiveSubagent, int] | None
+type _CachedWorker = LiveSubagent | None
 
 
 def _worker_db_stamp(agent_state_dir: Path, agent: UUID) -> _WorkerStamp | None:
@@ -142,11 +142,7 @@ class OperatorActivity:
         )
         if row is None:
             return None
-        native = (
-            self.schedule_work(agent, row.generation)
-            if include_schedules or include_workers
-            else ()
-        )
+        native = self.schedule_work(agent) if include_schedules or include_workers else ()
         if include_schedules:
             schedules = _combine_schedules(row.active_schedules, native)
             row = row.model_copy(update={"active_schedules": schedules})
@@ -171,11 +167,7 @@ class OperatorActivity:
         own_identity = self.workers.get(row.agent)
         if own_identity is not None:
             identities[row.agent] = own_identity
-        workers = await self._read_workers(
-            identities,
-            expected=(row.agent, row.generation),
-            membership_verified=membership_verified,
-        )
+        workers = await self._read_workers(identities, membership_verified=membership_verified)
         own_worker = workers.pop(row.agent, None)
         return row.model_copy(
             update={
@@ -216,27 +208,23 @@ class OperatorActivity:
         self,
         identities: Mapping[UUID, WorkerIdentity],
         *,
-        expected: tuple[UUID, int] | None = None,
         membership_verified: bool,
     ) -> dict[UUID, LiveSubagent]:
         snapshots = await asyncio.to_thread(
-            self._snapshot_workers, identities, expected, membership_verified=membership_verified
+            self._snapshot_workers, identities, membership_verified=membership_verified
         )
         return {
-            worker.agent: _with_harness_activity(
-                worker, self.schedule_work(worker.agent, generation)
-            )
-            for worker, generation in snapshots
+            worker.agent: _with_harness_activity(worker, self.schedule_work(worker.agent))
+            for worker in snapshots
             if worker.agent is not None
         }
 
     def _snapshot_workers(
         self,
         identities: Mapping[UUID, WorkerIdentity],
-        expected: tuple[UUID, int] | None,
         *,
         membership_verified: bool,
-    ) -> tuple[tuple[LiveSubagent, int], ...]:
+    ) -> tuple[LiveSubagent, ...]:
         agents = [agent for agent in identities if agent in self.agents]
         if not agents or not self._verify_worker_membership(
             membership_verified=membership_verified
@@ -246,7 +234,7 @@ class OperatorActivity:
         hits, misses = self._partition_cached_workers(agents, state_dir)
         if misses:
             hits.update(self._populate_worker_cache(misses, identities, state_dir))
-        return self._collect_worker_results(agents, hits, identities, expected)
+        return self._collect_worker_results(agents, hits, identities)
 
     def _verify_worker_membership(self, *, membership_verified: bool) -> bool:
         if membership_verified:
@@ -292,17 +280,12 @@ class OperatorActivity:
         agents: list[UUID],
         hits: Mapping[UUID, _CachedWorker],
         identities: Mapping[UUID, WorkerIdentity],
-        expected: tuple[UUID, int] | None,
-    ) -> tuple[tuple[LiveSubagent, int], ...]:
-        results: list[tuple[LiveSubagent, int]] = []
+    ) -> tuple[LiveSubagent, ...]:
+        results: list[LiveSubagent] = []
         for agent in agents:
-            entry = hits.get(agent)
-            if entry is None:
-                continue
-            worker, generation = entry
-            if expected is not None and agent == expected[0] and generation != expected[1]:
-                continue
-            results.append((self._refresh_worker_identity(worker, identities[agent]), generation))
+            worker = hits.get(agent)
+            if worker is not None:
+                results.append(self._refresh_worker_identity(worker, identities[agent]))
         return tuple(results)
 
     def _load_uncached_workers(
@@ -313,10 +296,9 @@ class OperatorActivity:
         def project(
             agent: UUID, conn: Connection, state: AuthorityState
         ) -> tuple[UUID, _CachedWorker]:
-            generation = state.placement.generation
             if not state.writable:
                 return agent, None
-            return agent, (self._worker(agent, identities[agent], conn, generation), generation)
+            return agent, self._worker(agent, identities[agent], conn)
 
         try:
             for agent, entry in self.writes.read_roster_snapshots(
@@ -357,16 +339,10 @@ class OperatorActivity:
             }
         )
 
-    def _worker(
-        self, agent: UUID, identity: WorkerIdentity, conn: Connection, generation: int
-    ) -> LiveSubagent:
+    def _worker(self, agent: UUID, identity: WorkerIdentity, conn: Connection) -> LiveSubagent:
         activity = read_directory_activity(conn)
         turn = latest_turn(conn) if has_turn_schema(conn) else None
-        running = (
-            turn is not None
-            and turn.generation == generation
-            and turn.status is HostTurnStatus.RUNNING
-        )
+        running = turn is not None and turn.status is HostTurnStatus.RUNNING
         last_active = identity.last_active_at
         if activity is not None:
             last_active = activity[1] if last_active is None else max(last_active, activity[1])
@@ -410,7 +386,6 @@ class OperatorActivity:
             return self._project_activity(
                 agent,
                 conn,
-                state,
                 harness,
                 capabilities,
                 include_schedules=include_schedules,
@@ -432,7 +407,6 @@ class OperatorActivity:
         self,
         agent: UUID,
         conn: Connection,
-        state: AuthorityState,
         harness: Harness,
         capabilities: LiveOperations,
         *,
@@ -440,14 +414,9 @@ class OperatorActivity:
         include_shells: bool = False,
     ) -> LiveOperatorAgent:
         alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
-        generation = state.placement.generation
         node = self.writes.node.local_node
         turn = latest_turn(conn) if has_turn_schema(conn) else None
-        running = (
-            turn is not None
-            and turn.generation == generation
-            and turn.status is HostTurnStatus.RUNNING
-        )
+        running = turn is not None and turn.status is HostTurnStatus.RUNNING
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
         chat_view = (
             read_chat_view(
@@ -460,7 +429,6 @@ class OperatorActivity:
         birth = None if self.birth_labels is None else self.birth_labels(agent)
         return LiveOperatorAgent(
             agent=agent,
-            generation=generation,
             harness=harness,
             node=node,
             capabilities=capabilities,

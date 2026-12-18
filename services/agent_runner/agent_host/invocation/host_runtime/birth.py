@@ -639,7 +639,6 @@ class ManagedBirthService:
                     self._writes.accept,
                     InboundRequest(
                         entry.agent,
-                        0,
                         origin,
                         OperationKey(f"birth-prompt:{facts.receipt}"),
                         "chat",

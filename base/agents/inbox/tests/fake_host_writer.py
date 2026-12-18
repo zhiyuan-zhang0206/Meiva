@@ -29,15 +29,14 @@ class FakeHostInboxWriter:
     def accept(self, request: InboundRequest) -> DeliveryResult:
         slot = (request.principal.value, request.operation_key.value)
         facts = HostFacts(self.agent, self.status, self.authorized)
-        generation = require_inbound_authority(request, facts=facts)
-        decision = decide_inbound(self.receipts.get(slot), request, host_generation=generation)
+        require_inbound_authority(request, facts=facts)
+        decision = decide_inbound(self.receipts.get(slot), request)
         if not isinstance(decision, Insert):
             self.log.append("replay")
             return DeliveryResult(decision.receipt, inserted=False)
         self.inbox.append(request)
         receipt = DeliveryReceipt(
             agent=request.agent,
-            generation=generation,
             principal=request.principal,
             operation_key=request.operation_key,
             digest=decision.digest,

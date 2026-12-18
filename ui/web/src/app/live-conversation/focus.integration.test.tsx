@@ -12,11 +12,11 @@ import { LIVE_FOCUS_WAIT_MS, LiveChat } from "./index";
 
 const ROSTER = "/api/chat/live/agents";
 const PARENT: LiveChatAgent = {
-  agent: "0190a000-0000-7000-8000-000000000001", alias: "405", node: "mini", generation: 0,
+  agent: "0190a000-0000-7000-8000-000000000001", alias: "305", node: "mini",
   harness: "claude_code", capabilities: { submit: true, stop: true },
 };
 const HIDDEN: LiveChatAgent = {
-  agent: "0190a000-0000-7000-8000-000000000002", alias: "11614", node: "mini", generation: 0,
+  agent: "0190a000-0000-7000-8000-000000000002", alias: "11001", node: "mini",
   harness: "claude_code", capabilities: { submit: true, stop: true },
 };
 
@@ -28,8 +28,8 @@ function harness(answer: (path: string) => { agents: LiveChatAgent[]; incomplete
     (path) => {
       paths.push(path);
       if (path.startsWith(ROSTER)) return Promise.resolve(answer(path));
-      if (path.includes("/questions?")) return Promise.resolve({ open: [] });
-      if (path.includes("/steps?")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
+      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
       if (path.includes("/timeline?")) return Promise.resolve({ entries: [], next_before_id: null });
       throw new Error(`Unexpected request: ${path}`);
     },

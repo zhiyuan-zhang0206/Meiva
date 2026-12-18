@@ -59,8 +59,6 @@ class OperatorReadTurn(OperatorAgentTarget):
 class OperatorCancelTurn(StrictJSON):
     agent: UUID
     inbox_id: ConfirmedSeq
-    # Optional pin from an open Chat view; without it the host cancels at the current placement.
-    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
 
 
 class OperatorReconcileTurn(OperatorReadTurn):
@@ -84,7 +82,6 @@ class OperatorTimelineTail(StrictJSON):
 class OperatorTimelinePage(OperatorTimelineTail):
     before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
     order: Literal["asc", "desc"] = "asc"
-    scope_generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
     before_prior_id: Annotated[str, Field(max_length=256)] | None = None
 
 
@@ -122,7 +119,6 @@ def operator_json(status: int, response: dict[str, object]) -> JSONAnswer:
 def operator_receipt(receipt: DeliveryReceipt) -> dict[str, object]:
     return {
         "agent": str(receipt.agent),
-        "generation": receipt.generation,
         "operation_key": receipt.operation_key.value,
         "digest": receipt.digest,
         "inbox_id": receipt.inbox_id,

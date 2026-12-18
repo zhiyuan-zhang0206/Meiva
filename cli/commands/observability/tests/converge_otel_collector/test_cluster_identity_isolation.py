@@ -6,7 +6,7 @@ import dataclasses
 import re
 
 from base.cluster import cluster_id
-from base.host.db_authority.api import ensure_telemetry_token
+from base.telemetry.relay_token import ensure_telemetry_token
 from cli.commands.observability.tests.converge_otel_collector.collector_harness import (
     GATEWAY,
     GATEWAY_INGRESS,

@@ -244,7 +244,6 @@ async def test_a_scope_that_cannot_be_listed_is_listed_as_an_issue(
         service,
         agents=lambda: (_OWNER,),
         agent_alias=_alias,
-        import_failures=lambda: ((failed, "bad trigger"),),
         undelivered=partial(_waiting, failed),
     )
 
@@ -259,19 +258,14 @@ async def test_a_scope_that_cannot_be_listed_is_listed_as_an_issue(
         None,
         "node messages not delivered yet (the node outbox retries): 2 to an agent",
     )
-    assert issues[0] == (
-        str(failed),
-        None,
-        "legacy schedules not imported: bad trigger; repair agent.db and restart the host",
-    )
-    assert issues[1][:2] == (str(_OWNER), 405)
-    assert issues[1][2].startswith("schedules are unreadable:")
+    assert issues[0][:2] == (str(_OWNER), 405)
+    assert issues[0][2].startswith("schedules are unreadable:")
     # An agent's own outbox holding messages it has not delivered is an issue of that agent.
-    assert issues[2] == (
+    assert issues[1] == (
         str(_OWNER),
         405,
         f"agent messages not delivered yet (the agent outbox retries): 3 to agent {failed}; "
         "agent messages dead-lettered (delete the agent_message_dead_letter row once handled): "
         f"1 to agent {failed} (gone)",
     )
-    assert len(issues) == 3
+    assert len(issues) == 2

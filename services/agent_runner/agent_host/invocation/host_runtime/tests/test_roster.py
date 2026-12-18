@@ -113,7 +113,7 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
     ):
         roster = list(writes.read_roster_placements(candidates))
     assert [placement.agent for placement in roster] == candidates[:_ROSTER_SIZE]
-    assert all((placement.host_node, placement.generation) == ("mini", 0) for placement in roster)
+    assert all(placement.host_node == "mini" for placement in roster)
     assert not (home / str(candidates[-1])).exists()
 
 
@@ -209,7 +209,6 @@ async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path
     (row,) = _ROWS.validate_json(body)["agents"]
     assert row == {
         "agent": str(AGENT),
-        "generation": 0,
         "harness": "codex",
         "node": "mini",
         "display_to_user": False,

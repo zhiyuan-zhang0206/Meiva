@@ -50,7 +50,6 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
             assert write_work_step(
                 conn,
-                0,
                 inbox,
                 TimelineItem(item_id="work", kind="code_output", payload=payload),
                 now=fixed_now(),
@@ -80,14 +79,13 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
     for inbox in (4, 3, 2, 1):
         request = {
             "agent": str(AGENT),
-            "scope_generation": 0,
             "order": "desc",
             "limit": 32,
             "before_id": cursor,
             "before_prior_id": "latest",
         }
         status, raw, _ = await routes.apply_operator(
-            "timeline", AGENT, 0, json.dumps(request).encode(), lambda _trust, _state: None
+            "timeline", AGENT, json.dumps(request).encode(), lambda _trust, _state: None
         )
         assert status == 200
         page = objects.validate_json(raw)
@@ -125,7 +123,7 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
 
     async def publish(step: TimelineItem) -> None:
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            assert write_work_step(conn, 0, inbox, step, now=fixed_now())
+            assert write_work_step(conn, inbox, step, now=fixed_now())
 
     async def execute(_turn: HostTurnInput) -> HostTurnResult:
         work = ProviderWorkSteps(publish, clock=fixed_now)
@@ -160,13 +158,13 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
         {},
         {},
     )
-    request = json.dumps({"agent": str(AGENT), "scope_generation": 0, "order": "desc"}).encode()
+    request = json.dumps({"agent": str(AGENT), "order": "desc"}).encode()
     objects = TypeAdapter(dict[str, JsonValue])
     rows = TypeAdapter(list[dict[str, JsonValue]])
 
     async def read_entry() -> dict[str, JsonValue]:
         status, raw, _ = await routes.apply_operator(
-            "timeline", AGENT, 0, request, lambda _trust, _state: None
+            "timeline", AGENT, request, lambda _trust, _state: None
         )
         assert status == 200
         (entry,) = rows.validate_python(objects.validate_json(raw)["entries"])
@@ -203,7 +201,7 @@ async def test_timeline_wire_resolves_queued_agent_sender(
         raise AssertionError("queued sender metadata should not execute the turn")
 
     _ = writes.accept(
-        InboundRequest(AGENT, 0, sender, OperationKey("agent-message:fixture"), "chat", "Hello")
+        InboundRequest(AGENT, sender, OperationKey("agent-message:fixture"), "chat", "Hello")
     )
     turns = HostTurnExecutor(writes, execute, fixed_now)
     (entry,) = turns.read_page(AGENT, limit=1)

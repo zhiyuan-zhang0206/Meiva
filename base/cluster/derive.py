@@ -248,8 +248,7 @@ def redis_password_from_env(home: Path) -> str:
 # the provider-provisioned `meiva_runner` with the gateway `.env`'s recorded
 # provider credential, read with its URL from one current file snapshot, never
 # a cached URL combined with a newly rotated password. Only a gateway-config
-# unit projects this; a pure agent-runner's services receive their installed
-# unit capability instead (`base.host.db_authority.unit`).
+# unit projects this.
 #
 # `env` is the process environment and `env_file` one snapshot of the gateway
 # home's `.env` values (`dotenv_file.read_env_aliases`); the CLI roots that

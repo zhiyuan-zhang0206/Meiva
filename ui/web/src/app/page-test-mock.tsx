@@ -80,7 +80,6 @@ export function makeContinuation(overrides: Partial<LiveContinuationView> = {}):
   return {
     address: 405,
     agent: "0190a000-0000-7000-8000-000000000305",
-    generation: 2,
     label: "an agent",
     available: true,
     loading: false,

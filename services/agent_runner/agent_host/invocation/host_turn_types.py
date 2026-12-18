@@ -83,7 +83,6 @@ class ExternalHarnessHandoff(BaseModel):
 
     from_harness: RecordHarness
     from_provider_home: Path | None = None
-    generation: int = Field(ge=0, le=MAX_SEQ)
     inbox_id: int = Field(gt=0, le=MAX_SEQ)
     session_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
     provider_turn_id: str = Field(min_length=1, max_length=256, pattern=r"\S")
@@ -114,7 +113,6 @@ LEGACY_HARNESS_TURN_KIND = "harness_turn"
 @dataclass(frozen=True, slots=True)
 class HostTurnInput:
     inbound: HostInboundFact
-    generation: int
     previous: HostTurnResult | None
     steering: HostChatSteering | None = None
 
@@ -133,7 +131,6 @@ class HostTurnRecord:
     inbox_id: int
     inbox_operation_id: str
     receipt_digest: str
-    generation: int
     status: HostTurnStatus
     result: HostTurnResult | None = None
     publication_id: int | None = None

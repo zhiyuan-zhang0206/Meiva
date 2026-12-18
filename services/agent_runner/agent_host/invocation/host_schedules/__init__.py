@@ -26,12 +26,6 @@ from .engine import (
     ScheduleScope,
     ScriptLaunch,
 )
-from .legacy_import import (
-    PendingImport,
-    import_legacy_schedules,
-    pending_import,
-    read_import_failures,
-)
 from .peer import HostSchedulesPeer
 from .service import HostSchedulesService
 from .store import NewSchedule, ScheduleRow
@@ -61,14 +55,10 @@ __all__ = [
     "HostSchedulesSnapshot",
     "MessageSink",
     "NewSchedule",
-    "PendingImport",
     "ScheduleDatabases",
     "ScheduleNotFoundError",
     "ScheduleRow",
     "ScheduleScope",
     "ScriptLaunch",
-    "import_legacy_schedules",
-    "pending_import",
-    "read_import_failures",
     "reconcile_builtins",
 ]

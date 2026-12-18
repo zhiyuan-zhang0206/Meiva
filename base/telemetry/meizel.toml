@@ -1,4 +1,4 @@
-exports = ["audit_events.py", "converge_report.py", "delivery", "emitter.py", "events", "host_telemetry.py", "lgtm_local.py", "loki_index_labels.py", "metrics", "observability.py", "otlp", "pipeline_build.py", "process_logging.py", "station_endpoint.py", "tests", "tracing.py"]
+exports = ["audit_events.py", "converge_report.py", "delivery", "emitter.py", "events", "host_telemetry.py", "lgtm_local.py", "loki_index_labels.py", "metrics", "observability.py", "otlp", "pipeline_build.py", "process_logging.py", "relay_token.py", "station_endpoint.py", "tests", "tracing.py"]
 
 [uses]
 "__init__.py" = ["delivery", "emitter.py", "pipeline_build.py"]
@@ -7,11 +7,11 @@ exports = ["audit_events.py", "converge_report.py", "delivery", "emitter.py", "e
 "converge_report.py" = ["emitter.py"]
 "emitter.py" = ["delivery", "events", "observability.py"]
 "metrics" = ["events", "loki_index_labels.py"]
-"observability.py" = ["delivery"]
+"observability.py" = ["delivery", "relay_token.py"]
 "otlp" = ["delivery", "emitter.py", "observability.py"]
 "pipeline_build.py" = ["delivery", "observability.py", "otlp"]
 "process_logging.py" = ["delivery", "emitter.py"]
-"tests" = ["__init__.py", "delivery", "emitter.py", "host_telemetry.py", "observability.py", "otlp", "process_logging.py", "station_endpoint.py", "tracing.py"]
+"tests" = ["__init__.py", "delivery", "emitter.py", "host_telemetry.py", "observability.py", "otlp", "process_logging.py", "relay_token.py", "station_endpoint.py", "tracing.py"]
 "tracing.py" = ["delivery", "observability.py", "otlp"]
 
 [purity]

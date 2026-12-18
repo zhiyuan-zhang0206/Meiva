@@ -193,7 +193,6 @@ class HostHarnessAdapter:
         if (
             handoff is None
             or not handoff.matches_result(previous)
-            or not request.generation == receipt.generation == handoff.generation
             or receipt.inbox_id <= handoff.inbox_id
         ):
             raise HostTurnNotSubmittedError("The input is outside the external handoff boundary")
@@ -340,12 +339,11 @@ class HostHarnessAdapter:
     ) -> bool:
         receipt = request.inbound.receipt
         with self._writes.local_turn_transaction(receipt.agent, write=True) as (conn, state):
-            if not state.writable or state.placement.generation != request.generation:
+            if not state.writable:
                 raise NotCurrentHostError("Chat work step requires the current host claim")
             _ = require_running_claim(conn, request)
             return write_work_step(
                 conn,
-                request.generation,
                 receipt.inbox_id,
                 step,
                 now=self._clock.now(),
@@ -375,14 +373,14 @@ class HostHarnessAdapter:
             conn,
             state,
         ):
-            if not state.writable or state.placement.generation != request.generation:
+            if not state.writable:
                 raise HostTurnNotSubmittedError("The attachment claim changed before delivery")
             _ = require_running_claim(conn, request)
             blocks: list[ImageBlock] = []
             for file in files:
                 if file.size > remaining:
                     continue
-                data = read_claimed_attachment(conn, request.inbound.receipt.generation, file)
+                data = read_claimed_attachment(conn, file)
                 if image_dimensions_from_bytes(data, expected_mime=file.content_type) is not None:
                     blocks.append(ImageBlock(file.content_type, base64.b64encode(data).decode()))
                     remaining -= file.size
@@ -406,7 +404,6 @@ class HostHarnessAdapter:
             )
         return await self._cli.run(
             agent,
-            request.generation,
             config,
             input,
             resume,
@@ -423,10 +420,8 @@ class HostHarnessAdapter:
         """The background work a stop ended under the agent's turn, taken once for its note."""
         return self._cli.stopped_work(agent) or self._agy.stopped_work(agent)
 
-    def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
-        return self._cli.schedule_work(agent, generation) or self._agy.schedule_work(
-            agent, generation
-        )
+    def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
+        return self._cli.schedule_work(agent) or self._agy.schedule_work(agent)
 
     async def quiesce_frozen(self, agent: UUID) -> None:
         await self._cli.quiesce(agent)
@@ -471,7 +466,6 @@ class HostHarnessAdapter:
         agent: UUID,
         inbox_id: int,
         *,
-        generation: int,
         operator: str,
         decided_at: datetime,
         session_id: str | None = None,
@@ -485,7 +479,6 @@ class HostHarnessAdapter:
             self._writes,
             agent,
             inbox_id,
-            generation=generation,
             operator=operator,
             decided_at=decided_at,
             session_id=session_id,
@@ -498,7 +491,6 @@ class HostHarnessAdapter:
                 raise ValueError("Antigravity resident is still active in this process")
             return agy_isolation_digest(
                 request.agent,
-                request.generation,
                 request.writer,
                 request.writer_inbox_id,
                 request.inbox_id,

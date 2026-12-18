@@ -78,7 +78,7 @@ class _Host:
 
     def accept(self, text: str) -> None:
         sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
-        _ = self.writes.accept(InboundRequest(AGENT, 0, sender, OperationKey(text), "chat", text))
+        _ = self.writes.accept(InboundRequest(AGENT, sender, OperationKey(text), "chat", text))
 
     async def next(self) -> HostTurnRecord:
         record = await self.settle()
@@ -99,7 +99,7 @@ class _Host:
             await asyncio.sleep(0.02)
         (entry,) = (e for e in self.executor.read_page(AGENT, limit=64) if e.fact.content == text)
         inbox_id = entry.fact.receipt.inbox_id
-        _ = await asyncio.to_thread(self.executor.request_cancel, AGENT, inbox_id, generation=0)
+        _ = await asyncio.to_thread(self.executor.request_cancel, AGENT, inbox_id)
         return await running
 
     async def reply(self, record: HostTurnRecord) -> str:
@@ -169,9 +169,9 @@ def _record_dir(config: HostHarnessConfig) -> Path:
     return config.provider_home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(config.workspace))
 
 
-async def _holding_work(host: _Host, generation: int) -> None:
+async def _holding_work(host: _Host) -> None:
     """Waits for the CLI's report of background work, which may follow the turn's record proof."""
-    while not host.adapter.schedule_work(AGENT, generation):
+    while not host.adapter.schedule_work(AGENT):
         await asyncio.sleep(0.02)
 
 
@@ -222,7 +222,7 @@ async def _background_work_answers(
     assert reply == answer, "the CLI's own answer is a turn of its own"
     assert host.kinds() == ["chat", "chat"], "a turn of the CLI's own is no inbox row"
     assert all(principal != "system" for principal, _, _ in host.inbounds())
-    while host.adapter.schedule_work(AGENT, first.generation):
+    while host.adapter.schedule_work(AGENT):
         await asyncio.sleep(0.05)
 
 
@@ -245,7 +245,7 @@ async def test_turns_share_one_cli_and_background_work_finishes_after_its_turn(
         session = first.result.session_id
         (pid,) = host.pids()
         assert psutil.pid_exists(pid), "a settled turn leaves the agent's CLI running"
-        await _holding_work(host, first.generation)
+        await _holding_work(host)
 
         await _next_turn_shares_the_cli(host, pid, session)
         await _background_work_answers(host, release, answer, first, session)
@@ -263,8 +263,8 @@ async def test_a_scheduled_wakeup_fires_after_its_turn_settled(tmp_path: Path) -
     async with asyncio.timeout(30), host.adapter.resident_scope():
         host.accept("fixture schedule wakeup")
         first = await host.next()
-        await _holding_work(host, first.generation)
-        kinds = [item.kind for item in host.adapter.schedule_work(AGENT, first.generation)]
+        await _holding_work(host)
+        kinds = [item.kind for item in host.adapter.schedule_work(AGENT)]
         assert kinds == [BackgroundKind.WAKEUP]
         host.release("release-wakeup-fixture")
         fired = await host.cli_turn()
@@ -289,7 +289,7 @@ async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path:
         first = await host.next()
         host.release("release-held-fixture")
         kinds = {BackgroundKind.TURN}
-        while not kinds & {item.kind for item in host.adapter.schedule_work(AGENT, 0)}:
+        while not kinds & {item.kind for item in host.adapter.schedule_work(AGENT)}:
             await asyncio.sleep(0.02)
 
         host.accept("racing input")
@@ -308,7 +308,7 @@ async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path:
 
 async def _own_turn_open(host: _Host) -> None:
     """Waits until the CLI runs a turn of its own (not while it is only expected to)."""
-    while _OWN_TURN not in {item.description for item in host.adapter.schedule_work(AGENT, 0)}:
+    while _OWN_TURN not in {item.description for item in host.adapter.schedule_work(AGENT)}:
         await asyncio.sleep(0.02)
 
 
@@ -345,8 +345,8 @@ async def test_an_interrupt_ends_the_turn_in_band_and_keeps_the_cli_and_its_work
     host = _host(tmp_path)
     async with asyncio.timeout(30), host.adapter.resident_scope():
         host.accept("fixture background task")
-        first = await host.next()
-        await _holding_work(host, first.generation)
+        _ = await host.next()
+        await _holding_work(host)
         (pid,) = host.pids()
 
         host.accept("fixture interruptible wait")
@@ -354,7 +354,7 @@ async def test_an_interrupt_ends_the_turn_in_band_and_keeps_the_cli_and_its_work
         assert stopped.status is HostTurnStatus.FAILED
         assert stopped.failure_reason is HostTurnFailure.INTERRUPTED
         assert psutil.pid_exists(pid) and host.pids() == [pid], "the interrupt keeps the CLI"
-        assert host.adapter.schedule_work(AGENT, first.generation), "and its background work"
+        assert host.adapter.schedule_work(AGENT), "and its background work"
 
         host.release("release-background-fixture")
         report = await host.cli_turn()
@@ -398,10 +398,10 @@ async def test_a_killed_cli_frees_the_resident_and_the_next_turn_resumes(tmp_pat
         first = await host.next()
         assert first.result is not None
         (pid,) = host.pids()
-        await _holding_work(host, first.generation)
+        await _holding_work(host)
 
         os.kill(pid, signal.SIGKILL)
-        while host.adapter.schedule_work(AGENT, first.generation):
+        while host.adapter.schedule_work(AGENT):
             await asyncio.sleep(0.05)
 
         notice = await host.next()
@@ -426,7 +426,7 @@ async def test_closing_the_host_tells_the_agent_and_a_restart_resumes_the_record
             first = await host.next()
             assert first.result is not None
             (pid,) = host.pids()
-            await _holding_work(host, first.generation)
+            await _holding_work(host)
             host.wake.woken.clear()
         assert not psutil.pid_exists(pid), "closing the host stops the CLI and its work"
         assert host.wake.woken.is_set(), "the stopped work is reported to the agent's inbox"
@@ -444,8 +444,8 @@ async def test_a_shutdown_during_a_turn_leaves_one_note_of_the_turn_and_the_lost
     host = _host(tmp_path)
     async with asyncio.timeout(30), host.adapter.resident_scope():
         host.accept("fixture background task")
-        first = await host.next()
-        await _holding_work(host, first.generation)
+        _ = await host.next()
+        await _holding_work(host)
         host.accept("fixture interruptible wait")
         running = asyncio.create_task(host.settle())
         record = host.config.provider_home / "projects"
@@ -491,7 +491,7 @@ async def test_the_sdk_registration_lives_as_long_as_the_resident_cli(tmp_path: 
     host = _host(tmp_path, register_tools=registrations.tools)
     async with asyncio.timeout(30), host.adapter.resident_scope():
         host.accept("fixture background task")
-        first = await host.next()
+        _ = await host.next()
         (pid,) = host.pids()
         assert registrations.events == [("open", pid)], "the settled turn keeps the CLI's SDK"
         host.accept("while it runs")
@@ -499,7 +499,7 @@ async def test_the_sdk_registration_lives_as_long_as_the_resident_cli(tmp_path: 
         assert registrations.events == [("open", pid)]
 
         os.kill(pid, signal.SIGKILL)
-        while host.adapter.schedule_work(AGENT, first.generation):
+        while host.adapter.schedule_work(AGENT):
             await asyncio.sleep(0.05)
         while ("close", pid) not in registrations.events:
             await asyncio.sleep(0.05)
@@ -526,7 +526,6 @@ async def test_an_idle_resident_outlives_no_ttl_unless_it_holds_background_work(
     async def turn(key: str, content: str, resume: str | None) -> str:
         outcome = await residents.run(
             AGENT,
-            0,
             host.config,
             HarnessInput.of(key, content),
             resume,
@@ -546,7 +545,7 @@ async def test_an_idle_resident_outlives_no_ttl_unless_it_holds_background_work(
         assert residents.resident_pid(AGENT) == pid, "background work exempts the TTL"
 
         host.release("release-background-fixture")
-        while residents.schedule_work(AGENT, 0):
+        while residents.schedule_work(AGENT):
             await asyncio.sleep(0.05)
         _ = await turn("idle", "plain", session)
         now[0] = 3630.0
@@ -574,7 +573,6 @@ async def test_a_failed_provider_task_still_closes_every_resident_cli(tmp_path: 
                 residents.bind(tasks)
                 outcome = await residents.run(
                     AGENT,
-                    0,
                     host.config,
                     HarnessInput.of("aborting", "fixture background task"),
                     None,

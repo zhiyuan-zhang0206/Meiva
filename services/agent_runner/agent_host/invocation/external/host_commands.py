@@ -34,7 +34,6 @@ class _ScopedCommandsEnvelope(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=False)
     action: str
     agent: UUID
-    generation: int
     values: dict[str, JsonValue]
 
 
@@ -173,8 +172,6 @@ def wrap_scoped_commands(
         if resolve_external is not None and await asyncio.to_thread(
             resolve_external, str(call.agent)
         ):
-            if call.generation != 0:
-                return _json(409, {"error": "external agent placement generation changed"})
             return await _local_response(commands, allow_compact=False)
         result = await base(body)
         if result[0] == 503 and commands is not None:

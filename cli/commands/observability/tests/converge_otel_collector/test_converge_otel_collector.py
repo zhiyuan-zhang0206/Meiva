@@ -19,10 +19,10 @@ import pytest
 
 from base.cluster import cluster_id
 from base.config.domains.observability.settings import ObservabilitySettings
-from base.host.db_authority.unit import telemetry_bearer
 from base.host.system.tests.fake_commands import fake_host
 from base.native_process.os_platform import Platform
 from base.paths import otel_collector_active_config, otel_collector_config, otel_collector_dir
+from base.telemetry.relay_token import telemetry_bearer
 from base.toolchain.collector import plan as collector_plan
 from cli.commands.observability import otel_collector as oc
 from cli.commands.observability.inputs import collector_settings_from_environment

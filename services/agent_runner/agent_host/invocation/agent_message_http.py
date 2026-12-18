@@ -12,10 +12,7 @@ from base.agents.inbox.host_write import (
     NotHomeError,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
-    StaleHostRouteError,
-    UnprovenFutureHostError,
 )
-from base.cluster.authority.generation import UnsupportedGenerationError
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.trust import PeerContractError, canonical_json
 from base.daemon.http_transport import RouteHandler
@@ -158,8 +155,6 @@ def agent_message_peer_route(
             return 409, b'{"error":"agent message operation key conflict"}', _JSON
         except PrincipalNotAuthorizedError:
             return 403, b'{"error":"agent message principal refused"}', _JSON
-        except UnsupportedGenerationError:
-            return 422, b'{"code":"unsupported_generation"}', _JSON
         except ValueError:
             return 422, b'{"error":"agent message peer request refused"}', _JSON
         except NotHomeError as exc:
@@ -168,8 +163,6 @@ def agent_message_peer_route(
         except (
             AgentFrozenError,
             NotCurrentHostError,
-            StaleHostRouteError,
-            UnprovenFutureHostError,
             ConnectionError,
         ):
             return 503, b'{"error":"agent message host unavailable"}', _JSON

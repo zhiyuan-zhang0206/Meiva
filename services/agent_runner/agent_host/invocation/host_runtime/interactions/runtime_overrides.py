@@ -120,10 +120,8 @@ class RuntimeStore:
             raise ValueError("Agent runtime database must belong to the locked Host home")
         if not database.is_file():
             return entry
-        with node.commit_gate:
-            self.writes.ensure_agent_migrated(database)
-            with read_transaction(database, timeout_s=node.timeout_s) as conn:
-                previous = latest_completed(conn) if has_turn_schema(conn) else None
+        with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as conn:
+            previous = latest_completed(conn) if has_turn_schema(conn) else None
         if previous is None or previous.result is None:
             return entry
         handoff = entry.external_handoff
@@ -264,7 +262,6 @@ class RuntimeHarnesses:
         agent: UUID,
         inbox_id: int,
         *,
-        generation: int,
         operator: str,
         decided_at: datetime,
         session_id: str | None = None,
@@ -273,7 +270,6 @@ class RuntimeHarnesses:
         return await self._adapter(agent).reconcile_agy_turn(
             agent,
             inbox_id,
-            generation=generation,
             operator=operator,
             decided_at=decided_at,
             session_id=session_id,
@@ -296,8 +292,8 @@ class RuntimeHarnesses:
             agent, session_id, provider_turn_id, input_key
         )
 
-    def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
-        return self._adapter(agent).schedule_work(agent, generation)
+    def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
+        return self._adapter(agent).schedule_work(agent)
 
     def interrupt(self, agent: UUID) -> bool:
         return self._adapter(agent).interrupt(agent)
@@ -456,9 +452,9 @@ async def open_runtime_harnesses(
     writes = runtime.writes
     observers: list[CliTurnObserver] = []
 
-    def observe(agent: UUID, generation: int, after: int, usage: tuple[HostUsageRow, ...]) -> None:
+    def observe(agent: UUID, after: int, usage: tuple[HostUsageRow, ...]) -> None:
         for observer in observers:
-            observer(agent, generation, after, usage)
+            observer(agent, after, usage)
 
     def adapter(settings: Mapping[UUID, HostHarnessConfig]) -> HostHarnessAdapter:
         return HostHarnessAdapter(

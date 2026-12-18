@@ -55,7 +55,6 @@ _ENTRIES = [
     ("scripts/host_ops/release/nightly.py", None),
     ("scripts/host_ops/release/promote.py", None),
     ("scripts/host_ops/release/tag.py", None),
-    ("scripts/host_ops/run_with_token.py", None),
     ("scripts/host_ops/tcc/request_grants_evidence.py", None),
     ("scripts/lint/async_no_sync_blocking.py", None),
     ("scripts/lint/code_structure.py", None),

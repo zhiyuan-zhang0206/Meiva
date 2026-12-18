@@ -37,8 +37,8 @@ _OPEN = {
 
 # meiva:note
 # The CLI sends the agent as the operator typed it (here number 42): no alias lookup, no roster
-# read, no `?generation=`. Finding the agent's host and
-# placement is the host's job (`interactions/operator_routing/current_placement.py`).
+# read, no query. Finding the agent's host is the host's job
+# (`interactions/operator_routing/current_placement.py`).
 def _client(posted: list[dict[str, object]], *, post_status: int = 200) -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.url.params == httpx.QueryParams(), "the CLI pins no placement"

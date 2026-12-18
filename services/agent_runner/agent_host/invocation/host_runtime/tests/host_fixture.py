@@ -52,7 +52,6 @@ def submit_chat(writes: HostLocalWrites, content: str) -> int:
     return writes.accept(
         InboundRequest(
             AGENT,
-            0,
             OriginPrincipal("operator:fixture"),
             OperationKey(f"node-send-v2:{key}"),
             "chat",

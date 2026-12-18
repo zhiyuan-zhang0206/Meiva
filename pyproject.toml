@@ -665,9 +665,6 @@ root = "base/config/domains/tests"
 root = "base/config/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/host/db_authority/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/host/env/tests"
 
 [[tool.pyright.executionEnvironments]]
