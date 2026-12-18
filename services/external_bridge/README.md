@@ -9,8 +9,10 @@ once with that same key. Another send failure ends the wake. After two
 failures before submission, the home keeps the pending inbox item and the
 next sender derives the same key. A possibly submitted slot stays in place.
 After a successful send or when resuming a submitting slot, the sender waits
-up to 55 seconds for evidence and tolerates read failures. Admission polls
-request the latest 128 steps within a 4 MiB response budget. An incomplete read leaves admission unknown.
+up to 55 seconds for evidence and tolerates read failures. Before submission,
+the sender records the trajectory step count in the slot. Admission polls read
+from that position within a 32 MiB response budget, even after a restart.
+An incomplete read leaves admission unknown.
 
 Publication linking requires a full transcript with the admission key.
 Antigravity CLI clients are unsupported for publication linking.

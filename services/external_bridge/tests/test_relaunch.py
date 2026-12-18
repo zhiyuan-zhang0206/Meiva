@@ -20,6 +20,7 @@ _OBJ = TypeAdapter(dict[str, object])
 _CASCADE = "fixture-cascade"
 _BINDING = "a" * 32
 _AGENT = "fixture-agent"
+_ANCHOR = 4
 type Reply = tuple[int, dict[str, object]]
 type Handler = Callable[[str, dict[str, str], dict[str, object]], Awaitable[Reply]]
 
@@ -63,6 +64,8 @@ class _App:
         self.witness_misses = 0
         self.incomplete_reads = 0
         self.witness_copies = 1
+        self.appended_steps = 4
+        self.large_step_bytes = 0
         self.witness_reads = 0
         self.sent: list[str] = []
         self.witness: str | None = None
@@ -72,7 +75,10 @@ class _App:
         assert headers.get("x-codeium-csrf-token") == self.ticket
         if path.endswith("/GetConversationMetadata"):
             assert body == {"conversationId": _CASCADE}
-            return 200, {"trajectoryId": "fixture-trajectory", "numSteps": 4}
+            return 200, {
+                "trajectoryId": "fixture-trajectory",
+                "numSteps": _ANCHOR + (self.appended_steps if self.witness else 0),
+            }
         if path.endswith("/SendUserCascadeMessage"):
             key = body["clientMessageId"]
             assert isinstance(key, str)
@@ -86,7 +92,7 @@ class _App:
         if path.endswith("/GetAllCascadeTrajectories"):
             return 200, {"trajectorySummaries": {_CASCADE: {"status": "CASCADE_RUN_STATUS_IDLE"}}}
         assert path.endswith("/GetCascadeTrajectorySteps")
-        assert body["stepOffset"] == 0
+        assert body["stepOffset"] == _ANCHOR
         return self.steps_response()
 
     def steps_response(self) -> Reply:
@@ -95,12 +101,16 @@ class _App:
             return 503, {}
         if self.witness_reads <= self.witness_errors + self.incomplete_reads:
             return 200, {"steps": [{}]}
-        steps: list[dict[str, object]] = [{}, {}, {}, {}]
+        steps: list[dict[str, object]] = [
+            {} for _ in range(self.appended_steps if self.witness else 0)
+        ]
         misses = self.witness_errors + self.incomplete_reads + self.witness_misses
         if self.witness and self.reveal and self.witness_reads > misses:
-            steps[-self.witness_copies :] = [
+            steps[: self.witness_copies] = [
                 {"userInput": {"clientMessageId": self.witness}} for _ in range(self.witness_copies)
             ]
+        if self.large_step_bytes:
+            steps[-1] = {"userInput": {"items": [{"text": "x" * self.large_step_bytes}]}}
         return 200, {"steps": steps}
 
 
@@ -205,13 +215,24 @@ async def _wait_for_ack(home: _Home, slot: Path) -> None:
             await asyncio.sleep(0.02)
 
 
-@pytest.mark.parametrize("phase", ["accepted", "submitting"])
+@pytest.mark.parametrize(
+    ("phase", "appended_steps", "large_step_bytes"),
+    [
+        ("accepted", 4, 0),
+        ("submitting", 4, 0),
+        ("submitting", 129, 0),
+        ("submitting", 2, 4 * 1024 * 1024),
+    ],
+    ids=["accepted", "late-witness", "129-steps", "over-4-mib"],
+)
 async def test_relaunch_settles_existing_slot_with_rotated_credentials(
-    tmp_path: Path, phase: str
+    tmp_path: Path, phase: str, appended_steps: int, large_step_bytes: int
 ) -> None:
     home = _Home()
     first = _App("fixture-first", reveal=phase == "accepted")
     second = _App("fixture-second", reveal=True)
+    second.appended_steps = appended_steps
+    second.large_step_bytes = large_step_bytes
     record, slot = _stage(tmp_path)
     async with (
         _serve(home.rpc) as mcp_port,
@@ -230,10 +251,12 @@ async def test_relaunch_settles_existing_slot_with_rotated_credentials(
             key,
             _CASCADE,
         )
+        assert stored["step_anchor"] == _ANCHOR
 
         _register_endpoint(tmp_path, after, second.ticket)
         second.witness = key
-        if phase == "submitting":
+        late_witness = phase == "submitting" and appended_steps == 4
+        if late_witness:
             second.witness_errors = 1
             second.witness_misses = 1
         home.running = True
@@ -241,7 +264,7 @@ async def test_relaunch_settles_existing_slot_with_rotated_credentials(
             await _wait_for_ack(home, slot)
         assert home.ack_keys == [key]
         assert not second.sent
-        assert second.witness_reads == (3 if phase == "submitting" else 0)
+        assert second.witness_reads == (3 if late_witness else int(phase == "submitting"))
 
 
 @pytest.mark.parametrize(

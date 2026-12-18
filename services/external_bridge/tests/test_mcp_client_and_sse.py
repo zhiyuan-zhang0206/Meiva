@@ -19,7 +19,7 @@ from base.lm.harness.antigravity.rpc import (
     HttpAgyConversationPort,
     read_trajectory,
 )
-from services.external_bridge.cli import make_token_provider, read_recent_witness
+from services.external_bridge.cli import make_token_provider, read_submission_witness
 from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
 
@@ -309,7 +309,7 @@ class _ClientHome:
         self.sent.append(key)
         raise httpx.ReadError("App response lost")
 
-    async def witnessed(self, key: str) -> bool:
+    async def witnessed(self, key: str, _anchor: int) -> bool:
         return key in self.accepted
 
 
@@ -329,7 +329,7 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
         )
         slot = tmp_path / "send-slot.json"
         lock = tmp_path / "app.lock"
-        sender = AttachedSender(mcp, slot, lock, home.send, home.witnessed, _same_endpoint)
+        sender = AttachedSender(mcp, slot, lock, home.send, home.witnessed, _same_endpoint, _anchor)
         with pytest.raises(AdmissionUncertainError):
             await sender.sweep()
         assert home.pending and slot.exists()
@@ -339,7 +339,9 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
         with pytest.raises(httpx.ReadError):
             await sender.sweep()
         assert not home.pending and slot.exists()
-        restarted = AttachedSender(mcp, slot, lock, home.send, home.witnessed, _same_endpoint)
+        restarted = AttachedSender(
+            mcp, slot, lock, home.send, home.witnessed, _same_endpoint, _anchor
+        )
         await restarted.sweep()
         assert home.sent == [key, key]
         assert not slot.exists()
@@ -354,6 +356,10 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
 
 async def _same_endpoint() -> None:
     return None
+
+
+async def _anchor() -> int:
+    return 0
 
 
 async def _running() -> AttachedRunStatus:
@@ -404,7 +410,7 @@ async def test_advisory_status_failure_does_not_cancel_inbox_send(
         )
         slot = tmp_path / "send-slot.json"
         sender = AttachedSender(
-            mcp, slot, tmp_path / "app.lock", send, home.witnessed, _same_endpoint
+            mcp, slot, tmp_path / "app.lock", send, home.witnessed, _same_endpoint, _anchor
         )
         async with asyncio.TaskGroup() as tasks:
             task = tasks.create_task(sender.run(read_status=read_status))
@@ -458,7 +464,7 @@ async def test_empty_status_token_does_not_cancel_inbox_send(tmp_path: Path) -> 
         )
         slot = tmp_path / "send-slot.json"
         sender = AttachedSender(
-            mcp, slot, tmp_path / "app.lock", send, home.witnessed, _same_endpoint
+            mcp, slot, tmp_path / "app.lock", send, home.witnessed, _same_endpoint, _anchor
         )
         async with asyncio.TaskGroup() as tasks:
             task = tasks.create_task(sender.run(read_status=read_status))
@@ -502,7 +508,7 @@ async def test_healthy_restart_sends_head_after_two_pre_submit_failures(
         )
         path = tmp_path / "slot.json"
         lock = tmp_path / "lock"
-        sender = AttachedSender(mcp, path, lock, fail_send, home.witnessed, rediscover)
+        sender = AttachedSender(mcp, path, lock, fail_send, home.witnessed, rediscover, _anchor)
         with pytest.RaisesGroup(pytest.RaisesExc(AdmissionUncertainError, match="wake exhausted")):
             await asyncio.wait_for(sender.run(read_status=_running), 4)
         first, second = attempted
@@ -510,21 +516,23 @@ async def test_healthy_restart_sends_head_after_two_pre_submit_failures(
         assert discovery == 1
         assert not path.exists() and not home.ack_keys and home.pending
 
-        restarted = AttachedSender(mcp, path, lock, healthy_send, home.witnessed, rediscover)
+        restarted = AttachedSender(
+            mcp, path, lock, healthy_send, home.witnessed, rediscover, _anchor
+        )
         await restarted.sweep()
     assert recovered == [first]
     assert home.ack_keys == [first]
     assert not path.exists()
 
 
-async def test_witness_reads_only_a_bounded_recent_tail_of_a_long_session() -> None:
-    count, recent = 6_300, 128
+async def test_witness_reads_only_the_submission_range_of_a_long_session() -> None:
+    count, anchor = 6_300, 6_299
     steps = [
         {"userInput": {"clientMessageId": f"item-{idx}", "items": [{"text": "x" * 3_800}]}}
         for idx in range(count)
     ]
     full_wire = json.dumps({"trajectory": {"steps": steps}, "numTotalSteps": count}).encode()
-    tail_wire = json.dumps({"steps": steps[-recent:]}).encode()
+    tail_wire = json.dumps({"steps": steps[anchor:]}).encode()
     metadata_wire = json.dumps({"trajectoryId": "fixture-trajectory", "numSteps": count}).encode()
     reads: list[int] = []
 
@@ -537,7 +545,7 @@ async def test_witness_reads_only_a_bounded_recent_tail_of_a_long_session() -> N
         assert request.url.path.endswith("/GetCascadeTrajectorySteps")
         assert args == {
             "cascadeId": "cascade",
-            "stepOffset": count - recent,
+            "stepOffset": anchor,
             "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_FULL",
             "disableRehydration": True,
         }
@@ -545,14 +553,42 @@ async def test_witness_reads_only_a_bounded_recent_tail_of_a_long_session() -> N
         return httpx.Response(200, content=tail_wire)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
-        assert await read_recent_witness(
+        assert await read_submission_witness(
             AntigravityServer("127.0.0.1:8200", "fixture-ticket"),
             "cascade",
             f"item-{count - 1}",
+            anchor,
             http,
         )
     assert reads == [len(metadata_wire), len(tail_wire)]
-    assert len(full_wire) > 24_000_000 and sum(reads) < 500_000
+    assert len(full_wire) > 24_000_000 and sum(reads) < 4_000
+
+
+@pytest.mark.parametrize(
+    ("metadata", "response", "expected"),
+    [
+        ({"trajectoryId": "fixture"}, {}, None),
+        ({"trajectoryId": "fixture", "numSteps": 0}, {}, None),
+        ({"trajectoryId": "fixture", "numSteps": 0}, {"steps": []}, False),
+    ],
+    ids=["no-count", "no-steps", "explicit-empty"],
+)
+async def test_witness_requires_explicit_step_count_and_steps(
+    metadata: dict[str, object], response: dict[str, object], expected: bool | None
+) -> None:
+    def wire(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/GetConversationMetadata"):
+            return httpx.Response(200, json=metadata)
+        assert request.url.path.endswith("/GetCascadeTrajectorySteps")
+        return httpx.Response(200, json=response)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
+        assert (
+            await read_submission_witness(
+                AntigravityServer("127.0.0.1:8200", "fixture-ticket"), "cascade", "id", 0, http
+            )
+            is expected
+        )
 
 
 class _DelayedAdmission:
@@ -613,13 +649,20 @@ async def test_attached_sender_waits_for_admission_after_app_success(
         async def send(text: str, key: str) -> object:
             return await port.send_user_message("cascade", text, client_message_id=key)
 
-        async def witnessed(key: str) -> bool:
+        async def witnessed(key: str, _anchor: int) -> bool:
             trajectory = await read_trajectory(server, "cascade", client=connect)
             return trajectory.client_message_ids().count(key) == 1
 
         slot = tmp_path / "send-slot.json"
         sender = AttachedSender(
-            mcp, slot, tmp_path / "app.lock", send, witnessed, _same_endpoint, admission_wait_s=2.5
+            mcp,
+            slot,
+            tmp_path / "app.lock",
+            send,
+            witnessed,
+            _same_endpoint,
+            _anchor,
+            admission_wait_s=2.5,
         )
         if reveal:
             await sender.sweep()

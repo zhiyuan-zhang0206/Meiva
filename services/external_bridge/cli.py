@@ -31,8 +31,7 @@ from .core.attached_sender import AttachedSender
 from .core.mcp_client import McpStreamableClient
 
 _log = logging.getLogger(__name__)
-_WITNESS_TAIL_STEPS = 128
-_WITNESS_TAIL_BYTES = 4 * 1024 * 1024
+_WITNESS_RANGE_BYTES = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,9 +169,9 @@ def _scan_witness(steps: object, expected: int, key: str) -> bool | None:
     return found
 
 
-async def read_recent_witness(
-    server: AntigravityServer, cascade: str, key: str, http: httpx.AsyncClient
-) -> bool | None:
+async def _read_step_count(
+    server: AntigravityServer, cascade: str, http: httpx.AsyncClient
+) -> int | None:
     metadata = await antigravity_rpc_async(
         "GetConversationMetadata",
         {"conversationId": cascade},
@@ -181,7 +180,7 @@ async def read_recent_witness(
         client=http,
         max_bytes=64 * 1024,
     )
-    total = metadata.get("numSteps", 0)
+    total = metadata.get("numSteps")
     trajectory_id = metadata.get("trajectoryId")
     if (
         type(total) is not int
@@ -190,21 +189,29 @@ async def read_recent_witness(
         or not trajectory_id
     ):
         return None
-    offset = max(0, total - _WITNESS_TAIL_STEPS)
-    tail = await antigravity_rpc_async(
+    return total
+
+
+async def read_submission_witness(
+    server: AntigravityServer, cascade: str, key: str, anchor: int, http: httpx.AsyncClient
+) -> bool | None:
+    total = await _read_step_count(server, cascade, http)
+    if total is None or total < anchor:
+        return None
+    result = await antigravity_rpc_async(
         "GetCascadeTrajectorySteps",
         {
             "cascadeId": cascade,
-            "stepOffset": offset,
+            "stepOffset": anchor,
             "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_FULL",
             "disableRehydration": True,
         },
         server=server,
         timeout=8,
         client=http,
-        max_bytes=_WITNESS_TAIL_BYTES,
+        max_bytes=_WITNESS_RANGE_BYTES,
     )
-    return _scan_witness(tail.get("steps", []), total - offset, key)
+    return _scan_witness(result.get("steps"), total - anchor, key)
 
 
 @dataclass(slots=True)
@@ -230,10 +237,16 @@ class _CascadeConnection:
         )
         return await port.send_user_message(self.cascade, text, client_message_id=key)
 
-    async def witnessed(self, key: str) -> bool | None:
+    async def read_step_count(self) -> int:
+        count = await _read_step_count(await self._endpoint(), self.cascade, self.http)
+        if count is None:
+            raise ValueError("The app did not report a trajectory step count before submission")
+        return count
+
+    async def witnessed(self, key: str, anchor: int) -> bool | None:
         server = await self._endpoint()
         try:
-            return await read_recent_witness(server, self.cascade, key, self.http)
+            return await read_submission_witness(server, self.cascade, key, anchor, self.http)
         except (OSError, httpx.HTTPError, RuntimeError, ValueError):
             self.server = None
             raise
@@ -282,6 +295,7 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
             delivery.send,
             delivery.witnessed,
             delivery.reconnect,
+            delivery.read_step_count,
         ).run(read_status=status.read_status)
 
 

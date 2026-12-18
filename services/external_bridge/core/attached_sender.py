@@ -43,6 +43,7 @@ class SendSlot(BaseModel):
     inbox_id: int = Field(gt=0)
     native_key: str
     cascade_id: str
+    step_anchor: int = Field(ge=0)
     phase: Literal["submitting", "accepted"]
 
 
@@ -63,8 +64,9 @@ class AttachedSender:
     slot_path: Path
     lock_path: Path
     send: Callable[[str, str], Awaitable[object]]
-    witnessed: Callable[[str], Awaitable[bool | None]]
+    witnessed: Callable[[str, int], Awaitable[bool | None]]
     rediscover: Callable[[], Awaitable[None]]
+    read_step_count: Callable[[], Awaitable[int]]
     admission_wait_s: float = field(default=_ADMISSION_WAIT_S, kw_only=True)
 
     def _binding(self) -> str:
@@ -87,7 +89,7 @@ class AttachedSender:
             async with asyncio.timeout(self.admission_wait_s):
                 while True:
                     try:
-                        found = await self.witnessed(slot.native_key)
+                        found = await self.witnessed(slot.native_key, slot.step_anchor)
                     except _APP_ERRORS as error:
                         _log.debug("App admission read failed (%s)", type(error).__name__)
                     else:
@@ -112,48 +114,60 @@ class AttachedSender:
             _ = await self._observe_admission(slot)
         await self._ack(slot)
 
-    async def _send_wake(self, text: str, slot: SendSlot) -> None:
-        try:
-            _ = await self.send(text, slot.native_key)
-        except _APP_ERRORS as first_error:
-            before_submit = isinstance(first_error, _PRE_SUBMIT_ERRORS)
-            if before_submit:
-                # The home still has the head. Its operation deterministically yields this key.
-                self._clear_slot()
-            await self.rediscover()
-            if await self._observe_admission(slot, allow_absence=True):
-                return
-            if before_submit:
-                self._save(slot)
+    async def _send_wake(self, item: _InboxItem, key: str) -> SendSlot:
+        slot: SendSlot | None = None
+        for attempt in range(2):
+            possibly_submitted = slot is not None
             try:
-                _ = await self.send(text, slot.native_key)
+                if slot is None:
+                    slot = await self._open_slot(item, key)
+                _ = await self.send(item.content, key)
             except _APP_ERRORS as error:
-                if before_submit and isinstance(error, _PRE_SUBMIT_ERRORS):
+                previous = slot
+                if (
+                    slot is not None
+                    and not possibly_submitted
+                    and isinstance(error, _PRE_SUBMIT_ERRORS)
+                ):
+                    # The home still has the head. Its operation deterministically yields this key.
                     self._clear_slot()
-                raise AdmissionUncertainError(
-                    f"App wake exhausted for inbox ID {slot.inbox_id}"
-                ) from error
-        _ = await self._observe_admission(slot)
+                    slot = None
+                if attempt == 1:
+                    raise AdmissionUncertainError(
+                        f"App wake exhausted for inbox ID {item.id}"
+                    ) from error
+                await self.rediscover()
+                if previous is not None and await self._observe_admission(
+                    previous, allow_absence=True
+                ):
+                    return previous
+            else:
+                _ = await self._observe_admission(slot)
+                return slot
+        raise AssertionError("The send wake must return or raise on its second attempt")
 
     def _clear_slot(self) -> None:
         self.slot_path.unlink()
         fsync_parent(self.slot_path)
+
+    async def _open_slot(self, item: _InboxItem, key: str) -> SendSlot:
+        slot = SendSlot(
+            binding_id=self._binding(),
+            inbox_id=item.id,
+            native_key=key,
+            cascade_id=self._cascade(),
+            step_anchor=await self.read_step_count(),
+            phase="submitting",
+        )
+        self._save(slot)
+        return slot
 
     async def _submit(self, item: _InboxItem) -> None:
         # Delimited, local app identity and durable operation distinguish an A-to-B-to-A binding.
         key = sha256(
             "\0".join(("antigravity", self._cascade(), self._binding(), item.operation_id)).encode()
         ).hexdigest()[:32]
-        slot = SendSlot(
-            binding_id=self._binding(),
-            inbox_id=item.id,
-            native_key=key,
-            cascade_id=self._cascade(),
-            phase="submitting",
-        )
-        self._save(slot)
-        await self._send_wake(item.content, slot)
-        await self._ack(slot)
+        await self._ack(await self._send_wake(item, key))
 
     async def sweep(self) -> None:
         if self.slot_path.exists():
