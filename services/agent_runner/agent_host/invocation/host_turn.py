@@ -16,8 +16,6 @@ from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.db.sqlite.agent_migration import migrate_agent_db
-from base.host.boundary.untyped import object_of
 from base.telemetry.host_telemetry import emit_turn
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
@@ -45,12 +43,18 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     validate_claim as _validate_claim,
 )
+from services.agent_runner.agent_host.invocation.host_turn_facts import (
+    end_turn_timing,
+    read_interrupt_result,
+    record_interrupt_result,
+    record_turn_output,
+    start_turn_timing,
+)
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     HostTimelineEntry as HostTimelineEntry,
 )
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     accept_steered_turn,
-    end_turn_timing,
     ensure_turn_schema,
     finish_steered_group,
     has_turn_schema,
@@ -67,7 +71,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     reserve_steered_turn,
     set_running,
     settle_turn,
-    start_turn_timing,
     steered_foreground,
     steered_turns,
     timeline_entries,
@@ -347,33 +350,14 @@ class HostTurnExecutor:
                         conn, request.agent, current, current_generation=request.routed_generation
                     )
                     stopped = record_cancel_request(conn, current)
-                _ = migrate_agent_db(conn)
-                _ = conn.execute("""
-                    CREATE TABLE IF NOT EXISTS host_interrupt_results (
-                        reason_inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox(id),
-                        stopped_inbox_id INTEGER REFERENCES host_turns(inbox_id)
-                    ) STRICT
-                    """)
-                _ = conn.execute(
-                    "INSERT INTO host_interrupt_results (reason_inbox_id, stopped_inbox_id) "
-                    "VALUES (?, ?)",
-                    (inbox_id, None if stopped is None else stopped.inbox_id),
+                record_interrupt_result(
+                    conn, inbox_id, None if stopped is None else stopped.inbox_id
                 )
                 result = stopped is not None
             else:
-                prior = object_of(
-                    conn.execute(
-                        "SELECT stopped_inbox_id FROM host_interrupt_results WHERE reason_inbox_id = ?",
-                        (inbox_id,),
-                    ).fetchone
-                )
-                match prior:
-                    case (None,):
-                        result, stopped = False, None
-                    case (int() as stopped_inbox_id,):
-                        result, stopped = True, read_turn(conn, stopped_inbox_id)
-                    case _:
-                        raise ValueError("host interrupt receipt has no original outcome")
+                stopped_inbox_id = read_interrupt_result(conn, inbox_id)
+                result = stopped_inbox_id is not None
+                stopped = None if stopped_inbox_id is None else read_turn(conn, stopped_inbox_id)
         if accepted.inserted:
             self._notify_timeline(request.agent, accepted.receipt.generation)
         self.writes.waker.wake(request.agent)
@@ -784,6 +768,7 @@ class HostTurnExecutor:
                 mode=record.result.reply_mode or "naive",
                 created_at=now,
             )
+            record_turn_output(conn, claim.inbox_id, now)
             record = replace(record, publication_id=publication.id)
         return settle_turn(conn, claim, record)
 

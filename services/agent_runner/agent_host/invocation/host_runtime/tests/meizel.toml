@@ -10,5 +10,6 @@
 "test_sdk_authority.py" = ["sdk_tool_child.py"]
 "test_sdk_process_lifetime.py" = ["sdk_tool_child.py"]
 "test_roster.py" = ["host_fixture.py"]
+"test_turn_output_times.py" = ["host_fixture.py"]
 "test_runtime_overrides.py" = ["birth_fixture.py"]
 "peer" = ["birth_fixture.py", "host_fixture.py", "sdk_tool_child.py"]
