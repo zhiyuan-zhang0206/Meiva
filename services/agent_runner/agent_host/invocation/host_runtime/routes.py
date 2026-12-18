@@ -101,7 +101,6 @@ from .interactions.timeline_turn import (
     SenderLookup,
     render_timeline_entries,
     render_turn,
-    timeline_cursor,
     with_cli_turns,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
@@ -693,8 +692,9 @@ class LocalRoutes:
             authorize,
             sender_lookup=self.sender_lookup,
             bounded=authorize is not None and descending and query.before_prior_id == "latest",
+            more=more,
         )
-        next_id = timeline_cursor(placement.rows, len(rendered.entries), more=more)
+        next_id = rendered.next_id
         cursor = "next_before_id" if descending else "next_after_id"
         prior = await prior_timeline_fields(self.writes, agent, query, next_id, authorize)
         payload: dict[str, object] = {"entries": rendered.entries, cursor: next_id, **prior}

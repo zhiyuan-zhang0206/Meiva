@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 
-from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry
+from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, PageAssembly
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
 from base.agents.messages.quote import host_chat_quote
@@ -160,13 +160,6 @@ def check_live_row(contract: type[BaseModel], row: Mapping[str, object]) -> None
         )
 
 
-def timeline_cursor(rows: Sequence[TimelineRow], shown: int, *, more: bool) -> int | None:
-    """The cursor after the `shown` rendered rows, or None at the end of the timeline."""
-    if shown == len(rows) and not more:
-        return None
-    return rows[shown - 1].entry.fact.receipt.inbox_id if shown else None
-
-
 async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -> dict[str, object]:
     reply: str | None = None
     resolve = turns.resolve_reply
@@ -188,6 +181,7 @@ async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -
 class RenderedTimeline:
     entries: list[dict[str, object]]
     leading_cli_turns: list[dict[str, object]]
+    next_id: int | None
 
 
 async def render_timeline_entries(
@@ -198,11 +192,11 @@ async def render_timeline_entries(
     authorize: HostScopeCheck | None,
     *,
     bounded: bool,
+    more: bool,
     sender_lookup: SenderLookup | None = None,
 ) -> RenderedTimeline:
     """Render the rows in page order; a bounded page stops between rows past its byte budget."""
-    entries: list[dict[str, object]] = []
-    size = 0
+    page = PageAssembly[dict[str, object], int](_LIVE_PAGE_ENTRY_BYTES if bounded else None)
     cached_lookup = None if sender_lookup is None else cache(sender_lookup)
     for row in placement.rows:
         entry = await render_timeline_entry(
@@ -213,20 +207,19 @@ async def render_timeline_entries(
                 await render_cli_turn(turns, agent, turn) for turn in row.cli_turns
             ]
         check_live_row(LiveTimelineEntry, entry)
-        if bounded:
-            size += len(json.dumps(entry).encode()) + 2
-            if entries and size > _LIVE_PAGE_ENTRY_BYTES:
-                break
-        entries.append(entry)
-        if bounded and size >= _LIVE_PAGE_ENTRY_BYTES:
+        size = len(json.dumps(entry).encode()) + 2 if bounded else 0
+        if (
+            not page.append((entry,), before=row.entry.fact.receipt.inbox_id, size=size)
+            or page.full
+        ):
             break
-    whole = len(entries) == len(placement.rows)
+    whole = len(page.entries) == len(placement.rows)
     leading = [
         await render_cli_turn(turns, agent, turn) for turn in (placement.leading if whole else ())
     ]
     for turn in leading:
         check_live_row(LiveCliTurn, turn)
-    return RenderedTimeline(entries, leading)
+    return RenderedTimeline(page.entries, leading, page.continuation(more=more or not whole))
 
 
 async def render_timeline_entry(

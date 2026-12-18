@@ -3802,7 +3802,7 @@
       },
       "LiveTimelinePage": {
         "additionalProperties": false,
-        "description": "A newest-first page; `next_before_id` is the inbox id of its last row, None at the start.",
+        "description": "Newest-first inbox groups. The continuation is the last returned inbox ID.",
         "properties": {
           "entries": {
             "items": {

@@ -6,6 +6,8 @@ One definition for both sides: the host checks every row it serves against these
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -108,7 +110,7 @@ class LivePriorMessage(_Row):
 
 
 class LiveTimelinePage(_Row):
-    """A newest-first page; `next_before_id` is the inbox id of its last row, None at the start."""
+    """Newest-first inbox groups. The continuation is the last returned inbox ID."""
 
     entries: tuple[LiveTimelineEntry, ...]
     next_before_id: InboxId | None
@@ -116,3 +118,28 @@ class LiveTimelinePage(_Row):
     server_now: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     prior_messages: tuple[LivePriorMessage, ...] | None = Field(default=None, exclude_if=_omitted)
     next_before_prior_id: PriorCursor | None = Field(default=None, exclude_if=_omitted)
+
+
+@dataclass(slots=True)
+class PageAssembly[Entry, Position]:
+    """Pack complete groups in source order and continue from the last group accepted."""
+
+    byte_limit: int | None
+    entries: list[Entry] = field(default_factory=list, init=False)
+    _position: Position | None = field(default=None, init=False)
+    _bytes: int = field(default=0, init=False)
+
+    @property
+    def full(self) -> bool:
+        return self.byte_limit is not None and self._bytes >= self.byte_limit
+
+    def append(self, group: Sequence[Entry], *, before: Position, size: int) -> bool:
+        total = self._bytes + size
+        if self.entries and self.byte_limit is not None and total > self.byte_limit:
+            return False
+        self.entries.extend(group)
+        self._position, self._bytes = before, total
+        return True
+
+    def continuation(self, *, more: bool) -> Position | None:
+        return self._position if more else None

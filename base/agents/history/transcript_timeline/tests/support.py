@@ -48,7 +48,7 @@ def generation(text: str, index: int) -> str:
 
 
 def write(path: Path, text: str) -> RecordFile:
-    path.write_text(text)
+    _ = path.write_text(text)
     return RecordFile(path)
 
 
@@ -62,6 +62,7 @@ def window(
     anchor: int | None = None,
     unread: UnreadRows | None = None,
     floor: int = 0,
+    native_session: bool = False,
 ) -> Window:
     return read_window(
         file,
@@ -74,6 +75,7 @@ def window(
         load_sent=lambda _until, _wanted: dict(sent or {}),
         unread=unread if unread is not None else UnreadRows(),
         floor=floor,
+        native_session=native_session,
     )
 
 
