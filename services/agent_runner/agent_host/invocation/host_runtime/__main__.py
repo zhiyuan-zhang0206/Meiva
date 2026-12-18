@@ -8,7 +8,7 @@ import secrets
 import signal
 import sqlite3
 import sys
-from collections.abc import Mapping
+from collections.abc import Coroutine, Mapping
 from datetime import UTC
 from pathlib import Path
 
@@ -16,15 +16,18 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.system_zone import system_timezone as system_timezone_of
 from base.clock.system_zone import zone_name
+from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.write import verify_sqlite_version
 from base.host.db_authority.unit import UnitCapabilityError
 from base.host.env.boot_policy import serve_flag
 from base.host.env.bootstrap import launcher_context
 from base.host.env.dotenv_boot import load_meiva_env
+from base.host.exit_codes import hard_exit
 from base.host.net.auth import new_session_id
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.log import guard_default_logging
 from base.native_process.loaded_commit import LoadedCommit
+from base.native_process.os_platform import DAEMON_FD_LIMIT, raise_fd_limit
 from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
@@ -50,6 +53,8 @@ from .serve.host_process import HostProcess
 from .serve.process import serve_host
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
+
+_log = logging.getLogger(__name__)
 
 
 class _HostArguments(argparse.Namespace):
@@ -100,6 +105,30 @@ async def _run(instance: HeldInstanceLock, process: HostProcess) -> None:
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
             _ = loop.remove_signal_handler(sig)
+
+
+def run_to_exit_code(serving: Coroutine[object, object, None]) -> int:
+    """Run the host's serving coroutine to its end; return the code the process exits with.
+
+    `asyncio.Runner`, not `asyncio.run`: closing the loop waits up to CPython's 300-second
+    `THREAD_JOIN_TIMEOUT` for the default executor, and interpreter teardown then joins its
+    workers without a bound. A host whose serving failed has already closed every listener, so
+    that wait is a live process serving nothing (office-air, 2026-12-18: roster reads still
+    ran in the executor). The runner is never closed; after the drain the caller leaves through
+    `hard_exit`, like the other daemons (`base.daemon.shutdown`).
+    """
+    runner = asyncio.Runner()
+    code = 0
+    try:
+        runner.run(serving)
+    except Exception:
+        _log.exception("Agent Host serving failed")
+        code = 1
+    failures = cancel_and_drain(runner)
+    if failures:
+        _log.error("Agent Host loop tasks failed while draining: %r", failures)
+        code = 1
+    return code
 
 
 def _runner_provider_environment(
@@ -244,9 +273,7 @@ def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> 
             run_subprocess=default_run_subprocess,
         )
     except Exception:
-        logging.getLogger(__name__).warning(
-            "Failed to reap stale deploy launchd plists", exc_info=True
-        )
+        _log.warning("Failed to reap stale deploy launchd plists", exc_info=True)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -292,6 +319,7 @@ def main() -> None:
     args = _HostArguments()
     _ = build_arg_parser().parse_args(namespace=args)
     logging.basicConfig(level=logging.INFO)
+    _log.info("Open-file soft limit: %d", raise_fd_limit(DAEMON_FD_LIMIT))
     home = require_directory(args.home)
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
     system_timezone = system_timezone_of(
@@ -328,7 +356,7 @@ def main() -> None:
             HostRegistry(home, darwin=sys.platform == "darwin", now=clock.now), args.config
         )
         if imported.imported:
-            logging.getLogger(__name__).info("Imported the host.json Agent registry: %s", imported)
+            _log.info("Imported the host.json Agent registry: %s", imported)
             config = apply_external_runtime_overrides(
                 read_config(args.config, home=home),
                 issuer_url=args.external_mcp_issuer_url,
@@ -395,9 +423,10 @@ def main() -> None:
                 read_host_json(args.config, home=home)
             ),
         )
-        asyncio.run(_run(instance, process))
+        code = run_to_exit_code(_run(instance, process))
     finally:
         instance.close()
+    hard_exit(code)
 
 
 if __name__ == "__main__":

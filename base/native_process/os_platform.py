@@ -70,10 +70,19 @@ def is_linux() -> bool:
     return Platform.current().system == "linux"
 
 
-def raise_fd_limit(desired: int) -> None:
-    """Raise this process's soft RLIMIT_NOFILE toward `desired` (best-effort).
+# The open-file soft limit a long-lived daemon asks for at start. launchd starts a job at a
+# soft limit of 256 (`launchctl limit maxfiles`), too few for a busy Agent Host: its sockets,
+# child pipes and the agent databases its roster reads open one after another. One host failed on
+# office-air's host failed on SQLite's "unable to open database file", what an open past
+# the limit reports. 10240 is macOS's OPEN_MAX, which `setrlimit` accepts under an unlimited
+# hard limit; where the hard limit is lower (Linux), the raise stops at it.
+DAEMON_FD_LIMIT = 10240
 
-    A process launched from launchd can inherit a low (256) fd ceiling.
+
+def raise_fd_limit(desired: int) -> int:
+    """Raise this process's soft RLIMIT_NOFILE toward `desired`; return the soft limit in force.
+
+    The raise never passes the hard limit and never lowers a soft limit already higher.
     """
     import resource
 
@@ -81,6 +90,8 @@ def raise_fd_limit(desired: int) -> None:
     ceiling = desired if hard == resource.RLIM_INFINITY else min(desired, hard)
     if soft < ceiling:
         resource.setrlimit(resource.RLIMIT_NOFILE, (ceiling, hard))
+        return ceiling
+    return soft
 
 
 def pty_max(*, macos: bool | None = None) -> int | None:

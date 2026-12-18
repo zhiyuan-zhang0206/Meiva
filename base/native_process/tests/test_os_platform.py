@@ -6,6 +6,7 @@ The primary-disk-path probe samples the macOS data volume or the POSIX root.
 from __future__ import annotations
 
 import io
+import resource
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from base.native_process.os_platform import (
+    DAEMON_FD_LIMIT,
     Platform,
     ensure_line_buffered_stdio,
     primary_disk_path,
@@ -61,6 +63,24 @@ class TestPtyMax:
         value = pty_max()
         assert isinstance(value, int)
         assert value > 0
+
+
+def test_a_daemon_started_at_launchds_256_files_raises_its_own_limit() -> None:
+    """The 2026-12-18 office-air host ran at launchd's 256-descriptor soft limit until SQLite
+    could no longer open a database. A fresh process lowered to 256 must end at the daemon
+    target (or the hard limit below it), and a later smaller request must not lower it."""
+    _soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = DAEMON_FD_LIMIT if hard == resource.RLIM_INFINITY else min(DAEMON_FD_LIMIT, hard)
+    repo_root = str(Path(__file__).resolve().parents[3])
+    result = subprocess.run(  # noqa: S603 — this interpreter, a fixed child script
+        [sys.executable, str(_CHILD), "raises_launchd_fd_limit", repo_root],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == [str(target)] * 3
 
 
 class TestEnsureLineBufferedStdio:
