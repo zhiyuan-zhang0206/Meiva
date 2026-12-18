@@ -172,17 +172,10 @@ class ConfigAuthority:
             "neighbors_default_limit",
             "ops_concurrency",
             "shell_capture_default_lines",
-            "telemetry_otlp_port",
             "web_deepseek_max_results",
             "web_max_search_results",
         ],
     ) -> int: ...
-
-    @overload
-    def service_field_value(
-        self,
-        name: Literal["trace_enabled",],
-    ) -> bool: ...
 
     @overload
     def service_field_value(self, name: str) -> object: ...

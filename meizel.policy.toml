@@ -463,7 +463,6 @@ pure-third-party = [
     "loguru",
     "mcp",
     "meizel",
-    "opentelemetry",
     "ormsgpack",
     "pydantic",
     "pydantic_core",

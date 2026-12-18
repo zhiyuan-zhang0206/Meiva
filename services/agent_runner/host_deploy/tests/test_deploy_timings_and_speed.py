@@ -23,7 +23,6 @@ from services.agent_runner.host_deploy.deploy_inputs import (
 from services.agent_runner.host_deploy.deploy_timings import (
     StageRecorder,
     configure_deploy_logging,
-    emit_stage_telemetry,
     merge_into_status,
     summarize_timings,
 )
@@ -70,7 +69,6 @@ def _recorder(
         monotonic=_Ticker(),
         status_path=tmp_path / "state" / "deploy-runs" / "rel-x.json",
         echo=None if echo is None else echo.append,
-        telemetry=lambda _rid, _rec: None,
     )
 
 
@@ -162,23 +160,6 @@ def test_merge_into_status_replaces_same_stage_and_sums_timings(tmp_path: Path) 
     assert doc is not None
     assert len(_stages_of(doc)) == 2
     assert summarize_timings(rec.stages()) == {"bundle_fetch_s": 3.0}
-
-
-def test_telemetry_emission_is_fail_open(tmp_path: Path) -> None:
-    broken: dict[str, object] = {
-        "leg": "prepare"
-    }  # missing keys -> the emitter must swallow the KeyError
-    emit_stage_telemetry("rel-x", broken)
-    rec = StageRecorder(
-        release_id="rel-x",
-        leg="prepare",
-        clock=lambda: _NOW,
-        monotonic=_Ticker(),
-        status_path=tmp_path / "rel-x.json",
-    )
-    with rec.stage("extract"):
-        pass  # default sink: no SDK collector configured -> no error, no hang
-    assert deploy_timings.install_otlp_exporter_if_configured({})() is None
 
 
 def test_configure_deploy_logging_uses_utc_iso_timestamps(

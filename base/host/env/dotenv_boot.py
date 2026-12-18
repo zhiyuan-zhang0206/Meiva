@@ -354,11 +354,7 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
 
     # `_force_also` is force-if-declared, never dropped when undeclared:
     # - the per-unit health ports and the gateway URL series: host-scope facts
-    #   whose dynamic values (e2e, co-located units) arrive by env alone;
-    # - the tempo URLs: converge bakes them into rendered artifacts while
-    #   session children receive host-scope facts by forward, so a stale parent
-    #   re-rendered the old target (2026-09-14, up{job="tempo"}=0 for ~14 min;
-    #   an earlier task).
+    #   whose dynamic values (e2e, co-located units) arrive by env alone.
     # MEIVA_CLUSTER_SECRET is an ordinary cluster-scope key: only the gateway's
     # `.env` declares it, so a remote unit drops an inherited copy.
     _force_also = {
@@ -367,8 +363,6 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
         "MEIVA_GATEWAY_PORT",
         "MEIVA_GATEWAY_HEALTH_URL",
         "MEIVA_FRONTEND_HEALTHCHECK_URL",
-        "MEIVA_TELEMETRY_TEMPO_QUERY_URL",
-        "MEIVA_TELEMETRY_TEMPO_ENDPOINT",
     } | set(health_port_env_aliases().values())
     file_vals = {
         **_dotenv_values(home / ".env", env, override=True),

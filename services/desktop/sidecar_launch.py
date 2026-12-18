@@ -3,10 +3,7 @@
 # the command line: the machine the unit serves. Every other tunable of these sidecars is a
 # constant in the module that uses it.
 #
-# `--otlp-endpoint` is still accepted and its value is not read: the host deploy renders it into a
-# desktop unit whose environment names `MEIVA_TELEMETRY_OTLP_ENDPOINT`
-# (`scripts/host_ops/host_deploy/sidecar_units.py`), and a unit started with an unknown flag would
-# not start. The flag goes when the deploy stops rendering it.
+# Existing plists may still include the ignored collector flag during a release restart.
 # meiva:link services/desktop/browser/docs/operations.md
 
 from __future__ import annotations

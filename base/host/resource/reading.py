@@ -3,13 +3,7 @@
 # reading, how `pmset -g batt` text becomes battery fields and how the figures psutil returns
 # become the displayed sample. `sample.py` reads psutil and `pmset`, and its caller names the
 # instant the reading is stamped with.
-#
-# The host metrics live in Prometheus, scraped by the per-machine OTel Collector sidecar's
-# `host_metrics` receiver, and Prometheus is the ONE time-series store: a second retained history
-# would be a second answer to "what was the CPU on machine X" that drifts from the first. What
-# survives here is the degraded answer, the reading `meiva status` and the status page must still
-# show on a deployment where the LGTM backend is down or was never deployed. It is a live one-shot
-# sample and nothing is kept between calls.
+# Status reads one live sample per request.
 
 from __future__ import annotations
 

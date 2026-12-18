@@ -91,8 +91,8 @@ def test_lite_fields_match_the_registry() -> None:
     reg = build_registry()
     assert LITE_FIELDS, "the boot-path index must not be empty"
     for name, row in LITE_FIELDS.items():
-        assert isinstance(row, tuple) and len(row) == 6
-        domain, alias, kind, default_kind, literal, check = row
+        assert isinstance(row, tuple) and len(row) == 5
+        domain, alias, kind, default_kind, literal = row
         assert domain == reg[name].domain
         assert alias == field_alias(name)
         assert kind in {"str", "int", "float", "bool", "bool_or_none", "path", "csv_str_list"}
@@ -100,9 +100,7 @@ def test_lite_fields_match_the_registry() -> None:
             "literal",
             "none",
             "factory_empty_list",
-            "otel_endpoint_from_port",
         }
-        assert check in {None, "port", "eval_allowlist", "user_delivery"}
         if default_kind == "literal":
             assert literal == cast(FieldInfo, reg[name].info).default
 

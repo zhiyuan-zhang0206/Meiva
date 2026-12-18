@@ -51,22 +51,12 @@ def _parse_int(raw: str) -> int:
     raise ValueError("not an integer")
 
 
-# meiva:note
-# Mirror of telemetry_otlp_port's Field(ge=1, le=65535).
-def _check_port(alias: str, value: FieldValue) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
-        raise ValueError(f"{alias}={value!r} must be a TCP port between 1 and 65535")
-
-
-_CHECKS = {
-    "port": _check_port,
-}
 _PARSE_KINDS = frozenset({"str", "int", "float", "bool", "bool_or_none", "path", "csv_str_list"})
 
 
 # meiva:note
 # Coerce one env value to the field's type — ValueError on a bad value.
-def parse_field(name: str, alias: str, kind: str, check: str | None, raw: str) -> FieldValue:
+def parse_field(name: str, alias: str, kind: str, raw: str) -> FieldValue:
     if kind not in _PARSE_KINDS:
         raise ValueError(f"unknown parse kind {kind!r}")
     try:
@@ -87,6 +77,4 @@ def parse_field(name: str, alias: str, kind: str, check: str | None, raw: str) -
             f"{alias}={raw!r} is not a valid {kind} for config field {name!r} "
             f"(boot-lite parse; the field type is declared in base/config/)"
         ) from exc
-    if check is not None:
-        _CHECKS[check](alias, value)
     return value

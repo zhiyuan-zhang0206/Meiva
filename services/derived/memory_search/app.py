@@ -8,9 +8,7 @@ and the gateway talk to it over HTTP). Every mutation persists the npz before re
 `GET /stats` is the one non-protocol endpoint: current chunk rows plus the
 duration of the most recent npz save — the ops surface for the memory-search
 row-growth monitoring. A lifespan background task samples the same two
-numbers every 60s and emits them as a `memory_search_stats` telemetry
-event, so they reach Prometheus through the existing OTLP path under this
-process's own job label (the `service_started` series rides the same path).
+numbers every 60s and emits them as a `memory_search_stats` local log event.
 
 Binds loopback only (the daemon passes host="127.0.0.1") — a strictly local
 service; no LAN port is opened.

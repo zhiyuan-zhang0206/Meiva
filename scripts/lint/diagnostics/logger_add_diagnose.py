@@ -17,8 +17,7 @@ loguru's `diagnose` defaults to `True`. With it on, `logger.exception(...)`
 and `logger.opt(exception=exc)` render every local variable in the failing
 traceback's frames into the log record. A frame that happens to hold a secret
 — a DSN with an embedded password, a bearer token, a DB credential — puts that
-secret in plaintext into whatever the sink writes: a log file, the systemd
-journal, or the telemetry pipeline that mirrors into Loki. An independent
+secret in plaintext into the sink's output. An independent
 review reproduced this concretely: `psycopg.connect("postgresql://u:PASSWORD@...")`
 failing and logged with `logger.exception` puts PASSWORD in the sink output.
 

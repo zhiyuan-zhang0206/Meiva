@@ -119,15 +119,6 @@ def test_two_real_models_keep_stable_views_overlays_and_live_readers() -> None:
         facade.set_field("labeler_model", previous_legacy_model)
 
 
-def test_lite_derived_default_uses_its_owner() -> None:
-    first, second = ConfigBoot(), ConfigBoot()
-    first.set_field("telemetry_otlp_port", 3101)
-    second.set_field("telemetry_otlp_port", 3102)
-    assert first.view.observability.telemetry_otlp_endpoint == "http://127.0.0.1:3101"
-    assert second.view.observability.telemetry_otlp_endpoint == "http://127.0.0.1:3102"
-    assert (first.is_full(), second.is_full()) == (False, False)
-
-
 def test_profile_rejection_remains_lazy_and_instance_local(tmp_path: Path) -> None:
     limited = ConfigBoot(
         environment={"MEIVA_HOME": str(tmp_path), "MEIVA_PROCESS_PROFILE": "runner"}
@@ -135,10 +126,10 @@ def test_profile_rejection_remains_lazy_and_instance_local(tmp_path: Path) -> No
     limited.boot()
     complete = ConfigBoot(environment={"MEIVA_HOME": str(tmp_path)})
     complete.boot()
-    assert not limited.view.has_domain("alerts")
-    assert complete.view.has_domain("alerts")
+    assert not limited.view.has_domain("display")
+    assert complete.view.has_domain("display")
     with pytest.raises(AttributeError, match="profile"):
-        _ = limited.view.alerts
+        _ = limited.view.display
     assert not limited.is_full()
 
 
@@ -221,11 +212,11 @@ def test_deferred_boot_profile_probes_prepare_without_full_build(
     if probe == "profile":
         assert owner.view.profile == "agent"
     else:
-        assert not owner.view.has_domain("alerts")
+        assert not owner.view.has_domain("display")
     assert owner.boot_state()["prepared"]
     assert owner.view.profile == "agent"
     assert owner.view.has_domain("lm")
-    assert not owner.view.has_domain("alerts")
+    assert not owner.view.has_domain("display")
     assert not owner.is_full()
 
 
@@ -256,8 +247,8 @@ def test_skip_agent_profile_selects_deferred_authority_for_other_domains(
         )
     assert builds == 0
     assert not owner.is_full()
-    value = authority.service_field_value("grafana_admin_password")
+    value = authority.service_field_value("timeline_default_limit")
     assert builds == 1
-    assert authority.service_field_value("grafana_admin_password") == value
+    assert authority.service_field_value("timeline_default_limit") == value
     assert builds == 1
     assert not owner.is_full()

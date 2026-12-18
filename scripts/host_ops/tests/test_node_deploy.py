@@ -57,7 +57,7 @@ def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
     raw_plist = deployer.render_plist(
         entry_script=entry_script,
         meiva_home=user_home / ".meiva",
-        extra_env={"MEIVA_OTEL_ENDPOINT": "http://127.0.0.1:4319"},
+        extra_env={"MEIVA_TEST_EXTRA": "http://127.0.0.1:4319"},
         extra_args=("--browser-port", "8280"),
     )
     parsed = _OBJ.validate_python(plistlib.loads(raw_plist))
@@ -68,7 +68,7 @@ def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
     assert isinstance(env_vars, dict) and isinstance(prog_args, list)
     assert env_vars["HOME"] == str(user_home.resolve())
     assert env_vars["MEIVA_HOME"] == str((user_home / ".meiva").resolve())
-    assert env_vars["MEIVA_OTEL_ENDPOINT"] == "http://127.0.0.1:4319"
+    assert env_vars["MEIVA_TEST_EXTRA"] == "http://127.0.0.1:4319"
     assert prog_args[-2:] == ["--browser-port", "8280"]
     assert str(entry_script.resolve()) in prog_args
 

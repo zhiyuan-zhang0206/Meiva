@@ -309,8 +309,7 @@ repos:
       # Ban a logger.add(...) sink that does not explicitly pass diagnose=False.
       # loguru's diagnose defaults to True, so logger.exception(...) on an
       # unmarked sink renders every local variable of the failing frames (DSNs,
-      # tokens, passwords) into the sink's output — file, journal, and the
-      # telemetry pipeline that mirrors into Loki. No inline exemption; see
+      # tokens, passwords) into the sink's output. See
       # scripts/lint/diagnostics/logger_add_diagnose.py header.
       - id: lint-logger-add-diagnose
         name: lint logger.add diagnose (no sink without diagnose=False)

@@ -34,14 +34,6 @@ dependencies = [
     "google-genai>=2.0",
     "numpy>=2.4.4",
     "pyte>=0.8.0",  # terminal emulation screen model for PTY sessions (S6 step 2)
-    "traceloop-sdk>=0.61",
-    # Imported directly by services/agent_runner/host_deploy/deploy_timings.py (deploy span
-    # export). Transitively pulled by traceloop-sdk already; declared here because we
-    # import them by name.
-    "opentelemetry-sdk>=1.30",
-    "opentelemetry-exporter-otlp-proto-http>=1.30",
-    "opentelemetry-instrumentation-fastapi==0.65b0",
-    "opentelemetry-instrumentation-httpx==0.65b0",
     "pyyaml>=6.0.3",
     "httpx[socks]>=0.28",
     # Imported directly by meiva/mcps/_oauth.py (OAuth token exchange and
@@ -407,9 +399,6 @@ asyncio_default_fixture_loop_scope = "function"
 # not a prod issue.
 filterwarnings = [
     "ignore:You should not use the .timeout. argument with the TestClient:DeprecationWarning",
-    # traceloop's own models still use pydantic v1 class-based `config`. Scoped to
-    # traceloop's module so our own class-based-config deprecations stay visible.
-    "ignore::pydantic.PydanticDeprecatedSince20:traceloop.sdk.prompts.model",
 ]
 
 [tool.coverage.run]

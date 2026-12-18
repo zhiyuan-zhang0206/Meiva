@@ -125,10 +125,10 @@ class GeneralSettings(EnvSettings):
     )
 
     machine_serve_observability_station: bool | None = Field(
-        title="Run observability services on this machine",
+        title="Legacy observability station role",
         default=None,
         alias="MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION",
-        description="Whether this host serves the observability-station capability (owns the native LGTM observability backends — the declarative form of the `$MEIVA_HOME/lgtm-host` marker). A host serves gateway and/or agent-runner and/or observability-station; at least one must be true. None = off.",
+        description="Preserves the observability-station label in machine identity and status. It starts no services.",
         json_schema_extra={
             "restart_required": "all",
             "writable": False,

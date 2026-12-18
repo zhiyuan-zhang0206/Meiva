@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -48,8 +47,6 @@ class CodexConfig:
     startup_timeout_seconds: float = 120.0
     cancel_settle_seconds: float = 5.0
     max_buffered_events: int = 256
-    otlp_endpoint: str | None = None
-    trace_enabled: bool = False
     oom_score_adj: int | None = None
     workspace_policy: CodexWorkspacePolicy | None = None
     developer_instructions: str | None = None
@@ -97,38 +94,12 @@ class CodexConfig:
         return (binary or self.binary, "app-server", "--listen", "stdio://", *overrides)
 
     def session_command(self, binary: str | None = None) -> tuple[str, ...]:
-        command = self.command(binary)
-        if self.otlp_endpoint is None:
-            return (
-                *command,
-                "-c",
-                'otel.exporter="none"',
-                "-c",
-                'otel.trace_exporter="none"',
-                "-c",
-                'otel.metrics_exporter="none"',
-            )
-        return (*command, *self._otel_args(self.otlp_endpoint.rstrip("/")))
-
-    def _otel_args(self, endpoint: str) -> tuple[str, ...]:
-        metrics = _http_exporter(endpoint, "metrics")
-        traces = _http_exporter(endpoint, "traces") if self.trace_enabled else '"none"'
         return (
+            *self.command(binary),
             "-c",
             'otel.exporter="none"',
             "-c",
-            f"otel.trace_exporter={traces}",
+            'otel.trace_exporter="none"',
             "-c",
-            f"otel.metrics_exporter={metrics}",
-            "-c",
-            "otel.log_user_prompt=false",
-            "-c",
-            "otel.log_agent_responses=false",
-            "-c",
-            "otel.log_guardian_assessments=false",
+            'otel.metrics_exporter="none"',
         )
-
-
-def _http_exporter(endpoint: str, signal: str) -> str:
-    url = json.dumps(f"{endpoint}/v1/{signal}")
-    return f'{{otlp-http = {{endpoint = {url}, protocol = "binary"}}}}'

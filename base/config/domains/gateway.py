@@ -70,22 +70,3 @@ class GatewaySettings(EnvSettings):
     @classmethod
     def _browser_origins(cls, value: list[str]) -> list[str]:
         return list(parse_browser_origins(value))
-
-    grafana_port: int = Field(
-        title="Grafana port",
-        default=3001,
-        alias="MEIVA_GRAFANA_PORT",
-        description=(
-            "Port of the co-located Grafana instance the gateway reverse-proxies "
-            "to when grafana_proxy_enabled is on. Grafana's default HTTP port is "
-            "3000; Meiva reserves 3001 so the proxy default matches a Grafana "
-            "configured to sit outside the frontend's port."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": False,
-        },
-    )
