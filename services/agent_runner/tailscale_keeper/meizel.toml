@@ -1,7 +1,0 @@
-exports = ["keeper.py"]
-
-[uses]
-"tests" = ["keeper.py"]
-
-[roots]
-"keeper.py" = { kinds = ["argv", "clock", "home", "platform"], why = "the launchd entry of the keeper reads the process home, the platform and the wall clock once, hands them to run_pass, and exits; the reconcile and health functions take everything as arguments" }

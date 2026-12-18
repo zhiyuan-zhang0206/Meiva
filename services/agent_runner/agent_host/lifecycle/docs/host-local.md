@@ -475,7 +475,9 @@ not retain.
 
 Re-submit the same operation key and content after a lost response to obtain
 the original receipt. Reusing the key for different content returns HTTP 409.
-`GET /healthz` reports the loaded image and listener identity.
+`GET /healthz` reports the loaded image and listener identity. The host uses
+the configured private network for peer traffic. The network client manages
+its own lifecycle.
 
 The loopback host inbox attributes its authenticated operator to the stable
 `operator:{cluster}` principal. This preserves the inbox operation key and its
