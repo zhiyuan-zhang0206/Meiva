@@ -18,8 +18,7 @@ from mcp import ClientSession, types
 
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
-from base.cluster.machine import GatewayAccess, MachineFacts, MachineNameMissing
-from base.cluster.machine.boot import gateway_access_from_environment
+from base.cluster.machine import MachineFacts, MachineNameMissing
 from base.host.env.boot_actions import boot_process_environment
 from base.host.env.port_table import FIXED_PORTS
 from base.log import logger
@@ -28,7 +27,6 @@ from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent, meiva_home
 from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.browser import page_lifecycle, session_restore
-from services.desktop.browser.gateway_session import GatewaySession, stop_on_signals
 from services.desktop.browser.mcp_upstream import (
     DeathReason,
     StoppingError,
@@ -39,6 +37,7 @@ from services.desktop.browser.mcp_upstream import (
     contained,
     create_upstream,
     report_daemon_exit,
+    stop_on_signals,
     upstream_watchdog,
 )
 from services.desktop.browser.page_lifecycle import (
@@ -446,9 +445,7 @@ async def _open_daemon_socket(
 
 async def _shutdown_daemon(
     *,
-    session_task: asyncio.Task[None],
     reapply_task: asyncio.Task[None] | None,
-    gateway: GatewaySession,
     tab_groups: AgentTabGroups,
     current_stack: AsyncExitStack | None,
     server: asyncio.Server,
@@ -456,10 +453,8 @@ async def _shutdown_daemon(
     sock: Path,
 ) -> None:
     logger.info("[browser-mcp] shutting down")
-    session_task.cancel()
     if reapply_task is not None:
         reapply_task.cancel()
-    gateway.cancel_one_shots()
     tab_groups.cancel_pending()
     # meiva:note
     # Two bounded steps, so the daemon may keep closing for up to
@@ -480,7 +475,6 @@ async def _serve_daemon_loop(
     browser_cdp_port: int,
     stop: asyncio.Event,
     clock: Clock,
-    gateway_access: GatewayAccess,
     default_ttl_seconds: float,
     open_upstream: Callable[[], Awaitable[tuple[ClientSession, AsyncExitStack | None]]],
     reapply_session: bool,
@@ -498,16 +492,12 @@ async def _serve_daemon_loop(
         selection_store=FileSelectionStore(selection_path(home)),
     )
     async with asyncio.TaskGroup() as tasks:
-        gateway = GatewaySession(tasks, browser_cdp_port, access=gateway_access, clock=clock)
         extension_worker = ExtensionWorker(
             browser_cdp_port,
             timers=clock,
             extension_dir=staged_extension_dir(home),
         )
         tab_groups = AgentTabGroups(browser_cdp_port, tasks, worker=extension_worker)
-        session_task = tasks.create_task(
-            contained(gateway.refresh_loop(stop), "gateway session refresh")
-        )
         reapply_task: asyncio.Task[None] | None = None
         current_stack: AsyncExitStack | None = None
         try:
@@ -539,15 +529,13 @@ async def _serve_daemon_loop(
                 ),
             )
             daemon_ref[0] = daemon
-            await _serve_generation(daemon, stop, gateway, cdp_port=browser_cdp_port, timers=clock)
+            await _serve_generation(daemon, stop, cdp_port=browser_cdp_port, timers=clock)
             report_daemon_exit(guard.reason or DeathReason.STOPPED)
             if daemon.dead.is_set():
                 raise RuntimeError("browser-mcp upstream died; explicit service restart required")
         finally:
             await _shutdown_daemon(
-                session_task=session_task,
                 reapply_task=reapply_task,
-                gateway=gateway,
                 tab_groups=tab_groups,
                 current_stack=current_stack,
                 server=server,
@@ -577,14 +565,6 @@ async def serve_with_upstream(
         browser_cdp_port=browser_cdp_port,
         stop=stop,
         clock=clock,
-        gateway_access=GatewayAccess(
-            gateway_url="",
-            cluster_secret="",
-            remote_plane=False,
-            machine_token=None,
-            launcher_profile=None,
-            gateway_home=False,
-        ),
         default_ttl_seconds=default_ttl_seconds,
         open_upstream=existing_upstream,
         reapply_session=False,
@@ -599,7 +579,6 @@ async def run(
     browser_cdp_port: int,
     connect_timeout_reader: Callable[[], float],
     clock: Clock,
-    gateway_access: GatewayAccess,
     default_ttl_seconds: float = page_lifecycle.DEFAULT_PAGE_TTL_SECONDS,
     socket_path: Path | None = None,
 ) -> None:
@@ -610,7 +589,6 @@ async def run(
         browser_cdp_port=browser_cdp_port,
         stop=stop,
         clock=clock,
-        gateway_access=gateway_access,
         default_ttl_seconds=default_ttl_seconds,
         open_upstream=lambda: create_upstream(
             browser_url, stop, connect_timeout_reader=connect_timeout_reader, explicit_pages=True
@@ -627,7 +605,6 @@ async def run(
 async def _serve_generation(
     daemon: ChromeMcpDaemon,
     stop: asyncio.Event,
-    gateway: GatewaySession,
     *,
     cdp_port: int,
     timers: Timers,
@@ -652,8 +629,6 @@ async def _serve_generation(
                 stop_pinning_new_tab_groups(cdp_port, timers=timers), "tab group auto-pin setting"
             )
         )
-        # Inject gateway session cookie when configured.
-        gateway.spawn_inject()
         try:
             await await_death_or_stop(daemon.dead, stop)
         finally:
@@ -674,13 +649,12 @@ class BrowserMcpEntryWiring:
     machine: MachineFacts
     browser_cdp_port: int
     clock: Clock
-    gateway_access: GatewayAccess
     launch: SidecarLaunch
 
 
 # meiva:note
 # Assemble the process-entry collaborators from what the launcher named (`launch`), the
-# environment the entry booted with (gateway access, clock) and the captured LoadedCommit, so
+# environment the entry booted with (its clock) and the captured LoadedCommit, so
 # `main()` wires telemetry and daemon runtime parameters from values read once.
 def build_entry_wiring(
     *,
@@ -698,7 +672,6 @@ def build_entry_wiring(
         machine=MachineFacts.of(name=launch.machine_name, role=()),
         browser_cdp_port=cdp_port,
         clock=system_clock(env),
-        gateway_access=gateway_access_from_environment(env, home=process_home),
         launch=launch,
     )
 
@@ -777,7 +750,6 @@ def main(argv: Sequence[str] | None = None) -> None:
             browser_cdp_port=wiring.browser_cdp_port,
             connect_timeout_reader=lambda: CONNECT_TIMEOUT_S,
             clock=wiring.clock,
-            gateway_access=wiring.gateway_access,
             socket_path=args.socket,
         )
     )

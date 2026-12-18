@@ -12,13 +12,7 @@ from services.desktop.browser.routing.session import RoutedBrowserSession
 def main() -> None:
     home = meiva_home()
     env = boot_process_environment(home)
-    routes = browser_routes(
-        env,
-        home=home,
-        machine_name=env.get("MEIVA_MACHINE_NAME"),
-        timers=SYSTEM_TIMERS,
-        host=Host.system(environ=env),
-    )
+    routes = browser_routes(home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=env))
 
     def browser_factory(request: BrowserRequest) -> RoutedBrowserSession:
         return RoutedBrowserSession(routes, local_request=request)

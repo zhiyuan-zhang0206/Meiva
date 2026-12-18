@@ -193,10 +193,7 @@ def direct_socket_path(
 def _local_only_routes(socket_path: Path, *, home: Path, timeout_s: float) -> BrowserRoutes:
     return BrowserRoutes(
         home=home,
-        local_machine=None,
         local_available=socket_path.exists,
-        peers=dict,
-        headers=dict,
         timers=SYSTEM_TIMERS,
         connect_timeout_s=timeout_s,
     )
@@ -229,17 +226,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
         return
     home = meiva_home()
-    env = dict(os.environ)
     asyncio.run(
         _serve(
             socket_path=chrome_mcp_socket(home, FIXED_PORTS["browser"]),
             timeout_reader=lambda: CONNECT_TIMEOUT_S,
             routes=browser_routes(
-                env,
-                home=home,
-                machine_name=env.get("MEIVA_MACHINE_NAME"),
-                timers=SYSTEM_TIMERS,
-                host=Host.system(environ=env),
+                home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=dict(os.environ))
             ),
             agent_id=agent_id,
             caller=caller,

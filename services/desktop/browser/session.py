@@ -1,39 +1,23 @@
-"""Log in and inject a gateway session cookie into the shared managed Chrome.
+"""CDP helpers over the managed Chrome's debugging port.
 
-The gateway reverse-proxies agent-served pages under auth (session cookie or
-Bearer token), so the managed browser needs its own ``meiva_session`` cookie to
-open page URLs. This module obtains an opaque server-side session through the
-gateway's normal login endpoint, then injects that returned cookie over CDP.
-
-Injection path: ``Network.setCookie`` on a page target's websocket. Chrome
-only exposes the Network domain on page targets (the browser-level target
-answers ``-32601``), so we create a throwaway ``about:blank`` tab through the
-browser-level websocket, set the cookie on it, and close it again. The cookie
-is host-only for the configured gateway URL (no Domain attribute, matching the
-login cookie), so it is never sent to any other host.
-
-Runs inside the browser-mcp daemon process, which shares the machine with
-Chrome and holds its launch-delivered runner API token (the login credential).
+The HTTP endpoints (`/json/version` and friends), the browser-level websocket URL, one
+request/answer call on an open websocket, and `Runtime.evaluate` in an attached session. Tab
+groups, auto-pin and session restore drive Chrome through these.
 """
 
 from __future__ import annotations
 
 import asyncio
-import itertools
 import json
 from collections.abc import Callable, Iterator, Mapping
-from http.cookies import SimpleCookie
 from typing import NotRequired, TypedDict
 
 import httpx
-import websockets
 from pydantic import TypeAdapter
 from websockets.asyncio.client import ClientConnection
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.net.auth import MANAGED_BROWSER_USER_AGENT, cookie_name
-from base.log import logger
 
 # meiva:note
 # CDP endpoint timeouts: Chrome is local, so these only bound a wedged browser.
@@ -79,10 +63,6 @@ class CreatedTarget(TypedDict):
     targetId: str
 
 
-class CookieSet(TypedDict):
-    success: NotRequired[bool]
-
-
 class _RemoteValue(TypedDict):
     value: NotRequired[object]
 
@@ -107,58 +87,8 @@ TARGETS = TypeAdapter(TargetList)
 LOADED = TypeAdapter(LoadedExtension)
 ATTACHED = TypeAdapter(AttachedTarget)
 CREATED = TypeAdapter(CreatedTarget)
-COOKIE_SET = TypeAdapter(CookieSet)
 EVALUATED = TypeAdapter(Evaluated)
 NOTHING = TypeAdapter(dict[str, object])
-
-
-# meiva:note
-# Validate a gateway login HTTP response and return `(cookie_name, value, expires_unix)`.
-def parse_login_cookie(
-    status_code: int,
-    set_cookie: str | None,
-    *,
-    now: int,
-) -> tuple[str, str, int]:
-    if status_code != 200:
-        raise RuntimeError(f"gateway login failed with HTTP {status_code}")
-
-    parsed = SimpleCookie()
-    if set_cookie:
-        parsed.load(set_cookie)
-    name = cookie_name()
-    morsel = parsed.get(name)
-    if morsel is None or not morsel.value:
-        raise RuntimeError("gateway login response has no session cookie")
-    raw_max_age = object_of(morsel.get, "max-age")
-    try:
-        max_age = int(raw_max_age if isinstance(raw_max_age, str) else "")
-    except ValueError as exc:
-        raise RuntimeError("gateway session cookie has invalid Max-Age") from exc
-    if max_age <= 0:
-        raise RuntimeError("gateway session cookie has invalid Max-Age")
-    return name, morsel.value, now + max_age
-
-
-async def gateway_session_login(gateway_url: str, secret: str, *, now: int) -> tuple[str, str, int]:
-    """Log in and return ``(cookie_name, value, expires_unix)``.
-
-    The login carries the managed-browser user-agent marker, so the gateway's
-    sessions list can label this session row as managed Chrome.
-    """
-    url = f"{gateway_url.rstrip('/')}/api/auth/login"
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT_S) as client:
-        response = await client.post(
-            url,
-            json={"password": secret},
-            headers={"User-Agent": MANAGED_BROWSER_USER_AGENT},
-        )
-    set_cookie = object_of(response.headers.get, "set-cookie")
-    return parse_login_cookie(
-        response.status_code,
-        set_cookie if isinstance(set_cookie, str) else None,
-        now=now,
-    )
 
 
 async def http_json(url: str) -> object:
@@ -240,63 +170,3 @@ async def cdp_evaluate(
         thrown = details.get("exception", {}).get("description") or details.get("text")
         raise RuntimeError(thrown or "the evaluation threw")
     return outcome["result"].get("value")
-
-
-async def inject_session_cookie(
-    cdp_port: int,
-    gateway_url: str,
-    secret: str,
-    *,
-    now: int,
-) -> None:
-    """Log in to the gateway and set its session cookie in managed Chrome.
-
-    The cookie is host-only for ``gateway_url`` with the same flags the login
-    flow sets (HttpOnly, SameSite=Lax, Path=/, expiry from Max-Age).
-
-    Raises RuntimeError when Chrome is unreachable or rejects the cookie.
-    """
-    name, value, expires = await gateway_session_login(gateway_url, secret, now=now)
-    ws_url = await browser_ws_url(cdp_port)
-
-    ids = itertools.count(1)  # request ids are per connection
-    async with websockets.connect(ws_url) as browser_ws:
-        # meiva:note
-        # A page target is required for the Network domain; use a throwaway
-        # about:blank tab so we never depend on (or disturb) anyone's tabs.
-        created = await cdp_call(
-            browser_ws, ids, "Target.createTarget", {"url": "about:blank"}, CREATED
-        )
-        target_id = created["targetId"]
-        try:
-            page_ws_url = f"ws://127.0.0.1:{cdp_port}/devtools/page/{target_id}"
-            async with websockets.connect(page_ws_url) as page_ws:
-                result = await cdp_call(
-                    page_ws,
-                    ids,
-                    "Network.setCookie",
-                    {
-                        "name": name,
-                        "value": value,
-                        "url": gateway_url.rstrip("/") + "/",
-                        "path": "/",
-                        "httpOnly": True,
-                        "sameSite": "Lax",
-                        "expires": expires,
-                    },
-                    COOKIE_SET,
-                )
-        finally:
-            try:
-                await cdp_call(
-                    browser_ws, ids, "Target.closeTarget", {"targetId": target_id}, NOTHING
-                )
-            except Exception:
-                logger.opt(exception=True).warning(
-                    "[browser-mcp] could not close the cookie-injection tab {}; "
-                    "it stays open in the shared Chrome",
-                    target_id,
-                )
-
-    if not result.get("success"):
-        raise RuntimeError(f"Chrome rejected the gateway session cookie: {result}")

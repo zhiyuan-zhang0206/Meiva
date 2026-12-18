@@ -3,66 +3,59 @@ from pathlib import Path
 import pytest
 
 from base.clock.tests.fakes import system_clock
+from base.host.remote_hosts import TargetResolutionError
 from services.desktop.browser.routing.session import BrowserRoutes, RoutedBrowserSession
 
 
-async def test_headless_listing_and_remote_call_preserve_caller_and_strip_host(
-    tmp_path: Path,
-) -> None:
-    received: list[tuple[str, object, object]] = []
-    identity_calls: list[str] = []
+def _routes(home: Path, *, local_available: bool) -> BrowserRoutes:
+    def identity(_method: str, _caller: str, _target: str) -> dict[str, object]:
+        pytest.fail("a refused selector must not ask the caller authority")
 
-    def identity(method: str, _caller: str, _target: str) -> dict[str, object]:
-        identity_calls.append(method)
-        return {"agent_id": 427, **({"proof": "proof-127"} if method == "issue" else {})}
-
-    async def local(_: dict[str, object]) -> object:
-        pytest.fail("headless Chrome must not dial a local socket")
-
-    async def peer(url: str, headers: object, request: object) -> object:
-        received.append((url, headers, request))
-        if request == {"method": "list_tools"}:
-            return [{"name": "take_snapshot", "inputSchema": {"type": "object"}}]
-        return {"mcp": {"content": [{"type": "text", "text": "remote"}]}, "files": {}}
-
-    routes = BrowserRoutes(
-        home=tmp_path,
-        local_machine="ubuntu",
-        local_available=lambda: False,
-        peers=lambda: {"main-mini": "https://runner.test"},
-        headers=lambda: {"Authorization": "Bearer fixture"},
+    return BrowserRoutes(
+        home=home,
+        local_available=lambda: local_available,
         timers=system_clock(),
         connect_timeout_s=2,
         verify_caller=identity,
     )
-    session = RoutedBrowserSession(routes, local_request=local, peer_request=peer)
-    session.client_agent_id = 427
-    session.browser_caller = "verified-fixture"
+
+
+async def test_local_listing_offers_the_host_argument(tmp_path: Path) -> None:
+    async def local(request: dict[str, object]) -> object:
+        assert request == {"method": "list_tools"}
+        return [{"name": "take_snapshot", "inputSchema": {"type": "object"}}]
+
+    session = RoutedBrowserSession(_routes(tmp_path, local_available=True), local_request=local)
     tools = await session.list_tools()
-    assert "host" in tools.tools[0].input_schema["properties"]
+    host = tools.tools[0].input_schema["properties"]["host"]
+    assert "ssh://<alias>" in host["description"]
+    assert "meiva://" not in host["description"]
+
+
+async def test_without_local_chrome_or_ssh_targets_the_tools_are_unavailable(
+    tmp_path: Path,
+) -> None:
+    async def local(_: dict[str, object]) -> object:
+        pytest.fail("headless Chrome must not dial a local socket")
+
+    session = RoutedBrowserSession(_routes(tmp_path, local_available=False), local_request=local)
+    with pytest.raises(RuntimeError, match="Chrome tools are unavailable"):
+        _ = await session.list_tools()
     with pytest.raises(RuntimeError, match="Local Chrome is unavailable"):
         await session.call_tool("take_snapshot", {})
-    with pytest.raises(ValueError, match="workspace"):
-        await session.call_tool(
-            "upload_file", {"host": "meiva://main-mini", "filePath": "missing.txt"}
-        )
-    assert identity_calls == ["identify"]
-    result = await session.call_tool("take_snapshot", {"host": "meiva://main-mini"})
-    assert identity_calls == ["identify", "identify", "issue"]
-    assert result.content[0].type == "text"
-    assert result.content[0].text == "remote"
-    assert received[-1] == (
-        "https://runner.test",
-        {"Authorization": "Bearer fixture"},
-        {
-            "method": "call_tool",
-            "tool": "take_snapshot",
-            "origin": "ubuntu",
-            "proof": "proof-127",
-            "args": {},
-            "inputs": {},
-        },
+
+
+async def test_a_cluster_selector_is_refused_with_the_ssh_route(tmp_path: Path) -> None:
+    async def impossible(_: dict[str, object]) -> object:
+        pytest.fail("a cluster selector must not reach a local browser")
+
+    session = RoutedBrowserSession(
+        _routes(tmp_path, local_available=True), local_request=impossible
     )
+    session.client_agent_id = 427
+    session.browser_caller = "verified-fixture"
+    with pytest.raises(TargetResolutionError, match="ssh://<alias>"):
+        await session.call_tool("take_snapshot", {"host": "meiva://main-mini"})
 
 
 @pytest.mark.parametrize(
@@ -72,19 +65,9 @@ async def test_invalid_host_fails_before_network_access(tmp_path: Path, host: st
     async def impossible(_: dict[str, object]) -> object:
         pytest.fail("invalid host must not reach a local browser")
 
-    def impossible_peers() -> dict[str, str]:
-        pytest.fail("invalid selectors must not touch the data plane")
-
-    routes = BrowserRoutes(
-        home=tmp_path,
-        local_machine="ubuntu",
-        local_available=lambda: False,
-        peers=impossible_peers,
-        headers=dict,
-        timers=system_clock(),
-        connect_timeout_s=2,
+    session = RoutedBrowserSession(
+        _routes(tmp_path, local_available=False), local_request=impossible
     )
-    session = RoutedBrowserSession(routes, local_request=impossible)
     session.client_agent_id = 12
     with pytest.raises(ValueError):
         await session.call_tool("take_snapshot", {"host": host})

@@ -13,7 +13,7 @@ def test_entry_wires_the_launch_flags_and_captured_image(tmp_path: Path) -> None
         machine_name="browser-entry", otlp_endpoint="http://127.0.0.1:4319", environ={}
     )
     wiring = daemon.build_entry_wiring(
-        env={"MEIVA_GATEWAY_URL": "http://gateway.test:8000"},
+        env={},
         image=image,
         home=home,
         launch=launch,
@@ -24,7 +24,6 @@ def test_entry_wires_the_launch_flags_and_captured_image(tmp_path: Path) -> None
     assert wiring.process_home == home.resolve()
     assert wiring.machine.name() == "browser-entry"
     assert wiring.browser_cdp_port == 9222
-    assert wiring.gateway_access.gateway_url == "http://gateway.test:8000"
     assert wiring.launch is launch
     assert wiring.clock.now().utcoffset() is not None
 
