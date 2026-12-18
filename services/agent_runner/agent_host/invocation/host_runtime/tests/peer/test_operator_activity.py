@@ -308,6 +308,34 @@ async def test_live_rows_carry_the_operator_label_over_the_birth_label(tmp_path:
         assert (await _only_live_row(relay)).get("label") == shown
 
 
+@pytest.mark.parametrize("displayed", [False, True])
+async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
+    tmp_path: Path, displayed: bool
+) -> None:
+    request, parent, state, now = _managed_worker_fixture(tmp_path)
+    writes = birth_writer(request, state.config)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    activity = OperatorActivity(
+        writes,
+        {parent.agent: parent.harness},
+        None,
+        lambda _a, _g: (),
+        {},
+        {},
+        birth_displays={parent.agent: displayed}.__getitem__,
+    )
+
+    async def unused(*_args: object) -> tuple[int, bytes, str]:
+        raise AssertionError("Live roster must use the read-only activity path")
+
+    relay = OperatorRelay(
+        writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
+    )
+    view = (await _only_live_row(relay))["chat_view"]
+    assert isinstance(view, dict)
+    assert view["hidden"] is not displayed
+
+
 async def _assert_grandchild_activity(
     relay: OperatorRelay,
     identities: dict[UUID, WorkerIdentity],

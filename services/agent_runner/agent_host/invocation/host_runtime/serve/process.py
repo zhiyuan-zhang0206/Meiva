@@ -65,6 +65,7 @@ from ..interactions.runtime_overrides import (
 from ..interactions.steps import HostSteps
 from ..interactions.timeline_turn import timeline_sender_lookup
 from ..peer.agent_calls import AgentPeerCalls
+from ..peer.agent_label import birth_displays
 from ..peer.host_status import host_status
 from ..peer.listener import PeerRoute
 from ..peer.live_chat import LiveChatWatch
@@ -524,6 +525,7 @@ async def _run_live_services(
             external_lookup=mcp_bridge.lookup_external_sender,
         )
         labels = mcp_bridge.labels.birth
+        displays = birth_displays(config.agents, usage.births)
         local_routes = LocalRoutes(
             writes,
             turns,
@@ -550,6 +552,7 @@ async def _run_live_services(
             on_user_send=usage.observe_user_send,
             commands=HostCommands(home=home, environ=process.environ),
             labels=OperatorLabels(labels, lambda agent: mcp_bridge.seed_sync_state((agent,))),
+            birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
         )
         operator_activity = OperatorActivity(
@@ -562,6 +565,7 @@ async def _run_live_services(
             shells.active_count,
             shells.active_rows,
             birth_labels=labels,
+            birth_displays=displays,
         )
         op_workers, op_relay = configure_operator_peers(
             config,

@@ -163,6 +163,13 @@ class AgentConfig(RouteConfig):
             return self.directory_facts.label
         return None if self.native is None else self.native.label
 
+    def birth_display_to_user(self) -> bool:
+        """Whether the Agent was born to be shown to the operator; a directory import keeps the
+        flag the legacy directory recorded (its smoke tests and probes were born hidden)."""
+        if self.managed_birth is not None:
+            return self.managed_birth.display_to_user
+        return self.directory_facts is None or self.directory_facts.display_to_user
+
     @field_validator("reasoning_effort")
     @classmethod
     def validate_reasoning_effort(cls, value: str | None) -> str | None:

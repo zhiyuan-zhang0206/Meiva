@@ -30,17 +30,20 @@ class ChatViewSubmission(StrictJSON):
     command: ChatViewWrite
 
 
-def read_chat_view(conn: Connection) -> ChatViewState:
-    hidden = False
+def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
+    """The operator's view of one Agent's chat. The operator's own hide or unhide decides
+    visibility; until there is one, an Agent born hidden (a probe, a smoke test) starts hidden."""
+    choice = None
     if (
         conn.execute(
             "SELECT 1 FROM sqlite_schema WHERE name = 'operator_chat_visibility' AND type = 'table'"
         ).fetchone()
         is not None
     ):
-        hidden = object_of(
+        choice = object_of(
             conn.execute("SELECT hidden FROM operator_chat_visibility WHERE singleton = 1").fetchone
-        ) == (1,)
+        )
+    hidden = not born_displayed if choice is None else choice == (1,)
     attention = read_state(conn)
     revision = attention.manual_unread_revision
     return ChatViewState(
@@ -84,14 +87,14 @@ def _write_visibility(conn: Connection, key: str, *, hidden: bool) -> None:
 
 
 def write_chat_view(
-    conn: Connection, principal: OriginPrincipal, command: ChatViewWrite
+    conn: Connection, principal: OriginPrincipal, command: ChatViewWrite, *, born_displayed: bool
 ) -> ChatViewState:
     key = OperationKey(command.operation_key).value
     step: ReadStateCommand
     match command:
         case SetChatVisibility(hidden=hidden):
             _write_visibility(conn, key, hidden=hidden)
-            return read_chat_view(conn)
+            return read_chat_view(conn, born_displayed=born_displayed)
         case AdvanceChatSeen(up_to_id=position):
             step = AdvanceSeen(int(position))
         case MarkChatUnread():
@@ -110,4 +113,4 @@ def write_chat_view(
         raise OperationKeyConflictError(
             "Operation key identifies a different read change"
         ) from error
-    return read_chat_view(conn)
+    return read_chat_view(conn, born_displayed=born_displayed)

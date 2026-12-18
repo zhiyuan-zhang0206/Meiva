@@ -115,6 +115,7 @@ class OperatorActivity:
     shell_counts: Callable[[UUID], int] | None = None
     shell_rows: Callable[[UUID], tuple[ShellSessionRow, ...]] | None = None
     birth_labels: Callable[[UUID], str | None] | None = None
+    birth_displays: Callable[[UUID], bool] | None = None
     _worker_cache: dict[UUID, tuple[_WorkerStamp, _CachedWorker]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -448,7 +449,13 @@ class OperatorActivity:
             and turn.status is HostTurnStatus.RUNNING
         )
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
-        chat_view = read_chat_view(conn) if _reads_chat_view(capabilities) else None
+        chat_view = (
+            read_chat_view(
+                conn, born_displayed=self.birth_displays is None or self.birth_displays(agent)
+            )
+            if _reads_chat_view(capabilities)
+            else None
+        )
         schedules = _read_agent_schedules(conn) if include_schedules and alias is not None else None
         birth = None if self.birth_labels is None else self.birth_labels(agent)
         return LiveOperatorAgent(

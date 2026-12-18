@@ -79,6 +79,20 @@ def birth_labels(
     return label
 
 
+def birth_displays(
+    agents: Iterable[AgentConfig], births: Mapping[UUID, ManagedBirthFacts]
+) -> Callable[[UUID], bool]:
+    """Whether each Agent was born to be shown to the operator (`births` grows)."""
+    configured = {entry.agent: entry for entry in agents}
+
+    def displayed(agent: UUID) -> bool:
+        if (facts := births.get(agent)) is not None:
+            return facts.display_to_user
+        return (entry := configured.get(agent)) is None or entry.birth_display_to_user()
+
+    return displayed
+
+
 type LabelledPlacement = tuple[PlacementPrefix, str | None]
 
 

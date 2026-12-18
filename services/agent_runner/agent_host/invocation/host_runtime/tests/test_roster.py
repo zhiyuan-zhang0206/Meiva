@@ -21,6 +21,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     public_key,
     signed_link,
     signed_membership,
+    signed_origin,
     verify_document,
 )
 from base.cluster.authority.tests.hosting_fixture import record_hosts
@@ -36,11 +37,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from ..config import ManagedBirthFacts
+from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts, SignedDocument
 from ..interactions.operator_routing.agent_ref import with_agent_refs
 from ..interactions.operator_routing.label_route import OperatorLabels
 from ..interactions.timeline_turn import timeline_sender_lookup
-from ..peer.agent_label import ShownLabels
+from ..peer.agent_label import ShownLabels, birth_displays
 from ..routes import LocalRoutes
 from .host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
 
@@ -195,6 +196,7 @@ def _hidden_codex_routes(tmp_path: Path) -> tuple[LocalRoutes, HostTurnExecutor]
         {},
         {},
         managed_births={AGENT: worker},
+        birth_displays=birth_displays((), {AGENT: worker}),
         lookup_number={9759: AGENT}.get,
     )
     return routes, turns
@@ -214,6 +216,40 @@ async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path
         "label": None,
         "alias": 9759,
     }
+
+
+def _directory_import(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
+    origin = signed_origin("mini")
+    return AgentConfig(
+        agent=AGENT,
+        workspace=tmp_path,
+        activate=True,
+        placement=[
+            SignedDocument(
+                payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
+            )
+        ],
+        directory_facts=DirectoryFacts(
+            label="Update smoke test",
+            spawner="user",
+            display_to_user=display_to_user,
+            last_active_at=fixed_now(),
+        ),
+    )
+
+
+@pytest.mark.parametrize("display_to_user", [False, True])
+async def test_roster_shows_the_visibility_a_directory_import_was_born_with(
+    tmp_path: Path, display_to_user: bool
+) -> None:
+    routes, _ = _hidden_codex_routes(tmp_path)
+    entry = _directory_import(tmp_path, display_to_user=display_to_user)
+    assert entry.birth_display_to_user() is display_to_user
+    routes = replace(routes, managed_births={}, birth_displays=birth_displays([entry], {}))
+    status, body = (await routes.build(None)["POST", "/host-local/roster"](b"{}"))[:2]
+    assert status == 200
+    (row,) = _ROWS.validate_json(body)["agents"]
+    assert row["display_to_user"] is display_to_user
 
 
 async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -> None:
