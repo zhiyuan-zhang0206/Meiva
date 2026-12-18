@@ -354,17 +354,6 @@ def read_reservation(conn: sqlite3.Connection, receipt: str) -> str | None:
     return None if row is None else _TEXT.validate_python(row, strict=True)[0]
 
 
-def read_reservations(conn: sqlite3.Connection) -> dict[str, str]:
-    return dict(
-        _DOCUMENTS.validate_python(
-            object_of(
-                conn.execute("SELECT receipt, body_json FROM host_birth_reservations").fetchall
-            ),
-            strict=True,
-        )
-    )
-
-
 def write_reservation(
     conn: sqlite3.Connection, receipt: str, body_json: str, *, recorded_at: str
 ) -> None:

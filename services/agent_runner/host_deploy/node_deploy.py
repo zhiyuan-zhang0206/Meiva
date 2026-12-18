@@ -88,7 +88,7 @@ def read_active_agent_ids(home: Path, config_path: Path) -> tuple[str, ...]:
     if legacy is None:
         raise AgentRegistryMissingError(
             f"{database} has no Agent registry and {config_path} lists no agents;"
-            " run `host registry import` first"
+            " restore state/host.db or a host.json that lists them"
         )
     return legacy
 

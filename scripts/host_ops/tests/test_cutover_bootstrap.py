@@ -38,7 +38,6 @@ from scripts.host_ops.host_deploy.cutover_bootstrap import (
     run_cutover,
 )
 from scripts.host_ops.host_deploy.fleet_config import FleetHostTarget
-from services.agent_runner.agent_host.invocation.host_runtime.host_json import written_bootstrap
 from services.agent_runner.host_deploy.plist import sidecar_plist_label
 
 _LEGACY_CODE = (
@@ -272,7 +271,7 @@ def _seed_release_tree(home: Path) -> Path:
         (home / "releases" / rel).mkdir(parents=True)
     staged_python = home / "releases" / "rel-new" / ".venv" / "bin" / "python"
     staged_python.parent.mkdir(parents=True)
-    log = shlex.quote(str(home / "registry-import.args"))
+    log = shlex.quote(str(home / "staged-python.args"))
     _ = staged_python.write_text(
         f'#!/bin/sh\necho "$@" >> {log}\n[ -f {log}.fail ] && exit 1\nexit 0\n'
     )
@@ -457,23 +456,18 @@ def _drain_release(tmp_path: Path) -> str:
 
 
 def _written_host_json(home: Path, *, port: int) -> None:
-    """`host.json` as `host registry shrink` writes it from a full legacy file."""
+    """A bootstrap-only `host.json`: no roster and no conventional `local_token_file`."""
     home.mkdir(parents=True, exist_ok=True)
     token = default_local_token_file(home)
     _ = token.write_text(_HOST_TOKEN + "\n", encoding="utf-8")
     token.chmod(0o600)
-    full: dict[str, object] = {
+    bootstrap = {
         "node": "mini",
         "cluster": "c",
-        "agents": [],
         "port": port,
-        "local_token_file": str(token),
         "peer": {"port": port + 1, "cluster_token_file": str(home / "cluster-peer.token")},
     }
-    shrunk = written_bootstrap(json.dumps(full).encode(), home=home)
-    assert "local_token_file" not in shrunk
-    assert "agents" not in shrunk
-    _ = (home / "host.json").write_text(json.dumps(shrunk), encoding="utf-8")
+    _ = (home / "host.json").write_text(json.dumps(bootstrap), encoding="utf-8")
 
 
 def test_drain_snippet_quiesces_a_host_with_the_current_host_json(tmp_path: Path) -> None:
@@ -685,7 +679,7 @@ def test_cutover_refuses_a_config_that_changed_since_the_plan(tmp_path: Path) ->
 
 
 @pytest.mark.requires_host("darwin")
-def test_registry_import_and_token_file_migrate_run_before_activation(
+def test_token_file_migrate_runs_before_activation_and_a_failure_restores_the_config(
     tmp_path: Path,
 ) -> None:
     original = json.dumps(_CONFIG).encode()
@@ -694,16 +688,13 @@ def test_registry_import_and_token_file_migrate_run_before_activation(
     env = {**os.environ, "PATH": f"{fake}:/usr/bin:/bin"}
     ok = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert ok.returncode == 0, ok.stderr
-    args = (home / "registry-import.args").read_text(encoding="utf-8").splitlines()
-    assert args == [
-        f"-m scripts.host_ops.host_deploy host registry import --home {home}",
-        f"-m scripts.host_ops.host_deploy host token-file migrate --home {home}",
-    ]
+    args = (home / "staged-python.args").read_text(encoding="utf-8").splitlines()
+    assert args == [f"-m scripts.host_ops.host_deploy host token-file migrate --home {home}"]
 
     (home / "current").unlink()
     (home / "current").symlink_to("releases/rel-old")
     _ = (home / "host.json").write_bytes(original)
-    _ = (home / "registry-import.args.fail").write_text("", encoding="utf-8")
+    _ = (home / "staged-python.args.fail").write_text("", encoding="utf-8")
     log.unlink()
     failed = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert failed.returncode != 0
@@ -749,7 +740,7 @@ def test_managed_births_snapshot_is_installed_and_restored_with_host_json(
     (home / "current").symlink_to("releases/rel-old")
     _ = (home / "host.json").write_bytes(original)
     _ = (home / MANAGED_BIRTHS).write_bytes(managed)
-    _ = (home / "registry-import.args.fail").write_text("", encoding="utf-8")
+    _ = (home / "staged-python.args.fail").write_text("", encoding="utf-8")
     failed = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert failed.returncode != 0
     assert (home / "host.json").read_bytes() == original
