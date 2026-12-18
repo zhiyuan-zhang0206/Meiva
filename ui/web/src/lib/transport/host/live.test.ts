@@ -58,6 +58,26 @@ describe("live Chat transport", () => {
     expect(() => readLiveRoster({ agents: [live, { ...live, alias: "43" }] })).toThrow("lineage");
   });
 
+  it.each([
+    "2026-99-15T08:00:00Z",
+    "2026-02-29T08:00:00Z",
+    "2026-12-15T25:00:00Z",
+    "2026-12-15T08:00:00+24:00",
+  ])("reports and skips a roster row with invalid last_seen_at %s", (last_seen_at) => {
+    const external = {
+      ...live, kind: "external", harness: "external_mcp", status: "online",
+      agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122",
+    } as const;
+    const healthy = { ...external, last_seen_at: "2024-02-29T08:00:00+05:30" };
+    const invalid = {
+      ...external, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a123", last_seen_at,
+    };
+    const report = vi.fn();
+    expect(readLiveRosterResult({ agents: [live, invalid, healthy] }, report).agents)
+      .toEqual([live, healthy]);
+    expect(report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/last_seen_at"));
+  });
+
   it("accepts distinct agent UUIDs sharing an alias and disambiguated by label", () => {
     const first: LiveChatAgent = {
       ...live,

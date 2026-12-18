@@ -94,7 +94,7 @@ def _peer_roster(node: str, agents: tuple[UUID, ...]) -> httpx.Response:
         )
         for agent in agents
     )
-    reply = PeerRosterReply(node=node, agents=rows)
+    reply = PeerRosterReply[LiveOperatorAgent](node=node, agents=rows)
     return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
 
 
