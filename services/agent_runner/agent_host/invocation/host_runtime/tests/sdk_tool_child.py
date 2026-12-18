@@ -52,6 +52,19 @@ def _agent_call(client: HostSDKClient, action: str) -> str:
             return str(agents.interrupt(42, "fixture reason"))
 
 
+def _self_call(client: HostSDKClient, action: str) -> str:
+    os.environ[HOST_SDK_SOCKET_ENV] = str(client.path)
+    from meiva import self as agent_self
+
+    if action == "timeline":
+        return str(len(agent_self.timeline().entries))
+    letter = " \nGoal: transfer this turn. \u72b6\u6001\r\n" * 800
+    _ = agent_self.restart(
+        letter, config_overlay={"harness": action.removeprefix("restart:"), "llm_model": "fixture"}
+    )
+    return "queued"
+
+
 def main() -> None:
     client = HostSDKClient(Path(sys.argv[1]))
     target = UUID(sys.argv[2])
@@ -69,6 +82,8 @@ def main() -> None:
                 )
             elif action == "set_steps":
                 reply = _set_steps(client)
+            elif action == "timeline" or action.startswith("restart:"):
+                reply = _self_call(client, action)
             elif action in _AGENT_CALLS or action.startswith("alias-status:"):
                 reply = _agent_call(client, action)
             else:

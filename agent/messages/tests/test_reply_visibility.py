@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage, ToolCall
 
-from agent.messages.reply_visibility import has_invalid_reply_visibility
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_CORRECTION
+from meiva.input_composer.reply_visibility import has_invalid_reply_visibility
 
 
 def _message(content: str, *, tool_calls: bool = False, **kwargs: object) -> AIMessage:

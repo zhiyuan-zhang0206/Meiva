@@ -1,0 +1,154 @@
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from pydantic import ValidationError
+
+from base.agents.incarnation.host_sdk import (
+    HOST_SDK_FRAME_LIMIT,
+    MAX_RESTART_LETTER_BYTES,
+    RestartSelf,
+    SelfRestartOverlay,
+)
+from base.agents.messages.inbound import ClaimedInbound
+from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.agents.to_user.steps.model import EMPTY_STEPS
+from base.api_contracts.agent_contract import Harness
+from base.config.environment_read import environment_field_reader
+from base.host.env.agent_slices import AgentSlices
+from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.providers.registry import build_model_catalog
+from base.lm.system_note import unwrap_system_note
+from meiva.input_composer.chat_inbound import build_chat_inbound
+from meiva.input_composer.compose import inbox_text, text_input
+from meiva.input_composer.handoff import HandoffFacts, HumanExchange, handoff_notes
+from meiva.input_composer.profile import INPUT_PROFILES
+from meiva.input_composer.prompt.note_text import RuntimeSelection
+from meiva.input_composer.recall.skill_questions import RecallCandidate
+from meiva.input_composer.recall.skill_recall import render_note
+from meiva.input_composer.reply_visibility import reply_visibility_note
+from meiva.input_composer.startup import ComposerSettings, external_startup
+
+_NOW = datetime(2026, 12, 18, tzinfo=UTC)
+_INPUTS = TimestampPolicy(timestamps_enabled=True, timezone="UTC", weekday=False, now=_NOW)
+
+
+@pytest.mark.parametrize("source", ["user", "reply", "agent:3", "schedule:4", "system:restart"])
+def test_inbox_consumer_parity(source: str) -> None:
+    item = ClaimedInbound(
+        1,
+        2,
+        "Use the attached draft.",
+        "chat",
+        source,
+        created_at=_NOW,
+        attachment_notice="Attached: draft.md",
+    )
+    native = build_chat_inbound(
+        item, picked_up_at=_NOW, envelope_inputs=_INPUTS, expand_command=lambda value: value
+    )
+    external, _ = inbox_text(
+        item.content, source, inputs=_INPUTS, created_at=_NOW, attachment=item.attachment_notice
+    )
+    assert native.text == external
+    assert text_input((), external) == native.text
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_startup_skill_and_visibility_blocks(tmp_path: Path, harness: Harness) -> None:
+    skill_home = tmp_path / "skills" / "proof"
+    skill_home.mkdir(parents=True)
+    _ = (skill_home / "SKILL.md").write_text(
+        "---\nname: proof\ndescription: Check delivery\n---\n# Preloaded proof\n"
+    )
+    workspace = tmp_path / "workspace"
+    project_skill = workspace / ".agents" / "skills" / "local-proof"
+    project_skill.mkdir(parents=True)
+    (workspace / ".git").mkdir()
+    _ = (workspace / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    _ = (project_skill / "SKILL.md").write_text(
+        "---\nname: local-proof\ndescription: Inspect local outputs\n---\n# Local proof\n"
+    )
+    environ = {"HOME": str(tmp_path)}
+    slices = AgentSlices.resolve(
+        {"llm_model": "fixture", "skills_to_expand_at_start": ["proof"]},
+        default_reader=environment_field_reader(environ),
+    )
+    startup = external_startup(
+        agent=UUID("0190a000-0000-7534-8eae-7dfa6cd76d7e"),
+        label="delivery",
+        machine="test",
+        runtime=RuntimeSelection(harness.value, "fixture"),
+        workspace=workspace,
+        home=tmp_path,
+        environ=environ,
+        settings=ComposerSettings(slices, build_model_catalog(home=tmp_path), ProviderKeys({})),
+        now=_NOW,
+        inputs=_INPUTS,
+    )
+    framing = INPUT_PROFILES[harness]
+    recall = render_note(
+        [RecallCandidate("match", "Match the request", "match", "match/SKILL.md")],
+        created_at=_NOW,
+        inputs=_INPUTS,
+        profile=framing,
+    )
+    blocks = text_input((*startup, recall, reply_visibility_note(_NOW, inputs=_INPUTS)), "Hello")
+    for expected in (
+        "Responding to the user",
+        "Conversation timezone",
+        "Your Agent ID",
+        "# Preloaded proof",
+        "Inspect local outputs",
+        "Match the request",
+        framing.file_tool,
+        "Reply visibility correction",
+    ):
+        assert expected in blocks
+
+
+@pytest.mark.parametrize("successor", list(Harness))
+@pytest.mark.parametrize("with_letter", [False, True])
+def test_first_input_after_switch(successor: Harness, with_letter: bool) -> None:
+    predecessor = Harness.CODEX if successor is Harness.CLAUDE_CODE else Harness.CLAUDE_CODE
+    letter = " \n\u51b3\u7b56: retain the old session.\r\n" * 650 if with_letter else None
+    facts = HandoffFacts(
+        predecessor,
+        successor,
+        "Self-initiated restart." if with_letter else "Provider quota limit.",
+        EMPTY_STEPS,
+        (),
+        (HumanExchange(7, "x" * 601, "Public reply"),),
+        2,
+        letter,
+    )
+    notes = handoff_notes(facts, now=_NOW, inputs=_INPUTS)
+    assert len(notes) == (2 if with_letter else 1)
+    if letter is not None:
+        assert unwrap_system_note(notes[0].text).partition("\n\n")[2] == letter
+        assert letter in text_input(notes, "Continue")
+    mechanical = notes[-1].text
+    assert (
+        f"Previous harness: {predecessor.value}. Current harness: {successor.value}." in mechanical
+    )
+    for expected in (
+        facts.reason,
+        "Current steps: none.",
+        "Open questions: none.",
+        "Public reply",
+        "Unprocessed inbox: 2",
+        "meiva.self.timeline",
+        "x" * 600 + "…",
+    ):
+        assert expected in mechanical
+    assert "x" * 601 not in mechanical
+
+
+def test_letter_uses_a_utf8_budget_and_fits_the_sdk_frame() -> None:
+    worst_case = "\0" * MAX_RESTART_LETTER_BYTES
+    target = SelfRestartOverlay(harness=Harness.MEIVA, llm_model="fixture")
+    request = RestartSelf(message=worst_case, config_overlay=target)
+    assert len(request.model_dump_json().encode() + b"\n") <= HOST_SDK_FRAME_LIMIT
+    with pytest.raises(ValidationError, match="at most 64 KiB"):
+        _ = RestartSelf(message="\u754c" * MAX_RESTART_LETTER_BYTES, config_overlay=target)

@@ -42,7 +42,6 @@ from agent.preparation.inbound import (
 from agent.preparation.inbound import (
     system_note_tag,
 )
-from agent.preparation.prompt import context_notes
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import ExtensionRegistry
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, ClaimedInbound, InboundKind
@@ -53,6 +52,7 @@ from base.agents.messages.lifecycle_text import (
 )
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
+from meiva.input_composer.prompt import context_notes
 
 from ._routing import ClaimGoto, Routing
 
@@ -284,7 +284,7 @@ async def _handle_fork(
     # Old fork rows carry no payload: skip.
     tail_skills = (item.payload or {}).get("tail_skills")
     if _is_object_list(tail_skills):
-        from agent.preparation.prompt.context_notes import fork_tail_skills_note
+        from meiva.input_composer.prompt.context_notes import fork_tail_skills_note
 
         note = fork_tail_skills_note(
             [s for s in tail_skills if isinstance(s, str)],

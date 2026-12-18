@@ -33,6 +33,7 @@ _SURFACE: dict[str, list[str]] = {
         "attach",
         "compact",
         "restart",
+        "timeline",
     ],
     "schedules": [
         "Schedule",

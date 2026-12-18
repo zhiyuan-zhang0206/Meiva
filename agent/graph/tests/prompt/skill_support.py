@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from agent.preparation.prompt.skill_selection import SkillView
 from base.packages.skills import skills_in
+from meiva.input_composer.prompt.skill_selection import SkillView
 
 
 def write_skill(root: Path, dirname: str, name: str, description: str, body: str = "") -> None:

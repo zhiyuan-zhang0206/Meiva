@@ -5,8 +5,6 @@ from collections.abc import Iterator
 
 import pytest
 
-from agent.preparation.prompt.live import SectionInputs, read_live_sdk
-from agent.preparation.prompt.system_prompt import sdk_expand_section
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.config import FIELD_INFOS
 from base.config.service_read import ConfigAuthority
@@ -18,6 +16,8 @@ from base.packages.tests.model_catalog import add_models as add_models
 from base.packages.tests.model_catalog import model_catalog as model_catalog
 from base.packages.tests.model_catalog import set_prices as set_prices
 from base.paths import meiva_home
+from meiva.input_composer.prompt.live import SectionInputs, read_live_sdk
+from meiva.input_composer.prompt.system_prompt import sdk_expand_section
 from meiva.sdk_surface import install
 from meiva.sdk_surface.installation import NO_SURFACE, installed
 

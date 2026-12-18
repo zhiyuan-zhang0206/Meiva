@@ -25,12 +25,6 @@ from agent.graph.hooks.tests.hook_test_support import (
     recall_record,
     run_chain,
 )
-from agent.graph.recall.skill_recall import (
-    FALSE_IF,
-    PEER_GATE_PREAMBLE,
-    STATE_PREAMBLE,
-    TRUE_IF,
-)
 from agent.messages import InboundTimes, inbound_message
 from agent.state import AgentState, CompactState, SkillRecallState, build_agent_state
 from base import paths
@@ -53,6 +47,12 @@ from base.log.tests.log_records import LogRecords
 from base.packages.tests.builtin_skills import builtin_identifiers
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
+from meiva.input_composer.recall.skill_recall import (
+    FALSE_IF,
+    PEER_GATE_PREAMBLE,
+    STATE_PREAMBLE,
+    TRUE_IF,
+)
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -289,7 +289,7 @@ async def test_one_request_one_yes_no_question_per_skill(three_skills: Path) -> 
 
 
 async def test_the_state_is_the_conversation_memory_recall_reads(three_skills: Path) -> None:
-    from agent.graph.recall.conversation_query import build_conversation_query
+    from meiva.input_composer.recall.conversation_query import build_conversation_query
 
     messages = _tail("user", "look at the quarterly report")
     scorer = _Scorer({})

@@ -10,17 +10,17 @@ from functools import partial
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
+from langchain_core.messages import HumanMessage
+
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
-from base.agents.messages.envelope import wrap_inbound
+from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import host_chat_quote, quoted_context
-from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
 from base.agents.to_user.steps.host_store import read_agent_steps
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
 from base.agents.upload_delivery.host_attachments import (
-    WORKSPACE_REPLY_INSTRUCTION,
     AttachmentInfo,
     attachment_notice,
     inbound_attachments,
@@ -37,6 +37,7 @@ from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPU
 from base.lm.harness.session import BackgroundItem
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
+from meiva.input_composer.compose import inbox_text, note, text_input, turn_guidance
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -47,6 +48,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     CHAT_INBOUND_KINDS,
+    HARNESS_HANDOFF_KIND,
     ExternalHarnessHandoff,
     HostAgyStopWithoutProjectionError,
     HostTurnContractError,
@@ -107,6 +109,7 @@ from .host_turn_interruption import (
     prepare_agy_interruption,
 )
 from .host_writer_fence import WriterFence
+from .input_context import compose_external_context
 from .reply import public_reply, public_reply_blocks
 from .resident_policy import ResidentPolicy
 
@@ -184,22 +187,23 @@ class HostHarnessAdapter:
 
     async def _prepare_resume(
         self, request: HostTurnInput, config: HostHarnessConfig
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str | None, str | None, tuple[str, ...]]:
         previous, handoff = request.previous, config.external_handoff
         if previous is None:
             if handoff is not None:
                 raise HostTurnNotSubmittedError("The external handoff has no completed source turn")
-            return None, None
+            return None, None, ()
         provider_home = config.record_provider_home(previous.harness)
         if provider_home is None:
             raise HostTurnNotSubmittedError(
                 "The confirmed provider session belongs to a different harness"
             )
         if previous.harness == config.harness.value:
-            _ = await asyncio.to_thread(
+            blocks = await asyncio.to_thread(
                 read_external_reply_blocks, provider_home, config.workspace, previous
             )
-            return previous.session_id, None
+            reply = public_reply_blocks(blocks, previous.reply_mode or "naive")
+            return previous.session_id, None, () if reply is None else (reply,)
         receipt = request.inbound.receipt
         if (
             handoff is None
@@ -215,7 +219,7 @@ class HostHarnessAdapter:
             raise HostTurnNotSubmittedError(
                 "The source provider seal cannot be verified"
             ) from error
-        return None, _external_handoff_context(handoff)
+        return None, None if request.opening_notes else _external_handoff_context(handoff), ()
 
     async def run_turn(
         self,
@@ -227,13 +231,11 @@ class HostHarnessAdapter:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]
         _require_managed_subscription(config)
-        if config.harness is Harness.MEIVA:
-            raise HostTurnNotSubmittedError("No host-local record verifier for this harness")
-        resume, handoff_context = await self._prepare_resume(request, config)
+        resume, handoff_context, history = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
         prompt = await self._prepare_input(
-            request, config, handoff_context, fresh_session=(resume is None)
+            request, config, handoff_context, fresh_session=(resume is None), history=history
         )
         work = self._work_observer(request, on_work_step)
         result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
@@ -281,6 +283,7 @@ class HostHarnessAdapter:
         handoff: str | None = None,
         *,
         fresh_session: bool = False,
+        history: tuple[str, ...] = (),
     ) -> HarnessInput:
         inbound = request.inbound
         raw_content = await _expand_slash(
@@ -293,18 +296,32 @@ class HostHarnessAdapter:
         if inbound.kind not in CHAT_INBOUND_KINDS or (not raw_content.strip() and not files):
             raise HostTurnNotSubmittedError("Host harness accepts text chat input")
         policy = TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
+        source = inbound_source(inbound)
         content = await asyncio.to_thread(
             self._render_inbound,
             request,
             quoted_context(raw_content, host_chat_quote(inbound.payload_json)),
             policy,
+            source,
+            attachment_notice(files),
         )
-        if notice := attachment_notice(files):
-            content = f"{wrap_inbound(notice, 'system:attachments', inputs=policy)}\n\n{content}"
+        now = self._clock.now()
+        notes = await compose_external_context(
+            request,
+            config,
+            raw_content,
+            source,
+            machine=self._writes.node.local_node,
+            fresh_session=fresh_session,
+            history=history,
+            now=now,
+            inputs=policy,
+        )
         images = await self._inline_images(request, config.harness, files)
         steps_context: str | None = None
         if (
             (handoff is not None or fresh_session)
+            and not request.opening_notes
             and config.display_to_user
             and (config.tools is None or config.tools.may_set_steps)
         ):
@@ -313,28 +330,39 @@ class HostHarnessAdapter:
                 steps_context = f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
         return _host_input(
             inbound.receipt.inbox_operation_id,
-            content,
+            "" if inbound.kind == HARNESS_HANDOFF_KIND else content,
             policy=policy,
+            now=now,
+            notes=notes,
+            opening=request.opening_notes,
             images=images,
             handoff_context=handoff,
             steps_context=steps_context,
         )
 
-    def _render_inbound(self, request: HostTurnInput, content: str, policy: TimestampPolicy) -> str:
+    def _render_inbound(
+        self,
+        request: HostTurnInput,
+        content: str,
+        policy: TimestampPolicy,
+        source: str,
+        attachment: str | None,
+    ) -> str:
         inbound = request.inbound
-        source = inbound_source(inbound)
         receipt = inbound.receipt
         created_at = None
         if policy.timestamps_enabled:
             with self._writes.local_turn_transaction(receipt.agent, write=False) as (conn, _):
                 created_at = inbound_received_at(conn, receipt.inbox_id)
-        return wrap_inbound(
+        rendered, _offset = inbox_text(
             content,
             source,
             inputs=policy,
             created_at=created_at,
             peer=inbound_peer(source, request),
+            attachment=attachment,
         )
+        return rendered
 
     def _steering(
         self, request: HostTurnInput, config: HostHarnessConfig
@@ -663,23 +691,18 @@ def _host_input(
     *,
     images: tuple[ImageBlock, ...],
     policy: TimestampPolicy,
+    now: datetime,
+    notes: list[HumanMessage],
+    opening: tuple[HumanMessage, ...],
     handoff_context: str | None = None,
     steps_context: str | None = None,
 ) -> HarnessInput:
-    if steps_context is not None:
-        steps_note = wrap_inbound(steps_context, "system:steps", inputs=policy)
-        content = f"{steps_note}\n\n{content}"
+    notes.insert(0, turn_guidance(now=now, inputs=policy))
     if handoff_context is not None:
-        handoff_note = wrap_inbound(handoff_context, "system:handoff", inputs=policy)
-        content = f"{handoff_note}\n\n{content}"
-    guidance = wrap_inbound(
-        "MMH delivers free human chat and system notes in the user role. Each note's first "
-        "line identifies its purpose and sender.\n"
-        f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}",
-        "system:turn_guidance",
-        inputs=policy,
-    )
-    return HarnessInput.of(key, f"{guidance}\n\n{content}", images)
+        notes.append(note(handoff_context, NoteTag.HARNESS_SWITCH, now=now, inputs=policy))
+    if steps_context is not None:
+        notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy))
+    return HarnessInput.of(key, text_input((*opening, *notes), content), images)
 
 
 def _require_managed_subscription(config: HostHarnessConfig) -> None:

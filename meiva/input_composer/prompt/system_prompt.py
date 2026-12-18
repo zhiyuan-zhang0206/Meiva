@@ -24,6 +24,7 @@ from .conversation import (
 )
 from .history_dump_hint import workspace_section_hint
 from .live import (
+    LiveSdk,
     SectionInputs,
     effective_sdk_expand,
     read_live_sdk,
@@ -32,6 +33,7 @@ from .live import (
 from .live import (
     resolved_setting as _resolved,
 )
+from .skill_selection import SkillView
 
 
 def sdk_expand_section(inputs: SectionInputs) -> str:
@@ -381,6 +383,24 @@ def _assemble_sections(
 
 def _join_prompt_parts(parts: list[str]) -> str:
     return "\n\n".join(stripped for part in parts if (stripped := part.strip()))
+
+
+_PORTABLE_SECTIONS = (
+    keep_it_simple_section,
+    user_reply_section,
+    user_tone_section,
+    _output_conciseness_section,
+    _action_caution_section,
+    temporal_awareness_section,
+    invest_in_the_future_section,
+)
+
+
+def portable_startup_guidelines(
+    slices: AgentSlices, catalog: ModelCatalog, harness: Harness
+) -> str:
+    inputs = SectionInputs(slices, catalog, LiveSdk(SkillView((), (), (), ()), ()), harness)
+    return _join_prompt_parts([section(inputs) for section in _PORTABLE_SECTIONS])
 
 
 def build_system_prompt(

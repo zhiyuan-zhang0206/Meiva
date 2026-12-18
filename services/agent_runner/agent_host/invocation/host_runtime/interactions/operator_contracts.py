@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from base.agents.inbox.host_write import DeliveryReceipt
+from base.agents.incarnation.host_sdk import RestartLetter
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
@@ -17,6 +18,8 @@ from base.lm.effort import EFFORT_VOCAB
 
 from ..config import InboxID, StrictJSON
 from ..peer.agent_label import LabelText
+
+RUNTIME_CONFIGURE_PATH = "/host-local/agents/runtime"
 
 
 class OperatorSubmit(StrictJSON):
@@ -48,9 +51,11 @@ class QuotaFallbackEntry(StrictJSON):
         return self
 
 
-class RuntimePin(StrictJSON):
+type _RuntimeModel = Annotated[str, Field(pattern=r"\S", max_length=256)]
+
+
+class _RuntimeSettings(StrictJSON):
     harness: Harness | None = None
-    model: Annotated[str, Field(pattern=r"\S", max_length=256)]
     reasoning_effort: str | None = None
     quota_fallback: Annotated[tuple[QuotaFallbackEntry, ...], Field(max_length=4)] | None = None
 
@@ -62,6 +67,10 @@ class RuntimePin(StrictJSON):
         if Harness.MEIVA in harnesses and harnesses[-1] is not Harness.MEIVA:
             raise ValueError("The API-billed Meiva harness must be last")
         return self
+
+
+class RuntimePin(_RuntimeSettings):
+    model: _RuntimeModel
 
 
 class QuotaTransition(StrictJSON):
@@ -77,19 +86,15 @@ class PendingHarnessRestart(StrictJSON):
     transition: QuotaTransition
 
 
-class StoredRuntimePin(RuntimePin):
+class StoredRuntimePin(_RuntimeSettings):
+    model: _RuntimeModel | None
     quota_transition: QuotaTransition | None = None
 
 
 # `meiva agents configure`: a runtime pin for the Agent's later turns, or `None` to clear it.
 class OperatorConfigure(OperatorAgentTarget):
     override: RuntimePin | None
-
-    @model_validator(mode="after")
-    def validate_external_override(self) -> Self:
-        if self.override is not None and self.override.harness is Harness.MEIVA:
-            raise ValueError("Meiva requires a configured native fallback")
-        return self
+    message: RestartLetter | None = None
 
 
 class OperatorActivityQuery(OperatorAgentTarget):

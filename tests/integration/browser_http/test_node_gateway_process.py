@@ -208,6 +208,27 @@ def _assert_utc(entry: _Entry, key: Literal["input_created_at", "reply_created_a
     assert datetime.fromisoformat(stamp).tzinfo == UTC
 
 
+def _visibility_corrections(response: httpx.Response) -> list[_Entry]:
+    assert response.status_code == 200, response.text
+    entries = _PAGE.validate_json(response.content)["entries"]
+    return [
+        entry
+        for entry in entries
+        if str(entry["input"]).startswith("Your final reply to the user's message had")
+    ]
+
+
+async def _assert_one_visibility_correction(client: httpx.AsyncClient) -> None:
+    response = await get_when(
+        client,
+        f"{_AGENT_ROUTE}/timeline",
+        lambda reply: any(
+            entry["status"] == "completed" for entry in _visibility_corrections(reply)
+        ),
+    )
+    assert len(_visibility_corrections(response)) == 1
+
+
 async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -237,11 +258,12 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
                 assert "publication_id" in entry and entry["publication_id"] is None
                 _assert_utc(entry, "input_created_at")
                 assert "reply_created_at" not in entry
+            await _assert_one_visibility_correction(web)
         async with serve_fixture(home, "host-cold.log", host):
             _ = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
             assert await _completed(web, shown["inbox_id"], "public fixture reply") == public
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
-            assert timeline.status_code == 200
+            assert len(_visibility_corrections(timeline)) == 1
             # A withheld reply is never published; it stays a private Details note.
             entries = _ITEMS.validate_python(_RECEIPT.validate_json(timeline.content)["entries"])
             items = [n for e in entries for n in _ITEMS.validate_python(e.get("work_items", []))]

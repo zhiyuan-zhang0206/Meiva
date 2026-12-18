@@ -1,13 +1,8 @@
-exports = ["chat_inbound.py", "inbound.py", "prompt", "question_context.py", "desktop_permissions", "recall"]
-
-[uses]
-"inbound.py" = ["chat_inbound.py", "prompt"]
-"prompt" = ["recall"]
+exports = ["inbound.py", "prompt", "question_context.py", "desktop_permissions", "recall"]
 
 [purity]
 "." = { mode = "off", why = "shared preparation composes pure input and hook reductions with explicit SDK, upload, and persistence ports" }
 "__init__.py" = "strict"
 "recall" = "strict"
-"chat_inbound.py" = { mode = "off", why = "reads authorized inbound image uploads according to attachment metadata" }
 "inbound.py" = { mode = "off", why = "prepares claimed inbound rows for the runtime using its explicit context, clock, and upload client" }
 "question_context.py" = { mode = "off", why = "reads unanswered prompts from the injected gateway client" }

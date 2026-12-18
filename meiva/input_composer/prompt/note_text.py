@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 _EXEC_TIMEOUT_FRAMING = (
     "Your execute_code call has a hard wall-clock timeout of "
@@ -70,7 +71,7 @@ class RuntimeSelection:
 
 
 def agent_id_text(
-    agent_id: int,
+    agent_id: int | UUID,
     *,
     label: str | None,
     machine: str | None,

@@ -8,6 +8,8 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
+from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -52,12 +54,14 @@ from ..interactions.activity import (
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
 from ..interactions.host_shells import HostShells
 from ..interactions.mcp_ops.external_mcp_ops import HostDeliverFn
+from ..interactions.operator_contracts import RUNTIME_CONFIGURE_PATH
 from ..interactions.operator_routing.cluster_roster import local_agent_rows
 from ..interactions.operator_routing.label_route import OperatorLabels
 from ..interactions.questions import HostQuestions
 from ..interactions.runtime_overrides import (
     RuntimeHarnesses,
     RuntimeStore,
+    compose_handoff,
     open_runtime_harnesses,
     runtime_route,
 )
@@ -74,6 +78,7 @@ from ..peer.operator_roster import OperatorWorkersPeer
 from ..peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from ..peer.queue_workers import QueueWake, sweep_queues
 from ..provider_settings import (
+    InputSettings,
     default_provider_home,
     harness_config,
     initial_known_principals,
@@ -115,19 +120,27 @@ def _host_turns(
     usage: HostUsageServices,
 ) -> tuple[HostTurnExecutor, dict[UUID, Harness], QuiesceGate]:
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
-    if active != harness.settings.keys() | native.keys():
+    configured_native = {
+        agent for agent in active if harness.active_harness(agent) == Harness.MEIVA
+    }
+    if not active <= harness.settings.keys() | configured_native:
         raise RuntimeError("An active agent is missing its configured runtime")
 
     def native_graph(agent: UUID) -> MeivaHarnessTurn | None:
-        if harness.active_harness(agent) is Harness.MEIVA and process.native_fallbacks is not None:
-            return process.native_fallbacks.graphs.get(agent)
-        return native.get(agent)
+        if harness.active_harness(agent) != Harness.MEIVA:
+            return None
+        fallback = process.native_fallbacks
+        return (None if fallback is None else fallback.graphs.get(agent)) or native.get(agent)
 
     async def execute(request: HostTurnInput) -> HostTurnResult:
-        request = replace(request, sender_lookup=harness.sender_lookup)
+        request = replace(
+            request,
+            sender_lookup=harness.sender_lookup,
+            opening_notes=await compose_handoff(turns, request, inputs=TimestampPolicy.off()),
+        )
         graph = native_graph(request.inbound.receipt.agent)
         if graph is None:
-            if harness.active_harness(request.inbound.receipt.agent) is Harness.MEIVA:
+            if harness.active_harness(request.inbound.receipt.agent) == Harness.MEIVA:
                 raise HostTurnNotSubmittedError("The configured Meiva fallback is unavailable")
             if watch is None:
                 return await harness.run_turn(request)
@@ -196,7 +209,8 @@ def _host_turns(
         agent: harness.active_harness(agent) or entry.harness
         for agent, entry in harness.settings.items()
     }
-    provider_roster.update(dict.fromkeys(native, Harness.MEIVA))
+    for agent in active - provider_roster.keys():
+        provider_roster[agent] = Harness.MEIVA
     return turns, provider_roster, quiesce
 
 
@@ -291,18 +305,19 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         managed_claude_credentials=process.managed_claude_credentials,
         on_persist_balance=balances.persist_balance,
         prepare_home=skills.prepare,
+        input_settings=await asyncio.to_thread(
+            InputSettings.load, home, {**process.input_environ, **process.environ}
+        ),
     )
     harness_configs: dict[UUID, HostHarnessConfig] = {}
 
     def prepare_agent(entry: AgentConfig) -> None:
-        if entry.native is not None:
-            return
         pin = runtime.pin(entry.agent)
-        if pin is not None and pin.harness is Harness.MEIVA:
+        effective = runtime.effective(entry.agent, pin)
+        if effective.native is None:
+            harness_configs[entry.agent] = make_settings(effective)
+        elif pin is not None:
             _prepare_native_fallback(process, runtime, entry.agent)
-            harness_configs[entry.agent] = make_settings(runtime.entries[entry.agent])
-        else:
-            harness_configs[entry.agent] = make_settings(runtime.effective(entry.agent, pin))
 
     provisioned = await asyncio.to_thread(
         provision,
@@ -359,6 +374,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             sdk.tools if config.enable_sdk else None,
             serving,
         )
+        if process.native_fallbacks is not None:
+            harness.prepare_native = process.native_fallbacks.prepare
         usage = await asyncio.to_thread(
             prepare_usage_services,
             balances,
@@ -554,7 +571,6 @@ async def _run_live_services(
             birth_service,
             external_lookup=mcp_bridge.lookup_external_sender,
         )
-        labels = mcp_bridge.labels.birth
         displays = birth_displays(config.agents, usage.births)
         local_routes = LocalRoutes(
             writes,
@@ -581,10 +597,13 @@ async def _run_live_services(
             external_bridge=mcp_bridge,
             on_user_send=usage.observe_user_send,
             commands=HostCommands(home=home, environ=process.environ),
-            labels=OperatorLabels(labels, lambda agent: mcp_bridge.seed_sync_state((agent,))),
+            labels=OperatorLabels(
+                mcp_bridge.labels.birth, lambda agent: mcp_bridge.seed_sync_state((agent,))
+            ),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
         )
+        sdk.timeline.reader = local_routes.read_self_timeline
         operator_activity = OperatorActivity(
             writes,
             provider_roster,
@@ -594,7 +613,7 @@ async def _run_live_services(
             worker_identities,
             shells.active_count,
             shells.active_rows,
-            birth_labels=labels,
+            birth_labels=mcp_bridge.labels.birth,
             birth_displays=displays,
         )
         op_workers, op_relay = configure_operator_peers(
@@ -640,6 +659,7 @@ async def _run_live_services(
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
             extra_routes=extra_routes,
+            body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
         )
         _ = listeners.push_async_callback(stop_health_server, server)
         browser = process.browser

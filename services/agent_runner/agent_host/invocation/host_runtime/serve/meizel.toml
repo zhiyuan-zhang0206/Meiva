@@ -1,4 +1,4 @@
-exports = ["host_process.py", "process.py"]
+exports = ["host_process.py", "process.py", "quota.py"]
 
 [uses]
 "birth_workers.py" = ["host_process.py"]

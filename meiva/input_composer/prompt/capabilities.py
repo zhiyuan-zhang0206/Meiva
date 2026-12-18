@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from agent.preparation.recall.skill_questions import (
-    RecallCandidate as RecallCandidate,
-)
-from agent.preparation.recall.skill_questions import (
-    index_entry as index_entry,
-)
 from base.packages.skills.names import match_key, skill_md_path
 from base.packages.skills.tree import Skill, identifier, target
 
+from ..recall.skill_questions import (
+    RecallCandidate as RecallCandidate,
+)
+from ..recall.skill_questions import (
+    index_entry as index_entry,
+)
 from .sdk_scope import disabled_by_sdk_config
 from .skill_selection import (
     SkillView,

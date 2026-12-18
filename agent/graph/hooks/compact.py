@@ -31,7 +31,6 @@ from agent.messages import (
 )
 from agent.nodes import CLAIM, INIT_CONTEXT, NodeName
 from agent.preparation.prompt.compaction import compact_contract
-from agent.preparation.prompt.live import read_compact_doc
 from agent.preparation.question_context import read_agent_open_questions
 from agent.state import AgentState, CompactState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
@@ -47,6 +46,7 @@ from base.lm.catalog import ModelCatalog
 from base.lm.errors import ErrorClass, classify_error, is_retryable_provider_error
 from base.lm.system_note import wrap_system_note
 from base.log import logger
+from meiva.input_composer.prompt.live import read_compact_doc
 
 COMPACTION_INSTRUCTION = """Context compaction checkpoint: the conversation above is about to be
 replaced by the summary you write now. Produce it now as plain text — do not

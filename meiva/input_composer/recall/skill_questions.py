@@ -36,8 +36,8 @@ FALSE_IF = (
 
 _FRAMING = (
     "Skills that match the current conversation, offered automatically. The descriptions "
-    "are summaries; read a skill's `SKILL.md` file at the path shown (or inspect sub-skills "
-    "with `meiva.help(meiva.skills.<path>)`) before using the skill."
+    "are summaries; read a skill's `SKILL.md` file at the path shown with {file_tool} "
+    "{inspection}before using the skill."
 )
 
 PEER_GATE_PREAMBLE = "One message another agent sent to this agent:\n\n"
@@ -89,6 +89,14 @@ def peer_gate_state(text: str, max_chars: int) -> str:
     return PEER_GATE_PREAMBLE + text.strip()[:max_chars]
 
 
-def skill_note_text(candidates: Sequence[RecallCandidate]) -> str:
+def skill_note_text(
+    candidates: Sequence[RecallCandidate],
+    *,
+    file_tool: str = "meiva.files.read",
+    skill_inspection: str | None = "meiva.help(meiva.skills.<path>)",
+) -> str:
     lines = [index_entry(c.target, c.description, skill_md=c.skill_md or None) for c in candidates]
-    return f"{_FRAMING}\n\n" + "\n".join(lines)
+    inspection = (
+        "" if skill_inspection is None else f"(or inspect sub-skills with `{skill_inspection}`) "
+    )
+    return f"{_FRAMING.format(file_tool=file_tool, inspection=inspection)}\n\n" + "\n".join(lines)

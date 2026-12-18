@@ -111,6 +111,7 @@ class NativeGraph:
     catalog: ModelCatalog
     llm: BaseChatModel | NativeModelUnavailable
     rng: random.Random
+    provider_keys: ProviderKeys
     imported: bool = False
 
     async def execute(
@@ -158,7 +159,11 @@ class NativeGraph:
             original_incarnation=binding.incarnation,
             claim_native_inbox=binding.claim_inbox,
             native_host_prompt=replace(
-                self.prompt, label=shown[agent], open_questions=open_questions
+                self.prompt,
+                label=shown[agent],
+                open_questions=open_questions,
+                inbound_notes=request.opening_notes,
+                agent_uuid=agent,
             ),
             agent=self.slices,
             extensions=EMPTY,
@@ -172,6 +177,7 @@ class NativeGraph:
                 read_field=self.slices.read,
             ),
             catalog=self.catalog,
+            provider_keys=self.provider_keys,
             identity=AgentIdentity(self.thread_id, owns_loop=True),
             clients=ClientSet(),
             meiva_home=home,
@@ -223,6 +229,14 @@ class NativeGraph:
         if record is None or record.result is None:
             raise RuntimeError("Native graph did not seal its host turn")
         return record.result
+
+
+def require_native_model(graph: NativeGraph) -> NativeGraph:
+    match graph.llm:
+        case NativeModelUnavailable(reason):
+            raise ValueError(reason)
+        case _:
+            return graph
 
 
 async def _no_open_questions() -> Sequence[OpenQuestion]:
@@ -345,6 +359,9 @@ def native_graphs(
     load_meiva_env(environment, home=Path(environment.get("MEIVA_HOME") or home))
     read_default = environment_field_reader(environment)
     catalog = build_model_catalog(home=home)
+    keys = ProviderKeys.read(
+        catalog.key_envs, environ=runner_provider_environment, env_file=environment
+    )
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
     models: dict[tuple[str, str | None, Path | None], BaseChatModel | NativeModelUnavailable] = {}
@@ -377,6 +394,7 @@ def native_graphs(
             catalog,
             models[model_profile],
             rng,
+            keys,
             imported=entry.migration_receipt_sha256 is not None,
         )
     return graphs

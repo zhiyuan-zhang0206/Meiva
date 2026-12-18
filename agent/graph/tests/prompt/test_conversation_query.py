@@ -2,13 +2,13 @@ from datetime import UTC, datetime
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from agent.graph.recall.conversation_query import (
+from agent.messages import InboundTimes, NoteTag, inbound_message, system_note_message
+from base.agents.messages.timestamp_policy import TimestampPolicy
+from meiva.input_composer.recall.conversation_query import (
     QUERY_CHAR_CAP,
     QUERY_MESSAGES,
     build_conversation_query,
 )
-from agent.messages import InboundTimes, NoteTag, inbound_message, system_note_message
-from base.agents.messages.timestamp_policy import TimestampPolicy
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 

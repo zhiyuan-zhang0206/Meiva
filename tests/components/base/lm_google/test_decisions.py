@@ -15,10 +15,7 @@ from typing import TypedDict
 import httpx
 import pytest
 
-from agent.graph.recall.skill_recall import recall_skills
 from agent.messages import InboundTimes, inbound_message
-from agent.preparation.prompt.capabilities import recall_candidates
-from agent.preparation.prompt.skill_selection import SkillView
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_dict
@@ -47,6 +44,9 @@ from base.lm.providers.google.tests.gemini_server import GeminiServer
 from base.log.tests.log_records import LogRecords
 from base.packages.skills.tree import Skill
 from base.packages.tests.model_catalog import inert_keys
+from meiva.input_composer.prompt.capabilities import recall_candidates
+from meiva.input_composer.prompt.skill_selection import SkillView
+from meiva.input_composer.recall.skill_recall import recall_skills
 
 QUESTIONS = {
     "blue": YesNo("Is the parcel blue?", "Blue", "Not blue"),

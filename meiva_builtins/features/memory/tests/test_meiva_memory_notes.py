@@ -4,8 +4,6 @@ from typing import Any
 import pytest
 from markdown_it import MarkdownIt
 
-from agent.preparation.prompt.context_notes import FRAMEWORK_NOTES
-from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import ContextNote, ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
@@ -16,6 +14,8 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home, memory_dir, workspace_dir, workspace_path
 from base.paths.home import resolve_meiva_home
+from meiva.input_composer.prompt.context_notes import FRAMEWORK_NOTES
+from meiva.input_composer.prompt.system_prompt import build_system_prompt
 from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
 
 
@@ -193,7 +193,10 @@ def test_discipline_describes_shared_personal_and_inherited_memory(memory_plugin
 
 
 def test_memory_discipline_rank_places_it_after_keep_it_simple(memory_plugin: Any) -> None:
-    from agent.preparation.prompt.system_prompt import RANK_KEEP_IT_SIMPLE, RANK_MEMORY_DISCIPLINE
+    from meiva.input_composer.prompt.system_prompt import (
+        RANK_KEEP_IT_SIMPLE,
+        RANK_MEMORY_DISCIPLINE,
+    )
 
     (section,) = memory_plugin.contribute().system_prompt_sections
     assert section.build is memory_plugin.memory_discipline_section

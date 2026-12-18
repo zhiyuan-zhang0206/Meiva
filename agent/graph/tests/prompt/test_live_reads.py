@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 
 from agent.graph.tests.prompt.skill_support import write_skill
-from agent.preparation.prompt.capabilities import McpServer
-from agent.preparation.prompt.live import read_mcp_servers, read_skills, read_view, skill_view
 from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.tests.builtin_skills import installed_names
 from base.paths import meiva_home, skills_dir
+from meiva.input_composer.prompt.capabilities import McpServer
+from meiva.input_composer.prompt.live import read_mcp_servers, read_skills, read_view, skill_view
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 ENVIRON = dict(os.environ)
@@ -66,7 +66,7 @@ def test_unresolved_inject_names_warn_each_time_the_view_is_read(
         {"skills_to_inject_into_system_prompt": ["alpha", "ghost"]}, default_reader=defaults()
     ).prompt
 
-    with caplog.at_level("WARNING", logger="agent.preparation.prompt.live"):
+    with caplog.at_level("WARNING", logger="meiva.input_composer.prompt.live"):
         skill_view(prompt, home=meiva_home(), environ=ENVIRON)
         skill_view(prompt, home=meiva_home(), environ=ENVIRON)
 

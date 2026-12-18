@@ -1,0 +1,22 @@
+exports = ["capabilities.py", "context_notes.py", "history_dump_hint.py", "conversation.py", "live.py", "note_text.py", "sdk_scope.py", "skill_selection.py", "system_prompt.py"]
+
+[uses]
+"_base_prompt.py" = ["sdk_scope.py"]
+"capabilities.py" = ["sdk_scope.py", "skill_selection.py"]
+"_codeact.py" = ["live.py"]
+"context_notes.py" = ["live.py", "note_text.py", "sdk_scope.py", "skill_selection.py"]
+"conversation.py" = ["live.py"]
+"live.py" = ["capabilities.py", "sdk_scope.py", "skill_selection.py"]
+"skill_selection.py" = ["sdk_scope.py"]
+"system_prompt.py" = ["_base_prompt.py", "_codeact.py", "capabilities.py", "conversation.py", "history_dump_hint.py", "live.py", "skill_selection.py"]
+
+[dynamic-attrs]
+"live.py" = "walks the operator-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
+
+[purity]
+"__init__.py" = "strict"
+"capabilities.py" = "strict"
+"note_text.py" = "strict"
+"history_dump_hint.py" = "strict"
+"sdk_scope.py" = "strict"
+"skill_selection.py" = "strict"

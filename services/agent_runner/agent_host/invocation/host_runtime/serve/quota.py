@@ -26,6 +26,7 @@ from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
 from ...host_turn import HostTurnExecutor
+from ...host_turn_types import HARNESS_HANDOFF_KIND
 from ..interactions.operator_contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
@@ -48,7 +49,6 @@ _PROVIDER: Mapping[Harness, Literal["claude", "codex", "antigravity"]] = {
     Harness.ANTIGRAVITY: "antigravity",
 }
 _SYSTEM = OriginPrincipal("system")
-_LIFECYCLE_KIND = "harness_lifecycle"
 _WARNING_KIND = "quota_warning"
 
 
@@ -330,7 +330,9 @@ def record_quota_note(
     transition: QuotaTransition | None = None,
     deliver: bool = False,
 ) -> bool:
-    kind = _LIFECYCLE_KIND if transition is not None else ("chat" if deliver else _WARNING_KIND)
+    kind = (
+        HARNESS_HANDOFF_KIND if transition is not None else ("chat" if deliver else _WARNING_KIND)
+    )
     payload = None if transition is None else transition.model_dump_json()
     request = InboundRequest(
         agent, _SYSTEM, OperationKey(key), kind, wrap_system_note(text), payload
@@ -440,23 +442,27 @@ class QuotaFallback:
             (self.notify if deliver else self.timeline)(agent)
         return True
 
-    async def _transition_note(self, agent: UUID, harness: Harness) -> None:
+    async def _transition_note(self, agent: UUID, harness: Harness) -> bool:
         pin = self.pin(agent)
         transition = None if pin is None else pin.quota_transition
         if transition is None:
-            return
+            return True
         origin = transition.from_harness.value
         identity = (
             f"{origin}:{harness.value}:{transition.decided_at.isoformat()}:{transition.reason}"
         )
         key = f"quota-switch:{sha256(identity.encode()).hexdigest()}"
-        if self._announced.get(agent) != key and await self._note(
+        if self._announced.get(agent) == key:
+            return True
+        if not await self._note(
             agent,
             key,
             f"Harness switched from {origin} to {harness.value} because {transition.reason}.",
             transition=transition,
         ):
-            self._announced[agent] = key
+            return False
+        self._announced[agent] = key
+        return True
 
     async def _warn(
         self,
@@ -500,16 +506,16 @@ class QuotaFallback:
             return False
         if not await self.switch(agent, target, transition):
             return False
-        await self._transition_note(agent, target.harness)
-        return True
+        return await self._transition_note(agent, target.harness)
 
     async def admit(self, agent: UUID, harness: Harness) -> bool:
-        await self._transition_note(agent, harness)
+        if not await self._transition_note(agent, harness):
+            return False
         pending = self.pending(agent)
-        if pending is not None and await self._apply(
-            agent, pending.target, pending.transition, pending
-        ):
-            return True
+        if pending is not None:
+            applied = await self._apply(agent, pending.target, pending.transition, pending)
+            if applied or self.current(agent) != harness:
+                return applied
         state = await self.accounts.state(harness)
         if state is None:
             return True
@@ -562,7 +568,8 @@ async def bind_quota_fallback(
         if entry.harness is not Harness.MEIVA:
             return await catalogue.supports(entry.harness, entry.model, entry.reasoning_effort)
         fallback = process.native_fallbacks
-        if fallback is None or harnesses.store.entries[agent].native_fallback is None:
+        configured = harnesses.store.entries[agent]
+        if fallback is None or (configured.native_fallback is None and configured.native is None):
             return False
         pin = StoredRuntimePin(
             harness=entry.harness, model=entry.model, reasoning_effort=entry.reasoning_effort

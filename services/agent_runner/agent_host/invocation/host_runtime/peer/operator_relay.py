@@ -13,6 +13,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.inbox.host_write import (
     NotCurrentHostError,
 )
+from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_roster import RosterAgent
 from base.cluster.authority.peer_contract.authority import AuthorityState
@@ -167,10 +168,12 @@ class OperatorRelay:
     ) -> OperatorReply:
         return await self._remote_exchange(route, action, values)
 
-    async def _post(self, node: str, path: str, body: bytes) -> bytes:
+    async def _post(
+        self, node: str, path: str, body: bytes, *, request_limit: int = MAX_OPERATOR_REQUEST
+    ) -> bytes:
         if self.exchange is None:
             raise ConnectionError("operator relay has no enrolled peer exchange")
-        if len(body) > MAX_OPERATOR_REQUEST:
+        if len(body) > request_limit:
             raise ValueError("operator relay request exceeds its limit")
         async with asyncio.timeout(_EXCHANGE_TIMEOUT):
             return await self.exchange.post_peer(node, path, body, limit=MAX_OPERATOR_REPLY)
@@ -184,7 +187,12 @@ class OperatorRelay:
             action=action,
             values=values,
         ).wire()
-        reply = await self._post(route.audience, OPERATOR_PEER_PATH, outgoing)
+        reply = await self._post(
+            route.audience,
+            OPERATOR_PEER_PATH,
+            outgoing,
+            request_limit=_action_request_limit(action),
+        )
         try:
             return OperatorReply.model_validate_json(reply)
         except ValueError as error:
@@ -487,9 +495,9 @@ class OperatorRelay:
     async def receive(self, raw: bytes) -> JSONAnswer:
         local = self.writes.node.local_node
         try:
-            if len(raw) > MAX_OPERATOR_REQUEST:
-                return 413, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
             call = PeerOperatorRequest.model_validate_json(raw)
+            if len(raw) > _action_request_limit(call.action):
+                return 413, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
             trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
             _ = trust.require_active(call.ingress)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
@@ -672,3 +680,7 @@ def wrap_scoped_send_observer(
         return answer
 
     return handle
+
+
+def _action_request_limit(action: OperatorAction) -> int:
+    return RESTART_REQUEST_LIMIT if action == "configure" else MAX_OPERATOR_REQUEST

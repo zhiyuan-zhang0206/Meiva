@@ -61,4 +61,5 @@ class HostProcess:
     user_home: Path = field(kw_only=True)
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
+    input_environ: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
     native_fallbacks: NativeFallbacks | None = None

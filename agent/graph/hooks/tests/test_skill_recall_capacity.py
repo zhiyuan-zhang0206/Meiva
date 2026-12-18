@@ -12,9 +12,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from agent.graph.recall.skill_recall import recall_skills
 from agent.messages import InboundTimes, inbound_message
-from agent.preparation.prompt.capabilities import RecallCandidate
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict
@@ -32,6 +30,8 @@ from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
+from meiva.input_composer.prompt.capabilities import RecallCandidate
+from meiva.input_composer.recall.skill_recall import recall_skills
 
 _DEFAULT_MODEL = "gemini-decision-2"
 _LIQUID_MODEL = "liquid-d1.2-ultra"

@@ -16,12 +16,6 @@ import pytest
 from langchain_core.messages import BaseMessage
 
 from agent.graph.tests.prompt.skill_support import skill_view, write_skill
-from agent.preparation.prompt.context_notes import (
-    fork_tail_skills_note,
-    preloaded_note,
-    preloaded_skills_note,
-)
-from agent.preparation.prompt.skill_selection import resolve_prompt_skills
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -30,6 +24,12 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.config.tests.configuration import defaults, fixture_slices
 from base.packages.skills.tree import Skill, identifier
 from base.paths import meiva_home, skills_dir
+from meiva.input_composer.prompt.context_notes import (
+    fork_tail_skills_note,
+    preloaded_note,
+    preloaded_skills_note,
+)
+from meiva.input_composer.prompt.skill_selection import resolve_prompt_skills
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 ENVIRON = dict(os.environ)
@@ -221,7 +221,7 @@ def test_note_for_an_external_harness_points_at_its_native_file_tool(tmp_path: P
 
     assert note is not None
     text = _text(note)
-    assert "your native file-reading tool" in text
+    assert "with Read" in text
     assert "meiva.files.read" not in text
 
 

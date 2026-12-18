@@ -24,7 +24,6 @@ from langgraph.types import Command
 from agent.graph import llm_node
 from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.node_output import messages_of
-from agent.preparation.prompt.system_prompt import capture_meiva_overview, get_meiva_overview
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.tests.langgraph_views import command_update
@@ -36,6 +35,7 @@ from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.native_process.turn_identity import HostedTurnResources
 from base.paths import meiva_home
+from meiva.input_composer.prompt.system_prompt import capture_meiva_overview, get_meiva_overview
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 
 

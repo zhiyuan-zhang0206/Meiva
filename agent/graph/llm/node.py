@@ -34,7 +34,6 @@ from agent.llm.errors import (
     LLMStreamTruncatedError,
 )
 from agent.llm.usage import log_llm_usage
-from agent.messages.reply_visibility import has_invalid_reply_visibility, reply_visibility_note
 from agent.nodes import BEFORE_TURN, CLAIM, EXEC
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
@@ -48,6 +47,10 @@ from base.host.boundary.untyped import object_mapping, object_of
 from base.lm.catalog import ModelCatalog
 from base.lm.content import message_content
 from base.log import logger
+from meiva.input_composer.reply_visibility import (
+    has_invalid_reply_visibility,
+    reply_visibility_note,
+)
 
 from ._backoff import WAIT_JITTER_SPAN_S, Attempt, RetryPolicy, assess_failure, budget_spent
 from ._cancel import race_stream_vs_cancel
@@ -282,8 +285,6 @@ async def llm_attempt(
 
 def _is_reply_correction(messages: Sequence[BaseMessage]) -> bool:
     for message in reversed(messages):
-        if isinstance(message, AIMessage):
-            return False
         kwargs = read_meiva_kwargs(message)
         if kwargs.get("meiva_note_tag") == NoteTag.REPLY_VISIBILITY:
             return True
@@ -385,14 +386,13 @@ async def _llm_node_impl(
     )
 
     if not final_msg.tool_calls:
-        if has_invalid_reply_visibility(final_msg):
+        if has_invalid_reply_visibility(final_msg) and not _is_reply_correction(state.messages):
             note = reply_visibility_note(
                 ctx.require_clock().now(), inputs=runtime.context.timestamp_policy()
             )
-            already_correcting = _is_reply_correction(state.messages)
             return Command[LlmGoto](
-                update={"messages": [final_msg, note], "halted": already_correcting},
-                goto=CLAIM if already_correcting else BEFORE_TURN,
+                update={"messages": [final_msg, note], "halted": False},
+                goto=BEFORE_TURN,
             )
         logger.info("[halt] {body}", event="halt", body="no tool_call (idle)", agent_id=agent_id)
         return Command[LlmGoto](

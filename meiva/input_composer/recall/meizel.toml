@@ -1,0 +1,13 @@
+exports = ["conversation_query.py", "query.py", "skill_questions.py", "skill_recall.py", "skills.py"]
+
+[uses]
+"conversation_query.py" = ["query.py"]
+"skill_recall.py" = ["conversation_query.py", "skill_questions.py"]
+"skills.py" = ["skill_questions.py"]
+
+[purity]
+"__init__.py" = "strict"
+"conversation_query.py" = "strict"
+"query.py" = "strict"
+"skill_questions.py" = "strict"
+"skills.py" = "strict"

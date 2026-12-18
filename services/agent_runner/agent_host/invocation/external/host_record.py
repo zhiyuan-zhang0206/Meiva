@@ -6,6 +6,7 @@ from pathlib import Path
 from base.api_contracts.agent_contract import Harness
 from base.lm.pricing import PriceBook
 from base.log import logger
+from meiva.input_composer.reply_visibility import invalid_reply_text
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostProviderStatus,
     HostTurnResult,
@@ -115,6 +116,7 @@ def verified_result(
         reply_ref=ref if body is not None else None,
         reply_mode="prefix",
         provider_status=provider_status,
+        invalid_visibility=provider_status is None and any(map(invalid_reply_text, blocks)),
         input_keys=outcome.input_keys if len(outcome.input_keys) > 1 else (),
     )
 

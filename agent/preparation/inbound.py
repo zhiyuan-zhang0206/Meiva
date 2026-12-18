@@ -6,19 +6,23 @@ from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
-
-from .chat_inbound import build_chat_inbound
+from meiva.input_composer.chat_inbound import build_chat_inbound
 
 
 # meiva:link agent/messages/docs/message-format.md
 def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
+    prompt = ctx.native_host_prompt
+    notes = () if prompt is None else prompt.inbound_notes
+    if item.source == "system:harness_switch" and notes:
+        return list(notes)
     return [
+        *notes,
         build_chat_inbound(
             item,
             picked_up_at=ctx.require_clock().now(),
             envelope_inputs=ctx.timestamp_policy(),
             expand_command=ctx.require_commands().expand,
-        )
+        ),
     ]
 
 
@@ -91,9 +95,9 @@ def fork_marker_text(prefix: str, source: str, agent_id: int, workspace: Path | 
 
 
 def prepare_external_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    from agent.preparation.prompt.context_notes import fork_notes, fork_tail_skills_note
     from base.host.boundary.json_values import is_object_list
     from base.paths import workspace_dir
+    from meiva.input_composer.prompt.context_notes import fork_notes, fork_tail_skills_note
 
     kind = InboundKind(item.kind)
     if kind != InboundKind.FORK:

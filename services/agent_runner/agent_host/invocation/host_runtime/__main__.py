@@ -317,6 +317,7 @@ def _build_native_fallback(
     home: Path,
     schedule_environment: Mapping[str, str],
     timezone: str,
+    runner_provider_environment: Mapping[str, str],
 ) -> MeivaHarnessTurn | None:
     from .native import NativeModelUnavailable, native_graphs
 
@@ -326,7 +327,7 @@ def _build_native_fallback(
         executable=sys.executable,
         environ=schedule_environment,
         rng=random.SystemRandom(),
-        runner_provider_environment={},
+        runner_provider_environment=runner_provider_environment,
         timezone=timezone,
     ).get(entry.agent)
     return None if graph is None or isinstance(graph.llm, NativeModelUnavailable) else graph
@@ -437,6 +438,7 @@ def main() -> None:
         summary, ready = _managed_projection_summary(config, home, source, projection)
         _ = sys.stdout.write(json.dumps(summary) + "\n")
         raise SystemExit(0 if ready else 1)
+    input_environ = dict(projection)
     if managed:
         projection = _selected_provider_credentials(config, home, projection)
     verify_sqlite_version(sqlite3.sqlite_version_info)
@@ -470,11 +472,12 @@ def main() -> None:
             config, user_home, os.environ, projection if managed else None
         )
         schedule_environment = build_schedule_environment(environment, home=home, node=config.node)
+        runner_keys = projection if managed else _runner_provider_environment(config, os.environ)
         native = _native_turn_graphs(
             config,
             home,
             schedule_environment,
-            projection if managed else _runner_provider_environment(config, os.environ),
+            runner_keys,
             zone_name(system_timezone),
         )
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
@@ -500,6 +503,7 @@ def main() -> None:
             user_home=user_home,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
+            input_environ=input_environ,
             native_fallbacks=NativeFallbacks(
                 partial(
                     _build_native_fallback,
@@ -507,6 +511,7 @@ def main() -> None:
                     home=home,
                     schedule_environment=schedule_environment,
                     timezone=zone_name(system_timezone),
+                    runner_provider_environment=runner_keys,
                 )
             ),
         )

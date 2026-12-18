@@ -14,6 +14,8 @@ from pathlib import Path
 from time import monotonic, sleep
 from typing import TypeGuard, cast
 
+from services.agent_runner.agent_host.invocation.provider.tests.claude_input import fixture_inbox
+
 
 def _object(value: object) -> TypeGuard[dict[str, object]]:
     return isinstance(value, dict)
@@ -28,7 +30,6 @@ def _decode(line: str) -> dict[str, object]:
 
 _STDOUT = threading.Lock()
 # meiva:note
-# Like the real CLI, a stdin input that arrives while the CLI runs a turn of its own waits for that
 # turn to end (and then runs as the next turn), unless the turn absorbs it: `_ABSORBER` is the queue
 # of a turn of its own that takes the next input, the way the CLI joins one at a tool boundary.
 _TURN = threading.RLock()
@@ -387,9 +388,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         raise TypeError("expected the input message")
     sent, images = _input_blocks(content.get("content"))
     _assert_inline_image(sent, images)
-    ruled = sent.startswith("<system_note>\nNotice from MMH (turn guidance)")
-    prompt = sent.partition("\n</system_note>\n\n")[2] if ruled else sent
-    prompt = re.sub(r"\A<system_note>\n[^\n]+\n\n(.*)\n</system_note>\Z", r"\1", prompt, flags=re.S)
+    prompt, ruled = fixture_inbox(sent)
     common: dict[str, object] = {
         "sessionId": session,
         "timestamp": datetime.now(UTC).isoformat(),
@@ -440,6 +439,7 @@ def _fixture_answer(
         "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
         "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
         "render unmarked fixture": "unmarked fixture reply",
+        "visibility correction": "MEIVA_HIDE_FROM_USER\nVisibility corrected.",
     }.get(prompt, answer)
     answer = _reply_with_file_link(prompt) or answer
     if prompt.startswith("sdk send to "):

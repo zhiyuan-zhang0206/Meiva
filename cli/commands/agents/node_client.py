@@ -285,6 +285,7 @@ class _RuntimeOptions:
     reasoning_effort: str | None
     clear: bool
     quota_fallback: str | None = None
+    message: str | None = None
 
 
 def _post_host_local(
@@ -347,11 +348,14 @@ def run_runtime_command(args: argparse.Namespace) -> int:
             )
             return 1
     agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
+    payload: dict[str, object] = {"agent": agent, "override": pin}
+    if opts.message is not None:
+        payload["message"] = opts.message
     return _post_host_local(
         command="configure",
         host_config=opts.host_config,
         path="/host-local/agents/runtime",
-        payload={"agent": agent, "override": pin},
+        payload=payload,
     )
 
 

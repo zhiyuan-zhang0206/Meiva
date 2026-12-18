@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-from agent.preparation.prompt.context_notes import exec_timeout_note
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import NoteTag
@@ -17,6 +16,7 @@ from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
+from meiva.input_composer.prompt.context_notes import exec_timeout_note
 
 
 def _context(

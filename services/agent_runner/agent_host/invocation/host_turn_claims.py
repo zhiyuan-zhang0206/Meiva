@@ -20,6 +20,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     CHAT_INBOUND_KINDS,
+    HARNESS_HANDOFF_KIND,
     QUOTA_RETRY_KIND,
     QUOTA_RETRY_PREFIX,
     HostTurnFailure,
@@ -76,7 +77,10 @@ def require_claim_receipt(conn: Connection, agent: UUID, claim: HostTurnRecord) 
 def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
     while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=INBOX_PAGE_SIZE):
         for row in rows:
-            if row.kind in _TURN_INBOUND_KINDS and row.kind != QUOTA_RETRY_KIND:
+            if row.kind in _TURN_INBOUND_KINDS and row.kind not in (
+                QUOTA_RETRY_KIND,
+                HARNESS_HANDOFF_KIND,
+            ):
                 return row
         after_id = rows[-1].receipt.inbox_id
     return None
@@ -94,12 +98,78 @@ def claim_input(conn: Connection, agent: UUID) -> HostTurnInput | None:
     fact = _quota_retry(conn, agent, cursor) if existing else None
     if fact is None:
         fact = _next_inbound(conn, agent, after_id=cursor)
+    handoff = _pending_handoff(conn, agent)
+    if fact is None:
+        fact = _handoff_wake(conn, handoff)
     if fact is None:
         return None
     previous = latest_completed(conn) if existing else None
     if previous is not None and previous is not current:
         require_claim_receipt(conn, agent, previous)
-    return HostTurnInput(fact, None if previous is None else previous.result)
+    return HostTurnInput(fact, None if previous is None else previous.result, handoff=handoff)
+
+
+def _handoff_wake(conn: Connection, handoff: HostInboundFact | None) -> HostInboundFact | None:
+    if handoff is None:
+        return None
+    return (
+        None
+        if has_turn_schema(conn) and read_turn(conn, handoff.receipt.inbox_id) is not None
+        else handoff
+    )
+
+
+def _pending_handoff(conn: Connection, agent: UUID) -> HostInboundFact | None:
+    row = object_of(
+        conn.execute(
+            "SELECT MAX(id) FROM host_inbox WHERE kind = ?",
+            (HARNESS_HANDOFF_KIND,),
+        ).fetchone
+    )
+    match row:
+        case (None,):
+            return None
+        case (int() as inbox_id,):
+            return (
+                None
+                if _has_handoff_claim(conn, inbox_id)
+                else read_inbound_fact(conn, agent, inbox_id)
+            )
+        case _:
+            raise ValueError("Invalid harness handoff receipt")
+
+
+def _has_handoff_claim(conn: Connection, inbox_id: int) -> bool:
+    if (
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'host_handoff_turns'"
+        ).fetchone()
+        is None
+    ):
+        return False
+    return (
+        conn.execute(
+            "SELECT 1 FROM host_handoff_turns JOIN host_turns USING (inbox_id) "
+            "WHERE handoff_id = ?",
+            (inbox_id,),
+        ).fetchone()
+        is not None
+    )
+
+
+def bind_handoff(conn: Connection, request: HostTurnInput) -> None:
+    if request.handoff is None:
+        return
+    _ = conn.execute("""
+        CREATE TABLE IF NOT EXISTS host_handoff_turns (
+            handoff_id INTEGER PRIMARY KEY,
+            inbox_id INTEGER NOT NULL
+        ) STRICT
+    """)
+    _ = conn.execute(
+        "INSERT OR REPLACE INTO host_handoff_turns VALUES (?, ?)",
+        (request.handoff.receipt.inbox_id, request.inbound.receipt.inbox_id),
+    )
 
 
 def _quota_retry(conn: Connection, agent: UUID, cursor: int) -> HostInboundFact | None:

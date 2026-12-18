@@ -14,13 +14,15 @@ from loguru import logger
 from base.agents.inbox.host_write import AgentFrozenError, InboundRequest, NotCurrentHostError
 from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
-from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.lm.harness import HarnessQuotaExhaustedError
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     INBOX_PAGE_SIZE as _INBOX_PAGE_SIZE,
+)
+from services.agent_runner.agent_host.invocation.host_turn_claims import (
+    bind_handoff,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     claim_input as _claim_input,
@@ -35,7 +37,6 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
     require_running_claim as require_running_claim,
 )
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
-    end_turn_timing,
     read_interrupt_result,
     record_interrupt_result,
     start_turn_timing,
@@ -51,8 +52,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     latest_completed,
     latest_turn,
     latest_turn_with_reply,
-    publication_key,
-    publication_source_key,
     read_turn,
     reconciled_outcomes,
     record_cancel_request,
@@ -60,7 +59,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     release_steered_turn,
     reserve_steered_turn,
     set_running,
-    settle_turn,
     steered_foreground,
     steered_turns,
     timeline_entries,
@@ -81,6 +79,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import latest_cli_turn
+from services.agent_runner.agent_host.invocation.settlement.commit import finish_turn
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
     ConsumedInputs,
@@ -206,7 +205,11 @@ class HostTurnExecutor:
         turn_input: HostTurnInput,
         wake: asyncio.Event | None,
     ) -> HostChatSteering | None:
-        if wake is None or turn_input.inbound.kind == QUOTA_RETRY_KIND:
+        if (
+            wake is None
+            or turn_input.handoff is not None
+            or turn_input.inbound.kind == QUOTA_RETRY_KIND
+        ):
             return None
         return self._steering(agent, running, wake)
 
@@ -399,7 +402,7 @@ class HostTurnExecutor:
                     status=HostTurnStatus.RECONCILIATION_REQUIRED,
                     failure_reason=HostTurnFailure.DAEMON_RESTART,
                 ),
-                self.finish,
+                partial(self.finish, agent=agent),
             )
         if self.observe_activity is not None:
             self.observe_activity(agent, recovered)
@@ -429,7 +432,11 @@ class HostTurnExecutor:
             _require_claim_receipt(conn, agent, current)
             terminal = _startup_terminal(agent, current, isolated=isolated, proven=proven)
             settled = finish_steered_group(
-                conn, current, terminal, self.finish, settle_unconfirmed_interrupted=True
+                conn,
+                current,
+                terminal,
+                partial(self.finish, agent=agent),
+                settle_unconfirmed_interrupted=True,
             )
         if self.observe_activity is not None:
             self.observe_activity(agent, settled)
@@ -471,7 +478,9 @@ class HostTurnExecutor:
                 terminal = replace(
                     current, status=HostTurnStatus.COMPLETED, result=result, failure_reason=None
                 )
-            settled = finish_steered_group(conn, current, terminal, self.finish)
+            settled = finish_steered_group(
+                conn, current, terminal, partial(self.finish, agent=agent)
+            )
         self.record_external_settlement(agent, settled)
         return settled
 
@@ -655,6 +664,7 @@ class HostTurnExecutor:
                 return None
             ensure_turn_schema(conn)
             running = set_running(conn, claim.inbound)
+            bind_handoff(conn, claim)
             now = self.now()
             start_turn_timing(conn, running.inbox_id, now)
             record_directory_activity(conn, now)
@@ -688,7 +698,7 @@ class HostTurnExecutor:
                 conn,
                 running,
                 terminal,
-                self.finish,
+                partial(self.finish, agent=agent),
                 None if steering is None else steering.results,
                 settle_unconfirmed_interrupted=outcome.isolated,
             )
@@ -762,25 +772,12 @@ class HostTurnExecutor:
             raise ValueError("Native checkpoint requires a Native turn result")
         claim = require_running_claim(conn, request)
         terminal = replace(claim, status=HostTurnStatus.COMPLETED, result=result)
-        _ = self.finish(conn, claim, terminal)
+        _ = self.finish(conn, claim, terminal, agent=request.inbound.receipt.agent)
 
     def finish(
-        self, conn: Connection, claim: HostTurnRecord, record: HostTurnRecord
+        self, conn: Connection, claim: HostTurnRecord, record: HostTurnRecord, *, agent: UUID
     ) -> HostTurnRecord:
-        now = self.now()
-        if record.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
-            end_turn_timing(conn, claim.inbox_id, now)
-        record_directory_activity(conn, now)
-        if record.result is not None and record.result.reply_ref is not None:
-            publication = append_publication_reference(
-                conn,
-                publication_source_key(record),
-                publication_key(record),
-                mode=record.result.reply_mode or "naive",
-                created_at=now,
-            )
-            record = replace(record, publication_id=publication.id)
-        return settle_turn(conn, claim, record)
+        return finish_turn(conn, claim, record, writes=self.writes, agent=agent, now=self.now())
 
 
 def _foreground_claim(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:

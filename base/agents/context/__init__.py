@@ -45,6 +45,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
+from uuid import UUID
 
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
@@ -75,6 +76,7 @@ __all__ = [
 # envelope, and its start must not import psycopg / redis / langchain for handles it never holds.
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import HumanMessage
     from langchain_core.runnables import RunnableConfig
 
     from base.agents.context.extensions import ExtensionRegistry
@@ -121,6 +123,8 @@ class NativeHostPrompt:
     workspace: Path
     label: str | None
     open_questions: Callable[[], Awaitable[Sequence[OpenQuestion]]]
+    inbound_notes: tuple[HumanMessage, ...] = ()
+    agent_uuid: UUID | None = None
 
     def __post_init__(self) -> None:
         if not self.workspace.is_absolute():

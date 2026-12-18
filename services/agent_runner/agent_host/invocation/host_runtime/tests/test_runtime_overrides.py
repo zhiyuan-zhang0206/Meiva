@@ -1,6 +1,6 @@
 import asyncio
+import json
 import os
-import shlex
 import stat
 import sys
 from collections.abc import AsyncGenerator
@@ -96,6 +96,21 @@ async def _assert_roster(
     assert reply.json()["agents"][0]["host_model"] == {"model": model, "reasoning_effort": effort}
 
 
+async def _wait_for_handoff_turn(
+    client: httpx.AsyncClient, agent: str, *, statuses: set[str]
+) -> int:
+    async with asyncio.timeout(8):
+        while True:
+            response = await client.post(
+                "/host-local/timeline", json={"agent": agent, "order": "desc"}
+            )
+            assert response.status_code == 200, response.text
+            for entry in response.json()["entries"]:
+                if "Harness switched from" in entry["input"] and entry["status"] in statuses:
+                    return int(entry["inbox_id"])
+            await asyncio.sleep(0.05)
+
+
 async def test_host_runtime_changes_live_and_survives_restart(
     tmp_path: Path,
     unused_tcp_port: int,
@@ -141,6 +156,7 @@ async def test_host_runtime_changes_live_and_survives_restart(
         )
         assert reply.status_code == 200, reply.text
         await _assert_roster(client, Harness.CODEX, "gpt-6.3-astra", "xhigh")
+        _ = await _wait_for_handoff_turn(client, agent, statuses={"failed", "completed"})
         reply = await client.post(
             _RUNTIME,
             json={
@@ -193,11 +209,37 @@ async def test_host_conflicts_with_runtime_change_during_an_actual_turn(
     _ = raw.local_token_file.write_text(_TOKEN)
     raw.local_token_file.chmod(0o600)
     executable = tmp_path / "claude"
-    workspace = shlex.quote(str(entry.workspace))
     _ = executable.write_text(
-        "#!/bin/sh\ncase \"$1\" in -v|--version) echo '2.1.322 (Claude Code)'; exit 0;; esac\n"
-        f"cd {workspace} || exit 1\nprintf '%s\\n' \"$@\" > provider-args.tmp && mv provider-args.tmp provider-args\n"
-        "while [ ! -e release-provider ]; do sleep 0.05; done\n"
+        f"#!{sys.executable}\n"
+        + """import json
+import sys
+import time
+from pathlib import Path
+
+if sys.argv[1] in ("-v", "--version"):
+    print("2.1.322 (Claude Code)")
+    sys.exit(0)
+
+Path("provider-args").write_text("\\n".join(sys.argv[1:]))
+for line in sys.stdin:
+    frame = json.loads(line)
+    if frame["type"] == "user":
+        Path("provider-input.tmp").write_text(line)
+        Path("provider-input.tmp").replace("provider-input")
+        break
+    print(
+        json.dumps({
+            "type": "control_response",
+            "response": {
+                "subtype": "success", "request_id": frame["request_id"], "response": {},
+            },
+        }),
+        flush=True,
+    )
+
+while not Path("release-provider").exists():
+    time.sleep(0.05)
+"""
     )
     executable.chmod(0o700)
     config = raw.model_copy(
@@ -214,21 +256,19 @@ async def test_host_conflicts_with_runtime_change_during_an_actual_turn(
     async with _host(request.home, request.config, config.port) as client:
         client.headers["Authorization"] = f"Bearer {_TOKEN}"
         pin = {"harness": "claude_code", "model": "claude-hot-override", "reasoning_effort": "high"}
-        reply = await client.post(_RUNTIME, json={"agent": agent, "override": pin})
-        assert reply.status_code == 200, reply.text
+        letter = (" \nGoal: " + '"' * 36 + "\u72b6\u6001\u5df2\u786e\u8ba4\u3002\r\n") * 900
+        assert len(json.dumps(letter).encode()) > 64 * 1024
         reply = await client.post(
-            "/host-local/inbox",
-            json={
-                "agent": agent,
-                "operation_key": "node-send-v2:0190a000-0000-4840-8b4d-71db5a30c58f",
-                "content": "hold this turn",
-            },
+            _RUNTIME, json={"agent": agent, "override": pin, "message": letter}
         )
-        assert reply.status_code in (200, 202), reply.text
-        reply_inbox = reply.json()["inbox_id"]
+        assert reply.status_code == 200, reply.text
+        reply_inbox = await _wait_for_handoff_turn(client, agent, statuses={"running"})
         try:
             args = await _wait_for_launch(entry.workspace / "provider-args")
             assert "claude-hot-override" in args
+            raw_input = await _wait_for_launch(entry.workspace / "provider-input")
+            assert json.dumps(letter)[1:-1] in raw_input
+            assert "Harness handoff from MMH" in raw_input
             for override in (None, {"model": "claude-midturn"}):
                 reply = await client.post(_RUNTIME, json={"agent": agent, "override": override})
                 assert reply.status_code == 409, reply.text

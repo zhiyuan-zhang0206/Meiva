@@ -48,7 +48,7 @@ def _default_load_skills(home: Path, environ: Mapping[str, str]) -> Sequence[Ski
 # meiva:note
 # An external harness's launch facts are the environment the host launched it with; the
 # catalog reads its flags through this reader, never through a home's `.env`.
-def _launch_reader(environ: Mapping[str, str]) -> Callable[[str, str], object]:
+def launch_field_reader(environ: Mapping[str, str]) -> Callable[[str, str], object]:
     from base.config.environment_read import environment_field_reader
 
     return environment_field_reader(environ)
@@ -62,7 +62,9 @@ def list_host_commands(
     load_skills: SkillLoader = _default_load_skills,
 ) -> list[CommandItem]:
     skills_fn = partial(load_skills, home, environ)
-    catalog = CommandCatalog.system(skills=skills_fn, home=home, read_field=_launch_reader(environ))
+    catalog = CommandCatalog.system(
+        skills=skills_fn, home=home, read_field=launch_field_reader(environ)
+    )
     items: list[CommandItem] = []
     for cmd in catalog.discover():
         if not allow_compact and match_key(cmd["name"]) in _HARNESS_FORBIDDEN_COMMANDS:
@@ -201,6 +203,6 @@ async def expand_external_slash_input(
     catalog = CommandCatalog.system(
         skills=partial(loader, meiva_home, config.environ),
         home=meiva_home,
-        read_field=_launch_reader(config.environ),
+        read_field=launch_field_reader(config.environ),
     )
     return await asyncio.to_thread(catalog.expand_for_external, content)

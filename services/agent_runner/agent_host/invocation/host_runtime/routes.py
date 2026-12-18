@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import (
     AgentFrozenError,
     DeliveryResult,
@@ -21,6 +22,7 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
+from base.agents.incarnation.host_sdk import ReadSelfTimeline
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
@@ -32,7 +34,9 @@ from base.agents.upload_delivery.host_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
+from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.external.host_commands import (
@@ -62,6 +66,7 @@ from .interactions.external_http import (
 )
 from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
+    RUNTIME_CONFIGURE_PATH,
     AgentSend,
     OperatorActivityQuery,
     OperatorAgentTarget,
@@ -230,9 +235,7 @@ class LocalRoutes:
             ("POST", "/host-local/label"): _errors(current("label", OperatorLabel)),
             ("POST", "/host-local/reconcile"): _errors(current("reconcile", OperatorReconcileTurn)),
             ("POST", "/host-local/settle"): _errors(current("settle", OperatorSettleTurn)),
-            ("POST", "/host-local/agents/runtime"): _errors(
-                current("configure", OperatorConfigure)
-            ),
+            ("POST", RUNTIME_CONFIGURE_PATH): _errors(current("configure", OperatorConfigure)),
             ("POST", "/host-local/commands"): _errors(
                 partial(
                     read_host_commands,
@@ -607,6 +610,23 @@ class LocalRoutes:
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         return await self._query_timeline(OperatorTimelinePage.model_validate_json(body))
+
+    async def read_self_timeline(self, agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
+        def require_active(_trust: ClusterTrust, state: AuthorityState) -> None:
+            if not state.writable:
+                raise NotCurrentHostError("Timeline requires an active local Agent")
+
+        query = OperatorTimelinePage(
+            agent=agent,
+            limit=request.limit,
+            order="desc",
+            before_id=request.before_id,
+            before_prior_id=request.before_prior_id or "latest",
+        )
+        status, response, _ = await self._query_timeline(query, authorize=require_active)
+        if status != 200:
+            raise ValueError("Timeline page is unavailable")
+        return LiveTimelinePage.model_validate_json(response)
 
     async def _query_timeline(
         self, query: OperatorTimelinePage, *, authorize: HostScopeCheck | None = None
