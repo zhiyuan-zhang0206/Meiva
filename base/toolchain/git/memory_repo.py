@@ -40,8 +40,8 @@ def memory_remote(raw: str) -> str:
     if env:
         return env
     raise MemoryRemoteMissing(
-        "memory remote not set. Configure one before a remote-backed memory "
-        "operation: set MEIVA_MEMORY_REMOTE=<git-url> in the home's `.env`."
+        "memory remote not set: run `meiva memory init --remote <git-url>` to create a "
+        "remote-backed pool, or `meiva memory init --keep-local` for a pool that stays on this machine."
     )
 
 

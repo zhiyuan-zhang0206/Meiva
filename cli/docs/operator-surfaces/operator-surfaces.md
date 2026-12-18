@@ -39,8 +39,9 @@
   set it just read; a partial cover exits 1 without posting, and a changed set (409) prints the
   latest ids and exits 1 with nothing settled. A new submission prints its `--operation-key KEY`
   (a `node-send-v2:` operator key); repeat it with that key to retry.
-- `meiva memory init`: explicitly provisions the memory-pool checkout and
-  the memory feature's templates. Branch validation runs here, never during converge or
+- `meiva memory init [--remote GIT_URL | --keep-local]`: explicitly provisions the memory-pool
+  checkout and the memory feature's templates. A new remote-backed pool needs `--remote`;
+  `--keep-local` keeps the pool on this machine. The command reads no environment or `.env`. Branch validation runs here, never during converge or
   start.
   Memory search is the agent SDK's `meiva.memory.search(...)` (through the host SDK socket), not
   a CLI verb. Pool consolidation runs when the host's `memory-arbiter` node schedule wakes the

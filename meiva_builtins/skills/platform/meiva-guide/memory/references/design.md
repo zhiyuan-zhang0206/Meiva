@@ -84,12 +84,12 @@ reads the pool directly (`rg` over `$MEIVA_HOME/vault/memory`).
 ## Sync between machines
 
 By default the Vault syncs through a private Git remote
-(`MEIVA_MEMORY_REMOTE`). Each machine's `$MEIVA_HOME/vault` checkout tracks
+(`meiva memory init --remote <git-url>`). Each machine's `$MEIVA_HOME/vault` checkout tracks
 `main`. The Vault `.githooks/pre-commit` hook refuses direct commits on `main`
 and runs the character-cap checks plus `validate.py`. All consolidation and
 steward edits run in an isolated temporary git worktree branched from
 `origin/main` and land through a validated PR.
-With `MEIVA_MEMORY_KEEP_LOCAL` the pool has no remote and its notes never leave
+With `meiva memory init --keep-local` the pool has no remote and its notes never leave
 the machine. A note may take up to about a day to appear on another machine.
 
 ## On disk
