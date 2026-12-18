@@ -436,25 +436,21 @@ class PromptTurn:
                 projection.pending.append(frame)
 
     def quota_fault(
-        self, error: object, transcript: TranscriptSnapshot, now: datetime
+        self, request: int, error: object, transcript: TranscriptSnapshot, now: datetime
     ) -> HarnessQuotaExhaustedError | None:
-        fault = prompt_quota_error(error, now)
-        if fault is not None:
+        if request != self.latest:
+            return None
+        if fault := prompt_quota_error(error, now):
             return fault
         rows = transcript.rows[self.transcript_offset :]
         if not rows or rows[-1].get("type") != "ERROR_MESSAGE":
             return None
-        boundary = next(
-            (
-                row
-                for row in reversed(rows[:-1])
-                if row.get("type") in {"USER_INPUT", "SYSTEM_MESSAGE"}
-            ),
-            None,
-        )
-        if boundary is None or row_input_key(boundary, self.keys) is None:
-            return None
-        return prompt_quota_error({"message": rows[-1].get("error")}, now)
+        for row in reversed(rows[:-1]):
+            if row.get("type") in {"USER_INPUT", "SYSTEM_MESSAGE"}:
+                if row_input_key(row, self.keys) == self.keys[-1]:
+                    return prompt_quota_error({"message": rows[-1].get("error")}, now)
+                break
+        return None
 
     def prompt_stop(self, request: int, response: dict[str, object]) -> tuple[str | None, object]:
         result = response.get("result")

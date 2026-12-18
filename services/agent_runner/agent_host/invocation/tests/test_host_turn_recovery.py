@@ -313,7 +313,7 @@ async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_ch
         key = request.inbound.receipt.inbox_operation_id
         calls.append((request.inbound.content, previous, key))
         if request.inbound.receipt.inbox_id == original:
-            raise HarnessQuotaExhaustedError("Account window exhausted")
+            raise HarnessQuotaExhaustedError("Account window exhausted", replayable=True)
         return _result(request.inbound.content)
 
     turns = HostTurnExecutor(writes, execute, _now, quota_retry=lambda _agent: replay)

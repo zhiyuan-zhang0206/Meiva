@@ -606,7 +606,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._ack_input(turn, key)
         transcript = self._transcript()
         self._observe_transcript_inputs(turn, transcript)
-        if quota := turn.quota_fault(error, transcript, self._clock.now()):
+        if quota := turn.quota_fault(request, error, transcript, self._clock.now()):
             self._fail_prompt_turn(quota)
             return
         if reason is None:

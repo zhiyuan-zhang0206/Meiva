@@ -219,9 +219,12 @@ class SessionFaulted:
 # One turn failed, and this event names it, so only that turn can be ended by it.
 # meiva:link base/lm/harness/docs/attribution.md
 class HarnessQuotaExhaustedError(RuntimeError):
-    def __init__(self, detail: str, *, resets_at: datetime | None = None) -> None:
+    def __init__(
+        self, detail: str, *, resets_at: datetime | None = None, replayable: bool = False
+    ) -> None:
         super().__init__(detail)
         self.resets_at = resets_at
+        self.replayable = replayable
 
 
 @dataclass(frozen=True, slots=True)

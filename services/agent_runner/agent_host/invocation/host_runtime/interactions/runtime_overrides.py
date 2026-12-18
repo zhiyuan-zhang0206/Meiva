@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
 
@@ -253,13 +254,11 @@ class _Revision:
 
 
 class RuntimeQuota(Protocol):
-    async def record_fault(
-        self, agent: UUID, harness: Harness, error: HarnessQuotaExhaustedError
-    ) -> None: ...
+    async def record_fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None: ...
 
     async def admit(self, agent: UUID, harness: Harness) -> bool: ...
     def can_steer(self, agent: UUID, harness: Harness) -> bool: ...
-    def enabled(self, agent: UUID) -> bool: ...
+    def can_retry(self, agent: UUID, harness: Harness) -> bool: ...
 
 
 class RuntimeHarnesses:
@@ -439,7 +438,7 @@ class RuntimeHarnesses:
             return await adapter.run_turn(request, draft=draft, on_work_step=on_work_step)
         except HarnessQuotaExhaustedError as error:
             if self.quota is not None:
-                await self.quota.record_fault(agent, profile.harness, error)
+                await self.quota.record_fault(profile.harness, error)
             raise
 
     async def run_inbox(
@@ -474,7 +473,10 @@ class RuntimeHarnesses:
         )
         profile = self.make_settings(self.store.effective(agent, pin))
         new_adapter = self.make_adapter({agent: profile})
+        pending = self.store.pending(agent)
         await self._retire_for_switch(agent)
+        if self.store.pending(agent) != pending:
+            raise RuntimeConflictError("A harness restart was queued during writer isolation")
         self.store.save(agent, pin, switched=profile.harness != self.active_harness(agent))
         old_revision = self.revisions.pop(agent, None)
         if old_revision is not None:
@@ -549,7 +551,10 @@ class RuntimeHarnesses:
         )
         try:
             if target.harness is Harness.MEIVA:
+                pending = self.store.pending(agent)
                 await self._retire_for_switch(agent)
+                if self.store.pending(agent) != pending:
+                    return False
                 self.store.save(agent, pin, switched=True)
                 roster[agent] = Harness.MEIVA
                 self.models[agent] = LiveHostModel(
@@ -559,8 +564,12 @@ class RuntimeHarnesses:
                     workers[agent] = replace(worker, model=target.model)
                 return True
             profile = await self._swap(agent, pin)
-        except (OSError, ValueError) as error:
-            logger.warning("Agent {} quota fallback cannot switch: {}", agent, error)
+        except RuntimeConflictError:
+            return False
+        except (OSError, SQLiteError, ValueError) as error:
+            logger.opt(exception=False).debug(
+                "Agent {} quota fallback cannot switch: {}", agent, type(error).__name__
+            )
             return False
         _ = self._publish(agent, profile, roster, workers)
         return True
@@ -570,7 +579,10 @@ class RuntimeHarnesses:
         return self.quota is None or harness is None or self.quota.can_steer(agent, harness)
 
     def quota_retry(self, agent: UUID) -> bool:
-        return self.quota is not None and self.quota.enabled(agent)
+        harness = self.active_harness(agent)
+        return (
+            self.quota is not None and harness is not None and self.quota.can_retry(agent, harness)
+        )
 
     async def close(self) -> None:
         for revision in self.revisions.values():

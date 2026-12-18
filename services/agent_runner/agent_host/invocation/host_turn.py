@@ -113,7 +113,7 @@ type CompletionProof = Callable[[UUID, HostTurnResult | None, str], HostTurnResu
 class _Terminal(NamedTuple):
     record: HostTurnRecord
     isolated: bool = False
-    quota_exhausted: bool = False
+    retry_quota: bool = False
 
 
 def _startup_terminal(
@@ -218,7 +218,7 @@ class HostTurnExecutor:
         execution: TurnExecution[_Terminal],
     ) -> HostTurnRecord:
         agent = turn_input.inbound.receipt.agent
-        if outcome.isolated and not outcome.quota_exhausted:
+        if outcome.isolated and not outcome.retry_quota:
             await release_unconsumed(self.writes, running, turn_input, self.consumed_inputs)
         settled = self._settle(agent, running, outcome, turn_input.steering, execution)
         await self._observe_activity(agent, settled)
@@ -248,12 +248,12 @@ class HostTurnExecutor:
             result = await self.execute(turn_input)
             result = HostTurnResult.model_validate(result)
         except HarnessQuotaExhaustedError as error:
-            if not await self._isolate(agent):
-                return _Terminal(
-                    quarantine(agent, running, "quota fault writer isolation unconfirmed")
-                )
-            terminal = replace(interrupted(running), failure_detail=f"Quota exhausted: {error}")
-            return _Terminal(terminal, isolated=True, quota_exhausted=True)
+            recovery = await self._recover_unknown(agent, running, turn_input)
+            if recovery.record.status is not HostTurnStatus.FAILED:
+                return recovery
+            terminal = replace(recovery.record, failure_detail=f"Quota exhausted: {error}")
+            retry = error.replayable and self.quota_retry is not None and self.quota_retry(agent)
+            return _Terminal(terminal, isolated=recovery.isolated, retry_quota=retry)
         except HostTurnNotSubmittedError as error:
             return _Terminal(not_submitted(running, error))
         except (HostAgyStopWithoutProjectionError, HostTurnInterruptedError) as error:
@@ -692,7 +692,7 @@ class HostTurnExecutor:
                 None if steering is None else steering.results,
                 settle_unconfirmed_interrupted=outcome.isolated,
             )
-            if outcome.quota_exhausted and self.quota_retry is not None and self.quota_retry(agent):
+            if outcome.retry_quota:
                 stage_quota_retry(conn, agent, settled)
             lost = () if self.stopped_work is None else self.stopped_work(agent)
             note_turn_stop(conn, agent, settled, shutdown=execution.shutdown_cancelling, lost=lost)

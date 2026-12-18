@@ -25,7 +25,7 @@ from ...external.host_residents import CliTurnObserver
 from ...host_local import HostLocalBoot, HostLocalWrites
 from ...host_schedules import HostScheduleEngine
 from ...host_turn import HostTurnExecutor
-from ...host_turn_types import HostTurnInput, HostTurnResult
+from ...host_turn_types import HostTurnInput, HostTurnNotSubmittedError, HostTurnResult
 from ...provider.host_turn import HostHarnessConfig
 from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
@@ -127,6 +127,8 @@ def _host_turns(
         request = replace(request, sender_lookup=harness.sender_lookup)
         graph = native_graph(request.inbound.receipt.agent)
         if graph is None:
+            if harness.active_harness(request.inbound.receipt.agent) is Harness.MEIVA:
+                raise HostTurnNotSubmittedError("The configured Meiva fallback is unavailable")
             if watch is None:
                 return await harness.run_turn(request)
             receipt = request.inbound.receipt
@@ -215,6 +217,18 @@ def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) ->
     return observe
 
 
+def _prepare_native_fallback(process: HostProcess, runtime: RuntimeStore, agent: UUID) -> None:
+    fallback = process.native_fallbacks
+    try:
+        ready = fallback is not None and fallback.prepare(
+            runtime.effective(agent, runtime.pin(agent))
+        )
+    except (OSError, ValueError):
+        ready = False
+    if not ready:
+        _log.warning("Configured Meiva fallback is unavailable for agent %s", agent)
+
+
 async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
     """Serve until `stop`."""
     home = instance.home
@@ -285,9 +299,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             return
         pin = runtime.pin(entry.agent)
         if pin is not None and pin.harness is Harness.MEIVA:
-            fallback = process.native_fallbacks
-            if fallback is None or not fallback.prepare(runtime.effective(entry.agent, pin)):
-                raise ValueError("Configured Meiva fallback is unavailable")
+            _prepare_native_fallback(process, runtime, entry.agent)
             harness_configs[entry.agent] = make_settings(runtime.entries[entry.agent])
         else:
             harness_configs[entry.agent] = make_settings(runtime.effective(entry.agent, pin))
