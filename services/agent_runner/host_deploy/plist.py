@@ -16,6 +16,7 @@ from .contracts import validate_node_name, validate_release_id
 
 LEGACY_STAGING_MARKERS: tuple[str, ...] = (".codex/staging", ".meiva-cutover-")
 DEPLOY_PLIST_PREFIX: str = "io.meiva.deploy."
+BRIDGE_PLIST_PREFIX: Final[str] = "io.meiva.bridge."
 _DISALLOWED_STAGING_SEGMENTS: frozenset[str] = frozenset(
     {
         "cumulative-roll",
@@ -65,6 +66,49 @@ def discover_installed_services(
         if (agents_dir / f"{label}.plist").is_file():
             found[kind] = label
     return found
+
+
+class _BridgeEntryArgs(argparse.Namespace):
+    home: Path
+
+
+def _bridge_home(plist: Path, *, entry: Path, default_home: Path) -> Path | None:
+    try:
+        doc = object_of(plistlib.loads, plist.read_bytes())
+    except (plistlib.InvalidFileException, ValueError) as exc:
+        raise ValueError(f"Cannot read bridge LaunchAgent plist {plist}") from exc
+    if not is_object_dict(doc) or doc.get("Label") != plist.stem:
+        raise ValueError(f"Bridge LaunchAgent label does not match {plist}")
+    args = doc.get("ProgramArguments")
+    if not is_object_list(args):
+        return None
+    argv = [arg for arg in args if isinstance(arg, str)]
+    if len(argv) != len(args):
+        raise ValueError(f"Invalid bridge LaunchAgent ProgramArguments in {plist}")
+    for index, arg in enumerate(argv[1:], start=1):
+        if arg.startswith("-"):
+            continue
+        if not Path(arg).is_absolute() or Path(arg).resolve() != entry:
+            return None
+        parser = argparse.ArgumentParser(add_help=False, exit_on_error=False, allow_abbrev=False)
+        _ = parser.add_argument("--home", type=Path, default=default_home)
+        options = _BridgeEntryArgs()
+        _ = parser.parse_known_args(argv[index + 1 :], namespace=options)
+        return options.home
+    return None
+
+
+def discover_bridge_labels(
+    agents_dir: Path, host_home: Path, *, default_home: Path
+) -> tuple[str, ...]:
+    """Find installed bridge jobs that launch through this home's release entrypoint."""
+    entry = (host_home / "bin" / "node_entry.py").resolve()
+    labels: list[str] = []
+    for plist in sorted(agents_dir.glob(f"{BRIDGE_PLIST_PREFIX}*.plist")):
+        home = _bridge_home(plist, entry=entry, default_home=default_home)
+        if home is not None and home.is_absolute() and home.resolve() == host_home.resolve():
+            labels.append(plist.stem)
+    return tuple(labels)
 
 
 def web_plist_label(node_name: str) -> str:
