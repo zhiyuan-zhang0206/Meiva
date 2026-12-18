@@ -456,7 +456,7 @@ def _no_stdlib_telemetry_bridge() -> Iterator[None]:
 
 # meiva:note
 # No test leaves the process's log sinks open. Production opens them once per process
-# (`init_gateway_process`, `init_cli_process`, `init_subprocess_logger`) and keeps them until the
+# (`init_gateway_process`, `init_subprocess_logger`) and keeps them until the
 # process exits, so the initialization guard `base.log.process.init_done` never resets. A test that
 # reaches one of those entries in-process (a schedule round that emits a system event, a CLI verb
 # run through `main`) leaves a stderr sink bound to the stream that test's `capsys` replaced and the

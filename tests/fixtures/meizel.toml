@@ -3,7 +3,7 @@ exports = ["clock_shift.py", "collection_guard.py", "env_bootstrap.py", "guards.
 [uses]
 "guards.py" = ["env_bootstrap.py", "loaded_modules.py"]
 "leak_guard.py" = ["leak_guard_files.py"]
-"provisioning.py" = ["env_bootstrap.py", "loaded_modules.py"]
+"provisioning.py" = ["env_bootstrap.py"]
 "static_environment.py" = ["guards.py"]
 "tests" = ["clock_shift.py", "env_bootstrap.py", "guards.py", "loaded_modules.py", "plugin_registrations.py", "provisioning.py", "static_environment.py"]
 

@@ -1,4 +1,4 @@
-exports = ["auth.py", "browser_origins.py", "http_dial.py", "peer_exchange.py", "ports.py", "predicates.py", "resilience.py", "tests", "transport_errors.py", "url_secret.py"]
+exports = ["auth.py", "browser_origins.py", "http_dial.py", "peer_exchange.py", "ports.py", "resilience.py", "tests", "transport_errors.py", "url_secret.py"]
 
 [uses]
 "auth.py" = ["__init__.py"]

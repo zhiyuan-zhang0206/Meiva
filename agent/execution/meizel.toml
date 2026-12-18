@@ -3,7 +3,7 @@ exports = ["agent_traceback.py", "child.py", "parent_facts.py", "protocol.py", "
 [uses]
 "child.py" = ["agent_traceback.py", "protocol.py"]
 "protocol.py" = ["result_kind.py"]
-"tests" = ["child.py", "protocol.py", "result_kind.py"]
+"tests" = ["child.py", "protocol.py"]
 
 [external]
 "child.py" = "executes the agent-authored code of one execute_code call"
