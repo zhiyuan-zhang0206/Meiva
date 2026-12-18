@@ -251,6 +251,7 @@ async def render_timeline_entry(
     details: dict[str, object] = (
         {
             "inbox_id": fact.receipt.inbox_id,
+            "inbox_id_decimal": str(fact.receipt.inbox_id),
             "status": "received",
             "result": None,
             "publication_id": None,

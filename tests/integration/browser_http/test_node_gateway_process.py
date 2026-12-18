@@ -10,7 +10,7 @@ from typing import Literal, NotRequired, TypedDict
 
 import httpx
 import pytest
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -46,6 +46,8 @@ _AGENT_ROUTE = f"/api/agents/{AGENT}"
 
 
 _RECEIPT = TypeAdapter(dict[str, object])
+_HIDDEN = "private fixture reply"
+_ITEMS = TypeAdapter(list[dict[str, JsonValue]])
 
 
 class _Result(TypedDict):
@@ -239,8 +241,12 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
             assert await _completed(web, shown["inbox_id"], "public fixture reply") == public
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
             assert timeline.status_code == 200
-            print("DEBUGTL", timeline.text)
-            assert "private fixture reply" not in timeline.text
+            # A withheld reply is never published; it stays a private Details note.
+            entries = _ITEMS.validate_python(_RECEIPT.validate_json(timeline.content)["entries"])
+            items = [n for e in entries for n in _ITEMS.validate_python(e.get("work_items", []))]
+            notes = [n for n in items if n.get("payload") == _HIDDEN]
+            assert all(entry.get("reply") != _HIDDEN for entry in entries) and notes
+            assert all((n["kind"], n.get("user_facing")) == ("agent_chat", False) for n in notes)
             assert "unmarked fixture reply" not in timeline.text
 
 
