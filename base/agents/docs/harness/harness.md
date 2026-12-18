@@ -147,6 +147,12 @@ and no configured destination is available. An Agent without a list continues
 normal turn admission.
 Resetting a subscription does not move an Agent back to it. The Host records
 each switch and its reason as a lifecycle note in the Agent's existing timeline.
+At 90% used, a running Agent gets a quota note on its timeline. If the
+Host first warns an Agent as it starts a turn, the note accompanies that
+turn's input. Each Agent gets at most one note per account window. A note
+can name the next available fallback and help the Agent prepare a catch-up
+letter. Warnings expire at the account reset and never start a turn.
+
 While its current account still has quota, an Agent whose Host SDK is enabled
 can leave a catch-up letter and schedule its own switch with
 `meiva.self.restart(message=letter, config_overlay={"harness": "codex",

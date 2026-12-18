@@ -9,6 +9,7 @@ from typing import Protocol
 from base.lm.harness import BridgeEvent, HarnessInput, SessionFailed, TurnOrigin, TurnStarted
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 
@@ -167,6 +168,7 @@ class HostCodexResident:
         work: ProviderWorkSteps | None = None,
         steering: ProviderChatSteering | None = None,
         observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
+        prepare_input: InputPreparation | None = None,
     ) -> HostHarnessOutcome:
         del observe_claude_rate_limit
         session_id = self.session_id
@@ -187,7 +189,9 @@ class HostCodexResident:
                 except CodexHostRecordError as error:
                     return HostHarnessOutcome("not_submitted", session_id, str(error))
             self._recorded = True
-            outcome = await self._deliver(input, events, session_id, tools, drafts, work, steering)
+            outcome = await self._deliver(
+                input, events, session_id, tools, drafts, work, steering, prepare_input
+            )
         finally:
             self._wanted = None
             self._changed.set()
@@ -204,6 +208,7 @@ class HostCodexResident:
         drafts: ProviderReplyDrafts | None,
         work: ProviderWorkSteps | None,
         steering: ProviderChatSteering | None,
+        prepare_input: InputPreparation | None,
     ) -> HostHarnessOutcome:
         observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
         submitted = False
@@ -212,7 +217,7 @@ class HostCodexResident:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
             submitted = self._submitted = True
-            return entry
+            return entry if prepare_input is None else prepare_input(entry)
 
         try:
             await self._session.deliver((prepare(input),))

@@ -58,6 +58,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnOutcomeUnknownError,
     HostTurnRecord,
     HostTurnResult,
+    QuotaWarningNote,
     inbound_content,
     inbound_peer,
     inbound_received_at,
@@ -465,10 +466,22 @@ class HostHarnessAdapter:
         work: ProviderWorkSteps,
     ) -> HostHarnessOutcome:
         agent, steering = request.inbound.receipt.agent, self._steering(request, config)
+        prepare_input = (
+            partial(self._with_quota_warnings, request.quota_warnings)
+            if request.quota_warnings
+            else None
+        )
         if config.harness is Harness.ANTIGRAVITY:
             drafts = ProviderReplyDrafts(config.harness, draft)
             return await self._agy.run(
-                request, config, input, resume, drafts=drafts, work=work, steering=steering
+                request,
+                config,
+                input,
+                resume,
+                drafts=drafts,
+                work=work,
+                steering=steering,
+                prepare_input=prepare_input,
             )
         return await self._cli.run(
             agent,
@@ -478,7 +491,25 @@ class HostHarnessAdapter:
             draft=draft,
             work=work,
             steering=steering,
+            prepare_input=prepare_input,
         )
+
+    def _with_quota_warnings(
+        self, notes: tuple[QuotaWarningNote, ...], entry: HarnessInput
+    ) -> HarnessInput:
+        now = self._clock.now()
+        active = "\n\n".join(
+            inbox_text(
+                note.text,
+                "system:subscription_quota",
+                inputs=TimestampPolicy.off(),
+                created_at=None,
+                peer=None,
+            )[0]
+            for note in notes
+            if note.resets_at > now
+        )
+        return entry.with_lead_text(lambda text: f"{text}\n\n{active}") if active else entry
 
     def interrupt(self, agent: UUID) -> bool:
         """Ask the agent's resident CLI to end its turn in band; False leaves the turn to cancel."""
