@@ -2,35 +2,24 @@
 
 It also holds prepare's host preflight. `python -m scripts.host_ops.host_deploy host preflight
 --home <H> --out <plist>` runs with the staged release's own venv and source, so the host command
-line and the Claude environment it checks are the target release's, not the serving one's:
-
-1. The installed host plist is derived again by this release (`plan_host`): its config path,
-   environment, interpreter, `PATH` and every flag the release's host parser accepts carry over;
-   flags it no longer knows are dropped and reported; `STRIPPED_ENV` never carries over. The
-   derived plist is written to `--out`; activation installs it and reloads the host job.
-2. On a host with an active Claude Code agent, `claude auth status` runs with the environment
-   that derived plist gives the host. Without a login the preflight fails, so prepare fails and
-   nothing switches.
+line is validated by the target release's parser. The installed config path, interpreter, `PATH`,
+allowed environment variables and accepted flags carry over. The plan reports dropped flags and
+writes the derived plist to `--out` for activation to install.
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import plistlib
-import pwd
 import shlex
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from base.agents.birth.harness_cli_login import CliRunner, cli_environment, cli_login
-from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
-from services.agent_runner.agent_host.invocation.host_runtime.config import AgentConfig, read_config
+from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
 from services.agent_runner.host_deploy import (
     LEGACY_STAGING_MARKERS as LEGACY_STAGING_MARKERS,
 )
@@ -63,9 +52,7 @@ __all__ = [
     "LEGACY_STAGING_MARKERS",
     "STRIPPED_ENV",
     "HostPlan",
-    "claude_login_refusal",
     "find_legacy_staging_paths",
-    "has_active_claude_agent",
     "host_plist_label",
     "load_plist",
     "loaded_differs",
@@ -242,33 +229,6 @@ def plan_installed_host(
     return plan_host(read, run, target, user_home, build_arg_parser(exit_on_error=False))
 
 
-def has_active_claude_agent(agents: list[AgentConfig]) -> bool:
-    return any(a.activate and a.harness is Harness.CLAUDE_CODE for a in agents)
-
-
-def claude_login_refusal(
-    node: str,
-    claude_bin: Path | None,
-    environment: dict[str, str],
-    *,
-    now: datetime,
-    runner: CliRunner = subprocess.run,
-) -> str | None:
-    """Why the host unit's Claude Code would have no login, or None when it has one."""
-    if claude_bin is None:
-        return f"{node} has an active Claude Code agent but host.json names no claude executable"
-    home = Path(environment["HOME"])
-    env = cli_environment(
-        Harness.CLAUDE_CODE, environment, home=home, path_env=environment.get("PATH")
-    )
-    evidence = cli_login(
-        Harness.CLAUDE_CODE, str(claude_bin), environment=env, now=now, runner=runner
-    )
-    if evidence.signed_in is True:
-        return None
-    return f"the user must run `claude` once in {node}'s GUI Terminal ({evidence.detail})"
-
-
 def run_host_preflight(
     home: Path,
     out: Path,
@@ -276,10 +236,8 @@ def run_host_preflight(
     user_home: Path,
     read: Callable[[str], bytes | None] = _read,
     run: ShellRun = _shell,
-    cli_runner: CliRunner = subprocess.run,
-    now: datetime | None = None,
 ) -> dict[str, object]:
-    """Derive the host plist into `out` and check the Claude login; raises with the refusal."""
+    """Derive and validate the host plist, then write it to `out`."""
     resolved = home.resolve()
     config = read_config(resolve_host_config_path(resolved), home=resolved)
     if config.deploy is None:
@@ -287,23 +245,5 @@ def run_host_preflight(
     plan = plan_installed_host(resolved, user_home, config.deploy, read=read, run=run)
     if plan.error is not None or plan.rendered is None:
         raise ValueError(f"host plist refused: {plan.error}")
-    if has_active_claude_agent(config.agents):
-        # launchd gives a gui agent its account name; the macOS Claude Code CLI finds its Keychain
-        # login by it, so the check runs with it too.
-        account = pwd.getpwuid(os.getuid()).pw_name
-        environment = {
-            "USER": account,
-            "LOGNAME": account,
-            **plist_environment(load_plist(plan.rendered)),
-        }
-        refusal = claude_login_refusal(
-            config.node,
-            config.claude,
-            environment,
-            now=datetime.now(UTC) if now is None else now,
-            runner=cli_runner,
-        )
-        if refusal is not None:
-            raise RuntimeError(refusal)
     write_bytes_atomic(out, plan.rendered, mode=0o600)
     return {"host_plist": plan.report(), "out": str(out)}

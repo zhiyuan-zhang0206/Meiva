@@ -1,22 +1,19 @@
-"""Prepare's `host preflight`: the staged release derives the host plist and checks Claude's login."""
+"""Prepare's `host preflight` derives the host plist using the staged release."""
 
 from __future__ import annotations
 
 import json
 import plistlib
-import subprocess
-from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from scripts.host_ops.host_deploy.plist import claude_login_refusal, plan_installed_host
+from scripts.host_ops.host_deploy.plist import plan_installed_host, run_host_preflight
 from services.agent_runner.host_deploy import LocalDeployConfig
 
 _HOST = "io.meiva.host.mini"
 _OBJ = TypeAdapter(dict[str, object])
 _STR = TypeAdapter(dict[str, str])
-_NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
 
 
 def _deploy() -> LocalDeployConfig:
@@ -66,23 +63,52 @@ def test_the_derived_host_plist_keeps_the_installed_unit_but_not_the_oauth_token
     assert missing.error is not None and "no host plist" in missing.error
 
 
-def test_a_host_claude_without_a_login_refuses_prepare_with_the_operator_instruction() -> None:
-    seen: list[dict[str, str]] = []
-
-    def answer(logged_in: bool):
-        def runner(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
-            seen.append(_STR.validate_python(kw["env"]))
-            out = json.dumps({"loggedIn": logged_in, "authMethod": "claude.ai"})
-            return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
-
-        return runner
-
-    environment = {"HOME": "/Users/u", "PATH": "/usr/bin:/bin", "USER": "u"}
-    claude = Path("/opt/claude")
-    assert claude_login_refusal("mini", claude, environment, now=_NOW, runner=answer(True)) is None
-    refusal = claude_login_refusal("mini", claude, environment, now=_NOW, runner=answer(False))
-    assert refusal is not None
-    assert refusal.startswith("the user must run `claude` once in mini's GUI Terminal")
-    assert seen[0]["HOME"] == "/Users/u" and seen[0]["USER"] == "u"
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen[0]
-    assert claude_login_refusal("mini", None, environment, now=_NOW) is not None
+def test_host_preflight_succeeds_with_a_logged_out_claude_agent(tmp_path: Path) -> None:
+    claude = tmp_path / "claude"
+    _ = claude.write_text("#!/bin/sh\nprintf '%s\\n' '{\"loggedIn\":false}'\n", encoding="utf-8")
+    claude.chmod(0o700)
+    config = tmp_path / "host.json"
+    document = {"payload": "{}", "signature": "0" * 128}
+    _ = config.write_text(
+        json.dumps(
+            {
+                "node": "mini",
+                "cluster": "c",
+                "operator_key": "0" * 64,
+                "genesis_digest": "0" * 64,
+                "membership": [document],
+                "agents": [
+                    {
+                        "agent": "0190a000-0000-71d2-8976-cdbfbcb7dcfd",
+                        "placement": [document],
+                        "workspace": str(tmp_path / "workspace"),
+                        "activate": True,
+                        "harness": "claude_code",
+                    },
+                ],
+                "claude": str(claude),
+                "port": 8280,
+                "local_token_file": str(tmp_path / "local-token"),
+                "deploy": _deploy().model_dump(mode="json"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    plist = plistlib.dumps(
+        {
+            "Label": _HOST,
+            "ProgramArguments": [
+                "/opt/toolchain/bin/interpreter",
+                str(tmp_path / "bin" / "node_entry.py"),
+                "--home",
+                str(tmp_path),
+                "--config",
+                str(config),
+            ],
+        }
+    )
+    out = tmp_path / "staged.plist"
+    _ = run_host_preflight(
+        tmp_path, out, user_home=tmp_path, read=lambda _path: plist, run=lambda _s: (1, b"")
+    )
+    assert _OBJ.validate_python(plistlib.loads(out.read_bytes()))["Label"] == _HOST
