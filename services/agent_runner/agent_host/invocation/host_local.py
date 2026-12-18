@@ -87,6 +87,52 @@ class HostLocalNode:
             self._migrated_dbs[database] = identity
 
 
+type _FileStamp = tuple[int, int, int]
+type DatabaseStamp = tuple[_FileStamp, _FileStamp | None]
+
+
+def _file_stamp(path: Path) -> _FileStamp | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def _db_stamp(database: Path) -> DatabaseStamp | None:
+    main = _file_stamp(database)
+    if main is None:
+        return None
+    return main, _file_stamp(database.with_name(f"{database.name}-wal"))
+
+
+@dataclass(frozen=True, slots=True)
+class CachedRosterRow[Row]:
+    stamp: DatabaseStamp
+    row: Row | None
+
+
+# meiva:note
+# A roster reader's memory of each agent.db, keyed by the database and WAL file stamps (inode,
+# mtime, size). Any writer, in this process or not, changes a stamp, so a changed Agent is read
+# again; an unchanged one (most of a host's thousands of finished workers) is not opened at all.
+# The stamp is taken before the read, so a write racing the read costs one more read, never a
+# stale row.
+class RosterCache[Row]:
+    def __init__(self) -> None:
+        self._rows: dict[UUID, CachedRosterRow[Row]] = {}
+        self._lock = Lock()
+
+    def get(self, agent: UUID, stamp: DatabaseStamp) -> CachedRosterRow[Row] | None:
+        with self._lock:
+            hit = self._rows.get(agent)
+        return hit if hit is not None and hit.stamp == stamp else None
+
+    def put(self, agent: UUID, stamp: DatabaseStamp, row: Row | None) -> None:
+        with self._lock:
+            self._rows[agent] = CachedRosterRow(stamp, row)
+
+
 @dataclass(frozen=True, slots=True)
 class HostLocalWrites:
     node: HostLocalNode
@@ -115,15 +161,18 @@ class HostLocalWrites:
         database = self._agent_database(target)
         if not database.is_file():
             raise NotCurrentHostError(f"no known placement for agent {target}")
-        self.ensure_agent_migrated(database)
         with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
             state, chain = self._authority(target).read_placement_evidence(conn)
         if state.placement.host_node is None:
             raise NotCurrentHostError(f"no known placement for agent {target}")
         return state.placement, chain
 
-    def read_roster_placements(self, agents: Sequence[UUID]) -> Generator[PlacementPrefix]:
-        yield from self.read_roster_snapshots(agents, lambda _agent, _conn, state: state.placement)
+    def read_roster_placements(
+        self, agents: Sequence[UUID], cache: RosterCache[PlacementPrefix] | None = None
+    ) -> Generator[PlacementPrefix]:
+        yield from self.read_roster_snapshots(
+            agents, lambda _agent, _conn, state: state.placement, cache=cache
+        )
 
     def read_roster_snapshots[Row](
         self,
@@ -131,29 +180,49 @@ class HostLocalWrites:
         project: Callable[[UUID, Connection, AuthorityState], Row | None],
         *,
         membership_verified: bool = False,
+        cache: RosterCache[Row] | None = None,
     ) -> Generator[Row]:
+        """Each local Agent's projected row; a read path, so it never migrates a database.
+
+        With `cache`, an agent.db is opened only when it or its WAL changed since the cached read,
+        so a roster over thousands of finished workers costs file stats, not database opens.
+        `project` must then depend only on the database and on facts fixed for the Agent.
+        """
         if not agents:
             return
         if not membership_verified:
             _ = self.read_membership_snapshot()
         for agent in agents:
-            try:
-                database = self._agent_database(agent)
-                if not database.is_file():
-                    continue
-                self.ensure_agent_migrated(database)
-                with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
-                    state = self._authority(agent).read(conn)
-                    if state.placement.host_node != self.node.local_node:
-                        continue
-                    row = project(agent, conn, state)
-            except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
-                _log.debug(
-                    "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
-                )
+            database = self._agent_database(agent)
+            stamp = _db_stamp(database)
+            if stamp is None:
                 continue
+            if cache is not None and (hit := cache.get(agent, stamp)) is not None:
+                row = hit.row
+            else:
+                try:
+                    row = self._read_roster_row(agent, database, project)
+                except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
+                    _log.debug(
+                        "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
+                    )
+                    continue
+                if cache is not None:
+                    cache.put(agent, stamp, row)
             if row is not None:
                 yield row
+
+    def _read_roster_row[Row](
+        self,
+        agent: UUID,
+        database: Path,
+        project: Callable[[UUID, Connection, AuthorityState], Row | None],
+    ) -> Row | None:
+        with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
+            state = self._authority(agent).read(conn)
+            if state.placement.host_node != self.node.local_node:
+                return None
+            return project(agent, conn, state)
 
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
         with self.node.commit_gate:

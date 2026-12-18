@@ -140,3 +140,25 @@ def test_a_malformed_key_sends_nothing(capsys: pytest.CaptureFixture[str], key: 
     assert rc == 1
     assert seen == []
     assert capsys.readouterr().err.startswith("meiva schedules: ")
+
+
+def _raise(error: httpx.TransportError) -> _Handler:
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise type(error)(str(error), request=request)
+
+    return handle
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (httpx.ReadTimeout("slow"), "did not answer in time (10 s)"),
+        (httpx.ConnectError("refused"), "Node gateway is unreachable"),
+    ],
+)
+def test_a_timeout_is_told_apart_from_an_unreachable_gateway(
+    capsys: pytest.CaptureFixture[str], error: httpx.TransportError, said: str
+) -> None:
+    rc, _ = _run(["ls"], _raise(error))
+    assert rc == 1
+    assert said in capsys.readouterr().err

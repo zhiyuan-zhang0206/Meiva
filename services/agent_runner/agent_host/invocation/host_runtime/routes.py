@@ -42,7 +42,7 @@ from services.agent_runner.agent_host.invocation.external.host_commands import (
     read_host_commands,
     wrap_scoped_commands,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnGenerationMismatchError,
@@ -102,7 +102,7 @@ from .interactions.timeline_turn import (
     with_cli_turns,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
-from .peer.agent_label import labelled_placement
+from .peer.agent_label import LabelledPlacement, labelled_placement
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
@@ -196,6 +196,7 @@ class LocalRoutes:
     commands: HostCommands | None = None
     birth_labels: Callable[[UUID], str | None] = lambda _agent: None
     runtime: RouteHandler | None = None
+    _roster: RosterCache[LabelledPlacement] = field(default_factory=RosterCache, init=False)
 
     def build(
         self,
@@ -590,7 +591,7 @@ class LocalRoutes:
             archived: list[str] = []
             candidates = sorted(self.agents.keys() | self.history_receipts.keys())
             for placement, label in self.writes.read_roster_snapshots(
-                candidates, labelled_placement(self.birth_labels)
+                candidates, labelled_placement(self.birth_labels), cache=self._roster
             ):
                 agent = placement.agent
                 harness = self.agents.get(agent)

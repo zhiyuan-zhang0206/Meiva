@@ -32,6 +32,8 @@ from .node_questions import (
 )
 
 _AGENTS = "/api/agents"
+# How long a Node gateway call may take before the CLI reports a timeout (not unreachable).
+GATEWAY_TIMEOUT_S = 10.0
 _NODE_ERROR = TypeAdapter(dict[str, object])
 
 
@@ -134,7 +136,7 @@ def _open_client(config: _Config) -> httpx.Client:
     return httpx.Client(
         base_url=url.geturl(),
         headers=bearer_header(token),
-        timeout=10,
+        timeout=GATEWAY_TIMEOUT_S,
         trust_env=False,
         follow_redirects=False,
     )
@@ -451,6 +453,12 @@ def run_node_command(args: argparse.Namespace) -> int:
     except httpx.HTTPStatusError as exc:
         print(
             f"meiva agents: Node gateway returned HTTP {exc.response.status_code}", file=sys.stderr
+        )
+        return 1
+    except httpx.TimeoutException:
+        print(
+            f"meiva agents: Node gateway did not answer in time ({GATEWAY_TIMEOUT_S:g} s)",
+            file=sys.stderr,
         )
         return 1
     except httpx.RequestError:

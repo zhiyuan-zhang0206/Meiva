@@ -25,7 +25,7 @@ from base.api_contracts.web.schedules import (
     ScheduleRunView,
 )
 from base.host.boundary.options import options
-from cli.commands.agents.node_client import open_node_gateway
+from cli.commands.agents.node_client import GATEWAY_TIMEOUT_S, open_node_gateway
 
 _ERROR_CELL = 160
 _SCHEDULES = "/api/schedules"
@@ -215,6 +215,12 @@ def run_schedules(args: argparse.Namespace, gateway: NodeGateway) -> int:
         print(
             "meiva schedules: invalid schedule key, Node connection configuration or gateway "
             "response",
+            file=sys.stderr,
+        )
+        return 1
+    except httpx.TimeoutException:
+        print(
+            f"meiva schedules: Node gateway did not answer in time ({GATEWAY_TIMEOUT_S:g} s)",
             file=sys.stderr,
         )
         return 1
