@@ -90,37 +90,6 @@ def test_enforce_drops_undeclared_identity_key(tmp_path: Path) -> None:
     assert env == {}
 
 
-def test_enforce_forces_declared_tempo_urls_over_forwarded_snapshot(tmp_path: Path) -> None:
-    # meiva:note
-    # The host-scope tempo URLs the unit's .env declares win over an inherited
-    # copy. Session children receive host-scope facts by env forward, so a parent
-    # that booted before the .env change hands its stale pair to every child and
-    # the station's converge re-renders with the old URL (2026-09-14 wave, task
-    # #3339).
-    env = {
-        "MEIVA_TELEMETRY_TEMPO_QUERY_URL": "http://10.55.0.9:3200",
-        "MEIVA_TELEMETRY_TEMPO_ENDPOINT": "http://10.55.0.9:14318",
-    }
-    home = _home(
-        tmp_path,
-        "MEIVA_TELEMETRY_TEMPO_QUERY_URL=http://127.0.0.1:3200\n"
-        "MEIVA_TELEMETRY_TEMPO_ENDPOINT=http://127.0.0.1:14318\n",
-    )
-    dotenv_boot.enforce_cluster_env_authority(env, home)
-    assert env["MEIVA_TELEMETRY_TEMPO_QUERY_URL"] == "http://127.0.0.1:3200"
-    assert env["MEIVA_TELEMETRY_TEMPO_ENDPOINT"] == "http://127.0.0.1:14318"
-
-
-def test_enforce_keeps_tempo_urls_supplied_by_env_alone(tmp_path: Path) -> None:
-    # meiva:note
-    # Undeclared tempo URLs stay untouched — env-only supply remains legitimate
-    # (a not-yet-enrolled unit, the test suites).
-    env = {"MEIVA_TELEMETRY_TEMPO_QUERY_URL": "http://tempo.test:3200"}
-    home = _home(tmp_path, "MEIVA_SERVICE_PATH=/srv/meiva\n")
-    dotenv_boot.enforce_cluster_env_authority(env, home)
-    assert env["MEIVA_TELEMETRY_TEMPO_QUERY_URL"] == "http://tempo.test:3200"
-
-
 def test_declared_service_path_wins_over_forwarded_snapshot(tmp_path: Path) -> None:
     env = {"MEIVA_SERVICE_PATH": str(tmp_path / "stale")}
     declared = str(tmp_path / "declared")

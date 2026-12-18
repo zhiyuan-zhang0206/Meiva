@@ -38,7 +38,6 @@ from .deploy_timings import (
     EchoSink,
     StageRecorder,
     configure_deploy_logging,
-    install_otlp_exporter_if_configured,
 )
 from .fs_ops import (
     atomic_symlink,
@@ -571,19 +570,15 @@ def main(argv: Sequence[str]) -> int:
     args = _UpdaterArgs()
     _ = parser.parse_args(list(argv), namespace=args)
     _ = os.environ.setdefault("PATH", DEFAULT_EXTRA_PATH)
-    flush_telemetry = install_otlp_exporter_if_configured(os.environ)
     spec = load_activate_spec(args.spec)
-    try:
-        result = run_transient_update(
-            spec,
-            clock=lambda: datetime.now(UTC),
-            monotonic=time.monotonic,
-            sleep=time.sleep,
-            spec_path=args.spec,
-            echo=_echo_event,
-        )
-    finally:
-        flush_telemetry()
+    result = run_transient_update(
+        spec,
+        clock=lambda: datetime.now(UTC),
+        monotonic=time.monotonic,
+        sleep=time.sleep,
+        spec_path=args.spec,
+        echo=_echo_event,
+    )
     _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
     return 0 if result.status == "active" else 1
 

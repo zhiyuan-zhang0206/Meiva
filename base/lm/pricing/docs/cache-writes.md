@@ -30,8 +30,7 @@ empty set; if it starts reporting writes anyway, the call is unpriced and the al
 ## An unpriced call is repriced, not rewritten
 
 A call whose class has no declared rate is stored with its tokens and no cost, and emits
-`llm_usage_unpriced` (Grafana rule `meiva-ops-llm-usage-unpriced`: model, cause, missing classes, the
-fix). When a release declares the rate, the hourly events-maintenance pass prices the row at its own
+`llm_usage_unpriced` to the host log with the model, cause, missing classes and fix. When a release declares the rate, the hourly events-maintenance pass prices the row at its own
 `occurred_at`. 2026-10-29: 237 OpenAI calls were filed as 5-minute writes for part of a day; OpenAI has
 no such class, so the migration `llm_usage_ledger_price_only` refiled the stored counts under the 30-minute
 class (`settle_writes`) and the pass priced them.

@@ -55,9 +55,7 @@ and combined coverage include all workers. Unhandled test-thread exceptions are 
 in the actual CI command; a refused background driver call cannot leave only a warning
 and green JUnit.
 The job installs Python and Node dependencies (with frontend pnpm dependencies for
-TypeScript compiler contracts) without Postgres/Redis binaries, Grafana, or browser
-setup. It runs alongside `backend-static`, which retains ruff,
-types, migration and native Grafana smoke checks, and the existing structure job.
+TypeScript compiler contracts) without Postgres/Redis binaries or browser setup. The `backend-static` job checks lint, types, and migrations alongside the separate structure job.
 The required backend aggregator checks both jobs. Native full, selected and flaky commands use
 `--omit-static-tests` from the same `meizel` owner; combined counts and coverage include
 the static artifacts. Local pytest remains native unless explicitly selected.

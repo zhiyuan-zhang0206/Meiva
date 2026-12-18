@@ -5,14 +5,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from base.config._full import (
         AgentSettings,
-        AlertsSettings,
         DaemonSettings,
         DataPlaneSettings,
         DisplaySettings,
         GatewaySettings,
         GeneralSettings,
         LmSettings,
-        ObservabilitySettings,
         SandboxSettings,
         ServiceSettings,
         ToUserSettings,
@@ -30,7 +28,6 @@ class SettingsDomains:
     __slots__ = ()
 
     lm: LmSettings
-    alerts: AlertsSettings
     sandbox: SandboxSettings
     agent: AgentSettings
     web: WebSettings
@@ -39,6 +36,5 @@ class SettingsDomains:
     daemon: DaemonSettings
     data_plane: DataPlaneSettings
     services: ServiceSettings
-    observability: ObservabilitySettings
     display: DisplaySettings
     general: GeneralSettings

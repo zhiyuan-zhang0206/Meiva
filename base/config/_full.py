@@ -29,8 +29,6 @@ from base.config.domains.display import DisplaySettings
 from base.config.domains.gateway import GatewaySettings
 from base.config.domains.general import GeneralSettings
 from base.config.domains.lm import LmSettings
-from base.config.domains.observability.alerts import AlertsSettings
-from base.config.domains.observability.settings import ObservabilitySettings
 from base.config.domains.sandbox import SandboxSettings
 from base.config.domains.services.settings import ServiceSettings
 from base.config.domains.storage.data_plane import DataPlaneSettings
@@ -68,7 +66,6 @@ class Settings(BaseModel):
     profile: str | None = Field(default=None, exclude=True)
 
     lm: LmSettings = Field(default_factory=LmSettings)
-    alerts: AlertsSettings = Field(default_factory=AlertsSettings)
     sandbox: SandboxSettings = Field(default_factory=SandboxSettings)
     agent: AgentSettings = Field(default_factory=AgentSettings)
     web: WebSettings = Field(default_factory=WebSettings)
@@ -80,7 +77,6 @@ class Settings(BaseModel):
     # as under-supplied.
     data_plane: DataPlaneSettings = Field(default_factory=DataPlaneSettings)  # pyright: ignore[reportArgumentType, reportUnknownVariableType]
     services: ServiceSettings = Field(default_factory=ServiceSettings)
-    observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     display: DisplaySettings = Field(default_factory=DisplaySettings)
     general: GeneralSettings = Field(default_factory=GeneralSettings)
 
@@ -210,13 +206,11 @@ def facade_exports() -> dict[str, object]:
         # The sub-model classes the facade used to import (tests and the
         # config-service read paths reach them through base.config).
         "AgentSettings": AgentSettings,
-        "AlertsSettings": AlertsSettings,
         "DaemonSettings": DaemonSettings,
         "DataPlaneSettings": DataPlaneSettings,
         "GatewaySettings": GatewaySettings,
         "GeneralSettings": GeneralSettings,
         "LmSettings": LmSettings,
-        "ObservabilitySettings": ObservabilitySettings,
         "SandboxSettings": SandboxSettings,
         "ServiceSettings": ServiceSettings,
         "WebSettings": WebSettings,

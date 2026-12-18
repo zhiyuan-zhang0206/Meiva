@@ -164,7 +164,6 @@ def test_capability_assignment_is_pinned_for_load_bearing_fields(
         "host_max_concurrent_turns": "agent-runner",  # daemon domain (default gateway) override
         "chrome_binary": "agent-runner",
         "machine_host": "common",  # shared host identity
-        "trace_strip_content": "common",  # observability domain default
     }
     for name, want in expected.items():
         assert cap[name] == want, f"{name}: capability drifted to {cap[name]!r} (want {want!r})"
@@ -179,7 +178,9 @@ def test_build_registry_rejects_bad_capability() -> None:
     from base.config import config_registry
 
     with pytest.raises(RuntimeError, match="capability='gatway'"):
-        config_registry.validate_domain_models((("alerts", "Alerts", "AlertsSettings", "gatway"),))
+        config_registry.validate_domain_models(
+            (("gateway", "Gateway", "GatewaySettings", "gatway"),)
+        )
 
 
 def test_host_identity_fields_are_read_only() -> None:

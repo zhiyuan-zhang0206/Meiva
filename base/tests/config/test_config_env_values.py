@@ -70,9 +70,9 @@ def test_current_field_values_coerces_secretstr(authority: ConfigAuthority):
 def test_current_field_values_coerces_bool(authority: ConfigAuthority):
     """A bool field written to .env round-trips through the field type unchanged."""
 
-    _write(authority, {"trace_enabled": True}, set())
+    _write(authority, {"message_timestamp_weekday": True}, set())
 
-    assert authority.current_field_values()["trace_enabled"] is True
+    assert authority.current_field_values()["message_timestamp_weekday"] is True
 
 
 def test_current_field_values_decodes_nodecode_comma_list(authority: ConfigAuthority):
@@ -127,7 +127,6 @@ def test_retired_env_aliases_are_not_read() -> None:
     never read the old spelling."""
     from base.config.domains.agent.settings import AgentSettings
     from base.config.domains.gateway import GatewaySettings
-    from base.config.domains.observability.alerts import AlertsSettings
     from base.config.domains.services.settings import ServiceSettings
 
     legacy_env = {
@@ -136,13 +135,11 @@ def test_retired_env_aliases_are_not_read() -> None:
         "MEIVA_NATIVE_HELPER_PORT": "11111",
         "MEIVA_SYSTEM_PROMPT_PROGRESS": "true",
         "MEIVA_AGENT_COMMUNICATION_STYLE": "off",
-        "MEIVA_ALERTS_WEBHOOK_TOKEN": "tok-retired",
     }
 
     assert GatewaySettings.from_environment(legacy_env).gateway_url == ""
     assert ServiceSettings.from_environment(legacy_env).permissions_helper_port == 9223
     assert not hasattr(AgentSettings.from_environment(legacy_env), "agent_communication_style")
-    assert not hasattr(AlertsSettings.from_environment(legacy_env), "webhook_token")
 
 
 # ─── current_field_values warns on an undecodable .env value ───
@@ -154,7 +151,7 @@ def test_current_field_values_rejects_undecodable_env_value(
     """Invalid file values fail at the explicit reader without serving boot defaults."""
 
     rec = _Logged(loguru_records)
-    _write(authority, {"trace_enabled": "banana"}, set())
+    _write(authority, {"message_timestamp_weekday": "banana"}, set())
 
     with pytest.raises(ValidationError):
         authority.current_field_values()

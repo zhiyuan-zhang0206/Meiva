@@ -1,8 +1,6 @@
 # Converge-rendered files
 
-Converge writes some destinations from a source the repository owns: the Grafana
-provisioning tree, the `meiva-ops` dashboard, the otel-collector config, extension
-materializations and skill copies. Each write records the sha256 of what converge
+Converge renders repository-owned extension materializations and skill copies. Each write records the sha256 of what converge
 put there (`provisioning-hashes.json`, `rendered-hashes.json` or the extension
 registry). A destination whose current hash differs from that record changed
 outside converge, and the renderer decides what to do from **who owns the

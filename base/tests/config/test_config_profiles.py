@@ -72,7 +72,6 @@ def test_gateway_profile_includes_delivery_and_excludes_execution_domains() -> N
         "data_plane",
         "services",
         "daemon",
-        "alerts",
         "gateway",
         "general",
     ):
@@ -90,13 +89,12 @@ def test_agent_profile_domains() -> None:
         "web",
         "data_plane",
         "general",
-        "observability",
         "gateway",
         "services",
         "daemon",
     ):
         assert s.has_domain(domain), domain
-    for domain in "alerts":
+    for domain in ("display",):
         assert not s.has_domain(domain), domain
         with pytest.raises(AttributeError):
             getattr(s, domain)
@@ -138,10 +136,9 @@ def test_runner_profile_domains() -> None:
         "gateway",
         "lm",
         "sandbox",
-        "observability",
     ):
         assert s.has_domain(domain), domain
-    for domain in ("agent", "web", "alerts"):
+    for domain in ("agent", "web", "display"):
         assert not s.has_domain(domain), domain
         with pytest.raises(AttributeError):
             getattr(s, domain)

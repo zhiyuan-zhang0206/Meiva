@@ -25,7 +25,6 @@ silently stopped reaching ``run()``'s cleanup.
 from __future__ import annotations
 
 import os
-import random
 import signal
 import subprocess
 import time
@@ -37,7 +36,6 @@ from typing import IO
 
 import pytest
 
-from base.host.env import port_lease
 from base.host.tests.daemon_shutdown_child import (
     CLEANUP_FAILURE_ENV,
     INTERNAL_STOP_ENV,
@@ -46,7 +44,6 @@ from base.host.tests.daemon_shutdown_child import (
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-_ENDPOINT_ENV = "MEIVA_TELEMETRY_OTLP_ENDPOINT"
 
 # The child must exit within this bound of SIGTERM — small enough to separate a
 # bounded exit from a join-stalled one, and far below the stop budget the bound
@@ -128,10 +125,6 @@ class Child:
 # One port this session holds, from the host-wide lease: the number is refused to
 # every other live holder on the host, so two workers — or two runs of one shard on
 # one machine — cannot be given it.
-def _free_port() -> int:
-    return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
-
-
 def spawn_child(
     tmp_path: Path,
     *,
@@ -141,22 +134,16 @@ def spawn_child(
     cleanup_failure: bool = False,
 ) -> Child:
     """Start the caller's literal child command and wait for its wedge to be ready."""
-    dead_port = _free_port()
-    endpoint = f"http://127.0.0.1:{dead_port}"
     markers_path = tmp_path / "markers.txt"
     log_path = tmp_path / f"{label}.log"
     # A throwaway home keeps every home-derived path (pidfiles, config chain)
-    # inside tmp_path; the dead OTLP endpoint keeps telemetry export from
-    # dialing the operator's real collector.
+    # inside tmp_path.
     home = tmp_path / "meiva-home"
     home.mkdir()
-    (home / ".env").write_text(
-        f"{_ENDPOINT_ENV}={endpoint}\nMEIVA_MACHINE_NAME={label}-shutdown-test\n", encoding="utf-8"
-    )
+    (home / ".env").write_text(f"MEIVA_MACHINE_NAME={label}-shutdown-test\n", encoding="utf-8")
     env = os.environ.copy()
     env["MEIVA_HOME"] = str(home)
     env[MARKERS_ENV] = str(markers_path)
-    env[_ENDPOINT_ENV] = endpoint
     env[INTERNAL_STOP_ENV] = "1" if internal_stop else "0"
     env[CLEANUP_FAILURE_ENV] = "1" if cleanup_failure else "0"
     # The helper-chain guard acts on this marker; a test child is not

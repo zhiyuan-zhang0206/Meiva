@@ -2,9 +2,7 @@
 
 Each case sets one env alias and compares, for the same field: the lite
 `_lite.resolve()` result against constructing the owning eager sub-model — value
-for value, and (for rejected values) error class for error class. Cases span
-every parse kind the manifest declares (bool / int / float / path / csv / iana /
-port / str), valid and invalid. Runs in a subprocess because a pytest process
+for value, and (for rejected values) error class for error class. Cases cover valid and rejected boot-lite environment values. Runs in a subprocess because a pytest process
 boots eager (tests/fixtures/env_bootstrap.py) while these paths exist only in the default
 boot-lite mode.
 """
@@ -26,8 +24,6 @@ _CASES: list[tuple[str, str, str]] = [
     ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "yes"),
     ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "0"),
     ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "bogus"),
-    ("telemetry_otlp_port", "MEIVA_TELEMETRY_OTLP_PORT", "3200"),
-    ("telemetry_otlp_port", "MEIVA_TELEMETRY_OTLP_PORT", "70000"),
     ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "true"),
 ]
 
@@ -65,6 +61,3 @@ def test_lite_parity_matrix(tmp_path: Path) -> None:
             assert case["eager_is_value_error"] is True, f"{label}: eager error is not ValueError"
             assert case["lite_error"] is not None, f"{label}: lite accepted a rejected value"
             assert case["lite_error"].startswith("ValueError"), f"{label}: {case}"
-            # The named validity rules name the offending alias in their message.
-            if case["name"] in {"telemetry_otlp_port"}:
-                assert case["alias"] in case["lite_error"], f"{label}: {case}"

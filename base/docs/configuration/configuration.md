@@ -92,19 +92,6 @@ passwords, whatever the bearer; the bearer decides only its reach. Settings
 never derives or re-applies a database credential: a local plane's `.env`
 `MEIVA_DB_URL` is a credential-free endpoint.
 
-The local OTLP producer endpoint and collector port are host-scoped. Bootstrap
-publishes the read-only `MEIVA_GATEWAY_OTLP_ENDPOINT` derived from the gateway's
-reachable host and fresh OTLP port, overriding any stale copy of that derived
-field. Pure-runner collectors and trace replay consume it while retaining
-independent local listeners. The relay still requires the telemetry token
-(derived from the gateway's human secret, carried in a runner's capability).
-
-Collector rendering reaches the remote station at the configured host and the
-host-scoped `MEIVA_OBSERVABILITY_OTLP_PORT` projection (default 4318); it reads
-no `machine_units` advertisement. Local collector
-liveness always uses `telemetry_otlp_port` on loopback, while an explicit
-`telemetry_otlp_endpoint` remains a producer export override.
-
 Supervised listener probes use strict socket discovery. Failed inspection yields
 `DaemonProbe.unavailable`, which reports the failure and prevents automatic
 respawn for that round; it does not certify an absent or healthy listener.

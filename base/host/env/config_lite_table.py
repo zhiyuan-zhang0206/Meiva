@@ -34,7 +34,7 @@ from types import MappingProxyType
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 
-LiteField = tuple[str, str, str, str, object, str | None]
+LiteField = tuple[str, str, str, str, object]
 
 
 @dataclass(frozen=True)
@@ -67,20 +67,19 @@ def _str_set(index: Mapping[str, object], section: str) -> frozenset[str]:
 
 
 # meiva:note
-# One `lite_fields` row: (domain, env alias, parse kind, default kind, literal default, validity check).
+# One `lite_fields` row: (domain, env alias, parse kind, default kind, literal default).
 def _lite_row(name: str, row: object) -> LiteField:
-    if not is_object_list(row) or len(row) != 6:
-        raise TypeError(f"config_lite_table.json: lite_fields[{name!r}] must be a 6-item list")
-    domain, alias, parse_kind, default_kind, default, check = row
+    if not is_object_list(row) or len(row) != 5:
+        raise TypeError(f"config_lite_table.json: lite_fields[{name!r}] must be a 5-item list")
+    domain, alias, parse_kind, default_kind, default = row
     if (
         not isinstance(domain, str)
         or not isinstance(alias, str)
         or not isinstance(parse_kind, str)
         or not isinstance(default_kind, str)
-        or not (check is None or isinstance(check, str))
     ):
         raise TypeError(f"config_lite_table.json: lite_fields[{name!r}] has a mistyped column")
-    return (domain, alias, parse_kind, default_kind, default, check)
+    return (domain, alias, parse_kind, default_kind, default)
 
 
 def _read_index() -> tuple[

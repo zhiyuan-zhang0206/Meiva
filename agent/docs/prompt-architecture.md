@@ -205,7 +205,7 @@ specialist's explicit list deliberately instead of silently uninstalling or
 hiding its capabilities. Do not treat stale installed skills as current built-ins;
 reconcile package provenance separately from prompt rendering.
 
-For SDK exposure, rank the `sdk_call` events in Loki (seven days of every runner): each carries
+For SDK exposure, rank the `sdk_call` events from the relevant hosts' local logs: each carries
 `fn` (the outermost SDK call) and `sample_rate` (one event stands for that many calls), and the agent
 dimension is the `agent_id` label. Weight each event by its `sample_rate`, group by the first
 segment of `fn` (the module), and count the distinct agents per module. Choose whole modules that

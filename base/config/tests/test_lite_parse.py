@@ -9,8 +9,8 @@ import pytest
 from base.config.lite_parse import parse_field
 
 
-def _parse(kind: str, raw: str, *, check: str | None = None) -> object:
-    return parse_field("field", "MEIVA_FIELD", kind, check, raw)
+def _parse(kind: str, raw: str) -> object:
+    return parse_field("field", "MEIVA_FIELD", kind, raw)
 
 
 @pytest.mark.parametrize("raw", ["1", "true", "TRUE", "yes", "on", "t", "y"])
@@ -51,9 +51,3 @@ def test_a_bad_value_names_the_alias_and_the_field() -> None:
 def test_an_unknown_kind_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown parse kind"):
         _parse("complex", "1")
-
-
-def test_the_port_check_bounds_the_value() -> None:
-    assert _parse("int", "4318", check="port") == 4318
-    with pytest.raises(ValueError, match="between 1 and 65535"):
-        _parse("int", "70000", check="port")

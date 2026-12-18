@@ -79,10 +79,8 @@ DOMAIN_MODELS: tuple[tuple[str, str, str | type[object] | _DomainModelLike, str]
     ("to_user", "To user", "ToUserSettings", "common"),
     ("gateway", "Gateway", "GatewaySettings", "gateway"),
     ("daemon", "Daemon", "DaemonSettings", "gateway"),
-    ("alerts", "Alerts", "AlertsSettings", "gateway"),
     ("data_plane", "Data plane", "DataPlaneSettings", "gateway"),
     ("services", "Services", "ServiceSettings", "gateway"),
-    ("observability", "Observability", "ObservabilitySettings", "common"),
     ("display", "Display", "DisplaySettings", "common"),
     ("general", "General", "GeneralSettings", "common"),
 )
@@ -99,8 +97,6 @@ def _model_classes() -> dict[str, type[BaseModel]]:
     from base.config.domains.gateway import GatewaySettings
     from base.config.domains.general import GeneralSettings
     from base.config.domains.lm import LmSettings
-    from base.config.domains.observability.alerts import AlertsSettings
-    from base.config.domains.observability.settings import ObservabilitySettings
     from base.config.domains.sandbox import SandboxSettings
     from base.config.domains.services.settings import ServiceSettings
     from base.config.domains.storage.data_plane import DataPlaneSettings
@@ -115,10 +111,8 @@ def _model_classes() -> dict[str, type[BaseModel]]:
         "ToUserSettings": ToUserSettings,
         "GatewaySettings": GatewaySettings,
         "DaemonSettings": DaemonSettings,
-        "AlertsSettings": AlertsSettings,
         "DataPlaneSettings": DataPlaneSettings,
         "ServiceSettings": ServiceSettings,
-        "ObservabilitySettings": ObservabilitySettings,
         "DisplaySettings": DisplaySettings,
         "GeneralSettings": GeneralSettings,
     }

@@ -23,7 +23,9 @@ def test_root_construction_reads_no_configuration(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     env_file = home / ".env"
-    env_file.write_text("MEIVA_MACHINE_SERVE_GATEWAY=true\nMEIVA_TELEMETRY_OTLP_PORT=notaport\n")
+    env_file.write_text(
+        "MEIVA_MACHINE_SERVE_GATEWAY=true\nMEIVA_MESSAGE_TIMESTAMP_WEEKDAY=notabool\n"
+    )
     before = env_file.read_bytes()
 
     child = run_bounded(
