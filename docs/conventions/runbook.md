@@ -249,18 +249,41 @@ app or network. Web must return HTTP 200 from loopback `/login` (default
 and its working directory is the target release's `ui/web`. The public Cloudflare Access
 redirect can answer before reaching the host.
 
-The controller commits only when all hosts report healthy. A failed check or a missing
-commit within the deploy timeout restores the prior release pointers and unit files and
-reloads the same units. The database backup remains a separate recovery point. The updater
-only prunes fleet releases after committing a verified cutover. If prepare runs out of
-space, free space outside the release tree and try again. The rollout runs in its own session and writes
-its output to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`, which the command
-relays; it survives the controller's host restarting.
+Immediately before deciding, the controller reads each peer's status again. It
+sends commit only when every host is healthy and still awaiting the decision
+on the target release. Otherwise, it sends rollback to every host. A host
+whose health fails while waiting reports it and waits for the controller. If
+the host never receives a decision, it rolls back when the wait expires.
+Rollback restores the previous release pointers and unit files and reloads
+the same units. The database backup remains a separate recovery point.
 
-Read the per-host result (`ok`, `rolled back`, `failed`). Fix a failure and re-run, or run
-`host rollback` on a host to point `current` back at `previous`. `host stage` /
-`host activate` / `host rollback` remain for one host. A prepared fleet release uses
-the same cutover and local acceptance on this path
+The controller checks every host's final status after commit. It authorizes
+release pruning only once every host confirms the target is active. If any
+commit is unconfirmed, the command exits nonzero with a **FLEET SPLIT** result,
+per-host states, and recovery commands. On each named host, first run the
+reported `status` command. Run the reported `host rollback` command only when
+`current` still points to the target and `previous` is the intended recovery
+release. For older targets, check the data recovery procedure below. Verify
+that the hosts agree on a release before another deployment.
+
+**Do not re-prepare a SHA that is already running on any selected host.** The
+prepare step replaces that release directory in place, including after a
+partial commit. Resolve a split before attempting another rollout. If
+prepare runs out of space, free space outside the release tree and try again.
+
+Every release reloads sidecars, including `pty-sessions` where installed.
+Open tool connections can be interrupted and PTY sessions end on update.
+The controller's activation wait can expire before all serial unit reload
+timeouts are exhausted. For a host configured with 120 seconds to drain,
+180 seconds for host health and 30 seconds for Web, the controller budget is
+390 seconds. Quiesce can report `drained=false` with HTTP 200 and the updater
+can still proceed with activation.
+
+The rollout runs in its own session and writes its relayed output to
+`<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`. It survives the
+controller's host restarting. A single host can use `host stage`,
+`host activate` and `host rollback`. A prepared fleet release uses the same
+cutover and local acceptance on this path
 (`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
 
 Use `meiva stop` to unload the local host job and wait for it to exit.

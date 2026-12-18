@@ -14,7 +14,7 @@ from services.agent_runner.host_deploy.contracts import (
     HostLayout,
     deploy_decision_path,
 )
-from services.agent_runner.host_deploy.fs_ops import atomic_symlink, read_deploy_status
+from services.agent_runner.host_deploy.fs_ops import atomic_symlink
 from services.agent_runner.host_deploy.node_deploy import host_plist_path
 from services.agent_runner.host_deploy.plist import deploy_plist_label
 from services.agent_runner.host_deploy.updater import run_transient_update
@@ -175,17 +175,9 @@ def _activate(
             )
     launchd, mono = _Launchd(layout, bridge_startup), [0.0]
 
-    def prune(spec: ActivateSpec, _layout: HostLayout) -> dict[str, list[str]]:
-        if bridge_startup is not None:
-            status = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
-            assert status is not None
-            assert status["status"] == "active"
-            assert status["restarted_services"] == ["host", *_BRIDGES]
-            assert sum(
-                cmd[-1] == "import services.external_bridge.__main__" for cmd in launchd.calls
-            ) == len(_BRIDGES)
+    def prune(release_id: str, _keep: int, _layout: HostLayout) -> dict[str, list[str]]:
         if pruned is not None:
-            pruned.append(spec.release_id)
+            pruned.append(release_id)
         return {}
 
     result = run_transient_update(
@@ -231,14 +223,17 @@ def test_rollback_restores_the_host_plist_and_entrypoints_and_reloads_the_host(
     assert len(_bootstraps(launchd)) == 2
 
 
-def test_a_fleet_commit_keeps_the_release_and_only_then_prunes(tmp_path: Path) -> None:
+def test_a_fleet_commit_preserves_the_old_release_until_the_controller_orders_prune(
+    tmp_path: Path,
+) -> None:
     pruned: list[str] = []
     layout, _, _, status = _activate(
         tmp_path, healthy=True, commit_timeout_s=60.0, decision="commit", pruned=pruned
     )
-    assert status == "active" and pruned == ["rel-new"]
+    assert status == "active" and pruned == []
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
     assert not deploy_decision_path(layout, "rel-new").exists()
+    assert (layout.releases_dir / "rel-old").is_dir()
 
 
 def test_a_fleet_rollback_flips_a_healthy_host_back(tmp_path: Path) -> None:
@@ -258,7 +253,7 @@ def test_no_commit_within_the_timeout_flips_the_host_back_on_its_own(tmp_path: P
 
 
 @pytest.mark.parametrize("bridge_startup", ["running", "app-exit"])
-def test_bridge_startup_precedes_fleet_commit_and_prune(
+def test_bridge_startup_precedes_fleet_commit(
     tmp_path: Path, bridge_startup: _BridgeStartup
 ) -> None:
     pruned: list[str] = []
@@ -270,7 +265,7 @@ def test_bridge_startup_precedes_fleet_commit_and_prune(
         commit_timeout_s=60.0,
         decision="commit",
     )
-    assert status == "active" and pruned == ["rel-new"]
+    assert status == "active" and pruned == []
     for label in _BRIDGES:
         assert sum(Path(call[3]).stem == label for call in _bootstraps(launchd)) == 1
     assert set(launchd.bridge_releases.values()) == {layout.releases_dir / "rel-new"}

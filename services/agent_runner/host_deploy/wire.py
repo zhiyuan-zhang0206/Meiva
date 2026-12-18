@@ -30,6 +30,8 @@ DEPLOY_ACTIVATE_PATH = "/host-local/deploy-activate"
 DEPLOY_STATUS_PATH = "/host-local/deploy-status"
 DEPLOY_DECIDE_PATH = "/host-local/deploy-decide"
 
+type DeployAction = Literal["bundle", "activate", "status", "commit", "rollback", "prune"]
+
 type HexDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type GitSha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 type SignatureHex = Annotated[str, Field(pattern=r"^[0-9a-f]{128}$")]
@@ -97,7 +99,7 @@ class DeployActionRequest(_StrictWire):
     domain: Literal["meiva.deploy-action.v1"] = DEPLOY_ACTION_DOMAIN
     cluster: Annotated[str, Field(min_length=1)]
     target_node: Annotated[str, Field(min_length=1)]
-    action: Literal["bundle", "activate", "status", "commit", "rollback"]
+    action: DeployAction
     release_id: ReleaseIdStr
     bundle_kind: Literal["full", "delta"] = "full"
     drain_timeout_s: float = 120.0
@@ -286,7 +288,7 @@ def sign_deploy_action(
 def verify_deploy_action(
     signed: SignedDeployAction,
     *,
-    expected_action: Literal["bundle", "activate", "status", "commit", "rollback"],
+    expected_action: DeployAction,
     local_node: str,
     trust: ClusterTrust,
     allowed_nodes: Collection[str] | None,

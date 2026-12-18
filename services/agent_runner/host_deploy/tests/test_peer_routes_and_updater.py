@@ -28,6 +28,7 @@ from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
     HostLayout,
+    deploy_decision_path,
     read_deploy_decision,
 )
 from services.agent_runner.host_deploy.fs_ops import atomic_symlink
@@ -216,12 +217,11 @@ def _run_updater_for_v2(
     agent_db: Path,
     now: datetime,
     expected_label: str,
-) -> tuple[list[list[str]], dict[str, object]]:
+) -> None:
     spec_path = layout.deploy_runs_dir / "rel-v2.spec.json"
     spec = load_activate_spec(spec_path)
     updater_calls: list[list[str]] = []
     mono = [0.0]
-    sleeps: list[float] = []
     running_pids: dict[str, int | None] = {
         "gui/501/io.meiva.host.mini": 1001,
         "gui/501/io.meiva.web.mini": 2001,
@@ -250,11 +250,12 @@ def _run_updater_for_v2(
         return 0, ""
 
     def updater_sleep(secs: float) -> None:
-        sleeps.append(secs)
         mono[0] += secs
-        if len(sleeps) == 1:
+        if mono[0] == secs:
             with sqlite3.connect(str(agent_db)) as conn:
                 _ = conn.execute("UPDATE host_turns SET status = 'completed'")
+        else:
+            _ = deploy_decision_path(layout, "rel-v2").write_text("commit")
 
     final = run_transient_update(
         spec,
@@ -269,7 +270,6 @@ def _run_updater_for_v2(
     )
     assert final.status == "active"
     assert updater_calls[-1] == ["launchctl", "bootout", f"gui/501/{expected_label}"]
-    return updater_calls, {"sleeps": sleeps}
 
 
 def _setup_activate_fixture(
@@ -356,6 +356,7 @@ async def _exercise_activate_and_status(
         drain_timeout_s=5.0,
         health_timeout_s=2.0,
         web_health_timeout_s=2.0,
+        commit_timeout_s=10.0,
         source_node="air",
         issued_at_ms=int(now.timestamp() * 1000),
         nonce="act-v2-0001",
@@ -394,10 +395,10 @@ async def _exercise_activate_and_status(
     )
     assert dup_resp.status_code == 409
 
-    _ = _run_updater_for_v2(layout, agent_db, now, expected_label)
+    _run_updater_for_v2(layout, agent_db, now, expected_label)
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-v2").resolve()
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-v1").resolve()
-    assert not (layout.releases_dir / "rel-v0").exists()
+    assert (layout.releases_dir / "rel-v0").is_dir()
     assert (layout.backups_dir / "rel-v2" / "host.db").is_file()
     assert not plist_path.exists()
 
@@ -426,24 +427,22 @@ async def _exercise_activate_and_status(
 async def _exercise_decide(
     client: httpx.AsyncClient, port: int, layout: HostLayout, base: DeployActionRequest
 ) -> None:
-    def signed(action: str, nonce: str) -> bytes:
-        req = base.model_copy(update={"action": action, "nonce": nonce})
-        return (
-            sign_deploy_action(req, KEYS["air"].sign, signer_kind="node", signer_node="air")
-            .model_dump_json()
-            .encode()
+    for index, (action, path, expected) in enumerate(
+        [
+            ("commit", DEPLOY_ACTIVATE_PATH, 400),
+            ("commit", DEPLOY_DECIDE_PATH, 409),
+            ("prune", DEPLOY_DECIDE_PATH, 200),
+        ]
+    ):
+        req = base.model_copy(update={"action": action, "nonce": f"dc-v2-000{index}"})
+        signed = sign_deploy_action(req, KEYS["air"].sign, signer_kind="node", signer_node="air")
+        reply = await client.post(
+            f"http://127.0.0.1:{port}{path}", content=signed.model_dump_json().encode()
         )
-
-    # A decision signed for one route is refused on another.
-    wrong = await client.post(
-        f"http://127.0.0.1:{port}{DEPLOY_ACTIVATE_PATH}", content=signed("commit", "dc-v2-0001")
-    )
-    assert wrong.status_code == 400
-    decided = await client.post(
-        f"http://127.0.0.1:{port}{DEPLOY_DECIDE_PATH}", content=signed("commit", "dc-v2-0002")
-    )
-    assert decided.status_code == 200
-    assert read_deploy_decision(layout, "rel-v2") == "commit"
+        assert reply.status_code == expected
+    assert read_deploy_decision(layout, "rel-v2") is None
+    assert not (layout.releases_dir / "rel-v0").exists()
+    assert (layout.releases_dir / "rel-v1").is_dir()
 
 
 async def test_deploy_activate_schedules_launchd_and_transient_updater_runs_end_to_end(
