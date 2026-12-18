@@ -18,7 +18,7 @@ CONTENT_CHARS = 800
 LIST_CAP = 20
 
 _CLOSE = "meiva.ui.close_question(id) closes one."
-_ANSWER = 'An answer arrives as a message that starts "Re: question #<id>".'
+_ANSWER = 'An answer arrives in an MMH system note with a "Re: question #<id>" block.'
 
 
 def _more(count: int) -> list[str]:

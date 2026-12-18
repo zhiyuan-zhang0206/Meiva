@@ -12,6 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.messages.timestamp_policy import TimestampSource
 from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
@@ -34,6 +35,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
+    SenderLookup,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
@@ -199,6 +201,7 @@ class RuntimeHarnesses:
         self.store, self.initial, self.settings = store, initial, settings
         self.make_settings, self.make_adapter = make_settings, make_adapter
         self.tasks = tasks
+        self.sender_lookup: SenderLookup | None = None
         self.revisions: dict[UUID, _Revision] = {}
         # Told of each turn a CLI ran by itself once it is on the timeline (`HostResidents`).
         self.cli_turn_observers: list[CliTurnObserver] = []
@@ -463,6 +466,7 @@ async def open_runtime_harnesses(
             clock=clock,
             register_tools=register_tools,
             observe_cli_turn=observe,
+            timestamps=TimestampSource(clock, timestamps_enabled=False),
         )
 
     initial = adapter(configs)

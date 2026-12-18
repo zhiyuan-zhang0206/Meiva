@@ -36,13 +36,12 @@ no non-blank body is valid and projects to an empty Details item without
 triggering a correction; a leading incomplete fragment that can still form
 either marker is withheld while streaming (`""`, hidden) but remains invalid if
 finalized. Other missing or malformed markers preserve the raw text in Details.
-A `reply_visibility` system note for the model corrects only the closing text block of a turn a human is
+An MMH `reply_visibility` system note corrects only the closing text block of a turn a human is
 waiting on: text without a marker is folded into Details exactly like a hidden block, so a block the agent's own
 tool call follows (narration between calls) and any reply to a non-human wake (agent message, system note,
-heartbeat) never triggers one. A later marked block replaces an earlier unmarked one as the closing text. The
-native driver retries a malformed terminal reply once. The external harness driver sends the correction as a
-separate turn with a distinct idempotency key and at most one retry; a human input that arrives during the run
-makes it a human run.
+heartbeat) never triggers one. A later marked block replaces an earlier unmarked one as the closing text.
+MH retries a malformed terminal reply once. The hosted external harnesses receive
+visibility instructions in their prompt and project the finalized reply.
 
 `meiva_explicit_visibility` marks new checkpoint output. Native chat SSE carries the corresponding `explicit_visibility` field.
 External harness activity snapshots carry the projected body and `user_facing`. Historical output without the marker retains

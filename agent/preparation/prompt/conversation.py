@@ -4,8 +4,16 @@ from .live import SectionInputs
 
 _VISIBILITY_SYNTAX = (
     f"{REPLY_VISIBILITY_RULE} Text with a missing or invalid prefix is folded into "
-    "Details. A system note may ask you to resend it with a valid prefix. "
+    "Details. An MMH system note may ask you to resend it with a valid prefix. "
     "Tool calls without accompanying text, tool results and reasoning need no prefix."
+)
+
+_INBOUND_MESSAGES = (
+    "Meiva Meta-Harness (MMH) delivers both free human chat and system notes in the user role. "
+    "Free human chat may begin with a timestamp. A system note is enclosed by "
+    "<system_note> and </system_note>; its first line identifies what it is and who sent it. "
+    "Peer messages, question replies, schedule fires, and MMH context use this envelope. "
+    "Identify peers by their UUID, alias, and label."
 )
 
 _USER_ATTENTION = (
@@ -52,6 +60,6 @@ def _reply_section(inputs: SectionInputs) -> str:
     acknowledgement = _FAST_ACK_ON if prompt.fast_acknowledgement else _FAST_ACK_OFF
     return (
         "# Responding to the user\n\n"
-        f"## Visibility syntax\n\n{_VISIBILITY_SYNTAX}\n\n"
+        f"## Visibility syntax\n\n{_INBOUND_MESSAGES}\n\n{_VISIBILITY_SYNTAX}\n\n"
         f"## When to surface to the user\n\n{_USER_ATTENTION}\n\n{acknowledgement}"
     )

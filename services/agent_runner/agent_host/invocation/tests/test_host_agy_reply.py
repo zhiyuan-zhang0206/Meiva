@@ -482,7 +482,7 @@ async def _assert_reopened_session(
     assert resumed.result.session_id != previous.session_id
     assert await reopened.read_reply(AGENT, previous) == "old answer"
     reply = await reopened.read_reply(AGENT, resumed.result)
-    assert reply.startswith("reply 2: ") and reply.endswith("\n\nafter restart")
+    assert reply.startswith("reply 2: ") and reply.endswith("\n\nafter restart\n</system_note>")
     (legacy,) = new_executor.read_page(AGENT, limit=1)
     assert legacy.turn is not None and legacy.received_at is None
     assert legacy.reply_created_at is not None

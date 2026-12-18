@@ -29,7 +29,7 @@ the user through the Meiva MCP server's `display_to_user` tool; see
   A question cannot be edited.
 
 Any number of questions may be open at once, from one call or several. The user's reply
-arrives as one message with a `Re: question #<id>` block per question. There is no
+arrives in one MMH system note with a `Re: question #<id>` block per question. There is no
 read entry for questions: the runtime shows the agent its unanswered questions itself.
 
 The runtime owns operation identity for SDK writes and deterministic replay.

@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+import pytest
+
 from base.agents.inbox.host_write import DeliveryReceipt, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -171,3 +176,79 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
     compact_req = _turn_input("/compact")
     compact_prompt = await adapter._prepare_input(compact_req, config)
     assert compact_prompt.text.endswith("\n\n/compact"), "an unknown command passes through"
+
+
+@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
+@pytest.mark.parametrize(
+    ("principal", "key", "payload", "heading"),
+    [
+        (f"operator:{CLUSTER}", "human-chat", None, None),
+        (f"operator:{CLUSTER}", "answer", '{"source":"reply"}', "Reply from the human"),
+        (
+            f"agent:{_CODEX_AGENT}",
+            "peer",
+            None,
+            f'Peer message from agent "Research" #42 ({_CODEX_AGENT})',
+        ),
+        (
+            f"external:{_CODEX_AGENT}",
+            "mcp-peer",
+            None,
+            f'Peer message from agent "Research" #42 ({_CODEX_AGENT})',
+        ),
+        (
+            "external:mcp",
+            "mcp-anonymous",
+            None,
+            "Peer message from an unidentified agent",
+        ),
+        (
+            "machine-schedule:air",
+            "schedule:node:8:2026-12-18T09:00:00Z",
+            None,
+            "Schedule fire from MMH schedule #8",
+        ),
+        (
+            f"agent:{_CODEX_AGENT}",
+            f"schedule:{_CODEX_AGENT}:4:2026-12-18T09:00:00Z",
+            None,
+            f'Schedule #4 fire from agent "Research" #42 ({_CODEX_AGENT})',
+        ),
+        ("watcher:2", "watch", None, "Watcher notice from MMH watcher #2"),
+        ("system", "shell-bg-complete:5", None, "Shell notice from MMH shell session #5"),
+        ("system:restart", "restart", None, "Notice from MMH (restart)"),
+    ],
+)
+async def test_hosted_harness_receives_an_mmh_envelope(
+    tmp_path: Path,
+    harness: Harness,
+    principal: str,
+    key: str,
+    payload: str | None,
+    heading: str | None,
+) -> None:
+    writes = _build_node(tmp_path / "node", _CODEX_AGENT)
+    config = HostHarnessConfig(
+        harness, tmp_path, {"HOME": str(tmp_path)}, tmp_path / "provider", tmp_path
+    )
+    clock = Clock(
+        ClockConfig("UTC", "UTC", False),
+        now=lambda: datetime(2026, 12, 18, 9, tzinfo=UTC),
+        timers=SYSTEM_TIMERS,
+    )
+    adapter = HostHarnessAdapter(
+        {_CODEX_AGENT: config}, writes, clock=clock, timestamps=TimestampSource(clock, True)
+    )
+    receipt = DeliveryReceipt(
+        _CODEX_AGENT, OriginPrincipal(principal), OperationKey(key), "0" * 64, 1
+    )
+    fact = HostInboundFact(receipt, "chat", "Inbound body", payload)
+    request = HostTurnInput(fact, None, sender_lookup=lambda _: ("Research", 42))
+    prompt = await adapter._prepare_input(request, config)
+    stamp = "[2026-12-18 09:00:00]"
+    if heading is None:
+        assert prompt.text.endswith(f"\n\n{stamp}\n\nInbound body")
+    else:
+        assert prompt.text.endswith(
+            f"<system_note>\n{heading} {stamp}:\n\nInbound body\n</system_note>"
+        )

@@ -95,9 +95,12 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
 - **Message and steer normally:** Call `meiva.agents.send_message(agent_id, content)`
   from an agent, or, as the operator, `meiva agents send <id> "<text>" --new-operation`
   from a shell.
-  While a harness turn is running, non-control inbound messages (`user`,
-  `agent`, `external_agent`, `system_note`) are batch-steered mid-turn into the
-  active harness session. If the agent is idle, the message wakes it for its next turn.
+  The Meiva Meta-Harness (MMH) submits free human chat and system notes in the
+  user role. A human chat may begin with a timestamp. Peer messages, question
+  replies, schedule fires, and other MMH notices are enclosed in `<system_note>`
+  and `</system_note>`, with the purpose and sender on the first line inside
+  the tags. Identify peer agents by UUID, alias, and label. Chat inputs can
+  steer an active harness session or wake an idle agent for its next turn.
 - **Inspect progress on the timeline:** Read `meiva.agents.get_last_message(agent_id)`
   or `meiva agents timeline <id> [--limit N]`.
 - **Switch an existing agent's harness:** An idle agent can
@@ -170,7 +173,8 @@ until it calls `claim_identity`.
     replies).
   - `ask` / `close_question` / `list_open_questions`: structured persistent
     questions (`text`, `single_select`, `multi_select`) in Meiva UI; answers
-    return to `get_inbox` with `Re: question #<id>` blocks.
+    reach hosted harnesses in an MMH system note with `Re: question #<id>`
+    blocks. Standalone MCP clients still read those blocks through `get_inbox`.
   - `set_steps`: replaces (or clears with `[]`) the pinned user-facing progress
     checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, at most
     30 items; each has a `title` and a `status` of `pending`, `in_progress`,

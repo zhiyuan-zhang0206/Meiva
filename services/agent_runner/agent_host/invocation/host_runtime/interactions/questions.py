@@ -14,6 +14,7 @@ from base.agents.inbox.host_write import (
     OperationKeyConflictError,
     OriginPrincipal,
 )
+from base.agents.messages.envelope import REPLY_SOURCE
 from base.agents.questions.model import OpenQuestion
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
 from base.api_contracts.question import (
@@ -246,7 +247,14 @@ class HostQuestions:
                         (resolution, answer, question.id),
                     )
                     blocks.append(f'Re: question #{question.id} "{question.title}"\n\n{reply}')
-                request = InboundRequest(agent, principal, key, "chat", "\n\n".join(blocks))
+                request = InboundRequest(
+                    agent,
+                    principal,
+                    key,
+                    "chat",
+                    "\n\n".join(blocks),
+                    canonical_json({"source": REPLY_SOURCE}).decode(),
+                )
                 accepted = self.writes.stage_inbound(conn, request, target=agent)
                 if not accepted.inserted:
                     raise OperationKeyConflictError(

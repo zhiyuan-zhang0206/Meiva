@@ -129,7 +129,7 @@ def test_a_system_note_carries_both_tags() -> None:
         inputs=TimestampPolicy.off(),
     )
 
-    assert msg.content == "<system_note>\nline one\nline two\n</system_note>"
+    assert msg.content == "<system_note>\nMemory from MMH:\n\nline one\nline two\n</system_note>"
 
 
 def test_has_conversation_false_for_a_freshly_established_window() -> None:
@@ -310,7 +310,10 @@ def test_system_note_writer_stamps_the_original_creation_instant_only_when_enabl
         created_at=created,
         inputs=enabled,
     )
-    assert message.content == f"<system_note>\n[2026-11-14 Sat 16:05:51] {content}\n</system_note>"
+    assert (
+        message.content
+        == f"<system_note>\nContext from MMH [2026-11-14 Sat 16:05:51]:\n\n{content}\n</system_note>"
+    )
     disabled = system_note_message(
         content=content,
         tag=NoteTag.CONTEXT,
@@ -318,5 +321,5 @@ def test_system_note_writer_stamps_the_original_creation_instant_only_when_enabl
         created_at=created,
         inputs=TimestampPolicy.off(),
     )
-    assert disabled.content == f"<system_note>\n{content}\n</system_note>"
+    assert disabled.content == f"<system_note>\nContext from MMH:\n\n{content}\n</system_note>"
     assert disabled.additional_kwargs == message.additional_kwargs

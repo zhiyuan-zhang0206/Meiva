@@ -72,7 +72,9 @@ async def test_compact_reminder_fires_in_band(
     assert isinstance(note, HumanMessage)
     assert note.additional_kwargs["meiva_msg_type"] == "system_note"
     assert note.additional_kwargs["meiva_note_tag"] == "compact_reminder"
-    assert note.text.startswith(f"<system_note>\n{_p.COMPACT_REMINDER_NOTE}")
+    assert note.text.startswith(
+        f"<system_note>\nCompact reminder from MMH:\n\n{_p.COMPACT_REMINDER_NOTE}"
+    )
     compact = result["compact"]
     assert isinstance(compact, CompactState)
     assert compact.reminder_shown is True

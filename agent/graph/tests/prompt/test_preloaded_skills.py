@@ -156,7 +156,7 @@ def test_note_carries_full_body_and_tag(tmp_path: Path) -> None:
     assert note is not None
     assert isinstance(note.content, str)  # pyright: ignore[reportUnknownMemberType]
     content = note.content
-    assert content.startswith("<system_note>\nPreloaded skills")
+    assert content.startswith("<system_note>\nPreloaded skills from MMH:\n\nPreloaded skills")
     assert note.additional_kwargs["meiva_note_tag"] == NoteTag.PRELOADED_SKILLS.value  # pyright: ignore[reportUnknownMemberType]
     # The access-path heading + the full SKILL.md body (frontmatter included, as
     # meiva.help renders a skill) are both present.
@@ -308,7 +308,7 @@ def test_fork_tail_note_grafts_the_named_installed_skills() -> None:
 
     assert note is not None
     text = _text(note)
-    assert text.startswith("<system_note>\nAdditional skills for you")
+    assert text.startswith("<system_note>\nPreloaded skills from MMH:\n\nAdditional skills for you")
     assert "## meiva.skills.extra" in text
     assert "EXTRA body" in text
 

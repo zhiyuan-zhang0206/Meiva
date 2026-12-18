@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 
+from base.agents.messages.envelope import sender_class
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 
 __all__ = [
@@ -106,4 +107,7 @@ def tail_has_recallable_inbound(messages: list[AnyMessage]) -> bool:
 # that skill recall should fire on: a human message (`user`)
 # or a schedule trigger (`schedule:<id>`).
 def tail_has_skill_recall_inbound(messages: list[AnyMessage]) -> bool:
-    return any(s == "user" or s.startswith("schedule:") for s in _tail_inbound_sources(messages))
+    return any(
+        sender_class(s) == "user" or s.startswith("schedule:")
+        for s in _tail_inbound_sources(messages)
+    )

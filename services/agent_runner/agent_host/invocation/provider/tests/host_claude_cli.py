@@ -387,9 +387,9 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         raise TypeError("expected the input message")
     sent, images = _input_blocks(content.get("content"))
     _assert_inline_image(sent, images)
-    # Like a model, answer the request after the host's reply rules and mark the reply.
-    ruled = sent.startswith("Start each non-empty assistant text block")
-    prompt = sent.partition("\n\n")[2] if ruled else sent
+    ruled = sent.startswith("<system_note>\nNotice from MMH (turn guidance)")
+    prompt = sent.partition("\n</system_note>\n\n")[2] if ruled else sent
+    prompt = re.sub(r"\A<system_note>\n[^\n]+\n\n(.*)\n</system_note>\Z", r"\1", prompt, flags=re.S)
     common: dict[str, object] = {
         "sessionId": session,
         "timestamp": datetime.now(UTC).isoformat(),

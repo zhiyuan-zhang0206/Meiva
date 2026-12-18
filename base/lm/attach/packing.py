@@ -147,7 +147,7 @@ class _PackingState:
 
     def __init__(self) -> None:
         self.media_blocks = _new_media_blocks()
-        self.caption_lines: list[str] = [wrap_system_note(_ATTACH_NOTICE)]
+        self.caption_lines: list[str] = [wrap_system_note(f"{_ATTACH_NOTICE} (from MMH)")]
         self.line_blocks = _new_media_blocks()
         self.delivered_flags = _new_delivered_flags()
         self.delivered = _new_delivered_paths()
