@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, MutableMapping, Sequence
-from datetime import datetime
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeGuard
 
@@ -16,14 +15,11 @@ if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
 
 from base.api_contracts.agent_contract import Harness
-from base.cluster.machine import MachineIdentityReader
 from base.host.env.agent_slices import ModelOverrides, agent_setting
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import ProviderBinding
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.paths import workspace_dir
-from base.telemetry.otlp.trace_config import TraceConfig
-from base.telemetry.otlp.trace_readiness import TraceReadiness
 from meiva.sdk_surface import sdk_disable
 
 
@@ -51,21 +47,6 @@ def _names(value: object, setting: str) -> list[str]:
 def apply_per_agent_sdk_disable(*, default_reader: Callable[[str, str], object]) -> None:
     configured = agent_setting("sdk_disable", default_reader=default_reader)
     sdk_disable.apply_sdk_disable(_names(configured, "sdk_disable"))
-
-
-def init_process_scope(
-    *,
-    machine: MachineIdentityReader,
-    home: Path,
-    trace: TraceConfig,
-    environ: MutableMapping[str, str],
-    readiness: TraceReadiness,
-    now: Callable[[], datetime],
-) -> None:
-    from base.telemetry.tracing import initialize_tracing
-
-    environ.update(trace.traceloop_environment())
-    initialize_tracing(machine=machine, home=home, config=trace, readiness=readiness, now=now)
 
 
 async def boot_agent_scope(

@@ -33,8 +33,6 @@ from base.native_process.loaded_commit import LoadedCommit
 from . import (
     CONTEXT_KEY,
     IMAGE_KEY,
-    STATE_KEY,
-    UPDATE_KEY,
     meiva_module,
 )
 from . import (
@@ -70,11 +68,6 @@ from .validation import (
 from .validation import (
     unbind_exec_turn as unbind_exec_turn,
 )
-
-_CONTEXT_KEY = CONTEXT_KEY
-_STATE_KEY = STATE_KEY
-_UPDATE_KEY = UPDATE_KEY
-_IMAGE_KEY = IMAGE_KEY
 
 
 def _slots() -> dict[str, object]:

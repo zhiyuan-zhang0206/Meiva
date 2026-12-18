@@ -262,12 +262,6 @@ def _read_write_lease(identity: dict[str, object]) -> RuntimeWriteLease | None:
     )
 
 
-def read_request(path: Path) -> RequestPayload:
-    payload, report = read_request_deferring_report(path)
-    report()
-    return payload
-
-
 # meiva:note
 # Read a request whose transfer event is reported later, by the returned callable. The child needs
 # the request's launch block before it can attach its event sink, so its read precedes the sink;
