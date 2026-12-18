@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import plistlib
 import shlex
+import stat
 import subprocess
 from pathlib import Path
 
@@ -230,14 +231,20 @@ def _host_reload(log: Path, agents: Path) -> list[str]:
     return [line for line in log.read_text(encoding="utf-8").splitlines() if line in wanted]
 
 
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
 @pytest.mark.requires_host("darwin")
 def test_cutover_installs_the_derived_host_plist_and_rollback_restores_it_both_reloaded(
     tmp_path: Path,
 ) -> None:
+    """Installed, backed-up and restored plists are owner-only, even over a world-readable one."""
     tmp_path = tmp_path.resolve()  # the renderer resolves paths; macOS /tmp is a link
     target = _target(tmp_path)
     agents = tmp_path / "Library" / "LaunchAgents"
     old = _write_plist(agents, _HOST, _host_args(target, *_REMOVED))
+    (agents / f"{_HOST}.plist").chmod(0o644)
     fake, log = _fakes(tmp_path, healthy_sha="a" * 40)
     plan = plan_target(_ops(target, tmp_path, fake), target)
     assert plan.host.rendered is not None
@@ -251,6 +258,13 @@ def test_cutover_installs_the_derived_host_plist_and_rollback_restores_it_both_r
     assert ok.returncode == 0, ok.stderr
     installed = (agents / f"{_HOST}.plist").read_bytes()
     assert installed == plan.host.rendered
+    backup = home / "state" / "backups" / "cutover-rel-new" / "plists" / f"{_HOST}.plist"
+    assert backup.read_bytes() == old
+    assert (_mode(agents / f"{_HOST}.plist"), _mode(backup), _mode(backup.parent)) == (
+        0o600,
+        0o600,
+        0o700,
+    )
     _ = build_arg_parser().parse_args(_program_arguments(installed)[2:])
     pair = [
         f"bootout gui/{os.getuid()}/{_HOST}",
@@ -262,8 +276,10 @@ def test_cutover_installs_the_derived_host_plist_and_rollback_restores_it_both_r
     (home / "current").unlink()
     (home / "current").symlink_to("releases/rel-old")
     _ = (agents / f"{_HOST}.plist").write_bytes(old)
+    (agents / f"{_HOST}.plist").chmod(0o644)
     _ = (fake / "curl").write_text("#!/bin/sh\nexit 22\n")
     failed = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert failed.returncode != 0
     assert (agents / f"{_HOST}.plist").read_bytes() == old
+    assert _mode(agents / f"{_HOST}.plist") == 0o600
     assert _host_reload(log, agents) == [*pair, *pair]

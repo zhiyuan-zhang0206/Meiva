@@ -346,7 +346,7 @@ class PeerDeployService:
             label=deploy_label,
             extra_path=cfg.extra_path,
         )
-        write_bytes_atomic(plist_path, plist_bytes, mode=0o644)
+        write_bytes_atomic(plist_path, plist_bytes, mode=0o600)
 
         scheduled = DeployResult(
             release_id=req.release_id,
