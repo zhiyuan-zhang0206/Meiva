@@ -1,13 +1,14 @@
 exports = ["window.py", "file.py", "input_store.py", "snapshot.py"]
 
 [uses]
-"__init__.py" = ["parse.py"]
+"__init__.py" = ["parse.py", "paths.py"]
 "file.py" = ["input_store.py", "text.py"]
 "parse.py" = ["text.py"]
-"snapshot.py" = ["input_store.py"]
+"snapshot.py" = ["input_store.py", "paths.py"]
 "text.py" = []
 "input_store.py" = ["text.py"]
-"window.py" = ["parse.py"]
+"paths.py" = []
+"window.py" = ["parse.py", "paths.py"]
 "tests" = ["file.py", "input_store.py", "text.py", "window.py"]
 
 [purity]

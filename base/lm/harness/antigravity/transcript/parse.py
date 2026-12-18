@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -19,7 +19,7 @@ from base.lm.harness.antigravity.transcript.text import (
     user_text,
     without_stamps,
 )
-from base.lm.harness.session.transcript import stamp_of
+from base.lm.harness.session.transcript import RawRow, stamp_of
 from base.lm.harness.session.transcript.entries import (
     AgentText,
     Anomaly,
@@ -275,3 +275,23 @@ def parse_row(
     if status != "DONE":
         return state, (_unknown(key, order, f"{kind}.status"),)
     return _parse_done(state, offset, raw, text, stamp, at)
+
+
+def parse_rows(
+    state: ParseState, rows: Iterable[RawRow]
+) -> tuple[ParseState, tuple[AnyEntry, ...]]:
+    entries: list[AnyEntry] = []
+    for row in rows:
+        if row.row is None:
+            entries.append(
+                Anomaly(
+                    key=f"agy:{row.start}:bad",
+                    order=Order(row.start),
+                    anomaly=AnomalyKind.BAD_ROW,
+                    detail=row.bad or "invalid_row",
+                )
+            )
+            continue
+        state, parsed = parse_row(state, row.row, offset=row.start)
+        entries.extend(parsed)
+    return state, tuple(entries)

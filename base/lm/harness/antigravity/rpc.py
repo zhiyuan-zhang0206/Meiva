@@ -3,16 +3,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from http.client import HTTPException, HTTPResponse
 from itertools import islice
 from pathlib import Path
-from typing import Protocol
+from typing import Final, Protocol
 
 import httpx
 import psutil
@@ -20,9 +21,17 @@ import psutil
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
+from base.lm.harness.antigravity.app_state import (
+    AgyConversationPort,
+    AgyConversationState,
+    AgySubagentInfo,
+    non_empty_str,
+    subagent_role,
+)
+from base.lm.harness.antigravity.subagents import parse_child
 from base.lm.harness.antigravity.trajectory import (
+    AgyInterfaceError,
     DescendantSnapshot,
-    RunStatus,
     Trajectory,
     direct_child_descendants,
     parse_trajectory,
@@ -33,6 +42,7 @@ __all__ = [
     "AGY_VERSION_PREMISE",
     "LIVE_SUBMIT_TIMEOUT_SECONDS",
     "AntigravityServer",
+    "HttpAgyConversationPort",
     "antigravity_rpc",
     "antigravity_server_from_environment",
     "discover_antigravity_server",
@@ -299,6 +309,10 @@ def _rpc_object(method: str, content: bytes) -> dict[str, object]:
     return parsed
 
 
+class _RpcConnectError(RuntimeError):
+    """The RPC did not establish a connection on which to submit the request."""
+
+
 async def _post_rpc_bytes(
     method: str,
     payload: Mapping[str, object],
@@ -312,13 +326,17 @@ async def _post_rpc_bytes(
     try:
         async with asyncio.timeout(timeout):
             if client is not None:
-                response = await client.post(url, content=body, headers=headers, timeout=timeout)
+                response = await client.post(
+                    url, content=body, headers=headers, timeout=timeout, follow_redirects=False
+                )
                 _ = response.raise_for_status()
                 return response.content
             async with httpx.AsyncClient(trust_env=False, timeout=timeout) as owned:
                 response = await owned.post(url, content=body, headers=headers)
                 _ = response.raise_for_status()
                 return response.content
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise _RpcConnectError(f"Antigravity {method} HTTP request failed: {exc}") from exc
     except httpx.HTTPError as exc:
         raise RuntimeError(f"Antigravity {method} HTTP request failed: {exc}") from exc
 
@@ -433,7 +451,7 @@ async def probe_descendant(
         snap = await read_trajectory(server, child, timeout=timeout, client=client)
     except (OSError, RuntimeError, ValueError):
         return False
-    return snap.status is RunStatus.RUNNING or snap.has_live_steps()
+    return snap.is_live()
 
 
 async def first_live_descendant(
@@ -463,3 +481,208 @@ async def first_live_descendant(
                 probes.create_task(probe(child)) for child in islice(children, len(done))
             )
     return None
+
+
+_log = logging.getLogger(__name__)
+
+
+# meiva:note
+# How often the bridge looks again for the language_server while the Antigravity app is not
+# running. A closed desktop app is a normal state: the bridge waits for it instead of exiting.
+DISCOVERY_RETRY_SECONDS: Final[float] = 30.0
+
+
+def _resolve_subagent_label(
+    summary: Mapping[str, object],
+    child_id: str,
+    *,
+    session_id: str,
+    app_data_dir: Path | None,
+) -> str | None:
+    if (label := subagent_role(summary)) is not None:
+        return label
+    if app_data_dir is not None:
+        meta_path = (
+            app_data_dir
+            / "brain"
+            / session_id
+            / ".system_generated"
+            / "subagents"
+            / f"{child_id}.json"
+        )
+        if meta_path.is_file():
+            child = parse_child(object_of(json.loads, meta_path.read_text(encoding="utf-8")))
+            if child is not None and child.label:
+                return child.label
+    return non_empty_str(summary.get("summary"))
+
+
+def _extract_subagents_from_summaries(
+    summaries: Mapping[str, object],
+    session_id: str,
+    *,
+    app_data_dir: Path | None = None,
+) -> tuple[AgySubagentInfo, ...]:
+    snapshot = direct_child_descendants(summaries, session_id)
+    results: list[AgySubagentInfo] = []
+    for child_id, active_descendants in snapshot.active_descendants.items():
+        raw_summary = summaries.get(child_id)
+        summary_map = raw_summary if is_object_dict(raw_summary) else {}
+        results.append(
+            AgySubagentInfo(
+                external_id=child_id,
+                running=child_id in snapshot.active_direct,
+                label=_resolve_subagent_label(
+                    summary_map,
+                    child_id,
+                    session_id=session_id,
+                    app_data_dir=app_data_dir,
+                ),
+                started_at=non_empty_str(summary_map.get("createdTime")),
+                last_active_at=non_empty_str(summary_map.get("lastModifiedTime")),
+                active_workers_count=active_descendants,
+            )
+        )
+    return tuple(results)
+
+
+@dataclass(slots=True)
+class HttpAgyConversationPort(AgyConversationPort):
+    server: AntigravityServer | None = None
+    http_client: httpx.AsyncClient | None = None
+    timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS
+    home_dir: Path | None = None
+    app_data_dir: Path | None = None
+    discover_server: Callable[[float], AntigravityServer] | None = None
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
+    _cached_server: AntigravityServer | None = field(default=None, init=False)
+    _discovery: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+
+    @classmethod
+    def from_endpoint(
+        cls,
+        *,
+        ls_address: str | None = None,
+        csrf_token: str | None = None,
+        environ: Mapping[str, str] | None = None,
+        http_client: httpx.AsyncClient | None = None,
+        timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+        home_dir: Path | None = None,
+        app_data_dir: Path | None = None,
+    ) -> HttpAgyConversationPort:
+        env = environ or {}
+        if ls_address:
+            token = (csrf_token or env.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
+            fixed = AntigravityServer(
+                address=ls_address.strip()
+                .removeprefix("http://")
+                .removeprefix("https://")
+                .rstrip("/"),
+                csrf_token=token,
+            )
+        else:
+            fixed = antigravity_server_from_environment(env)
+        return cls(
+            server=fixed,
+            http_client=http_client,
+            timeout_s=timeout_s,
+            home_dir=home_dir,
+            app_data_dir=app_data_dir,
+        )
+
+    async def _resolve_server(self) -> AntigravityServer:
+        if self.server is not None:
+            return self.server
+        async with self._discovery:
+            if self._cached_server is None:
+                self._cached_server = await self._wait_for_server()
+            return self._cached_server
+
+    async def _discover(self) -> AntigravityServer:
+        if self.discover_server is not None:
+            return await asyncio.to_thread(self.discover_server, self.timeout_s)
+        return await asyncio.to_thread(
+            discover_antigravity_server, timeout=self.timeout_s, home_dir=self.home_dir
+        )
+
+    # Discovery raises RuntimeError only when no language_server answers: the app is closed.
+    async def _wait_for_server(self) -> AntigravityServer:
+        waiting = False
+        while True:
+            try:
+                server = await self._discover()
+            except RuntimeError as exc:
+                if not waiting:
+                    _log.info(
+                        "%s; waiting for the Antigravity app (retrying every %.0fs)",
+                        exc,
+                        DISCOVERY_RETRY_SECONDS,
+                    )
+                    waiting = True
+                await self.sleep(DISCOVERY_RETRY_SECONDS)
+                continue
+            _log.info("Connected to the Antigravity language_server at %s", server.address)
+            return server
+
+    async def _call[T](
+        self,
+        operation: Callable[[AntigravityServer], Awaitable[T]],
+        *,
+        retry_on: type[RuntimeError] = RuntimeError,
+    ) -> T:
+        target = await self._resolve_server()
+        try:
+            return await operation(target)
+        except AgyInterfaceError:
+            raise
+        except retry_on:
+            if self.server is not None:
+                raise
+            if self._cached_server is target:
+                self._cached_server = None
+            return await operation(await self._resolve_server())
+
+    async def get_conversation(self, session_id: str) -> AgyConversationState:
+        trajectory = await self._call(
+            partial(
+                read_trajectory,
+                conversation_id=session_id,
+                timeout=self.timeout_s,
+                client=self.http_client,
+            )
+        )
+        return AgyConversationState(
+            session_id=session_id, running=trajectory.is_live(), step_count=trajectory.num_steps
+        )
+
+    async def list_subagents(self, session_id: str) -> tuple[AgySubagentInfo, ...]:
+        summaries = await self._call(
+            partial(read_trajectory_summaries, timeout=self.timeout_s, client=self.http_client)
+        )
+        return await asyncio.to_thread(
+            _extract_subagents_from_summaries, summaries, session_id, app_data_dir=self.app_data_dir
+        )
+
+    async def send_user_message(
+        self, session_id: str, text: str, *, client_message_id: str
+    ) -> dict[str, object]:
+        payload = {
+            "cascadeId": session_id,
+            "items": [{"text": text}],
+            "clientMessageId": client_message_id,
+        }
+        return await self._call(
+            lambda target: antigravity_rpc_async(
+                "SendUserCascadeMessage",
+                payload,
+                server=target,
+                timeout=self.timeout_s,
+                client=self.http_client,
+            ),
+            # A failed connection is the only send failure that proves no submission.
+            retry_on=_RpcConnectError,
+        )
+
+    async def interrupt_conversation(self, session_id: str) -> bool | None:
+        del session_id
+        return None

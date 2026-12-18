@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final, Literal, Protocol
@@ -85,6 +85,7 @@ class WakeReceipt:
     session_id: str
     client_message_id: str
     accepted: bool = True
+    rpc_result: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)

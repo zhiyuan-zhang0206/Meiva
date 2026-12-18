@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from pathlib import Path
+from dataclasses import dataclass, replace
 
-from base.lm.harness.antigravity.transcript import ParseState, parse_row
+from base.lm.harness.antigravity.app_state import AgyConversationPort, AgySubagentInfo
+from base.lm.harness.antigravity.transcript import ParseState, parse_rows
 from base.lm.harness.session import (
     AttachedRuntimeAdapter,
     AttachedSessionState,
@@ -13,9 +13,7 @@ from base.lm.harness.session import (
     WakeReceipt,
 )
 from base.lm.harness.session.transcript import RawRow
-from base.lm.harness.session.transcript.entries import Anomaly, AnomalyKind, AnyEntry, Order
-
-from .agy_port import AgyConversationPort, AgySubagentInfo
+from base.lm.harness.session.transcript.entries import AnyEntry
 
 
 def _to_attached_subagents(items: Sequence[AgySubagentInfo]) -> tuple[AttachedSubagent, ...]:
@@ -32,12 +30,6 @@ def _to_attached_subagents(items: Sequence[AgySubagentInfo]) -> tuple[AttachedSu
     )
 
 
-def default_antigravity_transcript_path(session_id: str, *, app_data_dir: Path) -> Path:
-    return (
-        app_data_dir / "brain" / session_id / ".system_generated" / "logs" / "transcript_full.jsonl"
-    )
-
-
 @dataclass(slots=True)
 class AntigravityRuntimeAdapter(AttachedRuntimeAdapter):
     port: AgyConversationPort
@@ -49,16 +41,12 @@ class AntigravityRuntimeAdapter(AttachedRuntimeAdapter):
 
     async def get_state(self, session_id: str) -> AttachedSessionState:
         state, listed_subagents = await asyncio.gather(
-            self.port.get_conversation(session_id),
+            self.bind(session_id),
             self.port.list_subagents(session_id),
         )
-        subagents = listed_subagents or state.subagents
-        return AttachedSessionState(
-            session_id=state.session_id,
-            run_state="RUN_STATE_RUNNING" if state.running else "RUN_STATE_IDLE",
-            summary=state.summary,
-            subagents=_to_attached_subagents(subagents),
-        )
+        if not listed_subagents:
+            return state
+        return replace(state, subagents=_to_attached_subagents(listed_subagents))
 
     async def bind(self, session_id: str) -> AttachedSessionState:
         state = await self.port.get_conversation(session_id)
@@ -77,12 +65,12 @@ class AntigravityRuntimeAdapter(AttachedRuntimeAdapter):
         client_message_id: str | None = None,
     ) -> WakeReceipt:
         message_id = client_message_id or self.make_uuid()
-        await self.port.send_user_message(
+        result = await self.port.send_user_message(
             session_id,
             text,
             client_message_id=message_id,
         )
-        return WakeReceipt(session_id=session_id, client_message_id=message_id, accepted=True)
+        return WakeReceipt(session_id=session_id, client_message_id=message_id, rpc_result=result)
 
     async def interrupt(self, session_id: str) -> bool | None:
         return await self.port.interrupt_conversation(session_id)
@@ -91,18 +79,4 @@ class AntigravityRuntimeAdapter(AttachedRuntimeAdapter):
         self, rows: Sequence[RawRow], cursor_state: object
     ) -> tuple[object, tuple[AnyEntry, ...]]:
         parse_state = cursor_state if isinstance(cursor_state, ParseState) else ParseState()
-        entries: list[AnyEntry] = []
-        for raw_row in rows:
-            if raw_row.row is None:
-                entries.append(
-                    Anomaly(
-                        key=f"agy:{raw_row.start}:bad",
-                        order=Order(raw_row.start),
-                        anomaly=AnomalyKind.BAD_ROW,
-                        detail=raw_row.bad or "invalid_row",
-                    )
-                )
-                continue
-            parse_state, parsed = parse_row(parse_state, raw_row.row, offset=raw_row.start)
-            entries.extend(parsed)
-        return parse_state, tuple(entries)
+        return parse_rows(parse_state, rows)

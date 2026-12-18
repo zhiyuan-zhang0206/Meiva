@@ -1,12 +1,17 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 
-from base.lm.harness.antigravity.transcript.parse import ParseState, input_wire, parse_row
+from base.lm.harness.antigravity.transcript.parse import (
+    ParseState,
+    input_wire,
+    parse_row,
+    parse_rows,
+)
 from base.lm.harness.antigravity.transcript.parse import wire_id as wire_id
-from base.lm.harness.delivery import home_in
-from base.lm.harness.session.transcript import stamp_of
+from base.lm.harness.antigravity.transcript.paths import record_paths
+from base.lm.harness.session.transcript import RawRow, stamp_of
 from base.lm.harness.session.transcript.entries import (
     Anomaly,
     AnyEntry,
@@ -19,17 +24,9 @@ from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 CLI = "Antigravity"
 
 
-def record_location(environ: Mapping[str, str]) -> str:
-    return str(Path(home_in(environ)) / ".gemini/antigravity-cli/brain")
-
-
-def session_file(environ: Mapping[str, str], conversation_id: str) -> Path | None:
-    path = (
-        Path(record_location(environ))
-        / conversation_id
-        / ".system_generated/logs/transcript_full.jsonl"
-    )
-    return path if path.is_file() else None
+def session_file(record_root: Path, session_id: str) -> Path | None:
+    full, _ = record_paths(record_root, session_id)
+    return full if full.is_file() else None
 
 
 def standing_context_entry(row: FileRow) -> tuple[int, Compaction | HumanInput] | None:
@@ -61,14 +58,15 @@ class EntryParser:
         # meiva:note
         # The window has not reached the call yet. Keep its output visible while the common
         # window reader looks back for context; a whole record never starts with a result.
+        self._state, parsed = parse_rows(
+            self._state, (RawRow(row.offset, row.end, row.row) for row in rows)
+        )
         found: list[AnyEntry] = []
-        for row in rows:
-            self._state, entries = parse_row(self._state, row.row, offset=row.offset)
-            for entry in entries:
-                if isinstance(entry, Anomaly):
-                    self._unread.report(CLI, entry)
-                else:
-                    found.append(entry)
+        for entry in parsed:
+            if isinstance(entry, Anomaly):
+                self._unread.report(CLI, entry)
+            else:
+                found.append(entry)
         return tuple(found)
 
 

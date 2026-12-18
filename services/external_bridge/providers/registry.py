@@ -7,13 +7,11 @@ from typing import Final
 
 import httpx
 
+from base.lm.harness.antigravity.rpc import HttpAgyConversationPort
+from base.lm.harness.antigravity.transcript import record_paths
 from base.lm.harness.session import AttachedRuntimeAdapter
 
-from .antigravity import (
-    AntigravityRuntimeAdapter,
-    HttpAgyConversationPort,
-    default_antigravity_transcript_path,
-)
+from .antigravity import AntigravityRuntimeAdapter
 
 SUPPORTED_PROVIDERS: Final[tuple[str, ...]] = ("antigravity",)
 PLANNED_PROVIDERS: Final[tuple[str, ...]] = ("claude", "codex")
@@ -72,7 +70,8 @@ def default_transcript_path(
             if home_dir is None:
                 raise ValueError("antigravity transcript path requires app_data_dir or home_dir")
             app_data_dir = home_dir / ".gemini" / "antigravity"
-        return default_antigravity_transcript_path(session_id, app_data_dir=app_data_dir)
+        full, _ = record_paths(app_data_dir / "brain", session_id)
+        return full
     raise ValueError(
         f"No default transcript path resolver for provider {provider!r}; pass --transcript-path"
     )

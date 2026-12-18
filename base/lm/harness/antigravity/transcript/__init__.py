@@ -5,6 +5,7 @@
 # meiva:link base/lm/harness/session/transcript/__init__.py
 from __future__ import annotations
 
-from base.lm.harness.antigravity.transcript.parse import ParseState, parse_row
+from base.lm.harness.antigravity.transcript.parse import ParseState, parse_row, parse_rows
+from base.lm.harness.antigravity.transcript.paths import cli_record_root, record_paths
 
-__all__ = ["ParseState", "parse_row"]
+__all__ = ["ParseState", "cli_record_root", "parse_row", "parse_rows", "record_paths"]

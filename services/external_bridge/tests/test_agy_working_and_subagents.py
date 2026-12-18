@@ -11,6 +11,8 @@ from pydantic import TypeAdapter
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.app_state import AgySubagentInfo
+from base.lm.harness.antigravity.rpc import HttpAgyConversationPort
 from services.external_bridge.core import (
     BridgeStateStore,
     ExternalBridgeConfig,
@@ -19,10 +21,8 @@ from services.external_bridge.core import (
     TranscriptProjector,
 )
 from services.external_bridge.providers.antigravity import (
-    AgySubagentInfo,
     AntigravityRuntimeAdapter,
     FakeAgyConversationPort,
-    HttpAgyConversationPort,
 )
 
 _TEST_TOKEN = "agy-ws-" + hashlib.sha256(b"agy-working-subagents").hexdigest()
