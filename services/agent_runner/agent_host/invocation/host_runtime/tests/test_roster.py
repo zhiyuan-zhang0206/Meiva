@@ -201,7 +201,6 @@ async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path
         "harness": "codex",
         "node": "mini",
         "display_to_user": False,
-        "label": None,
         "alias": 9759,
     }
 
@@ -228,7 +227,7 @@ async def test_operator_label_overrides_the_birth_label_in_the_roster(tmp_path: 
         status, body = (await route_map["POST", "/host-local/roster"](b"{}"))[:2]
         assert status == 200
         (row,) = _ROWS.validate_json(body)["agents"]
-        return row["label"]
+        return row.get("label")
 
     async def label(agent: JsonValue, text: str) -> tuple[int, dict[str, JsonValue]]:
         body = json.dumps({"agent": agent, "label": text}).encode()

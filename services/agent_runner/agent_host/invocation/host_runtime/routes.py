@@ -603,9 +603,9 @@ class LocalRoutes:
                             "harness": harness.value,
                             "node": placement.host_node,
                             "display_to_user": birth is None or birth.display_to_user,
-                            "label": label,
                             **({"host_model": model.model_dump()} if model else {}),
                             **({"alias": alias} if alias is not None else {}),
+                            **({"label": label} if label is not None else {}),
                         }
                     )
             if self.external_bridge is not None:
