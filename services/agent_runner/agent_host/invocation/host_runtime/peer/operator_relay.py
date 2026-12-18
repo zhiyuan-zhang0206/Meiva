@@ -425,12 +425,14 @@ class OperatorRelay:
                 async with asyncio.timeout(self.roster_deadline):
                     raw = await self._post(node, OPERATOR_AGENTS_PATH, request)
                 reply = PeerAgentsReply.model_validate_json(raw)
-            except (OSError, ValueError, TimeoutError):
+            except (OSError, ValueError, TimeoutError) as error:
+                _RELAY_LOG.warning("Peer %s did not list its agents: %r", node, error)
                 failed.add(node)
                 return
             if reply.node == node:
                 rows[node] = reply.agents
             else:
+                _RELAY_LOG.warning("Peer %s listed its agents as %s", node, reply.node)
                 failed.add(node)
 
         if self.exchange is not None:
@@ -444,11 +446,11 @@ class OperatorRelay:
             return _PEER_REFUSED
         try:
             rows = await self.agent_rows()
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _UNAVAILABLE
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
+            return _agents_failed(f"agent rows unavailable: {error}")
         reply = PeerAgentsReply(node=self.writes.node.local_node, agents=rows).wire()
         if len(reply) > MAX_OPERATOR_REPLY:
-            return _UNAVAILABLE
+            return _agents_failed(f"{len(rows)} agent rows exceed the reply limit")
         return 200, reply, _JSON_CONTENT
 
     async def _external_roster(
@@ -688,6 +690,12 @@ class UserSendObserver(Protocol):
 
 
 _RELAY_LOG = logging.getLogger(__name__)
+
+
+def _agents_failed(reason: str) -> JSONAnswer:
+    """A peer's agent listing failed: logged here, and its reason returned to the asking host."""
+    _RELAY_LOG.error("Operator peer agent listing failed: %s", reason)
+    return 500, canonical_json({"error": reason[:2048]}), _JSON_CONTENT
 
 
 def notify_inserted_user_send(

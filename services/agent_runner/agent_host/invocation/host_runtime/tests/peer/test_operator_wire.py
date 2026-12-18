@@ -1,5 +1,6 @@
 import hashlib
 from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
@@ -19,6 +20,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AskBatch, AskQuestion
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -63,6 +65,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire
     OPERATOR_PEER_PATH,
     OPERATOR_ROSTER_PATH,
     LiveOperatorAgent,
+    PeerDirectoryRequest,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
@@ -189,6 +192,7 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
         0,
         {},
         {},
+        aliases=LegacyAgentAliases("a" * 64, {405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
         steps=HostSteps(writes_b, lambda: _NOW),
         questions=_asked(writes_b),
         usage_activity=lambda agent, hours, authorize: usage_b.query_activity(
@@ -427,11 +431,32 @@ async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path:
             "harness": "claude_code",
             "node": "mini",
             "display_to_user": True,
-            "alias": None,
+            "alias": 405,
             "label": None,
         }
     ]
     assert roster["incomplete_nodes"] == ["ghost"]
+
+
+async def test_a_peer_that_cannot_list_its_agents_logs_and_returns_the_reason(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, relay_b = _build_remote_host_relay(tmp_path)
+
+    async def bad_roster(_body: bytes) -> tuple[int, bytes, str]:
+        row = {"agent": str(_RELAY_AGENT), "generation": 0, "harness": "claude_code"}
+        return (
+            200,
+            canonical_json({"agents": [{**row, "node": "mini", "display_to_user": "no"}]}),
+            "",
+        )
+
+    broken = replace(relay_b, agent_rows=local_agent_rows(bad_roster))
+    request = PeerDirectoryRequest(ingress="air").wire()
+    status, body, _ = await broken.receive_agents(request)
+    assert status == 500
+    assert f"roster row of agent {_RELAY_AGENT} does not fit" in body.decode()
+    assert f"roster row of agent {_RELAY_AGENT} does not fit" in caplog.text
 
 
 async def test_local_questions_are_served_at_the_current_placement(tmp_path: Path) -> None:
