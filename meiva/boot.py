@@ -178,8 +178,6 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     launch = dict(env)
     machine = launched_machine(launch)
     clock = launched_clock(launch)
-    raw_harness = env.get("MEIVA_HARNESS", "").strip()
-    harness = Harness(raw_harness) if raw_harness in set(Harness) else Harness.MEIVA
     rng = _new_rng()
     return MeivaContext(
         identity=AgentIdentity(
@@ -187,7 +185,7 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
             owns_loop=False,
             actor=None if schedule_id is None else f"schedule:{int(schedule_id)}",
         ),
-        harness=harness,
+        harness=Harness.MEIVA,
         clients=process_clients(inputs=ClientInputs.launched(clock), machine=machine),
         machine=machine,
         clock_factory=lambda: clock,

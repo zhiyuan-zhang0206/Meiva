@@ -25,11 +25,6 @@ class SummaryText(str):
         return obj
 
 
-def closing_of(summary: str) -> ClosingRequest | None:
-    """The LLM call behind `summary`, when it came from one."""
-    return summary.closing if isinstance(summary, SummaryText) else None
-
-
 def closing_request_of(response: AIMessage, instruction: HumanMessage) -> ClosingRequest | None:
     """The compaction call's provider-reported input, as the anchor of the segment it read.
     None when the provider reported no usage."""

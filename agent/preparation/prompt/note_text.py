@@ -51,12 +51,6 @@ def timezone_text(name: str, now: datetime) -> str:
     return _TIMEZONE_FRAMING.format(name=name, offset=f"{raw[:3]}:{raw[3:]}")
 
 
-def label_from_row(row: tuple[object, ...] | None) -> str | None:
-    if row is None or not row[0]:
-        return None
-    return " ".join(str(row[0]).split())
-
-
 def machine_name_text(name: str) -> str | None:
     return " ".join(name.split()) or None
 

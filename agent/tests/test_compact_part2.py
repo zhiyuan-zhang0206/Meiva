@@ -135,7 +135,7 @@ async def test_generate_summary_returns_summary():
 async def test_generate_summary_remembers_the_call_that_produced_it() -> None:
     """The summary carries the compaction call's provider input, model and instruction size --
     what the boundary checkpoint stores so the sealed segment's tail can be priced."""
-    from agent.hooks.compact_anchor import closing_of
+    from agent.hooks.compact_anchor import SummaryText
     from base.agents.history.closing_request import ClosingRequest
 
     msgs: list[AnyMessage] = [HumanMessage(content=f"msg{i}") for i in range(8)]
@@ -155,14 +155,12 @@ async def test_generate_summary_remembers_the_call_that_produced_it() -> None:
         inputs=TimestampPolicy.off(),
     )
 
-    closing = closing_of(summary)
+    closing = summary.closing if isinstance(summary, SummaryText) else None
     assert closing is not None
     assert (closing.input_tokens, closing.model) == (4321, "m1")
     assert closing.extra_tokens > 0  # the compaction instruction message
     assert closing == ClosingRequest(4321, closing.extra_tokens, "m1")
     assert summary == "a synthetic summary"  # still the plain text everywhere else
-
-    assert closing_of("an agent-written summary") is None
 
 
 # --- auto_compact_for_llm hook tests ---
