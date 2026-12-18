@@ -1,15 +1,5 @@
 # Maintenance and understanding event payload semantics
 
-Daily reconciliation samplers emit absolute state: every run
-re-emits its trailing window, so each numeric field becomes an OTLP
-ObservableGauge — a counter or histogram would accrue across re-emissions — and
-a field whose sample is missing stays absent rather than reporting zero.
-
-appended_runs counts the ledger rows the reconciliation added (0 = the re-fire
-no-op). One debt_sweep_daily event per claimed 06:30 cluster-time slot reports
-scan_status as an explicit fact: the mechanical scan may fail without blocking
-the clearing worker, so the failure is never implied away by the worker action.
-
 claude_auth_keepalive_round is one per machine every six hours: status is `ok`, `failed` or
 `skipped`; reason names why a round did not succeed (`claude_not_found`, `not_logged_in`,
 `login_expired`, `nonzero_exit`, `timeout`, `non_production`, `oauth_token_configured`) and

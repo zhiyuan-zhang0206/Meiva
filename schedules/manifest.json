@@ -2,29 +2,6 @@
   "version": 2,
   "builtin_schedules": [
     {
-      "name": "c9-daily-report",
-      "description": "Daily CI-minute reconciliation at 05:00 cluster time — appends the trailing 24h of CI runs to the attribution ledger (idempotent by run id) and emits the ci_usage_daily event; failures wake the Meiva P0 lead.",
-      "script": "c9-daily-report-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "0 5 * * *",
-      "timeout_seconds": 1800
-    },
-    {
-      "name": "debt-sweep-daily",
-      "description": "Daily 06:30 cluster-time mechanical scan plus one debt-clearing pass landing as the sweeper's chore(sweeper) PR; failures wake the P0 lead.",
-      "script": "debt-sweep-daily-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "30 6 * * *",
-      "timeout_seconds": 7200
-    },
-    {
-      "name": "model-update-tracker",
-      "description": "Daily upstream model detection — pulls each provider's official model list, diffs the registry, and wakes the P0 lead agent on new candidates (06:00 Asia/Shanghai).",
-      "script": "model-update-tracker-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "0 6 * * *"
-    },
-    {
       "name": "harness-cli-update",
       "description": "Per-machine daily update of installed external harness CLIs at 04:30 cluster time.",
       "script": "jobs/harness/harness-cli-update-schedule.py",
@@ -38,21 +15,6 @@
       "script": "jobs/harness/claude-auth-keepalive-schedule.py",
       "trigger_kind": "cron",
       "cron_expr": "10 0,6,12,18 * * *"
-    },
-    {
-      "name": "log-cred-mask-monthly",
-      "description": "Operator sweep for credentials left in logs: on the 15th at 10:00 cluster time it runs the host-local log-credential scanner (fresh strict scan, same-length masking, strict recount, final dry run) and wakes the cluster operator only when the sweep exits nonzero. The scanner is an operator tool that lives under the runtime home of the machine that owns the schedule manager; on a host without it the run reports rc=2 naming the missing path instead of retrying silently.",
-      "script": "log-cred-mask-monthly-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "0 10 15 * *",
-      "timeout_seconds": 4200
-    },
-    {
-      "name": "qa-keepalive",
-      "description": "Operator sentinel for one agent's page and inbound watcher on a remote host: the gateway-hosted runner probes an HTTP health URL and a remote process every ten minutes, wakes the owning agent only after two consecutive failed rounds (one bad round is a rollout), then holds a one-hour cool-down and clears the streak on the first healthy round. Ships disabled: the health URL, the probed hosts and the owner are site values in the template.",
-      "script": "qa-keepalive-schedule.py",
-      "trigger_kind": "every",
-      "interval_seconds": 600
     }
   ]
 }

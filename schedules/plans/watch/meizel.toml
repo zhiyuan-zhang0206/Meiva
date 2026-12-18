@@ -1,6 +1,0 @@
-exports = [
-    "keepalive_rule.py",
-]
-
-[purity]
-"keepalive_rule.py" = "strict"

@@ -11,9 +11,8 @@ and [the host runtime guide](../services/agent_runner/agent_host/lifecycle/docs/
 ## Where an entry script lives
 
 **An entry script sits beside the job it composes, and the manifest addresses it by a relative
-path.** `schedules/` is the registry's facade, not a place for scripts: its direct-entry count is
-capped at 20 like every other directory, and thirteen entry scripts already fill it. A new schedule
-therefore adds `"script": "jobs/watch/thing-schedule.py"`. The manifest carries relative names,
+path.** `schedules/` is the registry's facade, not a place for scripts: a new schedule adds
+`"script": "jobs/<area>/thing-schedule.py"`. The manifest carries relative names,
 and loading it refuses a script that is missing or outside `schedules/`. Keeping the entry next to its job also means a reader who opens the entry
 sees the module it composes in the same directory.
 
@@ -23,18 +22,12 @@ Meiva ships a set of built-in schedules, declared in
 [`manifest.json`](manifest.json) next to their script templates in this
 directory. Every host creates each built-in **disabled** in its own `host.db`, in its system
 zone; an operator starts it where it should run with `meiva schedules start`. No host runs a
-built-in it was not told to run, so a cluster job such as `c9-daily-report` runs on the one host
-an operator enabled it on.
+built-in it was not told to run.
 
 | Schedule | Trigger |
 |----------|---------|
-| `c9-daily-report` | cron `0 5 * * *` |
-| `debt-sweep-daily` | cron `30 6 * * *` |
-| `model-update-tracker` | cron `0 6 * * *` |
 | `harness-cli-update` | cron `30 4 * * *` |
 | `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` |
-| `log-cred-mask-monthly` | cron `0 10 15 * *` |
-| `qa-keepalive` | every 600 s |
 
 - `harness-cli-update` and `claude-auth-keepalive` are per-machine work: enable them on every
   host whose harness CLIs they should keep current. `harness-cli-update` converges the locally
@@ -67,14 +60,15 @@ an operator enabled it on.
 The `runtime-invariant-watch` and `agent-watch` schedules were retired: every signal they judged
 lived in PostgreSQL tables (Runtime Protocol turn, effect and stream rows; `agents_meta`, shell
 TTLs and the schedule fire log) that the host runtime does not keep, so on a host-runtime node
-they had nothing to read.
+they had nothing to read. `c9-daily-report`, `debt-sweep-daily` and `model-update-tracker` were
+deleted because they listed and spawned agents, which a schedule process may not do (it may only
+message an agent). `log-cred-mask-monthly` was deleted because the scanner it runs is not installed
+under any host home, and `qa-keepalive` because its site values come from environment variables
+that a host never passes to a schedule process.
 
 Built-in slots sit in the off-peak trough: the cluster workday peaks at
 09:00-12:00 and 14:00-18:00 cluster time, so every daily and weekly fire lands
 outside it.
-
-[The debt sweep](docs/debt-sweep.md) keeps its decisions in strict modules under
-`schedules/plans/` and its effects in shells under `schedules/jobs/`.
 
 ### How built-ins get created
 
@@ -107,7 +101,7 @@ rather than a review:
    the cron expression and canonical timezone policy live in the manifest.
    Jobs that branch by slot read `MEIVA_SCHEDULED_FOR`, not the host clock.
 2. **`meizel.toml`'s `[uses]`.** An import of a sibling directory (a template
-   imports `schedules/jobs` for the entry and agent calls, and
+   imports `schedules/jobs` for the entry, and
    `schedules/plans` for the decisions) needs its declared edge, or
    `meizel check` fails the locality gate.
 3. **The manifest entry and this table.**
@@ -117,10 +111,8 @@ rather than a review:
 A template is thin: its `__main__` block reads the scheduled slot, timezone, and
 operator inputs once, builds the values its job needs, performs one round, and exits.
 What a schedule decides lives in a strict pure module
-under `schedules/plans/`, and what it does lives in a shell under `schedules/jobs/`;
-[declarative rounds and the agent directory](docs/loop-and-directory.md) say how. The
-C9 job imports its accounting dependency through `scripts.ci.pull_requests.accounting`
-where it runs. Materialization changes the script directory, not the installed module
+under `schedules/plans/`, and what it does lives in a shell under `schedules/jobs/`.
+Materialization changes the script directory, not the installed module
 roots (`schedules/tests/test_scripts_entry.py` runs every template from a copy). Tests
 live in `schedules/tests/`.
 
@@ -137,14 +129,6 @@ for manual runs). The engine sets `MEIVA_SCHEDULE_ID` and the slot it fires for
   there; editing that copy changes nothing.
 - **Cron expressions are read in the row's zone.** A built-in takes the host's system zone when it
   is created, and the engine exports the slot it fires for as `MEIVA_SCHEDULED_FOR`.
-- **Report recipients are operator knobs.** A daily report resolves its
-  recipient from its own `MEIVA_*_REPORT_AGENT` variable when set — a numeric
-  agent id, and a malformed value stops the schedule at its start instead of falling
-  back — and otherwise from the fixed report label the script declares
-  (`_REPORT_LABEL`). The variable is read once, when the script starts.
-  `MEIVA_SELF_EVOLUTION_DAILY_REPORT_AGENT` defaults to agent 228, and an
-  explicit empty value skips that report. The debt-clearing worker label comes
-  from `MEIVA_DEBT_SWEEP_AGENT_LABEL`.
 - **Each slot has one run and one process.** A slot due while the previous run is still running
   is skipped. The process reads no stdin, writes `latest.log`, and is killed as a process group at
   its timeout. A failure records `last_error` (the exit status and the end of the log) and one

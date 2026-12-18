@@ -337,7 +337,6 @@ config-readers = [
 [clock-lattice]
 family-modules = [
     "base/native_process/stop_timing.py",
-    "base/toolchain/schedule_timing.py",
 ]
 
 [clock-lattice.independent-clocks]

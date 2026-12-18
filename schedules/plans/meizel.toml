@@ -1,15 +1,8 @@
-exports = ["c9_window.py", "debt_sweep_scan.py", "debt_sweep_worker.py", "directory_plan.py", "schedule_identity.py", "tracker_report.py", "watch", "harness"]
+exports = ["schedule_identity.py", "harness"]
 
 [purity]
 "__init__.py" = "strict"
-"c9_window.py" = "strict"
-"debt_sweep_scan.py" = "strict"
-"debt_sweep_worker.py" = "strict"
-"directory_plan.py" = "strict"
 "schedule_identity.py" = "strict"
-"tracker_report.py" = "strict"
 
 [uses]
-"watch" = []
 "harness" = []
-"debt_sweep_worker.py" = ["debt_sweep_scan.py"]

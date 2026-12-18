@@ -47,19 +47,19 @@ def test_characterization_an_unnamed_schedule_is_labelled_sdk_and_drops_its_metr
 
 
 def test_a_named_schedule_keeps_its_process_across_the_first_sdk_call(tmp_path: Path) -> None:
-    assert _run(tmp_path, "debt-sweep-daily", launched=False) == {
+    assert _run(tmp_path, "harness-cli-update", launched=False) == {
         "at_import": "unknown",
-        "before_sdk": "debt-sweep-daily",
-        "after_sdk": "debt-sweep-daily",
+        "before_sdk": "harness-cli-update",
+        "after_sdk": "harness-cli-update",
         "exported": True,
     }
 
 
 def test_a_launched_schedule_replaces_the_sdk_label_its_import_bound(tmp_path: Path) -> None:
-    assert _run(tmp_path, "debt-sweep-daily", launched=True) == {
+    assert _run(tmp_path, "harness-cli-update", launched=True) == {
         "at_import": "sdk",
-        "before_sdk": "debt-sweep-daily",
-        "after_sdk": "debt-sweep-daily",
+        "before_sdk": "harness-cli-update",
+        "after_sdk": "harness-cli-update",
         "exported": True,
     }
 
@@ -163,9 +163,7 @@ def _calls(path: Path, function: str) -> bool:
 
 def test_the_emitting_schedules_are_discovered_not_listed() -> None:
     assert {script.name for script in _emitting_scripts()} >= {
-        "c9-daily-report-schedule.py",
         "claude-auth-keepalive-schedule.py",
-        "debt-sweep-daily-schedule.py",
         "harness-cli-update-schedule.py",
     }
 
