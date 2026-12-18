@@ -9,6 +9,7 @@ from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.prior_messages import read_prior_chat_role
 from base.agents.messages.quote import HostChatQuote, quoted_context
+from base.agents.to_user.delivery.sqlite_store import has_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
@@ -68,41 +69,6 @@ def _side_role(side: str) -> Literal["user", "assistant"]:
     return "user" if side == "0" else "assistant"
 
 
-def _is_publication(conn: Connection, source_id: str) -> bool:
-    if (
-        object_of(
-            conn.execute(
-                """
-                SELECT 1 FROM agent_publications
-                WHERE source_key = ? AND (content IS NOT NULL OR runtime_source_key IS NOT NULL)
-                LIMIT 1
-                """,
-                (source_id,),
-            ).fetchone
-        )
-        is not None
-    ):
-        return True
-    if not source_id.isascii() or not source_id.isdecimal():
-        return False
-    pub_id = int(source_id)
-    return (
-        0 < pub_id <= MAX_SEQ
-        and str(pub_id) == source_id
-        and object_of(
-            conn.execute(
-                """
-                SELECT 1 FROM agent_publications
-                WHERE id = ? AND (content IS NOT NULL OR runtime_source_key IS NOT NULL)
-                LIMIT 1
-                """,
-                (pub_id,),
-            ).fetchone
-        )
-        is not None
-    )
-
-
 def _legacy_event_role(conn: Connection, source_id: str) -> Literal["user", "assistant"] | None:
     event_row = object_of(
         conn.execute(
@@ -153,7 +119,7 @@ def _valid_imported_history_quote(conn: Connection, quote: HostChatQuote) -> boo
     if (
         quote.role == "assistant"
         and _table_exists(conn, "agent_publications")
-        and _is_publication(conn, quote.source_item_id)
+        and has_publication_reference(conn, quote.source_item_id)
     ):
         return True
     return _table_exists(conn, "legacy_offline_facts") and _valid_legacy_quote(conn, quote)

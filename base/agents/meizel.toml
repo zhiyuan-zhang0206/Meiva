@@ -11,6 +11,7 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lif
 "runtime_events" = ["history", "incarnation"]
 "sdk" = ["messages"]
 "tests" = ["birth", "context", "lifecycle.py", "messages", "model", "to_user", "upload_delivery"]
+"to_user/delivery/inline.py" = ["messages/reply_intent.py"]
 "upload_delivery" = ["messages", "to_user"]
 
 [purity]

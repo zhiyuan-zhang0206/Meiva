@@ -365,25 +365,17 @@ def _make_bridge_service(
 
 
 def _seed_fresh_history(transcript_path: Path) -> tuple[int, int]:
-    _append_jsonl(
-        transcript_path,
-        {
-            "type": "USER_INPUT",
-            "status": "DONE",
-            "created_at": "2026-12-15T09:00:00Z",
-            "content": "Old question",
-        },
-    )
-    _append_jsonl(
-        transcript_path,
-        {
-            "type": "PLANNER_RESPONSE",
-            "status": "DONE",
-            "step_index": 1,
-            "created_at": "2026-12-15T09:00:01Z",
-            "content": "Old answer",
-        },
-    )
+    for index in range(472):
+        _append_jsonl(
+            transcript_path,
+            {
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "step_index": index,
+                "created_at": "2026-12-15T09:00:01Z",
+                "content": f"Old answer {index}",
+            },
+        )
     return transcript_path.stat().st_size, transcript_path.stat().st_ino
 
 
@@ -405,20 +397,29 @@ async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_pa
         )
         boot_state = await service.bootstrap()
         _assert_cursor(boot_state, transcript_path, historical_size, expected_ino)
-        assert state_store.load().transcript_path == str(transcript_path)
-        assert state_store.load().transcript_offset == historical_size
+        assert state_store.load() == boot_state
 
         assert await service.drain_inbox_once() == 0
         assert await service.project_once() == (0, 0)
-        assert backend.reported_batches == []
-        assert backend.displayed_replies == []
+        assert (backend.reported_batches, backend.displayed_replies) == ([], [])
 
+        backend.inbox_items.append({"id": 101, "content": "New question after attach"})
+        assert await service.drain_inbox_once() == 1
+        _append_jsonl(
+            transcript_path,
+            {
+                "type": "USER_INPUT",
+                "status": "DONE",
+                "created_at": "2026-12-15T10:00:00Z",
+                "content": "New question after attach",
+            },
+        )
         _append_jsonl(
             transcript_path,
             {
                 "type": "PLANNER_RESPONSE",
                 "status": "DONE",
-                "step_index": 2,
+                "step_index": 472,
                 "created_at": "2026-12-15T10:00:01Z",
                 "thinking": "Preparing reply",
                 "meiva_reasoning_ms": 200,
@@ -428,13 +429,15 @@ async def test_external_bridge_from_end_skips_history_only_on_fresh_state(tmp_pa
         steps, replies = await service.project_once()
         assert (steps, replies) == (1, 1)
         assert _reply_contents(backend) == ["New answer after attach"]
+        assert backend.displayed_replies[0]["inbox_id"] == 101
+        assert await service.project_once() == (0, 0)
 
         _append_jsonl(
             transcript_path,
             {
                 "type": "PLANNER_RESPONSE",
                 "status": "DONE",
-                "step_index": 3,
+                "step_index": 473,
                 "created_at": "2026-12-15T10:00:05Z",
                 "thinking": "Preparing second reply",
                 "meiva_reasoning_ms": 150,

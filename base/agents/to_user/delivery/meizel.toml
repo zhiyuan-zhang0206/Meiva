@@ -1,4 +1,4 @@
-exports = ["ports.py", "read_state.py", "sqlite_store.py"]
+exports = ["inline.py", "ports.py", "read_state.py", "sqlite_store.py"]
 
 [uses]
 "read_state.py" = []
@@ -7,3 +7,4 @@ exports = ["ports.py", "read_state.py", "sqlite_store.py"]
 
 [purity]
 "__init__.py" = "strict"
+"inline.py" = "strict"
