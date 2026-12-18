@@ -146,11 +146,13 @@ def _same(value: object, default: object) -> bool:
     return type(value) is type(default) and value == default
 
 
-def without_retired_node_config(document: Mapping[str, object]) -> dict[str, object]:
+def without_retired_node_config(
+    document: Mapping[str, object], *, normalize_agents: bool = True
+) -> dict[str, object]:
     """A node configuration object without `machine_schedules` and the retired Agent keys."""
     kept = {key: value for key, value in document.items() if key != NODE_KEY}
     entries = kept.get("agents")
-    if entries is not None:
+    if normalize_agents and entries is not None:
         kept["agents"] = [without_agent_keys(entry) for entry in _OBJECTS.validate_python(entries)]
     return kept
 
@@ -173,15 +175,19 @@ def ensure_registry_schema(conn: sqlite3.Connection) -> None:
     ensure_host_node_column(conn)
 
 
-def read_stored_registry(database: Path, *, timeout_s: float = 5.0) -> StoredRegistry | None:
+def read_stored_registry(
+    database: Path, *, timeout_s: float = 5.0, normalize_agents: bool = True
+) -> StoredRegistry | None:
     """The imported registry, or None while this home has not imported its `host.json`."""
     if not database.is_file():
         return None
     with read_transaction(database, timeout_s=timeout_s) as conn:
-        return read_registry(conn)
+        return read_registry(conn, normalize_agents=normalize_agents)
 
 
-def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
+def read_registry(
+    conn: sqlite3.Connection, *, normalize_agents: bool = True
+) -> StoredRegistry | None:
     marker = import_marker(conn)
     if marker is None:
         return None
@@ -195,7 +201,9 @@ def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
     )
     entries: dict[RegistryKind, list[str]] = {kind: [] for kind in REGISTRY_KINDS}
     for _agent, kind, entry_json in rows:
-        entries[_kind(kind)].append(agent_entry_json(entry_json))
+        entries[_kind(kind)].append(
+            agent_entry_json(entry_json) if normalize_agents else entry_json
+        )
     placeholders = ",".join("?" for _ in REGISTRY_DOCUMENTS)
     documents = _DOCUMENTS.validate_python(
         object_of(

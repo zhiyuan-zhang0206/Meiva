@@ -41,14 +41,16 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
 )
 
 
-def host_json_document(raw: bytes, *, home: Path) -> dict[str, object]:
+def host_json_document(
+    raw: bytes, *, home: Path, normalize_agents: bool = True
+) -> dict[str, object]:
     """The `host.json` object with its derived fields filled; unknown keys fail fast.
 
     A bootstrap holds only `HOST_BOOTSTRAP_FIELDS`. A full legacy file (one with `agents`) may also
     carry the registry fields, as the input of the import every host start runs.
     """
     # An older release's schedule keys read as absent; the host drops them on its first start.
-    document = without_retired_node_config(_json_object(raw))
+    document = without_retired_node_config(_json_object(raw), normalize_agents=normalize_agents)
     full = "agents" in document
     for key in document:
         if key in HOST_BOOTSTRAP_FIELDS or (full and key in REGISTRY_FIELDS):

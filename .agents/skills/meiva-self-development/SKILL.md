@@ -57,8 +57,8 @@ with `host.json`, `state/host.db`, `state/agents/<uuid>/agent.db` and
 `state/deploy-runs/<release_id>.json`; the process is `services.agent_runner.agent_host`.
 All hosts are equal. Do not substitute raw signals, source resets or hand-built per-host
 installation sequences for the command. launchd keeps a job's `ProgramArguments` from
-load time, so a changed plist takes effect only after `launchctl bootout` and `bootstrap`
-(`loaded_differs` in `scripts/host_ops/host_deploy/plist.py`).
+load time. The transient updater compares the loaded arguments and applies a changed plist
+with `launchctl bootout` and `bootstrap` during activation.
 
 A rollout cannot deliver its own protection: the old orchestrator controls the first
 rollout of a new safeguard.
