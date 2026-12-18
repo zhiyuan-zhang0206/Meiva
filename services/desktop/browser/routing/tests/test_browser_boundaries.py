@@ -26,37 +26,25 @@ from services.desktop.browser.routing.staging import BrowserStaging
 from services.desktop.browser.routing.workspace_files import directory_fd, open_parent, publish_at
 
 
-def test_proof_is_scoped_to_target_purpose_and_lifetime() -> None:
+def test_identify_names_the_registered_agent_until_revoked() -> None:
     ids = count()
-    now = [0.0]
-    authority = BrowserAuthority(new_token=lambda: str(next(ids)), now=lambda: now[0])
+    authority = BrowserAuthority(new_token=lambda: str(next(ids)))
     authority.register(71, "one-agent")
-    for _ in range(300):
-        assert authority.identify("one-agent") == 71
-    assert authority.issue("one-agent", "meiva://spare", PURPOSE)["proof"] == "0"
+    assert authority.identify("one-agent") == 71
+    assert authority.new_caller(72) == "0" and authority.identify("0") == 72
     with pytest.raises(ValueError, match="invalid or expired"):
-        authority.issue("runner-bearer", "meiva://main-mini", PURPOSE)
-
-    proof = authority.issue("one-agent", "meiva://main-mini", PURPOSE)["proof"]
-    assert isinstance(proof, str)
-    with pytest.raises(ValueError, match="bound to another target"):
-        authority.redeem(proof, "meiva://other", PURPOSE)
-    with pytest.raises(ValueError, match="bound to another target"):
-        authority.redeem(proof, "meiva://main-mini", "different")
-    assert authority.redeem(proof, "meiva://main-mini", PURPOSE) == 71
-    with pytest.raises(ValueError):
-        authority.redeem(proof, "meiva://main-mini", PURPOSE)
-    late = authority.issue("one-agent", "meiva://main-mini", PURPOSE)["proof"]
-    assert isinstance(late, str)
-    now[0] = 30
-    with pytest.raises(ValueError, match="expired"):
-        authority.redeem(late, "meiva://main-mini", PURPOSE)
+        authority.identify("runner-bearer")
+    authority.revoke("one-agent")
+    with pytest.raises(ValueError, match="invalid or expired"):
+        authority.identify("one-agent")
+    with pytest.raises(ValueError, match="Unknown Chrome identity method"):
+        authority.dispatch({"method": "issue", "token": "0", "target": "", "purpose": PURPOSE})
 
 
-async def test_source_identity_is_issued_by_the_supervised_socket(short_tmp: Path) -> None:
+async def test_source_identity_is_answered_by_the_supervised_socket(short_tmp: Path) -> None:
     run_dir(short_tmp).mkdir(parents=True)
     sequence = count()
-    authority = BrowserAuthority(new_token=lambda: str(next(sequence)), now=lambda: 0.0)
+    authority = BrowserAuthority(new_token=lambda: str(next(sequence)))
     authority.register(101, "given-to-hosted-agent")
     async with await serve_browser_authority(short_tmp, authority), asyncio.timeout(8.0):
         with serve(home=short_tmp) as root:
@@ -70,30 +58,13 @@ async def test_source_identity_is_issued_by_the_supervised_socket(short_tmp: Pat
             }
             root["units"].append(unit)
             response = await asyncio.to_thread(
-                hosted_browser_identity,
-                short_tmp,
-                "issue",
-                "given-to-hosted-agent",
-                "meiva://peer",
-            )
-            token = response["proof"]
-            assert isinstance(token, str)
-            response = await asyncio.to_thread(
-                hosted_browser_identity,
-                short_tmp,
-                "redeem",
-                token,
-                "meiva://peer",
+                hosted_browser_identity, short_tmp, "identify", "given-to-hosted-agent", ""
             )
             assert response["agent_id"] == 101
             unit["pid"] = process["pid"] + 1
             with pytest.raises(ValueError, match="does not belong"):
                 await asyncio.to_thread(
-                    hosted_browser_identity,
-                    short_tmp,
-                    "issue",
-                    "given-to-hosted-agent",
-                    "meiva://peer",
+                    hosted_browser_identity, short_tmp, "identify", "given-to-hosted-agent", ""
                 )
 
 

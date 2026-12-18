@@ -8,7 +8,7 @@ caller.
 from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard
 
@@ -58,33 +58,6 @@ class EnvBootResult:
 def launcher_context(env: Mapping[str, str]) -> ProcessProfile | None:
     value = env.get(MEIVA_PROCESS_PROFILE_ENV) or env.get(LAUNCHER_PROFILE_ENV_KEY)
     return parse_process_profile(value) if value else None
-
-
-# meiva:note
-# What a process's launch environment says about the credential it presents to the gateway.
-#
-# Read once by the process's config boot (`ConfigBoot.launch_facts`) and handed to the
-# consumers that decide on it (`GatewayAccess`): `machine_token` is the machine API token the
-# launcher (or the boot pass, for an admitted operator) delivered; `launcher_profile` the
-# launcher tree's profile, live or recorded; `gateway_home` whether this unit serves the
-# gateway, so its config source is its own `.env`.
-@dataclass(frozen=True)
-class LaunchFacts:
-    machine_token: str | None = field(repr=False)
-    launcher_profile: ProcessProfile | None
-    gateway_home: bool
-
-
-# meiva:note
-# The `LaunchFacts` of the environment `env` and the home's `.env` values `env_file`.
-def launch_facts(env: Mapping[str, str], *, env_file: Mapping[str, str]) -> LaunchFacts:
-    from base.host.net.auth import delivered_token
-
-    return LaunchFacts(
-        machine_token=delivered_token(env),
-        launcher_profile=launcher_context(env),
-        gateway_home=config_source_is_local(env, env_file=env_file),
-    )
 
 
 # meiva:note

@@ -30,11 +30,7 @@ from base.config.lite_parse import parse_field
 from base.config.profiles import PROCESS_PROFILES, profile_domain_error
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import host_sdk_socket_from
-from base.host.env.bootstrap import (
-    LaunchFacts,
-    config_source_is_local,
-    launch_facts,
-)
+from base.host.env.bootstrap import config_source_is_local
 from base.host.env.config_lite_table import (
     FIELD_ALIASES,
     FIELD_DOMAINS,
@@ -317,17 +313,6 @@ class ConfigBoot:
     # attachment, else the live `os.environ` of a booting process.
     def process_environment(self) -> MutableMapping[str, str]:
         return os.environ if self.environment is None else self.environment
-
-    # meiva:note
-    # What this owner's launch environment says about the credential it presents to the
-    # gateway (`GatewayAccess` takes it): the delivered machine token, the launcher profile
-    # and whether this unit serves the gateway. Reads the home's `.env` as it is now.
-    def launch_facts(self) -> LaunchFacts:
-        from base.host.env.dotenv_file import env_file_path, read_env_aliases
-
-        env = self.process_environment()
-        home = home_from_env(env, user_home=user_home())
-        return launch_facts(env, env_file=read_env_aliases(env_file_path(home)))
 
     # meiva:note
     # An owner constructed with an explicit environment captures what it was handed: that mapping

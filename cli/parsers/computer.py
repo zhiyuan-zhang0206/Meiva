@@ -64,7 +64,7 @@ def add_computer_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
 
     list_p = computer_sub.add_parser(
         "list",
-        help="list available local, cluster (meiva://), and SSH (ssh://) computer-use targets",
+        help="list available local and SSH (ssh://) computer-use targets",
     )
     list_p.add_argument(
         "--json",

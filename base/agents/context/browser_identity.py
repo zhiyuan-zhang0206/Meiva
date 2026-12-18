@@ -6,7 +6,6 @@ import asyncio
 import json
 import socket
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -16,26 +15,13 @@ from base.paths import root_run_dir, run_dir
 
 BROWSER_CALLER_ENV = "MEIVA_BROWSER_CALLER"
 PURPOSE = "chrome.call_tool"
-_PROOF_TTL_S = 30
-_PROOF_LIMIT = 256
 _PRIVATE_SOCKET_NAME = "chrome-caller.sock"
 
 
-@dataclass(frozen=True)
-class _Proof:
-    agent_id: int
-    caller: str
-    target: str
-    purpose: str
-    expires: float
-
-
 class BrowserAuthority:
-    def __init__(self, *, new_token: Callable[[], str], now: Callable[[], float]) -> None:
+    def __init__(self, *, new_token: Callable[[], str]) -> None:
         self._new_token = new_token
-        self._now = now
         self._callers: dict[str, int] = {}
-        self._proofs: dict[str, _Proof] = {}
 
     def new_caller(self, agent_id: int) -> str:
         token = self._new_token()
@@ -54,31 +40,6 @@ class BrowserAuthority:
             raise ValueError("Chrome caller credential is invalid or expired")
         return agent_id
 
-    def issue(self, caller: str, target: str, purpose: str) -> dict[str, object]:
-        agent_id = self.identify(caller)
-        if purpose != PURPOSE:
-            raise ValueError("Invalid Chrome caller purpose")
-        now = self._now()
-        self._proofs = {key: proof for key, proof in self._proofs.items() if proof.expires > now}
-        if len(self._proofs) >= _PROOF_LIMIT:
-            raise ValueError("Chrome proof issuer is busy")
-        token = self._new_token()
-        self._proofs[token] = _Proof(agent_id, caller, target, purpose, now + _PROOF_TTL_S)
-        return {"agent_id": agent_id, "proof": token}
-
-    def redeem(self, token: str, target: str, purpose: str) -> int:
-        proof = self._proofs.get(token)
-        if (
-            proof is None
-            or proof.expires <= self._now()
-            or proof.target != target
-            or proof.purpose != purpose
-            or self._callers.get(proof.caller) != proof.agent_id
-        ):
-            raise ValueError("Chrome proof is invalid, expired or bound to another target")
-        del self._proofs[token]
-        return proof.agent_id
-
     def dispatch(self, request: object) -> dict[str, object]:
         if not is_object_dict(request):
             raise TypeError("Invalid Chrome identity request")
@@ -92,10 +53,6 @@ class BrowserAuthority:
         match request.get("method"):
             case "identify":
                 return {"agent_id": self.identify(token)}
-            case "issue":
-                return self.issue(token, target, purpose)
-            case "redeem":
-                return {"agent_id": self.redeem(token, target, purpose)}
             case _:
                 raise ValueError("Unknown Chrome identity method")
 
