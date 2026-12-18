@@ -98,7 +98,9 @@ def next_steering_input(conn: Connection, agent: UUID, *, after_id: int) -> Host
     return None
 
 
-def claim_input(conn: Connection, agent: UUID) -> HostTurnInput | None:
+def claim_input(
+    conn: Connection, agent: UUID, *, handoff_id: int | None = None, handoff_wake: bool = False
+) -> HostTurnInput | None:
     """Admit the next runnable chat/message inbox item when no turn blocks admission."""
     existing = has_turn_schema(conn)
     current = latest_turn(conn) if existing else None
@@ -107,12 +109,12 @@ def claim_input(conn: Connection, agent: UUID) -> HostTurnInput | None:
         if current.status in _BLOCKS_ADMISSION:
             return None
     cursor = _ordinary_cursor(conn) if existing else 0
-    fact = _quota_retry(conn, agent, cursor) if existing else None
+    handoff = _pending_handoff(conn, agent, handoff_id, existing=existing)
+    fact = _handoff_wake(conn, handoff, existing=existing, wake=handoff_wake)
+    if fact is None and existing:
+        fact = _quota_retry(conn, agent, cursor)
     if fact is None:
         fact = _next_inbound(conn, agent, after_id=cursor)
-    handoff = _pending_handoff(conn, agent)
-    if fact is None:
-        fact = _handoff_wake(conn, handoff)
     if fact is None:
         return None
     previous = latest_completed(conn) if existing else None
@@ -121,67 +123,34 @@ def claim_input(conn: Connection, agent: UUID) -> HostTurnInput | None:
     return HostTurnInput(fact, None if previous is None else previous.result, handoff=handoff)
 
 
-def _handoff_wake(conn: Connection, handoff: HostInboundFact | None) -> HostInboundFact | None:
-    if handoff is None:
+def _pending_handoff(
+    conn: Connection, agent: UUID, inbox_id: int | None, *, existing: bool
+) -> HostInboundFact | None:
+    if inbox_id is None:
         return None
-    return (
-        None
-        if has_turn_schema(conn) and read_turn(conn, handoff.receipt.inbox_id) is not None
-        else handoff
-    )
-
-
-def _pending_handoff(conn: Connection, agent: UUID) -> HostInboundFact | None:
-    row = object_of(
-        conn.execute(
-            "SELECT MAX(id) FROM host_inbox WHERE kind = ?",
-            (HARNESS_HANDOFF_KIND,),
-        ).fetchone
-    )
-    match row:
-        case (None,):
-            return None
-        case (int() as inbox_id,):
-            return (
-                None
-                if _has_handoff_claim(conn, inbox_id)
-                else read_inbound_fact(conn, agent, inbox_id)
-            )
-        case _:
-            raise ValueError("Invalid harness handoff receipt")
-
-
-def _has_handoff_claim(conn: Connection, inbox_id: int) -> bool:
     if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'host_handoff_turns'"
-        ).fetchone()
-        is None
-    ):
-        return False
-    return (
-        conn.execute(
-            "SELECT 1 FROM host_handoff_turns JOIN host_turns USING (inbox_id) "
-            "WHERE handoff_id = ?",
-            (inbox_id,),
+        existing
+        and conn.execute(
+            """SELECT 1 FROM host_turns WHERE status = 'completed'
+           AND (inbox_id = ? OR json_extract(result_json, '$.handoff_inbox_id') = ?)
+           LIMIT 1""",
+            (inbox_id, inbox_id),
         ).fetchone()
         is not None
-    )
+    ):
+        return None
+    fact = read_inbound_fact(conn, agent, inbox_id)
+    if fact is None or fact.kind != HARNESS_HANDOFF_KIND:
+        raise ValueError("The active harness handoff has no inbox receipt")
+    return fact
 
 
-def bind_handoff(conn: Connection, request: HostTurnInput) -> None:
-    if request.handoff is None:
-        return
-    _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS host_handoff_turns (
-            handoff_id INTEGER PRIMARY KEY,
-            inbox_id INTEGER NOT NULL
-        ) STRICT
-    """)
-    _ = conn.execute(
-        "INSERT OR REPLACE INTO host_handoff_turns VALUES (?, ?)",
-        (request.handoff.receipt.inbox_id, request.inbound.receipt.inbox_id),
-    )
+def _handoff_wake(
+    conn: Connection, handoff: HostInboundFact | None, *, existing: bool, wake: bool
+) -> HostInboundFact | None:
+    if not wake or handoff is None:
+        return None
+    return None if existing and read_turn(conn, handoff.receipt.inbox_id) else handoff
 
 
 def _quota_retry(conn: Connection, agent: UUID, cursor: int) -> HostInboundFact | None:

@@ -37,7 +37,7 @@ from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPU
 from base.lm.harness.session import BackgroundItem
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
-from meiva.input_composer.compose import inbox_text, note, text_input, turn_guidance
+from meiva.input_composer.compose import inbox_text, note, text_input
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -235,14 +235,25 @@ class HostHarnessAdapter:
         resume, handoff_context, history = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
+        previous = request.previous
+        prompted: set[str] = (
+            set(previous.recommended_skills) if resume is not None and previous else set()
+        )
         prompt = await self._prepare_input(
-            request, config, handoff_context, fresh_session=(resume is None), history=history
+            request,
+            config,
+            handoff_context,
+            fresh_session=(resume is None),
+            history=history,
+            prompted=prompted,
         )
         work = self._work_observer(request, on_work_step)
-        result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
+        result = await self._invoke(
+            request, config, prompt, resume, draft=draft, work=work, prompted=prompted
+        )
         _require_completed(result, resume)
         try:
-            return await self._verified_turns(config, result, request)
+            return await self._verified_turns(config, result, request, tuple(sorted(prompted)))
         except HarnessQuotaExhaustedError:
             raise
         except (OSError, RuntimeError, ValueError) as error:
@@ -250,10 +261,16 @@ class HostHarnessAdapter:
             raise HostTurnContractError(f"Provider completion is unverifiable: {detail}") from error
 
     async def _verified_turns(
-        self, config: HostHarnessConfig, result: HostHarnessOutcome, request: HostTurnInput
+        self,
+        config: HostHarnessConfig,
+        result: HostHarnessOutcome,
+        request: HostTurnInput,
+        prompted: tuple[str, ...],
     ) -> HostTurnResult:
         input_key = request.inbound.receipt.inbox_operation_id
-        verified = await asyncio.to_thread(verified_result, config, result, input_key)
+        verified = (await asyncio.to_thread(verified_result, config, result, input_key)).model_copy(
+            update={"recommended_skills": prompted}
+        )
         if steering := request.steering:
             for outcome in (result, *result.following):
                 _require_completed(outcome, None)
@@ -261,7 +278,9 @@ class HostHarnessAdapter:
                 proof = (
                     verified
                     if outcome is result
-                    else await asyncio.to_thread(verified_result, config, outcome, keys[0])
+                    else (
+                        await asyncio.to_thread(verified_result, config, outcome, keys[0])
+                    ).model_copy(update={"recommended_skills": prompted})
                 )
                 for key in keys:
                     steering.results[key] = (
@@ -285,6 +304,7 @@ class HostHarnessAdapter:
         *,
         fresh_session: bool = False,
         history: tuple[str, ...] = (),
+        prompted: set[str] | None = None,
     ) -> HarnessInput:
         inbound = request.inbound
         raw_content = await _expand_slash(
@@ -315,6 +335,7 @@ class HostHarnessAdapter:
             machine=self._writes.node.local_node,
             fresh_session=fresh_session,
             history=history,
+            prompted=prompted,
             now=now,
             inputs=policy,
         )
@@ -366,25 +387,34 @@ class HostHarnessAdapter:
         return rendered
 
     def _steering(
-        self, request: HostTurnInput, config: HostHarnessConfig
+        self, request: HostTurnInput, config: HostHarnessConfig, prompted: set[str]
     ) -> ProviderChatSteering | None:
         steering = request.steering
         if steering is None:
             return None
+
+        offers: dict[str, set[str]] = {}
 
         async def prepare() -> HarnessInput | None:
             entry = steering.reserve()
             if entry is None:
                 return None
             try:
-                return await self._prepare_input(
-                    replace(entry, sender_lookup=request.sender_lookup), config
+                candidate = set(prompted)
+                prompt = await self._prepare_input(
+                    replace(entry, sender_lookup=request.sender_lookup), config, prompted=candidate
                 )
+                offers[prompt.key] = candidate - prompted
+                return prompt
             except HostTurnNotSubmittedError:
                 steering.reject(entry.inbound.receipt.inbox_operation_id)
                 return None
 
-        return ProviderChatSteering(steering.wake, prepare, steering.acknowledge, steering.reject)
+        def accepted(key: str) -> None:
+            steering.acknowledge(key)
+            prompted.update(offers.pop(key, ()))
+
+        return ProviderChatSteering(steering.wake, prepare, accepted, steering.reject)
 
     def _work_observer(
         self, request: HostTurnInput, on_work_step: Callable[[], None] | None
@@ -464,8 +494,9 @@ class HostHarnessAdapter:
         *,
         draft: VisibleDraft | None,
         work: ProviderWorkSteps,
+        prompted: set[str],
     ) -> HostHarnessOutcome:
-        agent, steering = request.inbound.receipt.agent, self._steering(request, config)
+        agent, steering = request.inbound.receipt.agent, self._steering(request, config, prompted)
         prepare_input = (
             partial(self._with_quota_warnings, request.quota_warnings)
             if request.quota_warnings
@@ -728,7 +759,6 @@ def _host_input(
     handoff_context: str | None = None,
     steps_context: str | None = None,
 ) -> HarnessInput:
-    notes.insert(0, turn_guidance(now=now, inputs=policy))
     if handoff_context is not None:
         notes.append(note(handoff_context, NoteTag.HARNESS_SWITCH, now=now, inputs=policy))
     if steps_context is not None:

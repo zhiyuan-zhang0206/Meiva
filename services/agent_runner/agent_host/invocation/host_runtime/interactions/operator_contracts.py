@@ -78,7 +78,9 @@ class QuotaTransition(StrictJSON):
     to_harness: Harness
     reason: str
     decided_at: datetime
-    letter: str | None = None
+    inbox_id: InboxID | None = None
+    wake: bool = False
+    letter: str | None = Field(default=None, exclude=True)
 
 
 class PendingHarnessRestart(StrictJSON):

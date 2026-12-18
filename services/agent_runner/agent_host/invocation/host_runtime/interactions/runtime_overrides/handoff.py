@@ -1,48 +1,78 @@
 import asyncio
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
+from datetime import datetime
+from hashlib import sha256
+from typing import TypedDict
 from uuid import UUID
 
 from langchain_core.messages import HumanMessage
+from pydantic import TypeAdapter
 
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import read_receipt
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user.steps.host_store import read_agent_steps
+from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
+from base.lm.system_note import wrap_system_note
 from meiva.input_composer.handoff import (
     RECENT_EXCHANGES,
     HandoffFacts,
     HumanExchange,
     handoff_notes,
 )
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_claims import claim_input
+from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_HANDOFF_KIND,
     QUOTA_RETRY_KIND,
     HostTurnInput,
+    HostTurnStatus,
     inbound_source,
 )
 
-from ..operator_contracts import QuotaTransition
+from ...config import AgentConfig
+from ..operator_contracts import QuotaTransition, RuntimePin, StoredRuntimePin
 from ..questions import HostQuestions
 
 _SCAN_ROWS = 32
 
 
+class _HandoffPayload(TypedDict):
+    notes: tuple[HumanMessage, ...]
+
+
+_PAYLOAD = TypeAdapter(_HandoffPayload)
+
+
 def _handoff_facts(
-    turns: HostTurnExecutor, agent: UUID, transition: QuotaTransition
+    turns: HostTurnExecutor, agent: UUID, transition: QuotaTransition, letter: str | None
 ) -> HandoffFacts:
     with turns.writes.local_turn_transaction(agent, write=False) as (conn, _):
         steps = read_agent_steps(conn)
-        pending = object_of(
-            conn.execute(
-                """
+        pending = (
+            object_of(
+                conn.execute(
+                    "SELECT count(*) FROM host_inbox WHERE kind IN ('chat', 'message')"
+                ).fetchone
+            )
+            if not has_turn_schema(conn)
+            else object_of(
+                conn.execute(
+                    """
                 SELECT count(*) FROM host_inbox WHERE kind IN ('chat', 'message') AND id > (
                     SELECT COALESCE(MAX(inbox_id), 0) FROM host_turns
                     WHERE NOT EXISTS (SELECT 1 FROM host_inbox WHERE id = inbox_id AND kind = ?)
                 )
                 """,
-                (QUOTA_RETRY_KIND,),
-            ).fetchone
+                    (QUOTA_RETRY_KIND,),
+                ).fetchone
+            )
         )
     match pending:
         case (int() as count,):
@@ -54,22 +84,18 @@ def _handoff_facts(
                 HostQuestions(turns.writes, turns.now).read(agent),
                 (),
                 count,
-                transition.letter,
+                letter,
             )
         case _:
             raise ValueError("Invalid pending inbox count")
 
 
-async def _recent_exchanges(
-    turns: HostTurnExecutor, agent: UUID, *, before: int, active: int
-) -> tuple[HumanExchange, ...]:
-    rows = await asyncio.to_thread(
-        turns.read_page, agent, limit=_SCAN_ROWS, before_id=before, descending=True
-    )
+async def _recent_exchanges(turns: HostTurnExecutor, agent: UUID) -> tuple[HumanExchange, ...]:
+    rows = await asyncio.to_thread(turns.read_page, agent, limit=_SCAN_ROWS, descending=True)
     exchanges: list[HumanExchange] = []
     for row in rows:
         turn = row.turn
-        if turn is None or turn.inbox_id == active:
+        if turn is None or turn.status is HostTurnStatus.RUNNING:
             continue
         human = row.fact.content if sender_class(inbound_source(row.fact)) == "user" else None
         reply = None
@@ -83,16 +109,87 @@ async def _recent_exchanges(
     return tuple(reversed(exchanges))
 
 
-async def compose_handoff(
-    turns: HostTurnExecutor, request: HostTurnInput, *, inputs: TimestampPolicy
-) -> tuple[HumanMessage, ...]:
-    handoff = request.handoff
-    if handoff is None or handoff.payload_json is None:
-        return ()
-    transition = QuotaTransition.model_validate_json(handoff.payload_json)
-    agent = handoff.receipt.agent
-    facts = await asyncio.to_thread(_handoff_facts, turns, agent, transition)
-    exchanges = await _recent_exchanges(
-        turns, agent, before=handoff.receipt.inbox_id, active=request.inbound.receipt.inbox_id
+async def prepare_handoff(
+    turns: HostTurnExecutor, agent: UUID, transition: QuotaTransition, letter: str | None
+) -> InboundRequest:
+    facts = await asyncio.to_thread(_handoff_facts, turns, agent, transition, letter)
+    exchanges = await _recent_exchanges(turns, agent)
+    notes = handoff_notes(
+        replace(facts, exchanges=exchanges), now=turns.now(), inputs=TimestampPolicy.off()
     )
-    return handoff_notes(replace(facts, exchanges=exchanges), now=turns.now(), inputs=inputs)
+    identity = f"{facts.before.value}:{facts.after.value}:{transition.decided_at.isoformat()}:{facts.reason}"
+    return InboundRequest(
+        agent,
+        OriginPrincipal("system"),
+        OperationKey(f"quota-switch:{sha256(identity.encode()).hexdigest()}"),
+        HARNESS_HANDOFF_KIND,
+        wrap_system_note(
+            f"Harness switched from {facts.before.value} to {facts.after.value} because {facts.reason}."
+        ),
+        _PAYLOAD.dump_json({"notes": notes}).decode(),
+    )
+
+
+def compose_handoff(request: HostTurnInput) -> tuple[HumanMessage, ...]:
+    fact = request.handoff
+    if fact is None or fact.payload_json is None:
+        return ()
+    return _PAYLOAD.validate_json(fact.payload_json)["notes"]
+
+
+def record_handoff(writes: HostLocalWrites, request: InboundRequest) -> int:
+    with writes.local_turn_transaction(request.agent, write=True) as (conn, _):
+        receipt = read_receipt(conn, request.agent, request.principal, request.operation_key)
+        if receipt is None:
+            receipt = writes.stage_inbound(conn, request, target=request.agent).receipt
+    return receipt.inbox_id
+
+
+def switch_handoff(
+    writes: HostLocalWrites,
+    agent: UUID,
+    pin: StoredRuntimePin | None,
+    request: InboundRequest | None,
+) -> StoredRuntimePin | None:
+    if pin is None or pin.quota_transition is None:
+        return pin
+    transition = pin.quota_transition
+    if request is not None:
+        transition = transition.model_copy(
+            update={"inbox_id": record_handoff(writes, request), "letter": None}
+        )
+    if transition.wake:
+        with writes.local_turn_transaction(agent, write=False) as (conn, _):
+            transition = transition.model_copy(update={"wake": claim_input(conn, agent) is None})
+    return pin.model_copy(update={"quota_transition": transition})
+
+
+def operator_pin(
+    base: AgentConfig,
+    override: RuntimePin | None,
+    previous: StoredRuntimePin | None,
+    current: Harness,
+    target: Harness,
+    now: Callable[[], datetime],
+) -> StoredRuntimePin | None:
+    transition = None if previous is None else previous.quota_transition
+    if override is None and target == current and transition is None:
+        return None
+    fallback = None if override is None else override.quota_fallback
+    if fallback is None and override is not None and previous is not None:
+        fallback = previous.quota_fallback
+    if target != current:
+        transition = QuotaTransition(
+            from_harness=current,
+            to_harness=target,
+            reason="the operator requested a harness switch",
+            decided_at=now(),
+            wake=True,
+        )
+    return StoredRuntimePin(
+        harness=target,
+        model=base.model if override is None else override.model,
+        reasoning_effort=base.reasoning_effort if override is None else override.reasoning_effort,
+        quota_fallback=fallback,
+        quota_transition=transition,
+    )

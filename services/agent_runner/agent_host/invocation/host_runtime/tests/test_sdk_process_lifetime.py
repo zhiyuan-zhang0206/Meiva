@@ -1,7 +1,7 @@
 import asyncio
 import os
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -14,7 +14,6 @@ import pytest
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.host_sdk import ReadSelfTimeline
-from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -40,6 +39,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.opera
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
     compose_handoff,
+    prepare_handoff,
+    record_handoff,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import (
@@ -55,7 +56,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.serve.quota import
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnFailure,
     HostTurnInput,
+    HostTurnNotSubmittedError,
     HostTurnResult,
     HostTurnStatus,
 )
@@ -254,6 +257,16 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         lambda: _NOW,
         tuple,
     )
+
+    async def queue_restart(
+        agent: UUID, restart: PendingHarnessRestart, letter: str, authorize: Callable[[], None]
+    ) -> None:
+        request = await prepare_handoff(executor, agent, restart.transition, letter)
+        authorize()
+        inbox_id = record_handoff(writes, request)
+        transition = restart.transition.model_copy(update={"inbox_id": inbox_id})
+        queued[agent] = restart.model_copy(update={"transition": transition})
+
     fallback = QuotaFallback(
         accounts,
         writes,
@@ -263,7 +276,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         _Wake().wake,
         timeline=_Wake().wake,
         pending=queued.get,
-        queue_restart=queued.__setitem__,
+        queue_restart=queue_restart,
         current=lambda _: origin,
         self_restart=True,
     )
@@ -272,6 +285,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         assert agent == AGENT and request.before_id is None
         return LiveTimelinePage(entries=(), next_before_id=None)
 
+    executor = HostTurnExecutor(writes, _unexpected_turn, lambda: _NOW)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
@@ -289,14 +303,40 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
             registration.close()
             _ = lifetime.enter_context(sdk.register_native_child(turns[0], home, caller.pid))
 
+        tables_before = _tables(writes)
         assert await _request(caller, f"restart:{target.value}".encode()) == "queued"
         assert await _request(caller, b"timeline") == "0"
         assert pins == {}
         assert await fallback.admit(AGENT, origin)
         assert queued == {}
 
+    assert _tables(writes) == tables_before
+    await _verify_successor_delivery(writes, pins[AGENT].quota_transition, origin, target)
+
+
+async def _unexpected_turn(_turn: HostTurnInput) -> HostTurnResult:
+    pytest.fail("The snapshot reader cannot run a turn")
+
+
+async def _verify_successor_delivery(
+    writes: HostLocalWrites,
+    transition: QuotaTransition | None,
+    origin: Harness,
+    target: Harness,
+) -> None:
+    delivered: list[tuple[str, ...]] = []
+    tables_before = _tables(writes)
+
     async def verify_successor(turn: HostTurnInput) -> HostTurnResult:
-        notes = await compose_handoff(executor, turn, inputs=TimestampPolicy.off())
+        if not delivered:
+            assert _tables(writes) == tables_before
+        notes = compose_handoff(turn)
+        assert all(
+            note.additional_kwargs.get("meiva_note_tag") == "harness_switch" for note in notes
+        )
+        delivered.append(tuple(note.text for note in notes))
+        if len(delivered) == 1:
+            raise HostTurnNotSubmittedError("fixture refused before send")
         letter, handoff = (unwrap_system_note(note.text) for note in notes)
         assert letter.partition("\n\n")[2] == " \nGoal: transfer this turn. \u72b6\u6001\r\n" * 800
         assert f"Previous harness: {origin.value}. Current harness: {target.value}." in handoff
@@ -308,9 +348,42 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
             evidence_ref="sealed:successor",
         )
 
-    async def read_reply(_agent: UUID, _result: HostTurnResult) -> str:
-        return "settled"
+    executor = HostTurnExecutor(writes, verify_successor, lambda: _NOW)
+    assert transition is not None and transition.inbox_id is not None
+    handoff = (transition.inbox_id, transition.wake)
+    failure = await executor.run_next(AGENT, handoff=handoff)
+    assert failure is not None and failure.failure_reason is HostTurnFailure.NOT_SUBMITTED
+    assert await executor.run_next(AGENT, handoff=handoff) is None
 
-    executor = HostTurnExecutor(writes, verify_successor, lambda: _NOW, resolve_reply=read_reply)
-    assert await executor.run_next(AGENT) is not None
-    assert await executor.run_next(AGENT) is None
+    _ = writes.accept(
+        InboundRequest(AGENT, OriginPrincipal("system"), OperationKey("next"), "chat", "Next input")
+    )
+    assert await executor.run_next(AGENT, handoff=handoff) is not None
+    assert delivered[0] == delivered[1]
+    assert await executor.run_next(AGENT, handoff=handoff) is None
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert conn.execute(
+            "SELECT count(*) FROM host_inbox WHERE payload_json LIKE '%Goal: transfer this turn.%'"
+        ).fetchone() == (1,)
+
+
+def _tables(writes: HostLocalWrites) -> tuple[object, ...]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        return tuple(
+            conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+        )
+
+
+async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: Path) -> None:
+    writes = _host(tmp_path.resolve())
+    executor = HostTurnExecutor(writes, _unexpected_turn, lambda: _NOW)
+    transition = QuotaTransition(
+        from_harness=Harness.CLAUDE_CODE,
+        to_harness=Harness.CODEX,
+        reason="the operator requested a harness switch",
+        decided_at=_NOW,
+        wake=True,
+    )
+    request = await prepare_handoff(executor, AGENT, transition, None)
+    assert request.payload_json is not None
+    assert "Unprocessed inbox: 1." in request.payload_json

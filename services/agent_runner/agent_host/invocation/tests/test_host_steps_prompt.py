@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -9,6 +10,7 @@ from uuid import UUID
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
@@ -197,6 +199,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     )
     prompt_fresh = await adapter._prepare_input(user_req, visible_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
+    assert prompt_fresh.text.count(REPLY_VISIBILITY_RULE) == 1
     assert "Audit routes" in prompt_fresh.text
     assert "Need sign-off" in prompt_fresh.text
     assert STEPS_COMPACT_REMINDER in prompt_fresh.text
@@ -221,6 +224,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     prompt_peer = await adapter._prepare_input(peer_req, visible_cfg, fresh_session=False)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_peer.text
     assert STEPS_COMPACT_REMINDER not in prompt_peer.text
+    await _assert_session_guidance_is_not_repeated(adapter, visible_cfg, user_req, prompt_peer.text)
 
     disabled_tools = HostToolLaunch(
         home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=False
@@ -237,3 +241,13 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     prompt_disabled = await adapter._prepare_input(user_req, disabled_cfg, fresh_session=True)
     assert "Audit routes" not in prompt_disabled.text
     assert STEPS_COMPACT_REMINDER not in prompt_disabled.text
+
+
+async def _assert_session_guidance_is_not_repeated(
+    adapter: HostHarnessAdapter, config: HostHarnessConfig, request: HostTurnInput, resume: str
+) -> None:
+    assert REPLY_VISIBILITY_RULE not in resume
+    correction = replace(request, inbound=replace(request.inbound, content=REPLY_VISIBILITY_RESEND))
+    prompt_correction = await adapter._prepare_input(correction, config)
+    assert REPLY_VISIBILITY_RESEND in prompt_correction.text
+    assert REPLY_VISIBILITY_RULE not in prompt_correction.text

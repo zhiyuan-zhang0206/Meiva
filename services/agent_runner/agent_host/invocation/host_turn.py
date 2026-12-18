@@ -22,11 +22,8 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
     INBOX_PAGE_SIZE as _INBOX_PAGE_SIZE,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
-    bind_handoff,
+    claim_input,
     next_steering_input,
-)
-from services.agent_runner.agent_host.invocation.host_turn_claims import (
-    claim_input as _claim_input,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     is_restart_recoverable as _is_restart_recoverable,
@@ -80,7 +77,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import latest_cli_turn
-from services.agent_runner.agent_host.invocation.settlement.commit import finish_turn
+from services.agent_runner.agent_host.invocation.settlement.commit import (
+    finish_turn,
+    with_delivered_handoff,
+)
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
     ConsumedInputs,
@@ -166,11 +166,15 @@ class HostTurnExecutor:
     )
 
     async def run_next(
-        self, agent: UUID, *, wake: asyncio.Event | None = None
+        self,
+        agent: UUID,
+        *,
+        wake: asyncio.Event | None = None,
+        handoff: tuple[int | None, bool] = (None, False),
     ) -> HostTurnRecord | None:
         if self.block_new_claims is not None and self.block_new_claims():
             return None
-        claim = self._claim_next(agent)
+        claim = self._claim_next(agent, handoff)
         if claim is None:
             return None
         running, turn_input = claim
@@ -206,13 +210,9 @@ class HostTurnExecutor:
         turn_input: HostTurnInput,
         wake: asyncio.Event | None,
     ) -> HostChatSteering | None:
-        if (
-            wake is None
-            or turn_input.handoff is not None
-            or turn_input.inbound.kind == QUOTA_RETRY_KIND
-        ):
+        if turn_input.handoff is not None or turn_input.inbound.kind == QUOTA_RETRY_KIND:
             return None
-        return self._steering(agent, running, wake)
+        return None if wake is None else self._steering(agent, running, wake)
 
     async def _finish_claim(
         self,
@@ -224,6 +224,7 @@ class HostTurnExecutor:
         agent = turn_input.inbound.receipt.agent
         if outcome.isolated and not outcome.retry_quota:
             await release_unconsumed(self.writes, running, turn_input, self.consumed_inputs)
+        outcome = outcome._replace(record=with_delivered_handoff(outcome.record, turn_input))
         settled = self._settle(agent, running, outcome, turn_input.steering, execution)
         await self._observe_activity(agent, settled)
         self.notify_timeline(agent)
@@ -653,19 +654,21 @@ class HostTurnExecutor:
             raise LookupError("host-local reply resolver is unavailable")
         return await self.resolve_reply(agent, result)
 
-    def _claim_next(self, agent: UUID) -> tuple[HostTurnRecord, HostTurnInput] | None:
+    def _claim_next(
+        self, agent: UUID, handoff: tuple[int | None, bool]
+    ) -> tuple[HostTurnRecord, HostTurnInput] | None:
+        admit = partial(claim_input, handoff_id=handoff[0], handoff_wake=handoff[1])
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
-            if not state.writable or _claim_input(conn, agent) is None:
+            if not state.writable or admit(conn, agent) is None:
                 return None
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable:
                 return None
-            claim = _claim_input(conn, agent)
+            claim = admit(conn, agent)
             if claim is None:
                 return None
             ensure_turn_schema(conn)
             running = set_running(conn, claim.inbound)
-            bind_handoff(conn, claim)
             now = self.now()
             start_turn_timing(conn, running.inbox_id, now)
             record_directory_activity(conn, now)
@@ -772,7 +775,12 @@ class HostTurnExecutor:
             raise ValueError("Native checkpoint requires a Native turn result")
         claim = require_running_claim(conn, request)
         terminal = replace(claim, status=HostTurnStatus.COMPLETED, result=result)
-        _ = self.finish(conn, claim, terminal, agent=request.inbound.receipt.agent)
+        _ = self.finish(
+            conn,
+            claim,
+            with_delivered_handoff(terminal, request),
+            agent=request.inbound.receipt.agent,
+        )
 
     def finish(
         self, conn: Connection, claim: HostTurnRecord, record: HostTurnRecord, *, agent: UUID

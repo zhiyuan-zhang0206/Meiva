@@ -388,7 +388,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         raise TypeError("expected the input message")
     sent, images = _input_blocks(content.get("content"))
     _assert_inline_image(sent, images)
-    prompt, ruled = fixture_inbox(sent)
+    prompt, ruled = fixture_inbox(sent, record)
     common: dict[str, object] = {
         "sessionId": session,
         "timestamp": datetime.now(UTC).isoformat(),

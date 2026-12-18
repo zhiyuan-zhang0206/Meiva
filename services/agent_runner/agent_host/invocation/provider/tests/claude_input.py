@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 _ADDED_CONTEXT_NOTES = (
     "Context from MMH",
@@ -13,11 +14,13 @@ _ADDED_CONTEXT_NOTES = (
 )
 
 
-def fixture_inbox(sent: str) -> tuple[str, bool]:
+def fixture_inbox(sent: str, record: Path | None = None) -> tuple[str, bool]:
     lead = "<system_note>\n"
     tail = "\n</system_note>\n\n"
     guidance = "Notice from MMH (turn guidance)"
-    ruled = False
+    ruled = (
+        record is not None and record.is_file() and guidance in record.read_text(encoding="utf-8")
+    )
     while sent.startswith(lead):
         heading = sent[len(lead) :].partition("\n")[0]
         if not heading.startswith((*_ADDED_CONTEXT_NOTES, guidance)) or tail not in sent:

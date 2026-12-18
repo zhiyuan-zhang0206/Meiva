@@ -9,7 +9,6 @@ from uuid import UUID
 
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
-from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -136,7 +135,7 @@ def _host_turns(
         request = replace(
             request,
             sender_lookup=harness.sender_lookup,
-            opening_notes=await compose_handoff(turns, request, inputs=TimestampPolicy.off()),
+            opening_notes=compose_handoff(request),
         )
         graph = native_graph(request.inbound.receipt.agent)
         if graph is None:
@@ -205,6 +204,7 @@ def _host_turns(
         block_new_claims=quiesce.is_quiescing,
         on_turn_finished=quiesce.notify_turn_finished,
     )
+    harness.turns = turns
     provider_roster = {
         agent: harness.active_harness(agent) or entry.harness
         for agent, entry in harness.settings.items()

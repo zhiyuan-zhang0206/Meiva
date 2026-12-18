@@ -34,7 +34,6 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 from ...host_turn import HostTurnExecutor
 from ...host_turn_store import read_turn
 from ...host_turn_types import (
-    HARNESS_HANDOFF_KIND,
     QUOTA_WARNING_KIND,
     QUOTA_WARNING_PREFIX,
     HostTurnStatus,
@@ -345,13 +344,10 @@ def record_quota_note(
     text: str,
     clock: Callable[[], datetime],
     *,
-    transition: QuotaTransition | None,
     claim: tuple[int, datetime] | None,
 ) -> bool | None:
-    kind = HARNESS_HANDOFF_KIND if transition is not None else QUOTA_WARNING_KIND
-    payload = None if transition is None else transition.model_dump_json()
     request = InboundRequest(
-        agent, _SYSTEM, OperationKey(key), kind, wrap_system_note(text), payload
+        agent, _SYSTEM, OperationKey(key), QUOTA_WARNING_KIND, wrap_system_note(text)
     )
     with writes.local_turn_transaction(agent, write=True) as (conn, state):
         if not state.writable:
@@ -380,7 +376,9 @@ class QuotaFallback:
         *,
         timeline: Callable[[UUID], None],
         pending: Callable[[UUID], PendingHarnessRestart | None],
-        queue_restart: Callable[[UUID, PendingHarnessRestart], None],
+        queue_restart: Callable[
+            [UUID, PendingHarnessRestart, str, Callable[[], None]], Awaitable[None]
+        ],
         current: Callable[[UUID], Harness | None],
         self_restart: bool,
     ) -> None:
@@ -390,7 +388,6 @@ class QuotaFallback:
         self.self_restart = self_restart
         self.timeline = timeline
         self._warned: dict[UUID, dict[str, datetime]] = {}
-        self._announced: dict[UUID, str] = {}
         self._note_write_failed = False
 
     async def record_fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None:
@@ -433,9 +430,14 @@ class QuotaFallback:
             to_harness=target.harness,
             reason="the Agent requested a switch at turn end",
             decided_at=self.accounts.clock(),
-            letter=request.message,
+            wake=True,
         )
-        self.queue_restart(agent, PendingHarnessRestart(target=target, transition=transition))
+        await self.queue_restart(
+            agent,
+            PendingHarnessRestart(target=target, transition=transition),
+            request.message,
+            authorize,
+        )
         self.notify(agent)
 
     async def _note(
@@ -444,7 +446,6 @@ class QuotaFallback:
         key: str,
         text: str,
         *,
-        transition: QuotaTransition | None = None,
         claim: tuple[int, datetime] | None = None,
     ) -> bool | None:
         try:
@@ -455,7 +456,6 @@ class QuotaFallback:
                 key,
                 text,
                 self.accounts.clock,
-                transition=transition,
                 claim=claim,
             )
         except NotCurrentHostError:
@@ -468,29 +468,6 @@ class QuotaFallback:
         if inserted:
             self.timeline(agent)
         return inserted
-
-    async def _transition_note(self, agent: UUID, harness: Harness) -> bool:
-        pin = self.pin(agent)
-        transition = None if pin is None else pin.quota_transition
-        if transition is None:
-            return True
-        origin = transition.from_harness.value
-        identity = (
-            f"{origin}:{harness.value}:{transition.decided_at.isoformat()}:{transition.reason}"
-        )
-        key = f"quota-switch:{sha256(identity.encode()).hexdigest()}"
-        if self._announced.get(agent) == key:
-            return True
-        recorded = await self._note(
-            agent,
-            key,
-            f"Harness switched from {origin} to {harness.value} because {transition.reason}.",
-            transition=transition,
-        )
-        if recorded is None:
-            return False
-        self._announced[agent] = key
-        return True
 
     async def warn(
         self, agent: UUID, harness: Harness, inbox_id: int
@@ -546,13 +523,9 @@ class QuotaFallback:
             return False
         if pending != self.pending(agent) or self.current(agent) is not transition.from_harness:
             return False
-        if not await self.switch(agent, target, transition):
-            return False
-        return await self._transition_note(agent, target.harness)
+        return await self.switch(agent, target, transition)
 
     async def admit(self, agent: UUID, harness: Harness) -> bool:
-        if not await self._transition_note(agent, harness):
-            return False
         pending = self.pending(agent)
         if pending is not None:
             applied = await self._apply(agent, pending.target, pending.transition, pending)
@@ -622,6 +595,7 @@ async def bind_quota_fallback(
         inbox.wake(agent)
         turns.notify_timeline(agent)
 
+    harnesses.notify_handoff = notify
     fallback = QuotaFallback(
         accounts,
         harnesses.store.writes,
@@ -631,7 +605,7 @@ async def bind_quota_fallback(
         notify,
         timeline=turns.notify_timeline,
         pending=harnesses.store.pending,
-        queue_restart=harnesses.store.queue_restart,
+        queue_restart=harnesses.queue_restart,
         current=harnesses.active_harness,
         self_restart=config.enable_sdk,
     )
