@@ -13,6 +13,7 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter
 
+from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import parse_ask_items
@@ -196,7 +197,7 @@ class HostExternalMcpBridge(
         from_alias: int | None,
         content: str,
         operation_key: str,
-    ) -> dict[str, object]:
+    ) -> int:
         with self.open_db() as conn:
             item, created = self.store.enqueue_inbox(
                 conn,
@@ -222,35 +223,29 @@ class HostExternalMcpBridge(
                 },
             )
             self._notify_watch(ext.uuid)
-        return {
-            "delivered": True,
-            "kind": "external",
-            "host": ext.connected_host,
-            "agent_alias": ext.alias,
-            "agent_uuid": ext.uuid,
-            "inbox_id": item.id,
-        }
+        return item.id
 
-    def send_from_internal(
+    def deliver_to_external(
         self,
-        *,
-        from_agent: UUID,
-        from_alias: int | None,
-        target_alias: int,
+        target: UUID | int,
+        principal: OriginPrincipal,
         content: str,
-        operation_key: str,
-    ) -> bool:
-        ext = self.resolve_external(target_alias)
-        if ext is None:
-            return False
-        _ = self._deliver_external_record(
+        operation_key: OperationKey,
+    ) -> int | None:
+        """A message for an external agent, by id or number: its inbox id, or None for none."""
+        if (
+            ext := self.resolve_external(target if isinstance(target, int) else str(target))
+        ) is None:
+            return None
+        sender = principal.value.removeprefix("agent:")
+        alias = None if sender == principal.value else self._cluster_alias_for(UUID(sender))
+        return self._deliver_external_record(
             ext,
-            from_principal=f"agent:{from_agent}",
-            from_alias=from_alias,
+            from_principal=principal.value,
+            from_alias=alias,
             content=content,
-            operation_key=operation_key,
+            operation_key=operation_key.value,
         )
-        return True
 
     def read_external_status(self, target_alias: int) -> Literal["running", "idling"] | None:
         ext = self.resolve_external(target_alias)
@@ -632,7 +627,7 @@ class HostExternalMcpBridge(
         principal, payload_json = external_sender_context(sender_ext, from_alias)
         resolved = await asyncio.to_thread(self.resolve_target, to)
         if isinstance(resolved, ExternalAgentRecord):
-            return await asyncio.to_thread(
+            inbox_id = await asyncio.to_thread(
                 self._deliver_external_record,
                 resolved,
                 from_principal=principal,
@@ -640,6 +635,14 @@ class HostExternalMcpBridge(
                 content=content,
                 operation_key=op_key,
             )
+            return {
+                "delivered": True,
+                "kind": "external",
+                "host": resolved.connected_host,
+                "agent_alias": resolved.alias,
+                "agent_uuid": resolved.uuid,
+                "inbox_id": inbox_id,
+            }
         if resolved is None:
             raise LookupError(f"Unknown target agent: {to}")
         host_node = await asyncio.to_thread(self._cluster_host_node, resolved)

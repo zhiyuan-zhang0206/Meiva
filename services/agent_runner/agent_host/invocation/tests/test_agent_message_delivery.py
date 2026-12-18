@@ -18,6 +18,7 @@ from base.agents.inbox.host_write import (
     NotHomeError,
     OperationKey,
     OperationKeyConflictError,
+    OriginPrincipal,
 )
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
@@ -47,6 +48,7 @@ from base.host.net.peer_exchange import PeerHTTPStatusError
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
+    ExternalInboxRoute,
 )
 from services.agent_runner.agent_host.invocation.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
@@ -77,6 +79,7 @@ class _Directory:
 
     homes: dict[UUID, AgentHome]
     forgotten: list[UUID] = field(default_factory=list[UUID])
+    silent: set[str] = field(default_factory=set[str])
 
     async def locate(self, agent: UUID) -> AgentHome | None:
         return self.homes.get(agent)
@@ -85,7 +88,7 @@ class _Directory:
         self.forgotten.append(agent)
 
     async def refresh(self) -> set[str]:
-        return set()
+        return set(self.silent)
 
 
 def _database(delivery: AgentMessageDelivery, agent: UUID) -> Path:
@@ -346,7 +349,8 @@ async def test_moved_target_is_located_again_and_keeps_its_original_receipt(
 
 
 async def test_same_node_and_fair_retry_when_first_target_has_no_host(tmp_path: Path) -> None:
-    source, target, _ = _pair(tmp_path)
+    source, target, directory = _pair(tmp_path)
+    directory.silent.add("ubuntu")  # a peer that may host it does not answer: keep retrying
     unreachable = UUID("0190a000-0000-7000-8000-000000000003")
     assert source.enqueue(OTHER_AGENT, unreachable, _KEY, "later").receipt is None
     other_key = OperationKey("local")
@@ -364,6 +368,60 @@ async def test_same_node_and_fair_retry_when_first_target_has_no_host(tmp_path: 
     assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
     with pytest.raises(AgentFrozenError):
         _ = source.enqueue(OTHER_AGENT, OTHER_AGENT, OperationKey("too late"), "frozen")
+
+
+_GONE = UUID("0190a000-0000-7000-8000-000000000003")
+
+
+async def _unexpected(packet: AgentMessagePacket) -> AgentMessagePacket:
+    raise AssertionError("no peer exchange expected")
+
+
+async def test_a_target_no_host_reports_is_dead_lettered_once_every_peer_answered(
+    tmp_path: Path,
+) -> None:
+    source, _, directory = _pair(tmp_path)
+    _ = source.enqueue(OTHER_AGENT, _GONE, _KEY, "to a deleted agent")
+    directory.silent.add("ubuntu")
+
+    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
+    assert source.pending(OTHER_AGENT) == ((_GONE, 1, None),)
+
+    directory.silent.clear()
+    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
+    ((target, count, reason),) = source.pending(OTHER_AGENT)
+    assert (target, count) == (_GONE, 1)
+    assert reason is not None and "no host in the cluster hosts this agent" in reason
+    # Terminal: the outbox no longer retries it.
+    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
+
+
+async def test_a_message_for_an_external_agent_settles_in_its_inbox(tmp_path: Path) -> None:
+    source, _, _ = _pair(tmp_path)
+    route = ExternalInboxRoute()
+    source = replace(source, external=route)
+    _ = source.enqueue(OTHER_AGENT, _GONE, _KEY, "hello external")
+
+    # Until the bridge binds the route, the message waits instead of dead-lettering.
+    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
+    assert source.pending(OTHER_AGENT) == ((_GONE, 1, None),)
+
+    delivered: list[tuple[UUID, str, str]] = []
+
+    def deliver(
+        target: UUID, principal: OriginPrincipal, content: str, key: OperationKey
+    ) -> int | None:
+        if target != _GONE:
+            return None
+        delivered.append((target, principal.value, content))
+        return 7
+
+    route.deliver = deliver
+    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
+    assert delivered == [(_GONE, f"agent:{OTHER_AGENT}", "hello external")]
+    assert source.pending(OTHER_AGENT) == ()
+    receipt = source.enqueue(OTHER_AGENT, _GONE, _KEY, "hello external").receipt
+    assert receipt is not None and receipt.inbox_id == 7
 
 
 def _raw(packet: AgentMessagePacket) -> bytes:

@@ -14,6 +14,7 @@ import httpx
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
+from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -246,12 +247,14 @@ async def _verify_sync_wake_and_no_duplicates(
     _ = await mini_sync.sync_all_once()
     ext_on_mini = mini_bridge.resolve_external(ext_uuid)
     assert ext_on_mini is not None
-    assert mini_bridge.send_from_internal(
-        from_agent=AGENT,
-        from_alias=405,
-        target_alias=ext_on_mini.alias,
-        content="Cross-host wake ping",
-        operation_key="cross-wake-1",
+    assert (
+        mini_bridge.deliver_to_external(
+            ext_on_mini.alias,
+            OriginPrincipal(f"agent:{AGENT}"),
+            "Cross-host wake ping",
+            OperationKey("cross-wake-1"),
+        )
+        is not None
     )
     _key, sse_queue = air_bridge.hub.subscribe_stream(ext_uuid)
     try:
@@ -408,12 +411,14 @@ async def test_bridge_webhook_dispatch_through_mcp_router(tmp_path: Path) -> Non
             )
             sub_res = OBJ.validate_python(sub_resp.json()["result"])
             assert str(sub_res["id"]).startswith("sub_")
-            assert bridge.send_from_internal(
-                from_agent=AGENT,
-                from_alias=405,
-                target_alias=alias,
-                content="Webhook ok",
-                operation_key="wh-inbox-1",
+            assert (
+                bridge.deliver_to_external(
+                    alias,
+                    OriginPrincipal(f"agent:{AGENT}"),
+                    "Webhook ok",
+                    OperationKey("wh-inbox-1"),
+                )
+                is not None
             )
             _ = await asyncio.wait_for(delivered.wait(), timeout=2.0)
             assert len(captured) == 1
@@ -426,3 +431,25 @@ async def test_bridge_webhook_dispatch_through_mcp_router(tmp_path: Path) -> Non
         stop.set()
         with suppress(asyncio.CancelledError):
             await worker
+
+
+def test_an_outbox_message_for_an_external_agent_lands_in_its_inbox(tmp_path: Path) -> None:
+    bridge, _ = _make_bridge(tmp_path, node="mini", now=datetime(2026, 1, 1, tzinfo=UTC))
+    with bridge.open_db() as conn:
+        ext = bridge.store.claim_identity(
+            conn,
+            client_name="air-bridge",
+            label="Air Bridge",
+            harness="antigravity",
+            connected_host="air",
+            now=bridge.now_iso(),
+            allocate_uuid=lambda: str(UUID(int=77)),
+        )
+    sender, key = OriginPrincipal(f"agent:{AGENT}"), OperationKey("outbox-1")
+    inbox_id = bridge.deliver_to_external(UUID(ext.uuid), sender, "from the outbox", key)
+    # A retry of the same message is the same inbox row.
+    assert bridge.deliver_to_external(UUID(ext.uuid), sender, "again", key) == inbox_id
+    with bridge.open_db(read_only=True) as conn:
+        items = bridge.store.read_inbox(conn, ext.uuid)
+    assert [(i.id, i.content, i.from_alias) for i in items] == [(inbox_id, "from the outbox", 405)]
+    assert bridge.deliver_to_external(UUID(int=9), sender, "nobody", key) is None

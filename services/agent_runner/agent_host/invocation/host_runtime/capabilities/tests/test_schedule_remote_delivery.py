@@ -175,7 +175,7 @@ async def test_a_node_message_schedule_reaches_a_remote_agent_through_the_peer(
     row = engine.create(None, _message(AGENT, "arbitrate", "machine-schedule:mini"))
 
     _ = engine.tick()
-    assert mini.pending(None) == ((AGENT, 1),)
+    assert mini.pending(None) == ((AGENT, 1, None),)
     async with _peer(air) as exchange:
         assert await mini.dispatch_pending(NODE_OUTBOX, exchange) == 1
         assert await mini.dispatch_pending(NODE_OUTBOX, exchange) == 0
@@ -221,7 +221,7 @@ async def test_an_agent_schedule_wakes_a_remote_agent_through_its_outbox(tmp_pat
     row = engine.create(OTHER_AGENT, _message(AGENT, "wake up", f"agent:{OTHER_AGENT}"))
 
     _ = engine.tick()
-    assert mini.pending(OTHER_AGENT) == ((AGENT, 1),)
+    assert mini.pending(OTHER_AGENT) == ((AGENT, 1, None),)
     async with _peer(air) as exchange:
         assert await mini.dispatch_pending(OTHER_AGENT, exchange) == 1
     assert mini.pending(OTHER_AGENT) == ()
