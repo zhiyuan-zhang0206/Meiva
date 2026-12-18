@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -21,6 +22,7 @@ from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
     get_when,
+    operator_cli,
     operator_key,
     serve_fixture,
     start_host,
@@ -224,6 +226,18 @@ async def _assert_explicit_replay(
     await _verify_cancel(client, timeline)
 
 
+async def _assert_ls_finds_the_peer_agent_by_number(
+    source: Path, client: httpx.AsyncClient
+) -> None:
+    # The ingress lists the peer's own roster rows (their alias is the roster's integer number)
+    # through `/host-local/operator-peer-agents`; `ls --query` then finds the agent by number.
+    operator = {"url": str(client.base_url), "token_file": str(source / "gateway-token")}
+    _ = (source / "operator.json").write_text(json.dumps(operator), encoding="utf-8")
+    code, out, error = await operator_cli(source, "ls", "--query", "42")
+    assert (code, error) == (0, ""), out
+    assert out.splitlines()[1:] == [f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"]
+
+
 async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -265,6 +279,7 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             serve_fixture(source, "ingress.log", ingress),
         ):
             await _assert_lost_ack(client, timeline, proxy)
+            await _assert_ls_finds_the_peer_agent_by_number(source, client)
 
         async with serve_fixture(target, "host.log", receiver):
             assert proxy.lost_attempts == 1

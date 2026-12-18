@@ -346,3 +346,29 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
     )
     receipt.chmod(0o600)
     return database, receipt
+
+
+async def operator_cli(home: Path, *args: str) -> tuple[int, str, str]:
+    """Run `meiva agents` against the gateway named in `home/operator.json`."""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "cli",
+        "agents",
+        "--node-config",
+        str(home / "operator.json"),
+        *args,
+        env={
+            "HOME": str(home),
+            "PATH": os.defpath,
+            "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+            "MEIVA_HOME": str(home / "absent-legacy-home"),
+            "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
+        },
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await process.communicate()
+    assert not (home / "absent-legacy-home").exists()
+    assert process.returncode is not None
+    return process.returncode, stdout.decode(), stderr.decode()

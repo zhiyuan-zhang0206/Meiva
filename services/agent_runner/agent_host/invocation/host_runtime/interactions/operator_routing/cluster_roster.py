@@ -7,7 +7,7 @@
 
 from collections.abc import Mapping, Sequence
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
@@ -24,13 +24,19 @@ type RouteMap = Mapping[tuple[str, str], RouteHandler]
 
 
 def agent_rows(payload: Mapping[str, JsonValue]) -> tuple[PeerAgentRow, ...]:
-    """The identity fields of a host's own `/host-local/roster` rows, as a peer sends them."""
-    rows = _ROWS.validate_python(payload.get("agents", []))
+    """The identity fields of a host's own `/host-local/roster` rows, as a peer sends them; a row
+    that does not fit the wire fails the listing with the row's agent named."""
+    return tuple(_agent_row(row) for row in _ROWS.validate_python(payload.get("agents", [])))
+
+
+def _agent_row(row: Mapping[str, JsonValue]) -> PeerAgentRow:
     fields = PeerAgentRow.model_fields.keys()
-    return tuple(
-        PeerAgentRow.model_validate_json(canonical_json({k: row[k] for k in fields if k in row}))
-        for row in rows
-    )
+    try:
+        return PeerAgentRow.model_validate_json(
+            canonical_json({k: row[k] for k in fields if k in row})
+        )
+    except ValidationError as error:
+        raise ValueError(f"roster row of agent {row.get('agent')} does not fit: {error}") from error
 
 
 def local_agent_rows(read_local: RouteHandler) -> ReadAgentRows:
