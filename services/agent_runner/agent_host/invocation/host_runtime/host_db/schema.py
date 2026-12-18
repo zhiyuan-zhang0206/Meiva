@@ -168,7 +168,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     CREATE TABLE IF NOT EXISTS external_agents (
         uuid TEXT PRIMARY KEY,
         alias INTEGER NOT NULL,
-        client_name TEXT NOT NULL UNIQUE,
         label TEXT NOT NULL,
         harness TEXT NOT NULL,
         connected_host TEXT NOT NULL,
@@ -180,13 +179,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """,
     "CREATE INDEX IF NOT EXISTS idx_external_agents_host ON external_agents(connected_host)",
     "CREATE INDEX IF NOT EXISTS idx_external_agents_alias ON external_agents(alias)",
-    """
-    CREATE TABLE IF NOT EXISTS mcp_principal_identities (
-        principal TEXT PRIMARY KEY,
-        agent_uuid TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
     """
     CREATE TABLE IF NOT EXISTS external_agent_inbox (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
