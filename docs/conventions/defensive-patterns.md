@@ -120,6 +120,16 @@ cancellation never fires — complete the wait with a timer of its own
 resort as the liveness watchdog — dump every thread's stack and exit for a
 restart — instead of waiting longer.
 
+A failure takes the same path without any signal. A serving TaskGroup whose task
+raises closes every listener, and `asyncio.run` then waits up to CPython's
+300-second `THREAD_JOIN_TIMEOUT` for the default executor before interpreter
+teardown joins its workers without a bound: a live process that serves nothing.
+On 2026-12-18 the company-air Agent Host reached it when launchd's 256-descriptor
+soft limit turned SQLite opens into `unable to open database file`. A daemon runs on
+`asyncio.Runner`, drains its loop and leaves through `hard_exit` on every path, and
+raises its own descriptor limit at start (`raise_fd_limit`) rather than relying on a
+plist key.
+
 ### A stop that removes the message plane needs an outside rescuer
 
 An operation whose stop leg takes down the surface it runs on, reports through and is

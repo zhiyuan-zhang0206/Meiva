@@ -367,7 +367,7 @@ answer what it cannot.
 | raw session stdout (host / shells / daemons / schedules) | Loki: shell logs → `filelog/sessions`; host/daemon/schedule logs → `filelog/services`. Banner-only agent main stdout is excluded. All filelog receivers derive Loki `service_name` from the filename and persist offsets. Loki retains 7 days; scheduled local cleanup uses the family tiers below. See `deploy/lgtm/README.md`. |
 | what did daemon X do, including DEBUG, or a daemon that died before it shipped | `$MEIVA_HOME/logs/<name>.log` on that machine (JSONL, rotated 100MB / 7 days; rotations are named by their start time, lines carry the machine's local time, events and Loki are UTC) |
 | the old local event mirror | `$MEIVA_HOME/logs/events-*.jsonl` is no longer written, pruned or replayed (events are in Loki only); an operator can delete the leftover files by hand |
-| why did a daemon vanish | its log file: every daemon wraps `asyncio.run(main())` and logs the traceback before re-raising |
+| why did a daemon vanish | its log file: a daemon logs the traceback of the failure that ended it before it exits |
 | an agent's exec subprocesses | `$MEIVA_HOME/logs/agent-{N}.log` (every exec subprocess of the agent appends) |
 
 ### Is this process supervised, and by which home?

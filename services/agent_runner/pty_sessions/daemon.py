@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import contextlib
 import os
 import random
-import resource
 import sys
 import time
 import uuid
@@ -24,7 +22,12 @@ from base.host.boundary.untyped import object_of
 from base.log import logger
 from base.log.sinks import add_sink
 from base.native_process import child_env
-from base.native_process.os_platform import LockTimeoutError, file_lock
+from base.native_process.os_platform import (
+    DAEMON_FD_LIMIT,
+    LockTimeoutError,
+    file_lock,
+    raise_fd_limit,
+)
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import meiva_home, run_dir
 from base.paths.private_dir import ensure_private_dir
@@ -37,18 +40,6 @@ from base.sessions.pty.paths import (
 from base.sessions.pty.socket_dir import UnsafeSocketPathError
 from services.agent_runner.pty_sessions import ledger, shutdown_budget
 from services.agent_runner.pty_sessions.service import PtyService
-
-# The macOS launchd default soft limit (256) holds a hundred sessions at two
-# descriptors each; ask for the hard limit, capped at what every platform accepts.
-_NOFILE_TARGET = 10240
-
-
-def _raise_nofile_limit() -> None:
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    wanted = _NOFILE_TARGET if hard == resource.RLIM_INFINITY else min(hard, _NOFILE_TARGET)
-    if soft < wanted:
-        with contextlib.suppress(ValueError, OSError):
-            resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
 
 
 def parse_args(argv: Sequence[str] | None = None) -> Path | None:
@@ -75,7 +66,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         level="INFO",
         colorize=False,
     )
-    _raise_nofile_limit()
+    # At launchd's 256 open files only about a hundred sessions (two descriptors each) fit.
+    _ = raise_fd_limit(DAEMON_FD_LIMIT)
     home = (
         ensure_private_dir(explicit_home.expanduser().resolve())
         if explicit_home is not None

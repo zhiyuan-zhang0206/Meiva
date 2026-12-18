@@ -95,6 +95,13 @@ Chat Stop while the host is serving to request cancellation of a specific
 claim. See [turn recovery](#turn-recovery) for how an interrupted, crashed or
 unverifiable turn settles.
 
+The process ends with its serving. A signal exits 0 and a failure of any serving
+task exits 1 for launchd to restart, right after the host's own cleanup and loop
+drain: executor work still in flight is not awaited, so a process with its listeners
+closed does not stay alive. At start the host raises its open-file soft limit from
+launchd's 256 to `DAEMON_FD_LIMIT` (10240, or the hard limit when lower) and logs
+the limit in force; the plist sets no resource limit.
+
 ### Turn recovery
 
 A turn that does not complete normally settles by its cause. Every path first

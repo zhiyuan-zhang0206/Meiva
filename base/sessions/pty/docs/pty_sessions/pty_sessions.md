@@ -141,7 +141,8 @@ allocation lock.
 - POSIX-only (`pty.fork`).
 - One pty per session counts against the host-wide `kern.tty.ptmx_max`
   ceiling (macOS default 511) — see `base/native_process/os_platform.py`. The
-  service raises its soft descriptor limit toward 10240 at start.
+  service raises its soft descriptor limit toward `DAEMON_FD_LIMIT` (10240) at start, as
+  the Agent Host does; a refused raise fails the start.
 - One process holds every master: a fault in it ends every session instead of
   one, and a wedged service reads as DOWN to the root's health round.
 - [PTY allocation generation boundary](../generation-boundary.md) defines the desired-state implications of
