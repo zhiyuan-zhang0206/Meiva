@@ -14,22 +14,13 @@ export type { LiveHostUsage, LiveSubscriptionBalances, NodeObservationState, Nod
 
 export type { BackendTimelineItem } from "./types-events";
 
-type StepStatus = "pending" | "in_progress" | "done" | "blocked" | "skipped";
-
-export interface StepItem {
-  readonly title: string;
-  readonly status: StepStatus;
-  readonly blocked_reason: string | null;
-  readonly status_changed_at: string;
-}
-
-export interface AgentStepsSnapshot {
-  readonly steps: readonly StepItem[];
-  readonly updated_at: string | null;
-  readonly max_visible_items: number;
-}
-
 type Schemas = components["schemas"];
+
+export type StepItem = Readonly<Schemas["StepItem"]>;
+export type AgentStepsSnapshotWire = Schemas["AgentStepsSnapshot"];
+export type AgentStepsSnapshot = Readonly<Omit<AgentStepsSnapshotWire, "steps">> & {
+  readonly steps: readonly StepItem[];
+};
 // Each schema a generated host wire validator checks, as `<Schema>Wire`.
 export type AgentRosterWire = Schemas["AgentRoster"];
 export type LiveHostModelWire = Schemas["LiveHostModel"];

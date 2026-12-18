@@ -168,8 +168,7 @@ require your own UUID.
   - `set_steps`: replaces (or clears with `[]`) the pinned user-facing progress
     checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, at most
     30 items; each has a `title` and a `status` of `pending`, `in_progress`,
-    `done`, `blocked`, or `skipped`, and a `blocked_reason` exactly when it is
-    `blocked`). It is distinct from `report_work_steps`, which uploads L2
+    `done`, or `skipped`). Describe waits in the title. The `report_work_steps` tool uploads L2
     execution work-block trace items.
   - `send_message`: agent-to-agent orchestration only (cluster or external
     peers). Never use `send_message` to reply to the human user.

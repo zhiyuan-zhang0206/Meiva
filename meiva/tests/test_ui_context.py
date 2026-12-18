@@ -92,9 +92,9 @@ def test_ui_ask_retry_reuses_the_runtime_operation_key_and_close_reaches_the_hos
 
 @pytest.mark.usefixtures("restore_context")
 async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_sdk() -> None:
-    with pytest.raises(ValidationError, match="blocked_reason"):
+    with pytest.raises(ValidationError, match="'pending', 'in_progress', 'done' or 'skipped'"):
         _ = ui.set_steps([{"title": "Wait CI", "status": "blocked"}])
-    with pytest.raises(ValidationError, match="only allowed"):
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         _ = ui.set_steps([{"title": "Run tests", "status": "done", "blocked_reason": "no"}])
     with pytest.raises(ValueError, match="at most 30"):
         _ = ui.set_steps([{"title": f"Step {i}", "status": "pending"} for i in range(31)])
@@ -137,7 +137,6 @@ async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_s
                             {
                                 "title": "Phase 1",
                                 "status": "in_progress",
-                                "blocked_reason": None,
                                 "status_changed_at": "2026-12-15T10:00:00Z",
                             }
                         ],
@@ -174,7 +173,7 @@ async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_s
         {
             "action": "set_steps",
             "operation_key": None,
-            "steps": [{"title": "Phase 1", "status": "in_progress", "blocked_reason": None}],
+            "steps": [{"title": "Phase 1", "status": "in_progress"}],
         }
     ]
     assert snapshot["max_visible_items"] == 6

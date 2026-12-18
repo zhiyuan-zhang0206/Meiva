@@ -18,6 +18,7 @@ const { default: addFormats } = require('ajv-formats');
 // meiva:link scripts/codegen/docs/types.md
 export const VALIDATORS = {
   validateAgentRoster: { schema: 'AgentRoster', rows: ['agents'] },
+  validateAgentStepsSnapshot: { schema: 'AgentStepsSnapshot', rows: [] },
   validateLiveRosterAgent: { schema: 'LiveRosterAgent', rows: [] },
   validateLiveHostModel: { schema: 'LiveHostModel', rows: [] },
   validateLiveTimelinePage: { schema: 'LiveTimelinePage', rows: ['entries', 'leading_cli_turns', 'prior_messages'] },

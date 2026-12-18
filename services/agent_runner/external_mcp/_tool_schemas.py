@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-from typing import Final
+from typing import Final, get_args
 
-from base.api_contracts.user_delivery import (
-    MAX_AGENT_STEPS,
-    MAX_STEP_BLOCKED_REASON_CHARS,
-    MAX_STEP_TITLE_CHARS,
-)
+from base.api_contracts.user_delivery import MAX_AGENT_STEPS, MAX_STEP_TITLE_CHARS, StepStatus
 
 CALLER_IDENTITY_RECOVERY: Final[str] = (
     "Reuse this conversation's agent UUID. If this is a new conversation, "
@@ -479,8 +475,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "description": (
             "Replace (or clear with []) the calling external agent's pinned user-facing progress "
             "checklist shown above the Meiva UI composer. Each item has title, status "
-            "('pending', 'in_progress', 'done', 'blocked', 'skipped'), and blocked_reason "
-            "(required iff status is 'blocked'). Update only at stage transitions, replans, "
+            "('pending', 'in_progress', 'done', 'skipped'). Describe waits in the title. "
+            "Update only at stage transitions, replans, "
             "completion, or external waits. Strictly distinct from report_work_steps, which "
             "uploads execution work-block trace items."
         ),
@@ -501,11 +497,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                             },
                             "status": {
                                 "type": "string",
-                                "enum": ["pending", "in_progress", "done", "blocked", "skipped"],
-                            },
-                            "blocked_reason": {
-                                "type": ["string", "null"],
-                                "maxLength": MAX_STEP_BLOCKED_REASON_CHARS,
+                                "enum": list(get_args(StepStatus)),
                             },
                         },
                         "required": ["title", "status"],

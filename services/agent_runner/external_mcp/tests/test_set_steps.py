@@ -55,9 +55,8 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
                     {"title": "Inspect schema", "status": "done"},
                     {"title": "Write tests", "status": "pending"},
                     {
-                        "title": "Await approval",
-                        "status": "blocked",
-                        "blocked_reason": "Operator sign-off",
+                        "title": "Waiting for operator sign-off",
+                        "status": "in_progress",
                     },
                 ],
             },
@@ -69,7 +68,8 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
         )
         assert second_steps[0]["status_changed_at"] != t0_iso
         assert second_steps[1]["status_changed_at"] == t0_iso
-        assert second_steps[2]["blocked_reason"] == "Operator sign-off"
+        assert second_steps[2]["title"] == "Waiting for operator sign-off"
+        assert second_steps[2]["status"] == "in_progress"
 
         cleared = await call_tool(
             client, 4, "set_steps", {"caller": "u-1", "steps": []}, session_hdrs
@@ -77,22 +77,31 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
         assert cleared["isError"] is False
         assert OBJ.validate_python(cleared["structuredContent"])["steps"] == []
 
-        bad_cases: tuple[tuple[int, dict[str, object]], ...] = (
-            (10, {}),
-            (11, {"steps": "not-a-list"}),
-            (12, {"steps": [], "extra": 1}),
-            (13, {"steps": [{"title": "x", "status": "invalid"}]}),
-            (14, {"steps": [{"title": "x", "status": "blocked"}]}),
-            (15, {"steps": [{"title": "x", "status": "done", "blocked_reason": "why"}]}),
-            (16, {"steps": [{"title": "   ", "status": "pending"}]}),
-            (17, {"steps": [{"title": f"s{i}", "status": "pending"} for i in range(31)]}),
+        await _assert_invalid_step_requests(client, session_hdrs)
+
+
+async def _assert_invalid_step_requests(
+    client: httpx.AsyncClient, session_hdrs: dict[str, str]
+) -> None:
+    bad_cases: tuple[tuple[int, dict[str, object]], ...] = (
+        (10, {}),
+        (11, {"steps": "not-a-list"}),
+        (12, {"steps": [], "extra": 1}),
+        (13, {"steps": [{"title": "x", "status": "invalid"}]}),
+        (14, {"steps": [{"title": "x", "status": "blocked"}]}),
+        (15, {"steps": [{"title": "x", "status": "done", "blocked_reason": "why"}]}),
+        (16, {"steps": [{"title": "   ", "status": "pending"}]}),
+        (17, {"steps": [{"title": f"s{i}", "status": "pending"} for i in range(31)]}),
+    )
+    for rpc_id, bad_args in bad_cases:
+        bad = await call_tool(
+            client,
+            rpc_id,
+            "set_steps",
+            {**bad_args, "caller": "u-1"},
+            session_hdrs,
         )
-        for rpc_id, bad_args in bad_cases:
-            bad = await call_tool(
-                client,
-                rpc_id,
-                "set_steps",
-                {**bad_args, "caller": "u-1"},
-                session_hdrs,
-            )
-            assert bad["isError"] is True
+        assert bad["isError"] is True
+        if rpc_id in {13, 14}:
+            content = ROWS.validate_python(bad["content"])
+            assert "'pending', 'in_progress', 'done' or 'skipped'" in str(content[0]["text"])
