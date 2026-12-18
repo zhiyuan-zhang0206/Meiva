@@ -16,7 +16,6 @@ from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.telemetry.host_telemetry import emit_turn
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
@@ -172,7 +171,6 @@ class HostTurnExecutor:
         if claim is None:
             return None
         running, turn_input = claim
-        started = self.now()
         steering = None if wake is None else self._steering(agent, running, wake)
         turn_input = replace(turn_input, steering=steering)
         await self._observe_activity(agent, running)
@@ -199,7 +197,6 @@ class HostTurnExecutor:
         if isolated:
             await release_unconsumed(self.writes, running, turn_input, self.consumed_inputs)
         settled = self._settle(agent, running, terminal, steering, execution, isolated=isolated)
-        emit_turn(self.writes.node.local_node, agent, turn_input, settled, started, self.now())
         await self._observe_activity(agent, settled)
         self._notify_timeline(agent)
         return settled

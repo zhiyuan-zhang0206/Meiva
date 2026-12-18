@@ -253,7 +253,7 @@ def test_embed_query_shape() -> None:
     assert body["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
 
 
-def test_embed_batch_emits_priced_billing_span(tmp_path: Path) -> None:
+def test_embed_batch_emits_priced_usage(tmp_path: Path) -> None:
     result = run_bounded(
         [
             sys.executable,
@@ -275,7 +275,7 @@ def test_embed_batch_emits_priced_billing_span(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_embed_batch_unpriced_catalog_emits_unpriced_billing_span(tmp_path: Path) -> None:
+def test_embed_batch_unpriced_catalog_emits_unpriced_usage(tmp_path: Path) -> None:
     result = run_bounded(
         [
             sys.executable,

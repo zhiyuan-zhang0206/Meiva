@@ -1,6 +1,6 @@
 # CLI entries
 
-- `cli/main.py:entry()` — fresh executable logger preparation, and the one read of `sys.argv[1:]`, handed to `main(argv)` (the console script and `python -m cli` run it; `main` and `dispatch_command` take the argument list as a required parameter); `main()` — embeddable dispatch preserving caller sinks, which runs `dispatch_command(argv, producer_factory=)` with the operator event pipeline as the producer factory (a caller that needs another producer, such as a different flush interval, calls `dispatch_command` with its own factory); `cli.parsers` — `build_parser` for construction, `parse_args` for syntax, `command_options` for documentation.
+- `cli/main.py:entry()` — fresh executable logger preparation, and the one read of `sys.argv[1:]`, handed to `main(argv)` (the console script and `python -m cli` run it; `main` and `dispatch_command` take the argument list as a required parameter); `main()` — embeddable dispatch preserving caller sinks, which runs `dispatch_command(argv)`; `cli.parsers` — `build_parser` for construction, `parse_args` for syntax, `command_options` for documentation.
 - `cli/startup/` — what the entry decides as values: `entry_plan.py` (the settings-lite verbs, the launcher process profile it records, the API token a lite verb is given) and `settings_failure.py` (the wording of an unconfigured home's Settings failure).
 
 
@@ -29,7 +29,7 @@ its `terminal` (the process streams), its `clock` (the UTC instant a command sta
 the same `timers`) and its `rng` (the one random generator, from which `new_id()` derives a
 gateway request's idempotency key) are read or built once in `create` too, so a command never
 reads `Path.home()`, `$SHELL`, `repo_root()`, `sys.stdin`, the wall clock or `uuid`. The entry
-binds the runtime and its telemetry producer on the namespace (`args.runtime`, `args.producer`). `CommandRuntime.helper` is the one
+binds the runtime on the namespace (`args.runtime`). `CommandRuntime.helper` is the one
 place the real permissions-helper factory is chosen:
 `base.sessions.helperproc.helper_for(host.platform, home=home, port=...)` returns a factory of
 `helper_client` for the home on macOS, which reads the helper's port (from the booted

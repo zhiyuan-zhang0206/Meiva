@@ -153,11 +153,8 @@ first and ask "what changed that made it worth doing".
   reading the agents' log files + `get_status()` alone can't keep up, or cross-machine monitoring is needed; then
   bring in a metrics pipeline. See
   self-rolling-release design record in git).
-  (Distributed *tracing* is no longer on this list: `base/telemetry/tracing.py` records
-  vendor-neutral OTLP spans to the local collector, which relays them to a
-  self-hosted viewer — Traceloop/OpenLLMetry
-  auto-instruments the LLM/tool path. That is span recording, not a metrics pipeline;
-  the metrics/dashboard/anomaly rejection above still stands.)
+  Distributed tracing is out too: the span recording and the collector it fed were deleted
+  (2026-12-18) because nothing read them.
 
 - **Grouping `base/` / `scripts/` files into subpackages by folder shape alone**
   (proposed groupings `cluster_*` / `machine_*` / `feature_*`, or scripts by lint/devops/delete):
@@ -182,8 +179,8 @@ first and ask "what changed that made it worth doing".
   interface has to happen visibly, in the authority's contract.
 
 - ~~**Add observability columns to `agents` table (terminated_at / total_turns / token usage etc.)**~~:
-  done by event sourcing path (2026-05-07). No new observability columns; new observability dimensions =
-  add new `event_name` values + `attributes` fields to the unified event stream, schema unchanged.
+  done by event sourcing path (2026-05-07). No new observability columns; a new observability dimension
+  is a new `event_name` or `attributes` field on an `emit()` log line, schema unchanged.
 
 - **Bespoke spawn-wrapping endpoint per "AI does X for you" affordance**: a dedicated route whose
   only job is to assemble a prompt and forward it to spawn — `/api/presets/draft` was this, folded

@@ -79,7 +79,7 @@ it, with no owner and no shim:
 | `node_client`, `node_operation`, `node_send`, `node_chat`, `node_sessions`, `node_roster`, `node_outbox`, `node_caller`, `node_role` | the same names with `host` |
 | `node_deploy`, `NodeDeployer` | `host_deploy`, `HostDeployer` |
 | `retired_node`, `stale_node`, `resolved_node`, `provisioned_node`, `known_by_node`, `UnknownNodeError`, `RevokedNodeError` | the same names with `host` |
-| `machine`, `Machine*`, `MACHINE*`, including the packages `base/cluster/machine/` and `base/telemetry/machine/` | `host`, `Host*`, `HOST*` |
+| `machine`, `Machine*`, `MACHINE*`, including the package `base/cluster/machine/` | `host`, `Host*`, `HOST*` |
 | `native_turn`, `NativeTurn`, `native_harness` (`require_native_harness`) | `meiva_harness_turn`, `MeivaHarnessTurn`, `meiva_harness` |
 | "native agent" | "meiva harness agent"; "hosted agent" where it means any agent a host supervises |
 

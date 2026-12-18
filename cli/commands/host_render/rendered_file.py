@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.paths import run_dir
-from base.telemetry.converge_report import report_converge_overwrite, report_converge_preserve
+from base.telemetry import emit
 from cli.boundary.json_body import loads
 
 LocalEditPolicy = Literal["preserve", "overwrite"]
@@ -27,7 +27,7 @@ _HASHES: TypeAdapter[dict[str, str]] = TypeAdapter(dict[str, str])
 # `preserve` keeps a surface a person may own and leaves the record untouched,
 # `overwrite` restores a repository-owned surface and moves the record with it.
 # A destination with no record is adopted under either policy, and either hit
-# reports one telemetry event through converge_report.
+# logs one warning event (`converge_file_preserved` / `converge_file_overwritten`).
 #
 # The content is published atomically and owner-only from creation (the temporary file is created
 # 0600 and the rename publishes only the fully written file), so a reader that watches the file
@@ -51,12 +51,12 @@ def write_rendered_guarded(
         current = hashlib.sha256(path.read_bytes()).hexdigest()
         if current != recorded[key]:
             if on_local_edit == "preserve":
-                report_converge_preserve(path=str(path), key=key, surface=surface)
+                _report_local_edit("converge_file_preserved", path=path, key=key, surface=surface)
                 return (
                     f"{path} was modified locally; not overwritten "
                     f"(remove it and re-run converge to restore from the rendered output)"
                 )
-            report_converge_overwrite(path=str(path), key=key, surface=surface)
+            _report_local_edit("converge_file_overwritten", path=path, key=key, surface=surface)
             drift = (
                 f"{path} was modified locally; overwritten from the rendered source "
                 "(this surface is repository-owned)"
@@ -66,6 +66,16 @@ def write_rendered_guarded(
     recorded[key] = hashlib.sha256(content.encode("utf-8")).hexdigest()
     hashes_path.write_text(json.dumps(recorded, indent=2) + "\n", encoding="utf-8")
     return drift
+
+
+def _report_local_edit(event_name: str, *, path: Path, key: str, surface: str) -> None:
+    emit(
+        "telemetry",
+        event_name,
+        level="warning",
+        source="converge",
+        attributes={"path": str(path), "key": key, "surface": surface},
+    )
 
 
 # meiva:note

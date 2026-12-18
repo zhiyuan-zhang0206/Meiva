@@ -111,7 +111,7 @@ def _claim_pidfile(config: MemorySearchConfig) -> None:
 
 def _main_explicit(config: MemorySearchConfig) -> None:
     """Explicit CLI launch: open the stderr and file log sinks, claim the pidfile, serve, exit."""
-    _ = start_process_logging("memory_search", attach_events=lambda: None, home=config.home)
+    _ = start_process_logging("memory_search", home=config.home)
     _claim_pidfile(config)
     _hard_exit(_serve(config))
 

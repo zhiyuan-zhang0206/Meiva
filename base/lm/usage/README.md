@@ -1,10 +1,10 @@
 # Durable LLM Usage
 
-`base/lm/usage/` commits each reported usage unit to `llm_usage_ledger` in Postgres. It also emits `llm_usage` events and billing spans for the existing observation path. It is the shared accounting boundary for both LangChain messages and provider-specific raw usage fields.
+`base/lm/usage/` commits each reported usage unit to `llm_usage_ledger` in Postgres. It also writes an `llm_usage` line to the process log. It is the shared accounting boundary for both LangChain messages and provider-specific raw usage fields.
 
 ## Usage emitters
 
-- `log_usage_from_message()` is the accounting path for completed LangChain messages; it records the usage-time price snapshot, then emits the matching event and billing span.
+- `log_usage_from_message()` is the accounting path for completed LangChain messages; it records the usage-time price snapshot, then logs the matching `llm_usage` line.
 - `log_usage_fields()` serves non-LangChain providers such as the Gemini embedding REST adapter and `decide()` (decision models, `tok_out=0`; see [Decision Models](../docs/decision-models.md)). `for_agent_id` explicitly attributes a daemon-generated event to its target agent; `source` labels the shared caller.
 - `usage_kind` distinguishes agent, chat, batch, and embedding consumption. `source` is an optional payload field for shared text callers (`web.fetch`, `understand` for text, and `understand.<type>` — `image`, `pdf`, `audio` or `video`, the richest type of the content — for media) and is kept distinct from the transport provenance column.
 - `log_usage_from_message(..., stamp_message=True)` (the main-conversation `log_llm_usage`) also writes the event's figures to `msg.additional_kwargs["meiva_usage"]`: one `quote`, one dict, two destinations.
@@ -18,12 +18,12 @@
 
 Exactly one layer owns a call's row. The factory owns it by default. A caller that emits the row itself — with its own `usage_kind`, `source` or agent id — builds with `meter=False`, or strips the meter from an injected build with `unmeter(model)`. The meter also stamps `msg.additional_kwargs["meiva_usage"]`, and `log_usage_from_message` refuses a message that already carries the stamp, so a caller that logs the same response cannot produce a second row.
 
-`attribution` says how a row's agent identity was established: `caller` (the emitter supplied `for_agent_id`), `process` (the identity bound at telemetry startup), or `unattributed` (no identity was available, `agent_id` is NULL). Each exhausted ledger write or conflicting replay emits one `llm_usage_ledger_write_failed` warning. The direct write path propagates that failure. The receipt consumer retains the affected receipt. The OTLP logs lane sends the full event to Loki. Count exhausted writes and replay conflicts in Grafana with LogQL `sum(count_over_time({event_name="llm_usage_ledger_write_failed"}[5m]))` and inspect `reason`, `error_type`, and `call_id` in the event payload. It is a log-derived count under the explicit metric allowlist.
+`attribution` says how a row's agent identity was established: `caller` (the emitter supplied `for_agent_id`), `process` (the agent the exec child bound, `base.telemetry.bind_process_agent`), or `unattributed` (no identity was available, `agent_id` is NULL). Each exhausted ledger write or conflicting replay emits one `llm_usage_ledger_write_failed` warning. The direct write path propagates that failure. The receipt consumer retains the affected receipt. The event is a line of the writing process's log, with `reason`, `error_type` and `call_id` in its attributes.
 
 ## Notes
 
 - Usage events keep price snapshots at the time of use so cost accounting remains stable when catalog rates later change.
-- Cache-write counts (`cache_write_5m`, `cache_write_1h`, `cache_write_30m`) and declared rate snapshots (`price_write_5m`, `price_write_1h`, `price_write_30m`) preserve TTL-specific creation costs. Writes are included in `in_total`, so they are deducted from ordinary input, priced once, and also recorded as additive billing-span attributes. Actual served Standard/Fast identity selects all rates together. Existing persisted cost snapshots are not rewritten.
+- Cache-write counts (`cache_write_5m`, `cache_write_1h`, `cache_write_30m`) and declared rate snapshots (`price_write_5m`, `price_write_1h`, `price_write_30m`) preserve TTL-specific creation costs. Writes are included in `in_total`, so they are deducted from ordinary input, and priced once. Actual served Standard/Fast identity selects all rates together. Existing persisted cost snapshots are not rewritten.
 - Calls without provider usage metadata emit nothing, except raw-field callers that intentionally account for a completed zero-token provider response.
 - For a requested Fast ID, `usage_model()` reads the provider's actual service
   receipt before pricing: OpenAI `fast` / legacy `priority` and Claude `fast`
@@ -113,7 +113,7 @@ and queues it on the dedicated staging thread before the next cancellable await.
 shielded wait can end when the request is cancelled. The service retains the
 accepted job and completes staging independently of the default executor.
 Indexer batch staging runs on its existing synchronous caller thread. Both
-paths emit the usual usage event and billing span for the provider response.
+paths log the usual `llm_usage` line for the provider response.
 Postgres delivery uses the original occurrence, attribution, machine, tokens,
 exact decimal cost, price snapshot and `call_id` and emits no second usage
 observation.

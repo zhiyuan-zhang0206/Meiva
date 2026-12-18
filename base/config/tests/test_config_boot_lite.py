@@ -144,7 +144,7 @@ def test_exec_child_closure_stays_lite_with_real_pin_map(
                     "identity": {"agent_id": None, "owns_loop": True, "actor": None},
                 },
                 "timeout_s": 30.0,
-                "launch": {"machine": "canary-node", "otlp_endpoint": None, "settings": _PINMAP},
+                "launch": {"machine": "canary-node", "settings": _PINMAP},
             }
         ),
         encoding="utf-8",

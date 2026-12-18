@@ -1,27 +1,64 @@
-"""Capture the telemetry events a test emits, through the real `emit`.
+"""Capture the events a test emits, through the real `emit`.
 
-A test that wants to assert on telemetry requests `emitted_events` instead of replacing
-`telemetry.emit`. The real emitter runs, including its registry check (an unregistered
-`event_name`, or a category that contradicts the declaration, still raises), and the events
-land in a real `EventPipeline` whose `writer` is a list.
+A test that wants to assert on an event requests `emitted_events` instead of replacing
+`telemetry.emit`. The real emitter runs and writes its log record; a loguru sink registered for the
+block keeps the records `emit` wrote, in order.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from typing import Any, overload
 
+import loguru
 import pytest
 
-from base.clock.tests.fakes import system_clock
-from base.telemetry.delivery.pipeline import EventPipeline
-from base.telemetry.delivery.receipts import DrainStatus, Event
-from base.telemetry.delivery.state import process_state
+from base.log import add_sink, logger
 
-__all__ = ["EmittedEvents", "FollowedAttributes", "capturing_events", "emitted_events"]
+__all__ = [
+    "CapturedEvent",
+    "EmittedEvents",
+    "FollowedAttributes",
+    "capturing_events",
+    "emitted_events",
+]
 
-_SETTLE_TIMEOUT_S = 5.0
+_LEVELS: Mapping[str, str] = {
+    "DEBUG": "debug",
+    "INFO": "info",
+    "WARNING": "warning",
+    "ERROR": "error",
+    "CRITICAL": "critical",
+}
+
+
+@dataclass(frozen=True)
+class CapturedEvent:
+    """One event as `emit` wrote it."""
+
+    event_name: str
+    category: str
+    level: str
+    source: str
+    agent_id: int | None
+    target_agent_id: int | None
+    attributes: dict[str, Any] = field(default_factory=dict[str, Any])
+
+
+def _captured(record: loguru.Record) -> CapturedEvent:
+    extra = record["extra"]
+    agent_id = extra.get("agent_id")
+    return CapturedEvent(
+        event_name=extra["event"],
+        category=extra["event_category"],
+        level=_LEVELS[record["level"].name],
+        source=extra["event_source"],
+        agent_id=int(agent_id) if agent_id not in (None, "-") else None,
+        target_agent_id=extra.get("target_agent_id"),
+        attributes=dict(extra["event_attributes"]),
+    )
 
 
 class FollowedAttributes(Sequence[dict[str, Any]]):
@@ -52,39 +89,24 @@ class FollowedAttributes(Sequence[dict[str, Any]]):
 
 
 class EmittedEvents:
-    """The events emitted in this process since the fixture was requested, in emit order.
+    """The events emitted in this process since the capture began, in emit order."""
 
-    Every read first waits for the pipeline to acknowledge what was queued, so an assertion
-    never races the drain thread and no test sleeps."""
-
-    def __init__(self, captured: list[Event], pipeline: EventPipeline) -> None:
+    def __init__(self, captured: list[CapturedEvent]) -> None:
         self._captured = captured
-        self._pipeline = pipeline
 
-    def _settled(self) -> list[Event]:
-        result = self._pipeline.sync(_SETTLE_TIMEOUT_S)
-        assert result.status is DrainStatus.COMPLETED, f"event pipeline did not settle: {result}"
-        return list(self._captured)
-
-    @property
-    def producer(self) -> Callable[[], EventPipeline]:
-        """The capture pipeline as a `producer`, for code that is handed one (`producer=...`) instead
-        of reading the process pipeline: the events it emits land here too."""
-        return lambda: self._pipeline
-
-    def __iter__(self) -> Iterator[Event]:
-        return iter(self._settled())
+    def __iter__(self) -> Iterator[CapturedEvent]:
+        return iter(list(self._captured))
 
     def __len__(self) -> int:
-        return len(self._settled())
+        return len(self._captured)
 
     def names(self) -> list[str]:
         """The `event_name` of every event, in emit order."""
-        return [event.event_name for event in self._settled()]
+        return [event.event_name for event in self._captured]
 
-    def named(self, event_name: str) -> list[Event]:
+    def named(self, event_name: str) -> list[CapturedEvent]:
         """The events with this name, in emit order."""
-        return [event for event in self._settled() if event.event_name == event_name]
+        return [event for event in self._captured if event.event_name == event_name]
 
     def attributes(self, event_name: str) -> list[dict[str, Any]]:
         """The `attributes` of every event with this name, in emit order."""
@@ -96,34 +118,25 @@ class EmittedEvents:
 
     def clear(self) -> None:
         """Forget what was emitted so far (a later read sees only later events)."""
-        self._settled()
         self._captured.clear()
 
 
 @contextmanager
 def capturing_events() -> Generator[EmittedEvents]:
-    """Bind a list-writing pipeline as this process's event pipeline for the block.
+    """Keep the events this process emits while the block runs."""
+    captured: list[CapturedEvent] = []
 
-    The previously bound pipeline (usually none) is put back afterwards. The only events
-    captured are those emitted by this process while the block runs; an exec child or any
-    other process keeps its own pipeline. A test that builds its own `EventPipeline` and binds
-    it does not use this. If an application's startup binds its pipeline, enter this context
-    after startup and leave it before shutdown so that lifecycle retains its own binding."""
-    captured: list[Event] = []
-    pipeline = EventPipeline(now=system_clock().now, writer=captured.extend, flush_interval_s=0.01)
-    previous = process_state["pipeline"]
-    previous_now = process_state["now"]
-    process_state["pipeline"] = pipeline
-    # meiva:note
-    # The clock travels with the binding it was bound for: an event emitted without `ts` in this
-    # block is stamped by the captured pipeline's clock, exactly as `init_telemetry` binds it.
-    process_state["now"] = pipeline.now
+    def keep(message: loguru.Message) -> None:
+        captured.append(_captured(message.record))
+
+    def is_event(record: loguru.Record) -> bool:
+        return "event_category" in record["extra"]
+
+    sink = add_sink(keep, level="DEBUG", catch=False, filter=is_event)
     try:
-        yield EmittedEvents(captured, pipeline)
+        yield EmittedEvents(captured)
     finally:
-        process_state["pipeline"] = previous
-        process_state["now"] = previous_now
-        pipeline.stop()
+        logger.remove(sink)
 
 
 @pytest.fixture

@@ -1,2 +1,0 @@
-purity = "strict"
-exports = ["audit.py"]

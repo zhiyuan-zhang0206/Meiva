@@ -323,8 +323,8 @@ programmatic rotation API at all.
 
 ## Code flow & Events
 
-Event names and payloads belong to
-[the event contract](../../base/telemetry/events/docs/events.md). Interrupt and control belong to [the agent graph](../../agent/graph/docs/graph.md).
+Events are local log lines: see
+[base.telemetry](../../base/telemetry/README.md). Interrupt and control belong to [the agent graph](../../agent/graph/docs/graph.md).
 
 ### Exec run-directory hygiene
 

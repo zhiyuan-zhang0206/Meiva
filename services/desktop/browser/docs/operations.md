@@ -151,17 +151,15 @@ need from their command line; none of them loads a home's `.env` or a
 
 - `browser`: `--home`, `--cdp-port` (default 9222, the fixed `browser` port),
   `--chrome-profile`, `--chrome-binary` (else the platform default) and
-  `--mcp-socket`, plus the two launch facts below, which it only hands on to the
-  in-unit `browser-mcp` child.
-- `browser-mcp`: `--home`, `--cdp-port`, `--socket`, `--machine-name` and
-  `--otlp-endpoint`.
-- `computer-mcp`: `--home`, `--socket`, `--machine-name` and `--otlp-endpoint`.
+  `--mcp-socket`, plus `--machine-name`, which it only hands on to the in-unit
+  `browser-mcp` child.
+- `browser-mcp`: `--home`, `--cdp-port`, `--socket` and `--machine-name`.
+- `computer-mcp`: `--home`, `--socket` and `--machine-name`.
 
-`--machine-name` is the host's `host.json` `node`; `--otlp-endpoint` is the
-local collector's OTLP/HTTP URL (default `http://127.0.0.1:4318`; the
-observability station's collector listens on 4319). A named endpoint counts as
-explicit, so the unit exports off the observability station
-([`services/desktop/sidecar_launch.py`](../../sidecar_launch.py)).
+`--machine-name` is the host's `host.json` `node`
+([`services/desktop/sidecar_launch.py`](../../sidecar_launch.py)). The units
+still accept `--otlp-endpoint`, which the host deploy renders for a unit whose
+environment names a collector, and ignore its value.
 `--machine-name` is required: a `browser-mcp` or `computer-mcp` unit without it
 does not start.
 

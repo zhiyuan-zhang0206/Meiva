@@ -35,9 +35,8 @@ dependencies = [
     "numpy>=2.4.4",
     "pyte>=0.8.0",  # terminal emulation screen model for PTY sessions (S6 step 2)
     "traceloop-sdk>=0.61",
-    # Imported directly: base/telemetry/tracing.py (span exporter, OTLP protobuf encode)
-    # and base/telemetry/otlp/telemetry_otlp.py (OTLP/HTTP logs + metrics exporters).
-    # Transitively pulled by traceloop-sdk already; declared here because we
+    # Imported directly by services/agent_runner/host_deploy/deploy_timings.py (deploy span
+    # export). Transitively pulled by traceloop-sdk already; declared here because we
     # import them by name.
     "opentelemetry-sdk>=1.30",
     "opentelemetry-exporter-otlp-proto-http>=1.30",
@@ -765,21 +764,6 @@ root = "base/sessions/pty/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/sessions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/telemetry/events/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/telemetry/machine/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/telemetry/metrics/core/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/telemetry/metrics/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/telemetry/otlp/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/telemetry/tests"

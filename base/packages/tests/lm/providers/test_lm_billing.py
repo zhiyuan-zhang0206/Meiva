@@ -1,33 +1,14 @@
 # meiva:note
-# Billing schema assertions use real process-owned tracing; vendor lookup stays in process.
+# Vendor lookup for billed models stays in process.
 # meiva:link base/packages/tests/lm/docs/contracts.md
 
-from pathlib import Path
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import ProviderBinding
-from base.packages.tests.lm.providers.lm_process import run_billing
 from base.packages.tests.model_catalog import AddBindings
-
-
-def test_emit_billing_event_records_schema_v1_attributes(tmp_path: Path) -> None:
-    run_billing(tmp_path, "schema", "message", "none")
-
-
-@pytest.mark.parametrize("path", ["message", "durable"])
-def test_message_billing_accounts_for_both_cache_write_ttls(tmp_path: Path, path: str) -> None:
-    run_billing(tmp_path, "cache_write_ttls", path, "none")
-
-
-def test_emit_billing_from_message_marks_unpriced_model(tmp_path: Path) -> None:
-    run_billing(tmp_path, "unpriced", "message", "none")
-
-
-def test_emit_billing_from_message_skips_missing_usage_metadata(tmp_path: Path) -> None:
-    run_billing(tmp_path, "missing_usage", "message", "none")
 
 
 @pytest.mark.parametrize(
@@ -94,27 +75,3 @@ def test_vendor_of_model_uses_registered_plugin_display_name(
     )
 
     assert vendor_of_model("acme-fast", catalog=model_catalog) == "acme ai"
-
-
-def test_emit_billing_event_is_noop_when_tracing_is_disabled(tmp_path: Path) -> None:
-    (tmp_path / ".env").write_text("MEIVA_TRACE_ENABLED=false\n")
-    run_billing(tmp_path, "disabled", "message", "none")
-
-
-def test_emit_billing_event_absorbs_tracing_failure(tmp_path: Path) -> None:
-    run_billing(tmp_path, "failure", "message", "none")
-
-
-@pytest.mark.parametrize("path", ["message", "durable"])
-@pytest.mark.parametrize("cached", [None, 0])
-def test_billing_distinguishes_unmetered_cache_from_reported_zero(
-    tmp_path: Path, path: str, cached: int | None
-) -> None:
-    run_billing(tmp_path, "cache_read", path, "none" if cached is None else str(cached))
-
-
-@pytest.mark.parametrize("path", ["message", "durable"])
-def test_fixed_now_computes_exact_start_time_ns_without_float_rounding_drift(
-    tmp_path: Path, path: str
-) -> None:
-    run_billing(tmp_path, "fixed_now", path, "none")

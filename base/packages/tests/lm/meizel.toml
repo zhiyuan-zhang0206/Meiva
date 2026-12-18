@@ -1,4 +1,1 @@
 exports = ["providers"]
-
-[uses]
-"test_lm_call.py" = ["providers"]

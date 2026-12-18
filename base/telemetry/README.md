@@ -1,88 +1,38 @@
 # Telemetry primitives
 
-`base/telemetry/` owns metrics, OTLP export, resource labels and durable event ingestion.
-Its component nodes describe the current contracts and implementation.
+`base/telemetry/` names the structured events a process writes and the process facts metered usage
+is stamped with. Nothing here exports anything off the machine: an event is one line of the
+process's own log ([logging](../log/docs/log.md)).
 
-## Documented components
+## Events
 
-- [Event contracts](events/docs/events.md) — the declared OTLP event vocabulary and payload schemas.
-- [Metrics](metrics/docs/metrics.md) — Metrics.
-- [OTLP export backend](otlp/docs/telemetry-otlp/telemetry-otlp.md) — OTLP export backend.
+`emit(category, event_name, *, level="info", agent_id=None, source="system",
+target_agent_id=None, attributes=None)` writes one log record through `base.log`. The record's
+message is the event name followed by its fields as one JSON object; its `extra` carries `event`,
+`event_category`, `event_source` and `event_attributes`, plus `agent_id` and `target_agent_id`
+when given (otherwise the record keeps the process's own `agent_id` binding), so the file sink serializes them with the rest of the
+record. An unknown `category` or `level`, or an empty name, raises `ValueError`: a call site states
+what it writes. There is no registry, queue, worker or exporter, so an event costs one logging
+call and nothing is lost when the process exits.
 
-## Ordinary event delivery lifecycle
+`report_sink_failure(sink, exc)` logs the first failure of a best-effort side path and every
+fiftieth after it, with the traceback, so a broken path is visible without flooding the log.
 
-`EventPipeline` owns the bounded queue, admission, one drain worker and its
-terminal result. Only that worker writes batches. `flush()` and `sync()` use
-independent FIFO receipts; the worker acknowledges each receipt after writing
-its preceding queued and held records. Every barrier has one finite deadline,
-including queue admission. Concurrent barriers cannot consume each other's ack.
-A completed receipt acknowledges worker processing; explicitly isolated sink
-failures remain independently reported rather than becoming a persistence ack.
+## Process facts
 
-`stop(timeout=5)` closes admission before requesting exit and joining the same
-worker within its deadline. Its stop request is outside the bounded event queue,
-so saturation cannot make stop block on a sentinel. A stuck writer leaves an
-explicit `DrainResult(status=DrainStatus.UNFINISHED, phase=...)` and a degraded diagnostic;
-ordinary records may be lost at process exit or land after the caller returns.
-No rescue writer is started. A later stop can observe late completion. The exit
-hook closes downstream sinks only after the event worker has finished.
+`bind_process_clock(now)` binds the clock a process stamps metered usage with, and `process_now()`
+reads it; reading an unbound clock raises rather than consulting the host clock a second time.
+`bind_process_clock_if_unbound(now)` binds only when nothing has (an SDK import inside a process
+that already chose its clock). `bind_process_agent(agent_id)` and `ambient_agent_id()` name the
+agent an exec child runs for, which the usage ledger attributes a row to. Both facts live in
+`process_state`, which a test fixture sets and restores.
 
-An unknown worker failure is reported immediately and retained with its original
-exception. Active `sync()`/`flush()` and the owner's `stop()` re-raise it rather
-than acknowledging delivery. Later ordinary producers keep the existing shedding
-contract. Explicit best-effort sink/exporter isolation remains in its existing
-seams and does not become a business failure.
+## Service logging
 
-These results describe the ordinary observation projection. Durable `audit_events`
-are committed in the producer's transaction before projection admission; SDK
-capture journals and participant sealing retain their independent durability
-contracts. An unfinished observation barrier is never a commit or seal receipt.
+`process_logging.init_gateway_process(name, *, machine_reader, image, home)` opens a long-running
+service's sinks (`base.log.process.start_process_logging`) and writes its `service_started` line.
 
-A process binding rejects another live or unfinished writer. A subsequent entry
-can bind its concrete writer only after the prior owner has stopped and joined;
-its original worker error is collected before replacement. Downstream exit
-cleanup still runs through the last concrete binding.
+## Tests
 
-The public `EventPipeline` resource lives in `delivery/pipeline.py`; construction starts
-its worker and requires the root's writer and the stream's clock. `build_pipeline(machine=..., home=..., now=...,
-otlp_enabled=..., otlp_endpoint=..., flush_interval_s=0.5, rng=...)` owns one lazy OTLP backend,
-the pipeline's only sink: Loki and Prometheus, behind the collector, are the only stores of a
-telemetry or log event. Nothing is written to Postgres or to a local event file, so a root hands
-the pipeline no database.
-
-`now` is the process clock the stream stamps with: the loss alarm of a saturated queue and the
-default timestamp of an event whose producer passed none. The root reads the clock once and hands it
-down, and `init_telemetry` binds it beside the pipeline (`process_state["now"]`), so the stream has one time source: a process that binds
-a stream but no clock raises at its first default-stamped event instead of reading the host clock a
-second time.
-The backend reads its machine eligibility only when enabled export is requested;
-no global machine identity or exporter is discovered. Its eligibility verdict is
-frozen within that backend, so independent attachment owners cannot share it. Controlled host/exec logging binds
-this actual writer through `init_telemetry(pipeline=..., machine_reader=...)`;
-All process entries supply the concrete writer. Emission in a process that binds no pipeline
-is dropped and reported once per process — rather than failing the write it observes — with
-the cause named in the line (`emission skipped: no producer`, then either "was given none" or
-"its client set holds no pipeline factory"); a client set without a factory answers through
-`NoPipelineFactoryError`, and only a producer failing for any other reason remains a sink failure
-with its traceback. Neither case constructs a database or worker. SDK ClientSet roots retain this
-constructor without invoking it until a selected event enqueues. Quiet sync and
-close never build it. Finite close retains an unfinished or failed writer for
-later observation, and an original worker failure propagates after other client
-cleanup. The exec child observes its owned writer before finalizing OTLP and
-forming a successful post-delivery outcome; attachments drain before detach.
-
-The host joins native resources before closing its constructed ClientSet writer
-and releasing settled ownership. A writer failure still permits bounded lease
-release, pool cleanup and pidfile removal. The first original native, boot or
-writer failure remains primary; later cleanup failures are attached as notes.
-Unfinished native resources retain the clients and pools until process exit.
-
-The concrete exporting pipeline exposes `defer_exports()`, `finalize_exports()`,
-`warmup_exports()` and `exports_deferred()`; writer-only test pipelines have no
-exporter. Stop joins the ordinary writer before closing its own exporter under
-the same deadline. An unfinished ordinary writer keeps its downstream resources;
-an unfinished exporter keeps the pipeline retained for later observation.
-Event producers may pass `machine_reader` to `emit()` or `prepare_event()` to
-attribute that event to their captured context without rebinding process logging.
-Missing names retain the hostname diagnostic dimension; invalid identity and
-unexpected reader defects propagate rather than selecting another identity.
+`tests/capture/event_capture.py` provides `capturing_events()` and the `emitted_events` fixture:
+a loguru sink that keeps every `emit()` record of the block as a `CapturedEvent`.

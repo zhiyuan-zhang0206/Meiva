@@ -181,7 +181,7 @@ def _craft_stateful_envelope(tmp_path: Path) -> Path:
                 "agent_id": None,
                 "context": _NO_AGENT_CONTEXT,
                 "timeout_s": 1.0,
-                "launch": {"machine": "probe-node", "otlp_endpoint": None, "settings": {}},
+                "launch": {"machine": "probe-node", "settings": {}},
                 "state_tag": tag,
                 "state_b64": base64.b64encode(blob).decode("ascii"),
             }

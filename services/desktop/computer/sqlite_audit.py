@@ -126,7 +126,7 @@ class SqliteAuditStore:
             )
             row_id = int(cur.lastrowid or 0)
         _chmod_sidecars(self.path)
-        self._emit_telemetry(event_type, agent_id, event_source, payload_dict, ts=ts_dt)
+        self._emit_telemetry(event_type, agent_id, event_source, payload_dict)
         return row_id
 
     @staticmethod
@@ -135,27 +135,11 @@ class SqliteAuditStore:
         agent_id: int,
         source: str,
         payload: dict[str, object],
-        *,
-        ts: datetime,
     ) -> None:
         try:
-            trace_id, span_id = telemetry.capture_trace_ids()
-            event = telemetry.Event(
-                ts=ts,
-                trace_id=trace_id,
-                span_id=span_id,
-                agent_id=agent_id,
-                machine="",
-                cluster="",
-                process=telemetry.process_name(),
-                category="audit",
-                event_name=event_type,
-                level="info",
-                source=source,
-                target_agent_id=None,
-                attributes=payload,
+            telemetry.emit(
+                "audit", event_type, agent_id=agent_id, source=source, attributes=payload
             )
-            telemetry.emit_prepared(event)
         except Exception as exc:
             logger.warning("[computer-mcp] non-blocking telemetry emit failed: {}", exc)
 

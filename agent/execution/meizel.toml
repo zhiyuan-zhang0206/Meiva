@@ -1,10 +1,9 @@
 exports = ["agent_traceback.py", "child.py", "parent_facts.py", "protocol.py", "tests"]
 
 [uses]
-"child.py" = ["agent_traceback.py", "delivery_plan.py", "protocol.py"]
-"delivery_plan.py" = ["result_kind.py"]
+"child.py" = ["agent_traceback.py", "protocol.py"]
 "protocol.py" = ["result_kind.py"]
-"tests" = ["child.py", "delivery_plan.py", "protocol.py", "result_kind.py"]
+"tests" = ["child.py", "protocol.py"]
 
 [external]
 "child.py" = "executes the agent-authored code of one execute_code call"
@@ -15,7 +14,6 @@ exports = ["agent_traceback.py", "child.py", "parent_facts.py", "protocol.py", "
 [purity]
 "__init__.py" = "strict"
 "agent_traceback.py" = "strict"
-"delivery_plan.py" = "strict"
 "result_kind.py" = "strict"
 
 [roots]

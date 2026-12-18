@@ -52,46 +52,6 @@
       "comparison": "time.monotonic() - started >= N"
     },
     {
-      "path": "base/telemetry/otlp/tests/test_trace_arm.py",
-      "function": "test_stop_observes_one_real_worker_without_holding_its_completion_lock",
-      "comparison": "time.monotonic() - before < N"
-    },
-    {
-      "path": "base/telemetry/tests/_emitter_lifecycle_child.py",
-      "function": "unreleasable_writer",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "base/telemetry/tests/capture/trace_lifecycle_child.py",
-      "function": "observe_running_shutdown",
-      "comparison": "time.monotonic() - before < N"
-    },
-    {
-      "path": "base/telemetry/tests/otlp/test_otlp_worker_lifecycle.py",
-      "function": "test_blocked_sdk_init_stays_owned_after_finite_stop",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "base/telemetry/tests/otlp/test_otlp_worker_lifecycle.py",
-      "function": "test_close_time_gate_fault_raises_after_the_finite_observation",
-      "comparison": "time.monotonic() - started >= N"
-    },
-    {
-      "path": "base/telemetry/tests/otlp/test_otlp_worker_lifecycle.py",
-      "function": "test_sdk_flush_does_not_block_observing_caller",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "base/telemetry/tests/otlp/test_otlp_worker_lifecycle.py",
-      "function": "test_zero_timeout_stage_one_leaves_the_exporter_untouched",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "base/telemetry/tests/test_emitter_lifecycle.py",
-      "function": "test_sync_deadline_expires_in_marker_while_every_slot_is_taken",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
       "path": "base/tests/config/env/test_file_lock_bounded.py",
       "function": "test_a_second_process_waits_for_the_first",
       "comparison": "waited >= N"

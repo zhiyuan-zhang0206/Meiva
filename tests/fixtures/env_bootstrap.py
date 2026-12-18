@@ -235,9 +235,7 @@ os.environ["MEIVA_TRANSPORT_ENCRYPTION"] = "overlay"
 # collector on the CI runner's host), polluting prod Loki/Prometheus with CI
 # test agents (task #1201: distinct agents 1d 76 -> 131). Set in the
 # ENVIRONMENT (not only on the settings singleton) exactly because the leak
-# was in subprocesses. The OTLP-specific tests
-# (base/telemetry/tests/otlp/test_telemetry_otlp.py) re-enable the flag and install
-# in-memory providers where the path is under test.
+# was in subprocesses.
 os.environ["MEIVA_TELEMETRY_OTLP_ENABLED"] = "false"
 os.environ["OTEL_PYTHON_SDK_INTERNAL_METRICS_ENABLED"] = "false"
 

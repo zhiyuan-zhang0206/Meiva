@@ -4,7 +4,7 @@
 The SDK `Installation` retains that owner. Installed synchronous, asynchronous and
 dynamic MCP recorders carry it explicitly into low-level metering and emission;
 those entry points require their caller's owner, including a direct `emit()`.
-No module cache, current-context registry or event pipeline supplies it.
+No module cache or current-context registry supplies it.
 `telemetry.py` admits each public SDK entry with one policy snapshot before its body
 executes. The final `sdk_call` emission uses that same snapshot: a refresh during
 the call cannot replace its policy or mask the SDK's return, exception or cancellation.
@@ -41,8 +41,7 @@ raises on every subsequent read until a successful refresh provides a valid
 snapshot. A failed read can still trigger a refresh when due; a later outage
 cannot clear an already-recorded error.
 
-Refresh diagnostics use the existing no-emitter logger path; they do not start
-an event pipeline to report policy failures. The fixed lazy import of local capture
+Refresh diagnostics are ordinary log lines. The fixed lazy import of local capture
 admission must succeed before the SDK body: import, configuration and code errors propagate to
 the caller instead of permitting an uncaptured operation. An absent participant
 is a normal no-op supplied by the execution's explicit owner; no import-failure

@@ -1,7 +1,5 @@
 exports = ["lm_process.py", "fake_provider.py"]
 
 [uses]
-"_billing_child.py" = ["billing_sensors.py", "invoke_billing.py"]
-"lm_process.py" = ["_billing_child.py", "_fail_fast_child.py"]
+"lm_process.py" = ["_fail_fast_child.py"]
 "test_call_fail_fast.py" = ["lm_process.py"]
-"test_lm_billing.py" = ["lm_process.py"]

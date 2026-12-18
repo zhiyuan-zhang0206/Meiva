@@ -41,13 +41,10 @@ from agent.execution.protocol import (
     write_result,
 )
 from agent.execution.tests.launch import exec_launch
-from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.paths import meiva_home
-from base.telemetry.tests.capture.event_capture import EmittedEvents
-from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
+from base.log.tests.log_records import LogRecords
 from meiva.tests.fixtures.pin_agent import exec_context
 
 _NOW = datetime(2026, 10, 27, 12, 0, tzinfo=UTC)
@@ -158,37 +155,23 @@ def test_request_envelope_round_trip(tmp_path: Path) -> None:
 
 
 def test_request_envelope_transfers_emit_size_and_serialize_time(
-    tmp_path: Path, machine_identity: MachineIdentityReader, emitted_events: EmittedEvents
+    tmp_path: Path, loguru_records: LogRecords
 ) -> None:
-    """Request writes and reads record the final envelope size and their own
-    serialization cost in the event stream."""
-    from base.log import logger
-    from base.telemetry.process_logging import add_event_sink
-
-    sink_id = add_event_sink(
-        home=meiva_home(),
-        process="test-exec-envelope",
-        producer=emitted_events.producer,
-        machine_reader=machine_identity.name,
+    """Request writes and reads log the final envelope size and their own serialization cost."""
+    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    write_request(
+        path,
+        code="print('hi')",
+        context=_context_description(7),
+        timeout_s=1.0,
+        state=_make_state_dump(),
+        incarnation=None,
+        launch=exec_launch(),
     )
-    try:
-        with logger.contextualize(agent_id=7):
-            path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
-            write_request(
-                path,
-                code="print('hi')",
-                context=_context_description(7),
-                timeout_s=1.0,
-                state=_make_state_dump(),
-                incarnation=None,
-                launch=exec_launch(),
-            )
-            _, report = read_request_deferring_report(path)
-            report()
-    finally:
-        logger.remove(sink_id)
+    _, report = read_request_deferring_report(path)
+    report()
 
-    events = [event.attributes for event in emitted_events.named("exec_envelope")]
+    events = loguru_records.extras(event="exec_envelope")
     assert len(events) >= 2
     request_events = [event for event in events if event["envelope"] == "request"]
     by_op = {str(event["op"]): event for event in request_events}
@@ -219,9 +202,7 @@ def test_request_envelope_without_state(tmp_path: Path) -> None:
 
 
 def test_request_envelope_carries_the_launch_block(tmp_path: Path) -> None:
-    launch = ExecLaunch(
-        machine="node-a", otlp_endpoint="http://127.0.0.1:4318", settings={"llm_model": "m"}
-    )
+    launch = ExecLaunch(machine="node-a", settings={"llm_model": "m"})
     path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
     write_request(
         path,

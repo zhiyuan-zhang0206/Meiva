@@ -27,7 +27,6 @@ _PROCESS_LOGGING = Path(__file__).with_name("_process_logging_child.py")
     ("role", "filename", "service_started"),
     [
         ("subprocess", "agent-17.log", False),
-        ("cli", "cli-watchdog-update.log", False),
         ("gateway", "restarter.log", True),
         ("default-gateway", "gateway.log", True),
         ("cross-role", "restarter.log", True),
@@ -50,7 +49,7 @@ def test_process_logging_opens_each_sink_once(
     records = result["files"][filename]
     assert sum(record["message"] == "idempotency-probe" for record in records) == 1
     assert child.stderr.count("idempotency-probe") == (0 if role == "subprocess" else 1)
-    _assert_process_events(result["events"], role, filename, service_started)
+    _assert_service_started(records, filename, service_started)
 
 
 # meiva:note
@@ -60,7 +59,6 @@ def test_process_logging_opens_each_sink_once(
     ("role", "filename"),
     [
         ("subprocess", "agent-17.log"),
-        ("cli", "cli-watchdog-update.log"),
         ("gateway", "restarter.log"),
         ("default-gateway", "gateway.log"),
     ],
@@ -87,19 +85,17 @@ def test_the_log_file_follows_the_home_the_entry_hands_in(
     assert list((ambient / "logs").glob("*.log")) == []
 
 
-def _assert_process_events(
-    events: list[dict[str, Any]], role: str, filename: str, service_started: bool
+def _assert_service_started(
+    records: list[dict[str, Any]], filename: str, service_started: bool
 ) -> None:
-    starts = [event for event in events if event["name"] == "service_started"]
+    starts = [record for record in records if record["extra"].get("event") == "service_started"]
     assert len(starts) == int(service_started)
     if service_started:
-        attributes = starts[0]["attributes"]
-        assert attributes["name"] == filename.removesuffix(".log")
-        assert attributes["sha"] == "test-image"
-        assert attributes["host"] == "test-host"
-        assert attributes["pid"] > 0
-    probes = [event for event in events if event["attributes"].get("msg") == "idempotency-probe"]
-    assert len(probes) == (0 if role == "subprocess" else 1)
+        extra = starts[0]["extra"]
+        assert extra["name"] == filename.removesuffix(".log")
+        assert extra["sha"] == "test-image"
+        assert extra["host"] == "test-host"
+        assert extra["pid"] > 0
 
 
 def test_file_sink_rotates_and_expires(tmp_path: Path) -> None:

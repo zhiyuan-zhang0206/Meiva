@@ -178,17 +178,9 @@ def _note_skill_read(skill_identifier: str) -> None:
 
 def _record_skill_invoked(skill: Skill) -> None:
     """Record that this agent read this skill's SKILL.md: one `skill_invoked` audit event
-    at the `"loaded"` depth (the only depth the producer writes), written at the
-    moment of the file read through the audit-event path (`audit_events` row in
-    Postgres, then the unified stream). Nothing is buffered or deduplicated in
-    this process: every SKILL.md read is one event, and the consumer
-    (`meiva_self_evolution`'s `_skills_touched`) reads the set of skills, not row
-    counts. Skipped outside an agent process (no identity to attribute to) and in a
-    context whose clients carry no database handle factory.
-
-    Attribution must never take an agent down, so the write is the *reported*
-    kind: a failed write logs an error with its traceback and emits an
-    `audit_write_failed` anomaly event instead of raising.
+    at the `"loaded"` depth, written to the process log at the moment of the file read.
+    Every SKILL.md read is one event. Skipped outside an agent process (no identity to
+    attribute to) and in a process with no bound context.
     """
     from meiva.sdk_surface.agent_identity import require_agent_id
 
@@ -201,22 +193,19 @@ def _record_skill_invoked(skill: Skill) -> None:
     if context is None:
         return
 
-    from base.telemetry import emit_prepared
-    from base.telemetry.audit_events import SkillInvokedPayload, prepare_event_log
+    from base import telemetry
+    from base.api_contracts.caller_identity import caller_payload
 
-    machine = context.machine
-    event = prepare_event_log(
-        event_type="skill_invoked",
+    telemetry.emit(
+        "audit",
+        "skill_invoked",
         agent_id=agent,
         source="self",
-        machine_reader=None if machine is None else machine.name,
-        payload=SkillInvokedPayload(
-            skill=skill["name"],
-            identifier=identifier(skill),
-            invocation_depth="loaded",
-        ).model_dump(),
+        attributes=caller_payload(
+            "self",
+            {"skill": skill["name"], "identifier": identifier(skill), "invocation_depth": "loaded"},
+        ),
     )
-    emit_prepared(event, producer=context.clients.event_producer())
 
 
 def __getattr__(name: str) -> SkillProxy | Namespace:

@@ -25,8 +25,7 @@ from base.api_contracts.usage import UsageLedgerWriteError
 from base.lm.catalog import ModelCatalog
 from base.lm.usage import UsageOptions, log_usage_from_message
 from base.lm.usage.reporting import FAILURE_REPORT_EVERY, should_report
-from base.telemetry import process_now
-from base.telemetry.delivery.reporting import report_sink_failure
+from base.telemetry import process_now, report_sink_failure
 
 __all__ = ["DIRECT_USAGE_KIND", "LlmUsageMeter", "install_usage_meter", "unmeter"]
 

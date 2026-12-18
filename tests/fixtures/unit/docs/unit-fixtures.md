@@ -55,7 +55,7 @@ protocol and its minimal context/client-close contracts are defined and exported
 by `identity_restore`; the real SDK module satisfies the writable slot directly. The root identity and metering guards depend on ordinary fixture
 overrides (`sdk_identity`, `sdk_metering`); their defaults carry no SDK state.
 Each test assembles its SDK root from the prepared `process_config` and its
-explicit `machine_identity`. The context, lazy DB factory and event pipeline
+explicit `machine_identity`. The context and lazy DB factory
 borrow that same machine owner. Repinning changes agent identity while borrowing
 those clients, machine and clock. Teardown closes the owned ClientSet after the
 identity and recorder guards finish, then restores the preceding context.

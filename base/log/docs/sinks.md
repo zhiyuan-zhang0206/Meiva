@@ -2,14 +2,14 @@
 
 The sinks [logging](log.md)'s `init_*` entry points assemble per
 process type. `base/log/sinks.py` owns the file-sink mechanics and the stdlib
-interception; the event-pipeline sink stays in `base/log/process.py`.
+interception. Every sink writes on the machine that logged: nothing is exported.
 
-## Three sink types
+## Sink types
 
 - **stderr**: human-readable colored format `_HUMAN_FORMAT` (`time level a=agent_id message`), aligned with terminal scrollback habits — **not logfmt**.
 - **File**: JSONL (`serialize=True` serializes the entire record as a single JSON line), rotated at 100MB / kept for 7 days (`_add_file_sink`). Without rotation `gateway.log` once grew to ~900MB.
 - **Flat JSON file** (`add_flat_json_sink`): one flat JSON object per line, for a process that owns its file alone; the agent host writes `<host home>/logs/host.jsonl` with it. See [the flat JSON file](#the-flat-json-file).
-- **Unified event pipeline**: `_event_sink` derives each INFO+ record to an event and enqueues it into `base/telemetry` (bounded queue + drain thread). The emitter exports each batch over OTLP (its only sink) (unified schema: `ts / trace_id / span_id / agent_id / machine / cluster / process / category / event_name / level / source / target_agent_id / attributes`), with `trace_id`/`span_id` captured from the active OTel span at enqueue time (turn_span correlation). `event` value priority: `extra["event"]` → `"log"` (`label=` is plain payload and never names an event). `payload` = extra minus dedicated columns + `msg` (original text); when `logger.opt(exception=True)` is used, automatically merges traceback / exception_type / exception_value into payload (with a guard to distinguish real exceptions from loguru's empty RecordException `NoneType: None`). `source` = `extra["source"]` (default `"system"`).
+- A structured event (`base.telemetry.emit`) is an ordinary record: its `extra` carries `event`, `event_category`, `event_source` and `event_attributes`, and the file sink serializes them with the rest of the record.
 
 ## The flat JSON file
 
@@ -70,7 +70,7 @@ subprocesses share.
     neither the `diagnose` forcing nor the redaction patcher, and no runtime hook
     sees it after startup — and refuses one without a literal `diagnose=False`,
     `add_sink`'s own call included.
-- **stderr opens first.** `init_gateway_process` and `init_cli_process` open
+- **stderr opens first.** `init_gateway_process` opens
   it before importing `base.paths`, because that import builds Settings, and
   the build logs (a runner continuing on a stale bootstrap snapshot warns).
   Fresh executable roots call `prepare_process_logging()` before configuration
@@ -79,7 +79,7 @@ subprocesses share.
 
 ## Stdlib interception
 
-`_StdlibInterceptHandler` routes records from stdlib `logging.getLogger(...)` into loguru sinks (many services historically used stdlib logging), otherwise their lines would only appear on stderr and not enter the event stream. Installed on the root logger; `psycopg.pool` recycling noise is gated to ERROR. `uvicorn.access`, `httpx` and `httpcore` (`HTTP_CLIENT_LOGGER_NAMES`) are gated to WARNING in every process that installs the intercept: httpx writes one INFO line per request, which was 93% of a host's stderr file before the gate.
+`_StdlibInterceptHandler` routes records from stdlib `logging.getLogger(...)` into loguru sinks (many services historically used stdlib logging), otherwise their lines would only appear on stderr and not reach the log file. Installed on the root logger; `psycopg.pool` recycling noise is gated to ERROR. `uvicorn.access`, `httpx` and `httpcore` (`HTTP_CLIENT_LOGGER_NAMES`) are gated to WARNING in every process that installs the intercept: httpx writes one INFO line per request, which was 93% of a host's stderr file before the gate.
 
 ## Logging fixture restoration
 
@@ -93,14 +93,14 @@ descendants' effective-level caches. An unchanged logger needs no reset: each
 unconditional `setLevel` would clear the caches of every logger in the process.
 
 Process initialization tests run each role in a fresh interpreter and inspect actual
-JSONL files, stderr and event records. Repeated calls produce one record per sink
-and no additional queue worker; cross-role calls share the process guard. Rotation
+JSONL files and stderr. Repeated calls produce one record per sink
+and no additional thread; cross-role calls share the process guard. Rotation
 and retention tests use real files.
 
 ## Redaction before the handlers
 
 `base/log/redaction.py` installs one process-wide loguru patcher — as the core patcher, so it runs
-before every handler and the three sink types below all see the same masked record. It masks a
+before every handler and every sink type above sees the same masked record. It masks a
 record on its way to disk only: the caller's own objects are unchanged.
 
 It has one rule: a value handed to the log call as a structured field (`record["extra"]`), or
@@ -113,14 +113,8 @@ The patcher is installed by the seams that open a process's sinks (`start_proces
 `init_subprocess_logger`), not by each sink. It must not reach the caller: what an agent's code
 printed is evidence the agent and its logs have to agree on.
 
-Embedded CLI commands own the sinks installed during their logging initialization.
-Command shutdown removes those sinks before the caller closes captured stderr;
-subsequent invocations can initialize again. An already initialized daemon retains
-ownership of its sinks when it invokes a CLI command.
-
 `release_process_logging` removes the sinks this process's `start_process_logging` or
 `init_subprocess_logger` opened and
 re-arms the initialization guard. A process that opened them keeps them until it exits; an
 embedded caller that holds no release of its own (a test running a schedule round, whose
-`init_gateway_process` drops it) uses this one. The event sink `add_event_sink` registers is released
-apart, by `release_event_sink` in `base.telemetry.process_logging`.
+`init_gateway_process` drops it) uses this one.

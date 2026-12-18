@@ -11,10 +11,7 @@ liveness payload. The wrapper resolves no home of its own, and the probes that
 check an answering daemon's home take the one they expect as an argument. Unknown
 routes return 404; configured bearer authentication precedes explicit route
 execution; unauthenticated health responses contain no secrets. Parsing and
-body limits remain shared rather than independently reimplemented. Agent-ops
-supplies an OpenTelemetry tracer. For authorized routes, the transport extracts
-W3C Trace Context and opens a server span around dispatch. Health probes stay
-outside the traced routes.
+body limits remain shared rather than independently reimplemented.
 
 A route answers bytes held in memory or a `FileBody`: an open file handle and the
 number of bytes to send from its current position. The transport reads such a body
