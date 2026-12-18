@@ -458,37 +458,26 @@ input is marked `flaky` or declared under `[test-cache]` in `meizel.policy.toml`
   only when `recorded > 0`. FULL runs require every shard to pass before publishing whole-file
   records because pytest-split distributes cases from the same file across shards.
 
-## Skipping e2e for changes outside the e2e inputs
+## Running the Node gateway tests on a pull request
 
-e2e is the integration net for product behavior, and an incremental pull request does not run
-it: the full Playwright matrix runs on every Release Train (`release-gate.yml`) and on a manual
-`workflow_dispatch` run of CI. `classify change` sets `skip_e2e` from `scripts/ci/e2e_scope.py`,
-and the four e2e checks (`e2e shard`, `e2e hosted`, `e2e env guard (serial)`,
-`e2e (Playwright happy path)`) are skipped, which counts as satisfied for the required checks,
-only when all of these hold:
+`Node gateway and browser tests` starts the real host runtime and `python -m cli` as child
+processes, so the code it exercises is not in its own imports. The selector follows the launch: a
+literal `python -m package` runs `package/__main__.py`, and that file's imports are dependencies of
+the test (`scripts/ci/test_impact.py`). A pull request therefore runs the job exactly when its
+selected subset holds one of the tests the job runs (`PATTERNS` in
+`scripts/ci/node_gateway_scope.py`), and no list of paths is kept.
 
-- the event is a pull request;
-- test selection is enforced and its decision is non-empty - a frontend-only pull request passes
-  `FRONTEND_ONLY`, and an empty decision, as after a selector failure, keeps e2e;
-- at least one path changed;
-- no changed path is an e2e input: `tests/e2e/`, `.github/ci-image/`,
-  `.github/workflows/ci.yml`, `scripts/ci/e2e_scope.py`,
-  `tests/harness/test_env_guard_canary.py` or `tests/harness/test_home_isolation.py`;
-- none of the changed paths is reached by the e2e suite's own import closure
-  (`e2e_reached_unit_tests`); that walk fails closed, so a file or an import form it cannot
-  understand keeps e2e.
+`classify change` sets `node_gateway` from that script. The job runs on a pull request when
 
-What the change is does not enter the decision. A diff that only edits unit tests, a
-`meizel.toml`, prose under `docs/`, and a product module whose function bodies changed all skip
-e2e alike, because none of them reaches an e2e job. The rule does not ask "could e2e observe
-this change": the net for a pull request's behavior is the scheduled full matrix, not a
-per-diff judgment. The strict-module interface fingerprint that used to answer that question
-here was deleted with the rest of that path in #6052; test selection had already stopped
-consulting it in #8250, and the cutoff argument had stopped reaching this rule in #8091.
+- the pull request changes backend code, and
+- the selection is not a bounded subset (test selection in shadow mode, a decision other than
+  `SELECTED`, or a selector that failed - an empty decision), or the selected subset names one of
+  those tests.
 
-The head ref is never read: a pull request on any branch is judged by its diff alone.
-`scripts/ci/tests/test_e2e_scope.py` pins the rule, the workflow wiring, the e2e import
-reachability walk, and the root manifest isolation of `tooling` packages.
+A frontend-only or documentation-only pull request skips the job, which counts as satisfied for the
+required checks. A push, a schedule or a manual run always runs it. `e2e gate` reports the outcome
+under the name to require. `scripts/ci/tests/test_node_gateway_scope.py` pins the rule and holds the
+workflow's pytest patterns to `PATTERNS`.
 
 ## Selection modes and artifacts
 
