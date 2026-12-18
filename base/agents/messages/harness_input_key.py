@@ -83,27 +83,6 @@ def handed_input_keys(row_id: int, payload: Mapping[str, object] | None) -> tupl
 
 # meiva:link agent/graph/docs/harness-foreground.md
 EXTERNAL_ACCEPTED_INPUTS: Final = "external_accepted_inputs"
-INPUT_WATERMARK_FIELD: Final = "external_input_watermark"
-_RETRY_SUFFIX = ":retry:"
-
-
-def external_wire_input_key(row_id: int, payload: Mapping[str, object] | None) -> str:
-    key = row_input_key(row_id, payload)
-    previous = (
-        payload.get(INPUT_WATERMARK_FIELD)
-        if payload and EXTERNAL_ACCEPTED_INPUTS in payload
-        else None
-    )
-    if isinstance(previous, int) and not isinstance(previous, bool) and previous > 0:
-        return f"{key}{_RETRY_SUFFIX}{previous}"
-    return key
-
-
-def external_preparation_key(key: str) -> str:
-    logical, retry, watermark = key.rpartition(_RETRY_SUFFIX)
-    if retry and logical.startswith("inbound-") and watermark.isascii() and watermark.isdecimal():
-        return logical
-    return key
 
 
 def external_input_is_confirmed(

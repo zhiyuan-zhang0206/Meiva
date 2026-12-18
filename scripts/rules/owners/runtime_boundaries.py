@@ -59,10 +59,7 @@ def _direct_usage(fact: Fact) -> bool:
         return True
     if fact.dst != _USAGE + "__init__.py":
         return False
-    sync_emitters = {"log_usage_fields", "log_usage_from_message"}
-    if fact.src == "gateway/agents/reply_suggestion/service.py":
-        sync_emitters.remove("log_usage_from_message")
-    return bool(sync_emitters.intersection(fact.names))
+    return bool({"log_usage_fields", "log_usage_from_message"}.intersection(fact.names))
 
 
 def _execution_boundary(fact: Fact) -> str | None:

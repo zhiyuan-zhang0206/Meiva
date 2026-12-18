@@ -57,7 +57,6 @@ DIRECT_URL_PATTERNS = (
 __all__ = [
     "EDITABLE_DIST_INFO_GLOB",
     "EDITABLE_PTH_NAME",
-    "clear_editable_install_cache",
     "current_interpreter_source_root",
     "editable_console_script_violations",
     "editable_direct_url_paths",
@@ -127,12 +126,6 @@ def _read_editable_install(source_root: Path) -> EditableReadings:
         pointers_missing=sorted_paths(path for path in expected if not _path_exists(path)),
         pointers_without_metadata=pointers_without_metadata(pointer_paths, metadata_paths),
     )
-
-
-# meiva:note
-# Clear cached editable install readings.
-def clear_editable_install_cache() -> None:
-    _read_editable_install.cache_clear()
 
 
 # meiva:note

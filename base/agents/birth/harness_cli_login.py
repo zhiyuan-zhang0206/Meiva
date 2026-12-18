@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import subprocess
 from collections.abc import Callable, Mapping
@@ -23,7 +22,6 @@ from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import harness_child_path, locate_harness_binary
-from base.lm.harness.engine import CredentialAuthority
 
 
 @dataclass(frozen=True)
@@ -262,24 +260,3 @@ def verified_credential_revision(
     if not _verify_login(harness, home=home, environ=environ, now=now, runner=runner):
         return None
     return revision if current() == revision else None
-
-
-def credential_authority(
-    harness: Harness, *, home: Path, environ: Mapping[str, str], now: Callable[[], datetime]
-) -> CredentialAuthority:
-    async def revision() -> str | None:
-        return await asyncio.to_thread(
-            current_credential_revision, harness, home=home, environ=environ, now=now()
-        )
-
-    async def verify(previous: str | None) -> str | None:
-        return await asyncio.to_thread(
-            verified_credential_revision,
-            harness,
-            home=home,
-            environ=environ,
-            previous=previous,
-            now=now(),
-        )
-
-    return CredentialAuthority(revision, verify)

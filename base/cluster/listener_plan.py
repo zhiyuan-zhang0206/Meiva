@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Sequence
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from ipaddress import ip_address
 
@@ -130,22 +129,6 @@ def reconcile_strict_listeners(
             "a listener that neither psutil nor lsof could attribute to a pid"
         )
     return list(lsof_pids)
-
-
-# meiva:note
-# Wildcard bind addresses (`0.0.0.0`, `::`, `*`) in the socket table cover
-# every host interface, including the machine's declared reachable address.
-def public_listener_bound(
-    bind_addresses: Sequence[str],
-    reachable_host: str,
-    listener_addresses: AbstractSet[str],
-) -> bool:
-    if list(bind_addresses) == ["127.0.0.1"]:
-        return True
-    if not listener_addresses:
-        return False
-    wildcard = bool(listener_addresses & {"0.0.0.0", "::", "*"})  # noqa: S104
-    return wildcard or reachable_host in listener_addresses
 
 
 @dataclass(frozen=True)

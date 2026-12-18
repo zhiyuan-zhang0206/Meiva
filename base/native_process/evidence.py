@@ -9,9 +9,3 @@ Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 class EvidenceModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-
-class ExpectedProcess(EvidenceModel):
-    pid: int = Field(gt=0)
-    create_time: float = Field(gt=0, allow_inf_nan=False)
-    starttime: int | None = Field(default=None, gt=0)

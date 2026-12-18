@@ -47,10 +47,6 @@ def format_utc_ms(value: datetime) -> str:
     return truncate_utc_ms(value).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def parse_utc_ms(value: str) -> datetime:
-    return truncate_utc_ms(datetime.fromisoformat(value))
-
-
 def _check_timestamp(value: str) -> str:
     _ = datetime.fromisoformat(value)
     return value
@@ -277,9 +273,6 @@ class RuntimeTimingBody(BaseModel):
     type: Literal["timing_amendment"] = "timing_amendment"
     related_source_key: SourceKey
     duration_ms: int = Field(strict=True, ge=0, le=MAX_SEQ)
-
-
-EXECUTION_FAULT_REASON = "An unexpected error interrupted this turn."
 
 
 class RuntimeFaultBody(BaseModel):

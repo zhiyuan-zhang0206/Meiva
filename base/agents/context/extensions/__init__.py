@@ -32,7 +32,6 @@ class SectionFn(Protocol):
 
 
 HookPoint = Literal["before_turn"]
-HOOK_POINTS: tuple[HookPoint, ...] = ("before_turn",)
 
 
 # meiva:note

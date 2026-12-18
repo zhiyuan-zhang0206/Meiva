@@ -3,15 +3,9 @@ from __future__ import annotations
 from pydantic import Field
 
 from base.config.base import EnvSettings
-from base.config.domains.daemon.personal_dream_fields import PersonalDreamFields
-from base.config.domains.daemon.workspace_hygiene_fields import WorkspaceHygieneFields
 
 
-class DaemonSettings(
-    PersonalDreamFields,
-    WorkspaceHygieneFields,
-    EnvSettings,
-):
+class DaemonSettings(EnvSettings):
     host_max_concurrent_turns: int = Field(
         title="Maximum concurrent agent turns per host",
         default=0,

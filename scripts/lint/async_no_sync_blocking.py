@@ -86,7 +86,6 @@ LIBRARY_BLOCKING_NAMES = {
 REPO_BLOCKING_HELPERS = {
     # DB helpers (sync database access on a fresh connection)
     "process_provider_keys",
-    "write_fields",
     # sync ops (subprocess / .env)
     # process / session backends
     "kill_session",

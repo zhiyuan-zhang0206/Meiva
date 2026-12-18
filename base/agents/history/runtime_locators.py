@@ -25,9 +25,7 @@ RecordHarness = Literal["claude_code", "codex", "antigravity"]
 
 # meiva:link base/agents/history/docs/range-read-contracts.md
 MAX_BODY_BATCH = 128
-RECORD_BODY_WIRE_VERSION = 1
 RecordBodyWireVersion = Annotated[Literal[1], BeforeValidator(require_integer_version)]
-RECORD_BODY_CAPABILITY = "runtime_record_body_versions"
 
 
 def _canonical(value: object) -> bytes:
@@ -105,33 +103,6 @@ class RecordBodyBatch(RecordBodyRange):
     @model_validator(mode="after")
     def check_scope(self) -> Self:
         validate_record_locators(self.locators, floor=self.floor, sealed_end=self.sealed_end)
-        return self
-
-
-class NativeBodyLocator(BodyIdentity):
-    position: Position
-    block: Position
-    anchor: Digest
-
-
-class NativeBodyBatch(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    agent_id: AgentId
-    epoch: Epoch
-    checkpoint_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
-    floor: Position
-    sealed_end: Position
-    locators: tuple[NativeBodyLocator, ...] = Field(min_length=1, max_length=MAX_BODY_BATCH)
-
-    @model_validator(mode="after")
-    def check_scope(self) -> Self:
-        if any(not self.floor <= row.position < self.sealed_end for row in self.locators):
-            raise ValueError("A native locator is outside the sealed extent")
-        if len({row.seq for row in self.locators}) != len(self.locators) or len(
-            {row.source_key for row in self.locators}
-        ) != len(self.locators):
-            raise ValueError("Repeated event identity in body batch")
         return self
 
 

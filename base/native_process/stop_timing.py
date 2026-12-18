@@ -11,11 +11,6 @@ from __future__ import annotations
 # uncancellable and stops waiting (services/agent_runner/agent_host/dispatcher.py).
 CANCEL_UNWIND_TIMEOUT_S = 5.0
 
-# Ceiling on reading the stuck agents' activity clocks to enrich that report
-# (services/agent_runner/agent_host/dispatcher.py). Small on purpose: diagnostic enrichment
-# of a report already worth emitting without it, and the DB may be exactly what
-# a wedged turn is stuck on.
-CLOCK_READ_TIMEOUT_S = 2.0
 
 # meiva:note
 # How long a SIGTERMed agent-host waits for its running turns to end at the restart each
@@ -59,11 +54,6 @@ HOST_STOP_CEILING_S = 50.0
 # running at the deadline is named at ERROR and cancelled.
 OPS_DRAIN_S = 15.0
 
-# meiva:note
-# The longest an ops server's whole SIGTERM exit may run: the drain, then the pool, the event
-# pipeline and the server close, which carry no bound of their own. The roster declares it as
-# the unit's stop ceiling, so root's TERM window derives from it.
-OPS_STOP_CEILING_S = 25.0
 
 # meiva:note
 # Root's TERM window for a unit that declares a shutdown ceiling is that ceiling plus this

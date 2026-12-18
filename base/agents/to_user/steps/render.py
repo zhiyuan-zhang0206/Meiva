@@ -10,17 +10,6 @@ USER_MESSAGE_STEPS_REMINDER = (
     "(mark `blocked` with a short `blocked_reason`). Do not update it on every tool call."
 )
 
-FOCUS_STEER_REMINDER = (
-    "The user is currently viewing your progress. If you are working on a multi-step task, "
-    "call `meiva.ui.set_steps(...)` to sync your current high-level steps and status "
-    "(use `blocked` with `blocked_reason` for any cross-turn wait)."
-)
-
-TURN_END_UNCLOSED_STEPS_REMINDER = (
-    "Your progress checklist still has step(s) marked `in_progress` as this turn ends. "
-    "Call `meiva.ui.set_steps(...)` to mark finished steps `done`, or mark paused work `blocked` "
-    "with a concise `blocked_reason` stating what external event or decision you are waiting on."
-)
 
 STEPS_COMPACT_REMINDER = (
     "If you maintain a progress checklist via `meiva.ui.set_steps(...)`, make sure finished "

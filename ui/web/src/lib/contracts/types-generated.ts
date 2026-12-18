@@ -876,14 +876,6 @@ export interface components {
             battery_charging?: boolean | null;
             battery_remaining_min?: number | null;
         };
-        RetryLaunchAccepted: {
-            agent_id: number;
-            prior_attempt_id: string;
-            launch_attempt_id: string;
-            accepted_at: string;
-            accepted: true;
-            execution_observed: false;
-        };
         RosterNodeState: {
             watermark: string | null;
             liveness_state: components["schemas"]["LivenessState"];

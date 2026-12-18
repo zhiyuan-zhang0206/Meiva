@@ -289,23 +289,6 @@ def session_credential_keys() -> frozenset[str]:
     return SESSION_CREDENTIAL_KEYS
 
 
-@lru_cache(maxsize=1)
-def launch_input_keys() -> frozenset[str]:
-    """The env keys a root generation's launch digest binds, and nothing else.
-
-    Declared launch inputs: the host-scope settings (MEIVA_HOME, machine
-    identity, health ports, the admitted service PATH), PATH and VIRTUAL_ENV as
-    the delivery rebuilds them from the runtime. The ambient host facts `child_env`
-    copies from whoever launched it (display, HOME/USER/LOGNAME, temp dirs,
-    proxy) are not: a service manager injects its own —
-    systemd `User=` sets USER and LOGNAME, launchd adds TMPDIR — so an observer
-    running with the fixed stage environment would name a different generation
-    for the same launch. Positive list: a key a delivery adds later stays out
-    of the digest until it is declared here.
-    """
-    return _scope_aliases("host") | {MEIVA_HOME_ENV} | _OS_CANONICAL_KEYS
-
-
 # ── Projections ──
 
 

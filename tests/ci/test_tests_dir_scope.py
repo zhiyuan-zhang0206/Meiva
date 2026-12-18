@@ -272,7 +272,7 @@ def _hook_selects(hook_id: str, path: str) -> bool:
         ("types-codegen-fresh", "gateway/routers/agents.py", False),
         ("types-codegen-fresh", "scripts/codegen/web_schemas/agents.py", True),
         ("types-codegen-fresh", "gateway/agents/tests/test_x.py", False),
-        ("types-codegen-fresh", "base/api_contracts/contracts.py", True),
+        ("types-codegen-fresh", "base/api_contracts/config.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),
         ("types-codegen-fresh", "ops/cluster_status/tests/test_x.py", False),
         ("config-lite-table-fresh", "base/config/base.py", True),

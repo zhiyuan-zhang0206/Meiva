@@ -3,12 +3,11 @@
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from base.api_contracts.runtime_event import ConfirmedSeq, RuntimeBodyState, SourceKey
+from base.api_contracts.runtime_event import ConfirmedSeq, SourceKey
 from base.api_contracts.runtime_event import Quote as Quote
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -59,15 +58,6 @@ def host_chat_quote(payload_json: str | None) -> HostChatQuote | None:
     if not is_object_dict(value) or "quote" not in value:
         return None
     return HostChatQuote.model_validate(value["quote"])
-
-
-@dataclass(frozen=True)
-class RuntimeQuoteEvidence:
-    state: RuntimeBodyState
-    text: str | None = None
-    author: str = "Agent"
-    created_at: str | None = None
-    running: bool = False
 
 
 def payload_quote(payload: Mapping[str, object] | None) -> Quote | None:

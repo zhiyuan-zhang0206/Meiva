@@ -29,13 +29,3 @@ def decode_identity(contents: str) -> OwnedProcess | None:
         return identity
     except (RootClientError, RuntimeError, ValueError):
         return None
-
-
-def encode_identity(process: OwnedProcess) -> str:
-    record = {
-        "boot_id": native_boot_id(),
-        "pid": process.pid,
-        "create_time": process.birth,
-        "starttime": process.starttime,
-    }
-    return json.dumps(record) + "\n"

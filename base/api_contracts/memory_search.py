@@ -18,18 +18,3 @@ the largest `memory_rerank_candidates` (100) must stay within that."""
 
 MEMORY_SEARCH_MAX_PATH_CHARS = 1024
 """Longest memory-pool-relative path the index stores."""
-
-
-def validate_pool_path(path: str) -> str:
-    """`path` when it is a normalized memory-pool-relative path, else `ValueError`.
-
-    The form the index returns: forward slashes, no leading slash, no empty, `.` or `..`
-    segments, no control characters.
-    """
-    if path.startswith("/") or path.endswith("/") or "\\" in path:
-        raise ValueError(f"not a memory-pool-relative path: {path!r}")
-    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in path):
-        raise ValueError("a path holds no control characters")
-    if any(part in ("", ".", "..") for part in path.split("/")):
-        raise ValueError(f"not a normalized memory-pool-relative path: {path!r}")
-    return path

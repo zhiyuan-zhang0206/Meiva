@@ -9,7 +9,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
@@ -183,35 +182,6 @@ def _read_location(item: object) -> InputBindingLocation:
     if (position := _count(current)) is None or not isinstance(digest, str) or len(digest) != 64:
         raise ValueError("invalid Antigravity input binding coordinates")
     return InputBindingLocation(key, origin, position, digest)
-
-
-def publish_input_locations(path: Path, entries: Sequence[InputBindingLocation]) -> int:
-    with path.with_suffix(".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        existing = {item.ref: item for item in _read_input_locations(path, None)}
-        revoked = {item.ref for item in existing.values() if item.current_offset is None}
-        updated = existing | {item.ref: item for item in entries if item.ref not in revoked}
-        if updated == existing:
-            return 0
-        payload = [
-            (item.key, item.original_offset, item.current_offset, item.row_digest)
-            for item in sorted(updated.values(), key=lambda item: item.ref)
-        ]
-        write_text_atomic(
-            input_locations_path(path),
-            json.dumps(payload, separators=(",", ":")) + "\n",
-            mode=0o600,
-            sync_parent=True,
-        )
-        return sum(
-            item.current_offset is None for item in entries if item != existing.get(item.ref)
-        )
-
-
-def record_unproven_inputs(path: Path, entries: Sequence[InputBindingRef]) -> int:
-    return publish_input_locations(
-        path, [InputBindingLocation(key, offset, None, None) for key, offset in entries]
-    )
 
 
 def _ledger_text(path: Path, max_bytes: int | None) -> str:

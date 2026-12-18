@@ -131,10 +131,6 @@ def _unreplayed(row: StoredPublication) -> StoredPublication:
     return replace(row, replayed=False)
 
 
-def validate_publication(row: StoredPublication) -> None:
-    _ = normalized_publication(row)
-
-
 def normalized_publication(row: StoredPublication) -> StoredPublication:
     _validate_identity(row)
     try:

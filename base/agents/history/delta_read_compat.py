@@ -43,7 +43,6 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
@@ -60,9 +59,7 @@ from langgraph._internal._typing import MISSING
 from langgraph.channels.delta import DeltaChannel
 from langgraph.checkpoint.base import (
     BaseCheckpointSaver,
-    ChannelVersions,
     Checkpoint,
-    CheckpointMetadata,
     CheckpointTuple,
     DeltaChannelHistory,
 )
@@ -239,113 +236,6 @@ def _configurable(config: RunnableConfig) -> Mapping[str, object]:
 # The thread a config reads or writes.
 def _thread_id(config: RunnableConfig) -> str:
     return str(_configurable(config)["thread_id"])
-
-
-def _invalidate_recovery_scopes(
-    saver: BaseCheckpointSaver[str], thread_id: str, *, checkpoint_id: object = None
-) -> None:
-    scopes: dict[str, set[RecoveryReconstructionScope]] = getattr(
-        saver, "_meiva_recovery_scopes", {}
-    )
-    for scope in scopes.get(thread_id, ()):
-        if isinstance(checkpoint_id, str):
-            scope.last_checkpoint_id = checkpoint_id
-        scope.invalidate()
-
-
-def _install_recovery_invalidation(saver: BaseCheckpointSaver[str]) -> None:
-    if getattr(saver, "_meiva_recovery_invalidation", False):
-        return
-    saver._meiva_recovery_invalidation = True  # type: ignore[attr-defined]
-    saver._meiva_recovery_scopes = {}  # type: ignore[attr-defined]
-    orig_aput = saver.aput
-    orig_aput_writes = saver.aput_writes
-    orig_flush = getattr(saver, "_meiva_nstep_flush", None)
-
-    async def aput(
-        config: RunnableConfig,
-        checkpoint: Checkpoint,
-        metadata: CheckpointMetadata,
-        new_versions: ChannelVersions,
-    ) -> RunnableConfig:
-        thread_id = _thread_id(config)
-        cid = checkpoint.get("id")
-        _invalidate_recovery_scopes(saver, thread_id, checkpoint_id=cid)
-        try:
-            return await orig_aput(config, checkpoint, metadata, new_versions)
-        finally:
-            _invalidate_recovery_scopes(saver, thread_id, checkpoint_id=cid)
-
-    async def aput_writes(
-        config: RunnableConfig,
-        writes: Sequence[tuple[str, object]],
-        task_id: str,
-        task_path: str = "",
-    ) -> None:
-        thread_id = _thread_id(config)
-        _invalidate_recovery_scopes(saver, thread_id)
-        try:
-            await orig_aput_writes(config, writes, task_id, task_path)
-        finally:
-            _invalidate_recovery_scopes(saver, thread_id)
-
-    saver.aput = aput  # type: ignore[method-assign]
-    saver.aput_writes = aput_writes  # type: ignore[method-assign]
-    if orig_flush is not None:
-
-        async def flush(thread_id: str, incarnation: RuntimeIncarnation | None = None) -> None:
-            _invalidate_recovery_scopes(saver, thread_id)
-            try:
-                if incarnation is None:
-                    await orig_flush(thread_id)
-                else:
-                    await orig_flush(thread_id, incarnation)
-            finally:
-                _invalidate_recovery_scopes(saver, thread_id)
-
-        saver._meiva_nstep_flush = flush  # type: ignore[attr-defined]
-
-
-@contextmanager
-def recovery_reconstruction_scope(
-    saver: BaseCheckpointSaver[str],
-    thread_id: str,
-    *,
-    parent: RecoveryReconstructionScope | None = None,
-) -> Generator[RecoveryReconstructionScope | None]:
-    """Bound one reconstructed checkpoint when saver reads use delta reconstruction.
-
-    Writes invalidate every active scope for their thread, including writes from
-    tasks outside this scope. The one entry is cleared at exit.
-    Callers bind the yielded scope via reader(); unbound reads stay uncached.
-    An unwrapped saver has no reconstruction to cache.
-    """
-    if getattr(saver, "_meiva_delta_read_compat", False) is not True:
-        # A saver without delta reads has no reconstruction to cache.
-        yield None
-        return
-    if parent is not None:
-        if not parent.active or parent.saver is not saver or parent.thread_id != thread_id:
-            raise ValueError("checkpoint recovery parent does not match this active saver/thread")
-        # Database recovery explicitly reuses its admitted turn's entry.
-        yield parent
-        return
-    _install_recovery_invalidation(saver)
-    scope = RecoveryReconstructionScope(saver=saver, thread_id=thread_id)
-    scopes: dict[str, set[RecoveryReconstructionScope]] = getattr(
-        saver, "_meiva_recovery_scopes", {}
-    )
-    if scopes.get(thread_id):
-        raise RuntimeError(f"concurrent checkpoint recovery for thread {thread_id}")
-    scopes.setdefault(thread_id, set()).add(scope)
-    try:
-        yield scope
-    finally:
-        scope.active = False
-        scope.invalidate()
-        scopes[thread_id].remove(scope)
-        if not scopes[thread_id]:
-            del scopes[thread_id]
 
 
 def _coerce_group(group: Sequence[MessageLikeRepresentation]) -> list[BaseMessage] | None:

@@ -4,9 +4,7 @@ from pydantic import ValidationError
 from base.config.domains.display import DisplaySettings
 
 DISPLAY_RANGES = (
-    ("messages_default_limit", 1, 10000),
     ("timeline_default_limit", 1, 1000),
-    ("questions_open_default_limit", 1, 500),
     ("shell_capture_default_lines", 50, 2000),
 )
 

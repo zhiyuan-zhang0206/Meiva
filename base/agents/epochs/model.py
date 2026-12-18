@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -23,18 +22,3 @@ class HarnessEpoch:
     source_end: int | None
     switched_by: SwitchedBy
     reason: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class RecordExtent:
-    session_id: str | None
-    offset: int
-
-
-@dataclass(frozen=True, slots=True)
-class SwitchExtents:
-    leaving: RecordExtent | None = None
-    arriving: RecordExtent | None = None
-
-
-RecordExtentReader = Callable[[int, str], RecordExtent | None]

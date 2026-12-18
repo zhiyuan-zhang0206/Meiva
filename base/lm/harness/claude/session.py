@@ -103,7 +103,6 @@ CANCEL_POLL_SECONDS = 0.02
 # extra idle TTL at most.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
 ANSWER_WAIT_SECONDS = 120.0
-_EVENT_STREAM_END = EVENT_STREAM_END
 
 
 class ClaudeClientProtocol(SdkClient, Protocol):

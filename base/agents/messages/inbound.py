@@ -9,15 +9,8 @@ on it. The Native host claims rows from the agent's own SQLite store and hands t
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import LiteralString, NamedTuple
+from typing import NamedTuple
 
-from base.agents.messages.harness_input_key import (
-    EXTERNAL_ACCEPTED_INPUTS,
-    HANDBACK_COUNT_FIELD,
-    HANDED_KEYS_FIELD,
-    INPUT_KEY_FIELD,
-    INPUT_WATERMARK_FIELD,
-)
 from base.host.boundary.json_values import is_object_dict
 from base.native_process.runtime_incarnation import InterruptReason as InterruptReason
 
@@ -58,50 +51,7 @@ class InboundKind(StrEnum):
     HEARTBEAT = "heartbeat"
 
 
-DELIVERABLE_INBOUND_KINDS = (
-    InboundKind.CHAT.value,
-    InboundKind.SYSTEM_NOTE.value,
-    InboundKind.HEARTBEAT.value,
-)
-EXTERNAL_LIFECYCLE_INBOUND_KINDS = (InboundKind.FORK.value,)
-EXTERNAL_INBOUND_KINDS = (*DELIVERABLE_INBOUND_KINDS, *EXTERNAL_LIFECYCLE_INBOUND_KINDS)
-
-EXTERNAL_RESERVATION_FIELD = "external_reserved_before_send"
 EXTERNAL_ATTEMPT_EPOCH = "external_attempt_epoch"
-EXTERNAL_DEFERRED = "harness_reconcile_deferred"
-EXTERNAL_LATE_RECORD_CHECK = "external_late_record_check"
-EXTERNAL_TIMELINE_PENDING = "external_timeline_pending"
-EXTERNAL_TIMELINE_PICKUP = "external_timeline_pickup"
-EXTERNAL_STDIN_CONTINUATION = "external_stdin_continuation"
-EXTERNAL_CONTINUATION_WORK = "external_stdin_continuation_work"
-
-
-def external_claim_epoch_matches(payload: LiteralString, epoch: LiteralString) -> LiteralString:
-    return (
-        f"({payload}->>'{EXTERNAL_ATTEMPT_EPOCH}' IS NULL "
-        f"OR {payload}->'{EXTERNAL_RESERVATION_FIELD}' = 'true'::jsonb "
-        f"OR {payload}->'{EXTERNAL_ATTEMPT_EPOCH}' = to_jsonb({epoch}))"
-    )
-
-
-def external_claim_matches_active_epoch(alias: LiteralString) -> LiteralString:
-    return external_claim_epoch_matches(
-        f"{alias}.payload",
-        f"(SELECT e.seq FROM agent_harness_epochs e WHERE e.agent_id={alias}.agent_id "  # noqa: S608
-        "AND e.ended_at IS NULL)",
-    )
-
-
-def external_continuation_ready(alias: LiteralString) -> LiteralString:
-    work = f"{alias}.payload->'external_stdin_continuation_work'"
-    return (
-        f"({work}->>'state'='planned' OR ("  # noqa: S608
-        f"{work}->>'state' IN ('dispatching','receipt','unknown') AND "
-        f"({work}->>'deadline')::timestamptz <= statement_timestamp())) "
-        f"AND EXISTS (SELECT 1 FROM agent_harness_epochs e WHERE e.agent_id={alias}.agent_id "
-        f"AND e.ended_at IS NULL AND e.seq=({work}->>'epoch')::int "
-        f"AND e.session_id IS NOT DISTINCT FROM {work}->>'session')"
-    )
 
 
 # meiva:note
@@ -109,45 +59,6 @@ def external_continuation_ready(alias: LiteralString) -> LiteralString:
 # recorded for idle agents): delivered on the agent's next real wake without triggering a
 # wake scan, suppressing heartbeats, or resetting heartbeat backoff.
 PASSIVE_INBOUND_KEY = "passive"
-
-
-def not_passive_inbound(table_alias: LiteralString = "") -> LiteralString:
-    prefix = f"{table_alias}." if table_alias else ""
-    return f"NOT COALESCE(({prefix}payload -> 'passive') = 'true'::jsonb, false)"
-
-
-# meiva:link base/agents/messages/docs/chat_delivery.md
-def business_inbound_payload(
-    column: LiteralString = "payload", *, receipt: bool = False
-) -> LiteralString:
-    native = (
-        f"CASE WHEN {column}->>'native_claim_lease' IS NOT NULL THEN NULLIF("
-        f"{column} - ARRAY['native_claim_lease', 'native_execution_unknown', "
-        "'harness_reconcile_deferred', 'external_timeline_pending'], '{}'::jsonb) "
-        f"ELSE {column} END"
-    )
-    if not receipt:
-        return native
-    runtime_fields = (
-        EXTERNAL_ACCEPTED_INPUTS,
-        EXTERNAL_ATTEMPT_EPOCH,
-        EXTERNAL_CONTINUATION_WORK,
-        EXTERNAL_DEFERRED,
-        EXTERNAL_LATE_RECORD_CHECK,
-        EXTERNAL_RESERVATION_FIELD,
-        EXTERNAL_STDIN_CONTINUATION,
-        EXTERNAL_TIMELINE_PENDING,
-        EXTERNAL_TIMELINE_PICKUP,
-        HANDBACK_COUNT_FIELD,
-        HANDED_KEYS_FIELD,
-        INPUT_KEY_FIELD,
-        INPUT_WATERMARK_FIELD,
-    )
-    names = ", ".join(f"'{name}'" for name in runtime_fields)
-    return (
-        f"CASE WHEN jsonb_typeof({column}) = 'object' THEN "
-        f"NULLIF(({native}) - ARRAY[{names}], '{{}}'::jsonb) ELSE {column} END"
-    )
 
 
 # meiva:note

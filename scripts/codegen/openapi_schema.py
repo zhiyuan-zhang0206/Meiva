@@ -33,7 +33,6 @@ from base.api_contracts.config import (
     ResolvedConfigView,
     ResolvedFieldView,
 )
-from base.api_contracts.launch_retry import RetryLaunchAccepted
 from base.api_contracts.live_chat import (
     ActiveSchedule,
     ChatViewState,
@@ -188,7 +187,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     ResolvedConfigView,
     ResolvedFieldView,
     ResourceSample,
-    RetryLaunchAccepted,
     RuntimeEventV2,
     ScheduleLogsView,
     ScheduleRunView,

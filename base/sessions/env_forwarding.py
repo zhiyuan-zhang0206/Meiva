@@ -87,18 +87,6 @@ def frontend_toolchain_path(inherited_path: str) -> str:
     )
 
 
-# meiva:note
-# The environment for a direct frontend-toolchain subprocess, built from `environ`.
-#
-# `pnpm install --frozen-lockfile` inherits the complete environment of its spawner;
-# copying it preserves pnpm's user store and registry configuration while replacing
-# only its PATH with the deterministic Node search path.
-def frontend_toolchain_env(environ: Mapping[str, str]) -> dict[str, str]:
-    env = dict(environ)
-    env["PATH"] = frontend_toolchain_path(env.get("PATH", ""))
-    return env
-
-
 def normalize_service_path(value: str, *, excluded: tuple[Path, ...] = ()) -> str:
     """Admit stable ordered host directories without a caller's virtualenv."""
     excluded_paths = {path.resolve() for path in excluded}

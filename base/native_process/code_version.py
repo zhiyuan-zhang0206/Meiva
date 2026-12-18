@@ -58,12 +58,6 @@ def first_parent_count(repo: Path, rev: str = "HEAD") -> int:
         ) from exc
 
 
-def has_release_ancestor(repo: Path, release: str, sha: str) -> bool:
-    return (
-        _run_git(repo, ["git", "merge-base", "--is-ancestor", "--", release, sha]).returncode == 0
-    )
-
-
 def _run_git(repo: Path, argv: list[str]) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(  # noqa: S603 — git + fixed flags; `rev` is a captured sha

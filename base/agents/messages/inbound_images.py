@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from base.agents.messages.image_dimensions import ImageDimensions
 from base.api_contracts.runtime_event import TimelineUploadFile as TimelineUploadFile
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.json_values import is_object_list
 
 # meiva:note
 # Suffix -> MIME for image uploads that can be inlined as native model content.
@@ -46,41 +46,6 @@ def image_mime_for(name: str, content_type: str | None = None) -> str | None:
         return mime
     media = content_type.split(";", 1)[0].strip().lower()
     return mime if media == mime else None
-
-
-def _block_image_url(agent_id: int, raw_block: object) -> str | None:
-    if not is_object_dict(raw_block) or raw_block.get("type") != "image_url":
-        return None
-    image_url = raw_block.get("image_url")
-    url = image_url.get("url") if is_object_dict(image_url) else None
-    if not isinstance(url, str):
-        return None
-    parsed = parse_upload_url(url)
-    if parsed is None or parsed[0] != agent_id or image_mime_for(parsed[1]) is None:
-        return None
-    return url
-
-
-def inbound_image_urls(agent_id: int, payload: Mapping[str, object] | None) -> list[str] | None:
-    raw_images = payload.get("image_uploads") if payload else None
-    if is_object_list(raw_images):
-        urls = [
-            f"/api/agents/{agent_id}/uploads/{item.batch_id}/{item.ordinal}"
-            for raw in raw_images
-            if (item := _validate_stored_file(raw)) is not None
-            and image_mime_for(item.name, item.content_type) is not None
-        ]
-        if urls:
-            return urls
-    raw_blocks = payload.get("content_blocks") if payload else None
-    if not is_object_list(raw_blocks):
-        return None
-    urls = [
-        url
-        for raw_block in raw_blocks
-        if (url := _block_image_url(agent_id, raw_block)) is not None
-    ]
-    return urls or None
 
 
 def _stored_image_dimensions(item: _StoredUploadFile) -> ImageDimensions | None:

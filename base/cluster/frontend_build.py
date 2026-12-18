@@ -162,10 +162,6 @@ def recorded_key(frontend_dir: Path) -> str | None:
         return None
 
 
-def is_current(frontend_dir: Path, key: str) -> bool:
-    return recorded_key(frontend_dir) == key
-
-
 def record(frontend_dir: Path, key: str) -> None:
     path = key_path(frontend_dir)
     path.parent.mkdir(parents=True, exist_ok=True)

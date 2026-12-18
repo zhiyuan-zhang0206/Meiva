@@ -327,7 +327,6 @@ config-readers = [
 "base/host/env/registry.py::hidden-singleton:derived_env_keys" = "a static view of the env registry"
 "base/host/env/registry.py::hidden-singleton:env_identity_keys" = "a static view of the env registry"
 "base/host/env/registry.py::hidden-singleton:health_port_env_aliases" = "a static view of the env registry"
-"base/host/env/registry.py::hidden-singleton:launch_input_keys" = "a static view of the env registry"
 "base/host/env/registry.py::hidden-singleton:session_forward_keys" = "a static view of the env registry"
 "base/native_process/pidfd.py::hidden-singleton:pidfd_libc" = "a ctypes loader of the pidfd syscalls: code, not state"
 
