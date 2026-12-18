@@ -410,6 +410,9 @@ def load_peer_controller(controller_home: Path, *, owner_uid: int) -> PeerContro
     key_bytes = cfg.peer.read_enrolled_key(home=resolved_home, owner_uid=owner_uid)
     signer = Ed25519PrivateKey.from_private_bytes(key_bytes)
     bearer_token = read_local_token(cfg.peer.cluster_token_file, home=resolved_home)
+    # A host's own peer endpoints never list itself; the controller reaches its own host through
+    # the peer listener it serves, like every other host.
+    own_endpoint = str(httpx.URL(scheme="http", host=cfg.peer.host, port=cfg.peer.port))
     return PeerControllerConfig(
         node=cfg.node,
         cluster=cfg.cluster,
@@ -417,5 +420,5 @@ def load_peer_controller(controller_home: Path, *, owner_uid: int) -> PeerContro
         sign=signer.sign,
         signer_kind="node",
         bearer_token=bearer_token,
-        endpoints=dict(cfg.peer.endpoints),
+        endpoints={**cfg.peer.endpoints, cfg.node: own_endpoint},
     )

@@ -31,7 +31,11 @@ from services.agent_runner.host_deploy.peer_routes import (
     PeerDeployService,
     build_deploy_route_table,
 )
-from services.agent_runner.host_deploy.staging import ensure_disk_headroom, stream_bundle_to_disk
+from services.agent_runner.host_deploy.staging import (
+    copy_local_bundle,
+    ensure_disk_headroom,
+    stream_bundle_to_disk,
+)
 from services.agent_runner.host_deploy.wire import (
     DEPLOY_BUNDLE_PATH,
     DeployActionRequest,
@@ -235,3 +239,21 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
     finally:
         server.close()
         await server.wait_closed()
+
+
+def test_a_controller_deploying_its_own_host_copies_its_staged_bundle_checked(
+    tmp_path: Path,
+) -> None:
+    data = b"bundle bytes" * 100
+    source, dest = tmp_path / "artifacts" / "full.bundle", tmp_path / "staging" / "full.bundle"
+    source.parent.mkdir()
+    _ = source.write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    copy_local_bundle(source, dest, expected_sha256=digest, expected_bytes=len(data))
+    assert dest.read_bytes() == data
+    dest.unlink()
+    with pytest.raises(ValueError, match="sha256 mismatch"):
+        copy_local_bundle(source, dest, expected_sha256="0" * 64, expected_bytes=len(data))
+    with pytest.raises(ValueError, match="byte count"):
+        copy_local_bundle(source, dest, expected_sha256=digest, expected_bytes=1)
+    assert not dest.exists() and not dest.with_name("full.bundle.part").exists()

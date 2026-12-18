@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import secrets
+import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -22,6 +23,7 @@ from .deploy_report import inspect_release, render_fleet_timings
 from .fleet import default_runner, deploy_fleet, load_fleet_config
 from .fs_ops import read_symlink_target
 from .node_deploy import build_default_deployer
+from .plist import run_host_preflight
 
 
 def _parse_env_items(items: Sequence[str]) -> dict[str, str]:
@@ -102,6 +104,16 @@ def _register_host_commands(
     )
     _ = token_file.add_argument("--config", type=Path, default=None)
 
+    preflight = host_sub.add_parser(
+        "preflight",
+        help="Run by prepare inside a staged release: derive the host plist and check the "
+        "Claude Code login.",
+    )
+    _ = preflight.add_argument(
+        "--home", "--host-home", dest="home", type=Path, default=default_home
+    )
+    _ = preflight.add_argument("--out", type=Path, required=True)
+
     prune = host_sub.add_parser("prune")
     _add_host_flags(prune, default_home)
     _ = prune.add_argument("--keep", type=int, default=5)
@@ -141,6 +153,8 @@ def _register_fleet_command(
         help="Controller host home providing host.json/node-key.hex/deploy-artifacts for peer deploy.",
     )
     _ = fleet.add_argument("--dry-run", action="store_true", default=False)
+    # Set on the detached child that runs the rollout; see `_detach_fleet`.
+    _ = fleet.add_argument("--in-session", action="store_true", help=argparse.SUPPRESS)
     _ = fleet.add_argument(
         "--force-rebuild",
         action="store_true",
@@ -195,9 +209,11 @@ class _CliArgs(argparse.Namespace):
     targets: str | None
     controller_home: Path | None
     dry_run: bool
+    in_session: bool
     force_rebuild: bool
     release_id: str
     as_json: bool
+    out: Path
 
 
 def _run_token_file_command(args: _CliArgs) -> int:
@@ -213,6 +229,15 @@ def _run_token_file_command(args: _CliArgs) -> int:
 def _run_host_command(args: _CliArgs, user_home: Path) -> int:
     if args.subcommand == "token-file":
         return _run_token_file_command(args)
+    if args.subcommand == "preflight":
+        try:
+            report = run_host_preflight(args.home, args.out, user_home=user_home)
+        except (ValueError, RuntimeError) as exc:
+            # Prepare reports the last line as its failure.
+            _ = sys.stderr.write(f"{exc}\n")
+            return 1
+        _ = sys.stdout.write(json.dumps(report, indent=2) + "\n")
+        return 0
     deployer = build_default_deployer(
         home=args.home,
         config=args.config,
@@ -297,10 +322,48 @@ def _parse_targets_arg(raw: str | None) -> tuple[str, ...] | None:
     return tuple(parts)
 
 
-def _run_fleet_command(args: _CliArgs, *, owner_uid: int) -> int:
+def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
+    """Run the rollout in its own session and relay its log until it ends.
+
+    The controller's own host restarts mid-rollout; an operator shell living under that host is
+    killed with it, while a process in its own session keeps going, commits or rolls back the
+    fleet and leaves its whole output in the log.
+    """
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"fleet-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.log"
+    with log_path.open("ab") as log:
+        child = subprocess.Popen(  # noqa: S603 - this interpreter re-running this command
+            [sys.executable, "-m", "scripts.host_ops.host_deploy.cli", *argv, "--in-session"],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+    _ = sys.stderr.write(
+        f"fleet rollout runs in its own session (pid {child.pid}); log: {log_path}\n"
+    )
+    with log_path.open("rb") as relay:
+        while True:
+            done = child.poll() is not None
+            if chunk := relay.read():
+                _ = sys.stdout.buffer.write(chunk)
+                _ = sys.stdout.flush()
+            if done:
+                return child.returncode
+            time.sleep(0.5)
+
+
+def _run_fleet_command(args: _CliArgs, *, owner_uid: int, argv: Sequence[str]) -> int:
     if args.config is None:
         raise ValueError("--config is required")
     cfg = load_fleet_config(args.config)
+    if not args.dry_run and not args.in_session:
+        home = args.controller_home or (
+            None if cfg.controller_home is None else Path(cfg.controller_home)
+        )
+        if home is None:
+            raise ValueError("a fleet rollout needs --controller-home or controller_home")
+        return _detach_fleet(argv, home / "state" / "deploy-runs")
     result = deploy_fleet(
         cfg,
         repo_path=args.repo,
@@ -353,7 +416,11 @@ def main(argv: Sequence[str]) -> int:
     if args.command == "inspect":
         return _run_inspect_command(args)
     if args.command == "fleet":
-        return _run_fleet_command(args, owner_uid=os.geteuid())
+        return _run_fleet_command(args, owner_uid=os.geteuid(), argv=argv)
     if args.command == "host":
         return _run_host_command(args, user_home)
     raise ValueError(f"unknown command {args.command}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

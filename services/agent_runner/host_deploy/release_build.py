@@ -19,7 +19,7 @@ from .git_store import (
     remove_release_worktree,
 )
 from .meiva_entry import write_release_entry
-from .node_deploy import run_backend_preflight
+from .node_deploy import host_plist_path, run_backend_preflight, run_host_preflight
 from .shared_pools import ensure_shared_node_modules, ensure_shared_venv, ensure_web_build
 from .wire import ReleaseAnnouncement
 
@@ -139,8 +139,43 @@ def _build(
                 path_env=deploy_cfg.extra_path,
                 run_subprocess=run_subprocess,
             )
+        with recorder.stage("host_preflight"):
+            run_host_preflight(
+                venv_python=release_dir / ".venv" / "bin" / "python",
+                release_dir=release_dir,
+                home=layout.host_home,
+                user_home=user_home,
+                meiva_home=tmp_meiva_home,
+                out=host_plist_path(layout, release_id),
+                path_env=deploy_cfg.extra_path,
+                run_subprocess=run_subprocess,
+            )
     finally:
         shutil.rmtree(tmp_meiva_home, ignore_errors=True)
+
+    with recorder.stage("bytecode"):
+        # A fresh tree has no bytecode; compiling while the old release serves keeps the new
+        # host's first start (and so its health wait) short.
+        rc, output = run_subprocess(
+            [
+                "nice",
+                "-n",
+                "10",
+                str(release_dir / ".venv" / "bin" / "python"),
+                "-m",
+                "compileall",
+                "-q",
+                "-j",
+                "2",
+                "-x",
+                r"/(\.venv|node_modules|tests?)/",
+                ".",
+            ],
+            {"PATH": deploy_cfg.extra_path},
+            cwd=release_dir,
+        )
+        if rc != 0:
+            raise RuntimeError(f"bytecode compile failed (rc={rc}): {output.strip()[-400:]}")
 
     if deploy_cfg.web_label is not None:
         if deploy_cfg.node_bin is None or deploy_cfg.pnpm_bin is None:

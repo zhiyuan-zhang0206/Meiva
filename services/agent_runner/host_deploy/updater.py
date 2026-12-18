@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import os
+import plistlib
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -14,6 +15,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import TypeAdapter
+
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
@@ -36,10 +40,12 @@ from .deploy_timings import (
 )
 from .fs_ops import (
     atomic_symlink,
+    copy_file_atomic,
     default_health_probe,
     default_probe_url,
     default_run_subprocess,
     read_symlink_target,
+    write_bytes_atomic,
     write_deploy_status,
     write_text_atomic,
 )
@@ -48,6 +54,8 @@ from .launchd import (
     bootout_launchd_agent,
     graceful_restart_launchd_service,
     is_launchd_service_running,
+    parse_launchctl_arguments,
+    reload_launchd_agent,
 )
 from .meiva_entry import point_path_entry
 from .node_deploy import (
@@ -55,6 +63,7 @@ from .node_deploy import (
     count_running_turns,
     create_activation_backups,
     default_http_post,
+    host_plist_path,
     read_local_token,
 )
 from .plist import affected_services, discover_installed_services
@@ -62,6 +71,9 @@ from .plist import affected_services, discover_installed_services
 _log = logging.getLogger(__name__)
 
 DiffFn = Callable[..., tuple[str, ...] | None]
+
+# The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
+_ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
 
 
 def _parse_ts(value: object) -> float | None:
@@ -101,19 +113,71 @@ class _Activation:
         self.run, self.probe_health, self.probe_url = run_subprocess, probe_health, probe_url
         self.http_post, self.recorder, self.diff_paths = http_post, recorder, diff_paths
         self.quiesce_started_at: float | None = None
+        # The host plist to reload the host from (bootout and bootstrap) instead of a signal restart.
+        self.host_plist: Path | None = None
+        # Files activation replaced, with their backups (None: the file did not exist before).
+        self.replaced: list[tuple[Path, Path | None]] = []
+
+    def agents_dir(self) -> Path:
+        spec = self.spec
+        if spec.launch_agents_dir:
+            return Path(spec.launch_agents_dir)
+        return Path(spec.user_home) / "Library" / "LaunchAgents"
 
     def installed(self) -> dict[str, str]:
         spec = self.spec
         if not spec.node_name:
             return {"host": spec.host_label, **({"web": spec.web_label} if spec.web_label else {})}
-        agents = (
-            Path(spec.launch_agents_dir)
-            if spec.launch_agents_dir
-            else Path(spec.user_home) / "Library" / "LaunchAgents"
-        )
         return discover_installed_services(
-            agents, spec.node_name, host_label=spec.host_label, web_label=spec.web_label
+            self.agents_dir(), spec.node_name, host_label=spec.host_label, web_label=spec.web_label
         )
+
+    def derived_host_plist(self) -> bytes | None:
+        """The host plist prepare derived with this release (`host preflight`), when there is one."""
+        path = host_plist_path(self.layout, self.spec.release_id)
+        return path.read_bytes() if path.is_file() else None
+
+    def host_plist_stale(self, derived: bytes) -> bool:
+        """Whether the installed host plist, or the job launchd loaded from it, is not `derived`."""
+        installed = self.agents_dir() / f"{self.spec.host_label}.plist"
+        if not installed.is_file() or installed.read_bytes() != derived:
+            return True
+        code, out = self.run(
+            ["launchctl", "print", f"gui/{self.spec.uid}/{self.spec.host_label}"], None
+        )
+        loaded = parse_launchctl_arguments(out) if code == 0 else None
+        doc = object_of(plistlib.loads, derived)
+        wanted = doc.get("ProgramArguments") if is_object_dict(doc) else None
+        return loaded is not None and list(loaded) != wanted
+
+    def _replace(self, path: Path, data: bytes, *, mode: int) -> None:
+        if path.is_file() and path.read_bytes() == data:
+            return
+        backup: Path | None = None
+        if path.is_file():
+            backup = self.layout.backups_dir / self.spec.release_id / "units" / path.name
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            copy_file_atomic(path, backup)
+        write_bytes_atomic(path, data, mode=mode)
+        self.replaced.append((path, backup))
+
+    def install_units(self, release_dir: Path, host_plist: bytes | None) -> None:
+        """Install the release's entrypoints and, when the host reloads, its derived host plist."""
+        for source in sorted((release_dir / _ENTRYPOINT_SOURCE).glob("*_entry.py")):
+            self._replace(self.layout.bin_dir / source.name, source.read_bytes(), mode=0o755)
+        if host_plist is not None and self.host_plist is not None:
+            self._replace(self.host_plist, host_plist, mode=0o600)
+
+    def restore_units(self) -> None:
+        for path, backup in reversed(self.replaced):
+            try:
+                if backup is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    copy_file_atomic(backup, path)
+            except OSError:
+                _log.warning("Could not restore %s", path, exc_info=True)
+        self.replaced.clear()
 
     def _wait_for_drain(self) -> None:
         deadline = self.monotonic() + max(0.0, self.spec.drain_timeout_s)
@@ -181,6 +245,17 @@ class _Activation:
         return True
 
     def restart(self, label: str) -> None:
+        if label == self.spec.host_label and self.host_plist is not None:
+            reload_launchd_agent(
+                uid=self.spec.uid,
+                label=label,
+                plist_path=self.host_plist,
+                run_subprocess=self.run,
+                sleep=self.sleep,
+                monotonic=self.monotonic,
+                phase=self.recorder.stage,
+            )
+            return
         graceful_restart_launchd_service(
             f"gui/{self.spec.uid}/{label}",
             run_subprocess=self.run,
@@ -230,6 +305,7 @@ class _Activation:
         restarted: Sequence[str],
         installed: dict[str, str],
     ) -> None:
+        self.restore_units()
         if prior is None:
             return
         atomic_symlink(self.layout.current_link, prior)
@@ -243,6 +319,54 @@ class _Activation:
         if "host" in restarted:
             _ = self.wait_host_healthy(None)
 
+    def plan_restarts(
+        self, installed: dict[str, str], prior: Path | None
+    ) -> tuple[tuple[str, ...], dict[str, object], bytes | None]:
+        """The services to restart, the record of that choice, and the host plist to install.
+
+        The release diff picks the services; a derived host plist that differs from the installed
+        one (or from the job launchd loaded) restarts the host too, and a restarted host is then
+        reloaded from that plist.
+        """
+        spec = self.spec
+        with self.recorder.stage("diff"):
+            changed = self.diff_paths(
+                self.layout.host_home,
+                previous_release_id=prior.name if prior else None,
+                release_id=spec.release_id,
+                run=self.run,
+            )
+        restarted = affected_services(changed, installed.keys(), force_restart_all=spec.force)
+        host_plist = self.derived_host_plist() if "host" in installed else None
+        if host_plist is not None and "host" not in restarted and self.host_plist_stale(host_plist):
+            restarted = ("host", *restarted)
+        if host_plist is not None and "host" in restarted:
+            self.host_plist = self.agents_dir() / f"{installed['host']}.plist"
+        extra: dict[str, object] = {
+            "restarted_services": list(restarted),
+            "skipped_services": [k for k in installed if k not in restarted],
+            "changed_paths_count": None if changed is None else len(changed),
+            "host_plist_reloaded": self.host_plist is not None,
+        }
+        return restarted, extra, host_plist
+
+    def stop_admitting_and_back_up(self) -> Path:
+        """Quiesce the host (unless forced) and take the activation backups."""
+        spec = self.spec
+        if not spec.force:
+            with self.recorder.stage("quiesce"):
+                self.quiesce()
+        with self.recorder.stage("backup") as meta:
+            backup_dir, agent_dbs = create_activation_backups(
+                self.layout.host_home,
+                Path(spec.config_path),
+                spec.release_id,
+                backup_host_db=spec.backup_host_db,
+                darwin=spec.darwin,
+            )
+            meta["backed_up_agent_dbs"] = agent_dbs
+        return backup_dir
+
     def run_activation(self) -> tuple[DeployResult, dict[str, object]]:
         spec, layout = self.spec, self.layout
         release_dir = layout.releases_dir / spec.release_id
@@ -251,33 +375,8 @@ class _Activation:
         installed = self.installed()
         prior = read_symlink_target(layout.current_link)
         prior_previous = read_symlink_target(layout.previous_link)
-        with self.recorder.stage("diff"):
-            changed = self.diff_paths(
-                layout.host_home,
-                previous_release_id=prior.name if prior else None,
-                release_id=spec.release_id,
-                run=self.run,
-            )
-        restarted = affected_services(changed, installed.keys(), force_restart_all=spec.force)
-        extra: dict[str, object] = {
-            "restarted_services": list(restarted),
-            "skipped_services": [k for k in installed if k not in restarted],
-            "changed_paths_count": None if changed is None else len(changed),
-        }
-        backup_dir: Path | None = None
-        if "host" in restarted:
-            if not spec.force:
-                with self.recorder.stage("quiesce"):
-                    self.quiesce()
-            with self.recorder.stage("backup") as meta:
-                backup_dir, agent_dbs = create_activation_backups(
-                    layout.host_home,
-                    Path(spec.config_path),
-                    spec.release_id,
-                    backup_host_db=spec.backup_host_db,
-                    darwin=spec.darwin,
-                )
-                meta["backed_up_agent_dbs"] = agent_dbs
+        restarted, extra, host_plist = self.plan_restarts(installed, prior)
+        backup_dir = self.stop_admitting_and_back_up() if "host" in restarted else None
         if prior is not None:
             atomic_symlink(layout.previous_link, prior)
         atomic_symlink(layout.current_link, release_dir)
@@ -286,6 +385,7 @@ class _Activation:
         except OSError:
             _log.warning("Could not point the PATH meiva entry at current", exc_info=True)
         try:
+            self.install_units(release_dir, host_plist)
             extra.update(self.verify(restarted, installed))
             status, message = "active", f"Activated release {spec.release_id}"
         except Exception as exc:
