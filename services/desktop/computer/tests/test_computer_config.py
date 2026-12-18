@@ -1,39 +1,12 @@
 from __future__ import annotations
 
-import dataclasses
-
 import pytest
 
-from base.config import field_alias
-from base.config.domains.daemon.settings import DaemonSettings
 from services.desktop.computer.config import (
     beat_interval_s,
     effective_stall_s,
-    from_daemon_settings,
     loop_is_silent,
 )
-
-
-def test_the_slice_carries_the_value_of_every_field() -> None:
-    default_config = from_daemon_settings(DaemonSettings.from_environment({}))
-    defaults = DaemonSettings.from_environment({}).model_dump()
-    for name, value in dataclasses.asdict(default_config).items():
-        assert value == defaults[name], name
-    overrides = {
-        "computer_use_lease_s": "7.5",
-        "computer_use_session_idle_s": "3.25",
-        "computer_use_loop_stall_s": "42.0",
-        "computer_use_shutdown_drain_s": "1.5",
-    }
-    config = from_daemon_settings(
-        DaemonSettings.from_environment({field_alias(n): v for n, v in overrides.items()})
-    )
-    assert (
-        config.computer_use_lease_s,
-        config.computer_use_session_idle_s,
-        config.computer_use_loop_stall_s,
-        config.computer_use_shutdown_drain_s,
-    ) == (7.5, 3.25, 42.0, 1.5)
 
 
 @pytest.mark.parametrize(("configured", "used"), [(0.05, 1.0), (1.0, 1.0), (45.0, 45.0)])

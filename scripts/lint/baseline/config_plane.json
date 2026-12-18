@@ -13,24 +13,12 @@
     "scripts/lint/no_os_environ.py": 1,
     "scripts/lint/turn_scoped_config.py": 1,
     "services/agent_runner/agent_host/invocation/external/host_commands.py": 1,
-    "services/agent_runner/agent_host/invocation/host_runtime/native.py": 1,
-    "services/desktop/browser/daemon.py": 1,
-    "services/desktop/browser/mcp_daemon.py": 5,
-    "services/desktop/browser/mcp_wrapper.py": 2,
-    "services/desktop/browser/routing/boot.py": 3,
-    "services/desktop/computer/mcp_daemon.py": 4,
-    "services/desktop/computer/mcp_wrapper.py": 1
+    "services/agent_runner/agent_host/invocation/host_runtime/native.py": 1
   },
   "settings-from-environment": {
     "base/cluster/machine/boot.py": 2,
     "cli/commands/observability/inputs.py": 5,
-    "cli/database/runtime.py": 2,
-    "services/desktop/browser/daemon.py": 1,
-    "services/desktop/browser/mcp_daemon.py": 5,
-    "services/desktop/browser/mcp_wrapper.py": 2,
-    "services/desktop/browser/routing/boot.py": 3,
-    "services/desktop/computer/mcp_daemon.py": 4,
-    "services/desktop/computer/mcp_wrapper.py": 1
+    "cli/database/runtime.py": 2
   },
   "env-file-boot": {
     "base/host/env/boot_actions.py": 1,
@@ -42,9 +30,7 @@
     "services/agent_runner/agent_host/invocation/host_runtime/native.py": 2,
     "services/desktop/browser/daemon.py": 1,
     "services/desktop/browser/mcp_daemon.py": 1,
-    "services/desktop/browser/mcp_wrapper.py": 1,
     "services/desktop/computer/mcp_daemon.py": 1,
-    "services/desktop/computer/mcp_wrapper.py": 1,
     "services/entrypoints/mcp_daemon.py": 1
   },
   "dotenv-library": {

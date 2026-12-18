@@ -35,7 +35,8 @@ the operating choices below do not redefine either component.
   On macOS, a waiting session
   needs the service account's active GUI login and readable login Keychain;
   resolve the reported prerequisite instead of unlocking or editing the profile
-  through an agent. Set `MEIVA_BROWSER_ENABLED=false` when choosing to opt out.
+  through an agent. A host opts out by not installing the `browser` and
+  `browser-mcp` launchd units.
 - **Service-owned — don't start Chrome by hand**: the `meiva-browser`
   session is the single owner of the CDP port and `$MEIVA_HOME/chrome-profile/`. A
   manually-launched Chrome on that profile takes the singleton profile lock, so
@@ -72,7 +73,7 @@ the operating choices below do not redefine either component.
   on Chrome 156 it restores an incomplete set and drops grouped tabs
   ([browser session restore](browser-session-restore.md)).
 - **Page TTL survives restarts**: every page the agents' browser calls create has a
-  record (owner, deadline, 24h default `MEIVA_CHROME_PAGE_DEFAULT_TTL_SECONDS`) in
+  record (owner, deadline, 24h default `page_lifecycle.DEFAULT_PAGE_TTL_SECONDS`) in
   `<home>/run/browser-pages.json`, keyed by CDP target id and written at creation
   (isolated-context pages too), so a daemon restart (every cluster update, every
   upstream `chrome-devtools-mcp` death) loses none. The record is the basis for
@@ -141,6 +142,41 @@ the operating choices below do not redefine either component.
 - **Verification is manual**: live-browser use (driving a real site) is checked by
   hand, like the other real-MCP-server integrations — not in CI.
 
+
+## Launch flags
+
+The `browser`, `browser-mcp` and `computer-mcp` launchd units take what they
+need from their command line; none of them loads a home's `.env` or a
+`base.config` settings class.
+
+- `browser`: `--home`, `--cdp-port` (default 9222, the fixed `browser` port),
+  `--chrome-profile`, `--chrome-binary` (else the platform default) and
+  `--mcp-socket`, plus the two launch facts below, which it only hands on to the
+  in-unit `browser-mcp` child.
+- `browser-mcp`: `--home`, `--cdp-port`, `--socket`, `--machine-name` and
+  `--otlp-endpoint`.
+- `computer-mcp`: `--home`, `--socket`, `--machine-name` and `--otlp-endpoint`.
+
+`--machine-name` is the host's `host.json` `node`; `--otlp-endpoint` is the
+local collector's OTLP/HTTP URL (default `http://127.0.0.1:4318`; the
+observability station's collector listens on 4319). A named endpoint counts as
+explicit, so the unit exports off the observability station
+([`services/desktop/sidecar_launch.py`](../../sidecar_launch.py)).
+
+The units are long-lived: a deploy flips `<host_home>/current` and restarts
+them with the arguments their plist already carries, and only
+`scripts.host_ops.host_deploy.cutover_bootstrap` re-renders a plist (it adds
+the two flags to a desktop unit it finds). Until every host's units carry the
+flags, a flag that is absent is read from the unit's `MEIVA_MACHINE_NAME` /
+`MEIVA_TELEMETRY_OTLP_ENDPOINT` environment variable, which the existing units
+carry.
+
+Every other tunable is a constant in the module that uses it: the CDP and
+permissions-helper ports (`base.host.env.port_table.FIXED_PORTS`), the MCP call
+timeout (`routing.mcp_socket_bridge.CONNECT_TIMEOUT_S`, 60s), the page TTL and
+the computer-use windows (`services.desktop.computer.config.COMPUTER_USE_CONFIG`).
+The per-agent stdio wrappers (`mcp_wrapper.py`) take their socket from their
+launch environment.
 
 ## Socket and runner routing
 

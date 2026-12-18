@@ -24,6 +24,10 @@ class _WireResponse(TypedDict, total=False):
 _RESPONSE = TypeAdapter(_WireResponse)
 
 LINE_LIMIT = 64 * 1024 * 1024
+
+# meiva:note
+# How long a desktop MCP bridge or route waits for its daemon to answer one call (seconds).
+CONNECT_TIMEOUT_S = 60.0
 _TRANSPORT_ERRNOS = frozenset({32, 54, 61})
 
 

@@ -16,7 +16,7 @@ per-machine daemon (the `services/desktop/computer` module family: `mcp_daemon.p
 - every action is audited as a `computer_action` event (outcome ok / error)
   — facts for later review, nothing is refused here;
 - screen ownership is coordinated (Phase 2): one holder at a time with a
-  renewable lease (default 30s), FIFO queue for peers (default 30s wait),
+  renewable lease (600s), FIFO queue for peers (30s wait),
   explicit `release_control`, and an operator kick via `meiva computer release`;
   resource coordination, not governance (who may act is a peer convention);
 - `snapshot(include_ocr=true)` recognizes screen text (macOS Vision, zh-Hans +
@@ -83,13 +83,22 @@ Element-level alternative to screenshot + OCR; the helper walks the window and
 acts on elements, the daemon formats the tree, judges `quality` and keeps ids
 stable across walks: [Computer-mcp — accessibility tools (ax_tree, ax_act)](ax-tree.md).
 
+## Launch
+The `computer-mcp` launchd unit names `--home`, `--socket`, `--machine-name`
+and `--otlp-endpoint` on its command line
+([launch flags](../../../desktop/browser/docs/operations.md#launch-flags)); the
+lease, queue, idle, stall and drain windows below are the constants of
+`COMPUTER_USE_CONFIG` (`services/desktop/computer/config.py`), and the local
+permissions helper is dialed on the fixed `permissions_helper` port whenever
+its capability probe passes.
+
 ## Screen ownership (Phase 2)
 The desktop is one shared screen; multi-step flows must not interleave. The
 first action on an idle screen implicitly acquires ownership; every action
-renews the holder's lease (`MEIVA_COMPUTER_LEASE_S`, default 30s); a holder that
+renews the holder's lease (`computer_use_lease_s`, 600s); a holder that
 stops acting loses ownership when the lease expires. While someone else
-holds the screen, a request queues FIFO up to `MEIVA_COMPUTER_QUEUE_TIMEOUT_S`
-(default 30s) and then fails with a readable `screen busy` error — retry after
+holds the screen, a request queues FIFO up to `computer_use_queue_timeout_s`
+(30s) and then fails with a readable `screen busy` error — retry after
 `release_control` or the lease expiry. `priority="high"` (any tool arg) jumps
 the queue — FIFO among highs — so a P0 task is not blocked behind a normal
 task's whole session. `release_control` hands the screen to
@@ -115,8 +124,8 @@ error / coords / task_id — emitted once per call including failures.
 
 Task-session envelope (Phase 2): when a call carries `task_id`, the first
 action of that task emits `computer_session_start` (task_id / first_tool /
-first_action_at) and an idle task — no action for `MEIVA_COMPUTER_SESSION_IDLE_S`,
-default 600s — emits `computer_session_end` (task_id / action_count /
+first_action_at) and an idle task — no action for `computer_use_session_idle_s`,
+600s — emits `computer_session_end` (task_id / action_count /
 outcome=idle_timeout) on the next call. The sweep is lazy (no background
 task): a task that goes idle forever keeps its start + actions, which are
 complete facts for replay.

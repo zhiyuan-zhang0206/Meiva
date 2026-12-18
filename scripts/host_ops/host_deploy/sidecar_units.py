@@ -10,9 +10,10 @@ config. Nothing here touches a machine except through the `probe` it is handed.
 from __future__ import annotations
 
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from services.agent_runner.host_deploy.plist import BINARY_KINDS
 
@@ -80,3 +81,24 @@ def recipe_for(
 def shell_probe(run: Callable[[str], int]) -> Probe:
     """A probe that asks the host whether a path exists, through its shell runner."""
     return lambda path: run(f"test -e {shlex.quote(path)}") == 0
+
+
+# The desktop units take their launch facts as flags (`services/desktop/sidecar_launch.py`). A unit
+# rendered before that names them only in its environment; re-rendering adds them to the command
+# line (the machine is the target's node). The environment stays until the sidecars stop reading it.
+_DESKTOP_KINDS: Final[frozenset[str]] = frozenset({"browser", "browser-mcp", "computer-mcp"})
+
+
+def desktop_launch_args(
+    kind: str, node: str, args: Sequence[str], env: Mapping[str, str]
+) -> list[str]:
+    """A desktop unit's daemon arguments with its launch facts as flags; other kinds unchanged."""
+    out = list(args)
+    if kind not in _DESKTOP_KINDS or (kind == "browser" and "--mcp-socket" not in out):
+        return out
+    if "--machine-name" not in out:
+        out += ["--machine-name", node]
+    endpoint = env.get("MEIVA_TELEMETRY_OTLP_ENDPOINT")
+    if endpoint and "--otlp-endpoint" not in out:
+        out += ["--otlp-endpoint", endpoint]
+    return out
