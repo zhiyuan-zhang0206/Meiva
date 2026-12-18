@@ -1,6 +1,7 @@
 # meiva:link docs/future/runner-local-authority.md
 
 import asyncio
+from asyncio import Event
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -89,6 +90,7 @@ from services.agent_runner.agent_host.invocation.settlement.recovery import (
     quarantine,
     release_unconsumed,
     stage_quota_retry,
+    startup_terminal,
     unreadable,
 )
 from services.agent_runner.agent_host.invocation.settlement.replay import (
@@ -112,16 +114,7 @@ class _Terminal(NamedTuple):
     record: HostTurnRecord
     isolated: bool = False
     retry_quota: bool = False
-
-
-def _startup_terminal(
-    agent: UUID, current: HostTurnRecord, *, isolated: bool, proven: HostTurnResult | None
-) -> HostTurnRecord:
-    if not isolated:
-        return quarantine(agent, current, "old provider writer survived the restart")
-    if proven is not None:
-        return replace(current, status=HostTurnStatus.COMPLETED, result=proven, failure_reason=None)
-    return interrupted(current)
+    submitted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,12 +158,7 @@ class HostTurnExecutor:
         default_factory=SettledReplayCache, init=False, compare=False, repr=False
     )
 
-    async def run_next(
-        self,
-        agent: UUID,
-        *,
-        wake: asyncio.Event | None = None,
-    ) -> HostTurnRecord | None:
+    async def run_next(self, agent: UUID, *, wake: Event | None = None) -> HostTurnRecord | None:
         if self.block_new_claims is not None and self.block_new_claims():
             return None
         claim = self._claim_next(agent)
@@ -207,7 +195,7 @@ class HostTurnExecutor:
         agent: UUID,
         running: HostTurnRecord,
         turn_input: HostTurnInput,
-        wake: asyncio.Event | None,
+        wake: Event | None,
     ) -> HostChatSteering | None:
         if turn_input.handoff is not None or turn_input.inbound.kind == QUOTA_RETRY_KIND:
             return None
@@ -261,7 +249,7 @@ class HostTurnExecutor:
             return _Terminal(not_submitted(running, error))
         except (HostAgyStopWithoutProjectionError, HostTurnInterruptedError) as error:
             logger.warning("Host-local turn {}: {}", running.inbox_operation_id, error)
-            return _Terminal(interrupted(running))
+            return _Terminal(interrupted(running), submitted=True)
         except HostTurnOutcomeUnknownError as error:
             logger.warning("Turn {} outcome is unknown: {}", running.inbox_operation_id, error)
             return await self._recover_unknown(agent, running, turn_input)
@@ -430,7 +418,7 @@ class HostTurnExecutor:
             if not _is_restart_recoverable(claimed) or claimed != current:
                 return None
             _require_claim_receipt(conn, agent, current)
-            terminal = _startup_terminal(agent, current, isolated=isolated, proven=proven)
+            terminal = startup_terminal(agent, current, isolated=isolated, proven=proven)
             settled = finish_steered_group(
                 conn,
                 current,
@@ -691,8 +679,10 @@ class HostTurnExecutor:
                 and committed.result.harness == "meiva"
             ):
                 _require_claim_receipt(conn, agent, committed)
-                result = committed.result.model_copy(update={"handoff_inbox_id": None})
-                if terminal.result is not None and terminal.result != result:
+                without_handoff = {"handoff_inbox_id": None}
+                if terminal.result is not None and terminal.result.model_copy(
+                    update=without_handoff
+                ) != committed.result.model_copy(update=without_handoff):
                     raise ValueError("Native outcome differs from the committed checkpoint")
                 return committed
             if terminal.result is not None and terminal.result.harness == "meiva":
@@ -701,7 +691,7 @@ class HostTurnExecutor:
                 conn,
                 running,
                 terminal,
-                partial(self.finish, agent=agent),
+                partial(self.finish, agent=agent, submitted=outcome.submitted),
                 None if steering is None else steering.results,
                 settle_unconfirmed_interrupted=outcome.isolated,
             )
@@ -711,9 +701,7 @@ class HostTurnExecutor:
             note_turn_stop(conn, agent, settled, shutdown=execution.shutdown_cancelling, lost=lost)
             return settled
 
-    def _steering(
-        self, agent: UUID, foreground: HostTurnRecord, wake: asyncio.Event
-    ) -> HostChatSteering:
+    def _steering(self, agent: UUID, foreground: HostTurnRecord, wake: Event) -> HostChatSteering:
         return HostChatSteering(
             wake,
             lambda: self._reserve_steering(agent, foreground),
@@ -777,8 +765,18 @@ class HostTurnExecutor:
         _ = self.finish(conn, claim, terminal, agent=request.inbound.receipt.agent)
 
     def finish(
-        self, conn: Connection, claim: HostTurnRecord, record: HostTurnRecord, *, agent: UUID
+        self,
+        conn: Connection,
+        claim: HostTurnRecord,
+        record: HostTurnRecord,
+        *,
+        agent: UUID,
+        submitted: bool = False,
     ) -> HostTurnRecord:
+        # An interrupted claim alone says nothing about provider submission.
+        handoff_id = (
+            self.active_handoff(agent)[0] if submitted or record.result is not None else None
+        )
         return finish_turn(
             conn,
             claim,
@@ -786,7 +784,7 @@ class HostTurnExecutor:
             writes=self.writes,
             agent=agent,
             now=self.now(),
-            handoff_id=self.active_handoff(agent)[0],
+            handoff_id=handoff_id,
         )
 
 

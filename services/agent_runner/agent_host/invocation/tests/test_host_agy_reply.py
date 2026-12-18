@@ -545,13 +545,13 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
         clock=system_clock(),
     )
 
-    async def run_next_without_letter(turn: HostTurnInput) -> HostTurnResult:
-        assert turn.handoff is None
+    async def run_next_with_pending_letter(turn: HostTurnInput) -> HostTurnResult:
+        assert turn.handoff is not None and turn.handoff.receipt.inbox_id == handoff
         return await restarted.run_turn(turn)
 
     executor = HostTurnExecutor(
         writes,
-        run_next_without_letter,
+        run_next_with_pending_letter,
         system_clock().now,
         restarted.read_reply,
         active_handoff=lambda _: (handoff, False),
@@ -570,7 +570,6 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
         first.inbox_id,
         operator=f"operator:{CLUSTER}",
         decided_at=datetime(2026, 12, 16, tzinfo=UTC),
-        handoff_id=handoff,
     )
     assert settled.status is HostTurnStatus.FAILED
     assert settled.failure_reason is HostTurnFailure.INTERRUPTED

@@ -13,7 +13,9 @@ import psutil
 import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -403,15 +405,27 @@ async def test_handoff_delivery_is_recorded_during_live_settlement(
     assert await turns.run_next(AGENT) is None
 
 
-@pytest.mark.parametrize("path", ["startup", "reconciled", "operator_interrupted", "not_submitted"])
-async def test_handoff_delivery_after_daemon_restart(tmp_path: Path, path: str) -> None:
+@pytest.mark.parametrize(
+    ("path", "failure"),
+    [
+        ("startup_proven", None),
+        ("startup_unproven", HostTurnFailure.INTERRUPTED),
+        ("reconciled", None),
+        ("operator_interrupted", HostTurnFailure.INTERRUPTED),
+        ("not_submitted", HostTurnFailure.NOT_SUBMITTED),
+    ],
+)
+async def test_handoff_delivery_after_daemon_restart(
+    tmp_path: Path, path: str, failure: HostTurnFailure | None
+) -> None:
     writes = _host(tmp_path.resolve())
     first, next_input = (_accept(writes, text) for text in ("first", "next"))
     handoff = _handoff_note(writes)
     prompts: list[str | None] = []
 
     async def crash(turn: HostTurnInput) -> HostTurnResult:
-        assert turn.handoff is not None and turn.handoff.content == "Letter for the successor"
+        assert turn.handoff is not None
+        assert turn.handoff.content == "Letter for the successor"
         return await _crash(turn)
 
     async def execute(turn: HostTurnInput) -> HostTurnResult:
@@ -426,27 +440,34 @@ async def test_handoff_delivery_after_daemon_restart(tmp_path: Path, path: str) 
         _ = await crashed.run_next(AGENT)
 
     turns = HostTurnExecutor(writes, execute, _now, active_handoff=active_handoff)
-    if path == "startup":
-        settled = turns.recover_startup(
+    settled = _settle_crashed_handoff(turns, first, path)
+    assert settled is not None
+    assert turns.read(AGENT, first) == settled
+    assert settled.failure_reason is failure
+    if failure is None:
+        _assert_handoff_settlement(settled, handoff, interrupted=False)
+    following = await turns.run_next(AGENT)
+    assert following is not None
+    assert following.inbox_id == next_input
+    assert prompts == ["Letter for the successor" if failure else None]
+    assert following.result is not None
+    assert following.result.handoff_inbox_id == (handoff if failure else None)
+
+
+def _settle_crashed_handoff(
+    turns: HostTurnExecutor, inbox_id: int, path: str
+) -> HostTurnRecord | None:
+    if path == "startup_unproven":
+        return turns.recover_startup(AGENT)
+    if path == "startup_proven":
+        return turns.recover_startup(
             AGENT, prove_completion=lambda _agent, _previous, _key: _result("first")
         )
-        assert settled is not None
-    else:
-        assert turns.recover(AGENT) is not None
-        if path == "operator_interrupted":
-            settled = settle_unresolved(turns, AGENT, first)
-        else:
-            proof = HostTurnFailure.NOT_SUBMITTED if path == "not_submitted" else _result("first")
-            settled = turns.reconcile(AGENT, first, proven_outcome=proof)
-
-    assert turns.read(AGENT, first) == settled
-    if path == "not_submitted":
-        assert settled.failure_reason is HostTurnFailure.NOT_SUBMITTED
-    else:
-        _assert_handoff_settlement(settled, handoff, interrupted=path == "operator_interrupted")
-    following = await turns.run_next(AGENT)
-    assert following is not None and following.inbox_id == next_input
-    assert prompts == ["Letter for the successor" if path == "not_submitted" else None]
+    assert turns.recover(AGENT) is not None
+    if path == "operator_interrupted":
+        return settle_unresolved(turns, AGENT, inbox_id)
+    proof = HostTurnFailure.NOT_SUBMITTED if path == "not_submitted" else _result("first")
+    return turns.reconcile(AGENT, inbox_id, proven_outcome=proof)
 
 
 def _handoff_note(writes: HostLocalWrites) -> int:
@@ -467,3 +488,33 @@ def _assert_handoff_settlement(settled: HostTurnRecord, handoff: int, *, interru
     else:
         assert settled.status is HostTurnStatus.COMPLETED
         assert settled.result is not None and settled.result.handoff_inbox_id == handoff
+
+
+async def test_ordinary_turn_persists_no_skill_or_visibility_metadata(tmp_path: Path) -> None:
+    writes = _host(tmp_path.resolve())
+    sent = writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("operator:fixture"),
+            OperationKey(f"{NODE_SEND_OPERATION_PREFIX}0190a000-0000-44dc-8dae-a7cc4ecd6397"),
+            "chat",
+            "A human input",
+        )
+    ).receipt
+
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        return _result("ordinary").model_copy(
+            update={"recommended_skills": ("offered-skill",), "invalid_visibility": True}
+        )
+
+    turns = HostTurnExecutor(writes, execute, _now)
+    settled = await turns.run_next(AGENT)
+    assert settled is not None and settled.result == _result("ordinary")
+    assert turns.read(AGENT, sent.inbox_id) == settled
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert conn.execute(
+            "SELECT result_json FROM host_turns WHERE inbox_id = ?", (sent.inbox_id,)
+        ).fetchone() == (_result("ordinary").model_dump_json(),)
+        assert conn.execute(
+            "SELECT content FROM host_inbox WHERE id > ?", (sent.inbox_id,)
+        ).fetchall() == [(REPLY_VISIBILITY_RESEND,)]

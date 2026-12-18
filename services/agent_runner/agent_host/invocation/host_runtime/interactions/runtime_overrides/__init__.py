@@ -383,7 +383,6 @@ class RuntimeHarnesses:
             decided_at=decided_at,
             session_id=session_id,
             dry_run=dry_run,
-            handoff_id=self.active_handoff(agent)[0],
         )
 
     def prove_startup_completion(

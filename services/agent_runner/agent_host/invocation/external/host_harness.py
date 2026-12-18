@@ -159,6 +159,7 @@ class HostHarnessAdapter:
         self._register_tools = register_tools
         self._writer = HostAgyWriter(writes, clock.now)
         self._load_skills = load_skills
+        self._prompted_skills: dict[UUID, tuple[str, frozenset[str]]] = {}
         self._fence = WriterFence(writes) if fence is None else fence
         self._cli = HostResidents(
             writes, clock, policy=resident_policy, record_writer=self._fence.record
@@ -235,10 +236,7 @@ class HostHarnessAdapter:
         resume, handoff_context, history = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
-        previous = request.previous
-        prompted: set[str] = (
-            set(previous.recommended_skills) if resume is not None and previous else set()
-        )
+        prompted = self._session_skill_offers(inbound.receipt.agent, resume, request.previous)
         prompt = await self._prepare_input(
             request,
             config,
@@ -253,24 +251,38 @@ class HostHarnessAdapter:
         )
         _require_completed(result, resume)
         try:
-            return await self._verified_turns(config, result, request, tuple(sorted(prompted)))
+            verified = await self._verified_turns(config, result, request)
+            self._prompted_skills[inbound.receipt.agent] = (
+                verified.session_id,
+                frozenset(prompted),
+            )
+            return verified
         except HarnessQuotaExhaustedError:
             raise
         except (OSError, RuntimeError, ValueError) as error:
             detail = f"{type(error).__name__}: {error}"
             raise HostTurnContractError(f"Provider completion is unverifiable: {detail}") from error
 
+    def _session_skill_offers(
+        self, agent: UUID, session_id: str | None, previous: HostTurnResult | None
+    ) -> set[str]:
+        if session_id is None or previous is None:
+            return set()
+        offers = self._prompted_skills.get(agent)
+        return set(
+            offers[1]
+            if offers is not None and offers[0] == session_id
+            else previous.recommended_skills
+        )
+
     async def _verified_turns(
         self,
         config: HostHarnessConfig,
         result: HostHarnessOutcome,
         request: HostTurnInput,
-        prompted: tuple[str, ...],
     ) -> HostTurnResult:
         input_key = request.inbound.receipt.inbox_operation_id
-        verified = (await asyncio.to_thread(verified_result, config, result, input_key)).model_copy(
-            update={"recommended_skills": prompted}
-        )
+        verified = await asyncio.to_thread(verified_result, config, result, input_key)
         if steering := request.steering:
             for outcome in (result, *result.following):
                 _require_completed(outcome, None)
@@ -278,9 +290,7 @@ class HostHarnessAdapter:
                 proof = (
                     verified
                     if outcome is result
-                    else (
-                        await asyncio.to_thread(verified_result, config, outcome, keys[0])
-                    ).model_copy(update={"recommended_skills": prompted})
+                    else await asyncio.to_thread(verified_result, config, outcome, keys[0])
                 )
                 for key in keys:
                     steering.results[key] = (
@@ -600,7 +610,6 @@ class HostHarnessAdapter:
         decided_at: datetime,
         session_id: str | None = None,
         dry_run: bool = False,
-        handoff_id: int | None = None,
     ) -> tuple[HostTurnRecord, str]:
         config = self._configs[agent]
         if config.harness is not Harness.ANTIGRAVITY:
@@ -628,11 +637,7 @@ class HostHarnessAdapter:
                 request.operation_id,
             )
 
-        run = (
-            dry_run_unknown_agy_turn
-            if dry_run
-            else partial(interrupt_unknown_agy_turn, handoff_id=handoff_id)
-        )
+        run = dry_run_unknown_agy_turn if dry_run else interrupt_unknown_agy_turn
         settled = await asyncio.to_thread(
             run, self._writes, interruption, verify_isolation=verify_isolation
         )

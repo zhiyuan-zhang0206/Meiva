@@ -96,6 +96,16 @@ def interrupted(running: HostTurnRecord) -> HostTurnRecord:
     )
 
 
+def startup_terminal(
+    agent: UUID, current: HostTurnRecord, *, isolated: bool, proven: HostTurnResult | None
+) -> HostTurnRecord:
+    if not isolated:
+        return quarantine(agent, current, "old provider writer survived the restart")
+    if proven is not None:
+        return replace(current, status=HostTurnStatus.COMPLETED, result=proven, failure_reason=None)
+    return interrupted(current)
+
+
 def unreadable(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnRecord:
     """The Path C terminal: a loud alert, and the turn settles interrupted so the inbox moves on."""
     logger.error(
