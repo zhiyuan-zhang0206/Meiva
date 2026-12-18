@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import cast
+from uuid import UUID
 
 import httpx
 import pytest
@@ -30,6 +31,7 @@ from tests.integration.browser_http.node_fixture import (
 from tests.integration.browser_http.node_operator_fixture import configure_operator_relay
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
+_NUMBERLESS = UUID("0190a000-0000-7000-8000-0000000000a1")
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 _LOST_KEY = operator_key("operator-relay-lost-ack")
@@ -226,18 +228,6 @@ async def _assert_explicit_replay(
     await _verify_cancel(client, timeline)
 
 
-async def _assert_ls_finds_the_peer_agent_by_number(
-    source: Path, client: httpx.AsyncClient
-) -> None:
-    # The ingress lists the peer's own roster rows (their alias is the roster's integer number)
-    # through `/host-local/operator-peer-agents`; `ls --query` then finds the agent by number.
-    operator = {"url": str(client.base_url), "token_file": str(source / "gateway-token")}
-    _ = (source / "operator.json").write_text(json.dumps(operator), encoding="utf-8")
-    code, out, error = await operator_cli(source, "ls", "--query", "42")
-    assert (code, error) == (0, ""), out
-    assert out.splitlines()[1:] == [f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"]
-
-
 async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -279,7 +269,6 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             serve_fixture(source, "ingress.log", ingress),
         ):
             await _assert_lost_ack(client, timeline, proxy)
-            await _assert_ls_finds_the_peer_agent_by_number(source, client)
 
         async with serve_fixture(target, "host.log", receiver):
             assert proxy.lost_attempts == 1
@@ -291,6 +280,52 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     with read_transaction(db, timeout_s=3) as conn:
         (count,) = cast(tuple[int], conn.execute("SELECT count(*) FROM host_inbox").fetchone())
         assert count == 2
+
+
+async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    # Real `/host-local/roster` rows from host B travel through `/host-local/operator-peer-agents`:
+    # one with the integer number 42 and one with no number (`alias: null`). `meiva agents ls`
+    # on host A lists both, and `--query 42` finds the numbered one.
+    source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
+    source.mkdir()
+    target.mkdir()
+    origin_port, host_port, origin_peer, host_peer, gateway_port = tuple(
+        unused_tcp_port_factory() for _ in range(5)
+    )
+    origin, host = configure_operator_relay(
+        source,
+        target,
+        origin_port,
+        host_port,
+        origin_peer,
+        host_peer,
+        host_peer,
+        numberless=_NUMBERLESS,
+    )
+    gateway = f"http://127.0.0.1:{gateway_port}"
+    operator = {"url": gateway, "token_file": str(source / "gateway-token")}
+    _ = (source / "operator.json").write_text(json.dumps(operator), encoding="utf-8")
+    async with (
+        httpx.AsyncClient(
+            base_url=gateway, headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"}, trust_env=False
+        ) as client,
+        serve_fixture(target, "host.log", partial(start_host, target, host)),
+        serve_fixture(
+            source, "ingress.log", partial(start_host, source, origin, browser_port=gateway_port)
+        ),
+    ):
+        _ = await get_when(client, f"{_AGENT_ROUTE}/timeline", lambda r: r.status_code == 200)
+        code, out, error = await operator_cli(source, "ls")
+        assert (code, error) == (0, ""), out
+        assert sorted(out.splitlines()[1:]) == [
+            f"-\t{_NUMBERLESS}\tmini\tclaude_code\tyes\t-",
+            f"42\t{AGENT}\tmini\tclaude_code\tyes\t-",
+        ]
+        code, out, error = await operator_cli(source, "ls", "--query", "42")
+        assert (code, error) == (0, ""), out
+        assert out.splitlines()[1:] == [f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"]
 
 
 @pytest.mark.parametrize("legacy_aliases", [False, True], ids=["signed-birth", "original-alias"])

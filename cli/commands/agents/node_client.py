@@ -9,14 +9,14 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.runtime_event import LegacyAgentAlias
+from base.api_contracts.agent_roster import AgentRoster
 from base.host.boundary.options import options
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.net.auth import bearer_header
@@ -44,20 +44,6 @@ class _Config(BaseModel):
     token_file: Path
 
 
-class _Agent(TypedDict):
-    agent: str
-    harness: str
-    node: str
-    alias: NotRequired[LegacyAgentAlias]
-    label: NotRequired[str | None]
-    display_to_user: bool
-
-
-class _Roster(TypedDict):
-    agents: list[_Agent]
-    incomplete_nodes: NotRequired[list[str]]
-
-
 class _Timeline(TypedDict):
     entries: list[dict[str, object]]
     next_after_id: int | None
@@ -77,7 +63,6 @@ class _Receipt(TypedDict):
     inserted: bool
 
 
-_ROSTER = TypeAdapter(_Roster)
 _TIMELINE = TypeAdapter(_Timeline)
 _RECEIPT = TypeAdapter(_Receipt)
 _LABEL = TypeAdapter(_Label)
@@ -194,24 +179,24 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
         raise ValueError("Node agent list --limit must be at least 1")
     response = client.get(_AGENTS).raise_for_status()
     print("alias\tuuid\tnode\tharness\tvisible\tlabel")
-    roster = _ROSTER.validate_json(response.content, strict=True)
+    roster = AgentRoster.model_validate_json(response.content)
     rows = [
         (
-            str(row["alias"]) if "alias" in row else "-",
-            row["agent"],
-            row["node"],
-            row["harness"],
-            "yes" if row["display_to_user"] else "no",
-            row.get("label") or "-",
+            "-" if row.alias is None else str(row.alias),
+            str(row.agent),
+            row.node,
+            row.harness,
+            "yes" if row.display_to_user else "no",
+            row.label or "-",
         )
-        for row in roster["agents"]
+        for row in roster.agents
     ]
     query = opts.query.casefold()
     selected = [row for row in rows if query in "\t".join(map(str, row)).casefold()]
     shown = selected if opts.limit is None else selected[: opts.limit]
     for row in shown:
         print(*row, sep="\t")
-    for node in roster.get("incomplete_nodes", []):
+    for node in roster.incomplete_nodes:
         print(f"incomplete: {node}", file=sys.stderr)
     if len(shown) < len(selected):
         print(
@@ -447,9 +432,9 @@ def run_node_command(args: argparse.Namespace) -> int:
                     print_questions(client, options(args, QuestionsOptions))
                 case "answer":
                     return answer_questions(client, options(args, AnswerOptions))
-    except ValidationError:
+    except ValidationError as exc:
         print(
-            "meiva agents: invalid Node connection configuration or gateway response",
+            f"meiva agents: invalid Node connection configuration or gateway response: {exc}",
             file=sys.stderr,
         )
         return 1

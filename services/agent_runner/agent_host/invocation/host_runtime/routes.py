@@ -32,6 +32,7 @@ from base.agents.messages.quote import host_chat_payload
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.agents.upload_delivery.host_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler
@@ -83,7 +84,7 @@ from .interactions.operator_contracts import (
     operator_receipt,
 )
 from .interactions.operator_routing.agent_ref import with_agent_refs
-from .interactions.operator_routing.cluster_roster import with_cluster_roster
+from .interactions.operator_routing.cluster_roster import roster_row, with_cluster_roster
 from .interactions.operator_routing.current_placement import CurrentPlacement
 from .interactions.operator_routing.label_route import OperatorLabels, write_operator_label
 from .interactions.operator_routing.settle_route import reconcile_route, settle_route
@@ -604,21 +605,19 @@ class LocalRoutes:
                     if birth is not None:
                         alias = birth.alias
                     model = self.models.get(agent)
-                    agents.append(
-                        {
-                            "agent": str(agent),
-                            "generation": placement.generation,
-                            "harness": harness.value,
-                            "node": placement.host_node,
-                            "display_to_user": birth is None or birth.display_to_user,
-                            "label": label,
-                            **({"host_model": model.model_dump()} if model else {}),
-                            **({"alias": alias} if alias is not None else {}),
-                        }
-                    )
+                    row = RosterAgent(
+                        agent=agent,
+                        generation=placement.generation,
+                        harness=harness.value,
+                        node=self.writes.node.local_node,
+                        display_to_user=birth is None or birth.display_to_user,
+                        alias=alias,
+                        label=label,
+                    ).model_dump(mode="json")
+                    agents.append({**row, **({"host_model": model.model_dump()} if model else {})})
             if self.external_bridge is not None:
                 external = self.external_bridge.list_node_roster(live=False)
-                agents.extend({**row, "display_to_user": True} for row in external)
+                agents.extend(roster_row({**row, "display_to_user": True}) for row in external)
             return {"agents": agents, **({"archived_agents": archived} if archived else {})}
 
         return _json(200, await asyncio.to_thread(snapshot))

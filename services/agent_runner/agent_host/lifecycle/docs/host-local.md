@@ -332,7 +332,7 @@ The Node gateway uses this token on its internal requests.
 
 | Route | Fields | Committed result |
 | --- | --- | --- |
-| `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number, visibility and label, plus any configured local archive UUIDs. With peers, it adds each peer's own rows (`/host-local/operator-peer-agents`, bounded by the roster deadline) and lists peers that did not answer in `incomplete_nodes` |
+| `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number, visibility and label, plus any configured local archive UUIDs. Each row is a `RosterAgent` (`base/api_contracts/agent_roster.py`), the one row definition the peer route and `meiva agents ls` also read; an unset number or label is `null`. With peers, it adds each peer's own rows (`/host-local/operator-peer-agents`, bounded by the roster deadline) and lists peers that did not answer in `incomplete_nodes` |
 | `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/host-local/cancel` | `agent`, decimal string `inbox_id`, optional `generation` pin | The target turn's status and durable `cancel_requested` flag |
