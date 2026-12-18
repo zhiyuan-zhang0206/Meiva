@@ -5,12 +5,11 @@ from sqlite3 import Connection
 
 from services.agent_runner.external_mcp import OAuthClientInfo
 
-from ...host_db import ExternalAgentStore
+from ...host_db import oauth_store
 
 
 class HostOAuthMixin:
     __slots__ = ()
-    store: ExternalAgentStore
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
 
@@ -18,7 +17,7 @@ class HostOAuthMixin:
         self, client_id: str, client_name: str, redirect_uris: tuple[str, ...], now: str
     ) -> OAuthClientInfo:
         with self.open_db() as conn:
-            rec = self.store.register_oauth_client(
+            rec = oauth_store.register_oauth_client(
                 conn,
                 client_id=client_id,
                 client_name=client_name,
@@ -29,7 +28,7 @@ class HostOAuthMixin:
 
     def get_client(self, client_id: str) -> OAuthClientInfo | None:
         with self.open_db(read_only=True) as conn:
-            rec = self.store.get_oauth_client(conn, client_id)
+            rec = oauth_store.get_oauth_client(conn, client_id)
             return (
                 None
                 if rec is None
@@ -48,7 +47,7 @@ class HostOAuthMixin:
         expires_at: float,
     ) -> None:
         with self.open_db() as conn:
-            self.store.issue_auth_code(
+            oauth_store.issue_auth_code(
                 conn,
                 code_hash=code_hash,
                 client_id=client_id,
@@ -63,7 +62,7 @@ class HostOAuthMixin:
         self, *, code_hash: str, client_id: str, redirect_uri: str, now_ts: float
     ) -> tuple[str, str, str] | None:
         with self.open_db() as conn:
-            return self.store.consume_auth_code(
+            return oauth_store.consume_auth_code(
                 conn,
                 code_hash=code_hash,
                 client_id=client_id,
@@ -82,7 +81,7 @@ class HostOAuthMixin:
         now: str,
     ) -> None:
         with self.open_db() as conn:
-            self.store.store_token(
+            oauth_store.store_token(
                 conn,
                 token_hash=token_hash,
                 token_kind=token_kind,
@@ -96,10 +95,10 @@ class HostOAuthMixin:
         self, *, token_hash: str, token_kind: str, now_ts: float
     ) -> tuple[str, str] | None:
         with self.open_db(read_only=True) as conn:
-            return self.store.verify_token(
+            return oauth_store.verify_token(
                 conn, token_hash=token_hash, token_kind=token_kind, now_ts=now_ts
             )
 
     def revoke_token(self, *, token_hash: str) -> None:
         with self.open_db() as conn:
-            self.store.revoke_token(conn, token_hash=token_hash)
+            oauth_store.revoke_token(conn, token_hash=token_hash)

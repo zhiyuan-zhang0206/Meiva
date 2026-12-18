@@ -2,9 +2,10 @@
 
 import asyncio
 import logging
-from collections.abc import Generator, Mapping
+import re
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from hashlib import sha256
 from hmac import compare_digest
@@ -12,7 +13,7 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
+from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError, OperationKey
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
@@ -20,6 +21,7 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (
+    ClientBinding,
     HostLocalWrites,
     read_client_binding,
     validate_client_input,
@@ -34,7 +36,28 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.external_mcp import EventHub
 from services.agent_runner.external_mcp.client_inbox import ClientScope, client_stream_key
 
+from .attached_publications import anchored_replies, finalize, publish_explicit
+
 _log = logging.getLogger(__name__)
+
+
+def paired_binding(
+    conn: Connection,
+    scope: ClientScope,
+    *,
+    cascade_id: str | None = None,
+    allow_current: bool = False,
+) -> ClientBinding:
+    binding = read_client_binding(conn)
+    verifier = sha256(scope.pairing.encode()).digest()
+    if (
+        binding is None
+        or ((scope.binding_id or not allow_current) and binding.binding_id != scope.binding_id)
+        or not compare_digest(binding.verifier, verifier)
+        or (cascade_id is not None and binding.cascade_id != cascade_id)
+    ):
+        raise PermissionError("Client binding unavailable")
+    return binding
 
 
 @dataclass(slots=True)
@@ -43,6 +66,44 @@ class AttachedInbox:
     active: set[UUID]
     hub: EventHub
     sender_lookup: SenderLookup | None = None
+    notify: Callable[[UUID], None] | None = None
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+    record_free_agents: frozenset[UUID] = frozenset()
+    record_free_delivery: Callable[[UUID, int], None] | None = None
+
+    def notify_delivery(self, agent: UUID, inbox_id: int) -> None:
+        if agent in self.record_free_agents and self.record_free_delivery is not None:
+            try:
+                self.record_free_delivery(agent, inbox_id)
+            except (OSError, SQLiteError, ValueError) as exc:
+                _log.warning("MCP event unavailable for %s (%s)", agent, type(exc).__name__)
+
+    async def watch_records(self, stop: asyncio.Event) -> None:
+        signatures: dict[UUID, tuple[object, ...]] = {}
+        while not stop.is_set():
+            forced = self.changed.is_set()
+            self.changed.clear()
+            for agent in self.active:
+                try:
+                    signature = await asyncio.to_thread(self.record_signature, agent)
+                    if forced or signatures.get(agent) != signature:
+                        await asyncio.to_thread(self.publish_record_finals, agent)
+                        signatures[agent] = signature
+                        if self.notify is not None:
+                            self.notify(agent)
+                except (OSError, SQLiteError, NotCurrentHostError, ValueError) as exc:
+                    _log.debug("Attached record unavailable for %s (%s)", agent, type(exc).__name__)
+            try:
+                _ = await asyncio.wait_for(self.changed.wait(), timeout=1)
+            except TimeoutError:
+                continue
+
+    def record_signature(self, agent: UUID) -> tuple[object, ...]:
+        binding = self.writes.client_binding(agent)
+        if binding is None:
+            return ()
+        stat = binding.record_path.stat()
+        return (binding.binding_id, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
     def hint(self, agent: UUID, loop: asyncio.AbstractEventLoop) -> None:
         if agent not in self.active:
@@ -70,24 +131,23 @@ class AttachedInbox:
 
     @contextmanager
     def _scoped(
-        self, scope: ClientScope, *, write: bool, cascade_id: str | None = None
-    ) -> Generator[tuple[UUID, Connection]]:
+        self,
+        scope: ClientScope,
+        *,
+        write: bool,
+        cascade_id: str | None = None,
+        allow_current: bool = False,
+    ) -> Generator[tuple[UUID, Connection, ClientBinding]]:
         agent = UUID(scope.agent_uuid)
         if agent not in self.active or str(agent) != scope.agent_uuid:
             raise PermissionError("Client binding unavailable")
-        verifier = sha256(scope.pairing.encode()).digest()
         with self.writes.local_turn_transaction(agent, write=write) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Client inbox requires the current writable home")
-            binding = read_client_binding(conn)
-            if (
-                binding is None
-                or binding.binding_id != scope.binding_id
-                or not compare_digest(binding.verifier, verifier)
-                or (cascade_id is not None and binding.cascade_id != cascade_id)
-            ):
-                raise PermissionError("Client binding unavailable")
-            yield agent, conn
+            binding = paired_binding(
+                conn, scope, cascade_id=cascade_id, allow_current=allow_current
+            )
+            yield agent, conn, binding
 
     async def check(self, scope: ClientScope) -> None:
         def read() -> None:
@@ -100,7 +160,7 @@ class AttachedInbox:
         self, scope: ClientScope, cascade_id: str, *, after_id: int, limit: int
     ) -> list[dict[str, object]]:
         def read() -> list[HostInboundFact]:
-            with self._scoped(scope, write=False, cascade_id=cascade_id) as (agent, conn):
+            with self._scoped(scope, write=False, cascade_id=cascade_id) as (agent, conn, _):
                 rows = conn.execute(
                     """
                     SELECT i.id FROM host_inbox AS i
@@ -128,9 +188,11 @@ class AttachedInbox:
             raise ValueError("Invalid client inbox page")
         return [_render(fact, self.sender_lookup) for fact in await asyncio.to_thread(read)]
 
-    async def ack(self, scope: ClientScope, cascade_id: str, inbox_id: int) -> Mapping[str, object]:
+    async def ack(
+        self, scope: ClientScope, cascade_id: str, inbox_id: int, *, native_key: str | None = None
+    ) -> Mapping[str, object]:
         def commit() -> Mapping[str, object]:
-            with self._scoped(scope, write=True, cascade_id=cascade_id) as (agent, conn):
+            with self._scoped(scope, write=True, cascade_id=cascade_id) as (agent, conn, _):
                 prior = object_of(
                     conn.execute(
                         "SELECT binding_id FROM host_client_inbox_ack WHERE inbox_id=?", (inbox_id,)
@@ -146,9 +208,82 @@ class AttachedInbox:
                     "INSERT INTO host_client_inbox_ack (inbox_id, binding_id) VALUES (?, ?)",
                     (inbox_id, scope.binding_id),
                 )
+                if native_key is not None:
+                    if re.fullmatch(r"[a-f0-9]{32}", native_key) is None:
+                        raise ValueError("Invalid Antigravity admission ID")
+                    _ = conn.execute(
+                        "INSERT INTO host_client_admission VALUES (?,?)", (inbox_id, native_key)
+                    )
                 return {"acked": 1, "already_acked": False}
 
-        return await asyncio.to_thread(commit)
+        result = await asyncio.to_thread(commit)
+        self.changed.set()
+        return result
+
+    async def publish(
+        self,
+        scope: ClientScope,
+        cascade_id: str | None,
+        content: str,
+        *,
+        operation_key: str | None,
+        suggestions: tuple[str, ...],
+        inbox_id: int | None,
+        native_key: str | None,
+    ) -> Mapping[str, object]:
+        def commit() -> Mapping[str, object]:
+            with self._scoped(scope, write=True, cascade_id=cascade_id, allow_current=True) as (
+                agent,
+                conn,
+                binding,
+            ):
+                operation = operation_key
+                if operation is None:
+                    mint = self.hub.mint_secret
+                    if mint is None:
+                        raise ValueError("Publication requires an operation key")
+                    operation = mint()
+                _ = OperationKey(operation)
+                if inbox_id is not None and read_inbound_fact(conn, agent, inbox_id) is None:
+                    raise ValueError("Publication inbox reference is unavailable")
+                stored = publish_explicit(
+                    conn,
+                    binding,
+                    operation=operation,
+                    content=content,
+                    suggestions=suggestions,
+                    inbox_id=inbox_id,
+                    now=self.hub.clock(),
+                    native_key=native_key,
+                )
+                return {
+                    "agent_uuid": str(agent),
+                    "display_id": stored.id,
+                    "publication_id": stored.id,
+                    "content": stored.content,
+                    "suggestions": list(stored.suggestions),
+                    "created_at": stored.created_at.isoformat(),
+                }
+
+        response = await asyncio.to_thread(commit)
+        if self.notify is not None:
+            self.notify(UUID(scope.agent_uuid))
+        return response
+
+    def publish_record_finals(self, agent: UUID) -> None:
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            binding = read_client_binding(conn)
+            if binding is None or not state.writable:
+                return
+            for anchor in anchored_replies(conn, binding):
+                if anchor.content is not None:
+                    _ = finalize(
+                        conn,
+                        anchor,
+                        self.hub.clock(),
+                        key=f"client-final:{anchor.key}",
+                        content=anchor.content,
+                    )
 
 
 def _validate(fact: HostInboundFact) -> None:

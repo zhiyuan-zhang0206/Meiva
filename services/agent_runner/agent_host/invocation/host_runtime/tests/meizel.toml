@@ -6,8 +6,6 @@
 "test_host_json_read_only.py" = ["birth_fixture.py", "registry_fixture.py"]
 "test_host_registry.py" = ["birth_fixture.py", "registry_fixture.py"]
 "test_host_registry_boot.py" = ["birth_fixture.py", "registry_fixture.py"]
-"test_mcp_inbox.py" = ["test_external_mcp_bridge.py"]
-"test_peer_aliases.py" = ["test_external_mcp_bridge.py"]
 "test_sdk_authority.py" = ["sdk_tool_child.py"]
 "test_sdk_process_lifetime.py" = ["sdk_tool_child.py"]
 "test_roster.py" = ["host_fixture.py"]

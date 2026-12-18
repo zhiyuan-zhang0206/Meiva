@@ -17,7 +17,6 @@ from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentMessageDelivery,
-    ExternalInboxRoute,
     OutboxSource,
 )
 from services.agent_runner.agent_host.invocation.agent_message_http import (
@@ -92,7 +91,6 @@ async def start_peer_worker(
     *,
     owner_uid: int,
     wake_outbox: Callable[[OutboxSource], None],
-    external: ExternalInboxRoute | None = None,
     timeout_s: float = 5.0,
     nonce: Callable[[], str] | None = None,
     clock: Callable[[], datetime] | None = None,
@@ -119,7 +117,7 @@ async def start_peer_worker(
         local_node=writes.node.local_node,
     )
     directory = PeerDirectory(exchange, writes.node.local_node, frozenset(endpoints))
-    delivery = AgentMessageDelivery(writes, wake_outbox, directory, external)
+    delivery = AgentMessageDelivery(writes, wake_outbox, directory)
     host_deliver = HostDeliverClient(
         client=client,
         endpoints=endpoints,

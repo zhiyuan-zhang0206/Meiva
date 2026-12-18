@@ -34,6 +34,7 @@ from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     read_client_binding,
+    record_free_home,
 )
 
 from .config import AgentConfig, LegacyAliasConfig, NodeConfig
@@ -65,6 +66,7 @@ class ProvisionedHost:
     local_agents: frozenset[UUID]
     aliases: LegacyAgentAliases | None = None
     attached_agents: frozenset[UUID] = frozenset()
+    record_free_agents: frozenset[UUID] = frozenset()
 
 
 def provision(
@@ -93,6 +95,7 @@ def provision(
     aliases = _install_legacy_aliases(writes, trust, config.legacy_aliases)
     active: set[UUID] = set()
     attached: set[UUID] = set()
+    record_free: set[UUID] = set()
     entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
         _ = ensure_placement_directory(writes, placement.agent)
@@ -115,7 +118,11 @@ def provision(
             active.add(placement.agent)
         if ownership == "attached":
             attached.add(placement.agent)
-    return ProvisionedHost(trust, frozenset(active), aliases, frozenset(attached))
+        if ownership == "record_free":
+            record_free.add(placement.agent)
+    return ProvisionedHost(
+        trust, frozenset(active), aliases, frozenset(attached), frozenset(record_free)
+    )
 
 
 def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
@@ -197,7 +204,7 @@ def _open_local_placement(
     user_home: Path,
     euid: int | None,
     prepare_agent: Callable[[AgentConfig], None] | None,
-) -> Literal["managed", "attached"] | None:
+) -> Literal["managed", "attached", "record_free"] | None:
     with _agent_snapshot(writes, placement.agent) as conn:
         current = _stored_authority(writes, placement.agent, conn)
         if not _allows_start(trust, placement, current):
@@ -209,8 +216,8 @@ def _open_local_placement(
         )
         try:
             _verify_local_alias(entry, placement.chain[0], aliases)
-            if _has_client(conn):
-                return _attached_ownership(entry, already_active=already_active)
+            if ownership := _selected_client(conn, entry, already_active=already_active):
+                return ownership
             verify_startup_session(
                 conn,
                 entry,
@@ -244,14 +251,21 @@ def _open_local_placement(
     return "managed"
 
 
-def _has_client(conn: Connection | None) -> bool:
-    return conn is not None and read_client_binding(conn) is not None
-
-
-def _attached_ownership(entry: AgentConfig, *, already_active: bool) -> Literal["attached"]:
-    if entry.harness is not Harness.ANTIGRAVITY or not already_active:
-        raise ResumeEvidenceError("Attached session requires an active Antigravity home")
-    return "attached"
+def _selected_client(
+    conn: Connection | None,
+    entry: AgentConfig,
+    *,
+    already_active: bool,
+) -> Literal["attached", "record_free"] | None:
+    if entry.record_free:
+        if conn is None or not already_active or not record_free_home(conn):
+            raise ResumeEvidenceError("The record-free client requires a staged ordinary home")
+        return "record_free"
+    if conn is not None and (read_client_binding(conn) is not None or record_free_home(conn)):
+        if entry.harness is not Harness.ANTIGRAVITY or not already_active or record_free_home(conn):
+            raise ResumeEvidenceError("Attached session requires an active Antigravity home")
+        return "attached"
+    return None
 
 
 def _is_current(

@@ -47,7 +47,7 @@ function needsOlderHeadPage(entries: readonly LiveTurn[], nextBeforeId: number |
 }
 
 async function readLivePage(
-  client: LiveChatClient, row: LiveChatAgent, before: number | null, signal: AbortSignal, wallNow: () => number,
+  client: LiveChatClient, row: LiveChatAgent, before: number | string | null, signal: AbortSignal, wallNow: () => number,
 ) {
   const t0 = wallNow();
   const firstPage = await client.timeline(row.agent, before, signal, row, "latest");
@@ -95,7 +95,7 @@ export function useLiveConversation(
   const scope = JSON.stringify(key);
   const bestClock = useRef<{ scope: string; rttMs: number; offsetMs: number } | null>(null);
   const olderRead = useRef<{ scope: string; done: Promise<unknown> } | null>(null);
-  const readPage = useCallback(async (before: number | null, signal: AbortSignal) => {
+  const readPage = useCallback(async (before: number | string | null, signal: AbortSignal) => {
     if (!row) throw new Error("Missing live Chat grant.");
     const { page, offsetSample, rttMs } = await readLivePage(client, row, before, signal, wallNow);
     const previous = bestClock.current;
@@ -110,9 +110,10 @@ export function useLiveConversation(
   const timeline = useInfiniteQuery({
     queryKey: key,
     enabled: row !== undefined,
-    queryFn: ({ pageParam, signal }) => readPage(pageParam === 0 ? null : pageParam, signal),
+    queryFn: ({ pageParam, signal }: { pageParam: number | string; signal: AbortSignal }) =>
+      readPage(pageParam === 0 ? null : pageParam, signal),
     initialPageParam: 0,
-    getNextPageParam: (page) => page.next_before_id,
+    getNextPageParam: (page) => page.next_attached ?? page.next_before_id,
     retry: false,
   });
   const questionKey = useMemo(() => ["original-chat", "live-questions", agent, node] as const,
@@ -162,6 +163,17 @@ export function useLiveConversation(
     queryClient.setQueryData<InfiniteData<LiveTimelinePage & { serverClockOffsetMs?: number }>>(key, (current) => {
       if (!current) return current;
       const [previous, ...older] = current.pages;
+      if (head.entries.some((entry) => entry.attached_id)) {
+        const fresh = new Set(head.entries.map((entry) => entry.attached_id));
+        const overlap = previous.entries.findIndex((entry) => fresh.has(entry.attached_id));
+        if (older.length === 0 || overlap < 0) return { ...current, pages: [head], pageParams: [0] };
+        return {
+          ...current,
+          pages: [{ ...head, entries: [...head.entries, ...previous.entries.slice(overlap).filter(
+            (entry) => !fresh.has(entry.attached_id)
+          )], next_attached: previous.next_attached }, ...older],
+        };
+      }
       const tail = head.entries.at(-1)?.inbox_id;
       const bridge = older.length > 0 && tail !== undefined
         ? previous.entries.filter((entry) => entry.inbox_id < tail)
@@ -311,7 +323,8 @@ export function useLiveConversation(
   return {
     items: resumedItems,
     suggestions,
-    hasActiveWork: active !== null && active.reply === null,
+    hasActiveWork: timeline.data?.pages[0]?.attached_run_status === "running" ||
+      (active !== null && active.reply === null),
     activeTurnStartedAt: active?.started_at ?? null,
     serverClockOffsetMs: scopedData?.pages[0]?.serverClockOffsetMs,
     pendingMessages,

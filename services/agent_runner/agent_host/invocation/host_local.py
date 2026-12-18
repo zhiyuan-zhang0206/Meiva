@@ -75,6 +75,8 @@ def read_client_binding(conn: Connection) -> ClientBinding | None:
     match row:
         case (str() as binding_id, bytes() as verifier, str() as cascade_id, str() as path):
             return ClientBinding(binding_id, verifier, cascade_id, Path(path))
+        case None if record_free_home(conn):
+            return None
         case _:
             raise ValueError("Client home is missing its binding")
 
@@ -82,8 +84,26 @@ def read_client_binding(conn: Connection) -> ClientBinding | None:
 class ClientOwnedError(PermissionError): ...
 
 
+def record_free_home(conn: Connection) -> bool:
+    if (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_record_free_client'"
+        ).fetchone()
+        is None
+    ):
+        return False
+    return (
+        conn.execute("SELECT 1 FROM host_record_free_client WHERE singleton=1").fetchone()
+        is not None
+    )
+
+
+def client_owned_home(conn: Connection) -> bool:
+    return read_client_binding(conn) is not None or record_free_home(conn)
+
+
 def require_managed(conn: Connection) -> None:
-    if read_client_binding(conn) is not None:
+    if client_owned_home(conn):
         raise ClientOwnedError("The current session is owned by the attached client")
 
 
@@ -193,6 +213,7 @@ class HostLocalWrites:
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: HostWake
     hint_client: Callable[[UUID], None] | None = None
+    notify_delivery: Callable[[UUID, int], None] | None = None
 
     def append_membership(self, document: MembershipDocument) -> None:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
@@ -309,17 +330,25 @@ class HostLocalWrites:
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
             result = self.stage_inbound(conn, request, target=request.agent)
-        self.wake_committed_inbound(request.agent, inserted=result.inserted)
+        self.wake_committed_inbound(
+            request.agent, inserted=result.inserted, inbox_id=result.receipt.inbox_id
+        )
         return result
 
-    def wake_committed_inbound(self, agent: UUID, *, inserted: bool) -> None:
+    def wake_committed_inbound(self, agent: UUID, *, inserted: bool, inbox_id: int) -> None:
         self.waker.wake(agent)
         if inserted and self.hint_client is not None:
             self.hint_client(agent)
+        if inserted and self.notify_delivery is not None:
+            self.notify_delivery(agent, inbox_id)
 
     def client_binding(self, agent: UUID) -> ClientBinding | None:
         with self.local_turn_transaction(agent, write=False) as (conn, _):
             return read_client_binding(conn)
+
+    def client_owned(self, agent: UUID) -> bool:
+        with self.local_turn_transaction(agent, write=False) as (conn, _):
+            return client_owned_home(conn)
 
     def authority(self, conn: Connection, agent: UUID) -> AuthorityState:
         """The agent's authority read in `conn`, its agent.db, against the registry's host."""
@@ -341,7 +370,9 @@ class HostLocalWrites:
             result = self.stage_inbound(conn, request, target=request.agent)
             if before_commit is not None and result.inserted:
                 before_commit(conn)
-        self.wake_committed_inbound(request.agent, inserted=result.inserted)
+        self.wake_committed_inbound(
+            request.agent, inserted=result.inserted, inbox_id=result.receipt.inbox_id
+        )
         return result
 
     @contextmanager

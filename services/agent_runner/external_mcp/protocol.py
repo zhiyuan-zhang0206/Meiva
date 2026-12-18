@@ -17,7 +17,6 @@ from ._validation import (
     validate_ask_questions,
     validate_relative_memory_path,
     validate_set_steps,
-    validate_work_steps,
 )
 from .client_inbox import ClientInbox, ClientScope
 from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
@@ -42,20 +41,20 @@ _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
         "close_question",
         "list_open_questions",
         "set_steps",
-        "report_work_steps",
-        "report_runtime_state",
     }
 )
 
 
 class ClusterMcpBackend(Protocol):
-    async def register_agent(self, label: str) -> dict[str, object]: ...
+    async def register_agent(self, label: str, /) -> dict[str, object]: ...
 
     async def caller_exists(self, agent_uuid: str) -> bool: ...
 
     async def has_mcp_inbox(self, agent_uuid: str) -> bool: ...
 
-    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]: ...
+    async def set_label(
+        self, agent_uuid: str, label: str, *, client: ClientScope | None = None
+    ) -> dict[str, object]: ...
 
     async def get_inbox(
         self, agent_uuid: str, *, unread_only: bool, after_id: int, limit: int
@@ -79,32 +78,23 @@ class ClusterMcpBackend(Protocol):
         questions: Sequence[Mapping[str, object]],
         *,
         operation_key: str | None = None,
+        client: ClientScope | None = None,
     ) -> dict[str, object]: ...
 
-    async def close_question(self, agent_uuid: str, question_id: int) -> dict[str, object]: ...
+    async def close_question(
+        self, agent_uuid: str, question_id: int, *, client: ClientScope | None = None
+    ) -> dict[str, object]: ...
 
-    async def list_open_questions(self, agent_uuid: str) -> list[dict[str, object]]: ...
+    async def list_open_questions(
+        self, agent_uuid: str, *, client: ClientScope | None = None
+    ) -> list[dict[str, object]]: ...
 
     async def set_steps(
-        self, agent_uuid: str, steps: Sequence[Mapping[str, object]]
-    ) -> dict[str, object]: ...
-
-    async def report_work_steps(
         self,
         agent_uuid: str,
         steps: Sequence[Mapping[str, object]],
         *,
-        turn_key: str | None = None,
-        inbox_id: int | None = None,
-        display_id: int | None = None,
-    ) -> dict[str, object]: ...
-
-    async def report_runtime_state(
-        self,
-        agent_uuid: str,
-        *,
-        status: str | None = None,
-        subagents: Sequence[Mapping[str, object]] | None = None,
+        client: ClientScope | None = None,
     ) -> dict[str, object]: ...
 
     async def list_agents(
@@ -180,6 +170,13 @@ class ClusterMcpBackend(Protocol):
     ) -> dict[str, object]: ...
 
     async def delete_subscription(self, subscription_id: str) -> bool: ...
+
+
+def _single_ack_id(args: Mapping[str, object]) -> int:
+    ids = args.get("inbox_ids")
+    if not is_object_list(ids) or len(ids) != 1 or type(ids[0]) is not int:
+        raise ValueError("Client inbox ACK requires exactly one integer inbox ID")
+    return ids[0]
 
 
 def _rpc_error(
@@ -319,6 +316,8 @@ class McpService:
             return None
         if inbox is None or ctx.principal is None or not ctx.client_pairing:
             raise PermissionError("The client inbox requires an authenticated pairing")
+        if name == "display_to_user":
+            return await self._publish_client(inbox, args, caller, ctx.client_pairing)
         scope = ClientScope(caller, McpArgs.req_str(args, "binding_id"), ctx.client_pairing)
         cascade = McpArgs.req_str(args, "cascade_id")
         if name == "get_inbox":
@@ -330,16 +329,47 @@ class McpService:
                 limit=50 if limit is None else limit,
             )
             return {"agent_uuid": caller, "messages": items}
-        ids = args.get("inbox_ids")
-        if not is_object_list(ids) or len(ids) != 1 or type(ids[0]) is not int:
-            raise ValueError("Client inbox ACK requires exactly one integer inbox ID")
-        return {"agent_uuid": caller, **await inbox.ack(scope, cascade, ids[0])}
+        return {
+            "agent_uuid": caller,
+            **await inbox.ack(
+                scope, cascade, _single_ack_id(args), native_key=McpArgs.opt_str(args, "native_key")
+            ),
+        }
+
+    @staticmethod
+    async def _publish_client(
+        inbox: ClientInbox,
+        args: Mapping[str, object],
+        caller: str,
+        pairing: str,
+    ) -> dict[str, object]:
+        expect = McpArgs.opt_str(args, "binding_id") or ""
+        cascade = McpArgs.opt_str(args, "cascade_id")
+        if bool(expect) != (cascade is not None):
+            raise ValueError("Publication expects both the binding and the Cascade")
+        return dict(
+            await inbox.publish(
+                ClientScope(caller, expect, pairing),
+                cascade,
+                McpArgs.req_str(args, "content"),
+                operation_key=McpArgs.opt_str(args, "operation_key"),
+                suggestions=tuple(McpArgs.opt_str_list(args, "suggestions") or ()),
+                inbox_id=McpArgs.opt_int(args, "inbox_id"),
+                native_key=McpArgs.opt_str(args, "native_key"),
+            )
+        )
 
     async def _dispatch_self_inbox(
-        self, name: str, args: Mapping[str, object], caller_uuid: str
+        self,
+        name: str,
+        args: Mapping[str, object],
+        caller_uuid: str,
+        client: ClientScope | None,
     ) -> dict[str, object] | None:
         if name == "set_label":
-            return await self.backend.set_label(caller_uuid, McpArgs.str_allow_empty(args, "label"))
+            return await self.backend.set_label(
+                caller_uuid, McpArgs.str_allow_empty(args, "label"), client=client
+            )
         if name == "get_inbox":
             after_id, limit = McpArgs.opt_int(args, "after_id"), McpArgs.opt_int(args, "limit")
             items = await self.backend.get_inbox(
@@ -365,7 +395,11 @@ class McpService:
         return None
 
     async def _dispatch_self_user(
-        self, name: str, args: Mapping[str, object], caller_uuid: str
+        self,
+        name: str,
+        args: Mapping[str, object],
+        caller_uuid: str,
+        client: ClientScope | None,
     ) -> dict[str, object]:
         if name == "display_to_user":
             return await self.backend.display_to_user(
@@ -380,46 +414,22 @@ class McpService:
                 caller_uuid,
                 validate_ask_questions(args.get("questions")),
                 operation_key=McpArgs.opt_str(args, "operation_key"),
+                client=client,
             )
         if name == "close_question":
             return await self.backend.close_question(
-                caller_uuid, McpArgs.req_int(args, "question_id")
+                caller_uuid, McpArgs.req_int(args, "question_id"), client=client
             )
         if name == "list_open_questions":
             return {
                 "agent_uuid": caller_uuid,
-                "questions": await self.backend.list_open_questions(caller_uuid),
+                "questions": await self.backend.list_open_questions(caller_uuid, client=client),
             }
         if name == "set_steps":
-            return await self.backend.set_steps(caller_uuid, validate_set_steps(args))
-        if name == "report_runtime_state":
-            status, subagents = McpArgs.runtime_state(args)
-            return await self.backend.report_runtime_state(
-                caller_uuid, status=status, subagents=subagents
+            return await self.backend.set_steps(
+                caller_uuid, validate_set_steps(args), client=client
             )
-        return await self._report_work_steps(caller_uuid, args)
-
-    async def _report_work_steps(
-        self, caller_uuid: str, args: Mapping[str, object]
-    ) -> dict[str, object]:
-        turn_key = McpArgs.opt_str(args, "turn_key")
-        if turn_key is not None:
-            turn_key = turn_key.strip()
-            if not turn_key:
-                raise ValueError("turn_key must not be blank")
-        inbox_id = McpArgs.opt_int(args, "inbox_id")
-        if inbox_id is not None and inbox_id < 1:
-            raise ValueError("inbox_id must be >= 1")
-        display_id = McpArgs.opt_int(args, "display_id")
-        if display_id is not None and display_id < 1:
-            raise ValueError("display_id must be >= 1")
-        return await self.backend.report_work_steps(
-            caller_uuid,
-            validate_work_steps(args.get("steps")),
-            turn_key=turn_key,
-            inbox_id=inbox_id,
-            display_id=display_id,
-        )
+        raise ValueError(f"Unknown tool: {name}")
 
     async def _list_agents(self, args: Mapping[str, object]) -> dict[str, object]:
         query = McpArgs.opt_str(args, "query")
@@ -554,25 +564,40 @@ class McpService:
                 )
             return await self.backend.register_agent(McpArgs.req_str(args, "label"))
         if name in _SELF_SCOPED_TOOLS:
-            caller_uuid = await self._require_caller_uuid(args, ctx)
-            if name in {"get_inbox", "ack_inbox"}:
-                result = await self._dispatch_client_inbox(name, args, caller_uuid, ctx)
-                if result is not None:
-                    return result
-            if not await self.backend.has_mcp_inbox(caller_uuid):
-                raise ValueError("This caller's own tools are available through its own runtime.")
-            self_args = {key: value for key, value in args.items() if key != "caller"}
-            res = await self._dispatch_self_inbox(name, self_args, caller_uuid)
-            return (
-                res
-                if res is not None
-                else await self._dispatch_self_user(name, self_args, caller_uuid)
-            )
+            return await self._dispatch_scoped_tool(name, args, ctx)
         for handler in (self._dispatch_agent_tool, self._dispatch_schedule_and_memory):
             res = await handler(name, args, ctx)
             if res is not None:
                 return res
         raise ValueError(f"Unknown tool: {name}")
+
+    async def _dispatch_scoped_tool(
+        self,
+        name: str,
+        args: Mapping[str, object],
+        ctx: _CallerContext,
+    ) -> dict[str, object]:
+        caller_uuid = await self._require_caller_uuid(args, ctx)
+        if name in {"get_inbox", "ack_inbox", "display_to_user"}:
+            result = await self._dispatch_client_inbox(name, args, caller_uuid, ctx)
+            if result is not None:
+                return result
+        client = None
+        if ctx.client_pairing is not None and ctx.principal is not None:
+            client = ClientScope(
+                caller_uuid, McpArgs.opt_str(args, "binding_id") or "", ctx.client_pairing
+            )
+        if client is None and not await self.backend.has_mcp_inbox(caller_uuid):
+            raise ValueError("This caller's own tools are available through its own runtime.")
+        self_args = {
+            key: value for key, value in args.items() if key not in ("caller", "binding_id")
+        }
+        res = await self._dispatch_self_inbox(name, self_args, caller_uuid, client)
+        return (
+            res
+            if res is not None
+            else await self._dispatch_self_user(name, self_args, caller_uuid, client)
+        )
 
     async def _resolve_event_target_uuid(self, ctx: _CallerContext, raw_args: object) -> str:
         target = McpEventParams.parse_arguments(raw_args)

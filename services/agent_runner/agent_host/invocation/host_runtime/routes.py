@@ -60,14 +60,14 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from .config import ManagedBirthFacts, NodeConfig, StrictJSON
+from .config import ManagedBirthFacts, NodeConfig
 from .history import HistoryEvidenceUnavailableError, read_history, read_verified_directory_facts
-from .interactions.external_http import (
-    ExternalHttpBridge,
-    handle_external_http_action,
-    wrap_scoped_handler,
-)
 from .interactions.file_routes import OperatorFiles
+from .interactions.mcp_ops.attached_chat import (
+    AttachedCursorStaleError,
+    ReadRunStatus,
+    attached_chat_page,
+)
 from .interactions.operator_contracts import (
     RUNTIME_CONFIGURE_PATH,
     AgentSend,
@@ -195,12 +195,12 @@ class LocalRoutes:
     prove_reconciliation: Callable[[UUID, str, str | None, str], HostTurnResult] | None = None
     interrupt_reconciliation: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None = None
     usage_activity: ActivityReader | None = None
-    external_bridge: ExternalHttpBridge | None = None
     on_user_send: UserSendObserver | None = None
     commands: HostCommands | None = None
     labels: OperatorLabels = field(default_factory=OperatorLabels)
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
     runtime: RouteHandler | None = None
+    attached_run_status: ReadRunStatus | None = None
     _roster: RosterCache[LabelledPlacement] = field(default_factory=RosterCache, init=False)
 
     def build(
@@ -212,7 +212,7 @@ class LocalRoutes:
         operator = None if relay is None else relay.forward
         activity = partial(dispatch_activity_query, self.usage_activity, self.require_agent)
         current = CurrentPlacement(
-            self.writes, self.apply_operator, self.require_agent, self.external_bridge, operator
+            self.writes, self.apply_operator, self.require_agent, operator
         ).route
         routes = {
             ("POST", "/host-local/inbox"): self._routed(
@@ -245,14 +245,12 @@ class LocalRoutes:
                     self.commands,
                     self.agents,
                     self.require_agent,
-                    resolve_external=self._ext_resolver(),
                     operator=operator,
                 )
             ),
-            ("POST", "/host-local/operator-live-agents"): _errors(self.local_external_roster)
-            if relay is None
-            else relay.live_roster,
         }
+        if relay is not None:
+            routes["POST", "/host-local/operator-live-agents"] = relay.live_roster
         if delivery is not None:
             routes["POST", "/host-local/send"] = _errors(partial(self.send, delivery=delivery))
         return routes
@@ -290,30 +288,13 @@ class LocalRoutes:
 
         return _errors(call)
 
-    async def local_external_roster(self, body: bytes) -> JSONAnswer:
-        _ = StrictJSON.model_validate_json(body)
-        bridge = self.external_bridge
-        agents = (
-            [] if bridge is None else await asyncio.to_thread(bridge.list_node_roster, live=True)
-        )
-        return _json(200, {"agents": agents})
-
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "operator relay is not configured on this Node"})
 
     def scoped_handler(self, relay: OperatorRelay | None) -> RouteHandler:
-        base = wrap_scoped_handler(
-            self.external_bridge,
-            self.refuse_scoped_operator if relay is None else relay.scoped,
-            _errors,
-        )
+        base = _errors(self.refuse_scoped_operator if relay is None else relay.scoped)
         observed = wrap_scoped_send_observer(base, self.on_user_send)
-        return wrap_scoped_commands(
-            self.commands, self.agents, observed, resolve_external=self._ext_resolver()
-        )
-
-    def _ext_resolver(self) -> Callable[[str], object | None] | None:
-        return None if self.external_bridge is None else self.external_bridge.resolve_external
+        return wrap_scoped_commands(self.commands, self.agents, observed)
 
     async def apply_operator(
         self,
@@ -472,14 +453,6 @@ class LocalRoutes:
         *,
         authorize: HostScopeCheck | None = None,
     ) -> JSONAnswer:
-        ext = await handle_external_http_action(
-            self.external_bridge,
-            "send",
-            parse_agent_uuid(message.agent),
-            message.model_dump_json().encode(),
-        )
-        if ext is not None:
-            return ext
         agent = self.require_agent(message.agent)
         operation_key = OperationKey(message.operation_key)
         if (quote := message.quote) is not None:
@@ -598,9 +571,6 @@ class LocalRoutes:
                             **({"host_model": model.model_dump()} if model else {}),
                         }
                     )
-            if self.external_bridge is not None:
-                external = self.external_bridge.list_node_roster(live=False)
-                agents.extend({**row, "display_to_user": True} for row in external)
             return [
                 (row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)
             ], archived
@@ -614,12 +584,7 @@ class LocalRoutes:
     async def agent_by_alias(self, alias: int) -> UUID | None:
         if self.lookup_number is not None:
             return await asyncio.to_thread(self.lookup_number, alias)
-        agent = None if self.aliases is None else self.aliases.by_alias.get(alias)
-        if agent is None and self.external_bridge is not None:
-            ext = await asyncio.to_thread(self.external_bridge.resolve_external, alias)
-            if ext is not None:
-                return UUID(ext.uuid)
-        return agent
+        return None if self.aliases is None else self.aliases.by_alias.get(alias)
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         return await self._query_timeline(OperatorTimelinePage.model_validate_json(body))
@@ -644,15 +609,26 @@ class LocalRoutes:
     async def _query_timeline(
         self, query: OperatorTimelinePage, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
-        ext = await handle_external_http_action(
-            self.external_bridge,
-            "timeline",
-            parse_agent_uuid(query.agent),
-            query.model_dump_json(exclude_unset=True).encode(),
-        )
-        if ext is not None:
-            return ext
         agent = self.require_agent(query.agent)
+        cursor = query.before_prior_id
+        if query.order == "desc" and (cursor in (None, "latest") or cursor.startswith("attached:")):
+            try:
+                attached = await attached_chat_page(
+                    self.writes,
+                    agent,
+                    after=cursor if cursor and cursor.startswith("attached:") else None,
+                    limit=query.limit,
+                    operator=self.local_principal.value,
+                    authorize=authorize,
+                    clock=self.turns.now,
+                    read_status=self.attached_run_status,
+                )
+            except AttachedCursorStaleError:
+                return _json(
+                    409, {"code": "attached_cursor_stale", "error": "Attached Chat changed"}
+                )
+            if attached is not None:
+                return _json(200, attached)
         if query.before_prior_id is not None:
             verify_prior_request(query, authorize)
             if query.before_prior_id != "latest":

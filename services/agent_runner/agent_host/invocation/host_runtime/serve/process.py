@@ -8,6 +8,8 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
+import httpx
+
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
@@ -15,6 +17,7 @@ from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
+from base.lm.harness.antigravity.rpc import antigravity_server_from_environment, read_trajectory
 from base.paths import repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
@@ -22,12 +25,13 @@ from services.agent_runner.browser_http.server import (
 )
 from services.agent_runner.external_mcp import EventHub
 
-from ...agent_message_delivery import AgentMessageDelivery, ExternalInboxRoute
+from ...agent_message_delivery import AgentMessageDelivery
 from ...external.harness_skills import HarnessSkills
 from ...external.host_residents import CliTurnObserver
 from ...host_local import HostLocalBoot, HostLocalWrites
 from ...host_schedules import HostScheduleEngine
 from ...host_turn import HostTurnExecutor
+from ...host_turn_types import SenderLookup
 from ...provider.host_turn import HostHarnessConfig
 from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
@@ -98,7 +102,7 @@ from .turns import host_turns
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEER_TIMEOUT_S = 5.0
-_PEERS = ("agent:", "external:", "machine-schedule:")
+_PEERS = ("agent:", "machine-schedule:")
 
 
 async def _warm_rosters(routes: LocalRoutes, relay: OperatorRelay) -> None:
@@ -234,9 +238,13 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     def hint_client(agent: UUID) -> None:
         attached_inbox.hint(agent, loop)
 
+    def notify_delivery(agent: UUID, inbox_id: int) -> None:
+        attached_inbox.notify_delivery(agent, inbox_id)
+
     writes = replace(
         boot.open_writer(instance, local_node=config.node, darwin=process.darwin),
         hint_client=hint_client,
+        notify_delivery=notify_delivery,
     )
     attached_inbox = AttachedInbox(writes, attached, mcp_hub)
     await asyncio.to_thread(
@@ -264,8 +272,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     )
     active.update(provisioned.local_agents)
     attached.update(provisioned.attached_agents)
+    client_owned = attached | provisioned.record_free_agents
     async with AsyncExitStack() as serving:
-        external = ExternalInboxRoute()
         peer = await start_peer_worker(
             serving,
             config.peer,
@@ -274,7 +282,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             home,
             owner_uid=process.euid,
             wake_outbox=outbox.wake,
-            external=external,
             timeout_s=_PEER_TIMEOUT_S,
             nonce=process.read_nonce,
             clock=process.clock.now,
@@ -283,8 +290,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             peer.delivery
             if peer is not None
             else None
-            if managed is None and not attached
-            else AgentMessageDelivery(writes, outbox.wake, external=external)
+            if managed is None and not client_owned
+            else AgentMessageDelivery(writes, outbox.wake)
         )
         nonce = process.read_nonce
         watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None else None
@@ -327,11 +334,18 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             system_timezone=process.system_timezone,
         )
         turns, provider_roster, quiesce = host_turns(
-            writes, process, home, active - attached, harness, sdk, watch, usage
+            writes, process, home, active - client_owned, harness, sdk, watch, usage
         )
         harness.cli_turn_observers.append(_cli_turn_observer(usage, watch))
         provider_roster.update(dict.fromkeys(attached, Harness.ANTIGRAVITY))
-        for agent in active - attached:
+        provider_roster.update(
+            {
+                entry.agent: entry.harness
+                for entry in config.agents
+                if entry.agent in provisioned.record_free_agents
+            }
+        )
+        for agent in active - client_owned:
             _ = await asyncio.to_thread(turns.recover_startup, agent)
         await _run_live_services(
             home,
@@ -359,17 +373,44 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
 
 
 def _bind_external_services(
-    delivery: AgentMessageDelivery | None,
     sdk: HostSDKServer,
     harness: RuntimeHarnesses,
     bridge: HostExternalMcpBridge,
     shared_memory: Path,
 ) -> None:
-    """Outboxes hand messages for external agents to the bridge, built after delivery."""
-    if delivery is not None and delivery.external is not None:
-        delivery.external.deliver = bridge.deliver_to_external
     sdk.register_external_bridge(bridge)
     harness.standing_context = standing_context(harness.store.entries, bridge, shared_memory)
+
+
+def _bind_client_services(
+    inbox: AttachedInbox,
+    provisioned: ProvisionedHost,
+    bridge: HostExternalMcpBridge,
+    sender_lookup: SenderLookup,
+    watch: LiveChatWatch | None,
+) -> None:
+    inbox.sender_lookup = sender_lookup
+    inbox.record_free_agents = provisioned.record_free_agents
+    inbox.record_free_delivery = bridge.inbox_committed
+    if watch is not None:
+        inbox.notify = bridge.notify = lambda agent: watch.publish(agent, TimelineHead())
+
+
+async def _attached_run_status(process: HostProcess, cascade: str) -> str:
+    server = antigravity_server_from_environment(process.environ)
+    if server is None:
+        return "unavailable"
+    try:
+        async with asyncio.timeout(8):
+            trajectory = await read_trajectory(
+                server,
+                cascade,
+                timeout=8,
+                max_bytes=32 * 1024 * 1024,
+            )
+    except (OSError, httpx.HTTPError, RuntimeError, ValueError):
+        return "unavailable"
+    return "running" if trajectory.is_live() else "idle"
 
 
 def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
@@ -509,16 +550,16 @@ async def _run_live_services(
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         _bind_external_services(
-            delivery, sdk, harness, mcp_bridge, vault_memory_root(home, process.user_home)
+            sdk, harness, mcp_bridge, vault_memory_root(home, process.user_home)
         )
         sender_lookup = harness.sender_lookup = timeline_sender_lookup(
             mcp_bridge.labels,
             usage.births,
             provisioned.aliases,
             birth_service,
-            external_lookup=mcp_bridge.lookup_external_sender,
         )
-        attached_inbox.sender_lookup = sender_lookup
+        _bind_client_services(attached_inbox, provisioned, mcp_bridge, sender_lookup, watch)
+        _ = tasks.create_task(attached_inbox.watch_records(stop))
         displays = birth_displays(config.agents, usage.births)
         local_routes = LocalRoutes(
             writes,
@@ -542,7 +583,6 @@ async def _run_live_services(
             prove_reconciliation=harness.prove_reconciliation,
             interrupt_reconciliation=harness.reconcile_agy_turn,
             usage_activity=usage.query_activity,
-            external_bridge=mcp_bridge,
             on_user_send=usage.observe_user_send,
             commands=HostCommands(home=home, environ=process.environ),
             labels=OperatorLabels(
@@ -550,6 +590,7 @@ async def _run_live_services(
             ),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
+            attached_run_status=partial(_attached_run_status, process),
         )
         sdk.timeline.reader = local_routes.read_self_timeline
         operator_activity = OperatorActivity(
@@ -573,7 +614,6 @@ async def _run_live_services(
             exchange=None if peer is None else peer.exchange,
             directory=None if peer is None else peer.directory,
             now=process.clock.now,
-            external_rows=partial(mcp_bridge.list_node_roster, live=True),
             agent_rows=local_routes.read_agent_rows,
         )
 
@@ -618,7 +658,7 @@ async def _run_live_services(
             tasks, listeners, browser_cfg, extra_routes, clock=process.clock
         )
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
-        workers.start_active(provisioned.attached_agents)
+        workers.start_active(provisioned.attached_agents | provisioned.record_free_agents)
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
         _ = tasks.create_task(_warm_rosters(local_routes, op_relay))
         _ = tasks.create_task(shells.sweep_loop(stop))

@@ -11,8 +11,8 @@ from pydantic import TypeAdapter
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from services.external_bridge.core import McpRpcError, McpStreamableClient
 from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
+from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
 
 _TEST_BEARER = "bridge-" + hashlib.sha256(b"bridge-client-test").hexdigest()
 _OBJ = TypeAdapter(dict[str, object])
@@ -87,19 +87,6 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
                     },
                 },
             )
-        if tool_name == "report_work_steps":
-            return httpx.Response(
-                200,
-                json={
-                    "jsonrpc": "2.0",
-                    "id": rpc_id,
-                    "result": {
-                        "content": [{"type": "text", "text": "{}"}],
-                        "structuredContent": {"ok": True, "upserted": 1},
-                        "isError": False,
-                    },
-                },
-            )
         if tool_name == "ack_inbox":
             return httpx.Response(
                 200,
@@ -133,11 +120,6 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         assert init_res["protocolVersion"] == "2025-03-26"
         inbox = await client.get_inbox(limit=5)
         assert inbox == [{"id": 7, "content": "ping"}]
-        report = await client.report_work_steps(
-            [{"item_id": "s1", "kind": "agent_reasoning", "payload": "thinking"}],
-            turn_key="conv:abc:turn:1",
-        )
-        assert report == {"ok": True, "upserted": 1}
         steps_res = await client.set_steps([{"title": "Phase 1", "status": "in_progress"}])
         assert steps_res == {
             "steps": [{"title": "Phase 1", "status": "in_progress"}],
@@ -147,12 +129,11 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
             _ = await client.ack_inbox([7])
 
     assert session_hdr_seen[0] is None
-    assert session_hdr_seen[1:] == ["mcp-sess-1", "mcp-sess-1", "mcp-sess-1", "mcp-sess-1"]
-    assert client_hdr_seen == ["ext-uuid-1"] * 5
+    assert session_hdr_seen[1:] == ["mcp-sess-1"] * 3
+    assert client_hdr_seen == ["ext-uuid-1"] * 4
     assert [name for name, _args in calls] == [
         "initialize",
         "get_inbox",
-        "report_work_steps",
         "set_steps",
         "ack_inbox",
     ]

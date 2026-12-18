@@ -83,7 +83,7 @@ class AttachedSender:
                 )
             slot = slot.model_copy(update={"phase": "accepted"})
             self._save(slot)
-        await self.mcp.ack_client_inbox(slot.inbox_id)
+        await self.mcp.ack_client_inbox(slot.inbox_id, native_key=slot.native_key)
         self._clear_slot()
 
     def _clear_slot(self) -> None:

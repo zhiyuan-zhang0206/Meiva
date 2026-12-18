@@ -19,7 +19,7 @@ from base.api_contracts.runtime_event import MAX_SEQ
 from base.lm.harness import HarnessQuotaExhaustedError
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
-    read_client_binding,
+    client_owned_home,
     require_managed,
 )
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
@@ -655,7 +655,7 @@ class HostTurnExecutor:
             if not state.writable or admit(conn, agent) is None:
                 return None
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if not state.writable or read_client_binding(conn) is not None:
+            if not state.writable or client_owned_home(conn):
                 return None
             claim = admit(conn, agent)
             if claim is None:

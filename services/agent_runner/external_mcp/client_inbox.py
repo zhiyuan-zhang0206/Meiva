@@ -22,7 +22,19 @@ class ClientInbox(Protocol):
     ) -> list[dict[str, object]]: ...
 
     async def ack(
-        self, scope: ClientScope, cascade_id: str, inbox_id: int
+        self, scope: ClientScope, cascade_id: str, inbox_id: int, *, native_key: str | None = None
+    ) -> Mapping[str, object]: ...
+
+    async def publish(
+        self,
+        scope: ClientScope,
+        cascade_id: str | None,
+        content: str,
+        *,
+        operation_key: str | None,
+        suggestions: tuple[str, ...],
+        inbox_id: int | None,
+        native_key: str | None,
     ) -> Mapping[str, object]: ...
 
 

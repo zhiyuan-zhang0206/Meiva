@@ -242,11 +242,18 @@ class McpStreamableClient:
         acked = res.get("acked", 0)
         return acked if isinstance(acked, int) and not isinstance(acked, bool) else 0
 
-    async def ack_client_inbox(self, inbox_id: int) -> None:
+    async def ack_client_inbox(self, inbox_id: int, *, native_key: str | None = None) -> None:
         binding = self._binding_args()
         if not binding:
             raise McpRpcError("Client inbox ACK requires a binding")
-        result = await self._call_as_self("ack_inbox", {"inbox_ids": [inbox_id], **binding})
+        result = await self._call_as_self(
+            "ack_inbox",
+            {
+                "inbox_ids": [inbox_id],
+                **binding,
+                **({"native_key": native_key} if native_key else {}),
+            },
+        )
         acked = result.get("acked")
         if type(acked) is int and (
             acked == 1 or (acked == 0 and result.get("already_acked") is True)
@@ -261,8 +268,11 @@ class McpStreamableClient:
         suggestions: Sequence[str] | None = None,
         inbox_id: int | None = None,
         operation_key: str | None = None,
+        native_key: str | None = None,
     ) -> dict[str, object]:
-        args: dict[str, object] = {"content": content}
+        args: dict[str, object] = {"content": content, **self._binding_args()}
+        if native_key is not None:
+            args["native_key"] = native_key
         if suggestions is not None:
             args["suggestions"] = list(suggestions)
         if inbox_id is not None:
@@ -292,38 +302,6 @@ class McpStreamableClient:
 
     async def set_steps(self, steps: Sequence[Mapping[str, object]]) -> dict[str, object]:
         return await self._call_as_self("set_steps", {"steps": [dict(s) for s in steps]})
-
-    async def report_work_steps(
-        self,
-        steps: Sequence[Mapping[str, object]],
-        *,
-        turn_key: str | None = None,
-        inbox_id: int | None = None,
-        display_id: int | None = None,
-    ) -> dict[str, object]:
-        args: dict[str, object] = {
-            "steps": [dict(s) for s in steps],
-        }
-        if turn_key is not None:
-            args["turn_key"] = turn_key
-        if inbox_id is not None:
-            args["inbox_id"] = inbox_id
-        if display_id is not None:
-            args["display_id"] = display_id
-        return await self._call_as_self("report_work_steps", args)
-
-    async def report_runtime_state(
-        self,
-        *,
-        status: str | None = None,
-        subagents: Sequence[Mapping[str, object]] | None = None,
-    ) -> dict[str, object]:
-        args: dict[str, object] = {}
-        if status is not None:
-            args["status"] = status
-        if subagents is not None:
-            args["subagents"] = [dict(s) for s in subagents]
-        return await self._call_as_self("report_runtime_state", args)
 
     async def iter_sse_events(
         self,

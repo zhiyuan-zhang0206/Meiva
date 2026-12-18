@@ -1,6 +1,0 @@
-exports = ["__init__.py", "adapter.py", "agy_port.py"]
-
-[uses]
-"__init__.py" = ["adapter.py", "agy_port.py"]
-"adapter.py" = []
-"agy_port.py" = []

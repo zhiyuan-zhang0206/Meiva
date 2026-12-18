@@ -30,7 +30,7 @@ from services.agent_runner.agent_host.invocation.external.host_record import con
 from services.agent_runner.agent_host.invocation.external.host_residents import CliTurnObserver
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
-    read_client_binding,
+    client_owned_home,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -158,7 +158,7 @@ class RuntimeStore:
         if not database.is_file():
             return entry
         with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as conn:
-            if read_client_binding(conn) is not None or not has_turn_schema(conn):
+            if client_owned_home(conn) or not has_turn_schema(conn):
                 return entry
             previous = latest_completed(conn)
         if previous is None or previous.result is None:
@@ -204,7 +204,7 @@ class RuntimeStore:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Agent has no writable local placement")
-            if read_client_binding(conn) is not None:
+            if client_owned_home(conn):
                 raise RuntimeConflictError("The current session is owned by the attached client")
             latest = latest_turn(conn) if has_turn_schema(conn) else None
             if latest is not None and latest.status in (
@@ -535,7 +535,7 @@ class RuntimeHarnesses:
         letter: str,
         authorize: Callable[[], None],
     ) -> None:
-        if await asyncio.to_thread(self.store.writes.client_binding, agent) is not None:
+        if await asyncio.to_thread(self.store.writes.client_owned, agent):
             raise RuntimeConflictError("The current session is owned by the attached client")
         request = await self._prepare_handoff(agent, restart.transition, letter)
         authorize()
