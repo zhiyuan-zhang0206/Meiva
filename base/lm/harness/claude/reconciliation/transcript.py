@@ -16,8 +16,7 @@ from base.lm.harness.delivery import Reconciliation, home_in
 # recorded input into a re-delivery.
 # meiva:link base/lm/harness/claude/docs/claude.md
 def claude_home(environ: Mapping[str, str]) -> Path:
-    configured = environ.get("CLAUDE_CONFIG_DIR")
-    return Path(configured) if configured else Path(home_in(environ)) / ".claude"
+    return Path(home_in(environ)) / ".claude"
 
 
 def transcript_path(claude_home: Path, session_id: str) -> Path | None:

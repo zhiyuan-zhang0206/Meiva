@@ -201,17 +201,6 @@ def _agy_sdk_input(
 def open_host_claude_session(
     config: HostHarnessConfig, clock: SessionClock, *, fresh: str | None, live_reply: bool
 ) -> ClaudeSession:
-    # Any CLAUDE_CONFIG_DIR, even ~/.claude, moves the CLI's login to a hashed Keychain item apart
-    # from the one `claude` in the user's terminal uses, so the CLI runs on its default directory.
-    default = Path(config.environ["HOME"]) / ".claude"
-    if (
-        config.environ.get("CLAUDE_CONFIG_DIR")
-        or config.provider_home.resolve() != default.resolve()
-    ):
-        raise ValueError(
-            f"Claude Code runs only on the default login in {default}: unset CLAUDE_CONFIG_DIR "
-            "and keep the provider home there, or the session would not share the user's login"
-        )
     environ = _provider_environment(config)
     bypass = config.harness_skip_permissions and not config.managed_claude_credentials
     approve_work_tools = config.harness_skip_permissions and config.managed_claude_credentials
