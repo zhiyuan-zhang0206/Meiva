@@ -31,7 +31,9 @@ def test_browser_daemon_parse_args_supports_home_cdp_port_and_profile(tmp_path: 
 
 def test_browser_mcp_daemon_parse_args_supports_home_and_cdp_port(tmp_path: Path) -> None:
     home = tmp_path / "node"
-    args = mcp_daemon.parse_args(["--home", str(home), "--cdp-port", "9444"])
+    args = mcp_daemon.parse_args(
+        ["--home", str(home), "--cdp-port", "9444", "--machine-name", "desk"]
+    )
     assert args.home == home
     assert args.cdp_port == 9444
 

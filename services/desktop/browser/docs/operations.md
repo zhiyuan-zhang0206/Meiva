@@ -162,14 +162,13 @@ local collector's OTLP/HTTP URL (default `http://127.0.0.1:4318`; the
 observability station's collector listens on 4319). A named endpoint counts as
 explicit, so the unit exports off the observability station
 ([`services/desktop/sidecar_launch.py`](../../sidecar_launch.py)).
+`--machine-name` is required: a `browser-mcp` or `computer-mcp` unit without it
+does not start.
 
 The units are long-lived: a deploy flips `<host_home>/current` and restarts
 them with the arguments their plist already carries, and only
-`scripts.host_ops.host_deploy.cutover_bootstrap` re-renders a plist (it adds
-the two flags to a desktop unit it finds). Until every host's units carry the
-flags, a flag that is absent is read from the unit's `MEIVA_MACHINE_NAME` /
-`MEIVA_TELEMETRY_OTLP_ENDPOINT` environment variable, which the existing units
-carry.
+`scripts.host_ops.host_deploy.cutover_bootstrap` re-renders a plist. It renders
+both flags into a desktop unit that names them only in its environment.
 
 Every other tunable is a constant in the module that uses it: the CDP and
 permissions-helper ports (`base.host.env.port_table.FIXED_PORTS`), the MCP call
