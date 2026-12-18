@@ -64,11 +64,13 @@ same turns); automatic retry of `EXECUTION_UNCERTAIN` turns (it can run a tool t
 
 ## Station 3: harness, protocol and capability unification
 
+This station separates the Meiva Meta-Harness (MMH) from the Meiva Harness (MH).
+
 - The dynamic `PluginManifest` engine is retired. Nine `lm_*` plugins fold into a static
   `ModelCatalog`; the five surviving builtins become explicit modules. MCP plus Skills is
   the only extension boundary, and `host_deploy` syncs skills into each `provider_home`.
 - `HarnessDriver` emits Agent Runtime Protocol frames directly.
-- Private transcripts of `harness="meiva"` leave the Meta-Harness `agent.db` and live in
+- Private transcripts of `harness="meiva"` leave the MMH `agent.db` and live in
   `state/agents/<uuid>/meiva_harness.db`. `NativeDriver` / `host_native` are renamed
   `MeivaHarnessDriver` / `meiva_harness`; the word `native` is reserved for bare-metal OS
   processes.

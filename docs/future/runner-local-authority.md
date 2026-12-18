@@ -8,7 +8,7 @@ Each agent has one execution and write authority, its current runner. An agent w
 
 Choose **peer-to-peer placement and delivery, one SQLite database per agent, and a small SQLite database per node**. The reservation incident shows why turns cannot consult a remote authority. Local execution with a central control plane would also fix that incident and simplify routing and placement queries. Under the narrower assumption that committed local state survives a crash, bilateral handoff is sufficient. Choose it to keep delivery and planned handoffs available among connected peers even when mba is down. This decision accepts delayed, incomplete fleet-wide reads and leaves disk-loss recovery to a separate design. [Reservation incident](../history/2026-12-11/agent-locking/hosted-reservation-round-trip.md) · Current transfer
 
-Prioritize the shared meta-harness and preserve native Meiva behavior. The December 12 roster audit counted 7,450 native identities, all idle at sampling, with zero recorded activity updates in the preceding 24 hours. Prioritize external harnesses for the platform pilot and account for native history and resume in the import.
+Prioritize the Meiva Meta-Harness (MMH) and preserve native Meiva behavior. The December 12 roster audit counted 7,450 native identities, all idle at sampling, with zero recorded activity updates in the preceding 24 hours. Prioritize external harnesses for the platform pilot and account for native history and resume in the import.
 
 ## Authority, identity, and delivery
 

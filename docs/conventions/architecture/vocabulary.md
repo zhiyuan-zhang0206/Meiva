@@ -1,8 +1,8 @@
 # Cluster vocabulary
 
 One concept has one word. This page is the single source for the words that name the
-machines of a Meiva cluster and the processes on them. It maps every retired name to its
-replacement and to the owner who renames it, and it explains the lint that keeps retired names
+Meiva agent stack, the machines of a cluster and the processes on them. It maps retired names
+to their replacements and the owners who rename them, and explains the lint that keeps retired names
 from growing. [Why these words](../../decisions/runtime/hosts/2026-12-18-cluster-machine-is-a-host.md).
 
 ## The words
@@ -15,11 +15,13 @@ from growing. [Why these words](../../decisions/runtime/hosts/2026-12-18-cluster
 | A network address: an IP, DNS or tailnet name, with or without a port | **address** or **endpoint** | host |
 | Node.js | **node** (`node_bin`, `node_modules`) | — |
 | A process or app that runs directly on the operating system | **native** | — |
-| The harness Meiva implements itself (harness `meiva`) | **meiva harness** (`MeivaHarness*`, `meiva_harness_*`) | native |
+| The layer above every harness that makes each agent a Meiva agent | **Meiva Meta-Harness (MMH)** | — |
+| The program that runs one agent's loop | **harness** | — |
+| Meiva's own harness under MMH (`harness="meiva"`) | **Meiva Harness (MH)** (`MeivaHarness*`, `meiva_harness_*`) | native |
 | An agent whose harness process a host supervises | **hosted agent** | native agent |
+| Framework-originated text the model must attribute to the platform. The envelope wraps the text in `<system_note>` and `</system_note>`, each on its own line. The model API receives the note inside a user-role message, separate from its system prompt and system role. MMH delivers lifecycle notes (stop, resume, interrupt) to any harness through the inbox with source `system` or `system:<subtype>`. MH produces in-loop notes such as compaction summaries, skill and memory recall, attachment notices, and reply-visibility corrections. See [Message Format](../../../agent/messages/docs/message-format.md#system-note-envelope). | **system note** | — |
 
-These words are about the cluster. Other meanings of the same English words keep their
-standard names:
+Other meanings of the same English words keep their standard names:
 
 - A node in a data structure (an AST, a graph, a tree, a LangGraph graph, a pytest item, an
   accessibility tree) is not a host and keeps the name "node".
@@ -34,6 +36,48 @@ In code, the replacements follow the words: this host is `this_host` (never `loc
 reads as localhost), a host's name is `host_name`, its id is `host_id`, another host is `peer`,
 and a host taken as a target, signer, sender or source is `target_host`, `signer_host`,
 `sender_host` or `source_host`.
+
+## Agent stack and deployment
+
+The Meiva Meta-Harness makes each agent a Meiva agent regardless of which harness runs it.
+Agents communicate at the MMH layer. MMH provides:
+
+- Agent identity (UUID, alias, and label).
+- The inbox and agent-to-agent messaging.
+- MMH schedules.
+- MMH subagents through `spawn_agent`.
+- The agent's records and timeline in `agent.db`.
+- Lifecycle controls and notifications (stop, resume, and system notes).
+- Capability surfaces through the `meiva.*` SDK and MCP.
+
+MMH is a layer of the agent stack. Each host runs `agent_host` (the host runtime, or
+`host_runtime`) to implement MMH and expose its SDK and MCP surfaces. **Host** names the
+deployment and topology unit, the machine and its `~/.meiva/host` home.
+
+The Meiva Harness runs the `agent/` loop with `execute_code`. It runs under MMH alongside
+the external harnesses `claude_code`, `codex`, and `antigravity`. MMH operates independently
+of MH. In [Station 3](../../decisions/2026-12-17-five-station-post-pg-architecture.md#station-3-harness-protocol-and-capability-unification),
+MH's private transcripts move from the MMH `agent.db` into `meiva_harness.db`. MH remains a
+supported harness and continues on the Station 3 plan.
+
+Use **MMH** and **MH** after the first full mention in a document. MMH keeps the existing
+`agent_host`, `host_runtime`, SDK, and MCP identifiers. MH code follows the planned
+`meiva_harness` rename.
+
+### Layer qualifiers
+
+In Meiva docs and UI, an unqualified **subagent**, **schedule**, **memory**, **background
+task**, **session**, **tool**, or **note** belongs to MMH. Qualify a harness-internal concept
+by its harness (for example, "Claude Code subagent") or by the word **harness** (for example,
+"harness subagent" or "harness schedule"). Use **MMH** explicitly when comparing layers.
+
+- Antigravity and Claude Code agents communicate through MMH. When they run on different
+  hosts, the peer protocol routes their messages between those hosts.
+- MMH owns and runs MMH schedules, including an `AgentSchedule` in `agent.db` and a host
+  schedule in `host.db`. A harness schedule lives inside its harness and is outside MMH's
+  visibility.
+- An MMH subagent is a full Meiva agent with a UUID, alias, inbox, and a place in the roster,
+  sidebar, and Inspector. A harness subagent lives inside one harness session.
 
 ## Who renames a retired name
 
