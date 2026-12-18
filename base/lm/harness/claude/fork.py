@@ -254,7 +254,7 @@ def _source_transcript(home: Path, origin: SessionRecord) -> Path | None:
 
 
 def fork_source_available(environ: Mapping[str, str], origin: SessionRecord) -> bool:
-    transcript = _source_transcript(claude_home(None, environ), origin)
+    transcript = _source_transcript(claude_home(environ), origin)
     if transcript is None:
         return False
     return any(

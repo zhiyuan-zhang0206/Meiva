@@ -34,6 +34,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
     ProviderChatSteering,
+    open_host_claude_session,
 )
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
@@ -41,7 +42,7 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 @pytest.fixture
 def config(tmp_path: Path) -> HostHarnessConfig:
     root = tmp_path.resolve()
-    workspace, home = root / "work", root / "provider"
+    workspace, home = root / "work", root / ".claude"
     workspace.mkdir()
     home.mkdir()
     stub = root / "claude"
@@ -108,6 +109,14 @@ async def _run(
 
 def _launches(config: HostHarnessConfig) -> list[str]:
     return (config.provider_home / "launches").read_text(encoding="utf-8").splitlines()
+
+
+def test_a_claude_session_off_the_default_login_is_refused(config: HostHarnessConfig) -> None:
+    elsewhere = replace(config, provider_home=config.workspace)
+    named = replace(config, environ={**config.environ, "CLAUDE_CONFIG_DIR": "~/.claude"})
+    for refused in (elsewhere, named):
+        with pytest.raises(ValueError, match="default login"):
+            _ = open_host_claude_session(refused, system_clock(), fresh=None, live_reply=False)
 
 
 async def test_host_observes_only_the_opened_claude_session(config: HostHarnessConfig) -> None:
