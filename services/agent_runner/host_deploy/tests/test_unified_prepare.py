@@ -50,6 +50,18 @@ class Recorder:
         self.uv = 0
         self.install = 0
         self.build = 0
+        self.host_preflights: list[Sequence[str]] = []
+        self.compiles = 0
+
+    def _release_tool(self, args: Sequence[str]) -> bool:
+        """The staged release's `host preflight` and bytecode compile, recorded, not run."""
+        if "preflight" in args:
+            self.host_preflights.append(args)
+        elif "compileall" in args:
+            self.compiles += 1
+        else:
+            return False
+        return True
 
     def __call__(
         self, args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
@@ -76,7 +88,7 @@ class Recorder:
                 (web / ".next").mkdir()
                 _ = (web / ".next" / "BUILD_ID").write_text("b", encoding="utf-8")
             return 0, ""
-        if PREFLIGHT_SCRIPT in args:
+        if PREFLIGHT_SCRIPT in args or self._release_tool(args):
             return 0, ""
         if args[0] == "cp":
             done = subprocess.run(list(args), capture_output=True, text=True, check=False)  # noqa: S603
@@ -109,6 +121,14 @@ def _announce(sha: str, rel: str, bundles: StagedBundles, base: str | None) -> R
         expires_at_ms=ms + 60_000,
         nonce=f"nonce-{rel}",
     )
+
+
+def _assert_release_ran_its_host_preflight(rec: Recorder, layout: HostLayout) -> None:
+    """The staged release's own `host preflight` derives the host plist activation installs."""
+    preflight = list(rec.host_preflights[-1])
+    assert preflight[1:5] == ["-m", "scripts.host_ops.host_deploy", "host", "preflight"]
+    assert preflight[-1] == str(layout.deploy_runs_dir / "rel-v1.host.plist")
+    assert rec.compiles == 1
 
 
 async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: Path) -> None:
@@ -181,6 +201,7 @@ async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: P
     assert kinds == ["full"]
     assert (layout.releases_dir / "rel-v1" / "services" / "x.py").is_file()
     assert (rec.uv, rec.install, rec.build) == (1, 1, 1)
+    _assert_release_ran_its_host_preflight(rec, layout)
     doc1 = read_deploy_status(layout.deploy_runs_dir / "rel-v1.json")
     assert doc1 is not None and doc1["bundle_kind"] == "full" and doc1["cache_hits"] == []
 

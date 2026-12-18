@@ -28,6 +28,7 @@ DEPLOY_BUNDLE_PATH = "/host-local/deploy-bundle"
 DEPLOY_PREPARE_PATH = "/host-local/deploy-prepare"
 DEPLOY_ACTIVATE_PATH = "/host-local/deploy-activate"
 DEPLOY_STATUS_PATH = "/host-local/deploy-status"
+DEPLOY_DECIDE_PATH = "/host-local/deploy-decide"
 
 type HexDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type GitSha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
@@ -96,13 +97,15 @@ class DeployActionRequest(_StrictWire):
     domain: Literal["meiva.deploy-action.v1"] = DEPLOY_ACTION_DOMAIN
     cluster: Annotated[str, Field(min_length=1)]
     target_node: Annotated[str, Field(min_length=1)]
-    action: Literal["bundle", "activate", "status"]
+    action: Literal["bundle", "activate", "status", "commit", "rollback"]
     release_id: ReleaseIdStr
     bundle_kind: Literal["full", "delta"] = "full"
     drain_timeout_s: float = 120.0
     health_timeout_s: float = 30.0
     web_health_timeout_s: float = 30.0
     force: bool = False
+    # Activation waits this long, once healthy, for the controller's commit; None does not wait.
+    commit_timeout_s: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
     source_node: Annotated[str, Field(min_length=1)]
     issued_at_ms: Annotated[int, Field(gt=0)]
     nonce: NonceStr
@@ -283,7 +286,7 @@ def sign_deploy_action(
 def verify_deploy_action(
     signed: SignedDeployAction,
     *,
-    expected_action: Literal["bundle", "activate", "status"],
+    expected_action: Literal["bundle", "activate", "status", "commit", "rollback"],
     local_node: str,
     trust: ClusterTrust,
     allowed_nodes: Collection[str] | None,

@@ -1,8 +1,11 @@
-"""Peer-only fleet rollout of one unified release, in two barrier-separated phases.
+"""Peer-only fleet rollout of one unified release: all hosts switch, or none stays switched.
 
 Phase 1 prepares the release on every selected host concurrently; only when every host prepared
-does phase 2 activate them concurrently. A prepare failure on any host aborts before any host is
-activated.
+does phase 2 activate them concurrently. Each activated host holds its healthy release for the
+controller's decision: phase 3 commits every host only when every host reported healthy, and
+otherwise sends rollback to every host. A host that hears neither within the commit timeout, or
+whose health fails while it waits, flips back on its own. Rollback is code only; no database is
+restored.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import httpx
 
@@ -32,6 +36,7 @@ from services.agent_runner.host_deploy import (
     StageRecorder,
     activate_and_wait_via_peer,
     build_signed_announcement,
+    decide_via_peer,
     prepare_target_via_peer,
     stage_release_artifacts,
     summarize_timings,
@@ -69,6 +74,11 @@ _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 BundleStager = Callable[[PeerControllerConfig, Path, str, str, str | None], StagedBundles]
 PrepareFn = Callable[..., dict[str, object]]
 ActivateFn = Callable[..., dict[str, object]]
+DecideFn = Callable[..., dict[str, object]]
+
+# A host waits for the fleet decision from the moment it is healthy; the slowest host may still be
+# draining, restarting and passing its health checks then, so the wait covers that and a margin.
+COMMIT_MARGIN_S = 120.0
 
 
 def default_bundle_stager(
@@ -187,7 +197,10 @@ def _plan_host(
 
 
 def _failed(
-    target: FleetHostTarget, message: str, rec: StageRecorder | None = None
+    target: FleetHostTarget,
+    message: str,
+    rec: StageRecorder | None = None,
+    phase_s: dict[str, float] | None = None,
 ) -> HostRolloutResult:
     stages = [] if rec is None else rec.stages()
     return HostRolloutResult(
@@ -197,17 +210,25 @@ def _failed(
         message=message,
         stages=tuple(stages),
         timings=summarize_timings(stages),
+        outcome="failed",
+        phase_s=dict(phase_s or {}),
     )
 
 
 class _HostRun:
-    """Per-host state carried across the prepare and activate phases."""
+    """Per-host state carried across the prepare, activate and decide phases."""
 
-    def __init__(self, target: FleetHostTarget, peer_node: str, peer_url: str, rec: StageRecorder):
-        self.target, self.peer_node, self.peer_url, self.rec = target, peer_node, peer_url, rec
+    def __init__(self, target: FleetHostTarget, peer_host: str, peer_url: str, rec: StageRecorder):
+        self.target, self.peer_host, self.peer_url, self.rec = target, peer_host, peer_url, rec
         self.signed: SignedReleaseAnnouncement | None = None
         self.prepared: dict[str, object] = {}
+        self.activated: dict[str, object] | None = None
+        self.decided: dict[str, object] | None = None
         self.error: str | None = None
+        self.phase_s: dict[str, float] = {}
+
+    def awaiting(self) -> bool:
+        return self.activated is not None and self.activated.get("phase") == "awaiting_commit"
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +246,25 @@ class _Ctx:
     force_rebuild: bool
     prepare_fn: PrepareFn
     activate_fn: ActivateFn
+    decide_fn: DecideFn
+    commit_timeout_s: float
+
+
+def commit_timeout_for(targets: Sequence[FleetHostTarget]) -> float:
+    """How long a healthy host waits for the decision: the slowest host's whole activation, plus
+    `COMMIT_MARGIN_S`."""
+    slowest = max(t.drain_timeout_s + t.health_timeout_s + t.web_health_timeout_s for t in targets)
+    return slowest + COMMIT_MARGIN_S
+
+
+def _timed(run: _HostRun, phase: str, ctx: _Ctx, step: Callable[[], None]) -> None:
+    started = ctx.monotonic()
+    try:
+        step()
+    except Exception as exc:
+        run.error = str(exc)
+    finally:
+        run.phase_s[phase] = round(ctx.monotonic() - started, 3)
 
 
 def _prepare(run: _HostRun, ctx: _Ctx) -> None:
@@ -237,26 +277,28 @@ def _prepare(run: _HostRun, ctx: _Ctx) -> None:
         clock=ctx.clock,
         mint_nonce=ctx.nonce,
     )
-    try:
+    signed = run.signed
+
+    def step() -> None:
         run.prepared = ctx.prepare_fn(
             client=ctx.client,
             controller=ctx.controller,
-            target_node=run.peer_node,
+            target_node=run.peer_host,
             target_peer_url=run.peer_url,
-            signed_announcement=run.signed,
+            signed_announcement=signed,
             force_rebuild=ctx.force_rebuild,
             recorder=run.rec,
         )
-    except Exception as exc:
-        run.error = str(exc)
+
+    _timed(run, "prepare", ctx, step)
 
 
-def _activate(run: _HostRun, ctx: _Ctx) -> dict[str, object] | None:
-    try:
-        return ctx.activate_fn(
+def _activate(run: _HostRun, ctx: _Ctx) -> None:
+    def step() -> None:
+        run.activated = ctx.activate_fn(
             client=ctx.client,
             controller=ctx.controller,
-            target_node=run.peer_node,
+            target_node=run.peer_host,
             target_peer_url=run.peer_url,
             release_id=ctx.release_id,
             drain_timeout_s=run.target.drain_timeout_s,
@@ -268,19 +310,47 @@ def _activate(run: _HostRun, ctx: _Ctx) -> dict[str, object] | None:
             sleep=ctx.sleep,
             mint_nonce=ctx.nonce,
             recorder=run.rec,
+            commit_timeout_s=ctx.commit_timeout_s,
         )
-    except Exception as exc:
-        run.error = str(exc)
-        return None
+
+    _timed(run, "activate", ctx, step)
 
 
-def _two_phase(runs: Sequence[_HostRun], ctx: _Ctx) -> tuple[list[HostRolloutResult], float, float]:
-    """Prepare every host, and only if all prepared, activate every host."""
-    started = ctx.monotonic()
+def _decide(run: _HostRun, ctx: _Ctx, decision: Literal["commit", "rollback"]) -> None:
+    def step() -> None:
+        run.decided = ctx.decide_fn(
+            client=ctx.client,
+            controller=ctx.controller,
+            target_host=run.peer_host,
+            target_peer_url=run.peer_url,
+            release_id=ctx.release_id,
+            decision=decision,
+            budget_s=ctx.commit_timeout_s,
+            clock=ctx.clock,
+            monotonic=ctx.monotonic,
+            sleep=ctx.sleep,
+            mint_nonce=ctx.nonce,
+            recorder=run.rec,
+        )
+
+    _timed(run, "commit" if decision == "commit" else "rollback", ctx, step)
+
+
+def _each(runs: Sequence[_HostRun], step: Callable[[_HostRun], None]) -> None:
+    if not runs:
+        return
     with ThreadPoolExecutor(max_workers=len(runs)) as pool:
-        futures = [pool.submit(_prepare, r, ctx) for r in runs]
-        for fut in futures:
+        for fut in [pool.submit(step, r) for r in runs]:
             fut.result()
+
+
+def _three_phase(
+    runs: Sequence[_HostRun], ctx: _Ctx
+) -> tuple[list[HostRolloutResult], float, float]:
+    """Prepare every host; only if all prepared, activate every host; then commit every host only
+    if all are healthy and waiting, else roll every host back."""
+    started = ctx.monotonic()
+    _each(runs, lambda r: _prepare(r, ctx))
     prepare_wall_s = ctx.monotonic() - started
     if any(r.error is not None for r in runs):
         failed = [
@@ -290,19 +360,24 @@ def _two_phase(runs: Sequence[_HostRun], ctx: _Ctx) -> tuple[list[HostRolloutRes
                 if r.error is not None
                 else "not activated: another host failed prepare",
                 r.rec,
+                r.phase_s,
             )
             for r in runs
         ]
         return failed, prepare_wall_s, 0.0
     started = ctx.monotonic()
-    with ThreadPoolExecutor(max_workers=len(runs)) as pool:
-        docs = [f.result() for f in [pool.submit(_activate, r, ctx) for r in runs]]
-    activate_wall_s = ctx.monotonic() - started
-    return (
-        [_host_result(r, doc) for r, doc in zip(runs, docs, strict=True)],
-        prepare_wall_s,
-        activate_wall_s,
+    _each(runs, lambda r: _activate(r, ctx))
+    decision: Literal["commit", "rollback"] = (
+        "commit" if all(r.awaiting() for r in runs) else "rollback"
     )
+    # A host that already ended (rolled back on its own, or failed) needs no decision; one whose
+    # activation could not be followed may still hold the release, so it is told too.
+    _each(
+        [r for r in runs if r.awaiting() or r.activated is None],
+        lambda r: _decide(r, ctx, decision),
+    )
+    activate_wall_s = ctx.monotonic() - started
+    return [_host_result(r) for r in runs], prepare_wall_s, activate_wall_s
 
 
 def deploy_fleet(
@@ -325,6 +400,7 @@ def deploy_fleet(
     stage_bundles: BundleStager = default_bundle_stager,
     prepare_fn: PrepareFn = prepare_target_via_peer,
     activate_fn: ActivateFn = activate_and_wait_via_peer,
+    decide_fn: DecideFn = decide_via_peer,
 ) -> FleetRolloutResult:
     cleaned_ref, selected = _select_targets(config, ref=ref, target_names=target_names)
     eff_clock: Clock = (lambda: datetime.now(UTC)) if clock is None else clock
@@ -364,8 +440,7 @@ def deploy_fleet(
         peer_client=peer_client,
         force_rebuild=force_rebuild,
         stage_bundles=stage_bundles,
-        prepare_fn=prepare_fn,
-        activate_fn=activate_fn,
+        steps=(prepare_fn, activate_fn, decide_fn),
     )
 
 
@@ -390,8 +465,7 @@ def _rollout(
     peer_client: httpx.Client | None,
     force_rebuild: bool,
     stage_bundles: BundleStager,
-    prepare_fn: PrepareFn,
-    activate_fn: ActivateFn,
+    steps: tuple[PrepareFn, ActivateFn, DecideFn],
 ) -> FleetRolloutResult:
     cleaned_ref = ref
     release_id = f"rel-{sha[:10]}"
@@ -446,11 +520,13 @@ def _rollout(
         sleep=eff_sleep,
         nonce=nonce,
         force_rebuild=force_rebuild,
-        prepare_fn=prepare_fn,
-        activate_fn=activate_fn,
+        prepare_fn=steps[0],
+        activate_fn=steps[1],
+        decide_fn=steps[2],
+        commit_timeout_s=commit_timeout_for(selected),
     )
     try:
-        hosts, prepare_wall_s, activate_wall_s = _two_phase(runs, ctx)
+        hosts, prepare_wall_s, activate_wall_s = _three_phase(runs, ctx)
     finally:
         if owns_client:
             client.close()
@@ -508,16 +584,28 @@ def _finish(
     )
 
 
-def _host_result(run: _HostRun, doc: dict[str, object] | None) -> HostRolloutResult:
+def _outcome(doc: dict[str, object]) -> str:
+    status = doc.get("status")
+    if status == "active" and doc.get("ok") is True:
+        return "ok"
+    return "rolled back" if status == "rolled_back" else "failed"
+
+
+def _host_result(run: _HostRun) -> HostRolloutResult:
+    """The host's last word: the decision's answer, else its activation's, else the error."""
+    doc = run.decided or run.activated
     if doc is None:
-        return _failed(run.target, f"activate failed: {run.error}", run.rec)
+        return _failed(run.target, f"activate failed: {run.error}", run.rec, run.phase_s)
+    if run.decided is None and run.awaiting():
+        # The decision did not reach it; it flips back on its own when its commit wait ends.
+        return _failed(run.target, f"decision failed: {run.error}", run.rec, run.phase_s)
     stages = [*run.rec.stages(), *_target_stages(run.prepared), *_target_stages(doc)]
-    ok = bool(doc.get("ok", False)) and doc.get("status") == "active"
+    outcome = _outcome(doc)
     return HostRolloutResult(
         run.target.name,
         run.target.ssh_target,
-        ok=ok,
-        message=str(doc.get("message", "ok" if ok else "peer deploy failed")),
+        ok=outcome == "ok",
+        message=str(doc.get("message", "ok" if outcome == "ok" else "peer deploy failed")),
         restarted_services=_str_tuple(doc.get("restarted_services")),
         skipped_services=_str_tuple(doc.get("skipped_services")),
         bundle_kind=str(kind) if isinstance(kind := run.prepared.get("bundle_kind"), str) else None,
@@ -526,4 +614,6 @@ def _host_result(run: _HostRun, doc: dict[str, object] | None) -> HostRolloutRes
         host_downtime_internal_s=_seconds(doc.get("host_downtime_internal_s")),
         stages=tuple(stages),
         timings=summarize_timings(stages),
+        outcome=outcome,
+        phase_s=dict(run.phase_s),
     )

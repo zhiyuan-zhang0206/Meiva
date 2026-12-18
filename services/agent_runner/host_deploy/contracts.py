@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 _NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -97,6 +97,27 @@ class HostLayout:
         return self.state_dir / "backups"
 
 
+DeployDecision = Literal["commit", "rollback"]
+DEPLOY_DECISIONS: tuple[DeployDecision, ...] = ("commit", "rollback")
+
+
+def deploy_decision_path(layout: HostLayout, release_id: str) -> Path:
+    """Where the controller's commit or rollback for an activation waiting on it is left."""
+    return layout.deploy_runs_dir / f"{release_id}.decision"
+
+
+def read_deploy_decision(layout: HostLayout, release_id: str) -> DeployDecision | None:
+    path = deploy_decision_path(layout, release_id)
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    for decision in DEPLOY_DECISIONS:
+        if text == decision:
+            return decision
+    raise ValueError(f"{path} holds an unknown deploy decision: {text!r}")
+
+
 @dataclass(frozen=True, slots=True)
 class DeployResult:
     release_id: str
@@ -143,6 +164,8 @@ class ActivateSpec:
     backup_host_db: bool = True
     force: bool = False
     darwin: bool = True
+    # Once healthy, wait this long for the controller's commit before flipping back; None: no wait.
+    commit_timeout_s: float | None = None
 
 
 def validate_node_name(node_name: str) -> str:
