@@ -32,6 +32,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import canonical_json
+from base.daemon.health import RouteHandler
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentHome
@@ -247,7 +248,10 @@ async def _serve_peer(relay: OperatorRelay, request: httpx.Request) -> tuple[int
 
 @asynccontextmanager
 async def _relay_http(
-    tmp_path: Path, *, stale_home: AgentHome | None = None
+    tmp_path: Path,
+    *,
+    stale_home: AgentHome | None = None,
+    routes_out: dict[tuple[str, str], RouteHandler] | None = None,
 ) -> "AsyncGenerator[httpx.AsyncClient]":
     _, relay_b = _build_remote_host_relay(tmp_path)
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
@@ -289,8 +293,11 @@ async def _relay_http(
             directory=directory,
         )
         token = "t" * 40
+        handlers_a = local_operator_routes(routes_a, None, relay_a)
+        if routes_out is not None:
+            routes_out.update(handlers_a)
         app = create_browser_app(
-            local_route_caller(local_operator_routes(routes_a, None, relay_a)),
+            local_route_caller(handlers_a),
             gateway_token_digest=hashlib.sha256(token.encode("ascii")).hexdigest(),
             monotonic=lambda: 100.0,
             wall_clock=_NOW.timestamp,
@@ -373,6 +380,26 @@ async def test_cross_node_questions_need_no_generation(
         assert _JSON_OBJ.validate_json(settled.content)["generation"] == 0
         after = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
         assert _JSON_OBJ.validate_json(after.content)["open"] == []
+
+
+# meiva:note
+# `meiva agents settle`, `reconcile` and `configure` post to the local host only; the host routes
+# each to the node that runs the agent. Node B answers here (it holds no quarantined turn and no
+# external-harness runtime), which proves the call left node A instead of failing there.
+async def test_turn_repair_and_configure_are_relayed_to_the_owning_node(tmp_path: Path) -> None:
+    handlers: dict[tuple[str, str], RouteHandler] = {}
+    async with _relay_http(tmp_path, routes_out=handlers):
+        agent = str(_RELAY_AGENT)
+        settle = canonical_json({"agent": agent, "inbox_id": 9, "dry_run": True})
+        status, raw, _ = await handlers["POST", "/host-local/settle"](settle)
+        assert status in {404, 409}, raw
+        assert _JSON_OBJ.validate_json(raw)["error"] != "agent is not hosted on this node"
+        configure = canonical_json({"agent": agent, "override": None})
+        status, raw, _ = await handlers["POST", "/host-local/agents/runtime"](configure)
+        assert (status, _JSON_OBJ.validate_json(raw)) == (
+            404,
+            {"error": "runtime overrides need an external harness host"},
+        )
 
 
 async def test_local_questions_are_served_at_the_current_placement(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@ from pydantic import Field
 from base.agents.inbox.host_write import DeliveryReceipt
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
@@ -31,6 +32,17 @@ class OperatorLabel(OperatorAgentTarget):
     label: LabelText
 
 
+class RuntimePin(StrictJSON):
+    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] | None = None
+    model: Annotated[str, Field(pattern=r"\S", max_length=256)]
+    reasoning_effort: str | None = None
+
+
+# `meiva agents configure`: a runtime pin for the Agent's later turns, or `None` to clear it.
+class OperatorConfigure(OperatorAgentTarget):
+    override: RuntimePin | None
+
+
 class OperatorActivityQuery(OperatorAgentTarget):
     hours: StatsWindowHours | None = None
 
@@ -40,8 +52,7 @@ class OperatorAnswerQuestions(OperatorAgentTarget):
     answers: AnswerQuestions
 
 
-class OperatorReadTurn(StrictJSON):
-    agent: UUID
+class OperatorReadTurn(OperatorAgentTarget):
     inbox_id: InboxID
 
 
