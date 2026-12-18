@@ -24,9 +24,8 @@ import { useStore } from "@/lib/state/store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 
 interface LiveNode {
-  readonly key: string;
+  readonly key: AgentUuid;
   readonly alias?: string | null;
-  readonly label?: string | null;
   readonly link?: LiveConversationLink;
   readonly children: LiveNode[];
 }
@@ -38,63 +37,19 @@ export function compareLiveAliases(a: { alias?: string | null }, b: { alias?: st
 }
 
 function visibleTree(agents: readonly LiveConversationLink[]): LiveNode[] {
-  const nodes = new Map<string, LiveNode>();
-  const byAlias = new Map<string, LiveNode[]>();
-  const addAlias = (alias: string | null | undefined, node: LiveNode) => {
-    if (alias == null) return;
-    const list = byAlias.get(alias);
-    if (list) list.push(node);
-    else byAlias.set(alias, [node]);
-  };
+  const nodes = new Map<AgentUuid, LiveNode>();
   for (const link of agents) {
-    const node: LiveNode = { key: link.agent, alias: link.alias, link, children: [] };
-    nodes.set(node.key, node);
-    addAlias(link.alias, node);
+    nodes.set(link.agent, { key: link.agent, alias: link.alias, link, children: [] });
   }
-  for (const link of agents) {
-    for (const ancestor of link.ancestors ?? []) {
-      if (byAlias.has(ancestor.alias)) continue;
-      const node: LiveNode = { key: `ancestor:${ancestor.alias}`, ...ancestor, children: [] };
-      nodes.set(node.key, node);
-      addAlias(ancestor.alias, node);
-    }
-  }
-  const uniqueNode = (alias: string | null | undefined): LiveNode | undefined => {
-    if (alias == null) return undefined;
-    const matches = byAlias.get(alias);
-    return matches?.length === 1 ? matches[0] : undefined;
-  };
-  const parents = new Map<string, string>();
-  for (const link of agents) {
-    const parentNode = uniqueNode(link.parent_alias) ??
-      link.ancestors?.map((ancestor) => uniqueNode(ancestor.alias)).find((node) => node !== undefined);
-    if (parentNode && parentNode.key !== link.agent) {
-      parents.set(link.agent, parentNode.key);
-    }
-  }
-  for (const link of agents) {
-    for (const [position, ancestor] of (link.ancestors ?? []).entries()) {
-      const ancestorKey = `ancestor:${ancestor.alias}`;
-      const ancestorNode = nodes.get(ancestorKey);
-      if (!ancestorNode || parents.has(ancestorKey)) continue;
-      const parent = link.ancestors?.slice(position + 1)
-        .map((entry) => uniqueNode(entry.alias))
-        .find((node) => node !== undefined);
-      if (parent && parent.key !== ancestorKey) {
-        parents.set(ancestorKey, parent.key);
-      }
+  for (const { parent } of agents) {
+    if (parent && !nodes.has(parent.agent)) {
+      nodes.set(parent.agent, { key: parent.agent, alias: parent.alias, children: [] });
     }
   }
   const roots: LiveNode[] = [];
   for (const node of [...nodes.values()].sort(compareLiveAliases)) {
-    const parent = parents.get(node.key);
-    const visited = new Set([node.key]);
-    let cursor = parent;
-    while (cursor !== undefined && !visited.has(cursor) && visited.size <= 32) {
-      visited.add(cursor);
-      cursor = parents.get(cursor);
-    }
-    const parentNode = cursor === undefined && parent !== undefined ? nodes.get(parent) : undefined;
+    const parent = node.link?.parent;
+    const parentNode = parent && nodes.get(parent.agent);
     (parentNode?.children ?? roots).push(node);
   }
   return roots;
@@ -138,7 +93,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const link = node.link;
   const address = link === undefined ? null : liveConversationAddress(link);
   const selected = link !== undefined && (active === address || active === link.agent);
-  const label = link ? liveConversationLabel(link) : node.label ? `#${node.alias} · ${node.label}` : `#${node.alias}`;
+  const label = liveConversationLabel(link ?? { agent: node.key, alias: node.alias });
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
   const view = link?.chat_view;
   const working = link?.status === "running";

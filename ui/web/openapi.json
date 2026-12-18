@@ -3190,6 +3190,33 @@
         "title": "InspectorScheduleInfo",
         "type": "object"
       },
+      "LiveAgentParent": {
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "title": "LiveAgentParent",
+        "type": "object"
+      },
       "LiveCliTurn": {
         "additionalProperties": false,
         "description": "A turn the agent's CLI ran by itself; it rides on the inbox row it follows.",
@@ -3716,29 +3743,15 @@
             ],
             "title": "Active Workers Count"
           },
-          "parent_alias": {
+          "parent": {
             "anyOf": [
               {
-                "pattern": "^[1-9][0-9]{0,18}$",
-                "type": "string"
+                "$ref": "#/components/schemas/LiveAgentParent"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Parent Alias"
-          },
-          "worker_parent": {
-            "anyOf": [
-              {
-                "format": "uuid7",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Worker Parent"
+            ]
           },
           "worker": {
             "anyOf": [
