@@ -12,7 +12,7 @@ exports = ["activity.py", "external_mcp_bridge.py", "file_routes.py", "host_shel
 "operator_routing" = ["operator_contracts.py", "timeline_turn.py"]
 "steps.py" = ["operator_contracts.py"]
 "timeline_turn.py" = ["operator_contracts.py"]
-"tests" = ["mcp_ops", "activity.py", "operator_routing", "external_mcp_bridge.py", "linked_reply.py", "quote_admission.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+"tests" = ["mcp_ops", "activity.py", "operator_routing", "external_mcp_bridge.py", "linked_reply.py", "quote_admission.py", "questions.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 "usage_ledger.py" = ["operator_contracts.py"]
 
 [purity]
