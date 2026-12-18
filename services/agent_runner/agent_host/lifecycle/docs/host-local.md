@@ -699,10 +699,11 @@ The peer fleet deploy (`python -m scripts.host_ops.host_deploy fleet`, see the
 plist inside prepare: the staged release checks that it can read the host bootstrap and
 placement roster, then its `host preflight` writes `state/deploy-runs/<release>.host.plist`
 with the installed interpreter and `PATH`. Agent provider settings are validated by the runtime. The
-transient updater installs that plist and the release's entrypoints after the flip and reloads the
-host through `bootout` and `bootstrap` whenever it restarts the host, and also when only the plist
-or launchd's loaded arguments differ. A rollback restores the replaced files and reloads the same
-way.
+updater installs that plist and the release's entrypoints after the flip and reloads each
+installed release LaunchAgent through `bootout` and `bootstrap`. Before acknowledging a
+healthy cutover, it verifies the Agent Host commit, checks sidecar startup and requires Web's
+loopback `/login` to return 200 from the target release's Web process. A rollback restores the
+pointers and unit files and reloads the same jobs.
 
 ## Imported legacy Agent numbers
 

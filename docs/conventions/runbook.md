@@ -238,18 +238,26 @@ host bootstrap and placement roster can be read, and runs the staged release's
 `host preflight` to derive and validate the host plist. Agent provider settings are checked
 by the host runtime. An external Agent with an unavailable executable, workspace or
 provider home stays offline and logs the cause. If any prepare fails, nothing switches.
-Then every host
-activates, and each host's updater rolls itself back on failed health or when no commit
-arrives within its timeout (the slowest host's drain and health timeouts plus 120 s). The
-controller commits only when all hosts are healthy, otherwise it tells all hosts to roll
-back. Rollback restores code, units and the host plist, not databases. Old releases are
-pruned only after commit. The rollout runs in its own session and writes
+Each host then switches `current` and reloads the installed release LaunchAgents
+(Agent Host, Web and desktop or other repo-backed sidecars) on every release, including
+a release with no service source changes. The updater checks the host's expected commit,
+waits for the sidecars to run, and requires HTTP 200 from Web's loopback `/login` (default
+`http://127.0.0.1:8290/login`). It also verifies that the Web LaunchAgent owns that listener
+and its working directory is the target release's `ui/web`. The public Cloudflare Access
+redirect can answer before reaching the host.
+
+The controller commits only when all hosts report healthy. A failed check or a missing
+commit within the deploy timeout restores the prior release pointers and unit files and
+reloads the same units. The database backup remains a separate recovery point. The updater
+only prunes fleet releases after committing a verified cutover. If prepare runs out of
+space, free space outside the release tree and try again. The rollout runs in its own session and writes
 its output to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`, which the command
 relays; it survives the controller's host restarting.
 
 Read the per-host result (`ok`, `rolled back`, `failed`). Fix a failure and re-run, or run
 `host rollback` on a host to point `current` back at `previous`. `host stage` /
-`host activate` / `host rollback` remain for one host
+`host activate` / `host rollback` remain for one host. A prepared fleet release uses
+the same cutover and local acceptance on this path
 (`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
 
 Use `meiva stop` to unload the local host job and wait for it to exit.
