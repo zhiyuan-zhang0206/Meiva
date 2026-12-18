@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
 
 from .birth_fixture import birth_fixture
@@ -269,6 +270,7 @@ async def _seed_reconcile_agy_routes(
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _RecordingWake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
 
     fixture = Path(__file__).parents[2] / "provider/tests/host_agy_cli.py"
     executable = home / "agy"

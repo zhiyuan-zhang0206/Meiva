@@ -28,6 +28,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.paths import repo_root, run_dir
@@ -89,6 +90,7 @@ def _host(home: Path, waker: _WakeRecorder) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, waker)
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     _ = writes.accept(
         InboundRequest(
             AGENT,

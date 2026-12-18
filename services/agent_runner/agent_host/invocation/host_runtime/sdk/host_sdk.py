@@ -58,6 +58,7 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
     StepsUpdatedResult,
 )
+from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
@@ -174,15 +175,15 @@ class HostSDKServer:
         with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
             if self._authenticate(peer) is not launch or not state.writable:
                 raise UnverifiedCallerError("Managed birth requires its live caller")
-            self._require_registered(launch, conn, state.placement.generation)
+            self._require_registered(launch, conn)
             yield
 
     # meiva:note
-    # The launch's `register` is bound to the agent and the generation of `turn`, not to the turn:
-    # a provider enters it once, when its process opens, and leaves it when the process closes.
+    # The launch's `register` is bound to the agent of `turn`, not to the turn: a provider enters
+    # it once, when its process opens, and leaves it when the process closes.
     def tools(self, turn: HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
         births, parent = self._births, turn.inbound.receipt.agent
-        register = partial(self._register, parent, turn.generation, config.workspace, disabled=())
+        register = partial(self._register, parent, config.workspace, disabled=())
         return HostToolLaunch(
             self.path,
             self.interpreter,
@@ -210,23 +211,20 @@ class HostSDKServer:
         self, turn: HostTurnInput, workspace: Path, pid: int, *, disabled: tuple[str, ...] = ()
     ) -> Generator[None]:
         agent = turn.inbound.receipt.agent
-        with self._register(agent, turn.generation, workspace, pid, disabled=disabled):
+        with self._register(agent, workspace, pid, disabled=disabled):
             yield
 
     @contextmanager
     def _register(
         self,
         agent: UUID,
-        generation: int,
         workspace: Path,
         cli_pid: int | None,
         *,
         disabled: tuple[str, ...],
     ) -> Generator[None]:
         provider = self._child_identity(cli_pid)
-        self._launched[provider.pid] = LaunchSession(
-            provider, agent, generation, workspace, disabled
-        )
+        self._launched[provider.pid] = LaunchSession(provider, agent, workspace, disabled)
         try:
             yield
         finally:
@@ -362,11 +360,11 @@ class HostSDKServer:
 
     def _claim_authorizer(
         self, launch: LaunchSession, peer: OwnedProcess, message: str
-    ) -> Callable[[Connection, int], None]:
-        def authorize(conn: Connection, generation: int) -> None:
+    ) -> Callable[[Connection], None]:
+        def authorize(conn: Connection) -> None:
             if self._authenticate(peer) is not launch:
                 raise UnverifiedCallerError(message)
-            self._require_registered(launch, conn, generation)
+            self._require_registered(launch, conn)
 
         return authorize
 
@@ -605,16 +603,12 @@ class HostSDKServer:
         with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Provider tools require the active local host")
-            self._require_registered(launch, conn, state.placement.generation)
+            self._require_registered(launch, conn)
 
-    def _require_registered(
-        self, launch: LaunchSession, _conn: Connection, generation: int
-    ) -> None:
-        """Admit a caller whose process is still registered for the host's current generation."""
+    def _require_registered(self, launch: LaunchSession, _conn: Connection) -> None:
+        """Admit a caller whose process is still registered; its agent's host is checked apart."""
         if self._launched.get(launch.process.pid) is not launch:
             raise UnverifiedCallerError("Provider process no longer has a live SDK registration")
-        if generation != launch.generation:
-            raise NotCurrentHostError("Provider tool belongs to a superseded host")
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -704,5 +698,5 @@ class HostSDKServer:
             and isinstance(launch, LaunchSession)
             and self._question_changed is not None
         ):
-            self._question_changed(launch.agent, launch.generation)
+            self._question_changed(launch.agent, PLACEMENT_GENERATION)
         return result

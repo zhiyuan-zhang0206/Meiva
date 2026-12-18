@@ -32,6 +32,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import canonical_json
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.health import RouteHandler
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
@@ -116,6 +117,7 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
     )
     if node_name == host_node:
         writes.activate(_RELAY_AGENT, (origin,))
+        record_local(writes.node.node_database, writes.node.local_node, _RELAY_AGENT)
     else:
         writes.observe(_RELAY_AGENT, (origin,))
     return writes
@@ -213,7 +215,7 @@ def _asked(writes: HostLocalWrites) -> HostQuestions:
     batch = AskBatch(
         questions=[AskQuestion(title="Ship it?", question=TextQuestion(type=QuestionType.TEXT))]
     )
-    _ = questions.ask(_RELAY_AGENT, batch, OperationKey("ask-1"), lambda _conn, _generation: None)
+    _ = questions.ask(_RELAY_AGENT, batch, OperationKey("ask-1"), lambda _conn: None)
     return questions
 
 

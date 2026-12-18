@@ -32,6 +32,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
@@ -110,6 +111,7 @@ def _setup_host(
     writes.append_membership(genesis)
     if node_name == "mini":
         writes.activate(AGENT, (signed_origin("mini"),))
+        record_local(writes.node.node_database, writes.node.local_node, AGENT)
     return writes, waker
 
 

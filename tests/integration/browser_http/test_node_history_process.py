@@ -26,7 +26,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
-    signed_handoff,
     signed_membership,
     signed_origin,
     verify_document,
@@ -323,18 +322,21 @@ async def test_node_import_history_requires_proof_and_local_ownership(
         finally:
             _ = saved.rename(database)
 
-        origin = signed_origin()
-        authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
-        with write_transaction(database, darwin=False, timeout_s=3) as conn:
-            authority.observe(
-                conn,
-                trust=verify_document(signed_membership()),
-                chain=[origin, signed_handoff(origin, "air")],
-            )
+        _move_to_another_host(home)
         assert (await web.get(history)).status_code == 503
         roster = await web.get("/api/agents")
         assert roster.status_code == 200
         assert _RECEIPT.validate_json(roster.content) == {"agents": []}
+
+
+def _move_to_another_host(home: Path) -> None:
+    """The registry names another host: this node no longer serves the history."""
+    with write_transaction(home / "state" / "host.db", darwin=False, timeout_s=3) as conn:
+        moved = conn.execute(
+            "UPDATE host_agent_registry SET host_node = 'air' WHERE agent_uuid = ?",
+            (str(AGENT),),
+        )
+    assert moved.rowcount == 1
 
 
 async def _assert_imported_history_pages(web: httpx.AsyncClient, history: str) -> None:

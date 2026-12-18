@@ -20,6 +20,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_membership,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.packages.skills.tree import Skill
 from services.agent_runner.agent_host.invocation.external.host_commands import (
     SkillLoader,
@@ -78,6 +79,7 @@ def _build_node(home: Path, agent: UUID) -> HostLocalWrites:
         agent=agent,
     )
     writes.activate(agent, (origin,))
+    record_local(writes.node.node_database, writes.node.local_node, agent)
     return writes
 
 

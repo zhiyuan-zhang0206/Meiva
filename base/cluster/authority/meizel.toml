@@ -1,4 +1,8 @@
-exports = [ "peer_contract", "tests"]
+exports = ["generation.py", "hosting.py", "peer_contract", "tests"]
 
 [uses]
 "__init__.py" = []
+"tests" = ["hosting.py", "peer_contract"]
+
+[purity]
+"generation.py" = "strict"

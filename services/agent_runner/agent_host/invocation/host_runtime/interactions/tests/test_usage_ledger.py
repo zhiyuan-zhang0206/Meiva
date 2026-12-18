@@ -22,6 +22,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_membership,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
@@ -98,6 +99,7 @@ def _build_node(home: Path) -> HostLocalWrites:
         agent=_AGENT,
     )
     writes.activate(_AGENT, (origin,))
+    record_local(writes.node.node_database, writes.node.local_node, _AGENT)
     return writes
 
 

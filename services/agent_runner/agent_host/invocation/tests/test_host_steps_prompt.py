@@ -25,6 +25,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
@@ -53,6 +54,7 @@ def _setup_writes(home: Path) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _p, a: a == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     return writes
 
 

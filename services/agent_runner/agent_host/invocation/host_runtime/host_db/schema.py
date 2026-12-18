@@ -11,7 +11,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.store import (
 
 from ..registry_store import ensure_registry_schema
 
-HOST_SCHEMA_VERSION: Final[int] = 14
+HOST_SCHEMA_VERSION: Final[int] = 15
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """

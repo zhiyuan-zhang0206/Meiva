@@ -26,6 +26,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
@@ -72,6 +73,9 @@ class _Directory:
     def forget(self, agent: UUID) -> None:
         del agent
 
+    async def refresh(self) -> set[str]:
+        return set()
+
 
 def _host(path: Path, node: str, directory: _Directory | None = None) -> AgentMessageDelivery:
     path.mkdir()
@@ -100,8 +104,10 @@ def _cluster(tmp_path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery
     )
     (tmp_path / "mini" / str(OTHER_AGENT)).mkdir()
     mini.writes.activate(OTHER_AGENT, (origin,))
+    record_local(mini.writes.node.node_database, mini.writes.node.local_node, OTHER_AGENT)
     (tmp_path / "air" / str(AGENT)).mkdir()
     air.writes.activate(AGENT, (signed_origin("air"),))
+    record_local(air.writes.node.node_database, air.writes.node.local_node, AGENT)
     return mini, air
 
 

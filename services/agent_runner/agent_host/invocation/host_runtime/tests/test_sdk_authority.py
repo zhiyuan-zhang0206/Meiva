@@ -39,6 +39,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.http_transport import RouteHandler
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.json_values import is_object_dict
@@ -97,6 +98,7 @@ def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     if pending:
         _ = writes.accept(
             InboundRequest(

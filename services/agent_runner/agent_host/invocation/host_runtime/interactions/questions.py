@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS host_question_operations (
 """
 
 
-type QuestionClaimCheck = Callable[[Connection, int], None]
+type QuestionClaimCheck = Callable[[Connection], None]
 
 
 class PendingQuestion(OpenQuestion):
@@ -161,7 +161,7 @@ class HostQuestions:
             generation = state.placement.generation
             if not state.writable:
                 raise NotCurrentHostError("Questions require the current writable Host")
-            authorize(conn, generation)
+            authorize(conn)
             _ = migrate_agent_db(conn)
             _ = conn.execute(_SCHEMA)
             _ = conn.execute(_OPERATIONS)
@@ -199,7 +199,7 @@ class HostQuestions:
             generation = state.placement.generation
             if not state.writable:
                 raise NotCurrentHostError("Questions require the current writable Host")
-            authorize(conn, generation)
+            authorize(conn)
             if not any(item.id == question_id for item in _open(conn, generation)):
                 row = (
                     object_of(

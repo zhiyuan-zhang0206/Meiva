@@ -18,6 +18,7 @@ from typing import Final, Literal
 
 from pydantic import TypeAdapter
 
+from base.cluster.authority.hosting import ensure_host_node_column
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 
@@ -29,6 +30,8 @@ REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("membership", "legacy_aliases")
 REGISTRY_FIELDS: Final[tuple[str, ...]] = ("agents", "routes", *REGISTRY_DOCUMENTS)
 _IMPORT_MARKER: Final[str] = "registry_import"
 
+# `host_agent_registry` also carries the nullable `host_node`, the agent's host, which
+# `ensure_host_node_column` adds (invocation/host_node.py owns it).
 _SCHEMA: Final[tuple[str, ...]] = (
     """
     CREATE TABLE IF NOT EXISTS host_agent_registry (
@@ -84,6 +87,7 @@ class RegistryRow:
     reasoning_effort: str | None = None
     workspace: str | None = None
     display_to_user: bool = True
+    host_node: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +188,7 @@ def registry_database(home: Path) -> Path:
 def ensure_registry_schema(conn: sqlite3.Connection) -> None:
     for statement in _SCHEMA:
         _ = conn.execute(statement)
+    ensure_host_node_column(conn)
 
 
 def read_stored_registry(database: Path, *, timeout_s: float = 5.0) -> StoredRegistry | None:
@@ -304,12 +309,14 @@ def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow], *, record
             int(row.display_to_user),
             row.entry_json,
             recorded_at,
+            row.host_node,
         )
         if prior is None:
             _ = conn.execute(
                 "INSERT INTO host_agent_registry (kind, status, parent_uuid, harness, model, "
                 "reasoning_effort, workspace_path, display_to_user, entry_json, updated_at, "
-                "agent_uuid, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "host_node, agent_uuid, position, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, row.agent, following, recorded_at),
             )
             following += 1
@@ -317,7 +324,8 @@ def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow], *, record
             _ = conn.execute(
                 "UPDATE host_agent_registry SET kind = ?, status = ?, parent_uuid = ?, "
                 "harness = ?, model = ?, reasoning_effort = ?, workspace_path = ?, "
-                "display_to_user = ?, entry_json = ?, updated_at = ? WHERE agent_uuid = ?",
+                "display_to_user = ?, entry_json = ?, updated_at = ?, "
+                "host_node = COALESCE(?, host_node) WHERE agent_uuid = ?",
                 (*values, row.agent),
             )
         existing[row.agent] = (row.kind, row.entry_json)

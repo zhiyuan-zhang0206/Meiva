@@ -84,11 +84,13 @@ class AgentAuthorityStore:
             return AuthorityState(prefix, local_node=self.local_node)
         if (
             type(generation) is not int
-            or generation != prefix.generation
+            or generation != len(digests) - 1
             or not isinstance(status, str)
         ):
             raise PeerContractError("authority row does not match the accepted placement head")
-        return AuthorityState(prefix, AuthorityStatus(status), local_node=self.local_node)
+        return AuthorityState(
+            prefix, AuthorityStatus(status), local_node=self.local_node, host_node=host_node
+        )
 
     def read_placement_evidence(
         self, connection: Connection
@@ -193,7 +195,7 @@ class AgentAuthorityStore:
                 )
             _ = connection.execute(
                 "UPDATE host_authority SET generation = ?, status = ? WHERE singleton = 1",
-                (update.placement.generation, update.status.value),
+                (len(update.placement.digests) - 1, update.status.value),
             )
 
     def _require_transaction(self, connection: Connection) -> None:

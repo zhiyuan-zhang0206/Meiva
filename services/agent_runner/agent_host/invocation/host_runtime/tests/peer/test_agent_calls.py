@@ -1,7 +1,9 @@
 import asyncio
+import json
 import os
 import sqlite3
 import sys
+from base64 import b64encode
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -49,8 +51,10 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_host, record_hosts
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
+from base.host.net.peer_exchange import PeerHTTPStatusError
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
@@ -109,6 +113,9 @@ class _AirHostsTarget:
     def forget(self, agent: UUID) -> None:
         del agent
 
+    async def refresh(self) -> set[str]:
+        return set()
+
 
 class _Wake:
     def wake(self, agent: UUID) -> None:
@@ -131,6 +138,7 @@ def _node(path: Path, name: str, source: PlacementLink, target: PlacementLink) -
         (path / str(placement.agent)).mkdir()
         change = writes.activate if placement.host_node == name else writes.observe
         change(placement.agent, (placement,))
+    record_hosts(path / "node.db", name, source, target)
     return writes
 
 
@@ -198,8 +206,8 @@ async def _wire(
         yield exchange, server
 
 
-def require_claim(_conn: Connection, generation: int) -> None:
-    assert generation == 0
+def require_claim(_conn: Connection) -> None:
+    return None
 
 
 async def _check_replay(
@@ -622,3 +630,117 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
         finally:
             release.set()
             _ = await asyncio.wait_for(turn_task, timeout=3)
+
+
+def _raw(packet: AgentMessagePacket) -> bytes:
+    return json.dumps(
+        {
+            "sender": packet.sender,
+            "audience": packet.audience,
+            "agent": str(packet.agent),
+            "action": packet.action,
+            "body": b64encode(packet.body).decode("ascii"),
+        }
+    ).encode()
+
+
+class _MovingLocator:
+    """The directory's answer is stale until a refresh: first `laptop-air`, then `air`."""
+
+    def __init__(self) -> None:
+        self.homes = ["laptop-air", "air"]
+        self.refreshed = 0
+
+    async def locate(self, agent: UUID) -> AgentHome | None:
+        return AgentHome(self.homes[0], 0) if agent == OTHER_AGENT else None
+
+    def forget(self, agent: UUID) -> None:
+        del agent
+
+    async def refresh(self) -> set[str]:
+        self.refreshed += 1
+        _ = self.homes.pop(0)
+        return set()
+
+
+async def test_agent_call_reads_an_absent_or_zero_generation_and_names_its_home(
+    tmp_path: Path,
+) -> None:
+    source = signed_origin("mini")
+    target = signed_link(
+        index=0,
+        host="air",
+        kind=LinkKind.ORIGIN,
+        previous=None,
+        signer="operator",
+        agent=OTHER_AGENT,
+    )
+    host = _node(tmp_path / "air", "air", source, target)
+    service = AgentPeerCalls(
+        host,
+        HostTurnExecutor(host, _unexpected, _now),
+        _nonce_factory(),
+        AgentMessageDelivery(host),
+    )
+    handler = agent_message_peer_route(
+        AgentMessageDelivery(host), agent_call=(AGENT_CALL, service.receive)
+    )
+    nonces = count()
+
+    async def post(**fields: object) -> tuple[int, bytes]:
+        call = {"target": str(OTHER_AGENT), "nonce": f"nonce-{next(nonces)}", **fields}
+        packet = AgentMessagePacket("mini", "air", AGENT, AGENT_CALL, json.dumps(call).encode())
+        status, body, _ = await handler(_raw(packet))
+        return status, body
+
+    snapshot = {"action": "snapshot"}
+    unsupported = (422, b'{"code":"unsupported_generation"}')
+    assert (await post(operation=snapshot))[0] == 200
+    assert (await post(generation=0, operation=snapshot))[0] == 200
+    assert await post(generation=1, operation=snapshot) == unsupported
+    interrupt = {
+        "action": "interrupt",
+        "selection": {"generation": 1, "inbox_id": None},
+        "operation_key": "stop",
+        "message": "stop",
+    }
+    assert await post(operation=interrupt) == unsupported
+    record_host(tmp_path / "air" / "node.db", OTHER_AGENT, "laptop-air", local_node="air")
+    assert await post(operation=snapshot) == (421, b'{"code":"not_home","host_node":"laptop-air"}')
+
+
+async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) -> None:
+    source = signed_origin("mini")
+    target = signed_link(
+        index=0,
+        host="air",
+        kind=LinkKind.ORIGIN,
+        previous=None,
+        signer="operator",
+        agent=OTHER_AGENT,
+    )
+    ingress = _node(tmp_path / "mini", "mini", source, target)
+    host = _node(tmp_path / "air", "air", source, target)
+    turns = HostTurnExecutor(host, _unexpected, _now)
+    locator = _MovingLocator()
+    addressed: list[str] = []
+    async with _wire(host, turns, lose_ack=False) as (forward, _server):
+
+        async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
+            addressed.append(packet.audience)
+            if packet.audience == "laptop-air":
+                raise PeerHTTPStatusError(421)
+            return await forward(packet)
+
+        calls = AgentPeerCalls(
+            ingress,
+            HostTurnExecutor(ingress, _unexpected, _now),
+            _nonce_factory(),
+            AgentMessageDelivery(ingress, locator=locator),
+            exchange,
+        )
+        status = ReadAgentStatus(target=42)
+        assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
+            status="idling"
+        )
+    assert (addressed, locator.refreshed) == (["laptop-air", "air"], 1)

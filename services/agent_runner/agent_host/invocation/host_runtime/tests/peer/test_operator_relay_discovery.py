@@ -29,6 +29,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import canonical_json
+from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
@@ -36,6 +37,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_acti
     OperatorActivity,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
+    NOT_HOSTED_HERE,
     OperatorRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
@@ -145,6 +147,7 @@ class _Cluster:
         )
         (self.home / str(agent)).mkdir()
         self.host.activate(agent, (origin,))
+        record_local(self.host.node.node_database, self.host.node.local_node, agent)
         self.harnesses[agent] = Harness.CLAUDE_CODE
         with self.host.local_turn_transaction(agent, write=True) as (conn, _):
             _ = write_agent_steps(conn, [StepItemIn(title="Spawned", status="done")], now=_NOW)
@@ -259,3 +262,13 @@ async def test_host_refuses_non_members_and_answers_only_for_its_own_agents(
         assert status == 200 and _JSON.validate_json(body)["status"] == 404
         status, body, _ = await relay.receive(call("air", _SPAWNED))
         assert status == 200 and _JSON.validate_json(body)["status"] == 200
+        node = relay.writes.node
+        record_host(node.node_database, _SPAWNED, "laptop-air", local_node=node.local_node)
+        status, body, _ = await relay.receive(call("air", _SPAWNED))
+        assert (status, _JSON.validate_json(body)) == (
+            200,
+            {
+                "status": 404,
+                "values": {"error": NOT_HOSTED_HERE, "code": "not_home", "host_node": "laptop-air"},
+            },
+        )

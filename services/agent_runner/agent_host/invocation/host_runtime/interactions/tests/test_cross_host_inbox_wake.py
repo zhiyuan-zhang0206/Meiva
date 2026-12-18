@@ -26,6 +26,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
 )
 from base.cluster.authority.peer_contract.trust import body_digest
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
@@ -95,6 +96,7 @@ def _make_bridge(
     writes.append_membership(genesis_doc)
     if node == "mini":
         writes.activate(AGENT, (signed_origin("mini"),))
+        record_local(writes.node.node_database, writes.node.local_node, AGENT)
 
     async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
         raise AssertionError("not expected")

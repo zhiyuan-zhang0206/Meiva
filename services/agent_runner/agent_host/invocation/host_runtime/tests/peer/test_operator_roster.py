@@ -24,6 +24,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_membership,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
@@ -78,6 +79,7 @@ def _roster_fixture(home: Path) -> tuple[HostLocalWrites, _Fleet]:
             agent=agent,
         )
         writes.activate(agent, (origin,))
+        record_local(writes.node.node_database, writes.node.local_node, agent)
     return writes, _Fleet(tuple(hosted["air"]), tuple(hosted["laptop-air"]), tuple(hosted["mini"]))
 
 

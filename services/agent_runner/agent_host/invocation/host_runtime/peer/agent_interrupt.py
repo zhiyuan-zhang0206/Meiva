@@ -2,7 +2,10 @@ from hashlib import sha256
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.inbox.host_write import OperationKeyConflictError
+from base.agents.inbox.host_write import (
+    OperationKeyConflictError,
+)
+from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.host.boundary.untyped import object_of
 
 from .agent_call_wire import Selection
@@ -26,7 +29,7 @@ def interrupt_intent(
             "INSERT INTO host_interrupt_intents "
             "(operation_key, target, digest, generation, inbox_id) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(operation_key) DO NOTHING",
-            (key, str(target), digest, selection.generation, selection.inbox_id),
+            (key, str(target), digest, PLACEMENT_GENERATION, selection.inbox_id),
         )
     elif (
         conn.execute(
@@ -37,23 +40,18 @@ def interrupt_intent(
         return None
     row = object_of(
         conn.execute(
-            "SELECT target, digest, generation, inbox_id FROM host_interrupt_intents WHERE operation_key=?",
+            "SELECT target, digest, inbox_id FROM host_interrupt_intents WHERE operation_key=?",
             (key,),
         ).fetchone
     )
     match row:
         case None:
             return None
-        case (
-            str() as bound_target,
-            str() as bound_digest,
-            int() as generation,
-            (int() | None) as inbox_id,
-        ):
+        case (str() as bound_target, str() as bound_digest, (int() | None) as inbox_id):
             if (bound_target, bound_digest) != (str(target), digest):
                 raise OperationKeyConflictError(
                     "Agent interruption operation has a different target or reason"
                 )
-            return Selection.model_validate({"generation": generation, "inbox_id": inbox_id})
+            return Selection(generation=PLACEMENT_GENERATION, inbox_id=inbox_id)
         case _:
             raise ValueError("Agent interruption intent is invalid")

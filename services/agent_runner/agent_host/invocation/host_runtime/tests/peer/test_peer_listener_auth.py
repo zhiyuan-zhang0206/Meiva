@@ -26,6 +26,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import NodeKey
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_boot import HostLocalBoot
@@ -195,6 +196,7 @@ def _compat_writes(directory: Path) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _CompatWake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     return writes
 
 

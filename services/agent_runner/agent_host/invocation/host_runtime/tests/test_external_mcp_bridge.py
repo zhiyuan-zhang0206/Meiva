@@ -35,6 +35,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
+from base.cluster.authority.tests.hosting_fixture import record_hosts, record_local
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
@@ -203,6 +204,9 @@ def _setup_bridge_app(
         lambda p, a: a in active and (p in known or p.value.startswith("external:")),
         _NoWake(),
     )
+    record_hosts(
+        writes.node.node_database, "mini", *(entry.chain()[-1] for entry in state.config.agents)
+    )
     provisioned = provision(writes, state.config, home=home, user_home=user_home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {AGENT: Harness.CLAUDE_CODE}
@@ -211,6 +215,7 @@ def _setup_bridge_app(
     async def register(entry: AgentConfig) -> None:
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent, entry.chain())
+        record_local(writes.node.node_database, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         known.add(OriginPrincipal(f"agent:{entry.agent}"))
         active.add(entry.agent)

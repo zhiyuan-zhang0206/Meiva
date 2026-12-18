@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.cluster.authority.generation import PLACEMENT_GENERATION, require_generation_zero
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "Insert",
     "LegacyOperatorRetryError",
     "NotCurrentHostError",
+    "NotHomeError",
     "OperationKey",
     "OperationKeyConflictError",
     "OriginPrincipal",
@@ -165,7 +167,6 @@ class Replay:
 @dataclass(frozen=True, slots=True)
 class HostFacts:
     agent: uuid.UUID
-    generation: int
     status: AuthorityStatus | None
     principal_authorized: bool
 
@@ -174,6 +175,16 @@ class WrongTargetError(ValueError): ...
 
 
 class NotCurrentHostError(RuntimeError): ...
+
+
+class NotHomeError(NotCurrentHostError):
+    """`not_home`: this node is not the agent's host; `host_node` names it when this node knows."""
+
+    def __init__(self, agent: uuid.UUID, host_node: str | None) -> None:
+        self.agent = agent
+        self.host_node = host_node
+        where = "an unknown host" if host_node is None else f"host {host_node}"
+        super().__init__(f"agent {agent} is not home here; it lives on {where}")
 
 
 class AgentFrozenError(RuntimeError): ...
@@ -191,10 +202,8 @@ def require_inbound_authority(request: InboundRequest, *, facts: HostFacts) -> i
         raise NotCurrentHostError(f"agent {facts.agent} has no active host here; re-route")
     if not facts.principal_authorized:
         raise PrincipalNotAuthorizedError(request.principal.value)
-    local_generation = facts.generation
-    if request.routed_generation > local_generation:
-        raise UnprovenFutureHostError(request.routed_generation, local_generation)
-    return local_generation
+    require_generation_zero(request.routed_generation)
+    return PLACEMENT_GENERATION
 
 
 def decide_inbound(

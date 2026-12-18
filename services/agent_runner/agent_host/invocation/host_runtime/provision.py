@@ -6,6 +6,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.cluster.authority.hosting import backfill_host_nodes
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import (
@@ -106,6 +107,14 @@ def provision(
             euid=euid,
         ):
             active.add(placement.agent)
+    node = writes.node
+    _ = backfill_host_nodes(
+        node.node_database,
+        node.agent_state_dir,
+        node.local_node,
+        darwin=node.darwin,
+        timeout_s=node.timeout_s,
+    )
     return ProvisionedNode(trust, frozenset(active), aliases)
 
 
@@ -216,7 +225,7 @@ def _open_local_placement(
             )
             return False
         native_import = entry.native is not None and entry.migration_receipt_sha256 is not None
-        if native_import and (current is None or current.placement.generation < 0):
+        if native_import and (current is None or not current.placement.digests):
             _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
             return False
     if placement.chain[-1].generation == 0 and not already_active:
@@ -279,7 +288,7 @@ def _allows_start(
     head = placement.chain[-1]
     if current is not None:
         offered = verify_placement_chain(trust, held=current.placement, chain=placement.chain)
-        if offered.generation < current.placement.generation:
+        if len(offered.digests) < len(current.placement.digests):
             return False
         if current.status is AuthorityStatus.FROZEN and offered == current.placement:
             return False

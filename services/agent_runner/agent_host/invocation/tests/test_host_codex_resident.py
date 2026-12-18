@@ -18,6 +18,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig
@@ -143,6 +144,7 @@ def _host(tmp_path: Path) -> _Codex:
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     workspace, provider = root / "work", root / "provider"
     workspace.mkdir()
     provider.mkdir()
