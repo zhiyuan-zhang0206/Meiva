@@ -61,7 +61,12 @@ class Position:
         try:
             tag, binding, signature, *fields = value.split(":")
             upper, native, inbox, publication = (int(raw, 16) for raw in fields)
-            valid = tag == "attached" and 0 <= native <= upper and min(inbox, publication) >= 0
+            valid = (
+                tag == "attached"
+                and 0 <= native <= upper
+                and min(inbox, publication) >= 0
+                and (upper == 0 or bool(signature))
+            )
         except ValueError as error:
             raise AttachedCursorStaleError("Invalid attached Chat cursor") from error
         if not valid:

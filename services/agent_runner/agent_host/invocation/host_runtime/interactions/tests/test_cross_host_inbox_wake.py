@@ -565,6 +565,8 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
 
     first = await page(None, authorized=True)
     assert first.attached_run_status == "running" and first.next_attached
+    with pytest.raises(AttachedCursorStaleError):
+        _ = await page(first.next_attached, authorized=False)
     cursor = first.next_attached
     entries = list(first.entries)
     while cursor is not None:
