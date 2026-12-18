@@ -34,7 +34,7 @@ def test_the_derived_host_plist_keeps_the_installed_unit_but_not_the_oauth_token
     home, user_home = tmp_path / "host", tmp_path / "user"
     plist_path = f"{user_home}/Library/LaunchAgents/{_HOST}.plist"
     args = [
-        "/opt/toolchain/python3.12",
+        "/opt/toolchain/bin/interpreter",
         f"{home}/bin/node_entry.py",
         "--home",
         str(home),

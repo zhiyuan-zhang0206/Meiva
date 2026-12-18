@@ -333,7 +333,7 @@ def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
     log_path = log_dir / f"fleet-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.log"
     with log_path.open("ab") as log:
         child = subprocess.Popen(  # noqa: S603 - this interpreter re-running this command
-            [sys.executable, "-m", "scripts.host_ops.host_deploy", *argv, "--in-session"],
+            [sys.executable, "-m", "scripts.host_ops.host_deploy.cli", *argv, "--in-session"],
             start_new_session=True,
             stdin=subprocess.DEVNULL,
             stdout=log,
@@ -420,3 +420,7 @@ def main(argv: Sequence[str]) -> int:
     if args.command == "host":
         return _run_host_command(args, user_home)
     raise ValueError(f"unknown command {args.command}")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
