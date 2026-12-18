@@ -9,7 +9,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -31,6 +31,7 @@ from .contracts import (
     UrlProbe,
     deploy_decision_path,
     read_deploy_decision,
+    rollback_run_id,
 )
 from .deploy_prune import PruneFn, prune_superseded, run_post_active_prune
 from .deploy_timings import (
@@ -488,9 +489,13 @@ class _Activation:
         release_dir = layout.releases_dir / spec.release_id
         if not release_dir.is_dir():
             raise FileNotFoundError(f"Staged release not found: {release_dir}")
-        installed = self.installed()
         prior = read_symlink_target(layout.current_link)
         prior_previous = read_symlink_target(layout.previous_link)
+        if spec.rollback_from is not None and (
+            prior != layout.releases_dir / spec.rollback_from or prior_previous != release_dir
+        ):
+            raise RuntimeError("release pointers changed before fleet rollback")
+        installed = self.installed()
         host_plist = self.derived_host_plist()
         if host_plist is not None:
             self.host_plist = self.agents_dir() / f"{spec.host_label}.plist"
@@ -544,9 +549,10 @@ def run_transient_update(
     prune: PruneFn = prune_superseded,
 ) -> DeployResult:
     layout = HostLayout(Path(spec.host_home).resolve())
-    status_path = layout.deploy_runs_dir / f"{spec.release_id}.json"
+    run_id = spec.release_id if spec.rollback_from is None else rollback_run_id(spec.rollback_from)
+    status_path = layout.deploy_runs_dir / f"{run_id}.json"
     recorder = StageRecorder(
-        release_id=spec.release_id,
+        release_id=run_id,
         leg="activate",
         clock=clock,
         monotonic=monotonic,
@@ -563,7 +569,7 @@ def run_transient_update(
             write_deploy_status(
                 status_path,
                 DeployResult(
-                    release_id=spec.release_id,
+                    release_id=run_id,
                     status="activating",
                     current_target=str(cur) if cur else None,
                     previous_target=str(prev) if prev else None,
@@ -590,7 +596,7 @@ def run_transient_update(
                 result, extra = activation.run_activation()
             except Exception as exc:
                 result = DeployResult(
-                    release_id=spec.release_id,
+                    release_id=run_id,
                     status="failed",
                     current_target=str(cur) if cur else None,
                     previous_target=str(prev) if prev else None,
@@ -598,6 +604,8 @@ def run_transient_update(
                     message=str(exc),
                 )
                 extra = {}
+            if spec.rollback_from is not None:
+                result = _fleet_rollback_result(result, run_id)
             ok = result.status == "active"
             prune_locally = ok and spec.commit_timeout_s is None
             recorder.flush()
@@ -618,7 +626,7 @@ def run_transient_update(
                 )
             return result
     finally:
-        if spec.plist_path is not None:
+        if spec.plist_path is not None and spec.rollback_from is None:
             deploy_decision_path(layout, spec.release_id).unlink(missing_ok=True)
         if spec_path is not None:
             spec_path.unlink(missing_ok=True)
@@ -629,6 +637,19 @@ def run_transient_update(
             )
 
 
+def _fleet_rollback_result(result: DeployResult, run_id: str) -> DeployResult:
+    if result.status == "active":
+        return replace(
+            result,
+            release_id=run_id,
+            status="rolled_back",
+            message=f"Restored release {result.release_id} after fleet split",
+        )
+    return replace(
+        result, release_id=run_id, status="failed", message=f"Fleet rollback: {result.message}"
+    )
+
+
 _ACTIVATE_SPEC_ADAPTER = TypeAdapter(ActivateSpec)
 
 
@@ -637,7 +658,10 @@ def load_activate_spec(spec_path: Path) -> ActivateSpec:
 
 
 def write_activate_spec(spec_path: Path, spec: ActivateSpec) -> None:
-    write_text_atomic(spec_path, json.dumps(asdict(spec), indent=2) + "\n", mode=0o600)
+    payload = asdict(spec)
+    if spec.rollback_from is None:
+        del payload["rollback_from"]
+    write_text_atomic(spec_path, json.dumps(payload, indent=2) + "\n", mode=0o600)
 
 
 class _UpdaterArgs(argparse.Namespace):
@@ -666,7 +690,12 @@ def main(argv: Sequence[str]) -> int:
         echo=_echo_event,
     )
     _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
-    return 0 if result.status == "active" else 1
+    return (
+        0
+        if result.status == "active"
+        or (spec.rollback_from is not None and result.status == "rolled_back")
+        else 1
+    )
 
 
 if __name__ == "__main__":

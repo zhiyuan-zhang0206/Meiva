@@ -15,7 +15,15 @@ from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import ReleaseRecord
 
-from .contracts import AWAITING_COMMIT, Clock, HostLayout, Monotonic, Sleep, SubprocessRunner
+from .contracts import (
+    AWAITING_COMMIT,
+    Clock,
+    HostLayout,
+    Monotonic,
+    Sleep,
+    SubprocessRunner,
+    rollback_run_id,
+)
 from .deploy_timings import StageRecorder
 from .fs_ops import prune_backups
 from .git_store import BundleInfo, StagedBundles, stage_controller_git_bundles
@@ -282,7 +290,7 @@ def decide_via_peer(
     target_host: str,
     target_peer_url: str,
     release_id: str,
-    decision: Literal["commit", "rollback", "prune"],
+    decision: Literal["commit", "rollback", "rollback_committed", "prune"],
     budget_s: float,
     clock: Clock,
     monotonic: Monotonic,
@@ -290,11 +298,22 @@ def decide_via_peer(
     mint_nonce: Callable[[], str],
     poll_s: float = 0.5,
     recorder: StageRecorder | None = None,
+    drain_timeout_s: float = 120.0,
+    health_timeout_s: float = 30.0,
+    web_health_timeout_s: float = 30.0,
 ) -> dict[str, object]:
     """Send a fleet command and read the result independently of commit or rollback delivery."""
     base = target_peer_url.rstrip("/")
     signed = _signed_action(
-        controller, target_host, decision, release_id, clock=clock, mint_nonce=mint_nonce
+        controller,
+        target_host,
+        decision,
+        release_id,
+        clock=clock,
+        mint_nonce=mint_nonce,
+        drain_timeout_s=drain_timeout_s,
+        health_timeout_s=health_timeout_s,
+        web_health_timeout_s=web_health_timeout_s,
     )
     with _scope(recorder, decision, target=target_host):
         try:
@@ -307,7 +326,10 @@ def decide_via_peer(
                 timeout_s=budget_s if decision == "prune" else 30.0,
             )
         except (httpx.HTTPError, ConnectionError, RuntimeError) as exc:
-            if decision == "prune":
+            if decision == "prune" or (
+                decision == "rollback_committed"
+                and isinstance(exc, (PeerHTTPStatusError, RuntimeError))
+            ):
                 raise
             _log.warning("Could not confirm %s delivery to %s: %s", decision, target_host, exc)
         else:
@@ -318,14 +340,16 @@ def decide_via_peer(
             controller=controller,
             target_host=target_host,
             base=base,
-            release_id=release_id,
+            release_id=rollback_run_id(release_id)
+            if decision == "rollback_committed"
+            else release_id,
             budget_s=budget_s,
             clock=clock,
             monotonic=monotonic,
             sleep=sleep,
             mint_nonce=mint_nonce,
             poll_s=poll_s,
-            done=_terminal if decision == "commit" else _terminal_or_staged,
+            done=_terminal_or_staged if decision == "rollback" else _terminal,
         )
 
 
