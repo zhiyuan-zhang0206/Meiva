@@ -93,6 +93,3 @@ What a bundle carries and who shares it:
   The first credential-free dial raises `NoDatabaseAuthorityError`; environment
   loading itself still permits commands that need no database. These runtime
   facts are excluded from config dumps and have no environment alias.
-- **Monitoring** is not delivered: the collector's PostgreSQL receiver
-  (`cli/commands/observability/otel_collector.py`) dials the owner-only socket as
-  `meiva_monitor` by `peer`, so its rendered config names no credential.

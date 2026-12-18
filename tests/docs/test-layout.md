@@ -18,11 +18,9 @@ budget applies to tests and fixture metadata as well as source code.
   native root custody and the fleet update script.
   Native platform cases keep their explicit gates; moving the tests does not
   turn a simulated result into native evidence.
-- `tests/skills/` — skills
 - `tests/scripts/` — release/docs/secret-rotation and repository tooling;
   cross-cutting lint contracts live at `tests/contracts/test_lint_*.py`
 - `tests/ui/` — deterministic tests for applying the shell's Kotlin/XML/signing overlay to Tauri's generated Android project
-- `tests/components/plugins/` — cross-plugin tests (`test_grafana_dashboard_render.py`, `test_plugin_metrics_logql.py`); a plugin's own tests live in its package
 - `tests/fixtures/` — the suite's global fixture plugins ([Test Fixtures — Root Plugins](test-fixtures/test-fixtures.md)) plus event fixture data; `tests/factories/` — data factories
 
 - `scripts/tests/test_test_selector.py` — synthetic-checkout contracts for

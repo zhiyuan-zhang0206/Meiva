@@ -39,7 +39,7 @@ anywhere else, and one published elsewhere drops in unmodified.
 
 **Underscore is the Python projection and nothing else.** `-` is not an
 identifier character, so the CodeAct namespace reaches
-`inspect-a-trace/` as `meiva.skills.inspect_a_trace`. `target()`
+`review-contribution/` as `meiva.skills.review_contribution`. `target()`
 renders that projection; `.` separates namespace segments there, while the
 display `identifier()` (composer commands, CLI) joins the same segments with `:`
 (`web-ai:deep-research`). Agent-visible text uses the `target()` spelling only.

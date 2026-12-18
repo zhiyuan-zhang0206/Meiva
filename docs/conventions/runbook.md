@@ -304,10 +304,7 @@ programmatic rotation API at all.
 ## Code flow & Events
 
 Event names and payloads belong to
-[the event contract](../../base/telemetry/events/docs/events.md); events are OTLP log
-records in Loki, inspected as the
-[event-stream reference](../../meiva_builtins/skills/platform/meiva-guide/troubleshooting/references/event-stream.md)
-describes. Interrupt and control belong to [the agent graph](../../agent/graph/docs/graph.md).
+[the event contract](../../base/telemetry/events/docs/events.md). Interrupt and control belong to [the agent graph](../../agent/graph/docs/graph.md).
 
 ### Exec run-directory hygiene
 
@@ -326,54 +323,30 @@ tree is unused. Removing a live envelope fails its exec.
 
 
 
-## Observability / Tracing
+## Resource oversight
 
-See [component operations](../../cli/commands/observability/docs/operations.md).
-
-### The operator's SRE loop
-
-Resource oversight is the **cluster-operator agent's judgment over LGTM data**
+Resource oversight is the **cluster-operator agent's judgment**
 (user ruling 2026-08-19), never a hardcoded limit in framework code: whether a
 saturated box is a runaway or a PyTorch job doing exactly what it was asked
 depends on machine specs and co-tenancy, which the kernel cannot know. The
-same boundary is why `execute_code` has no compute budget (issue #45).
-
-What the operator watches, and where it reads:
-
-Infrastructure views and alerts group `job="meiva-infra"` series by the Meiva
-roster `machine_name`; `host` remains the OS hostname for physical diagnosis.
-
-| Axis | Read | Alert |
-|---|---|---|
-| LLM / API / turn latency p95-p99 | Grafana `meiva-ops-main`, Prometheus `meiva_*` histograms | R4 (LLM p95) |
-| Error and warning volume | Loki event stream | R1, R6 |
-| Delivery and event-pipeline health | Loki | R2, R5 |
-| Host CPU / memory / load | Grafana `meiva-ops-main` ("Host" section), `job="meiva-infra"` | R8, R9 |
-| Per-volume disk | same, `system_filesystem_utilization_ratio` | R10 (and R7, its trace-recording consequence) |
-
-The response is judgment, not a runbook branch: identify the consumer, then
-investigate, release agent runtime resources to shed load, or tell the user — and
-sometimes conclude the machine is busy for a good reason and do nothing. The
-thresholds live in `deploy/lgtm/config/grafana/provisioning/alerting/rules.yml`
-(the converge-rendered source template — converge copies it verbatim into
-`$MEIVA_HOME/lgtm/native/config/provisioning/`) as deployment-tunable rule
-config; a box whose normal state trips a rule wants its threshold edited
-there, not a special case in code.
+same boundary is why `execute_code` has no compute budget (issue #45). The
+operator reads error and warning volume in each host's log and host utilization
+with the OS tools, identifies the consumer, then investigates, releases agent
+runtime resources to shed load, or tells the user — and sometimes concludes the
+machine is busy for a good reason and does nothing.
 
 ## Logging / diagnostics
 
 Where to look when something went wrong, in this order (the
 [troubleshooting skill](../../meiva_builtins/skills/platform/meiva-guide/troubleshooting/SKILL.md)
-has the commands). Observability first: it covers every machine at once; local files only
-answer what it cannot.
+has the commands). Every surface is a file on the host that runs the agent or service.
 
 | Question | Surface |
 |---|---|
-| the whole INFO stream of one agent or machine, any machine | Loki (7 days, no DEBUG): `{agent_id=..}`, `{machine=..}`, then `\| trace_id=".."`; reachable from every machine through the station's Grafana datasource proxy. Audit events are durable in each agent's `agent.db` |
-| what a traced stretch did, its timing and cross-service hops | Tempo, by `trace_id` or `span.meiva.agent_id`; Claude Code / Codex native spans carry `resource.meiva.agent_id` |
-| raw session stdout (host / shells / daemons / schedules) | Loki: shell logs → `filelog/sessions`; host/daemon/schedule logs → `filelog/services`. Banner-only agent main stdout is excluded. All filelog receivers derive Loki `service_name` from the filename and persist offsets. Loki retains 7 days; scheduled local cleanup uses the family tiers below. See `deploy/lgtm/README.md`. |
-| what did daemon X do, including DEBUG, or a daemon that died before it shipped | `$MEIVA_HOME/logs/<name>.log` on that machine (JSONL, rotated 100MB / 7 days; rotations are named by their start time, lines carry the machine's local time, events and Loki are UTC) |
-| the old local event mirror | `$MEIVA_HOME/logs/events-*.jsonl` is no longer written, pruned or replayed (events are in Loki only); an operator can delete the leftover files by hand |
+| what the host did, for one agent or one turn | `<host home>/logs/host.jsonl` on that host (`~/.meiva/host/logs/host.jsonl`): one JSON object per line, `ts` in UTC, filter by `agent`, `trace_id` or `level`; rotated at 20 MB, ten files, 14 days. Audit events are durable in each agent's `agent.db` |
+| raw session stdout (shells / daemons / schedules) | `$MEIVA_HOME/logs/<session-name>.out.log` on that machine; local cleanup uses the family tiers below |
+| what did daemon X do, including DEBUG | `$MEIVA_HOME/logs/<name>.log` on that machine (JSONL, rotated 100MB / 7 days; rotations are named by their start time, lines carry the machine's local time) |
+| the old local event mirror | `$MEIVA_HOME/logs/events-*.jsonl` is no longer written, pruned or replayed; an operator can delete the leftover files by hand |
 | why did a daemon vanish | its log file: a daemon logs the traceback of the failure that ended it before it exits |
 | an agent's exec subprocesses | `$MEIVA_HOME/logs/agent-{N}.log` (every exec subprocess of the agent appends) |
 
@@ -414,7 +387,7 @@ than the command line:
    a `launchctl list` entry means launchd owns it, not Meiva.
 
 **Which observation settles it is a restart, not a reading.** On 2026-11-02 a
-Grafana started by hand with `nohup` served traffic exactly like the supervised
+service started by hand with `nohup` served traffic exactly like the supervised
 one on that node: the lifecycle CLI's status (since retired) reported the unit skipped, no unit file named
 its pid, and the endpoint answered normally. Only after the root adopted it did a
 `TERM` come back under a new pid; a hand-started process stays dead.

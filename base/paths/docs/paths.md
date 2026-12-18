@@ -14,8 +14,7 @@ passes the result down.
 A helper takes one of two forms. The **pure form** `H(home)` (`skills_dir`,
 `logs_path`, `running_sha_path`, `launch_failures_path`, the run
 tree — `run_dir`, `exec_run_dir`, `root_run_dir`, `root_manifests_path`, the chrome, computer,
-permissions-helper and MCP-daemon sockets,
-and the `otel_collector_*` paths) derives a path from the home it is handed: it reads no
+permissions-helper and MCP-daemon sockets) derives a path from the home it is handed: it reads no
 environment and creates nothing, so a test hands in `tmp_path` and the process that binds a
 socket, takes a lock or writes a file creates the directory.
 
@@ -49,7 +48,6 @@ $MEIVA_HOME/
 ├── pg/  redis/                 # this cluster's own data-plane instances
 ├── run/                        # pidfiles, unix sockets, sessions/ (native-supervisor records)
 ├── logs/                       # <daemon>.log, agent-{N}.out.log / .stderr.log, rollout-<ts>.log
-├── otel-collector/             # otelcol-contrib binary + config.yaml + queue/ (sidecar, task #1266)
 ├── backups/db/                 # daily pg_dump --format=custom, UTC-stamped, newest 7 kept
 ├── backups/env/                # .env snapshot taken before each config write
 ├── vault/                      # authoring Git repository (on machine-<name>; main on a gateway-only unit)

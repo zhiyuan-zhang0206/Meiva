@@ -20,15 +20,10 @@ MANAGED_LOG_NAME = re.compile(
     r"|(?P<service>[a-z][a-z0-9_-]*)\.[0-9]{4}-[0-9]{2}-[0-9]{2}_"
     r"[0-9]{2}-[0-9]{2}-[0-9]{2}_[0-9]+\.log"
     r"|(?P<svcout>meiva-[a-z][a-z0-9_-]*\.out\.log)"
-    r"|(?P<rotlog>loki\.log\.[0-9]{4}-[0-9]{2}-[0-9]{2}"
-    r"|prometheus\.log\.[0-9]{4}-[0-9]{2}-[0-9]{2}"
-    r"|dbg-stdout\.log\.[0-9]{4}-[0-9]{2}-[0-9]{2})"
     r"|(?P<rotout>meiva-[a-z][a-z0-9_-]*\.out\.log\.[0-9]{4}-[0-9]{2}-[0-9]{2})"
     r"|(?P<snapshot>agent-[0-9]+-[0-9]{8}T[0-9]+\.png)"
     r")"
 )
-
-_ROTATED_LOG_ARCHIVE = re.compile(r".+\.log\.[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 _AGENT_SHELL_SERVICE = re.compile(r"agent-[0-9]+-shell-[0-9]+-")
 
@@ -140,8 +135,7 @@ def _service_family(service: str) -> str:
 # meiva:note
 # Which service one allowlisted filename belongs to, or `None` when the shape names no service.
 # `log_family` asks for the shapes that carry one, and the catch-all tally asks so it can skip the
-# native archives that share the family (`loki.log.<date>` and friends): those are not services,
-# so they are never a mapping todo.
+# shapes that name none: those are never a mapping todo.
 def log_service(match: re.Match[str]) -> str | None:
     service = match["service"]
     if service is not None:
@@ -165,31 +159,20 @@ def log_family(match: re.Match[str]) -> str:
         return "agent"
     if match["shell"] is not None:
         return "shell"
-    if match["rotlog"] is not None:
-        return "other"
 
     service = log_service(match)
     return "other" if service is None else _service_family(service)
 
 
-def _maintenance_roots(logs_path: Path) -> tuple[Path, ...]:
-    """Top-level roots maintained for an `$MEIVA_HOME/logs` path."""
-    if logs_path.name != "logs":
-        return (logs_path,)
-    return (logs_path, logs_path.parent / "lgtm" / "native" / "logs")
-
-
 def _retention_roots(logs_path: Path) -> tuple[Path, ...]:
-    """Roots scanned by retention: maintenance roots plus nested artifacts.
+    """Roots scanned by retention: the logs path plus nested artifacts.
 
-    Rotation only ever acts on top-level stdout logs, so it keeps
-    `_maintenance_roots`; retention additionally prunes the nested
+    Rotation only ever acts on top-level stdout logs; retention additionally prunes the nested
     computer-use snapshot captures.
     """
-    roots = _maintenance_roots(logs_path)
     if logs_path.name == "logs":
-        return (*roots, logs_path / "computer" / "snapshots")
-    return roots
+        return (logs_path, logs_path / "computer" / "snapshots")
+    return (logs_path,)
 
 
 def _active_log_paths(logs_path: Path) -> set[Path]:
@@ -448,28 +431,14 @@ def cmd_logs_retention(
     return 1 if failed else 0
 
 
-def _rotation_name_allowed(name: str, *, native: bool) -> bool:
-    if not native:
-        return name.endswith(".out.log")
-    return (
-        name.endswith(".log")
-        and not name.startswith("grafana")
-        and _ROTATED_LOG_ARCHIVE.fullmatch(name) is None
-    )
-
-
 def _print_rotation_state(path: Path, copied_bytes: int, action: str) -> None:
     print(f"rotate_state\tpath={path}\tbytes={copied_bytes}\taction={action}")
 
 
-def _rotation_entries(root: Path, target: Path) -> tuple[list[os.DirEntry[str]], bool]:
+def _rotation_entries(root: Path) -> tuple[list[os.DirEntry[str]], bool]:
     try:
         with os.scandir(root) as scanned:
             return sorted(scanned, key=lambda entry: entry.name), False
-    except FileNotFoundError as exc:
-        if root != target:
-            return [], False
-        print(f"rotate_error\tpath={root}\terror={exc}", file=sys.stderr)
     except OSError as exc:
         print(f"rotate_error\tpath={root}\terror={exc}", file=sys.stderr)
     return [], True
@@ -478,13 +447,12 @@ def _rotation_entries(root: Path, target: Path) -> tuple[list[os.DirEntry[str]],
 def _rotate_entry(
     entry: os.DirEntry[str],
     *,
-    native: bool,
     current: datetime,
     archive_suffix: str,
     size_threshold: int,
     dry_run: bool,
 ) -> bool:
-    if not _rotation_name_allowed(entry.name, native=native):
+    if not entry.name.endswith(".out.log"):
         return False
     path = Path(entry.path)
     try:
@@ -529,20 +497,14 @@ def cmd_logs_rotate(
     current = now
     archive_suffix = current.strftime("%Y-%m-%d")
     size_threshold = size_mib * 1024 * 1024
-    failed = False
-
-    for root in _maintenance_roots(target):
-        entries, scan_failed = _rotation_entries(root, target)
-        failed |= scan_failed
-        native = root != target
-        for entry in entries:
-            failed |= _rotate_entry(
-                entry,
-                native=native,
-                current=current,
-                archive_suffix=archive_suffix,
-                size_threshold=size_threshold,
-                dry_run=dry_run,
-            )
+    entries, failed = _rotation_entries(target)
+    for entry in entries:
+        failed |= _rotate_entry(
+            entry,
+            current=current,
+            archive_suffix=archive_suffix,
+            size_threshold=size_threshold,
+            dry_run=dry_run,
+        )
 
     return 1 if failed else 0
