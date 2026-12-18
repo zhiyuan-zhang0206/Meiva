@@ -106,18 +106,31 @@ ceiling) or the full `meizel` check: they sit in the `manual` stage, which CI's
 `backend structure` job runs (`.github/workflows/ci.yml`, "Run pre-commit structural gates").
 A change that passed only the default stage can still turn `main` red.
 
-Do not run the full-repository gates locally (`pre-commit run --all-files`,
-`pre-commit run --hook-stage manual --all-files`, a full `meizel check`, a full pytest) on a
-machine that also serves production: they saturate the host and degrade the live deployment
-(2026-12-18, company-air at load 52-71). Instead:
+### A host that also serves production
 
-1. Run targeted checks on what you changed, for example
-   `.venv/bin/python scripts/lint/code_structure.py --only <changed files>` and
-   `.venv/bin/python -m meizel check --changed <changed files>`, at `nice -n 19`.
-2. Push, and wait for the pull request's own CI `backend structure` job to be green before you
-   merge. `gh pr merge --auto` waits only for the required checks, and `backend structure` is
-   not one of them, so auto-merge alone can land a red change: read the job (`gh pr checks <n>`)
-   first, and enable auto-merge only once it passes.
+Every Meiva host is production, and a development machine is often one of them. Dev load
+lands on the live deployment and on the deploy path: ten parallel full suites on company-air
+(2026-12-17) made a host take 6.4 minutes to start and a four-host deploy roll back; eight agents
+running full gates (2026-12-18) drove it to load 52-71 and the live host lost its listeners.
+On such a host run only:
+
+1. Targeted tests for the changed files, at `nice -n 19` with at most 2 workers.
+2. `pre-commit run --files <changed>` (default stage), plus the one manual hook
+   `pre-commit run lint-code-structure --hook-stage manual --files <changed>`.
+3. `.venv/bin/python scripts/content_lint/check_doc_references.py` for changed docs.
+
+Never run `--all-files`, a whole `--hook-stage manual` (with or without `--files`: on a branch
+with deleted or renamed paths `lint-prepush-artifact-freshness` fans out into many
+`--all-files` runs, and a bare manual `--all-files` recurses in a worktree), a full `meizel
+check`, or a full pytest or eslint. CI owns them. Then push and wait for the pull request's own
+CI `backend structure` job (it runs the manual stage) to be green before you merge:
+`gh pr merge --auto` waits only for the required checks, and `backend structure` is not one of
+them, so auto-merge alone can land a red change. Read `gh pr checks <n>`, then merge.
+
+Stop only processes you started, by the PID you recorded or your own process group. Never
+`pkill -f <pattern>` or `killall` on any host: a `pkill -f codex` probe killed a live agent's
+app-server (2026-12-18). Check `uptime` before a deploy. A rule that tells agents to run
+something locally is checked against this limit before it is sent.
 
 There is no receipt to produce and none to paste into the description. `scripts/hooks/diff_checks.py`,
 which printed a `diff-checks/v1` receipt and which the merge gate once required, was removed on
@@ -233,6 +246,33 @@ to current project and domain rules. Record the findings and their resolutions i
 the PR description. CI holds the mechanical gates; no second reader, approval
 comment or signed report is required. If the review exposes an unresolved design
 choice, discuss it with the user before changing that choice.
+
+## Work as a team of agents
+
+- **Decide from the stated principles.** When [AGENTS.md](../AGENTS.md), [philosophy](conventions/philosophy.md)
+  or the [defensive patterns](conventions/defensive-patterns.md) settle a design question,
+  decide it, state the principle in one line and proceed. Ask the user only for a genuinely new
+  value, money or authority choice. A behavior-preserving default often removes the question.
+- **Ship end to end.** Once the user approves a direction, go straight to branch, PR and merge.
+  Pick defaults for open questions and list them in the PR for the owner to overturn.
+- **Generalize every correction.** When the user corrects one instance, extract the principle,
+  fix every other instance, and record the rule in the doc that owns it, so nobody repeats the
+  correction. Before patching a symptom, ask whether the mechanism should exist at all.
+- **Review a design with a fresh context.** Before settling a non-trivial design (process
+  topology, config flow, lifecycle), a reviewer who has not seen your reasoning reads the code,
+  the docs and the principles, forms its own view, then critiques yours. Include one reviewer
+  whose only job is to argue for deletion and simplification. Probe key runtime behavior with
+  a small real run before trusting a theory.
+- **Move at the speed of the critical path.** Never wait on a pull request that is not a hard
+  dependency; replace the missing piece with a manual check. Overlap work: start the canary
+  while main's CI runs and promote when both are green, run reviews alongside the next slice,
+  and run independent slices concurrently in separate worktrees (two or three per orchestrator,
+  within the [load limit](#a-host-that-also-serves-production)). Rebase and conflict cost is
+  acceptable.
+- **An orchestrator forwards rules.** A rule change reaches only the agent it is sent to. An
+  agent that runs subagents forwards every rule change to them and puts the load limit, the kill
+  rule and these rules in each new brief. All hosts are equal: none is special, and one is
+  skipped only for a stated, current blocker.
 
 ## Submit the PR
 
