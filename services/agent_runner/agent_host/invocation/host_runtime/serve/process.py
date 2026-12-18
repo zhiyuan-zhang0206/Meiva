@@ -28,6 +28,7 @@ from ...host_local import HostLocalWrites
 from ...host_schedules import HostScheduleEngine
 from ...host_turn import HostTurnExecutor
 from ...host_turn_types import HostTurnInput, HostTurnResult
+from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from ..capabilities.memory import semantic_memory
 from ..capabilities.schedule_engine import (
@@ -188,11 +189,16 @@ def _host_turns(
 
 
 def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) -> CliTurnObserver:
-    """Record a CLI turn's usage and move the live timeline head; runs off the event loop."""
+    """Move the live timeline head and the hourly usage roll-up; runs off the event loop.
+
+    The turn and its usage rows were written together (`record_cli_turn`); this only follows them.
+    """
     loop = asyncio.get_running_loop()
 
-    def observe(agent: UUID, generation: int, result: HostTurnResult, after: int) -> None:
-        usage.usage_ledger.record_cli_turn(agent, result, after)
+    def observe(agent: UUID, generation: int, after: int, rows: tuple[HostUsageRow, ...]) -> None:
+        _ = after
+        if rows:
+            usage.usage_sync.on_rows_indexed(agent, rows)
         if watch is not None:
             _ = loop.call_soon_threadsafe(watch.publish, agent, generation, TimelineHead())
 

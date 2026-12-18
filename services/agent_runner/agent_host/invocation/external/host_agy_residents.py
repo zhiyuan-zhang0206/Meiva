@@ -243,7 +243,7 @@ class HostAgyResidents:
         if after is None or self.on_cli_turn is None:
             return
         try:
-            await asyncio.to_thread(self.on_cli_turn, agent, generation, result, after)
+            await asyncio.to_thread(self.on_cli_turn, agent, generation, after, ())
         except Exception:
             logger.opt(exception=True).warning("A CLI turn observer failed")
 

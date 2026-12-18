@@ -48,7 +48,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.quest
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage_ledger import (
     HostUsageLedgerService,
-    upsert_usage_rows,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import PeerDirectory
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
@@ -74,6 +73,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 from services.agent_runner.agent_host.invocation.provider.usage_record import price_usage_row
+from services.agent_runner.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.browser_http.server import local_route_caller
 
