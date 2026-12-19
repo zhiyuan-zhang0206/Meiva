@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from base.host.system.systemd_supervisor import SystemdSupervisor
 
-from .config import DEFAULT_EXTRA_PATH, LocalDeployConfig
+from .config import DEFAULT_BROWSER_PORT, DEFAULT_EXTRA_PATH, LocalDeployConfig
 from .contracts import (
     ActivateSpec,
     Clock,
@@ -115,6 +115,7 @@ from .wire import (
 )
 
 __all__ = [
+    "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXTRA_PATH",
     "DEFAULT_HOST_LABEL",
     "DEPLOY_ACTIVATE_PATH",

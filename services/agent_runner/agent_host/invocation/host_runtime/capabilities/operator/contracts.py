@@ -58,6 +58,14 @@ class OperatorLabel(OperatorAgentTarget):
     label: LabelText
 
 
+class LabelBody(StrictJSON):
+    label: str
+
+
+class LabelResult(OperatorAgentTarget):
+    label: str | None
+
+
 class QuotaFallbackEntry(StrictJSON):
     harness: Harness
     model: Annotated[str, Field(pattern=r"\S", max_length=256)]
@@ -147,6 +155,11 @@ class OperatorAnswerQuestions(OperatorAgentTarget):
     answers: AnswerQuestions
 
 
+class QuestionAnswerReceipt(OperatorAgentTarget):
+    operation_key: str
+    inbox_id: InboxID
+
+
 class OperatorReadTurn(OperatorAgentTarget):
     inbox_id: InboxID
 
@@ -219,11 +232,35 @@ def operator_json(status: int, response: dict[str, object]) -> JSONAnswer:
     return status, json.dumps(response).encode(), "application/json"
 
 
-def operator_receipt(receipt: DeliveryReceipt) -> dict[str, object]:
-    return {
-        "agent": str(receipt.agent),
-        "operation_key": receipt.operation_key.value,
-        "digest": receipt.digest,
-        "inbox_id": receipt.inbox_id,
-        "inbox_operation_id": receipt.inbox_operation_id,
-    }
+class Receipt(StrictJSON):
+    agent: UUID
+    operation_key: str
+    digest: str
+    inbox_id: InboxID
+    inbox_operation_id: str
+
+
+class SendReceipt(Receipt):
+    inserted: bool
+
+
+def operator_receipt(receipt: DeliveryReceipt) -> Receipt:
+    return Receipt(
+        agent=receipt.agent,
+        operation_key=receipt.operation_key.value,
+        digest=receipt.digest,
+        inbox_id=receipt.inbox_id,
+        inbox_operation_id=receipt.inbox_operation_id,
+    )
+
+
+def send_receipt(receipt: DeliveryReceipt, *, inserted: bool) -> SendReceipt:
+    base = operator_receipt(receipt)
+    return SendReceipt(
+        agent=base.agent,
+        operation_key=base.operation_key,
+        digest=base.digest,
+        inbox_id=base.inbox_id,
+        inbox_operation_id=base.inbox_operation_id,
+        inserted=inserted,
+    )

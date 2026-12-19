@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from pydantic import AwareDatetime, TypeAdapter
+from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -14,7 +14,7 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
 )
 from base.agents.messages.envelope import REPLY_SOURCE
-from base.agents.questions.model import OpenQuestion
+from base.agents.questions.model import PendingQuestion
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
 from base.api_contracts.question import (
     ChoiceQuestion,
@@ -50,10 +50,6 @@ CREATE TABLE IF NOT EXISTS host_question_operations (
 
 
 type QuestionClaimCheck = Callable[[Connection], None]
-
-
-class PendingQuestion(OpenQuestion):
-    created_at: AwareDatetime
 
 
 @dataclass(frozen=True, slots=True)

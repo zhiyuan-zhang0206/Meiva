@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import MachineFields
+from base.host.host_bootstrap import host_config_path
 from base.paths.host_home import host_home
 
 __all__ = ["HostNodeFields", "HostNodeSource"]
@@ -51,7 +52,7 @@ class HostNodeSource:
         return self._fields
 
     def _node(self) -> str:
-        path = host_home(self._environ, user_home=self._user_home) / "host.json"
+        path = host_config_path(host_home(self._environ, user_home=self._user_home))
         try:
             raw = _JSON_OBJECT.validate_json(path.read_bytes())
         except OSError as exc:

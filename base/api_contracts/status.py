@@ -331,3 +331,36 @@ class NodeStatusSnapshot(BaseModel):
     observed_at: AwareDatetime
     nodes: tuple[NodeStatusObservation, ...]
     full_cluster_status: Literal["unavailable"] = "unavailable"
+
+
+class _ComputerWire(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class ComputerTargetRow(_ComputerWire):
+    """One row of `meiva computer list --json`."""
+
+    target: str
+    os: str
+    status: str
+    held_by: str | None
+    notes: str
+    browser_status: str = "unknown"
+
+
+class ComputerDaemonStatus(_ComputerWire):
+    """The computer-mcp daemon's `status` method result."""
+
+    local_available: bool
+    holder: int | None
+    holders: dict[str, int | None]
+
+
+class RemoteBridgeHealth(_ComputerWire):
+    """The Windows remote desktop helper's `/healthz` body."""
+
+    ok: bool
+    session: dict[str, object]
+    session_aborted: bool
+    overlay_visible: bool
+    lease_holder: str | None

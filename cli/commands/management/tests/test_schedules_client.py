@@ -9,6 +9,7 @@ from uuid import UUID
 import httpx
 import pytest
 
+from cli.commands.agents.node_client import LocalHostConnection
 from cli.commands.management.schedules import run_schedules
 
 _AGENT = UUID("0190a000-0000-7000-8000-00000000f00d")
@@ -38,15 +39,17 @@ def _run(argv: list[str], handler: _Handler) -> tuple[int, list[httpx.Request]]:
         seen.append(request)
         return handler(request)
 
-    def gateway(node_config: Path | None, node_token_file: Path | None) -> httpx.Client:
-        assert node_config == Path("node.json")
-        assert node_token_file is None
+    def gateway(
+        node_config: Path | None, node_connection: LocalHostConnection | None
+    ) -> httpx.Client:
+        assert node_config == Path("connection.json")
+        assert node_connection is None
         return httpx.Client(base_url="http://node", transport=httpx.MockTransport(record))
 
     verb, *rest = argv
     args = argparse.Namespace(
-        node_config=Path("node.json"),
-        node_token_file=None,
+        node_config=Path("connection.json"),
+        node_connection=None,
         schedules_cmd=verb,
         key=rest[0] if rest else None,
         limit=50,

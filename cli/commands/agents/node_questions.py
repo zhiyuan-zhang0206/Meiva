@@ -18,10 +18,15 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, JsonValue
+from pydantic import ValidationError
 
+from base.agents.questions.model import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
+from base.api_contracts.ask import AnswerQuestions, QuestionResult
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.question import parse_question, question_instructions
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+    QuestionAnswerReceipt,
+)
 
 _AGENTS = "/api/agents"
 
@@ -41,21 +46,6 @@ class AnswerOptions:
     node_operation_id: UUID | None
 
 
-class _Question(BaseModel):
-    id: int
-    title: str
-    content: str | None = None
-    question: JsonValue = None
-
-
-class _Open(BaseModel):
-    open: list[_Question]
-
-
-class _Conflict(BaseModel):
-    code: str | None = None
-
-
 def node_operation_key(identifier: UUID) -> str:
     """The key of a new operator chat operation (a send or a question answer) the host admits."""
     if identifier.version != 4:
@@ -63,9 +53,9 @@ def node_operation_key(identifier: UUID) -> str:
     return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
 
-def _open_questions(client: httpx.Client, agent: int | UUID) -> list[_Question]:
+def _open_questions(client: httpx.Client, agent: int | UUID) -> list[PendingQuestion]:
     response = client.get(f"{_AGENTS}/{agent}/questions").raise_for_status()
-    return _Open.model_validate_json(response.content).open
+    return OpenQuestionsFeed.model_validate_json(response.content).open
 
 
 def print_questions(client: httpx.Client, opts: QuestionsOptions) -> None:
@@ -78,8 +68,7 @@ def print_questions(client: httpx.Client, opts: QuestionsOptions) -> None:
         print(f"[{index}/{len(questions)}] #{question.id} {question.title}")
         if question.content:
             print(f"    {question.content[:120]}")
-        if question.question is not None:
-            print(question_instructions(parse_question(question.question)))
+        print(question_instructions(parse_question(question.question)))
 
 
 def _id_and_text(value: str) -> tuple[int, str]:
@@ -89,11 +78,14 @@ def _id_and_text(value: str) -> tuple[int, str]:
     return int(number), text
 
 
-def _results(opts: AnswerOptions, open_ids: list[int]) -> list[dict[str, JsonValue]]:
+def _results(opts: AnswerOptions, open_ids: list[int]) -> AnswerQuestions:
     if opts.skip_all:
         if opts.answer or opts.skip:
             raise ValueError("--skip-all settles every question; drop --answer and --skip")
-        return [{"id": question_id, "skip": True} for question_id in open_ids]
+        return AnswerQuestions(
+            expected_ids=open_ids,
+            results=[QuestionResult(id=question_id, skip=True) for question_id in open_ids],
+        )
     answers = [_id_and_text(value) for value in opts.answer or []]
     skips = opts.skip or []
     given = sorted([question_id for question_id, _ in answers] + skips)
@@ -102,10 +94,13 @@ def _results(opts: AnswerOptions, open_ids: list[int]) -> list[dict[str, JsonVal
             f"every open question must be answered or skipped once; open: {open_ids}, "
             f"given: {given}"
         )
-    replies: list[dict[str, JsonValue]] = [
-        {"id": question_id, "reply": text} for question_id, text in answers
-    ]
-    return replies + [{"id": question_id, "skip": True} for question_id in skips]
+    return AnswerQuestions(
+        expected_ids=open_ids,
+        results=[
+            *(QuestionResult(id=question_id, reply=text) for question_id, text in answers),
+            *(QuestionResult(id=question_id, skip=True) for question_id in skips),
+        ],
+    )
 
 
 def answer_questions(client: httpx.Client, opts: AnswerOptions) -> int:
@@ -114,7 +109,7 @@ def answer_questions(client: httpx.Client, opts: AnswerOptions) -> int:
     if not open_ids:
         print("No open questions.")
         return 0
-    results = _results(opts, open_ids)
+    answers = _results(opts, open_ids)
     key = opts.operation_key
     if key is None:
         if opts.node_operation_id is None:
@@ -123,17 +118,21 @@ def answer_questions(client: httpx.Client, opts: AnswerOptions) -> int:
         print(f"meiva agents: retry with --operation-key {key}", file=sys.stderr, flush=True)
     response = client.post(
         f"{_AGENTS}/{agent}/questions/answers",
-        json={"operation_key": key, "answers": {"expected_ids": open_ids, "results": results}},
+        json={
+            "operation_key": key,
+            "answers": answers.model_dump(mode="json", exclude_unset=True),
+        },
     )
-    code = (
-        _Conflict.model_validate_json(response.content).code
-        if response.status_code == 409
-        else None
-    )
-    if code == "questions_changed":
-        latest = [question.id for question in _Open.model_validate_json(response.content).open]
-        print(f"meiva agents: the open questions changed, nothing settled; open now: {latest}")
-        return 1
+    if response.status_code == 409:
+        try:
+            changed = QuestionsChanged.model_validate_json(response.content)
+        except ValidationError:
+            changed = None
+        if changed is not None:
+            latest = [question.id for question in changed.open]
+            print(f"meiva agents: the open questions changed, nothing settled; open now: {latest}")
+            return 1
     _ = response.raise_for_status()
+    _ = QuestionAnswerReceipt.model_validate_json(response.content)
     print(f"settled {len(open_ids)} question(s)")
     return 0

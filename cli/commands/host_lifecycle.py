@@ -17,6 +17,7 @@ from base.host.boundary.untyped import object_of
 from base.host.host_bootstrap import DEFAULT_HOST_PORT
 from cli.database.runtime import CommandRuntime
 from services.agent_runner.host_deploy import (
+    DEFAULT_BROWSER_PORT,
     CoreHostDeployer,
     host_plist_label,
     resolve_host_config_path,
@@ -38,7 +39,7 @@ def _browser_port(plist: Path) -> int:
         raise ValueError(f"{plist} is not a LaunchAgent plist")
     args = _ARGS.validate_python(doc.get("ProgramArguments"), strict=True)
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
-    _ = parser.add_argument("--browser-port", type=int, default=8280)
+    _ = parser.add_argument("--browser-port", type=int, default=DEFAULT_BROWSER_PORT)
     parsed, _ = parser.parse_known_args(args)
     return options(parsed, _BrowserOptions).browser_port
 

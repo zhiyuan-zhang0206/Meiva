@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.questions.model import OpenQuestionsFeed, QuestionsChanged
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.web.attention import AttentionFocusIn
@@ -35,6 +36,7 @@ from ...capabilities.operator.contracts import (
     OperatorScopedWatch,
     OperatorSubmit,
     OperatorTimelinePage,
+    QuestionAnswerReceipt,
     operator_json,
 )
 from ...history import read_history
@@ -142,21 +144,18 @@ class OperatorRouteActions:
                     self._timeline_changed(agent)
                 return _json(
                     200,
-                    {
-                        "agent": str(agent),
-                        "operation_key": query.operation_key,
-                        "inbox_id": answer.inbox_id,
-                    },
+                    QuestionAnswerReceipt(
+                        agent=agent,
+                        operation_key=query.operation_key,
+                        inbox_id=answer.inbox_id,
+                    ).model_dump(mode="json"),
                 )
             return _json(
                 409,
-                {
-                    "code": "questions_changed",
-                    "open": [item.model_dump(mode="json") for item in answer],
-                },
+                QuestionsChanged(code="questions_changed", open=answer).model_dump(mode="json"),
             )
         open_questions = await asyncio.to_thread(self.questions.read, agent, authorize)
-        return _json(200, {"open": [item.model_dump(mode="json") for item in open_questions]})
+        return _json(200, OpenQuestionsFeed(open=open_questions).model_dump(mode="json"))
 
     async def _operator_steps(
         self, _query: OperatorAgentTarget, agent: UUID, authorize: HostScopeCheck

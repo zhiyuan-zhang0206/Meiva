@@ -8,12 +8,6 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-
-def resolve_host_config_path(home: Path) -> Path:
-    host_json = home / "host.json"
-    return host_json if host_json.exists() else (home / "node.json")
-
-
 HOST_RUNTIME_MODULE = "services.agent_runner.agent_host.invocation.host_runtime"
 
 
@@ -42,9 +36,7 @@ def resolve_entry_target(
     if not venv_python.exists():
         raise FileNotFoundError(f"Release virtualenv python not found under {release_root}")
     if module == HOST_RUNTIME_MODULE:
-        config_path = (
-            resolve_host_config_path(resolved_home) if config is None else config.resolve()
-        )
+        config_path = (resolved_home / "host.json") if config is None else config.resolve()
         cmd = [
             str(venv_python),
             "-m",

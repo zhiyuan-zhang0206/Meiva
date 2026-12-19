@@ -21,9 +21,9 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 from typing import TypeGuard
 
+from base.host.host_bootstrap import LocalHostConnection
 from cli.commands.agents.parsers import add_agents_parser, node_connection, select_node_mode
 from cli.commands.extensions.parsers.mcp import add_mcp_parser, add_memory_parser
 from cli.commands.extensions.parsers.skill import add_skill_parser
@@ -66,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
 def parse_args(
     argv: list[str],
     *,
-    node_token_file: Path | None = None,
+    node_connection: LocalHostConnection | None = None,
 ) -> argparse.Namespace:
     # meiva:note
     # Parse the operator command without dispatch or Settings construction. The entry names the
@@ -74,7 +74,7 @@ def parse_args(
     # argparse's output and SystemExit codes.
     parser = build_parser()
     args = parser.parse_args(argv)
-    select_node_mode(parser, args, node_token_file=node_token_file)
+    select_node_mode(parser, args, node_connection=node_connection)
     return args
 
 

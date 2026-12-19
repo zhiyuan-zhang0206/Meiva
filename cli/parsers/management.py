@@ -27,7 +27,7 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     schedules_p.add_argument(
         "--node-config", type=Path, help="explicit Node gateway connection JSON"
     )
-    schedules_p.set_defaults(node_token_file=None)
+    schedules_p.set_defaults(node_connection=None)
     schedules_sub = schedules_p.add_subparsers(dest="schedules_cmd", required=True)
 
     ls_p = schedules_sub.add_parser("ls", help="list every host's schedules with their keys")

@@ -49,7 +49,14 @@ def _client(posted: list[dict[str, object]], *, post_status: int = 200) -> httpx
         posted.append(json.loads(request.content))
         if post_status == 409:
             return httpx.Response(409, json={"code": "questions_changed", "open": _OPEN["open"]})
-        return httpx.Response(200, json={"inbox_id": 1})
+        return httpx.Response(
+            200,
+            json={
+                "agent": "0190a000-0000-7000-8000-000000000001",
+                "operation_key": posted[-1]["operation_key"],
+                "inbox_id": 1,
+            },
+        )
 
     return httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
 
@@ -79,6 +86,33 @@ def test_questions_print_each_open_question_with_how_to_reply(
     assert "[1/2] #3 Ship it?" in out
     assert "[2/2] #5 Which branch?" in out
     assert "Reply with your answer." in out
+
+
+def test_questions_accept_a_legacy_allow_other_choice(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    legacy = {
+        "open": [
+            {
+                "id": 3,
+                "title": "Ship it?",
+                "content": None,
+                "created_at": "2026-12-16T00:00:00Z",
+                "question": {
+                    "type": "single_select",
+                    "options": [{"id": "yes", "label": "Yes"}],
+                    "allow_other": True,
+                },
+            }
+        ]
+    }
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=legacy)
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    print_questions(client, QuestionsOptions(agent_id=42))
+    assert "1. Yes" in capsys.readouterr().out
 
 
 def test_answer_posts_the_open_set_it_read_with_one_outcome_each() -> None:

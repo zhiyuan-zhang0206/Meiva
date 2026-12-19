@@ -16,7 +16,7 @@ from cli.parsers import build_parser, command_options, parse_args
     "argv",
     [
         ["mcp", "remove", "text"],
-        ["agents", "--node-config", "node.json", "timeline", "7"],
+        ["agents", "--node-config", "connection.json", "timeline", "7"],
         ["agents", "configure", "7", "--model", "m"],
     ],
 )

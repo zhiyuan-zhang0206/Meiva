@@ -68,7 +68,7 @@ def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     user_home.mkdir()
-    config = home / "node.json"
+    config = home / "host.json"
     home.mkdir()
     _ = config.write_text("{}", encoding="utf-8")
     deployer = NodeDeployer(
@@ -101,7 +101,7 @@ def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
 
 def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     home = tmp_path / "host"
-    config = home / "node.json"
+    config = home / "host.json"
     home.mkdir()
     _ = config.write_text("{}", encoding="utf-8")
 
@@ -128,7 +128,7 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     user_home = tmp_path / "user"
     user_home.mkdir()
     home.mkdir()
-    config = home / "node.json"
+    config = home / "host.json"
     _ = config.write_text(_NODE_JSON, encoding="utf-8")
     src = _make_source(tmp_path, "repo")
     calls: list[list[str]] = []
@@ -181,7 +181,7 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     user_home = tmp_path / "user"
     user_home.mkdir()
     home.mkdir()
-    config = home / "node.json"
+    config = home / "host.json"
     _ = config.write_text(_NODE_JSON, encoding="utf-8")
     _seed_sqlite_databases(home)
     agent_db = home / "state" / "agents" / "0190a000-0000-7000-8000-000000000001" / "agent.db"
@@ -268,7 +268,7 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
     user_home = tmp_path / "user"
     user_home.mkdir()
     home.mkdir()
-    config = home / "node.json"
+    config = home / "host.json"
     _ = config.write_text(_NODE_JSON, encoding="utf-8")
 
     src1 = _make_source(tmp_path, "repo-v1")
@@ -301,6 +301,12 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
     assert detached.status == "scheduled_detached"
     assert len(spawned) == 1
     assert "--detached" not in spawned[0][0]
+    assert spawned[0][0][1:5] == [
+        "-m",
+        "scripts.host_ops.host_deploy.cli",
+        "host",
+        "activate",
+    ]
     assert "pid=42424" in detached.message
 
     _ = deployer.activate("v2", force=True)
@@ -396,7 +402,7 @@ def test_drain_scopes_to_active_configured_agents(tmp_path: Path) -> None:
     with sqlite3.connect(str(archived / "agent.db")) as conn:
         _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
         _ = conn.execute("INSERT INTO host_turns VALUES (1, 'running')")
-    config = home / "node.json"
+    config = home / "host.json"
     _ = config.write_text(_NODE_JSON, encoding="utf-8")
     src = _make_source(tmp_path, "repo-scoped")
 
@@ -428,7 +434,7 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
     user_home = tmp_path / "user"
     user_home.mkdir()
     home.mkdir()
-    config = home / "node.json"
+    config = home / "host.json"
     _ = config.write_text(_NODE_JSON, encoding="utf-8")
 
     src1 = _make_source(tmp_path, "repo-v1")
@@ -474,7 +480,7 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
     user_home = tmp_path / "user"
     user_home.mkdir()
     home.mkdir()
-    config = home / "node.json"
+    config = home / "host.json"
     _ = config.write_text(_NODE_JSON, encoding="utf-8")
 
     def noop_run(

@@ -16,6 +16,8 @@ import uvicorn
 from mcp import types
 from mcp.server.mcpserver import MCPServer
 
+from base.api_contracts.status import RemoteBridgeHealth
+
 from .auth import BearerAuthMiddleware
 from .constants import CORNER_FAILSAFE_PX, DEFAULT_HOST, DEFAULT_PORT
 from .lease import DesktopLeaseManager
@@ -73,6 +75,12 @@ def _load_bearer_token(token_file: Path) -> str:
     if len(token) < 24:
         raise RuntimeError(f"Bearer token in {token_file} is unexpectedly short")
     return token
+
+
+def _lease_holder(leases: DesktopLeaseManager) -> str | None:
+    active = leases.status()
+    holder = active.get("holder") if active is not None else None
+    return holder if isinstance(holder, str) else None
 
 
 @dataclass(frozen=True)
@@ -418,13 +426,13 @@ def main() -> None:
         app = BearerAuthMiddleware(
             mcp_app,
             token,
-            health_payload=lambda: {
-                "ok": True,
-                "session": get_session_info(pid=pid),
-                "session_aborted": guard.status()["session_aborted"],
-                "overlay_visible": overlay.status()["visible"],
-                "lease_holder": (leases.status() or {}).get("holder"),
-            },
+            health_payload=lambda: RemoteBridgeHealth(
+                ok=True,
+                session=get_session_info(pid=pid),
+                session_aborted=guard.status()["session_aborted"] is True,
+                overlay_visible=overlay.status()["visible"] is True,
+                lease_holder=_lease_holder(leases),
+            ).model_dump(mode="json"),
         )
         uvicorn.run(
             app,

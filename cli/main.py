@@ -91,8 +91,8 @@ def _node_command_args(argv: list[str]) -> argparse.Namespace | None:
         return None
     from uuid import uuid4
 
-    node_argv, token = connection
-    args = parsers.parse_args(node_argv, node_token_file=token)
+    node_argv, local_connection = connection
+    args = parsers.parse_args(node_argv, node_connection=local_connection)
     # meiva:note
     # A new send (`--new-operation`) or an answer without `--operation-key` is a new operation;
     # its id is minted here, at the entry, and printed by the command as its retry key.

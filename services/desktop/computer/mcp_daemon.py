@@ -26,6 +26,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+from base.api_contracts.status import ComputerDaemonStatus
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineNameMissing
@@ -276,11 +277,11 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             return {
                 "id": req_id,
                 "ok": True,
-                "result": {
-                    "local_available": self._helper is not None,
-                    "holder": self._targets.state_for("local").screen.holder,
-                    "holders": self._targets.holders_snapshot(),
-                },
+                "result": ComputerDaemonStatus(
+                    local_available=self._helper is not None,
+                    holder=self._targets.state_for("local").screen.holder,
+                    holders=self._targets.holders_snapshot(),
+                ).model_dump(mode="json"),
             }
         if method == "list_tools":
             return {"id": req_id, "ok": True, "result": TOOLS}

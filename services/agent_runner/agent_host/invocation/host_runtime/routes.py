@@ -89,6 +89,7 @@ from .capabilities.operator.contracts import (
     OperatorTimelinePage,
     operator_json,
     operator_receipt,
+    send_receipt,
 )
 from .capabilities.operator.table import OPERATOR_SCOPED_PATH, OperatorBinding
 from .config import HostConfig, ManagedBirthFacts
@@ -507,7 +508,9 @@ class LocalRoutes(OperatorRouteActions):
                 authorize=authorize,
             )
             if receipt is not None:
-                return _json(200, {**_receipt(receipt.receipt), "inserted": False})
+                return _json(
+                    200, send_receipt(receipt.receipt, inserted=False).model_dump(mode="json")
+                )
             if not await valid_host_quote(
                 self.writes,
                 self.local_principal,
@@ -543,7 +546,9 @@ class LocalRoutes(OperatorRouteActions):
             self._timeline_changed(agent)
             if self.on_user_send is not None:
                 self.on_user_send(agent, operation_key=result.receipt.inbox_operation_id)
-        return _json(200, {**_receipt(result.receipt), "inserted": result.inserted})
+        return _json(
+            200, send_receipt(result.receipt, inserted=result.inserted).model_dump(mode="json")
+        )
 
     def _timeline_changed(self, agent: UUID) -> None:
         if self.watch is not None:
@@ -737,7 +742,11 @@ class LocalRoutes(OperatorRouteActions):
                 "agent": str(result.target),
                 "operation_key": result.operation_key.value,
                 "queued": result.receipt is None,
-                "receipt": None if result.receipt is None else _receipt(result.receipt),
+                "receipt": (
+                    None
+                    if result.receipt is None
+                    else _receipt(result.receipt).model_dump(mode="json")
+                ),
             },
         )
 

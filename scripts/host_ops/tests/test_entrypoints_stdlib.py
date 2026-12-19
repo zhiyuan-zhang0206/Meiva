@@ -96,9 +96,9 @@ def test_node_entry_resolves_without_repo_imports(tmp_path: Path) -> None:
     python.parent.mkdir(parents=True)
     _ = python.write_text("", encoding="utf-8")
     (tmp_path / "current").symlink_to(release)
-    _ = (tmp_path / "node.json").write_text("{}", encoding="utf-8")
+    _ = (tmp_path / "host.json").write_text("{}", encoding="utf-8")
     _python, cmd, _root = resolve_entry_target(tmp_path)
-    assert str((tmp_path / "node.json").resolve()) in cmd
+    assert str((tmp_path / "host.json").resolve()) in cmd
 
 
 def test_web_entry_ignores_source_tree_without_build(tmp_path: Path) -> None:

@@ -25,6 +25,7 @@ from base.api_contracts.web.schedules import (
     ScheduleRunView,
 )
 from base.host.boundary.options import options
+from base.host.host_bootstrap import LocalHostConnection
 from cli.commands.agents.node_client import GATEWAY_TIMEOUT_S, open_node_gateway
 
 _ERROR_CELL = 160
@@ -154,7 +155,7 @@ def _logs(client: httpx.Client, target: HostScheduleTarget, lines: int) -> None:
 @dataclass(frozen=True)
 class _Connection:
     node_config: Path | None
-    node_token_file: Path | None
+    node_connection: LocalHostConnection | None
     schedules_cmd: Literal["ls", "get", "start", "stop", "run-now", "delete", "runs", "logs"]
 
 
@@ -195,7 +196,7 @@ def _command(args: argparse.Namespace, verb: _Verb) -> Callable[[httpx.Client], 
             return lambda client: _logs(client, target, logs.lines)
 
 
-type NodeGateway = Callable[[Path | None, Path | None], httpx.Client]
+type NodeGateway = Callable[[Path | None, LocalHostConnection | None], httpx.Client]
 
 
 def h_schedules(args: argparse.Namespace) -> int:
@@ -209,7 +210,7 @@ def run_schedules(args: argparse.Namespace, gateway: NodeGateway) -> int:
     connection = options(args, _Connection)
     try:
         command = _command(args, connection.schedules_cmd)
-        with gateway(connection.node_config, connection.node_token_file) as client:
+        with gateway(connection.node_config, connection.node_connection) as client:
             command(client)
     except ValidationError:
         print(

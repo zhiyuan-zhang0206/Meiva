@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 
+from base.host.host_bootstrap import LocalHostConnection
 from cli.parsers import node_connection, parse_args
 
 
@@ -24,11 +26,11 @@ def test_environment_connection_is_used(tmp_path: Path) -> None:
         "seq1:2",
     ]
     selected = node_connection(
-        argv, {"MEIVA_NODE_CLIENT_CONFIG": "~/node.json"}, user_home=tmp_path
+        argv, {"MEIVA_NODE_CLIENT_CONFIG": "~/connection.json"}, user_home=tmp_path
     )
     assert selected is not None
-    args = parse_args(selected[0], node_token_file=selected[1])
-    assert args.node_config == tmp_path / "node.json"
+    args = parse_args(selected[0], node_connection=selected[1])
+    assert args.node_config == tmp_path / "connection.json"
     assert args.agent_id == UUID(argv[2])
     assert args.after == "seq1:2"
 
@@ -45,13 +47,15 @@ def test_environment_connection_is_used(tmp_path: Path) -> None:
     ],
 )
 def test_a_configured_node_home_uses_local_node(tmp_path: Path, argv: list[str]) -> None:
-    token = _token(tmp_path / "node-gateway.token")
+    token = _token(tmp_path / "host-local.token")
     env = {"MEIVA_NODE_HOME": str(tmp_path)}
 
     command = ["agents", *argv]
-    assert node_connection(command, env, user_home=tmp_path) == (command, token)
-    args = parse_args(command, node_token_file=token)
-    assert args.node_token_file == token
+    connection = node_connection(command, env, user_home=tmp_path)
+    assert connection == (command, LocalHostConnection(token, 8280))
+    assert connection is not None
+    args = parse_args(command, node_connection=connection[1])
+    assert args.node_connection == connection[1]
     assert args.func.__name__ == "_h_node"
 
 
@@ -77,24 +81,57 @@ def _token(path: Path) -> Path:
 
 
 def test_the_agent_host_home_token_is_found(tmp_path: Path) -> None:
-    host = _token(tmp_path / ".meiva/host/node-gateway.token")
+    host = _token(tmp_path / ".meiva/host/host-local.token")
     argv = ["agents", "ls"]
-    assert node_connection(argv, {}, user_home=tmp_path) == (argv, host)
+    assert node_connection(argv, {}, user_home=tmp_path) == (
+        argv,
+        LocalHostConnection(host, 8280),
+    )
+
+
+def test_retired_node_gateway_token_is_not_a_host_token(tmp_path: Path) -> None:
+    _ = _token(tmp_path / ".meiva/host/node-gateway.token")
+    argv = ["agents", "ls"]
+    assert node_connection(argv, {}, user_home=tmp_path) is None
+
+
+def test_host_json_token_and_deploy_browser_port_are_used(tmp_path: Path) -> None:
+    host_home = tmp_path / "host"
+    token = _token(host_home / "custom.token")
+    _ = (host_home / "host.json").write_text(
+        json.dumps(
+            {
+                "local_token_file": str(token),
+                "deploy": {
+                    "python_bin": "/usr/bin/python3",
+                    "uv_bin": "/usr/local/bin/uv",
+                    "host_label": "com.meiva.agent-host",
+                    "browser_port": 9123,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    argv = ["agents", "ls"]
+    assert node_connection(argv, {"MEIVA_NODE_HOME": str(host_home)}, user_home=tmp_path) == (
+        argv,
+        LocalHostConnection(token, 9123),
+    )
 
 
 def test_meiva_home_is_not_a_host_home(tmp_path: Path) -> None:
     meiva_home = tmp_path / "custom-meiva"
-    _ = _token(meiva_home / "host/node-gateway.token")
+    _ = _token(meiva_home / "host/host-local.token")
     argv = ["agents", "ls"]
     assert node_connection(argv, {"MEIVA_HOME": str(meiva_home)}, user_home=tmp_path) is None
 
 
 def test_a_tilde_node_home_expands_against_the_given_user_home(tmp_path: Path) -> None:
-    token = _token(tmp_path / "hosts/alpha/node-gateway.token")
+    token = _token(tmp_path / "hosts/alpha/host-local.token")
     argv = ["agents", "ls"]
     assert node_connection(argv, {"MEIVA_NODE_HOME": "~/hosts/alpha"}, user_home=tmp_path) == (
         argv,
-        token,
+        LocalHostConnection(token, 8280),
     )
 
 
@@ -107,7 +144,7 @@ def test_the_retired_gateway_verbs_no_longer_parse(verb: str) -> None:
 def test_env_does_not_intercept_the_local_host_verbs(tmp_path: Path) -> None:
     argv = ["agents", "configure", "2", "--model", "m"]
     connection = node_connection(
-        argv, {"MEIVA_NODE_CLIENT_CONFIG": "node.json"}, user_home=tmp_path
+        argv, {"MEIVA_NODE_CLIENT_CONFIG": "connection.json"}, user_home=tmp_path
     )
     assert connection is not None
     assert connection[1] is None
@@ -116,14 +153,16 @@ def test_env_does_not_intercept_the_local_host_verbs(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("argv", [["ls"], ["get", "mac:machine::3"], ["runs", "mac:machine::3"]])
 def test_schedules_use_the_same_node_connection(tmp_path: Path, argv: list[str]) -> None:
-    token = _token(tmp_path / "node-gateway.token")
+    token = _token(tmp_path / "host-local.token")
     command = ["schedules", *argv]
     assert node_connection(command, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path) == (
         command,
-        token,
+        LocalHostConnection(token, 8280),
     )
-    args = parse_args(command, node_token_file=token)
-    assert args.node_token_file == token
+    connection = node_connection(command, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path)
+    assert connection is not None
+    args = parse_args(command, node_connection=connection[1])
+    assert args.node_connection == connection[1]
     assert args.func.__name__ == "_h_schedules"
 
 
@@ -144,5 +183,5 @@ def test_the_retired_schedule_verbs_no_longer_parse(verb: str) -> None:
 
 
 def test_agents_label_parses_an_empty_text_as_a_clear() -> None:
-    args = parse_args(["agents", "--node-config", "node.json", "label", "9759", ""])
+    args = parse_args(["agents", "--node-config", "connection.json", "label", "9759", ""])
     assert (args.agents_cmd, args.agent_id, args.text) == ("label", 9759, "")

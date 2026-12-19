@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -9,6 +9,7 @@ type Port = Annotated[int, Field(ge=1, le=65535)]
 type PositiveSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 
 DEFAULT_EXTRA_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+DEFAULT_BROWSER_PORT: Final[int] = 8280
 
 
 def _require_abs_path(value: Path | None, *, field_name: str) -> Path | None:
@@ -26,7 +27,7 @@ class LocalDeployConfig(BaseModel):
     pnpm_bin: Path | None = None
     host_label: Annotated[str, Field(min_length=1)]
     web_label: Annotated[str, Field(min_length=1)] | None = None
-    browser_port: Port = 8280
+    browser_port: Port = DEFAULT_BROWSER_PORT
     web_port: Port = 8290
     # The Agent Host browser port is the single origin: the web build is same-origin.
     single_origin: bool = False

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 
+from base.api_contracts.status import RemoteBridgeHealth
 from base.clock import Timers
 from base.host.boundary.fields import optional_float_field, optional_int_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -114,7 +115,7 @@ def probe_win_bridge_health(
     *,
     timeout_s: float = _HEALTHZ_TIMEOUT_S,
     client: httpx.Client | None = None,
-) -> dict[str, object] | None:
+) -> RemoteBridgeHealth | None:
     url = f"{base_url.rstrip('/')}/healthz"
     own = client is None
     http = client if client is not None else httpx.Client(timeout=timeout_s, trust_env=False)
@@ -123,7 +124,7 @@ def probe_win_bridge_health(
         if resp.status_code != 200:
             return None
         parsed = object_of(resp.json)
-        return parsed if is_object_dict(parsed) else None
+        return RemoteBridgeHealth.model_validate(parsed) if is_object_dict(parsed) else None
     except (httpx.HTTPError, ValueError):
         return None
     finally:
@@ -307,12 +308,9 @@ class RemoteWinBridgeHelper:
             raise PermissionsHelperError(
                 f"remote Windows desktop helper /healthz failed at {self._base_url}"
             )
-        session = health.get("session")
-        interactive = (
-            bool(session.get("desktop_interactive", True)) if is_object_dict(session) else True
-        )
+        interactive = bool(health.session.get("desktop_interactive", True))
         return {
-            "pong": bool(health.get("ok", True)),
+            "pong": health.ok,
             "preflight_screen": interactive,
             "ax_trusted": interactive,
             "ax_tree_v1": True,

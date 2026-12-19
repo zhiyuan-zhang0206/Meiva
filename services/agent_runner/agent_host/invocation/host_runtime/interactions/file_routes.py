@@ -189,7 +189,7 @@ class OperatorFiles:
             return operator_json(
                 200,
                 {
-                    **operator_receipt(result.result.receipt),
+                    **operator_receipt(result.result.receipt).model_dump(mode="json"),
                     "inserted": result.result.inserted,
                     "attachment_payload": result.payload,
                 },

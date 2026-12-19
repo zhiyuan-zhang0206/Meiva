@@ -13,11 +13,15 @@ import json
 import socket
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
+from base.api_contracts.status import (
+    ComputerDaemonStatus,
+    ComputerTargetRow,
+    RemoteBridgeHealth,
+)
 from base.host.remote_hosts import RemoteHostConfigError, load_remote_hosts
 from base.paths import computer_mcp_socket
 from cli.boundary.json_body import loads
@@ -26,29 +30,9 @@ from services.desktop.remote.win_bridge import probe_win_bridge_health
 _LOCAL_SOCKET_TIMEOUT_S = 2.0
 
 
-@dataclass(frozen=True)
-class ComputerTargetRow:
-    target: str
-    os: str
-    status: str
-    held_by: str
-    notes: str
-    browser_status: str = "unknown"
-
-    def as_dict(self) -> dict[str, str | None]:
-        return {
-            "target": self.target,
-            "os": self.os,
-            "status": self.status,
-            "held_by": None if self.held_by == "-" else self.held_by,
-            "notes": self.notes,
-            "browser_status": self.browser_status,
-        }
-
-
-def _format_holder(raw: object) -> str:
+def _format_holder(raw: object) -> str | None:
     if raw is None or raw == "":
-        return "-"
+        return None
     if isinstance(raw, int) and not isinstance(raw, bool):
         return f"agent:{raw}"
     return str(raw)
@@ -56,7 +40,7 @@ def _format_holder(raw: object) -> str:
 
 def format_computer_table(rows: Sequence[ComputerTargetRow]) -> str:
     headers = ("TARGET", "OS", "STATUS", "HELD_BY", "CHROME", "NOTES / CAPABILITIES")
-    matrix = [(r.target, r.os, r.status, r.held_by, r.browser_status, r.notes) for r in rows]
+    matrix = [(r.target, r.os, r.status, r.held_by or "-", r.browser_status, r.notes) for r in rows]
     widths = [
         max([len(headers[col]), *(len(row[col]) for row in matrix)]) for col in range(len(headers))
     ]
@@ -69,7 +53,7 @@ def format_computer_table(rows: Sequence[ComputerTargetRow]) -> str:
     return "\n".join(lines)
 
 
-def _probe_local_daemon_status(home: Path) -> dict[str, object] | None:
+def _probe_local_daemon_status(home: Path) -> ComputerDaemonStatus | None:
     sock_path = str(computer_mcp_socket(home))
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
@@ -90,7 +74,12 @@ def _probe_local_daemon_status(home: Path) -> dict[str, object] | None:
     if not isinstance(resp, dict) or resp.get("ok") is not True:
         return None
     result = resp.get("result")
-    return dict(result) if isinstance(result, dict) else None
+    if not isinstance(result, dict):
+        return None
+    try:
+        return ComputerDaemonStatus.model_validate(result)
+    except ValidationError:
+        return None
 
 
 def _collect_local_rows(
@@ -104,13 +93,13 @@ def _collect_local_rows(
     local_os = "macos" if platform_system == "darwin" else platform_system
     local_status = _probe_local_daemon_status(home)
     chrome = _browser_status(available=browser_available)
-    if local_status is not None and bool(local_status.get("local_available", False)):
+    if local_status is not None and local_status.local_available:
         return [
             ComputerTargetRow(
                 target="local",
                 os=local_os,
                 status="online",
-                held_by=_format_holder(local_status.get("holder")),
+                held_by=_format_holder(local_status.holder),
                 browser_status=chrome,
                 notes=(local_description or f"local desktop ({local_machine or local_os})").strip(),
             )
@@ -121,7 +110,7 @@ def _collect_local_rows(
                 target="local",
                 os=local_os,
                 status="offline",
-                held_by="-",
+                held_by=None,
                 browser_status=chrome,
                 notes=(local_description or "local desktop (computer-mcp not running)").strip(),
             )
@@ -137,27 +126,29 @@ def _browser_status(*, available: bool | None) -> str:
 
 def _collect_ssh_rows(
     home: Path,
-    ssh_health_probe: Callable[[str], dict[str, object] | None],
+    ssh_health_probe: Callable[[str], RemoteBridgeHealth | None],
 ) -> list[ComputerTargetRow]:
     remote_hosts = load_remote_hosts(home=home)
     rows: list[ComputerTargetRow] = []
     for alias in sorted(remote_hosts):
         cfg = remote_hosts[alias]
-        status_label, held_by = "configured (on-demand ssh)", "-"
+        status_label = "configured (on-demand ssh)"
+        held_by: str | None = None
         if cfg.local_port is not None:
             health = ssh_health_probe(f"http://127.0.0.1:{cfg.local_port}")
-            if health is not None and bool(health.get("ok", False)):
-                status_label = (
-                    "aborted (corner failsafe)"
-                    if bool(health.get("session_aborted", False))
-                    else "online"
-                )
-                held_by = _format_holder(health.get("lease_holder"))
+            if health is not None and health.ok:
+                status_label = "aborted (corner failsafe)" if health.session_aborted else "online"
+                held_by = _format_holder(health.lease_holder)
             else:
                 status_label = "offline"
         rows.append(
             ComputerTargetRow(
-                cfg.target_uri, cfg.os, status_label, held_by, cfg.summary_notes, "unprobed (SSH)"
+                target=cfg.target_uri,
+                os=cfg.os,
+                status=status_label,
+                held_by=held_by,
+                notes=cfg.summary_notes,
+                browser_status="unprobed (SSH)",
             )
         )
     return rows
@@ -170,7 +161,7 @@ def cmd_computer_list(
     local_machine: str | None = None,
     local_description: str | None = None,
     local_browser_available: bool | None = None,
-    ssh_health_probe: Callable[[str], dict[str, object] | None] = probe_win_bridge_health,
+    ssh_health_probe: Callable[[str], RemoteBridgeHealth | None] = probe_win_bridge_health,
     json_output: bool = False,
 ) -> int:
     rows = _collect_local_rows(
@@ -186,7 +177,7 @@ def cmd_computer_list(
         print(f"invalid remote_hosts.toml: {exc}", file=sys.stderr)
         return 1
     if json_output:
-        print(json.dumps([r.as_dict() for r in rows], ensure_ascii=False, indent=2))
+        print(json.dumps([r.model_dump(mode="json") for r in rows], ensure_ascii=False, indent=2))
         return 0
     if not rows:
         print(

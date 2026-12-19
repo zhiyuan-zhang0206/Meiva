@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import json
 import os
 import re
 import stat
@@ -10,18 +11,32 @@ from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TypedDict
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_roster import AgentRosterEnvelope, read_roster_rows
 from base.host.boundary.options import options
-from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
+from base.host.host_bootstrap import (
+    DEFAULT_HOST_PORT,
+    LocalHostConnection,
+    default_local_token_file,
+    host_config_path,
+)
 from base.host.net.auth import bearer_header
 from base.paths.host_home import host_home
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+    RUNTIME_CONFIGURE_PATH,
+    LabelBody,
+    LabelResult,
+    SendReceipt,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.host_json import host_json_document
+from services.agent_runner.host_deploy import DEFAULT_BROWSER_PORT, LocalDeployConfig
 
 from .node_questions import (
     AnswerOptions,
@@ -45,34 +60,10 @@ class _Config(BaseModel):
     token_file: Path
 
 
-class _Timeline(TypedDict):
-    entries: list[dict[str, object]]
-    next_cursor: str | None
-
-
-class _Label(TypedDict):
-    agent: str
-    label: str | None
-
-
-class _Receipt(TypedDict):
-    agent: str
-    operation_key: str
-    digest: str
-    inbox_id: int
-    inbox_operation_id: str
-    inserted: bool
-
-
-_TIMELINE = TypeAdapter(_Timeline)
-_RECEIPT = TypeAdapter(_Receipt)
-_LABEL = TypeAdapter(_Label)
-
-
 @dataclass(frozen=True)
 class _Connection:
     node_config: Path | None
-    node_token_file: Path | None
+    node_connection: LocalHostConnection | None
     agents_cmd: Literal["ls", "timeline", "send", "label", "questions", "answer"]
 
 
@@ -144,18 +135,39 @@ def _read_token(path: Path) -> str:
     return token
 
 
+def _host_discovery(home: Path) -> tuple[Path, int]:
+    config_path = host_config_path(home)
+    if not config_path.exists():
+        return default_local_token_file(home), DEFAULT_BROWSER_PORT
+    document = host_json_document(config_path.read_bytes(), home=home)
+    token = document.get("local_token_file")
+    if not isinstance(token, str) or not token:
+        raise ValueError(f"{config_path} local_token_file must be a path string")
+    deploy = document.get("deploy")
+    browser_port = (
+        DEFAULT_BROWSER_PORT
+        if deploy is None
+        else LocalDeployConfig.model_validate_json(json.dumps(deploy)).browser_port
+    )
+    return Path(token), browser_port
+
+
 def discover_node_connection(
     argv: list[str], env: Mapping[str, str], *, user_home: Path
-) -> tuple[list[str], Path | None] | None:
+) -> tuple[list[str], LocalHostConnection | None] | None:
     if configured := env.get("MEIVA_NODE_CLIENT_CONFIG"):
         path = user_home / configured[2:] if configured.startswith("~/") else Path(configured)
         return [argv[0], "--node-config", str(path), *argv[1:]], None
-    token = discover_node_token(env, user_home=user_home)
-    return (argv, token) if token is not None else None
+    home = host_home(env, user_home=user_home)
+    token_file, browser_port = _host_discovery(home)
+    if _usable_token(token_file) is None:
+        return None
+    return argv, LocalHostConnection(token_file=token_file, browser_port=browser_port)
 
 
 def discover_node_token(env: Mapping[str, str], *, user_home: Path) -> Path | None:
-    return _usable_token(host_home(env, user_home=user_home) / "node-gateway.token")
+    token_file, _ = _host_discovery(host_home(env, user_home=user_home))
+    return _usable_token(token_file)
 
 
 def _usable_token(path: Path) -> Path | None:
@@ -204,17 +216,20 @@ def print_timeline(client: httpx.Client, opts: TimelineOptions) -> None:
         f"{_AGENTS}/{agent}/timeline",
         params={key: val for key, val in params.items() if val is not None},
     ).raise_for_status()
-    page = _TIMELINE.validate_json(response.content, strict=True)
-    print(_TIMELINE.dump_json(page).decode())
+    _ = LiveTimelinePage.model_validate_json(response.content)
+    print(response.text)
 
 
 def set_label(client: httpx.Client, opts: LabelOptions) -> None:
-    response = client.post(f"{_AGENTS}/{opts.agent_id}/label", json={"label": opts.text})
+    response = client.post(
+        f"{_AGENTS}/{opts.agent_id}/label",
+        json=LabelBody(label=opts.text).model_dump(mode="json"),
+    )
     if response.status_code in {400, 404, 409, 422}:
         error = _NODE_ERROR.validate_json(response.content)
         raise ValueError(f"label refused: {error.get('error') or error.get('detail')}")
-    reply = _LABEL.validate_json(response.raise_for_status().content, strict=True)
-    print(f"{reply['agent']}\t{reply['label'] or '-'}")
+    reply = LabelResult.model_validate_json(response.raise_for_status().content)
+    print(f"{reply.agent}\t{reply.label or '-'}")
 
 
 def _send(client: httpx.Client, opts: _SendOptions) -> None:
@@ -235,8 +250,8 @@ def _send(client: httpx.Client, opts: _SendOptions) -> None:
         json={"operation_key": key, "content": opts.content, "delivery": delivery},
     )
     _ = response.raise_for_status()
-    receipt = _RECEIPT.validate_json(response.content, strict=True)
-    if receipt["operation_key"] != key:
+    receipt = SendReceipt.model_validate_json(response.content)
+    if receipt.operation_key != key:
         raise ValueError("Node gateway returned a receipt for another operation")
     print(response.text)
 
@@ -244,8 +259,8 @@ def _send(client: httpx.Client, opts: _SendOptions) -> None:
 def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Path) -> list[str]:
     if "--host-config" in {arg.partition("=")[0] for arg in argv[2:]}:
         return argv
-    path = host_home(env, user_home=user_home)
-    return [*argv, "--host-config", str(path / "host.json")]
+    path = host_config_path(host_home(env, user_home=user_home))
+    return [*argv, "--host-config", str(path)]
 
 
 class _HostConfig(BaseModel):
@@ -331,7 +346,7 @@ def run_runtime_command(args: argparse.Namespace) -> int:
     return _post_host_local(
         command="configure",
         host_config=opts.host_config,
-        path="/host-local/agents/runtime",
+        path=RUNTIME_CONFIGURE_PATH,
         payload=payload,
     )
 
@@ -393,11 +408,16 @@ def _load_config(path: Path) -> _Config:
     return _Config.model_validate_json(path.read_bytes())
 
 
-def _connection_config(node_config: Path | None, node_token_file: Path | None) -> _Config:
+def _connection_config(
+    node_config: Path | None, node_connection: LocalHostConnection | None
+) -> _Config:
     if node_config is not None:
         return _load_config(node_config)
-    if node_token_file is not None:
-        return _Config(url="http://127.0.0.1:8280", token_file=node_token_file)
+    if node_connection is not None:
+        return _Config(
+            url=f"http://127.0.0.1:{node_connection.browser_port}",
+            token_file=node_connection.token_file,
+        )
     raise ValueError("Node gateway connection is required")
 
 
@@ -405,8 +425,10 @@ def _connection_config(node_config: Path | None, node_token_file: Path | None) -
 # An authenticated client of the Node gateway named by `--node-config` or a discovered local token,
 # for the other Node verb groups (`meiva schedules`). Configuration errors raise `ValueError` or
 # `ValidationError`; the caller owns the error text.
-def open_node_gateway(node_config: Path | None, node_token_file: Path | None) -> httpx.Client:
-    return _open_client(_connection_config(node_config, node_token_file))
+def open_node_gateway(
+    node_config: Path | None, node_connection: LocalHostConnection | None
+) -> httpx.Client:
+    return _open_client(_connection_config(node_config, node_connection))
 
 
 def _node_http_error(response: httpx.Response) -> str:
@@ -423,7 +445,7 @@ def _node_http_error(response: httpx.Response) -> str:
 def run_node_command(args: argparse.Namespace) -> int:
     connection = options(args, _Connection)
     try:
-        config = _connection_config(connection.node_config, connection.node_token_file)
+        config = _connection_config(connection.node_config, connection.node_connection)
         with _open_client(config) as client:
             match connection.agents_cmd:
                 case "ls":

@@ -420,7 +420,8 @@ class CoreHostDeployer:
         cmd = [
             str(self.python_executable),
             "-m",
-            "scripts.host_ops.host_deploy.node_deploy",
+            "scripts.host_ops.host_deploy.cli",
+            "host",
             "activate",
             "--home",
             str(self.home.resolve()),

@@ -36,6 +36,7 @@ from ..callers import OperatorAuthorize, OperatorCaller
 from .contracts import (
     AgentSend,
     JSONAnswer,
+    LabelResult,
     OperatorActivityQuery,
     OperatorAgentTarget,
     OperatorAnswerQuestions,
@@ -316,7 +317,7 @@ class OperatorCapability:
             agent_id=str(agent),
             source="operator",
         )
-        return operator_json(200, {"agent": str(agent), "label": label})
+        return operator_json(200, LabelResult(agent=agent, label=label).model_dump(mode="json"))
 
     async def commands(
         self,

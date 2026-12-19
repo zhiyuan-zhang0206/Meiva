@@ -8,6 +8,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
+from base.host.host_bootstrap import host_config_path
+
 _NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -42,10 +44,8 @@ class DeploymentMode(StrEnum):
 
 
 def resolve_host_config_path(home: Path) -> Path:
-    """The host startup config: host.json, or the legacy node.json while only that exists."""
-    canonical = home / "host.json"
-    legacy = home / "node.json"
-    return canonical if canonical.exists() or not legacy.exists() else legacy
+    """The host startup config: host.json."""
+    return host_config_path(home)
 
 
 @dataclass(frozen=True, slots=True)

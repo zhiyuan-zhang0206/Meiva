@@ -139,7 +139,7 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
 
     svc = PeerDeployService(
         host_home=ctrl_home,
-        config_path=ctrl_home / "node.json",
+        config_path=ctrl_home / "host.json",
         user_home=tmp_path,
         local_node="air",
         port=18281,

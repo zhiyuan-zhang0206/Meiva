@@ -17,6 +17,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.host.boundary.options import raw
+from base.host.host_bootstrap import LocalHostConnection
 
 
 def _integer_or_uuid(value: str) -> int | UUID:
@@ -40,7 +41,7 @@ _NODE_COMMANDS = {"ls", "send", "label", "timeline", "questions", "answer"}
 # `meiva schedules` verb. `configure` and `reconcile` get the local Agent Host's config instead.
 def node_connection(
     argv: list[str], env: Mapping[str, str], *, user_home: Path
-) -> tuple[list[str], Path | None] | None:
+) -> tuple[list[str], LocalHostConnection | None] | None:
     if len(argv) < 2 or argv[0] not in {"agents", "schedules"}:
         return None
     if argv[1].partition("=")[0] == "--node-config":
@@ -61,20 +62,24 @@ def node_connection(
 # `meiva schedules`). The Node gateway is the only server of these verbs, so a command with no
 # connection is a usage error that says how to name one.
 def select_node_mode(
-    parser: argparse.ArgumentParser, args: argparse.Namespace, *, node_token_file: Path | None
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    *,
+    node_connection: LocalHostConnection | None,
 ) -> None:
     command = raw(args, "cmd")
     if command == "agents" and raw(args, "agents_cmd") in {"configure", "reconcile", "settle"}:
         return
     if command not in {"agents", "schedules"}:
         return
-    if raw(args, "node_config") is None and node_token_file is None:
+    if raw(args, "node_config") is None and node_connection is None:
         parser.error(
             f"meiva {command} needs a Node gateway connection: pass --node-config, set "
-            "MEIVA_NODE_CLIENT_CONFIG, or set MEIVA_NODE_HOME to a home with node-gateway.token"
+            "MEIVA_NODE_CLIENT_CONFIG, or set MEIVA_NODE_HOME to a host home with its "
+            "local token file"
         )
-    if node_token_file is not None:
-        args.node_token_file = node_token_file
+    if node_connection is not None:
+        args.node_connection = node_connection
 
 
 # meiva:note
@@ -197,7 +202,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
         type=Path,
         help="explicit Node gateway connection JSON",
     )
-    agents_p.set_defaults(node_token_file=None)
+    agents_p.set_defaults(node_connection=None)
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
 
     _add_list_parser(agents_sub)

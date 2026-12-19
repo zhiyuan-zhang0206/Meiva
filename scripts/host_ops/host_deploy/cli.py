@@ -13,6 +13,7 @@ from pathlib import Path
 
 from base.paths.home import user_home as resolve_user_home
 from base.paths.host_home import host_home
+from services.agent_runner.host_deploy import DEFAULT_BROWSER_PORT
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 from services.agent_runner.host_deploy.node_deploy import (
     finalize_local_token_file,
@@ -50,7 +51,7 @@ def _add_host_flags(sub: argparse.ArgumentParser, default_home: Path) -> None:
     _ = sub.add_argument("--config", type=Path, default=None)
     _ = sub.add_argument("--user-home", type=Path, default=None)
     _ = sub.add_argument("--port", type=int, default=None)
-    _ = sub.add_argument("--browser-port", type=int, default=8280)
+    _ = sub.add_argument("--browser-port", type=int, default=DEFAULT_BROWSER_PORT)
     _ = sub.add_argument("--label", default=None)
     _ = sub.add_argument("--node", dest="node_name", default=None)
 

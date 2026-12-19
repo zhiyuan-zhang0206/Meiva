@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.status import RemoteBridgeHealth
 from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.paths import computer_mcp_socket
 from cli.commands.agents.computer import cmd_computer_list, cmd_computer_release
@@ -27,9 +28,18 @@ notes = "On-demand lab box"
 """
 
 
-def _fake_ssh_probe(url: str) -> dict[str, object] | None:
+_REMOTE_HEALTH = {
+    "ok": True,
+    "session": {"pid": 10, "session_id": 1, "desktop_name": "Default", "desktop_interactive": True},
+    "session_aborted": False,
+    "overlay_visible": True,
+    "lease_holder": "meiva-agent-7507",
+}
+
+
+def _fake_ssh_probe(url: str) -> RemoteBridgeHealth | None:
     if url == "http://127.0.0.1:18792":
-        return {"ok": True, "lease_holder": "meiva-agent-7507", "session_aborted": False}
+        return RemoteBridgeHealth.model_validate(_REMOTE_HEALTH)
     return None
 
 
@@ -126,3 +136,51 @@ def test_computer_release_forwards_optional_host(
         }
     ]
     assert capsys.readouterr().out == "released the screen from an agent\n"
+
+
+def test_computer_list_reads_the_daemon_status_contract(
+    short_tmp: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sock = computer_mcp_socket(short_tmp)
+    sock.parent.mkdir(parents=True)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(sock))
+    listener.listen(1)
+
+    def serve() -> None:
+        conn, _ = listener.accept()
+        with conn:
+            _ = conn.makefile("rb").readline()
+            result = {
+                "local_available": True,
+                "holder": 101,
+                "holders": {"local": 101},
+            }
+            conn.sendall((json.dumps({"id": 1, "ok": True, "result": result}) + "\n").encode())
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    try:
+        rc = cmd_computer_list(
+            home=short_tmp,
+            platform_system="darwin",
+            local_machine="macbook",
+            local_browser_available=False,
+            json_output=True,
+        )
+    finally:
+        thread.join(timeout=5)
+        listener.close()
+
+    assert rc == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert rows == [
+        {
+            "target": "local",
+            "os": "macos",
+            "status": "online",
+            "held_by": "agent:101",
+            "notes": "local desktop (macbook)",
+            "browser_status": "offline",
+        }
+    ]

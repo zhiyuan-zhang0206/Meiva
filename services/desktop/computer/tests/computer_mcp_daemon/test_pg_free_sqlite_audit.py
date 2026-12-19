@@ -11,6 +11,7 @@ from typing import cast
 
 import pytest
 
+from base.api_contracts.status import ComputerDaemonStatus
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.agent_env import COMPUTER_MCP_SOCKET_ENV
 from services.desktop.computer import mcp_daemon, mcp_wrapper
@@ -151,7 +152,8 @@ async def test_pg_free_computer_daemon_audits_actions_and_task_sessions_over_soc
 
                 status = await _send_json(reader, writer, {"id": 4, "method": "status"})
                 assert status["ok"] is True
-                assert cast(dict[str, object], status["result"])["holder"] == 101
+                daemon_status = ComputerDaemonStatus.model_validate(status["result"])
+                assert daemon_status.holder == 101
             finally:
                 writer.close()
                 with suppress(OSError):

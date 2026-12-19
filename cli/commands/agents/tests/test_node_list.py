@@ -110,6 +110,33 @@ def test_timeline_forwards_an_opaque_after_cursor(
     }
 
 
+def test_timeline_prints_every_host_field_unchanged(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    page = {
+        "entries": [],
+        "next_cursor": "seq1:2",
+        "attached_run_status": "idle",
+        "server_now": "2026-12-16T00:00:00Z",
+        "prior_messages": [
+            {
+                "id": "a" * 64,
+                "role": "user",
+                "content": "earlier",
+                "created_at": "2026-12-15T00:00:00Z",
+            }
+        ],
+        "next_before_prior_id": "0",
+    }
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=page)
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    print_timeline(client, TimelineOptions(agent_id=7, after=None, limit=None))
+    assert json.loads(capsys.readouterr().out) == page
+
+
 def _label_client(seen: list[tuple[str, object]], reply: httpx.Response) -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append((request.url.path, json.loads(request.content)))

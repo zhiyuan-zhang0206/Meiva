@@ -5,7 +5,7 @@ exports = ["__init__.py", "errors.py", "router.py", "ssh_tunnel.py", "win_bridge
 "errors.py" = ["plan.py"]
 "router.py" = ["ssh_tunnel.py", "win_bridge.py"]
 "ssh_tunnel.py" = ["plan.py"]
-"tests" = ["ssh_tunnel.py"]
+"tests" = ["ssh_tunnel.py", "win_bridge.py"]
 "win_bridge.py" = ["errors.py", "plan.py", "uia_map.py"]
 
 [purity]

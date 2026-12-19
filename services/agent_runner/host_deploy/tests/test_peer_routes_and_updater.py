@@ -127,7 +127,7 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
 
     svc = PeerDeployService(
         host_home=home,
-        config_path=home / "node.json",
+        config_path=home / "host.json",
         user_home=tmp_path,
         local_node="mini",
         port=18281,
@@ -243,7 +243,7 @@ def _setup_activate_fixture(
     agents_dir = user_home / "Library" / "LaunchAgents"
     home.mkdir()
     agents_dir.mkdir(parents=True)
-    cfg_path = home / "node.json"
+    cfg_path = home / "host.json"
     _ = cfg_path.write_text(_NODE_JSON, encoding="utf-8")
 
     layout = HostLayout(home)
@@ -389,7 +389,7 @@ def _seed_transient_update(
     agents_dir = user_home / "Library" / "LaunchAgents"
     home.mkdir()
     agents_dir.mkdir(parents=True)
-    cfg_path = home / "node.json"
+    cfg_path = home / "host.json"
     _ = cfg_path.write_text(_NODE_JSON, encoding="utf-8")
     layout = HostLayout(home)
     _seed_staged_release(layout, "rel-v1", _COMMIT_V1)
@@ -629,7 +629,7 @@ def test_plist_validation_preserves_venv_symlink_and_allows_toolchain_and_cutove
     # render_host_plist allows toolchain python_bin, while still rejecting cutover host_home.
     _ = render_host_plist(
         host_home=host_home,
-        config_path=host_home / "node.json",
+        config_path=host_home / "host.json",
         user_home=tmp_path,
         entry_script=host_home / "bin" / "node_entry.py",
         python_bin=toolchain_py,
@@ -638,7 +638,7 @@ def test_plist_validation_preserves_venv_symlink_and_allows_toolchain_and_cutove
     with pytest.raises(ValueError, match="legacy staging paths"):
         _ = render_host_plist(
             host_home=cutover_home,
-            config_path=cutover_home / "node.json",
+            config_path=cutover_home / "host.json",
             user_home=tmp_path,
             entry_script=cutover_home / "bin" / "node_entry.py",
             python_bin=toolchain_py,

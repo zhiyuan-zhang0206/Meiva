@@ -245,7 +245,7 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
             }
         )
     )
-    cfg = home / "node.json"
+    cfg = home / "host.json"
     _ = cfg.write_text(_NODE_JSON, encoding="utf-8")
     return ActivateSpec(
         release_id="rel-new",
