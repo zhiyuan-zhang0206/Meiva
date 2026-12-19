@@ -1,7 +1,7 @@
 "use client";
 
 import * as Popover from "@radix-ui/react-popover";
-import { CircleX } from "lucide-react";
+import { CircleX, Clock } from "lucide-react";
 import { memo, useContext, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "@/lib/format/utils";
@@ -193,6 +193,15 @@ export const TimelineRow = memo(function TimelineRow({
       >
         <div className={cn("justify-end", FLEX, MIN_W_0)}>
           {item.hostSendNotSubmitted && <MessageDeliveryFailure />}
+          {item.queued && (
+            <span
+              data-testid="queued-message"
+              className="mr-1.5 inline-flex shrink-0 items-center gap-1 self-start rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground"
+            >
+              <Clock aria-hidden="true" className="size-3" />
+              Queued
+            </span>
+          )}
           <div
             data-testid="user-message-hover-scope"
             className={cn(

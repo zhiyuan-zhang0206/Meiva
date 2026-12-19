@@ -232,6 +232,7 @@ class MemoryBackend:
         from_alias: int | None = None,
         inbox_id: int = 1,
         created_at: str = "2026-12-15T12:00:00Z",
+        delivery: str = "steer",
     ) -> dict[str, object]:
         rec = self._require_agent(agent_uuid)
         payload: dict[str, object] = {
@@ -241,6 +242,7 @@ class MemoryBackend:
             "from_alias": from_alias,
             "content": content,
             "created_at": created_at,
+            "delivery": delivery,
         }
         targets = [
             self._to_target(s, ("inbox.message_received",))

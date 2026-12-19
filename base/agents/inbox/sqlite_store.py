@@ -15,6 +15,7 @@ from base.agents.inbox.host_write import (
     inbox_operation_id,
     request_digest,
 )
+from base.agents.messages.inbound import InboxDelivery
 from base.agents.to_user.delivery.timeline_row import (
     install_timeline_row_schema,
     record_inbox_timeline_row,
@@ -29,7 +30,8 @@ CREATE TABLE IF NOT EXISTS host_inbox (
     principal TEXT NOT NULL,
     kind TEXT NOT NULL,
     content TEXT NOT NULL,
-    payload_json TEXT
+    payload_json TEXT,
+    delivery TEXT NOT NULL CHECK (delivery IN ('steer', 'queue'))
 ) STRICT
 """
 _RECEIVED_SCHEMA = """
@@ -70,7 +72,7 @@ def read_receipt(
         SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
                receipts.digest, receipts.inbox_operation_id,
                inbox.principal, inbox.inbox_operation_id,
-               inbox.kind, inbox.content, inbox.payload_json
+               inbox.kind, inbox.content, inbox.payload_json, inbox.delivery
         FROM inbox_ids
         LEFT JOIN host_inbox AS inbox ON inbox.id = inbox_ids.id
         LEFT JOIN host_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
@@ -102,8 +104,9 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
     operation_id = inbox_operation_id(request.agent, request.principal, request.operation_key)
     query = conn.execute(
         """
-        INSERT INTO host_inbox (inbox_operation_id, principal, kind, content, payload_json)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO host_inbox
+            (inbox_operation_id, principal, kind, content, payload_json, delivery)
+        VALUES (?, ?, ?, ?, ?, ?)
         RETURNING id
         """,
         (
@@ -112,6 +115,7 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
             request.kind,
             request.content,
             request.payload_json,
+            request.delivery.value,
         ),
     )
     match object_of(query.fetchone):
@@ -176,6 +180,7 @@ class HostInboundFact:
     kind: str
     content: str
     payload_json: str | None
+    delivery: InboxDelivery
 
 
 def read_inbound_facts(
@@ -238,7 +243,7 @@ WITH input_ids(id) AS (
 SELECT inbox_ids.id, receipts.principal, receipts.operation_key,
        receipts.digest, receipts.inbox_operation_id,
        inbox.principal, inbox.inbox_operation_id,
-       inbox.kind, inbox.content, inbox.payload_json
+       inbox.kind, inbox.content, inbox.payload_json, inbox.delivery
 FROM inbox_ids
 LEFT JOIN host_inbox AS inbox ON inbox.id = inbox_ids.id
 LEFT JOIN host_inbox_receipts AS receipts ON receipts.inbox_id = inbox_ids.id
@@ -280,6 +285,7 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
             str() as kind,
             str() as content,
             (str() | None) as payload,
+            str() as delivery,
         ):
             receipt = DeliveryReceipt(
                 agent,
@@ -292,11 +298,18 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
                 raise ValueError("stored inbox operation identity does not match its receipt")
             if inbox_principal != principal:
                 raise ValueError("stored inbox principal does not match its receipt")
+            choice = InboxDelivery(delivery)
             request = InboundRequest(
-                agent, receipt.principal, receipt.operation_key, kind, content, payload
+                agent,
+                receipt.principal,
+                receipt.operation_key,
+                kind,
+                content,
+                payload,
+                choice,
             )
             if request_digest(request) != digest:
                 raise ValueError("stored inbox request digest does not match its receipt")
-            return HostInboundFact(receipt, kind, content, payload)
+            return HostInboundFact(receipt, kind, content, payload, choice)
         case _:
             raise ValueError("incomplete or malformed committed inbox and receipt pair")

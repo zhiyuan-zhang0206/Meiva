@@ -142,7 +142,8 @@ def _make_bridge(
         retry_base_s=0.01,
         mint_secret=lambda: next(secrets),
     )
-    client_inbox = AttachedInbox(writes, {AGENT}, hub) if attached else None
+    status_reader = AttachedRunStatusReader(writes, _unavailable_status)
+    client_inbox = AttachedInbox(writes, {AGENT}, hub, status_reader) if attached else None
     if client_inbox is not None:
         _install_binding(writes, record_path=record_path)
         loop = asyncio.get_running_loop()
@@ -166,7 +167,7 @@ def _make_bridge(
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}) if node == "mini" else None,
         turns=HostTurnExecutor(writes, no_turn, lambda: now),
-        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
+        attached_run_status=status_reader,
     )
     if record_free:
         _install_record_free(bridge)
@@ -445,7 +446,11 @@ def _record_row(kind: str, body: str, offset: int, *, native: str | None = None)
 def _inbound(writes: HostLocalWrites, key: str) -> int:
     return writes.accept(
         InboundRequest(
-            AGENT, OriginPrincipal("operator"), OperationKey(key), "chat", f"Ledger {key}"
+            AGENT,
+            OriginPrincipal("operator"),
+            OperationKey(key),
+            "chat",
+            f"Ledger {key}",
         )
     ).receipt.inbox_id
 
@@ -468,7 +473,12 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
     bridge, app = _make_bridge(
         tmp_path / "host", node="mini", now=now, attached=True, record_path=record
     )
-    evaluate = AttachedInbox(bridge.writes, {AGENT}, bridge.hub)
+    evaluate = AttachedInbox(
+        bridge.writes,
+        {AGENT},
+        bridge.hub,
+        AttachedRunStatusReader(bridge.writes, _unavailable_status),
+    )
     scope: dict[str, object] = {"binding_id": _BINDING, "cascade_id": _CASCADE}
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -580,7 +590,12 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
     bridge, app = _make_bridge(
         tmp_path / "host", node="mini", now=now, attached=True, record_path=record
     )
-    evaluate = AttachedInbox(bridge.writes, {AGENT}, bridge.hub)
+    evaluate = AttachedInbox(
+        bridge.writes,
+        {AGENT},
+        bridge.hub,
+        AttachedRunStatusReader(bridge.writes, _unavailable_status),
+    )
     status, reads = _status_reader(bridge.writes)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -594,7 +609,7 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
                 {"content": "Moved public body", "operation_key": "history"},
             )
         )["isError"] is False
-    _ = _inbound(bridge.writes, "history")
+    history_id = _inbound(bridge.writes, "history")
 
     async def page(before: str | None, *, authorized: bool, limit: int = 1) -> LiveTimelinePage:
         payload = await attached_chat_page(
@@ -620,6 +635,14 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
         entries.extend(older.entries)
         cursor = older.next_cursor
     assert_attached_timeline_rows(entries)
+    assert (
+        next(
+            entry
+            for entry in entries
+            if isinstance(entry, LiveTimelineEntry) and entry.inbox_id == history_id
+        ).delivery
+        == "steer"
+    )
     sep = await page(None, authorized=False)
     assert sep.attached_run_status is None
     assert_private_attached_rows(sep.entries)

@@ -306,6 +306,9 @@ def _encode_envelope(
     )
     raw_created_at = payload.get("created_at")
     created_at = raw_created_at if isinstance(raw_created_at, str) and raw_created_at else timestamp
+    delivery = payload.get("delivery")
+    if delivery not in ("steer", "queue"):
+        raise ValueError("Inbox webhook payload requires a valid delivery choice")
     envelope: dict[str, object] = {
         "eventId": event_id,
         "name": MCP_INBOX_EVENT_NAME,
@@ -318,6 +321,7 @@ def _encode_envelope(
             "from_alias": from_alias,
             "content": content,
             "created_at": created_at,
+            "delivery": delivery,
         },
         "cursor": None,
     }

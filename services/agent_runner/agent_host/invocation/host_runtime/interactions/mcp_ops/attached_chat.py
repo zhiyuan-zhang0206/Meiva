@@ -93,6 +93,7 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str, *, seq:
         "input_source": "operator" if origin in (operator, "operator") else "other",
         "input_origin": origin,
         "kind": fact.kind,
+        "delivery": fact.delivery.value,
     }
     if stamp is not None:
         entry["input_created_at"] = stamp.isoformat()

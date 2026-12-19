@@ -16,6 +16,7 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from base.agents.history.live_cursor import MAX_TIMELINE_CURSOR_LENGTH
+from base.agents.messages.inbound import StrictInboxDelivery
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.agents.upload_delivery.host_attachments import (
@@ -69,6 +70,7 @@ class InboxSubmission(BaseModel):
     operation_key: Annotated[str, Field(min_length=1)]
     content: str
     quote: HostChatQuote | None = None
+    delivery: StrictInboxDelivery | None = None
     attachment_ids: Annotated[
         list[
             Annotated[

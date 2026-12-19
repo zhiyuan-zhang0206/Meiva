@@ -181,6 +181,7 @@ export function makeItem(
     user_facing: overrides.user_facing,
     partial: overrides.partial,
     interrupted: overrides.interrupted,
+    queued: overrides.queued,
     execPending: overrides.execPending,
     reasoning_tokens: overrides.reasoning_tokens,
     images: overrides.images ?? null,

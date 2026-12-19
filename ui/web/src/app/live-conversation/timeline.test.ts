@@ -33,6 +33,22 @@ it("renders the prior block even when there are no live turns", () => {
   ]);
 });
 
+it("marks a waiting queued operator input in the timeline instead of the pending strip", () => {
+  const waiting: LiveTurn = {
+    ...fresh,
+    ...inboxFields(4),
+    status: "received",
+    reply: null,
+    delivery: "queue",
+    input_created_at: "2026-12-14T03:10:00+00:00",
+  };
+  const items = currentTimelineItems(undefined, [waiting], "Unavailable", agent);
+  expect(items.find((item) => item.payload === "New question")).toMatchObject({ queued: true });
+  expect(livePendingMessages([waiting], agent)).toEqual([]);
+  const picked = currentTimelineItems(undefined, [{ ...waiting, status: "running" }], "Unavailable", agent);
+  expect(picked.find((item) => item.payload === "New question")).not.toHaveProperty("queued");
+});
+
 it("joins the terminal block before live turns, preserving one stable item per message across re-reads", () => {
   const latest: LiveTimelinePage = {
     entries: [{ ...fresh, ...inboxFields(2) }],

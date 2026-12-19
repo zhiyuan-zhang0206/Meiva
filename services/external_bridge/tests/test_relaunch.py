@@ -129,7 +129,14 @@ class _Home:
                 result["messages"] = (
                     []
                     if self.ack_keys
-                    else [{"id": 1, "operation_id": "b" * 64, "content": "fixture"}]
+                    else [
+                        {
+                            "id": 1,
+                            "operation_id": "b" * 64,
+                            "content": "fixture",
+                            "delivery": "steer",
+                        }
+                    ]
                 )
             case "ack_inbox":
                 self.ack_reached.set()

@@ -1,4 +1,4 @@
-import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, ConversationAddress, CommandItem, HostQuoteInput, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, ConversationAddress, CommandItem, HostQuoteInput, InboxDelivery, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
 import { record } from "./wire-values";
@@ -282,12 +282,12 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     prepareSubmit(row: LiveChatAgent) {
       const session = authorize();
       requireGrant(row, "submit");
-      return async (operationKey: string, content: string, quote?: HostQuoteInput, attachments: readonly string[] = []) => {
+      return async (operationKey: string, content: string, quote?: HostQuoteInput, attachments: readonly string[] = [], delivery?: InboxDelivery) => {
         if (authorize() !== session) throw new ApiError(403, "The live Chat session changed.");
         const current = requireGrant(row, "submit");
         if (attachments.length > 0) requireGrant(row, "attachments");
         const receipt = await request(resource(current, "inbox"), undefined, {
-          operation_key: operationKey, content, ...(quote ? { quote } : {}), ...(attachments.length > 0 ? { attachment_ids: attachments } : {}),
+          operation_key: operationKey, content, ...(delivery ? { delivery } : {}), ...(quote ? { quote } : {}), ...(attachments.length > 0 ? { attachment_ids: attachments } : {}),
         });
         return checkLiveSubmission(receipt, current, operationKey);
       };

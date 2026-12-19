@@ -231,8 +231,8 @@ describe("HomePage top-level render", () => {
     fireEvent.click(screen.getByTestId("composer-send-multi"));
     fireEvent.click(screen.getByTestId("composer-send-plain"));
     expect(submit.mock.calls).toEqual([
-      ["/compact /update", [], "test-client-message-id", undefined],
-      ["plain text", [], "test-client-message-id", undefined],
+      ["/compact /update", [], "test-client-message-id", undefined, undefined],
+      ["plain text", [], "test-client-message-id", undefined, undefined],
     ]);
   });
   it("offers the first-message composer for an empty conversation", () => {

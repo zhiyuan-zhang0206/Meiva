@@ -120,6 +120,11 @@ def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
         choices=("user",),
         help="provenance of the message; the Node gateway takes operator chat only (default: user)",
     )
+    parser.add_argument(
+        "--queue",
+        action="store_true",
+        help="wait for the running turn to end instead of steering into it (default: steer)",
+    )
     operation = parser.add_mutually_exclusive_group()
     _ = operation.add_argument(
         "--client-message-id",

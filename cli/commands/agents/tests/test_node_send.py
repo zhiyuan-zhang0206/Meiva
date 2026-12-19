@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import argparse
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from pydantic import TypeAdapter
+
+from cli.commands.agents.node_client import run_node_command
+from cli.commands.agents.parsers import add_agents_parser
+
+_OBJECT: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
+
+
+def _parse(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    add_agents_parser(parser.add_subparsers(dest="cmd"))
+    return parser.parse_args(argv)
+
+
+def _serve(tmp_path: Path, received: list[object]) -> tuple[ThreadingHTTPServer, Thread, Path]:
+    token_file = tmp_path / "node-gateway.token"
+    _ = token_file.write_text("a" * 40)
+    token_file.chmod(0o600)
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = _OBJECT.validate_json(self.rfile.read(int(self.headers["Content-Length"])))
+            received.append((self.path, body))
+            reply = {
+                "agent": "0190a000-0000-7000-8000-000000000001",
+                "operation_key": body["operation_key"],
+                "digest": "a" * 64,
+                "inbox_id": 7,
+                "inbox_operation_id": "b" * 64,
+                "inserted": True,
+            }
+            self.send_response(200)
+            self.end_headers()
+            _ = self.wfile.write(json.dumps(reply).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    runner = Thread(target=server.serve_forever)
+    runner.start()
+    config = tmp_path / "node.json"
+    _ = config.write_text(
+        json.dumps({"url": f"http://127.0.0.1:{server.server_port}", "token_file": str(token_file)})
+    )
+    return server, runner, config
+
+
+def test_agents_send_defaults_to_steer_and_queue_flag_requests_queue(tmp_path: Path) -> None:
+    received: list[object] = []
+    server, runner, config = _serve(tmp_path, received)
+    try:
+        for extra in ([], ["--queue"]):
+            args = _parse(
+                [
+                    "agents",
+                    "--node-config",
+                    str(config),
+                    "send",
+                    "42",
+                    "hello",
+                    "--client-message-id",
+                    "op-1",
+                    *extra,
+                ]
+            )
+            args.node_operation_id = None
+            assert run_node_command(args) == 0
+    finally:
+        server.shutdown()
+        runner.join(5)
+    assert received == [
+        (
+            "/api/agents/42/inbox",
+            {"operation_key": "op-1", "content": "hello", "delivery": "steer"},
+        ),
+        (
+            "/api/agents/42/inbox",
+            {"operation_key": "op-1", "content": "hello", "delivery": "queue"},
+        ),
+    ]

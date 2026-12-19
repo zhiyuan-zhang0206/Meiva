@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.messages.inbound import InboxDelivery
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [
@@ -87,10 +88,12 @@ class InboundRequest:
     kind: str
     content: str
     payload_json: str | None = None
+    delivery: InboxDelivery = InboxDelivery.STEER
 
     def __post_init__(self) -> None:
         _ = parse_agent_uuid(self.agent)
         _ = _token("inbound kind", self.kind)
+        object.__setattr__(self, "delivery", InboxDelivery(self.delivery))
 
 
 def request_digest(request: InboundRequest) -> str:

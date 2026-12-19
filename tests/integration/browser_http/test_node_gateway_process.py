@@ -90,8 +90,9 @@ def _seed_existing_operator_receipt(home: Path) -> None:
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with write_transaction(database, timeout_s=2, darwin=False) as conn:
         _ = conn.execute(
-            "INSERT INTO host_inbox (id, inbox_operation_id, principal, kind, content) "
-            "VALUES (1, ?, ?, 'chat', ?)",
+            "INSERT INTO host_inbox "
+            "(id, inbox_operation_id, principal, kind, content, delivery) "
+            "VALUES (1, ?, ?, 'chat', ?, 'steer')",
             (operation, principal.value, request.content),
         )
         _ = conn.execute(

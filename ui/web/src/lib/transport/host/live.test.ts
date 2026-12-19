@@ -286,9 +286,13 @@ describe("live Chat transport", () => {
 
   it("submits a quote and an attachment with a single operation key", async () => {
     const row = { ...live, capabilities: { submit: true, stop: false, attachments: true } } as const;
+    let inboxReads = 0;
     const { client, fetch } = await connected((path) => Promise.resolve(Response.json(
       path === rosterPath ? { agents: [row] } : {
-        agent: row.agent, operation_key: "node-send-v2:combined", inbox_id: 37, inserted: true,
+        agent: row.agent,
+        operation_key: inboxReads++ === 0 ? "node-send-v2:combined" : "node-send-v2:queued",
+        inbox_id: 37,
+        inserted: true,
       },
     )));
     const [agent] = await client.roster(signalled);
@@ -297,6 +301,10 @@ describe("live Chat transport", () => {
     await client.prepareSubmit(agent)("node-send-v2:combined", "Read this file", quote, files);
     expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
       operation_key: "node-send-v2:combined", content: "Read this file", quote, attachment_ids: files,
+    }));
+    await client.prepareSubmit(agent)("node-send-v2:queued", "Wait", undefined, [], "queue");
+    expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
+      operation_key: "node-send-v2:queued", content: "Wait", delivery: "queue",
     }));
   });
 

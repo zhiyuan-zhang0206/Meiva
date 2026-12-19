@@ -17,6 +17,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.tests.fake_host_writer import FakeHostInboxWriter, RecordingWake
 from base.agents.incarnation.identity import InvalidAgentIdentityError
+from base.agents.messages.inbound import InboxDelivery
 
 AGENT = "0190a000-0000-7000-8000-00000000f003"
 
@@ -26,7 +27,11 @@ def _writer() -> FakeHostInboxWriter:
 
 
 def _request(
-    *, key: str = "op-1", content: str = "hello", principal: str = "user:u1"
+    *,
+    key: str = "op-1",
+    content: str = "hello",
+    principal: str = "user:u1",
+    delivery: InboxDelivery | str = InboxDelivery.STEER,
 ) -> InboundRequest:
     return InboundRequest(
         agent=uuid.UUID(AGENT),
@@ -34,6 +39,7 @@ def _request(
         operation_key=OperationKey(key),
         kind="chat",
         content=content,
+        delivery=InboxDelivery(delivery),
     )
 
 
@@ -124,3 +130,20 @@ def test_request_for_another_agent_is_rejected() -> None:
     )
     with pytest.raises(WrongTargetError):
         _ = writer.accept(other)
+
+
+def test_delivery_defaults_to_steer_and_accepts_queue() -> None:
+    request = InboundRequest(
+        agent=uuid.UUID(AGENT),
+        principal=OriginPrincipal("user:u1"),
+        operation_key=OperationKey("op-1"),
+        kind="chat",
+        content="hello",
+    )
+    assert request.delivery is InboxDelivery.STEER
+    assert _request(delivery="queue").delivery is InboxDelivery.QUEUE
+
+
+def test_unknown_delivery_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        _ = InboxDelivery("later")

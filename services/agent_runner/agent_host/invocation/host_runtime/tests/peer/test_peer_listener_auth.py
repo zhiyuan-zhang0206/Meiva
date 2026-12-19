@@ -11,9 +11,11 @@ from uuid import UUID
 
 import httpx
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.inbox.sqlite_store import read_inbound_fact
+from base.agents.messages.inbound import InboxDelivery
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
@@ -33,6 +35,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate im
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.sync_route import (
     host_sync_peer_route,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
+    OperatorSubmit,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_status import (
     HostStatusPeer,
@@ -69,6 +74,7 @@ from services.agent_runner.host_deploy import (
 _TOKEN = "cluster-bearer-token-fixture-0123456789abcdef"  # noqa: S105
 _TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
 _AUTH = {"Authorization": f"Bearer {_TOKEN}"}
+_OBJECT: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
 
 
 def _peer_config(port: int, home: Path) -> PeerConfig:
@@ -285,6 +291,66 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
     inbox_host = await route_map["POST", "/host-local/inbox"](inbox_payload)
     assert inbox_host[0] == 200
     assert json.loads(inbox_host[1])["inserted"] is True
+
+
+async def test_operator_submit_accepts_queue_delivery_and_rejects_unknown(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    operator = OriginPrincipal(f"operator:{CLUSTER}")
+    writes = _compat_writes(tmp_path)
+
+    async def run_turn(_request: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("not executed")
+
+    turns = HostTurnExecutor(writes, run_turn, lambda: now)
+    routes = local_operator_routes(
+        LocalRoutes(writes, turns, {AGENT: Harness.CLAUDE_CODE}, operator),
+        None,
+        None,
+    )
+    payload = {
+        "agent": str(AGENT),
+        "operation_key": "queue-delivery-1",
+        "content": "wait for the next turn",
+        "delivery": "queue",
+    }
+    response = await routes["POST", "/host-local/inbox"](json.dumps(payload).encode())
+    assert response[0] == 200
+    receipt = _OBJECT.validate_json(response[1])
+    inbox_id = receipt["inbox_id"]
+    assert isinstance(inbox_id, int)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        fact = read_inbound_fact(conn, AGENT, inbox_id)
+    assert fact is not None and fact.delivery is InboxDelivery.QUEUE
+
+    unknown = await routes["POST", "/host-local/inbox"](
+        json.dumps({**payload, "operation_key": "queue-delivery-2", "delivery": "later"}).encode()
+    )
+    assert unknown[0] == 400
+
+    submitted = OperatorSubmit.model_validate_json(json.dumps(payload))
+    assert submitted.delivery is InboxDelivery.QUEUE
+    default = OperatorSubmit.model_validate_json(
+        json.dumps({key: value for key, value in payload.items() if key != "delivery"})
+    )
+    assert default.delivery is None
+    with pytest.raises(ValidationError):
+        _ = OperatorSubmit.model_validate_json(json.dumps({**payload, "delivery": "later"}))
+
+    default_response = await routes["POST", "/host-local/inbox"](
+        json.dumps(
+            {
+                "agent": str(AGENT),
+                "operation_key": "queue-delivery-default",
+                "content": "default delivery",
+            }
+        ).encode()
+    )
+    assert default_response[0] == 200
+    default_id = _OBJECT.validate_json(default_response[1])["inbox_id"]
+    assert isinstance(default_id, int)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        default_fact = read_inbound_fact(conn, AGENT, default_id)
+    assert default_fact is not None and default_fact.delivery is InboxDelivery.STEER
 
 
 async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: Path) -> None:

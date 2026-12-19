@@ -14,6 +14,7 @@ from base.agents.context import HostedContext
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.incarnation.host_capability_wire import BornAncestor
+from base.agents.messages.inbound import InboxDelivery
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
@@ -198,7 +199,9 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         )
     )
     user_req = HostTurnInput(
-        HostInboundFact(user_delivery.receipt, "chat", "Please ship this", None),
+        HostInboundFact(
+            user_delivery.receipt, "chat", "Please ship this", None, InboxDelivery.STEER
+        ),
         None,
     )
     prompt_fresh = await adapter._prepare_input(user_req, visible_cfg, fresh_session=True)
@@ -257,7 +260,9 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         )
     )
     user_req = HostTurnInput(
-        HostInboundFact(user_delivery.receipt, "chat", "Please ship this", None),
+        HostInboundFact(
+            user_delivery.receipt, "chat", "Please ship this", None, InboxDelivery.STEER
+        ),
         None,
     )
     prompt_hidden = await adapter._prepare_input(user_req, hidden_cfg, fresh_session=True)
@@ -275,7 +280,7 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         )
     )
     peer_req = HostTurnInput(
-        HostInboundFact(peer_delivery.receipt, "chat", "Peer ping", None),
+        HostInboundFact(peer_delivery.receipt, "chat", "Peer ping", None, InboxDelivery.STEER),
         None,
     )
     prompt_peer = await adapter._prepare_input(peer_req, visible_cfg, fresh_session=False)
@@ -358,7 +363,9 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         builtin_registry().hosted_prompt(),
     )
     turn = HostTurnInput(
-        HostInboundFact(delivery.receipt, "chat", "Continue", None), None, hosted_context=standing
+        HostInboundFact(delivery.receipt, "chat", "Continue", None, InboxDelivery.STEER),
+        None,
+        hosted_context=standing,
     )
     prompt = (await host._prepare_input(turn, config, fresh_session=True)).text
     markers = (

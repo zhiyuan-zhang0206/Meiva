@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from functools import partial
 from hashlib import sha256
@@ -16,6 +16,7 @@ from uuid import UUID
 from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError, OperationKey
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.messages.envelope import wrap_inbound
+from base.agents.messages.inbound import InboxDelivery
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -37,6 +38,7 @@ from services.agent_runner.external_mcp import EventHub
 from services.agent_runner.external_mcp.client_inbox import ClientScope, client_stream_key
 
 from .attached_publications import anchored_replies, finalize, publish_explicit
+from .attached_status import AttachedRunStatusReader
 
 _log = logging.getLogger(__name__)
 
@@ -65,11 +67,14 @@ class AttachedInbox:
     writes: HostLocalWrites
     active: set[UUID]
     hub: EventHub
+    attached_status: AttachedRunStatusReader
     sender_lookup: SenderLookup | None = None
     notify: Callable[[UUID], None] | None = None
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     record_free_agents: frozenset[UUID] = frozenset()
     record_free_delivery: Callable[[UUID, int], None] | None = None
+    held: set[UUID] = field(default_factory=set[UUID], init=False)
+    _queue_notices: set[UUID] = field(default_factory=set[UUID], init=False)
 
     def notify_delivery(self, agent: UUID, inbox_id: int) -> None:
         if agent in self.record_free_agents and self.record_free_delivery is not None:
@@ -83,6 +88,7 @@ class AttachedInbox:
         while not stop.is_set():
             forced = self.changed.is_set()
             self.changed.clear()
+            await self._release_queue_notices()
             for agent in self.active:
                 try:
                     signature = await asyncio.to_thread(self.record_signature, agent)
@@ -110,14 +116,92 @@ class AttachedInbox:
             return
         try:
             binding = self.writes.client_binding(agent)
+            deliveries = self._pending_deliveries(agent) if binding is not None else ()
         except (OSError, SQLiteError, NotCurrentHostError, ValueError) as exc:
             _log.warning("Client hint unavailable for %s (%s)", agent, type(exc).__name__)
             return
-        if binding is not None:
-            key = client_stream_key(str(agent), binding.binding_id)
+        if binding is None or not deliveries:
+            return
+        key = client_stream_key(str(agent), binding.binding_id)
+        if any(delivery is InboxDelivery.STEER for delivery in deliveries):
+            self._emit_hint(key, loop)
+            return
+        with suppress(RuntimeError):
+            _ = loop.call_soon_threadsafe(self._queue_notice, agent)
+
+    def _emit_hint(self, key: str, loop: asyncio.AbstractEventLoop) -> None:
+        with suppress(RuntimeError):
             _ = loop.call_soon_threadsafe(
                 partial(self.hub.record_event, "inbox_hint", key, {}, stream_only=True)
             )
+
+    def _queue_notice(self, agent: UUID) -> None:
+        self._queue_notices.add(agent)
+        self.changed.set()
+
+    def _pending_deliveries(self, agent: UUID) -> tuple[InboxDelivery, ...]:
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            rows = conn.execute(
+                """
+                SELECT inbox.delivery FROM host_inbox AS inbox
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM host_client_inbox_ack AS ack WHERE ack.inbox_id = inbox.id
+                )
+                ORDER BY inbox.id
+                """
+            )
+            deliveries: list[InboxDelivery] = []
+            for row in object_sequence(rows.fetchall()):
+                match row:
+                    case (str() as delivery,):
+                        deliveries.append(InboxDelivery(delivery))
+                    case _:
+                        raise ValueError("Malformed client inbox delivery")
+            return tuple(deliveries)
+
+    async def _queue_held(self, agent: UUID, binding_id: str) -> bool:
+        status = await self.attached_status.read_current(agent, binding_id)
+        return status != "idle"
+
+    def _has_pending_queue(self, agent: UUID) -> bool:
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            return (
+                conn.execute(
+                    """
+                    SELECT 1 FROM host_inbox AS inbox
+                    WHERE inbox.delivery = 'queue' AND NOT EXISTS (
+                        SELECT 1 FROM host_client_inbox_ack AS ack
+                        WHERE ack.inbox_id = inbox.id
+                    )
+                    LIMIT 1
+                    """
+                ).fetchone()
+                is not None
+            )
+
+    async def _release_queue_notices(self) -> None:
+        for agent in tuple(self._queue_notices | self.held):
+            self._queue_notices.discard(agent)
+            if agent not in self.active:
+                self.held.discard(agent)
+                continue
+            try:
+                binding = await asyncio.to_thread(self.writes.client_binding, agent)
+                if binding is None:
+                    self.held.discard(agent)
+                    continue
+                if await self._queue_held(agent, binding.binding_id):
+                    self.held.add(agent)
+                    continue
+                pending = await asyncio.to_thread(self._has_pending_queue, agent)
+                if pending:
+                    key = client_stream_key(str(agent), binding.binding_id)
+                    _ = self.hub.record_event("inbox_hint", key, {}, stream_only=True)
+                self.held.discard(agent)
+            except (OSError, SQLiteError, NotCurrentHostError, ValueError) as exc:
+                _log.debug(
+                    "Client queue release unavailable for %s (%s)", agent, type(exc).__name__
+                )
 
     async def selected(self, agent_uuid: str) -> bool:
         try:
@@ -186,7 +270,15 @@ class AttachedInbox:
 
         if not 0 <= after_id <= MAX_SEQ or not 1 <= limit <= 100:
             raise ValueError("Invalid client inbox page")
-        return [_render(fact, self.sender_lookup) for fact in await asyncio.to_thread(read)]
+        facts = await asyncio.to_thread(read)
+        if any(fact.delivery is InboxDelivery.QUEUE for fact in facts):
+            agent = UUID(scope.agent_uuid)
+            if await self._queue_held(agent, scope.binding_id):
+                facts = [fact for fact in facts if fact.delivery is not InboxDelivery.QUEUE]
+                self.held.add(agent)
+            else:
+                self.held.discard(agent)
+        return [_render(fact, self.sender_lookup) for fact in facts]
 
     async def ack(
         self, scope: ClientScope, cascade_id: str, inbox_id: int, *, native_key: str | None = None
@@ -296,6 +388,7 @@ def _validate(fact: HostInboundFact) -> None:
             fact.kind,
             fact.content,
             fact.payload_json,
+            fact.delivery,
         )
     )
 
@@ -314,4 +407,5 @@ def _render(fact: HostInboundFact, lookup: SenderLookup | None) -> dict[str, obj
         "id": fact.receipt.inbox_id,
         "operation_id": fact.receipt.inbox_operation_id,
         "content": content,
+        "delivery": fact.delivery.value,
     }

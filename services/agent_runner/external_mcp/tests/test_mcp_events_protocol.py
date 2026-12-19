@@ -79,6 +79,7 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
             "from_principal",
             "content",
             "created_at",
+            "delivery",
         }
 
 
@@ -412,6 +413,46 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
         now_box[0] = now_box[0] + timedelta(seconds=61)
         _ = await backend.deliver_inbox(agent_uuid, "after expiry", inbox_id=11)
         assert delivered == []
+
+
+async def test_webhook_inbox_payload_carries_delivery() -> None:
+    delivered: list[bytes] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = OBJ.validate_python(json.loads(req.content.decode("utf-8")))
+        if is_object_dict(body) and body.get("type") == "verification":
+            return httpx.Response(200, json={"challenge": body["challenge"]})
+        delivered.append(req.content)
+        return httpx.Response(200)
+
+    app, _now_box, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        session_hdrs = await init_session(client, hdrs)
+        claimed = await call_tool(client, 1, "register_agent", {"label": "Web"}, session_hdrs)
+        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        _ = await _rpc(
+            client,
+            2,
+            "events/subscribe",
+            {
+                "name": "inbox.message_received",
+                "arguments": {"agent_uuid": agent_uuid},
+                "delivery": {
+                    "mode": "webhook",
+                    "url": "https://hooks.example.com/delivery",
+                    "secret": _whsec(),
+                },
+            },
+            session_hdrs,
+        )
+        _ = await backend.deliver_inbox(agent_uuid, "queued", inbox_id=3, delivery="queue")
+    (body,) = delivered
+    parsed = OBJ.validate_python(json.loads(body.decode("utf-8")))
+    data = OBJ.validate_python(parsed["data"])
+    assert data["delivery"] == "queue"
 
 
 async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(

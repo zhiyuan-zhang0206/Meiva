@@ -310,7 +310,7 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
 class _ClientHome:
     def __init__(self) -> None:
         self.pending = True
-        self.items = [{"id": 1, "operation_id": "c" * 64, "content": "input"}]
+        self.items = [{"id": 1, "operation_id": "c" * 64, "content": "input", "delivery": "steer"}]
         self.lose_ack = True
         self.ack_keys: list[object] = []
         self.sent: list[str] = []
@@ -556,7 +556,14 @@ async def test_attached_sender_waits_for_admission_after_app_success(
     home = _ClientHome()
     home.lose_ack = False
     if not reveal:
-        home.items.append({"id": 2, "operation_id": "d" * 64, "content": "next input"})
+        home.items.append(
+            {
+                "id": 2,
+                "operation_id": "d" * 64,
+                "content": "next input",
+                "delivery": "steer",
+            }
+        )
     app = _DelayedAdmission(reveal=reveal)
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http,

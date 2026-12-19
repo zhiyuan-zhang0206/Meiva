@@ -243,7 +243,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         hint_client=hint_client,
         notify_delivery=notify_delivery,
     )
-    attached_inbox = AttachedInbox(writes, attached, mcp_hub)
+    attached_status = _attached_run_status(process, writes)
+    attached_inbox = AttachedInbox(writes, attached, mcp_hub, attached_status)
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     balances = await asyncio.to_thread(
@@ -358,6 +359,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             shells,
             usage,
             attached_inbox,
+            attached_status,
         )
 
 
@@ -420,6 +422,7 @@ async def _run_live_services(
     shells: HostShells,
     usage: HostUsageServices,
     attached_inbox: AttachedInbox,
+    attached_status: AttachedRunStatusReader,
 ) -> None:
     config = process.config
     worker_identities = await asyncio.to_thread(
@@ -455,7 +458,7 @@ async def _run_live_services(
             sdk,
             peer,
             birth_service=birth_service,
-            attached_status=_attached_run_status(process, writes),
+            attached_status=attached_status,
         )
         live_status = host_status(
             config,
@@ -529,7 +532,7 @@ async def _run_live_services(
             memory_root=vault_memory_root(home, process.user_home),
             memory_search_uri=config.memory_search_uri,
             memory_semantic=semantic_memory(process.environ, config.memory_search_uri),
-            attached_status=_attached_run_status(process, writes),
+            attached_status=attached_status,
             send_schedule_message=HostScheduleSink(writes, delivery).from_node,
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
@@ -572,7 +575,7 @@ async def _run_live_services(
             ),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
-            attached_run_status=_attached_run_status(process, writes).read_current,
+            attached_run_status=attached_status.read_current,
         )
         sdk.timeline.reader = local_routes.read_self_timeline
         operator_activity = OperatorActivity(

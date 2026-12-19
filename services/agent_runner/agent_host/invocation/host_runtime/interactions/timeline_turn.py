@@ -331,6 +331,7 @@ async def render_timeline_entry(
     return {
         "timeline_key": f"inbox:{fact.receipt.inbox_id}",
         "timeline_seq": str(item.timeline_seq),
+        "delivery": fact.delivery.value,
         **details,
         **(
             {"publication_seq": str(item.publication_seq)}

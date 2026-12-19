@@ -32,6 +32,7 @@ class _InboxItem(BaseModel):
     id: int = Field(gt=0)
     operation_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     content: str = Field(min_length=1)
+    delivery: Literal["steer", "queue"]
 
 
 class SendSlot(BaseModel):
