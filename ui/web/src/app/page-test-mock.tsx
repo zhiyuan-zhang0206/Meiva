@@ -8,7 +8,7 @@ import { vi } from "vitest";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
 import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-bar";
 import type { TimelineView as TimelineViewComponent } from "@/components/timeline";
-import type { BackendTimelineItem, ChatQuote } from "@/lib/contracts/types";
+import type { BackendTimelineItem, ChatQuote, InboxDelivery } from "@/lib/contracts/types";
 import { HomePageView } from "./home-view";
 import type { HomePageProps } from "./home-view";
 export { HomePageView };
@@ -41,7 +41,7 @@ export function ComposerMock({
 }: {
   suggestions?: readonly string[] | null;
   mode: string;
-  onSend: (content: string, files: string[], key: string, quote?: ChatQuote) => Promise<boolean>;
+  onSend: (content: string, files: string[], key: string, quote?: ChatQuote, delivery?: InboxDelivery) => Promise<boolean>;
   onStop: () => void;
   stageQueue?: { seq: number; files: readonly File[] } | null;
   children?: ReactNode;

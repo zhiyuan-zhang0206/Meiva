@@ -35,6 +35,7 @@ export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "pa
 };
 export type LiveTimelinePageWire = Schemas["LiveTimelinePage"];
 export type LiveTimelineEntryWire = Schemas["LiveTimelineEntry"];
+export type InboxDelivery = Schemas["InboxDelivery"];
 export type LiveCliTurnWire = Schemas["LiveCliTurn"];
 export type LivePriorMessageWire = Schemas["LivePriorMessage"];
 export type LiveWorkItemWire = Schemas["LiveWorkItem"];

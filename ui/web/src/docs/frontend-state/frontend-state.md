@@ -9,7 +9,7 @@ localStorage retain only the volatile/device state listed below.
 |---|---|---|
 | TanStack Query | All **server data** (live roster, conversation timeline and head, work steps, questions, Inspector, Status, schedules), read through the host transport | `app/live-conversation/`, `lib/agents/` |
 | Zustand `store.ts` | **Volatile UI state** (`activeId`, composer focus token, `showHiddenLiveAgents`, mobile sidebar drawer, `inspectorHours`, toast, search, Settings modal, question panel collapse and drafts); **not persisted** | `lib/state/store.ts` |
-| localStorage | **Per-device selections** (remembered conversation, Inspector panel open state) and library-managed panel widths. The [browser port](browser-port.md) documents how the app reads and stores them. | `lib/agents/use-conversation-selection.ts`, `lib/context/context-panel-open.ts` |
+| localStorage | **Per-device selections** (remembered conversation, Inspector panel open state, the composer's last Steer / Queue choice in `meiva.composer.delivery`) and library-managed panel widths. The [browser port](browser-port.md) documents how the app reads and stores them. | `lib/agents/use-conversation-selection.ts`, `lib/context/context-panel-open.ts`, `components/conversation/composer.tsx` |
 
 Server data is not mirrored into Zustand. The home route reads every hook once
 in its composition root (`app/page.tsx`) and hands values to `home-view.tsx`.

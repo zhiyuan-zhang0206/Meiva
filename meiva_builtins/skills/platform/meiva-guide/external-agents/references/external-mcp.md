@@ -38,7 +38,7 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 
 ### Inbox, output, and steps
 
-- `get_inbox(caller, unread_only=True, after_id=0, limit=50)` returns `{agent_uuid, messages}`. Each message's `content` is plain human chat or a `<system_note>` containing a question reply, peer message, schedule fire, watcher or shell notice, or lifecycle update. The first line inside the tags identifies the input and sender. A peer's UUID, alias, and label appear when available.
+- `get_inbox(caller, unread_only=True, after_id=0, limit=50)` returns `{agent_uuid, messages}`. Each message's `content` is plain human chat or a `<system_note>` containing a question reply, peer message, schedule fire, watcher or shell notice, or lifecycle update. The first line inside the tags identifies the input and sender. A peer's UUID, alias, and label appear when available. Each message also carries `delivery` (`steer` or `queue`): an external client whose home has no attached run state holds a `queue` message while its own turn runs and settles it into the next turn in inbox order.
 - `ack_inbox(caller, inbox_ids)` marks entries processed by their message IDs.
 - `display_to_user(caller, content, suggestions?, inbox_id?, operation_key?)`: `inbox_id` names the message being answered; `operation_key` makes a retry idempotent.
 - `ask(caller, questions, operation_key?)`: each question has `title`, optional `content`, `type` (`text` by default, `single_select`, `multi_select`), `options` (required, non-empty `{id, label, description?}` list for the select types), and optional `note_suggestion`.

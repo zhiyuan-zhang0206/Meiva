@@ -10,6 +10,7 @@ import pytest
 
 from base.agents.inbox.host_write import DeliveryReceipt, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.messages.inbound import InboxDelivery
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
@@ -164,6 +165,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
             kind="chat",
             content=content,
             payload_json="{}",
+            delivery=InboxDelivery.STEER,
         )
         return HostTurnInput(inbound=inbound, previous=None)
 
@@ -248,7 +250,7 @@ async def test_hosted_harness_receives_an_mmh_envelope(
     receipt = DeliveryReceipt(
         _CODEX_AGENT, OriginPrincipal(principal), OperationKey(key), "0" * 64, 1
     )
-    fact = HostInboundFact(receipt, "chat", "Inbound body", payload)
+    fact = HostInboundFact(receipt, "chat", "Inbound body", payload, InboxDelivery.STEER)
     request = HostTurnInput(fact, None, sender_lookup=lambda _: ("Research", 42))
     prompt = await adapter._prepare_input(request, config)
     stamp = "[2026-12-18 Fri 09:00:00]"

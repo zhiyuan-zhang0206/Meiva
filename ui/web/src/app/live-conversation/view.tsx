@@ -3,7 +3,7 @@
 import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { isHostQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
+import { isHostQuote, type AnswerQuestions, type ChatQuote, type InboxDelivery, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/host/live";
 import type { LiveChatAgent, LiveInboxTurn, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
@@ -284,7 +284,7 @@ export function useLiveConversation(
     .sort((left, right) => left.id - right.id);
   const stopUnconfirmed = target?.isError === true && !requested;
 
-  async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote) {
+  async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote, delivery?: InboxDelivery) {
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
         (quote !== undefined && (!isHostQuote(quote) || quote.source_agent_id !== row.agent))) return false;
     const reference = quote && isHostQuote(quote) ? {
@@ -307,7 +307,7 @@ export function useLiveConversation(
     const browserSendId = attempt.key.replace(/^node-send-v2:/, "web-send:");
     setInFlightSends((current) => new Map(current).set(scope, browserSendId));
     try {
-      const receipt = await send(attempt.key, content, reference, files);
+      const receipt = await send(attempt.key, content, reference, files, delivery);
       if (receipt.inserted) {
         const message: PendingChatMessage = {
           id: receipt.inboxId, content, quote, images: null, source: "user", sender: "user",

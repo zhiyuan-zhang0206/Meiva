@@ -101,6 +101,7 @@ class _SendOptions:
     agent_id: int | UUID
     source: str
     content: str
+    queue: bool
     client_message_id: str | None
     node_operation_id: UUID | None
 
@@ -233,8 +234,10 @@ def _send(client: httpx.Client, opts: _SendOptions) -> None:
             "supply --new-operation for a new Node chat or --client-message-id to retry"
         )
     agent = opts.agent_id
+    delivery = "queue" if opts.queue else "steer"
     response = client.post(
-        f"{_AGENTS}/{agent}/inbox", json={"operation_key": key, "content": opts.content}
+        f"{_AGENTS}/{agent}/inbox",
+        json={"operation_key": key, "content": opts.content, "delivery": delivery},
     )
     _ = response.raise_for_status()
     receipt = _RECEIPT.validate_json(response.content, strict=True)

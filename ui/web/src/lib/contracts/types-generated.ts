@@ -322,6 +322,7 @@ export interface components {
             width: number;
             height: number;
         };
+        InboxDelivery: "steer" | "queue";
         InspectorScheduleInfo: {
             id?: number | null;
             external_id?: string | null;
@@ -491,6 +492,7 @@ export interface components {
             inbox_id: number;
             inbox_id_decimal: string;
             status: "received" | "running" | "completed" | "failed" | "reconciliation_required";
+            delivery?: components["schemas"]["InboxDelivery"] | null;
             input: string;
             reply: string | null;
             entry_kind?: ("turn" | "display_to_user") | null;

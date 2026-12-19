@@ -32,6 +32,19 @@ describe("TimelineView accessibility", () => {
     expect(screen.queryByText(detail)).toBeNull();
   });
 
+  it("marks a waiting queued message with a Queued label", () => {
+    render(<TimelineView items={[
+      makeItem({
+        item_id: "queued",
+        kind: "inbound_chat",
+        source: "user",
+        payload: "Wait for the running turn",
+        queued: true,
+      }),
+    ]} />);
+    expect(screen.getByTestId("queued-message").textContent).toContain("Queued");
+  });
+
   it("is a polite log and announces turn boundaries without streaming chunks", () => {
     const { rerender } = render(<TimelineView items={[]} />);
     const log = screen.getByRole("log");

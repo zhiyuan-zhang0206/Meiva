@@ -66,6 +66,7 @@ class RecordFreeInbox:
             ),
             "created_at": received,
             "operation_key": fact.receipt.operation_key.value,
+            "delivery": fact.delivery.value,
             "quote": None if quote is None else quote.model_dump(mode="json"),
         }
 

@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from base.agents.history.live_cursor import LiveCursor
 from base.agents.inbox.host_write import DeliveryReceipt
 from base.agents.incarnation.host_sdk import RestartLetter
+from base.agents.messages.inbound import StrictInboxDelivery
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
@@ -29,6 +30,7 @@ class OperatorSubmit(StrictJSON):
     operation_key: str
     content: str
     quote: HostChatQuote | None = None
+    delivery: StrictInboxDelivery | None = None
 
 
 class OperatorAgentTarget(StrictJSON):
