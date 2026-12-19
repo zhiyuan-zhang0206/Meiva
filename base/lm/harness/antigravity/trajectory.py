@@ -75,6 +75,9 @@ class Trajectory:
     def client_message_ids(self) -> tuple[str, ...]:
         return tuple(step.client_message_id for step in self.steps if step.client_message_id)
 
+    def is_live(self) -> bool:
+        return self.status is RunStatus.RUNNING or self.has_live_steps()
+
     def has_live_steps(self) -> bool:
         return any(step.status in _LIVE_STEP_STATUSES for step in self.steps)
 

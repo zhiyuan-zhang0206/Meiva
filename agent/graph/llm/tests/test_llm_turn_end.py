@@ -190,11 +190,11 @@ async def test_an_unmarked_reply_to_a_non_human_wake_halts_without_correction(
 
 
 @pytest.mark.parametrize(
-    ("retry_text", "note_count"),
-    [("MEIVA_DISPLAY_TO_USER\nHere is the answer.", 0), ("Still unmarked.", 1)],
+    "retry_text",
+    ["MEIVA_DISPLAY_TO_USER\nHere is the answer.", "Still unmarked."],
 )
 async def test_invalid_final_reply_gets_one_immediate_correction(
-    model_catalog: ModelCatalog, retry_text: str, note_count: int
+    model_catalog: ModelCatalog, retry_text: str
 ) -> None:
     model = ScriptedModel(scripts=[[end_turn_chunk("Unmarked.")], [end_turn_chunk(retry_text)]])
     runtime = llm_runtime(model, model_catalog=model_catalog)
@@ -209,4 +209,4 @@ async def test_invalid_final_reply_gets_one_immediate_correction(
     result = await llm_node(state, runtime, _config_with_thread(), rng=_rng())
     assert result.goto == "claim"
     assert command_update(result)["halted"] is True
-    assert len(command_messages(result)) == 1 + note_count
+    assert len(command_messages(result)) == 1

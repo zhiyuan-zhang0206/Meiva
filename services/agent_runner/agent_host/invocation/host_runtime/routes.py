@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import (
     AgentFrozenError,
     DeliveryResult,
@@ -21,6 +22,7 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
+from base.agents.incarnation.host_sdk import ReadSelfTimeline
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
@@ -30,9 +32,11 @@ from base.agents.messages.quote import host_chat_payload
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.agents.upload_delivery.host_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
+from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.external.host_commands import (
@@ -57,11 +61,11 @@ from .history import HistoryEvidenceUnavailableError, read_history, read_verifie
 from .interactions.external_http import (
     ExternalHttpBridge,
     handle_external_http_action,
-    wrap_live_roster_handler,
     wrap_scoped_handler,
 )
 from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
+    RUNTIME_CONFIGURE_PATH,
     AgentSend,
     OperatorActivityQuery,
     OperatorAgentTarget,
@@ -81,7 +85,7 @@ from .interactions.operator_contracts import (
     operator_receipt,
 )
 from .interactions.operator_routing.agent_ref import with_agent_refs
-from .interactions.operator_routing.cluster_roster import roster_row, with_cluster_roster
+from .interactions.operator_routing.cluster_roster import LocalRoster, cluster_roster
 from .interactions.operator_routing.current_placement import CurrentPlacement
 from .interactions.operator_routing.label_route import OperatorLabels, write_operator_label
 from .interactions.operator_routing.settle_route import reconcile_route, settle_route
@@ -97,7 +101,6 @@ from .interactions.timeline_turn import (
     SenderLookup,
     render_timeline_entries,
     render_turn,
-    timeline_cursor,
     with_cli_turns,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
@@ -199,9 +202,9 @@ class LocalRoutes:
         self,
         delivery: AgentMessageDelivery | None,
         *,
-        operator: OperatorForward | None = None,
-        operator_roster: RouteHandler | None = None,
+        relay: OperatorRelay | None = None,
     ) -> RouteMap:
+        operator = None if relay is None else relay.forward
         activity = partial(dispatch_activity_query, self.usage_activity, self.require_agent)
         current = CurrentPlacement(
             self.writes, self.apply_operator, self.require_agent, self.external_bridge, operator
@@ -214,7 +217,7 @@ class LocalRoutes:
             ("POST", "/host-local/cancel"): self._routed(
                 "cancel", OperatorCancelTurn, self.cancel_turn, operator
             ),
-            ("POST", "/host-local/roster"): _errors(self.read_roster),
+            ("POST", "/host-local/roster"): _errors(cluster_roster(self.read_roster, relay)),
             ("POST", "/host-local/timeline"): self._routed(
                 "timeline", OperatorTimelinePage, self.read_timeline, operator
             ),
@@ -230,9 +233,7 @@ class LocalRoutes:
             ("POST", "/host-local/label"): _errors(current("label", OperatorLabel)),
             ("POST", "/host-local/reconcile"): _errors(current("reconcile", OperatorReconcileTurn)),
             ("POST", "/host-local/settle"): _errors(current("settle", OperatorSettleTurn)),
-            ("POST", "/host-local/agents/runtime"): _errors(
-                current("configure", OperatorConfigure)
-            ),
+            ("POST", RUNTIME_CONFIGURE_PATH): _errors(current("configure", OperatorConfigure)),
             ("POST", "/host-local/commands"): _errors(
                 partial(
                     read_host_commands,
@@ -243,9 +244,9 @@ class LocalRoutes:
                     operator=operator,
                 )
             ),
-            ("POST", "/host-local/operator-live-agents"): wrap_live_roster_handler(
-                self.external_bridge, operator_roster or self.empty_operator_roster
-            ),
+            ("POST", "/host-local/operator-live-agents"): _errors(self.local_external_roster)
+            if relay is None
+            else relay.live_roster,
         }
         if delivery is not None:
             routes["POST", "/host-local/send"] = _errors(partial(self.send, delivery=delivery))
@@ -284,9 +285,13 @@ class LocalRoutes:
 
         return _errors(call)
 
-    async def empty_operator_roster(self, body: bytes) -> JSONAnswer:
+    async def local_external_roster(self, body: bytes) -> JSONAnswer:
         _ = StrictJSON.model_validate_json(body)
-        return _json(200, {"agents": []})
+        bridge = self.external_bridge
+        agents = (
+            [] if bridge is None else await asyncio.to_thread(bridge.list_node_roster, live=True)
+        )
+        return _json(200, {"agents": agents})
 
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "operator relay is not configured on this Node"})
@@ -559,10 +564,8 @@ class LocalRoutes:
             },
         )
 
-    async def read_roster(self, body: bytes) -> JSONAnswer:
-        _ = StrictJSON.model_validate_json(body)
-
-        def snapshot() -> dict[str, object]:
+    async def read_roster(self) -> LocalRoster:
+        def snapshot() -> LocalRoster:
             agents: list[dict[str, object]] = []
             archived: list[str] = []
             candidates = sorted(self.agents.keys() | self.history_receipts.keys())
@@ -579,26 +582,34 @@ class LocalRoutes:
                     if birth is not None:
                         alias = birth.alias
                     model = self.models.get(agent)
-                    row = RosterAgent(
-                        agent=agent,
-                        harness=harness.value,
-                        node=self.writes.node.local_node,
-                        display_to_user=self.birth_displays(agent),
-                        alias=alias,
-                        label=label,
-                    ).model_dump(mode="json")
-                    agents.append({**row, **({"host_model": model.model_dump()} if model else {})})
+                    agents.append(
+                        {
+                            "agent": agent,
+                            "harness": harness.value,
+                            "node": self.writes.node.local_node,
+                            "display_to_user": self.birth_displays(agent),
+                            "alias": alias,
+                            "label": label,
+                            **({"host_model": model.model_dump()} if model else {}),
+                        }
+                    )
             if self.external_bridge is not None:
                 external = self.external_bridge.list_node_roster(live=False)
-                agents.extend(roster_row({**row, "display_to_user": True}) for row in external)
-            return {"agents": agents, **({"archived_agents": archived} if archived else {})}
+                agents.extend({**row, "display_to_user": True} for row in external)
+            return [
+                (row, agents[index]) for index, row in read_roster_rows(agents, _log.warning)
+            ], archived
 
-        return _json(200, await asyncio.to_thread(snapshot))
+        return await asyncio.to_thread(snapshot)
+
+    async def read_agent_rows(self) -> tuple[RosterAgent, ...]:
+        agents, _ = await self.read_roster()
+        return tuple(row for row, _ in agents)
 
     async def agent_by_alias(self, alias: int) -> UUID | None:
+        if self.lookup_number is not None:
+            return await asyncio.to_thread(self.lookup_number, alias)
         agent = None if self.aliases is None else self.aliases.by_alias.get(alias)
-        if agent is None and self.lookup_number is not None:
-            agent = await asyncio.to_thread(self.lookup_number, alias)
         if agent is None and self.external_bridge is not None:
             ext = await asyncio.to_thread(self.external_bridge.resolve_external, alias)
             if ext is not None:
@@ -607,6 +618,23 @@ class LocalRoutes:
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         return await self._query_timeline(OperatorTimelinePage.model_validate_json(body))
+
+    async def read_self_timeline(self, agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
+        def require_active(_trust: ClusterTrust, state: AuthorityState) -> None:
+            if not state.writable:
+                raise NotCurrentHostError("Timeline requires an active local Agent")
+
+        query = OperatorTimelinePage(
+            agent=agent,
+            limit=request.limit,
+            order="desc",
+            before_id=request.before_id,
+            before_prior_id=request.before_prior_id or "latest",
+        )
+        status, response, _ = await self._query_timeline(query, authorize=require_active)
+        if status != 200:
+            raise ValueError("Timeline page is unavailable")
+        return LiveTimelinePage.model_validate_json(response)
 
     async def _query_timeline(
         self, query: OperatorTimelinePage, *, authorize: HostScopeCheck | None = None
@@ -664,8 +692,9 @@ class LocalRoutes:
             authorize,
             sender_lookup=self.sender_lookup,
             bounded=authorize is not None and descending and query.before_prior_id == "latest",
+            more=more,
         )
-        next_id = timeline_cursor(placement.rows, len(rendered.entries), more=more)
+        next_id = rendered.next_id
         cursor = "next_before_id" if descending else "next_after_id"
         prior = await prior_timeline_fields(self.writes, agent, query, next_id, authorize)
         payload: dict[str, object] = {"entries": rendered.entries, cursor: next_id, **prior}
@@ -719,13 +748,9 @@ class LocalRoutes:
 def local_operator_routes(
     routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
 ) -> RouteMap:
-    built = (
-        routes.build(delivery)
-        if relay is None
-        else routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster)
-    )
+    built = routes.build(delivery, relay=relay)
     scoped = {("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
-    return with_agent_refs({**with_cluster_roster(built, relay), **scoped}, routes.agent_by_alias)
+    return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
 
 
 async def _no_runtime(_raw: bytes) -> JSONAnswer:

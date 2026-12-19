@@ -64,3 +64,35 @@ Each reading is written to the host's private
 directory. Reading balances never launches a CLI, starts a login or refreshes
 provider credentials; an unconfigured source or missing reading stays
 unavailable.
+
+## Quota fallback
+
+Fallback uses fresh host-local readings and scoped provider faults. Agents with
+a fallback list hold new input on an exhausted account and consider the next
+eligible harness at the turn boundary. Agents without a list keep their normal
+admission policy.
+
+- **Claude Code** requires a same-turn rejected SDK observation for the shared
+  five-hour or all-model weekly window and an unsuccessful result. Generic HTTP
+  429, per-minute throttles, model-specific windows and server errors do not
+  establish account exhaustion.
+- **Codex** uses a failed turn with `codexErrorInfo: usageLimitExceeded`. The
+  older exact `usage limit reached` failure is also recognized.
+- **Antigravity** reports an ACP prompt error beginning with
+  `Individual quota reached.`. The Host uses the relative reset when present.
+  A reading establishes account exhaustion only when both model groups have
+  an exhausted window.
+
+Explicit faults stay effective through their observed reset. When the provider
+supplies no reset, a later fresh available reading clears the fault. Fault
+receipts live beside the balance receipts in the private Host home. The Host
+uses one configured account per provider home, or the designated Claude
+source. If the account is ambiguous, the fault stays on the failed turn.
+
+When a fresh reading reaches 90% used, the Host records a system note for
+Agents with a claimed or running turn. An Agent that starts a turn later in the
+same window gets the note with that turn's input. The Host records at most one
+note per Agent and window, keyed by provider, account, window and reset. The
+Host drops expired warnings. Agents with no turn in the window receive no
+note. A warning never starts a turn. See
+[Subscription quota fallback](../../../../../base/agents/docs/harness/harness.md#subscription-quota-fallback).

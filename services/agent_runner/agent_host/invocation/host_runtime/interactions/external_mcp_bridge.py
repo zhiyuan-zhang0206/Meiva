@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
@@ -57,6 +58,7 @@ from .external_host_state import (
     configured_agent_maps,
     external_sender_payload,
     inbox_sender_principal,
+    mcp_inbox_message,
     read_cluster_running_inbox,
     resolve_agent_target,
 )
@@ -78,7 +80,6 @@ from .mcp_ops.external_mcp_ops import (
     spawn_op_key,
 )
 from .mcp_ops.external_oauth import HostOAuthMixin
-from .quote_admission import format_external_inbox_content
 
 
 @dataclass(slots=True)
@@ -165,10 +166,13 @@ class HostExternalMcpBridge(
             aliases=self.aliases,
             birth_service=self.birth_service,
             managed_births=self.managed_births,
-            local_node=self.local_node,
             writes=self.writes,
             open_db=lambda: self.open_db(read_only=True),
         )
+
+    def resolve_alias(self, alias: int) -> UUID | None:
+        agent = self.resolve_target(alias)
+        return UUID(agent.uuid) if isinstance(agent, ExternalAgentRecord) else agent
 
     def _cluster_alias_for(self, agent: UUID) -> int | None:
         if self.aliases is not None and (found := self.aliases.by_agent.get(agent)) is not None:
@@ -251,7 +255,7 @@ class HostExternalMcpBridge(
             return False, None
         with self.open_db(read_only=True) as conn:
             reply = self.store.read_latest_reply(conn, ext.uuid)
-        return True, None if reply is None else reply.content
+        return True, None if reply is None else reply.public_content
 
     def list_node_roster(self, *, live: bool) -> list[dict[str, object]]:
         with self.open_db(read_only=True) as conn:
@@ -304,18 +308,12 @@ class HostExternalMcpBridge(
                 items = self.store.read_inbox(
                     conn, ext.uuid, unread_only=unread_only, after_id=after_id, limit=limit
                 )
-            return [
-                {
-                    "id": i.id,
-                    "from_principal": inbox_sender_principal(i.from_principal),
-                    "from_alias": i.from_alias,
-                    "content": format_external_inbox_content(i.content, i.quote_json),
-                    "operation_key": i.operation_key,
-                    "created_at": i.created_at,
-                    "acked_at": i.acked_at,
-                }
-                for i in items
-            ]
+
+            @cache
+            def read_peer(uuid: UUID) -> AgentDirectoryRow:
+                return self._peer_row(self.resolve_external(str(uuid)) or uuid)
+
+            return [mcp_inbox_message(item, read_peer) for item in items]
 
         return await asyncio.to_thread(run)
 
@@ -353,7 +351,7 @@ class HostExternalMcpBridge(
                     reply_key=reply_key,
                     now=now_iso,
                 )
-                if ext.status == "running":
+                if not reply.replayed and ext.status == "running":
                     _ = self.store.update_status(conn, ext.uuid, status="online", now=now_iso)
             return {
                 "id": reply.id,
@@ -369,6 +367,7 @@ class HostExternalMcpBridge(
             }
 
         wire = await asyncio.to_thread(run)
+        # The reply can commit before its event is sent, so replay also notifies subscribers.
         targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
         _ = await self.hub.publish("agent_reply", agent_uuid, wire, targets)
         self._notify_watch(agent_uuid)

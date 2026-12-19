@@ -11,13 +11,6 @@ from base.agents.history.context_breakdown import (
 )
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.messages.quote import QuoteV2
-from base.agents.observation.roster import (
-    AgentCard,
-    AgentDirectoryPage,
-    AgentLineage,
-    AgentRoster,
-    MeivaWorker,
-)
 from base.agents.observation.snapshot import OpenQuestion
 from base.agents.to_user.models import (
     ToUserDocument,
@@ -35,11 +28,13 @@ from base.api_contracts.config import (
 )
 from base.api_contracts.live_chat import (
     ActiveSchedule,
+    AgentRoster,
     ChatViewState,
     ChatViewWrite,
     LiveHostModel,
     LiveOperations,
     LiveOperatorAgent,
+    LiveRosterAgent,
     LiveShell,
     LiveSubagent,
     WorkerObservation,
@@ -66,6 +61,7 @@ from base.api_contracts.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
+from base.api_contracts.user_delivery import AgentStepsSnapshot
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.commands import CommandItem
 from base.api_contracts.web.feedback import SuggestionFeedback
@@ -91,7 +87,6 @@ from base.host.resource.reading import ResourceSample
 from ops.cluster_status import ClusterStatus
 from scripts.codegen.web_schemas.agents import (
     AgentMessageEnqueued,
-    AgentRow,
     AgentVisibilityResult,
     AttentionCounts,
     PendingInbound,
@@ -108,7 +103,6 @@ from scripts.codegen.web_schemas.cluster import (
     SystemStatus,
 )
 from scripts.codegen.web_schemas.inspector import (
-    AgentInspectLive,
     AgentInspectStatistics,
     BackgroundTask,
     BackgroundTaskUnavailable,
@@ -125,17 +119,13 @@ from scripts.codegen.web_schemas.uploads import UploadSendRequest
 _RESPONSE_MODELS: tuple[type[object], ...] = (
     Acceptance,
     ActiveSchedule,
-    AgentCard,
     AgentCost,
-    AgentDirectoryPage,
-    AgentInspectLive,
     AgentInspectStatistics,
-    AgentLineage,
     AgentMachineRow,
     AgentMessageEnqueued,
     AgentRoster,
-    AgentRow,
     AgentStatus,
+    AgentStepsSnapshot,
     AgentVisibilityResult,
     AnswerQuestions,
     AttentionCounts,
@@ -166,12 +156,12 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     LiveHostUsage,
     LiveOperations,
     LiveOperatorAgent,
+    LiveRosterAgent,
     LiveTimelinePage,
     LiveShell,
     LiveSubagent,
     LiveSubscriptionBalances,
     MachineStatus,
-    MeivaWorker,
     MemoryNoteResponse,
     ModelsResponse,
     NodeStatusObservation,

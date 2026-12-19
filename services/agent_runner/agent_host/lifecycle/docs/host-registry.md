@@ -41,6 +41,22 @@ row in host.db; neither rewrites `host.json`. Every managed reservation still na
 `<home>/state/managed-chat-births.json` as its scope, because existing receipts were signed
 over that path. No file exists at that path.
 
+## Conversation lineage
+
+The live web roster follows birth edges through agents absent from its rows.
+An ingress asks peers for the specific missing UUIDs, then returns each row's
+closest roster ancestor in the existing `parent` field. The peer roster
+contract still carries direct birth edges. A peer without the lineage endpoint
+continues to supply its existing roster and direct edges.
+
+The optional `archived_agent_parents` registry document holds original
+child-to-parent UUID pairs from the frozen legacy directory for agents omitted
+from the registry import. Restore only edges missing from the configured and
+managed registry, resolving numeric references with that cut's signed alias
+map. One peer can hold the document. Its host reads the document at startup
+and answers lineage lookups for those UUIDs. Older releases load the same
+database using their explicit list of registry document names.
+
 ## Import at startup
 
 Every Agent Host start runs the import under the instance lock, before it reads the

@@ -9,10 +9,12 @@ from typing import Protocol
 from base.lm.harness import BridgeEvent, HarnessInput, SessionFailed, TurnOrigin, TurnStarted
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.session import BackgroundItem
+from base.lm.harness.delivery import InputPreparation
+from base.lm.harness.session import BackgroundItem, ResumeIdentityMismatchError
 from base.log import logger
 
 from .codex_record import CodexHostRecordError, CodexRecordFloor, capture_codex_record_floor
+from .context_window import ContextWindow, WindowRequest
 from .foreground import (
     ClaudeRateLimitObserver,
     HostHarnessOutcome,
@@ -27,6 +29,7 @@ from .host_turn import (
 )
 from .reply_stream import ProviderReplyDrafts
 from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
+from .window_record import WindowRecord
 from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/host-turn.md
@@ -64,6 +67,8 @@ class HostCodexResident:
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
         self._changed = asyncio.Event()
         self._registration = ProcessSDKRegistration()
+        self._window = ContextWindow(resumed=session_id is not None)
+        self._window_record = WindowRecord()
         self._ended = False
         self._closing = False
         self._submitted = False
@@ -74,6 +79,9 @@ class HostCodexResident:
         try:
             await self._session.start(resume=self.session_id)
             self.session_id = opened_identity(self._session, self.session_id)
+        except ResumeIdentityMismatchError:
+            self._ended = True
+            return HostHarnessOutcome("resume_mismatch", self.session_id)
         except Exception as error:
             logger.opt(exception=error).warning("Codex resident app-server did not start")
             self._ended = True
@@ -136,6 +144,7 @@ class HostCodexResident:
     async def _serve(self) -> None:
         try:
             async for event in self._session.events():
+                await self._window.observe(event, self._session.steer)
                 if self._wanted is not None:
                     self._wanted.put_nowait(event)
                 elif isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
@@ -167,6 +176,8 @@ class HostCodexResident:
         work: ProviderWorkSteps | None = None,
         steering: ProviderChatSteering | None = None,
         observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
+        prepare_input: InputPreparation | None = None,
+        window: WindowRequest | None = None,
     ) -> HostHarnessOutcome:
         del observe_claude_rate_limit
         session_id = self.session_id
@@ -187,8 +198,18 @@ class HostCodexResident:
                 except CodexHostRecordError as error:
                     return HostHarnessOutcome("not_submitted", session_id, str(error))
             self._recorded = True
-            outcome = await self._deliver(input, events, session_id, tools, drafts, work, steering)
+            prepared = await self._window.prepare(
+                input,
+                window,
+                read_compaction=lambda: asyncio.to_thread(
+                    self._window_record.codex_pending, self._home, session_id
+                ),
+            )
+            outcome = await self._deliver(
+                prepared, events, session_id, tools, drafts, work, steering, prepare_input
+            )
         finally:
+            self._window.finish()
             self._wanted = None
             self._changed.set()
         if self._interrupted is not None and outcome.status != "completed":
@@ -204,6 +225,7 @@ class HostCodexResident:
         drafts: ProviderReplyDrafts | None,
         work: ProviderWorkSteps | None,
         steering: ProviderChatSteering | None,
+        prepare_input: InputPreparation | None,
     ) -> HostHarnessOutcome:
         observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
         submitted = False
@@ -212,7 +234,7 @@ class HostCodexResident:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
             submitted = self._submitted = True
-            return entry
+            return entry if prepare_input is None else prepare_input(entry)
 
         try:
             await self._session.deliver((prepare(input),))

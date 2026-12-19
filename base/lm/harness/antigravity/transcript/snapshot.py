@@ -26,6 +26,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     unbound_inputs,
     verified_bound_inputs,
 )
+from base.lm.harness.antigravity.transcript.paths import cli_record_root, record_paths
 from base.lm.harness.events import ProviderRecordProjection
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, RecordPrefix
 
@@ -62,21 +63,14 @@ async def read_startup_prefix(
             cancelled.set()
 
 
+def transcript_paths(conversation_id: str, *, home: Path | None = None) -> tuple[Path, Path]:
+    return record_paths(cli_record_root(resolve_user_home(home)), conversation_id)
+
+
 def transcript_path(conversation_id: str, *, home: Path | None = None) -> Path | None:
-    log_dir = (
-        resolve_user_home(home)
-        / ".gemini"
-        / "antigravity-cli"
-        / "brain"
-        / conversation_id
-        / ".system_generated"
-        / "logs"
+    return next(
+        (path for path in transcript_paths(conversation_id, home=home) if path.is_file()), None
     )
-    for filename in ("transcript_full.jsonl", "transcript.jsonl"):
-        path = log_dir / filename
-        if path.is_file():
-            return path
-    return None
 
 
 @dataclass(frozen=True, slots=True)

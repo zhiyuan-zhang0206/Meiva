@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
@@ -45,6 +46,7 @@ from .operator_wire import (
     MAX_OPERATOR_REQUEST,
     OPERATOR_AGENTS_PATH,
     OPERATOR_DIRECTORY_PATH,
+    OPERATOR_LINEAGE_PATH,
     OPERATOR_PEER_PATH,
     OPERATOR_ROSTER_PATH,
 )
@@ -208,13 +210,16 @@ async def serve_peer_worker(
         ),
         None
         if operator is None
-        else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
+        else PeerRoute(OPERATOR_PEER_PATH, operator.receive, RESTART_REQUEST_LIMIT),
         None
         if operator is None
         else PeerRoute(OPERATOR_DIRECTORY_PATH, operator.receive_directory, MAX_OPERATOR_REQUEST),
         None
         if operator is None
         else PeerRoute(OPERATOR_ROSTER_PATH, operator.receive_roster, MAX_OPERATOR_REQUEST),
+        None
+        if operator is None
+        else PeerRoute(OPERATOR_LINEAGE_PATH, operator.receive_lineage, MAX_OPERATOR_REQUEST),
         None
         if operator is None
         else PeerRoute(OPERATOR_AGENTS_PATH, operator.receive_agents, MAX_OPERATOR_REQUEST),

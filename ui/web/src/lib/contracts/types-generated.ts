@@ -42,40 +42,6 @@ export interface components {
             action: "advance_chat_seen";
             up_to_id: string;
         };
-        AgentAvailability: {
-            reason: components["schemas"]["AvailabilityReason"];
-            observed_at: string;
-            evidence_at?: string | null;
-        };
-        AgentCard: {
-            agent_id: number;
-            spawner: string;
-            fork_source_agent_id: number | null;
-            display_to_user: boolean;
-            active_schedules_count: number;
-            active_shells_count: number;
-            active_workers_count: number;
-            status: components["schemas"]["AgentStatus"];
-            harness: components["schemas"]["Harness"];
-            capabilities: components["schemas"]["HarnessCapabilities"];
-            spawned_at: string;
-            last_active_at: string;
-            last_inbound_at: string;
-            label: string | null;
-            machine: string;
-            supports_vision: boolean | null;
-            llm_model: string | null;
-            reasoning_effort: string | null;
-            liveness_state: components["schemas"]["LivenessState"];
-            availability?: components["schemas"]["AgentAvailability"] | null;
-            observation: components["schemas"]["AgentObservation"];
-            has_pending_question: boolean;
-            has_unread_user_messages: boolean;
-            harness_exit_code?: number | null;
-            harness_exit_at?: string | null;
-            agent_uuid?: string | null;
-            manual_unread_revision?: string | null;
-        };
         AgentCost: {
             cost_usd: number;
             cost_usd_api: number;
@@ -91,63 +57,11 @@ export interface components {
             tokens_reasoning: number;
             cache_hit_pct: number | null;
         };
-        AgentDirectoryCard: {
-            agent_id: number;
-            spawner: string;
-            fork_source_agent_id: number | null;
-            display_to_user: boolean;
-            active_schedules_count: number;
-            active_shells_count: number;
-            active_workers_count: number;
-            status: components["schemas"]["AgentStatus"];
-            harness: components["schemas"]["Harness"];
-            capabilities: components["schemas"]["HarnessCapabilities"];
-            spawned_at: string;
-            last_active_at: string;
-            last_inbound_at: string;
-            label: string | null;
-            machine: string;
-            supports_vision: boolean | null;
-            llm_model: string | null;
-            reasoning_effort: string | null;
-            liveness_state: components["schemas"]["LivenessState"];
-            availability?: components["schemas"]["AgentAvailability"] | null;
-            observation: components["schemas"]["AgentObservation"];
-            has_pending_question: boolean;
-            has_unread_user_messages: boolean;
-            harness_exit_code?: number | null;
-            harness_exit_at?: string | null;
-            permanent_reject_streak: number;
-            last_permanent_reject_reason?: string | null;
-        };
-        AgentDirectoryPage: {
-            agents: components["schemas"]["AgentDirectoryCard"][];
-            next_cursor: number | null;
-        };
-        AgentInspectLive: {
-            agent_id: number;
-            machine: string;
-            status: string;
-            liveness_state: components["schemas"]["LivenessState"];
-            last_probe_at?: string | null;
-            observation?: components["schemas"]["AgentObservation"] | null;
-            spawned_at: string;
-            background_work: components["schemas"]["InspectorBackgroundWork"];
-            schedules?: components["schemas"]["InspectorScheduleInfo"][];
-            config_overlay: {
-                [key: string]: unknown;
-            };
-        };
         AgentInspectStatistics: {
             agent_id: number;
             window_hours?: components["schemas"]["StatsWindowHours"] | null;
             applied_window_hours?: number | null;
             cost: components["schemas"]["AgentCost"];
-        };
-        AgentLineage: {
-            agent_id: number;
-            spawner: string;
-            fork_source_agent_id: number | null;
         };
         AgentMachineRow: {
             name: string;
@@ -160,53 +74,16 @@ export interface components {
             inbound_id?: number | null;
             duplicate: boolean;
         };
-        AgentObservation: {
-            machine_probe_at?: string | null;
-            machine_probe_valid_until?: string | null;
-            runtime_host: "unknown";
-        };
         AgentRoster: {
-            agents: components["schemas"]["AgentCard"][];
-            ancestors: components["schemas"]["AgentLineage"][];
-            nodes?: {
-                [key: string]: components["schemas"]["RosterNodeState"];
-            } | null;
-        };
-        AgentRow: {
-            agent_id: number;
-            display_to_user: boolean;
-            spawner: string;
-            fork_source_agent_id: number | null;
-            fork_source_checkpoint_id: string | null;
-            status: components["schemas"]["AgentStatus"];
-            harness: components["schemas"]["Harness"];
-            capabilities: components["schemas"]["HarnessCapabilities"];
-            spawned_at: string;
-            last_active_at: string;
-            last_inbound_at: string;
-            label: string | null;
-            machine: string;
-            supports_vision: boolean | null;
-            llm_model?: string | null;
-            reasoning_effort?: string | null;
-            config_overlay?: {
-                [key: string]: unknown;
-            } | null;
-            liveness_state: components["schemas"]["LivenessState"];
-            last_probe_at: string | null;
-            last_launch_attempt_id?: string | null;
-            availability?: components["schemas"]["AgentAvailability"] | null;
-            observation?: components["schemas"]["AgentObservation"] | null;
-            questions_awaiting_response: components["schemas"]["OpenQuestion"][];
-            has_unread_user_messages: boolean;
-            harness_exit_code?: number | null;
-            harness_exit_at?: string | null;
-            last_turn_fatal_at?: string | null;
-            last_turn_fatal_reason?: string | null;
-            permanent_reject_streak: number;
-            last_permanent_reject_reason?: string | null;
+            agents: components["schemas"]["LiveRosterAgent"][];
+            incomplete_nodes: string[];
         };
         AgentStatus: "running" | "idling";
+        AgentStepsSnapshot: {
+            steps: components["schemas"]["StepItem"][];
+            updated_at: string | null;
+            max_visible_items: number;
+        };
         AgentVisibilityResult: {
             display_to_user: boolean;
             supported: boolean;
@@ -230,7 +107,6 @@ export interface components {
             client_id: string;
             agent_id: number | null;
         };
-        AvailabilityReason: "unknown" | "host_unavailable" | "awaiting_admission" | "admitted" | "launch_unreachable" | "launch_rejected" | "launch_unknown";
         BackgroundTask: {
             task_id: string;
             kind: "shell";
@@ -445,11 +321,6 @@ export interface components {
             width: number;
             height: number;
         };
-        InspectorBackgroundWork: {
-            tasks: components["schemas"]["BackgroundTask"][];
-            meiva_workers?: components["schemas"]["MeivaWorker"][];
-            shells_available: boolean;
-        };
         InspectorScheduleInfo: {
             id?: number | null;
             external_id?: string | null;
@@ -529,27 +400,51 @@ export interface components {
             node: components["schemas"]["LiveNodeID"];
             capabilities: components["schemas"]["LiveOperations"];
             alias?: string | null;
-            label?: string | null;
+            label?: components["schemas"]["_DisplayText"] | null;
             status?: ("running" | "idling") | null;
             chat_view?: components["schemas"]["ChatViewState"] | null;
             active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
             host_model?: components["schemas"]["LiveHostModel"] | null;
             subagents?: components["schemas"]["LiveSubagent"][] | null;
             shells?: components["schemas"]["LiveShell"][] | null;
-            worker_observations?: components["schemas"]["WorkerObservation"][] | null;
             active_shells_count: number;
             active_workers_count?: number | null;
             parent?: components["schemas"]["LiveAgentParent"] | null;
-            worker?: components["schemas"]["LiveSubagent"] | null;
             kind?: ("cluster" | "external") | null;
-            client_name?: string | null;
             last_seen_at?: string | null;
+            llm_model?: components["schemas"]["_DisplayText"] | null;
+            reasoning_effort?: components["schemas"]["_DisplayText"] | null;
+            spawned_at?: string | null;
+            worker?: components["schemas"]["LiveSubagent"] | null;
+            worker_observations?: components["schemas"]["WorkerObservation"][] | null;
         };
         LivePriorMessage: {
             id: string;
             role: "user" | "assistant";
             content: string;
             created_at: string;
+        };
+        LiveRosterAgent: {
+            agent: string;
+            harness: components["schemas"]["_RosterHarness"];
+            node: components["schemas"]["LiveNodeID"];
+            capabilities: components["schemas"]["LiveOperations"];
+            alias: string | null;
+            label?: components["schemas"]["_DisplayText"] | null;
+            status?: ("running" | "idling" | "online") | null;
+            chat_view?: components["schemas"]["ChatViewState"] | null;
+            active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
+            host_model?: components["schemas"]["LiveHostModel"] | null;
+            subagents?: components["schemas"]["LiveSubagent"][] | null;
+            shells?: components["schemas"]["LiveShell"][] | null;
+            active_shells_count: number;
+            active_workers_count?: number | null;
+            parent?: components["schemas"]["LiveAgentParent"] | null;
+            kind?: ("cluster" | "external") | null;
+            last_seen_at?: string | null;
+            llm_model?: components["schemas"]["_DisplayText"] | null;
+            reasoning_effort?: components["schemas"]["_DisplayText"] | null;
+            spawned_at?: string | null;
         };
         LiveShell: {
             task_id: string;
@@ -571,7 +466,7 @@ export interface components {
             alias?: string | null;
             label?: string | null;
             status: "running" | "idling";
-            harness: components["schemas"]["Harness"];
+            harness: components["schemas"]["_RosterHarness"];
             node: string;
             model?: string | null;
             started_at?: string | null;
@@ -653,7 +548,6 @@ export interface components {
             image_captions?: string[] | null;
             sdk_calls?: components["schemas"]["SdkCall"][] | null;
         };
-        LivenessState: "online" | "offline" | "unknown";
         MachineStatus: {
             name: string;
             serve_gateway: boolean;
@@ -685,19 +579,6 @@ export interface components {
         MarkChatUnread: {
             operation_key: string;
             action: "mark_chat_unread";
-        };
-        MeivaWorker: {
-            id?: number | null;
-            external_id?: string | null;
-            source: "platform" | "harness";
-            label: string | null;
-            status: components["schemas"]["AgentStatus"];
-            harness: components["schemas"]["Harness"];
-            last_active_at?: string | null;
-            started_at?: string | null;
-            active_shells_count: number;
-            active_schedules_count: number;
-            active_workers_count: number;
         };
         MemoryNoteResponse: {
             path: string;
@@ -878,10 +759,6 @@ export interface components {
             battery_power?: ("ac" | "battery") | null;
             battery_charging?: boolean | null;
             battery_remaining_min?: number | null;
-        };
-        RosterNodeState: {
-            watermark: string | null;
-            liveness_state: components["schemas"]["LivenessState"];
         };
         RuntimeAttachmentBody: {
             type: "attachment";
@@ -1097,6 +974,11 @@ export interface components {
             cache_hit_pct: number | null;
         };
         StatsWindowHours: 0 | 1 | 6 | 24 | 72 | 168 | 720;
+        StepItem: {
+            title: string;
+            status: "pending" | "in_progress" | "done" | "skipped";
+            status_changed_at: string;
+        };
         SubscriptionAccountID: string;
         SubscriptionBalance: {
             account: components["schemas"]["SubscriptionAccountID"];
@@ -1226,6 +1108,7 @@ export interface components {
             modified_at: string;
         };
         _DisplayText: string;
+        _RosterHarness: string;
     };
     responses: never;
     parameters: never;

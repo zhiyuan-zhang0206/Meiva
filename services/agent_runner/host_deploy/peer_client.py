@@ -15,7 +15,15 @@ from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import ReleaseRecord
 
-from .contracts import Clock, HostLayout, Monotonic, Sleep, SubprocessRunner
+from .contracts import (
+    AWAITING_COMMIT,
+    Clock,
+    HostLayout,
+    Monotonic,
+    Sleep,
+    SubprocessRunner,
+    rollback_run_id,
+)
 from .deploy_timings import StageRecorder
 from .fs_ops import prune_backups
 from .git_store import BundleInfo, StagedBundles, stage_controller_git_bundles
@@ -24,6 +32,7 @@ from .wire import (
     DEPLOY_DECIDE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
+    DeployAction,
     DeployActionRequest,
     DeployPrepareRequest,
     ReleaseAnnouncement,
@@ -35,8 +44,6 @@ from .wire import (
 
 _log = logging.getLogger(__name__)
 _TERMINAL_STATUSES = frozenset({"active", "rolled_back", "failed", "rolled_back_manual"})
-# An activation that is healthy and holds for the controller's commit reports this phase.
-AWAITING_COMMIT = "awaiting_commit"
 
 
 def _terminal(doc: dict[str, object]) -> bool:
@@ -253,6 +260,29 @@ def activate_and_wait_via_peer(
         )
 
 
+def status_via_peer(
+    *,
+    client: httpx.Client,
+    controller: PeerControllerConfig,
+    target_host: str,
+    target_peer_url: str,
+    release_id: str,
+    clock: Clock,
+    mint_nonce: Callable[[], str],
+) -> dict[str, object]:
+    signed = _signed_action(
+        controller, target_host, "status", release_id, clock=clock, mint_nonce=mint_nonce
+    )
+    return _post_json(
+        client,
+        f"{target_peer_url.rstrip('/')}{DEPLOY_STATUS_PATH}",
+        signed.model_dump_json().encode("utf-8"),
+        bearer_token=controller.bearer_token,
+        peer_host=controller.node,
+        timeout_s=5.0,
+    )
+
+
 def decide_via_peer(
     *,
     client: httpx.Client,
@@ -260,7 +290,7 @@ def decide_via_peer(
     target_host: str,
     target_peer_url: str,
     release_id: str,
-    decision: Literal["commit", "rollback"],
+    decision: Literal["commit", "rollback", "rollback_committed", "prune"],
     budget_s: float,
     clock: Clock,
     monotonic: Monotonic,
@@ -268,35 +298,63 @@ def decide_via_peer(
     mint_nonce: Callable[[], str],
     poll_s: float = 0.5,
     recorder: StageRecorder | None = None,
+    drain_timeout_s: float = 120.0,
+    health_timeout_s: float = 30.0,
+    web_health_timeout_s: float = 30.0,
 ) -> dict[str, object]:
-    """Send the fleet's commit or rollback to a target and poll until its status is terminal."""
+    """Send a fleet command and read the result independently of commit or rollback delivery."""
     base = target_peer_url.rstrip("/")
     signed = _signed_action(
-        controller, target_host, decision, release_id, clock=clock, mint_nonce=mint_nonce
+        controller,
+        target_host,
+        decision,
+        release_id,
+        clock=clock,
+        mint_nonce=mint_nonce,
+        drain_timeout_s=drain_timeout_s,
+        health_timeout_s=health_timeout_s,
+        web_health_timeout_s=web_health_timeout_s,
     )
     with _scope(recorder, decision, target=target_host):
-        _ = _post_json(
-            client,
-            f"{base}{DEPLOY_DECIDE_PATH}",
-            signed.model_dump_json().encode("utf-8"),
-            bearer_token=controller.bearer_token,
-            peer_host=controller.node,
-            timeout_s=30.0,
-        )
+        try:
+            reply = _post_json(
+                client,
+                f"{base}{DEPLOY_DECIDE_PATH}",
+                signed.model_dump_json().encode("utf-8"),
+                bearer_token=controller.bearer_token,
+                peer_host=controller.node,
+                timeout_s=budget_s if decision == "prune" else 30.0,
+            )
+        except (httpx.HTTPError, ConnectionError, RuntimeError) as exc:
+            if decision == "prune" or (
+                decision == "rollback_committed"
+                and isinstance(exc, (PeerHTTPStatusError, RuntimeError))
+            ):
+                raise
+            _log.warning("Could not confirm %s delivery to %s: %s", decision, target_host, exc)
+        else:
+            if decision == "prune":
+                return reply
         return _poll_terminal_status(
             client=client,
             controller=controller,
             target_host=target_host,
             base=base,
-            release_id=release_id,
+            release_id=rollback_run_id(release_id)
+            if decision == "rollback_committed"
+            else release_id,
             budget_s=budget_s,
             clock=clock,
             monotonic=monotonic,
             sleep=sleep,
             mint_nonce=mint_nonce,
             poll_s=poll_s,
-            done=_terminal,
+            done=_terminal_or_staged if decision == "rollback" else _terminal,
         )
+
+
+def _terminal_or_staged(doc: dict[str, object]) -> bool:
+    return _terminal(doc) or doc.get("status") == "staged"
 
 
 def deploy_target_via_peer(
@@ -387,7 +445,7 @@ def _bundle_fetch_seconds(stages: object) -> list[float]:
 def _signed_action(
     controller: PeerControllerConfig,
     target_host: str,
-    action: Literal["activate", "status", "commit", "rollback"],
+    action: DeployAction,
     release_id: str,
     *,
     clock: Clock,
@@ -432,17 +490,15 @@ def _poll_terminal_status(
 ) -> dict[str, object]:
     deadline = monotonic() + budget_s
     while True:
-        signed_status = _signed_action(
-            controller, target_host, "status", release_id, clock=clock, mint_nonce=mint_nonce
-        )
         try:
-            doc = _post_json(
-                client,
-                f"{base}{DEPLOY_STATUS_PATH}",
-                signed_status.model_dump_json().encode("utf-8"),
-                bearer_token=controller.bearer_token,
-                peer_host=controller.node,
-                timeout_s=5.0,
+            doc = status_via_peer(
+                client=client,
+                controller=controller,
+                target_host=target_host,
+                target_peer_url=base,
+                release_id=release_id,
+                clock=clock,
+                mint_nonce=mint_nonce,
             )
             if done(doc):
                 return doc

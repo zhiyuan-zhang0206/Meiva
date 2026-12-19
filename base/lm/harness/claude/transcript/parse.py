@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TypedDict
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.claude.delivery import harness_cause
+from base.lm.harness.claude.delivery import harness_cause, key_uuid
 from base.lm.harness.events import Usage
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
@@ -28,6 +28,7 @@ from base.lm.harness.session.transcript.entries import (
     ToolStatus,
     TurnEnd,
 )
+from base.lm.system_note import window_note_key
 
 # meiva:note
 # Claude Code's transcript, read into the shared entry vocabulary. One row in, entries out; the only state
@@ -250,6 +251,24 @@ def _system(row: _Row, raw: Mapping[str, object]) -> tuple[AnyEntry, ...]:
             detail=detail,
         ),
     )
+
+
+def next_submitted_input(entries: Sequence[AnyEntry], opening_key: str) -> HumanInput | None:
+    return next(
+        (
+            entry
+            for entry in entries
+            if isinstance(entry, HumanInput) and not _is_harness_context(entry, opening_key)
+        ),
+        None,
+    )
+
+
+def _is_harness_context(entry: HumanInput, opening_key: str) -> bool:
+    if entry.absorbed_report:
+        return True
+    key = window_note_key(opening_key, entry.text)
+    return entry.joined_running_turn and key is not None and entry.wire_id == key_uuid(key)
 
 
 def _attachment(

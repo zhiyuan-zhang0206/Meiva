@@ -2,18 +2,36 @@ from __future__ import annotations
 
 import json
 import logging
+import plistlib
 import re
 import threading
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter
 
-from base.native_process.loaded_commit import RELEASE_RECORD
+from base.cluster.authority.peer_contract.tests.signing import (
+    CLUSTER,
+    KEYS,
+    public_key,
+    signed_membership,
+    verify_document,
+)
+from base.cluster.authority.peer_contract.trust import NodeKey
+from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from services.agent_runner.host_deploy import deploy_prune, deploy_timings
-from services.agent_runner.host_deploy.contracts import ActivateSpec, DeployResult, HostLayout
+from services.agent_runner.host_deploy.config import LocalDeployConfig
+from services.agent_runner.host_deploy.contracts import (
+    ActivateSpec,
+    DeployResult,
+    HostLayout,
+    SubprocessRunner,
+    deploy_decision_path,
+    rollback_run_id,
+)
 from services.agent_runner.host_deploy.deploy_inputs import (
     backend_lock_digest,
     read_input_marker,
@@ -35,8 +53,10 @@ from services.agent_runner.host_deploy.launchd import (
     graceful_restart_launchd_service,
     reap_stale_deploy_plists,
 )
+from services.agent_runner.host_deploy.peer_routes import PeerDeployService
 from services.agent_runner.host_deploy.plist import deploy_plist_label
-from services.agent_runner.host_deploy.updater import run_transient_update
+from services.agent_runner.host_deploy.updater import load_activate_spec, run_transient_update
+from services.agent_runner.host_deploy.wire import DeployActionRequest, sign_deploy_action
 
 # A legacy host.json roster: the deployer reads the active Agents from it before the import.
 _NODE_JSON = '{"node":"mini","agents":[{"agent":"0190a000-0000-7000-8000-000000000001"}]}'
@@ -204,7 +224,7 @@ def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
     assert first is not None and backend_lock_digest(root) != first
 
 
-# --- activate: post-active prune, concurrent legs, unchanged web -----------------------------
+# --- activate: post-active prune and full release cutover -----------------------------
 
 
 def _seed_release(layout: HostLayout, rel: str, commit: str, *, pool: str | None = None) -> None:
@@ -226,7 +246,12 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
     agents.mkdir(parents=True, exist_ok=True)
     plist = agents / "deploy.plist"
     _ = plist.write_bytes(b"<plist/>")
-    for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
+    for label in (
+        "io.meiva.host.mini",
+        "io.meiva.web.mini",
+        "io.meiva.host.mini.sidecar.browser",
+        "io.meiva.host.mini.sidecar.browser-mcp",
+    ):
         _ = (agents / f"{label}.plist").write_text("", encoding="utf-8")
     cfg = home / "node.json"
     _ = cfg.write_text(_NODE_JSON, encoding="utf-8")
@@ -248,6 +273,8 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
         plist_path=str(plist),
         keep_releases=1,
         force=force,
+        health_timeout_s=0.5,
+        web_health_timeout_s=0.5,
         darwin=False,
     )
 
@@ -263,17 +290,152 @@ def _activate_env(tmp_path: Path) -> HostLayout:
     return layout
 
 
-def _not_running_run(calls: list[list[str]]):
+def _launchd_run(
+    calls: list[list[str]], layout: HostLayout, *, stale_web: bool = False
+) -> SubprocessRunner:
+    pids: dict[str, int] = {}
+    web_roots: dict[int, Path] = {}
+
     def run(
         args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        del cwd
         calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
-            return 0, "\tstate = not running\n"
+            pid = pids.get(args[2])
+            return (0, f"state = running\npid = {pid}\n") if pid else (113, "")
+        if args[:2] == ["launchctl", "bootout"]:
+            _ = pids.pop(args[2], None)
+        if args[:2] == ["launchctl", "bootstrap"]:
+            label = Path(args[3]).stem
+            pid = len(calls)
+            pids[f"gui/501/{label}"] = pid
+            if label == "io.meiva.web.mini":
+                release = layout.current_link.resolve()
+                if stale_web and release.name == "rel-new":
+                    release = layout.releases_dir / "rel-old"
+                web_roots[pid] = release / "ui" / "web"
+        if args[0] == "kill":
+            return 1, ""
+        if args[0] == "/usr/sbin/lsof":
+            if "-d" in args:
+                return 0, f"n{web_roots[int(args[4])]}\n"
+            return 0, "n127.0.0.1:8290\n"
         return 0, ""
 
     return run
+
+
+@pytest.mark.parametrize("previous_web_healthy", [True, False])
+async def test_peer_rollback_uses_committed_updater_and_verifies_previous_web(
+    tmp_path: Path, previous_web_healthy: bool
+) -> None:
+    layout = _activate_env(tmp_path)
+    spec = _spec(tmp_path)
+    current = layout.releases_dir / "rel-new"
+    previous = layout.releases_dir / "rel-prev"
+    (current / "services").mkdir()
+    (current / ".venv" / "bin").mkdir()
+    (current / ".venv" / "bin" / "python").touch()
+    for release, digit in ((current, "2"), (previous, "1")):
+        record = ReleaseRecord(
+            commit=digit * 40, code_version=int(digit), committed_at=_NOW.isoformat()
+        )
+        _ = (release / RELEASE_RECORD).write_text(record.to_json())
+    atomic_symlink(layout.current_link, current)
+    atomic_symlink(layout.previous_link, previous)
+    status_path = layout.deploy_runs_dir / "rel-new.json"
+    write_deploy_status(
+        status_path,
+        DeployResult("rel-new", "active", str(current), str(previous), None, "committed"),
+        now=_NOW,
+        extra={"ok": True},
+    )
+    trust = verify_document(
+        signed_membership(
+            nodes=(
+                NodeKey("air", public_key(KEYS["air"])),
+                NodeKey("mini", public_key(KEYS["mini"])),
+            )
+        )
+    )
+    calls: list[list[str]] = []
+    run = _launchd_run(calls, layout)
+    peer = PeerDeployService(
+        host_home=layout.host_home,
+        config_path=Path(spec.config_path),
+        user_home=Path(spec.user_home),
+        local_node=spec.node_name,
+        port=spec.port,
+        uid=spec.uid,
+        darwin=False,
+        deploy_config=LocalDeployConfig(
+            python_bin=Path("/usr/local/bin/python3.12"),
+            uv_bin=Path("/usr/local/bin/uv"),
+            node_bin=Path("/usr/local/bin/node"),
+            pnpm_bin=Path("/usr/local/bin/pnpm"),
+            host_label=spec.host_label,
+            web_label=spec.web_label,
+            keep_releases=1,
+            controller_nodes=("air",),
+        ),
+        read_trust=lambda: trust,
+        clock=lambda: _NOW,
+        mint_nonce=lambda: "unused-nonce",
+        run_subprocess=run,
+    )
+    req = DeployActionRequest(
+        cluster=CLUSTER,
+        target_node="mini",
+        action="rollback_committed",
+        release_id="rel-new",
+        source_node="air",
+        issued_at_ms=int(_NOW.timestamp() * 1000),
+        nonce="rollback-test-1",
+        force=True,
+        health_timeout_s=0.5,
+        web_health_timeout_s=0.5,
+    )
+    signed = sign_deploy_action(req, KEYS["air"].sign, signer_kind="node", signer_node="air")
+    reply = await peer.handle_decide(signed.model_dump_json().encode())
+    assert reply[0] == 200, reply[1]
+    run_id = rollback_run_id("rel-new")
+    label = deploy_plist_label("mini", run_id)
+    agents_dir = Path(spec.user_home) / "Library" / "LaunchAgents"
+    plist_path = agents_dir / f"{label}.plist"
+    plist = _OBJ.validate_python(plistlib.loads(plist_path.read_bytes()))
+    assert _OBJ.validate_python(plist["EnvironmentVariables"])["PYTHONPATH"] == str(current)
+    scheduled = load_activate_spec(layout.deploy_runs_dir / f"{run_id}.spec.json")
+    assert scheduled.rollback_from == "rel-new" and scheduled.release_id == "rel-prev"
+    assert (
+        reap_stale_deploy_plists(
+            host_home=layout.host_home,
+            user_home=Path(spec.user_home),
+            node="mini",
+            uid=501,
+            run_subprocess=run,
+        )
+        == ()
+    )
+
+    def probe_web(url: str, _timeout: float) -> bool:
+        assert url == "http://127.0.0.1:8290/login"
+        return previous_web_healthy or layout.current_link.resolve() == current
+
+    result = run_transient_update(
+        scheduled,
+        clock=lambda: _NOW,
+        monotonic=_Ticker(),
+        sleep=lambda _s: None,
+        run_subprocess=run,
+        probe_health=lambda _u, _t: (True, "1" * 40),
+        probe_url=probe_web,
+    )
+    doc = read_deploy_status(layout.deploy_runs_dir / f"{run_id}.json")
+    assert doc is not None and not doc["prune_pending"] and doc["status"] == result.status
+    assert result.release_id == run_id
+    assert result.status == ("rolled_back" if previous_web_healthy else "failed")
+    assert layout.current_link.resolve() == (previous if previous_web_healthy else current)
+    assert (layout.releases_dir / "rel-old").is_dir()
 
 
 def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path: Path) -> None:
@@ -282,13 +444,13 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
     status_path = layout.deploy_runs_dir / "rel-new.json"
     observed: dict[str, object] = {}
 
-    def spying(s: ActivateSpec, lay: HostLayout) -> dict[str, list[str]]:
+    def spying(release_id: str, keep: int, lay: HostLayout) -> dict[str, list[str]]:
         doc = read_deploy_status(status_path)
         assert doc is not None
         observed["status_at_prune_start"] = doc["status"]
         observed["pending"] = doc["prune_pending"]
         observed["stage_names"] = {x["name"] for x in _stages_of(doc)}
-        return deploy_prune.prune_superseded(s, lay)
+        return deploy_prune.prune_superseded(release_id, keep, lay)
 
     calls: list[list[str]] = []
     res = run_transient_update(
@@ -296,7 +458,7 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
         clock=lambda: _NOW,
         monotonic=_Ticker(),
         sleep=lambda _s: None,
-        run_subprocess=_not_running_run(calls),
+        run_subprocess=_launchd_run(calls, layout),
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
         prune=spying,
@@ -331,7 +493,7 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
     layout = _activate_env(tmp_path)
     spec = _spec(tmp_path)
 
-    def explode(_s: ActivateSpec, _l: HostLayout) -> dict[str, list[str]]:
+    def explode(_release_id: str, _keep: int, _l: HostLayout) -> dict[str, list[str]]:
         raise OSError("disk gone")
 
     res = run_transient_update(
@@ -339,7 +501,7 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
         clock=lambda: _NOW,
         monotonic=_Ticker(),
         sleep=lambda _s: None,
-        run_subprocess=_not_running_run([]),
+        run_subprocess=_launchd_run([], layout),
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
         prune=explode,
@@ -405,6 +567,7 @@ def _activate(
     posts: list[tuple[str, dict[str, object]]] | None = None,
     post_status: int = 200,
     probe_url_ok: bool = True,
+    stale_web: bool = False,
     post_body: dict[str, object] | None = None,
 ) -> tuple[DeployResult, list[list[str]], dict[str, object], HostLayout]:
     layout = _activate_env(tmp_path)
@@ -423,9 +586,9 @@ def _activate(
         clock=lambda: _NOW,
         monotonic=_Ticker(),
         sleep=lambda _s: None,
-        run_subprocess=_not_running_run(calls),
+        run_subprocess=_launchd_run(calls, layout, stale_web=stale_web),
         probe_health=lambda _u, _t: (True, "n" * 40),
-        probe_url=lambda _u, _t: probe_url_ok,
+        probe_url=lambda _u, _t: probe_url_ok or layout.current_link.resolve().name == "rel-prev",
         http_post=post,
         diff_paths=lambda *_a, **_k: changed,
     )
@@ -438,18 +601,37 @@ def _launchctl_labels(calls: list[list[str]]) -> set[str]:
     return {arg for c in calls if c[0] == "launchctl" for arg in c if "io.meiva" in arg}
 
 
-def test_web_only_change_restarts_only_web_with_zero_host_downtime(tmp_path: Path) -> None:
+def test_release_marker_only_change_restarts_every_release_service(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
-    res, calls, doc, layout = _activate(tmp_path, changed=("ui/web/app.ts",), posts=posts)
+    res, calls, doc, layout = _activate(tmp_path, changed=(".meiva-release.json",), posts=posts)
     assert res.status == "active"
-    assert doc["restarted_services"] == ["web"] and doc["skipped_services"] == ["host"]
-    assert doc["host_downtime_external_s"] == 0.0 and doc["host_downtime_internal_s"] == 0.0
-    assert "gui/501/io.meiva.host.mini" not in _launchctl_labels(calls)
-    assert "gui/501/io.meiva.web.mini" in _launchctl_labels(calls)
-    assert posts == []  # no quiesce for a host that is not restarted
-    names = {s["name"] for s in _stages_of(doc)}
-    assert "backup" not in names and "quiesce" not in names
-    assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
+    assert doc["restarted_services"] == ["host", "web", "browser", "browser-mcp"]
+    assert doc["changed_paths_count"] == 1
+    for label in (
+        "host.mini",
+        "web.mini",
+        "host.mini.sidecar.browser",
+        "host.mini.sidecar.browser-mcp",
+    ):
+        assert ["launchctl", "bootout", f"gui/501/io.meiva.{label}"] in calls
+    assert posts[0][0] == "http://127.0.0.1:18281/host-local/quiesce"
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-new"
+
+
+def test_stale_web_rolls_back_every_service_even_if_http_would_return_200(tmp_path: Path) -> None:
+    res, calls, doc, layout = _activate(tmp_path, changed=(), stale_web=True)
+    assert res.status == "rolled_back" and doc["ok"] is False
+    assert "did not serve /login from rel-new with HTTP 200" in res.message
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
+    assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
+    for label in (
+        "host.mini",
+        "web.mini",
+        "host.mini.sidecar.browser",
+        "host.mini.sidecar.browser-mcp",
+    ):
+        assert ["launchctl", "bootout", f"gui/501/io.meiva.{label}"] in calls
+    assert calls.count(["launchctl", "bootout", "gui/501/io.meiva.web.mini"]) == 2
 
 
 def test_host_change_quiesces_backs_up_and_reports_internal_downtime(tmp_path: Path) -> None:
@@ -499,3 +681,44 @@ def test_iso_timestamps_from_quiesce_endpoint_give_internal_downtime(tmp_path: P
     )
     assert res.status == "active"
     assert doc["host_downtime_internal_s"] == 2.5
+
+
+def test_unhealthy_web_waiter_reports_health_but_waits_for_controller_rollback(
+    tmp_path: Path,
+) -> None:
+    layout = _activate_env(tmp_path)
+    spec = replace(_spec(tmp_path), commit_timeout_s=30.0)
+    elapsed = 0.0
+    target_probes = 0
+    waiting_samples: list[object] = []
+
+    def probe_web(_url: str, _timeout: float) -> bool:
+        nonlocal target_probes
+        if layout.current_link.resolve().name != "rel-new":
+            return True
+        target_probes += 1
+        return target_probes == 1
+
+    def sleep(secs: float) -> None:
+        nonlocal elapsed
+        elapsed += secs
+        doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
+        assert doc is not None and doc["phase"] == "awaiting_commit"
+        assert layout.current_link.resolve().name == "rel-new"
+        waiting_samples.append(doc["healthy"])
+        if len(waiting_samples) == 4:
+            _ = deploy_decision_path(layout, "rel-new").write_text("rollback")
+
+    result = run_transient_update(
+        spec,
+        clock=lambda: _NOW,
+        monotonic=lambda: elapsed,
+        sleep=sleep,
+        run_subprocess=_launchd_run([], layout),
+        probe_health=lambda _u, _t: (True, "n" * 40),
+        probe_url=probe_web,
+    )
+    assert waiting_samples == [False] * 4
+    assert result.status == "rolled_back" and "controller rolled the fleet back" in result.message
+    assert layout.current_link.resolve().name == "rel-prev"
+    assert (layout.releases_dir / "rel-old").is_dir()

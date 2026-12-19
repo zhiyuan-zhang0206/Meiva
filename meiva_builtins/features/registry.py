@@ -28,3 +28,8 @@ def builtin_registry() -> ExtensionRegistry:
             ("meiva_to_user", to_user_runtime.contribute()),
         )
     )
+
+
+def native_memory_context() -> ExtensionRegistry:
+    """The native host graph's memory contributions for each context window."""
+    return ExtensionRegistry(features=(("meiva_memory", memory_runtime.standing_context()),))

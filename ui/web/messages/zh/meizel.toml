@@ -1,0 +1,4 @@
+exports = ["deploy.json"]
+
+[purity]
+"." = "strict"

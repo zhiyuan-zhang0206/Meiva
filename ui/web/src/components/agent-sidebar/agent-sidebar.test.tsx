@@ -1,3 +1,4 @@
+import { readLiveRosterResult } from "@/lib/transport/host/live-wire";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -118,7 +119,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6942", "2697", "405"]);
   expect(screen.getByRole("button", { name: "#405 · Studio" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "1 active sub-agent" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("405");
-  expect(screen.queryByRole("button", { name: "#12" })).toBeNull();
+  expect(screen.queryByText("#12")).toBeNull();
   expect(screen.queryByRole("button", { name: /open inspector for/i })).toBeNull();
   expect(screen.queryByRole("button", { name: /collapse #228/i })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Search agents" }));
@@ -161,6 +162,27 @@ it("shows live unread state and can unhide a parent without losing its visible c
   fireEvent.contextMenu(screen.getByRole("button", { name: "#228" }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Unhide" }));
   expect(updateView).toHaveBeenCalledWith(parent, { action: "set_chat_visibility", hidden: false });
+});
+
+it("skips multiple hidden roster rows and restores their branches when shown", () => {
+  const root = "0190a000-0000-7000-8000-000000000101";
+  const first = "0190a000-0000-7000-8000-000000000102";
+  const second = "0190a000-0000-7000-8000-000000000103";
+  const child = "0190a000-0000-7000-8000-000000000104";
+  const hidden = { hidden: true, unread: false, seen_id: "0", manual_unread_revision: null };
+  wrap(<AgentSidebar {...handlers} liveAgents={[
+    { agent: root, alias: "1" },
+    { agent: first, alias: "2", parent: { agent: root }, chat_view: hidden },
+    { agent: second, alias: "3", parent: { agent: first }, chat_view: hidden },
+    { agent: child, alias: "4", parent: { agent: second } },
+  ]} />);
+
+  const parentOfChild = () => screen.getByRole("button", { name: "#4" }).closest("li")?.parentElement?.closest("li");
+  expect(parentOfChild()).toBe(screen.getByRole("button", { name: "#1" }).closest("li"));
+  expect(screen.queryByText("#2")).toBeNull();
+  expect(screen.queryByText("#3")).toBeNull();
+  act(() => useStore.getState().setShowHiddenLiveAgents(true));
+  expect(parentOfChild()).toBe(screen.getByRole("button", { name: "#3" }).closest("li"));
 });
 
 it("allows immediate repeated optimistic context-menu actions and clears manual unread when clicking an already-selected live row", async () => {
@@ -235,7 +257,7 @@ it("counts only active hidden subagents in live sidebar fallback badge to match 
   expect(bot.textContent).toBe("1");
 });
 
-it("omits External badge while rendering unread bar, search row, and hover metadata for external agents", async () => {
+it("renders hosted and external roster rows, skipping a malformed row", async () => {
   vi.useFakeTimers();
   try {
     const externalUuid = "0190a000-0000-7000-8000-000000009001";
@@ -246,10 +268,10 @@ it("omits External badge while rendering unread bar, search row, and hover metad
         alias: "9001",
         label: "Duet Lead",
         kind: "external",
-        harness: "claude_duet",
+        harness: "external_mcp",
         node: "mac-mini",
         status: "online",
-        client_name: "Claude Duet",
+        capabilities: { submit: true, stop: false },
         last_seen_at: "2026-12-15T08:00:00Z",
         chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
       },
@@ -261,10 +283,16 @@ it("omits External badge while rendering unread bar, search row, and hover metad
         harness: "antigravity",
         node: "mac-mini",
         status: "idling",
+        capabilities: { submit: true, stop: true },
       },
     ] as const;
 
-    const { container } = wrap(<AgentSidebar {...handlers} liveAgents={roster} />);
+    const report = vi.fn();
+    const malformed = { ...roster[0], agent: "bad-id", label: "Malformed row" };
+    const { agents } = readLiveRosterResult({ agents: [roster[0], malformed, roster[1]] }, report);
+    const { container } = wrap(<AgentSidebar {...handlers} liveAgents={agents} />);
+    expect(report).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Malformed row")).toBeNull();
     const extRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="9001"]')!;
     const clusterRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="405"]')!;
 
@@ -281,9 +309,8 @@ it("omits External badge while rendering unread bar, search row, and hover metad
     expect(screen.queryByRole("tooltip")).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(1));
     const card = screen.getByRole("tooltip");
-    expect(card.textContent).not.toContain("External");
     expect(card.textContent).toContain("Online");
-    expect(card.textContent).toContain("Claude Duet");
+    expect(card.textContent).toContain("External MCP");
     expect(card.textContent).toContain("mac-mini");
     expect(card.textContent).toContain("Unread update from the agent");
 
@@ -296,7 +323,7 @@ it("omits External badge while rendering unread bar, search row, and hover metad
   }
 });
 
-it("preserves a missing parent by UUID when a live agent has the same alias", () => {
+it("roots a child of a missing parent even when a live agent has the same alias", () => {
   const parent = { agent: "0190a000-0000-7000-8000-000000000101", alias: "1", label: "Original parent" } as const;
   const other = {
     agent: "0190a000-0000-7000-8000-000000000102", alias: "1", label: "External Duet", kind: "external",
@@ -307,8 +334,9 @@ it("preserves a missing parent by UUID when a live agent has the same alias", ()
   } as const;
   const { rerender } = wrap(<AgentSidebar {...handlers} liveAgents={[other, child]} />);
 
-  const placeholder = screen.getByText("#1").closest("li") as HTMLElement;
-  expect(within(placeholder).getByRole("button", { name: "#2" })).toBeTruthy();
+  expect(screen.queryByText("#1")).toBeNull();
+  const childRow = screen.getByRole("button", { name: "#2" }).closest("li");
+  expect(childRow?.parentElement?.closest("li")).toBeNull();
   const otherRow = screen.getByRole("button", { name: "#1 · External Duet" }).closest("li") as HTMLElement;
   expect(within(otherRow).queryByRole("button", { name: "#2" })).toBeNull();
 

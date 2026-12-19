@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from operator import not_
 from typing import Annotated, Literal, Self, get_args
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -10,6 +11,7 @@ from .runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 type LiveCursor = Annotated[str, Field(pattern=r"^[0-9a-f]{32}:(0|[1-9][0-9]{0,18})$")]
 type LiveNodeID = Annotated[str, Field(min_length=1, max_length=128)]
 type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
+type _RosterHarness = Annotated[str, Field(min_length=1, max_length=64)]
 MAX_DRAFT_CHARS = 2_048
 MAX_WATCH_EVENTS = 16
 
@@ -33,8 +35,8 @@ class LiveSubagent(_Wire):
     alias: ConfirmedSeq | None = None
     label: str | None = None
     status: Literal["running", "idling"]
-    harness: Harness
-    node: str
+    harness: _RosterHarness
+    node: Annotated[str, Field(min_length=1)]
     model: str | None = None
     started_at: AwareDatetime | None = None
     last_active_at: AwareDatetime | None = None
@@ -209,32 +211,60 @@ class LiveAgentParent(_Wire):
     alias: ConfirmedSeq | None = None
 
 
-class LiveOperatorAgent(_Wire):
+class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     agent: UUID7
-    harness: Harness
+    harness: RuntimeHarness
     node: LiveNodeID
     capabilities: LiveOperations
-    alias: ConfirmedSeq | None = None
-    label: str | None = Field(default=None, exclude_if=_unset)
-    status: Literal["running", "idling"] | None = Field(default=None, exclude_if=_unset)
+    alias: ConfirmedSeq | None
+    label: _DisplayText | None = Field(default=None, exclude_if=_unset)
+    status: Status | None = Field(default=None, exclude_if=_unset)
     chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     host_model: LiveHostModel | None = Field(default=None, exclude_if=_unset)
     subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
     shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)
-    worker_observations: tuple[WorkerObservation, ...] | None = Field(
-        default=None, exclude_if=_unset
-    )
     active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)
     active_workers_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
     parent: LiveAgentParent | None = Field(default=None, exclude_if=_unset)
-    worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
     kind: Literal["cluster", "external"] | None = Field(default=None, exclude_if=_unset)
-    client_name: str | None = Field(default=None, exclude_if=_unset)
     last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
+    llm_model: _DisplayText | None = Field(default=None, exclude_if=_unset)
+    reasoning_effort: _DisplayText | None = Field(default=None, exclude_if=_unset)
+    spawned_at: (
+        Annotated[AwareDatetime, Field(json_schema_extra={"pattern": r"(?:Z|\+00:00)$"})] | None
+    ) = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
     def validate_parent(self) -> Self:
         if self.parent is not None and self.parent.agent == self.agent:
             raise ValueError("live agent cannot be its own parent")
         return self
+
+
+class LiveRosterAgent(_LiveRosterAgent[_RosterHarness, Literal["running", "idling", "online"]]):
+    """One visible hosted or external agent in the browser roster."""
+
+
+class LiveOperatorAgent(_LiveRosterAgent[Harness, Literal["running", "idling"]]):
+    """Hosted activity including the observations used to build the visible roster."""
+
+    alias: ConfirmedSeq | None = None
+    worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
+    worker_observations: tuple[WorkerObservation, ...] | None = Field(
+        default=None, exclude_if=_unset
+    )
+
+
+class AgentRosterPage[Row](_Wire):
+    model_config = ConfigDict(validate_by_name=True, serialize_by_alias=True)
+
+    agents: tuple[Row, ...]
+    incomplete: Annotated[
+        tuple[Annotated[str, Field(pattern=r"\S")], ...],
+        Field(alias="incomplete_nodes", exclude_if=not_),
+    ] = ()
+
+
+class AgentRoster(AgentRosterPage[LiveRosterAgent]):
+    """The browser roster and any hosts its read could not reach."""

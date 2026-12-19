@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from uuid import UUID
 
 from base.agents.inbox.host_write import AgentFrozenError
@@ -47,7 +48,11 @@ def settle_unresolved(
         if dry_run:
             return terminal
         settled = finish_steered_group(
-            conn, current, terminal, turns.finish, settle_unconfirmed_interrupted=True
+            conn,
+            current,
+            terminal,
+            partial(turns.finish, agent=agent),
+            settle_unconfirmed_interrupted=True,
         )
     turns.record_external_settlement(agent, settled)
     return settled

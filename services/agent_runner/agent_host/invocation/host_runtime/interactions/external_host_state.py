@@ -13,11 +13,25 @@ from uuid import UUID
 
 import httpx
 
-from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, NotCurrentHostError
+from base.agents.inbox.host_write import (
+    EXTERNAL_MCP_PRINCIPAL,
+    NotCurrentHostError,
+    OriginPrincipal,
+)
+from base.agents.incarnation.host_sdk import AgentDirectoryRow
+from base.agents.incarnation.identity import try_parse_agent_alias
+from base.agents.messages.envelope import REPLY_SOURCE, wrap_inbound
+from base.agents.messages.inbound import InboundPeer
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
+from base.lm.system_note import unwrap_system_note
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    inbound_schedule_id,
+    inbound_source_from_origin,
+)
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
 from ..birth import ManagedBirthService
@@ -31,6 +45,7 @@ from ..host_db import (
     ClusterAgentSummary,
     ExternalAgentRecord,
     ExternalAgentStore,
+    ExternalInboxItem,
     HostSyncClient,
     PeerSyncTarget,
     ensure_external_agent_outbox_seeded,
@@ -58,9 +73,48 @@ def external_sender_payload(ext: ExternalAgentRecord | None, from_alias: int | N
 
 
 def inbox_sender_principal(principal: str) -> str:
+    if principal == REPLY_SOURCE:
+        return "user"
     if principal == EXTERNAL_MCP_PRINCIPAL.value or not principal.startswith("external:"):
         return principal
     return f"agent:{principal.removeprefix('external:')}"
+
+
+def mcp_inbox_message(
+    item: ExternalInboxItem, read_peer: Callable[[UUID], AgentDirectoryRow]
+) -> dict[str, object]:
+    principal = OriginPrincipal(item.from_principal)
+    source = (
+        REPLY_SOURCE
+        if item.legacy_question_reply
+        else inbound_source_from_origin(principal, item.operation_key)
+    )
+    content = item.content
+    if principal.value == "system":
+        content = unwrap_system_note(content)
+    peer = None
+    if source.startswith("agent:"):
+        sender = source.removeprefix("agent:")
+        row = None if sender.isdecimal() else read_peer(UUID(sender))
+        peer = InboundPeer(
+            item.from_alias if row is None or row.alias is None else row.alias,
+            None if row is None else row.label,
+            inbound_schedule_id(item.operation_key, owner=sender),
+        )
+    return {
+        "id": item.id,
+        "from_principal": inbox_sender_principal(item.from_principal),
+        "from_alias": item.from_alias,
+        "content": wrap_inbound(
+            format_external_inbox_content(content, item.quote_json),
+            source,
+            inputs=TimestampPolicy.off(),
+            peer=peer,
+        ),
+        "operation_key": item.operation_key,
+        "created_at": item.created_at,
+        "acked_at": item.acked_at,
+    }
 
 
 def _collect_cluster_alias_candidates(
@@ -70,21 +124,17 @@ def _collect_cluster_alias_candidates(
     aliases: LegacyAgentAliases | None,
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
-    local_node: str,
-) -> dict[str, tuple[str | None, str]]:
-    cluster: dict[str, tuple[str | None, str]] = {}
+) -> set[str]:
+    cluster: set[str] = set()
     if aliases is not None and (found := aliases.by_alias.get(target)) is not None:
-        cluster[str(found)] = (None, local_node)
+        cluster.add(str(found))
     if birth_service is not None and (found := birth_service.lookup(target)) is not None:
-        _ = cluster.setdefault(str(found), (None, local_node))
-    for uid, birth in managed_births.items():
-        if birth.alias == target:
-            cluster[str(uid)] = (birth.label, local_node)
+        cluster.add(str(found))
+    cluster.update(str(uid) for uid, birth in managed_births.items() if birth.alias == target)
     for summary in summaries:
         if summary.agent_id == target:
             with suppress(ValueError):
-                _ = UUID(summary.agent_uuid)
-                cluster[summary.agent_uuid] = (summary.name, summary.host)
+                cluster.add(str(UUID(summary.agent_uuid)))
     return cluster
 
 
@@ -95,7 +145,6 @@ def _resolve_target_int(
     aliases: LegacyAgentAliases | None,
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
-    local_node: str,
     open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> ExternalAgentRecord | UUID | None:
     with open_db() as conn:
@@ -107,21 +156,13 @@ def _resolve_target_int(
         aliases=aliases,
         birth_service=birth_service,
         managed_births=managed_births,
-        local_node=local_node,
     )
+    cluster.difference_update(agent.uuid for agent in ext_matches)
     if not ext_matches and not cluster:
         return None
     if len(ext_matches) + len(cluster) == 1:
         return ext_matches[0] if ext_matches else UUID(next(iter(cluster)))
-    if not cluster:
-        raise AmbiguousAgentAliasError(target, ext_matches)
-    choices = [
-        *(f"(uuid={e.uuid}, label={e.label!r}, host={e.connected_host!r})" for e in ext_matches),
-        *(f"(uuid={u}, label={lbl!r}, host={h!r})" for u, (lbl, h) in sorted(cluster.items())),
-    ]
-    raise ValueError(
-        f"Alias {target} is ambiguous across multiple agents: {', '.join(choices)}; address by UUID."
-    )
+    raise AmbiguousAgentAliasError(target, [*cluster, *(agent.uuid for agent in ext_matches)])
 
 
 def resolve_agent_target(
@@ -132,28 +173,29 @@ def resolve_agent_target(
     aliases: LegacyAgentAliases | None,
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
-    local_node: str,
     writes: HostLocalWrites,
     open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> ExternalAgentRecord | UUID | None:
-    if not isinstance(target, str):
+    parsed = None
+    if isinstance(target, str):
+        with suppress(ValueError):
+            parsed = UUID(target)
+    if parsed is None:
+        alias = try_parse_agent_alias(target)
+        if alias is None or alias > 2**63 - 1:
+            return None
         return _resolve_target_int(
-            target,
+            alias,
             store=store,
             aliases=aliases,
             birth_service=birth_service,
             managed_births=managed_births,
-            local_node=local_node,
             open_db=open_db,
         )
     with open_db() as conn:
-        if (ext := store.get_by_uuid(conn, target)) is not None:
+        if (ext := store.get_by_uuid(conn, str(parsed))) is not None:
             return ext
         summaries = read_cluster_agent_summaries(conn)
-    try:
-        parsed = UUID(target)
-    except ValueError:
-        return None
     if parsed in provider_roster or (aliases is not None and parsed in aliases.by_agent):
         return parsed
     if any(s.agent_uuid == str(parsed) for s in summaries):

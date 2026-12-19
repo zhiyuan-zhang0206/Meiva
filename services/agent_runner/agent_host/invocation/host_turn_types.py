@@ -14,10 +14,12 @@ from sqlite3 import Error as SQLiteError
 from typing import Annotated, Literal
 from uuid import UUID
 
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from base.agents.context import HostedContext
 from base.agents.history.runtime_locators import RecordHarness
-from base.agents.inbox.host_write import DeliveryReceipt
+from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, DeliveryReceipt, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
 from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
@@ -28,6 +30,15 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
 from base.log import logger
+
+HARNESS_HANDOFF_KIND = "harness_handoff"
+HARNESS_HANDOFF_DELIVERED_KIND = "harness_handoff_delivered"
+QUOTA_WARNING_KIND = "quota_warning"
+QUOTA_WARNING_PREFIX = "quota-warning:"
+QUOTA_RETRY_KIND = "quota_retry"
+QUOTA_RETRY_PREFIX = "quota-retry:"
+CHAT_INBOUND_KINDS = frozenset({"chat", QUOTA_RETRY_KIND, HARNESS_HANDOFF_KIND})
+
 
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
 
@@ -89,6 +100,9 @@ class HostTurnResult(BaseModel):
     reply_mode: Literal["prefix"] | None = Field(default=None, exclude_if=_omit_unset_mode)
     provider_status: HostProviderStatus | None = None
     input_keys: tuple[str, ...] = Field(default=(), exclude_if=not_)
+    recommended_skills: tuple[str, ...] = Field(default=(), exclude=True)
+    handoff_inbox_id: int | None = Field(default=None, exclude_if=_omit_unset_mode)
+    invalid_visibility: bool = Field(default=False, exclude=True)
 
 
 class ExternalHarnessHandoff(BaseModel):
@@ -124,11 +138,28 @@ LEGACY_HARNESS_TURN_KIND = "harness_turn"
 
 
 @dataclass(frozen=True, slots=True)
+class QuotaWarningNote:
+    text: str
+    resets_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class HostTurnInput:
     inbound: HostInboundFact
     previous: HostTurnResult | None
     steering: HostChatSteering | None = None
     sender_lookup: SenderLookup | None = None
+    opening_notes: tuple[HumanMessage, ...] = ()
+    handoff: HostInboundFact | None = None
+    quota_warnings: tuple[QuotaWarningNote, ...] = ()
+    hosted_context: HostedContext | None = None
+
+
+def is_quota_warning(fact: HostInboundFact) -> bool:
+    return fact.receipt.principal.value == "system" and (
+        fact.kind == QUOTA_WARNING_KIND
+        or fact.receipt.operation_key.value.startswith(QUOTA_WARNING_PREFIX)
+    )
 
 
 def _operator_source(payload_json: str | None) -> str:
@@ -142,32 +173,39 @@ def _operator_source(payload_json: str | None) -> str:
     return "user"
 
 
-def _source(fact: HostInboundFact) -> str:
-    principal = fact.receipt.principal.value
-    if principal.startswith("operator:"):
-        return _operator_source(fact.payload_json)
-    key = fact.receipt.operation_key.value
-    if principal == "system" and key.startswith("shell-bg-complete:"):
-        return f"shell:{key.removeprefix('shell-bg-complete:')}"
-    if principal == "external:mcp":
+def inbound_source_from_origin(principal: OriginPrincipal, operation_key: str) -> str:
+    source = principal.value
+    if source == "operator" or source.startswith("operator:"):
+        return "user"
+    if source == "system" and operation_key.startswith("reply-visibility:"):
+        return "system:reply_visibility"
+    if source == "system" and operation_key.startswith("shell-bg-complete:"):
+        return f"shell:{operation_key.removeprefix('shell-bg-complete:')}"
+    if principal == EXTERNAL_MCP_PRINCIPAL:
         return "external_agent:mcp"
-    if principal.startswith("external:"):
-        return f"agent:{principal.removeprefix('external:')}"
-    if fact.receipt.principal.is_host_schedule():
-        schedule_id = _schedule_id(fact, owner="node")
+    if source.startswith("external:"):
+        return f"agent:{source.removeprefix('external:')}"
+    if principal.is_host_schedule():
+        schedule_id = inbound_schedule_id(operation_key, owner="node")
         return f"schedule:{schedule_id}" if schedule_id is not None else "system:schedule"
-    return principal
+    return source
 
 
 def inbound_source(fact: HostInboundFact) -> str:
-    source = _source(fact)
+    principal = fact.receipt.principal
+    if principal.value.startswith("operator:"):
+        source = _operator_source(fact.payload_json)
+    elif principal.value == "system" and fact.kind == HARNESS_HANDOFF_KIND:
+        source = "system:harness_switch"
+    else:
+        source = inbound_source_from_origin(principal, fact.receipt.operation_key.value)
     validate_source(source)
     return source
 
 
-def _schedule_id(fact: HostInboundFact, *, owner: str) -> str | None:
+def inbound_schedule_id(operation_key: str, *, owner: str) -> str | None:
     # The schedule engine's operation key binds the fire to the principal's scope.
-    match fact.receipt.operation_key.value.split(":", 3):
+    match operation_key.split(":", 3):
         case ["schedule", scope, ident, _] if (
             scope == owner and ident.isascii() and ident.isdecimal()
         ):
@@ -186,7 +224,9 @@ def inbound_peer(source: str, turn: HostTurnInput) -> InboundPeer | None:
             label, alias = turn.sender_lookup(UUID(ident))
         except (OSError, SQLiteError) as error:
             logger.warning("MMH peer display facts unavailable: {}", type(error).__name__)
-    return InboundPeer(alias, label, _schedule_id(turn.inbound, owner=ident))
+    return InboundPeer(
+        alias, label, inbound_schedule_id(turn.inbound.receipt.operation_key.value, owner=ident)
+    )
 
 
 def inbound_content(fact: HostInboundFact) -> str:

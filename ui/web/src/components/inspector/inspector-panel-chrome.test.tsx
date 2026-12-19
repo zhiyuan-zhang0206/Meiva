@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { LiveAgentTree, visibleAgentTree } from "@/components/agent-sidebar/live-tree";
+import type { LiveConversationLink } from "@/lib/contracts/types";
+import { readLiveRosterResult } from "@/lib/transport/host/live-wire";
 import { useStore } from "@/lib/state/store";
 import { LiveChatViewProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { renderWithProviders as render } from "@/test-support/render";
@@ -10,7 +13,25 @@ import { CurrentInspector } from "./inspector-panel";
 afterEach(() => {
   cleanup();
   useStore.getState().setActiveId(null);
+  useStore.getState().setShowHiddenLiveAgents(false);
   vi.useRealTimers();
+});
+
+it.each([
+  { harness: "codex", status: "idling", title: "Codex", kind: "cluster", stop: true },
+  { harness: "external_mcp", status: "online", title: "External MCP", kind: "external", stop: false },
+])("renders configuration from a $harness roster row beside a malformed row", ({ harness, status, title, kind, stop }) => {
+  const row = {
+    agent: "0190a000-0000-7000-8000-000000000010", alias: null, node: "mini",
+    harness, status, kind, capabilities: { submit: true, stop },
+  };
+  const report = vi.fn();
+  const { agents: [metadata] } = readLiveRosterResult({ agents: [{ ...row, alias: 42 }, row] }, report);
+  render(<WallClockProvider wallNow={() => 0}><CurrentInspector metadata={metadata} /></WallClockProvider>);
+  expect(report).toHaveBeenCalledOnce();
+  const configuration = screen.getByText("Configuration").closest("section")!;
+  expect(within(configuration).getByText("mini")).toBeTruthy();
+  expect(within(configuration).getByText(title)).toBeTruthy();
 });
 
 it("focuses current Subagents and renders background activity on idling hidden agents", () => {
@@ -186,4 +207,38 @@ it("opens the shared Inspector hover card with the sidebar delay and warm transi
   fireEvent.click(second);
   expect(useStore.getState().activeId).toBe(other);
   expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("shows the same visible descendants and nesting as the sidebar", () => {
+  const root = "0190a000-0000-7000-8000-000000000101";
+  const hidden = "0190a000-0000-7000-8000-000000000102";
+  const child = "0190a000-0000-7000-8000-000000000103";
+  const grandchild = "0190a000-0000-7000-8000-000000000104";
+  const agents: readonly LiveConversationLink[] = [
+    { agent: root, alias: "10" },
+    { agent: hidden, alias: "20", parent: { agent: root },
+      chat_view: { hidden: true, unread: false, seen_id: "0", manual_unread_revision: null } },
+    { agent: child, alias: "30", parent: { agent: hidden } },
+    { agent: grandchild, alias: "40", parent: { agent: child } },
+  ];
+  useStore.getState().setActiveId(10);
+  render(
+    <LiveChatViewProvider value={{ agents, loading: false }}>
+      <ul aria-label="Sidebar roster">
+        <LiveAgentTree rows={visibleAgentTree(agents, false).roots} active={10} onSelect={vi.fn()} />
+      </ul>
+      <CurrentInspector metadata={{ node: "mini", harness: "codex" }} />
+    </LiveChatViewProvider>,
+    { wallNow: () => 0 },
+  );
+
+  const sidebar = within(screen.getByRole("list", { name: "Sidebar roster" }));
+  const inspector = within(screen.getByRole("region", { name: "Sub-Agents" }));
+  for (const view of [sidebar, inspector]) {
+    expect(view.queryByText("#20")).toBeNull();
+    const branch = view.getByRole("button", { name: "#30" }).closest("li")!;
+    expect(within(branch).getByRole("button", { name: "#40" })).toBeTruthy();
+  }
+  fireEvent.click(inspector.getByRole("button", { name: "#40" }));
+  expect(useStore.getState().activeId).toBe(grandchild);
 });

@@ -1,8 +1,7 @@
 # Agent observation evidence
 
-`base/agents/observation/` (`snapshot.py`, `roster.py`) projects existing
-`machine_probe.last_probe_at` into list and inspector responses. A machine
-probe only observes machine reachability. Its deadline uses the existing
+`snapshot.py` carries `machine_probe.last_probe_at` for selected-agent
+observations. A machine probe only observes machine reachability. Its deadline uses the existing
 heartbeat cadence and consecutive-failure window, shared with the writer.
 The liveness merge preserves the actual probe timestamp; absent probes remain
 unknown rather than gaining a synthetic successful observation.
@@ -14,8 +13,8 @@ progress and `last_active_at` are not heartbeats. UI renders observation age
 and absolute deadlines using its existing clock, without extra network probes.
 The existing per-row minute timers remain; no additional list timer is added.
 
-`AgentAvailability` is a separate creation/start observation on `AgentCard`
-and `AgentSnapshot`. The heartbeat status probe retains its existing
+`AgentAvailability` is a separate creation/start observation on
+`AgentSnapshot`. The heartbeat status probe retains its existing
 `agent_host_online` verdict in `machine_probe` without changing what that probe
 means. A host verdict is fresh for two 60-second liveness intervals; a durable
 per-agent last admission (`last_admission_at`) is fresh for five minutes. Both
@@ -33,7 +32,7 @@ or `launch_unknown`). This takes precedence over host
 probe evidence and does not expire silently. The paired fields clear on a
 successful dispatch for the same `last_launch_attempt_id` or in the same
 transaction as a host admission. A delayed failure response cannot
-replace a newer attempt or admission. Cards and detail expose the same typed
+replace a newer attempt or admission. The snapshot exposes the typed
 reason and timestamp while lifecycle status remains `idling`.
 
 Inspector `shells_available=false` means the runner observation failed;
@@ -48,7 +47,7 @@ identity, not admission or execution evidence; older details may omit it.
 
 ## Harness identity
 
-Cards, directory rows and selected detail expose the required `harness` enum
+The snapshot exposes the required `harness` enum
 directly from `agents_meta.harness`. It is the harness the agent runs on now (changed only by a harness switch), not a model or an
 availability inference, and does not depend on catalog access. Missing or unknown
 wire values fail validation. The frontend uses it to name the running harness
@@ -56,7 +55,7 @@ and keep native-only prompt display out of external transcripts.
 
 ## How the harness session ended
 
-Cards and snapshots also carry `harness_exit_code` / `harness_exit_at` from
+Snapshots also carry `harness_exit_code` / `harness_exit_at` from
 `agents_meta`. The code is three-state and the column comment is its only owner:
 `NULL` = still running or never recorded, which includes every agent on the built-in
 loop (no CLI child, so never a fake `0`); `0` = the child exited normally; non-zero =
@@ -69,7 +68,7 @@ when a hosted turn crashes (`stamp_turn_fatal`). Native crashes carry a bounded
 summary. External crashes carry the fixed public execution fault reason.
 A completed turn, normal self-termination, or resurrect clears it (task #7348).
 
-Directory cards and snapshots carry the recovery breaker's `permanent_reject_streak` and
+Snapshots carry the recovery breaker's `permanent_reject_streak` and
 `last_permanent_reject_reason`. At the halt threshold the agent is stopped after a permanent
 provider rejection or an external-harness halt (`quota_exhausted`, `turn_stalled`): nothing
 automatic wakes it, and a new chat or an operator restart resumes it
@@ -81,8 +80,5 @@ connection layer owns acquisition retries. A connection loss on the read can
 replay the read on a fresh connection. This execution lookup requires a complete
 catalog.
 
-Agent cards carry `has_pending_question` (an unresolved row with a question) and
-`has_unread_user_messages` (a delivery past the agent's seen position); there are no
-counters. The roster and directory compute both without returning the question bodies.
-The agent snapshot additionally lists the unresolved questions in
+The agent snapshot lists the unresolved questions in
 `questions_awaiting_response`.

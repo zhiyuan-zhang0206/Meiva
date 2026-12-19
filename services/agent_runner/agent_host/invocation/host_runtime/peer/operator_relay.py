@@ -8,13 +8,15 @@ from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from base.agents.inbox.host_write import (
     NotCurrentHostError,
 )
+from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
+from base.api_contracts.live_chat import AgentRosterPage
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -33,8 +35,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 from ..config import NodeConfig
+from ..registry_store import read_archived_parents
 from .directory import PeerDirectory
-from .operator_activity import OperatorActivity, WorkerIdentity
+from .operator_activity import OperatorActivity, WorkerIdentity, inactive_parent_links
 from .operator_roster import (
     AgentRoute,
     OperatorWorkersPeer,
@@ -44,12 +47,16 @@ from .operator_roster import (
     build_operator_workers,
     collect_roster,
     external_roster_roots,
+    lineage_end,
+    lineage_links,
+    roster_parent_links,
     visible_roster,
 )
 from .operator_wire import (
     MAX_OPERATOR_REPLY,
     MAX_OPERATOR_REQUEST,
     OPERATOR_AGENTS_PATH,
+    OPERATOR_LINEAGE_PATH,
     OPERATOR_PEER_PATH,
     OPERATOR_ROSTER_PATH,
     LiveOperations,
@@ -60,6 +67,8 @@ from .operator_wire import (
     PeerDirectoryReply,
     PeerDirectoryRequest,
     PeerHostedAgent,
+    PeerLineageReply,
+    PeerLineageRequest,
     PeerOperatorRequest,
     PeerRosterReply,
     RosterFocus,
@@ -89,6 +98,7 @@ class ReadActivity(Protocol):
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _JSON_CONTENT = "application/json"
 _EXCHANGE_TIMEOUT = 5.0
+_LINEAGE_BATCH = 1_024
 _UNAVAILABLE: JSONAnswer = (
     503,
     b'{"error":"operator peer unavailable; operation outcome may be unconfirmed"}',
@@ -149,12 +159,16 @@ class OperatorRelay:
     directory: PeerDirectory | None = None
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     agent_rows: ReadAgentRows | None = None
+    unlisted_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     placements: RosterCache[HostRoute] = field(default_factory=RosterCache[HostRoute], init=False)
 
     def __post_init__(self) -> None:
         if self.directory is None and self.exchange is not None:
             directory = PeerDirectory(self.exchange, self.writes.node.local_node, self.peer_nodes)
             object.__setattr__(self, "directory", directory)
+
+    def _remote_hosts(self) -> frozenset[str]:
+        return self.peer_nodes - {self.writes.node.local_node}
 
     def _member_scope(self, ingress: str) -> HostScopeCheck:
         return placement_scope(ingress, self.writes.node.local_node)
@@ -167,10 +181,12 @@ class OperatorRelay:
     ) -> OperatorReply:
         return await self._remote_exchange(route, action, values)
 
-    async def _post(self, node: str, path: str, body: bytes) -> bytes:
+    async def _post(
+        self, node: str, path: str, body: bytes, *, request_limit: int = MAX_OPERATOR_REQUEST
+    ) -> bytes:
         if self.exchange is None:
             raise ConnectionError("operator relay has no enrolled peer exchange")
-        if len(body) > MAX_OPERATOR_REQUEST:
+        if len(body) > request_limit:
             raise ValueError("operator relay request exceeds its limit")
         async with asyncio.timeout(_EXCHANGE_TIMEOUT):
             return await self.exchange.post_peer(node, path, body, limit=MAX_OPERATOR_REPLY)
@@ -184,7 +200,12 @@ class OperatorRelay:
             action=action,
             values=values,
         ).wire()
-        reply = await self._post(route.audience, OPERATOR_PEER_PATH, outgoing)
+        reply = await self._post(
+            route.audience,
+            OPERATOR_PEER_PATH,
+            outgoing,
+            request_limit=_action_request_limit(action),
+        )
         try:
             return OperatorReply.model_validate_json(reply)
         except ValueError as error:
@@ -291,17 +312,89 @@ class OperatorRelay:
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
         external, external_children = await self._external_roster()
-        payload: dict[str, object] = {
-            "agents": visible_roster(
-                current,
-                (*local_children, *external_children),
-                external_agents=external,
-                focus=focus,
-            )
+        observations = (*local_children, *external_children)
+        parents = await self._roster_parents(current, observations, external_roster_roots(external))
+        agents = visible_roster(
+            current,
+            observations,
+            external_agents=external,
+            focus=focus,
+            parent_links=parents,
+        )
+        roster = AgentRosterPage[dict[str, object]](
+            agents=tuple(agents), incomplete=tuple(sorted(incomplete))
+        )
+        return 200, canonical_json(roster.model_dump(mode="json")), _JSON_CONTENT
+
+    def _local_parent_links(self) -> dict[UUID, UUID]:
+        return dict(self.unlisted_parents) | {
+            agent: identity.parent for agent, identity in tuple(self.workers.items())
         }
-        if incomplete:
-            payload["incomplete_nodes"] = sorted(incomplete)
-        return 200, canonical_json(payload), _JSON_CONTENT
+
+    async def _roster_parents(
+        self,
+        current: dict[UUID, LiveOperatorAgent],
+        observations: tuple[WorkerObservation, ...],
+        external: tuple[UUID, ...],
+    ) -> dict[UUID, UUID]:
+        parents = self._local_parent_links() | roster_parent_links(current, observations)
+        peers = self._remote_hosts()
+        if self.exchange is None or not peers:
+            return parents
+        present = set(current) | set(external)
+        queried: set[UUID] = set()
+        try:
+            async with asyncio.timeout(self.roster_deadline / 5):
+                while (
+                    missing := {
+                        end
+                        for agent in current
+                        if (end := lineage_end(agent, parents, present)) is not None
+                    }
+                    - present
+                    - queried
+                ):
+                    batch = tuple(sorted(missing)[:_LINEAGE_BATCH])
+                    queried.update(batch)
+                    request = PeerLineageRequest(
+                        ingress=self.writes.node.local_node, agents=batch
+                    ).wire()
+                    async with asyncio.TaskGroup() as tasks:
+                        queries = [
+                            tasks.create_task(self._peer_lineage(node, request, batch))
+                            for node in peers
+                        ]
+                        for done in asyncio.as_completed(queries):
+                            parents = (await done) | parents
+        except TimeoutError:
+            _RELAY_LOG.debug("Roster lineage read reached its deadline")
+        return parents
+
+    async def _peer_lineage(
+        self, node: str, request: bytes, missing: tuple[UUID, ...]
+    ) -> dict[UUID, UUID]:
+        try:
+            raw = await self._post(node, OPERATOR_LINEAGE_PATH, request)
+            reply = PeerLineageReply.model_validate_json(raw)
+        except (OSError, ValueError):
+            # Older hosts have no lineage route. Their roster rows still supply direct edges.
+            return {}
+        return lineage_links(missing, reply.parents)
+
+    async def receive_lineage(self, raw: bytes) -> JSONAnswer:
+        if len(raw) > MAX_OPERATOR_REQUEST:
+            return _PEER_REFUSED
+        try:
+            request = PeerLineageRequest.model_validate_json(raw)
+            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
+            _ = trust.require_active(request.ingress)
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _PEER_REFUSED
+        if request.ingress == self.writes.node.local_node:
+            return _PEER_REFUSED
+        links = lineage_links(request.agents, self._local_parent_links())
+        body = PeerLineageReply(parents=links).wire()
+        return (200, body, _JSON_CONTENT) if len(body) <= MAX_OPERATOR_REPLY else _UNAVAILABLE
 
     async def warm(self) -> None:
         """Read every local placement once, so the first roster after a start is cheap too."""
@@ -340,18 +433,29 @@ class OperatorRelay:
             try:
                 async with asyncio.timeout(self.roster_deadline):
                     raw = await self._post(node, OPERATOR_ROSTER_PATH, request)
-                reply = PeerRosterReply.model_validate_json(raw)
+                reply = PeerRosterReply[object].model_validate_json(raw)
             except (OSError, ValueError, TimeoutError):
                 failed.add(node)
                 return
-            if reply.node == node and all(row.node == node for row in reply.agents):
-                rosters[node] = reply.agents
-            else:
+            if reply.node != node:
                 failed.add(node)
+                return
+            rows: list[LiveOperatorAgent] = []
+            for index, raw_row in enumerate(reply.agents, start=1):
+                try:
+                    row = LiveOperatorAgent.model_validate_json(json.dumps(raw_row))
+                except ValidationError as error:
+                    _RELAY_LOG.warning("Peer %s skipped live roster row %d: %s", node, index, error)
+                    continue
+                if row.node != node:
+                    failed.add(node)
+                    return
+                rows.append(row)
+            rosters[node] = tuple(rows)
 
         if self.exchange is not None:
             async with asyncio.TaskGroup() as tasks:
-                for node in sorted(self.peer_nodes - {self.writes.node.local_node}):
+                for node in sorted(self._remote_hosts()):
                     _ = tasks.create_task(ask(node))
         return rosters, failed
 
@@ -365,20 +469,25 @@ class OperatorRelay:
             try:
                 async with asyncio.timeout(self.roster_deadline):
                     raw = await self._post(node, OPERATOR_AGENTS_PATH, request)
-                reply = PeerAgentsReply.model_validate_json(raw)
+                reply = PeerAgentsReply[object].model_validate_json(raw)
             except (OSError, ValueError, TimeoutError) as error:
                 _RELAY_LOG.warning("Peer %s did not list its agents: %r", node, error)
                 failed.add(node)
                 return
             if reply.node == node:
-                rows[node] = reply.agents
+                rows[node] = tuple(
+                    row
+                    for _, row in read_roster_rows(
+                        reply.agents, lambda issue: _RELAY_LOG.warning("Peer %s %s", node, issue)
+                    )
+                )
             else:
                 _RELAY_LOG.warning("Peer %s listed its agents as %s", node, reply.node)
                 failed.add(node)
 
         if self.exchange is not None:
             async with asyncio.TaskGroup() as tasks:
-                for node in sorted(self.peer_nodes - {self.writes.node.local_node}):
+                for node in sorted(self._remote_hosts()):
                     _ = tasks.create_task(ask(node))
         return rows, failed
 
@@ -389,7 +498,7 @@ class OperatorRelay:
             rows = await self.agent_rows()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
             return _agents_failed(f"agent rows unavailable: {error}")
-        reply = PeerAgentsReply(node=self.writes.node.local_node, agents=rows).wire()
+        reply = PeerAgentsReply[RosterAgent](node=self.writes.node.local_node, agents=rows).wire()
         if len(reply) > MAX_OPERATOR_REPLY:
             return _agents_failed(f"{len(rows)} agent rows exceed the reply limit")
         return 200, reply, _JSON_CONTENT
@@ -401,14 +510,17 @@ class OperatorRelay:
             return (), ()
         try:
             rows = tuple(await asyncio.to_thread(self.external_rows))
-            roots = external_roster_roots(rows)
-            if not roots:
-                return rows, ()
-            async with asyncio.timeout(self.roster_deadline):
-                return rows, await self.local_children(*roots, membership_verified=False)
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError, TimeoutError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             _RELAY_LOG.debug("External roster rows unavailable for the live roster")
             return (), ()
+        roots = external_roster_roots(rows)
+        if roots:
+            try:
+                async with asyncio.timeout(self.roster_deadline):
+                    return rows, await self.local_children(*roots, membership_verified=False)
+            except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+                _RELAY_LOG.debug("External roster worker observations unavailable")
+        return rows, ()
 
     async def _activity(self, route: AgentRoute, trust: ClusterTrust) -> LiveOperatorAgent | None:
         try:
@@ -462,7 +574,7 @@ class OperatorRelay:
             )
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
-        reply = PeerRosterReply(
+        reply = PeerRosterReply[LiveOperatorAgent](
             node=self.writes.node.local_node, agents=tuple(row for row in rows if row is not None)
         ).wire()
         if len(reply) > MAX_OPERATOR_REPLY:
@@ -487,9 +599,9 @@ class OperatorRelay:
     async def receive(self, raw: bytes) -> JSONAnswer:
         local = self.writes.node.local_node
         try:
-            if len(raw) > MAX_OPERATOR_REQUEST:
-                return 413, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
             call = PeerOperatorRequest.model_validate_json(raw)
+            if len(raw) > _action_request_limit(call.action):
+                return 413, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
             trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
             _ = trust.require_active(call.ingress)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
@@ -564,6 +676,7 @@ def configure_operator_relay(
     external_rows: ReadExternalRosterRows | None = None,
     directory: PeerDirectory | None = None,
     agent_rows: ReadAgentRows | None = None,
+    unlisted_parents: Mapping[UUID, UUID] | None = None,
 ) -> OperatorRelay:
     peer_nodes: frozenset[str] = (
         frozenset(config.peer.endpoints) if config.peer is not None else frozenset()
@@ -582,10 +695,11 @@ def configure_operator_relay(
         directory=directory,
         workers=activity.workers,
         agent_rows=agent_rows,
+        unlisted_parents=unlisted_parents or {},
     )
 
 
-def configure_operator_peers(
+async def configure_operator_peers(
     config: NodeConfig,
     writes: HostLocalWrites,
     local_agents: Callable[[], Sequence[UUID]],
@@ -598,6 +712,9 @@ def configure_operator_peers(
     directory: PeerDirectory | None = None,
     agent_rows: ReadAgentRows | None = None,
 ) -> tuple[OperatorWorkersPeer | None, OperatorRelay]:
+    archived = await asyncio.to_thread(
+        read_archived_parents, writes.node.node_database, timeout_s=writes.node.timeout_s
+    )
     workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(
         config,
@@ -611,6 +728,7 @@ def configure_operator_peers(
         external_rows=external_rows,
         directory=directory,
         agent_rows=agent_rows,
+        unlisted_parents=archived | inactive_parent_links(config.agents, activity.aliases),
     )
     return workers, relay
 
@@ -672,3 +790,7 @@ def wrap_scoped_send_observer(
         return answer
 
     return handle
+
+
+def _action_request_limit(action: OperatorAction) -> int:
+    return RESTART_REQUEST_LIMIT if action == "configure" else MAX_OPERATOR_REQUEST

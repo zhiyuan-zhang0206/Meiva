@@ -18,7 +18,10 @@ machine running the external runtime.
     and normalizes them with shared `entries_to_work_steps`.
   - [`ExternalBridgeService`](core/service.py): Coordinates SSE wake delivery,
     inbox acknowledgements, L2 `report_work_steps` uploads, and final reply
-    fallback.
+    fallback. A named inbox event fetches that unread item through
+    `get_inbox`, including IDs at or below the ACK cursor. Startup, reconnect
+    and inbox events without an ID read above the cursor. The bridge submits
+    the server-composed `content` to the attached runtime.
   - [`BridgeStateStore`](core/bridge_state.py) & [`launchd`](core/launchd.py):
     Atomic JSON cursor state and the macOS `io.meiva.bridge.<provider>.<agent_id>`
     LaunchAgent, rendered by the one unit renderer `render_unit_plist`
@@ -27,11 +30,14 @@ machine running the external runtime.
   [`AttachedRuntimeAdapter`](../../base/lm/harness/session/attached.py)
   - [`providers/antigravity/`](providers/antigravity/adapter.py): Delivers
     wakes via Antigravity local Connect RPC (`SendUserCascadeMessage`) and
-    parses `transcript_full.jsonl` through
-    `base.lm.harness.antigravity.transcript.parse_row`. A closed Antigravity
-    app is a normal state: the bridge logs once, looks for the app's
-    language_server again every 30 seconds, and delivers the waiting inbox
-    messages once it appears.
+    parses `transcript_full.jsonl` using the same Antigravity parser as the
+    managed record reader. The Antigravity provider owns desktop endpoint
+    discovery, status reads, and the Connect send payload. When the app is
+    closed, discovery checks again every 30 seconds. On a Connect RPC
+    failure, the bridge can rediscover a dynamic endpoint and retry the
+    same payload once with the same client message ID. If both sends fail,
+    the bridge exits before submitting later inbox items. With ACK after
+    delivery, the failed item remains unread for the next bridge run.
 
 ## Usage
 
@@ -52,10 +58,15 @@ Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`) and
 optionally bootstrap/kickstart it immediately with `--load`. The unit starts like
 the host and its sidecars: the interpreter behind the installing venv runs
 `~/.meiva/host/bin/node_entry.py --module services.external_bridge`, which
-resolves the host's `current` release at every start, so the bridge follows
-deploys and never runs the checkout that installed it. Installing refuses a
-machine without a deployed Meiva host. On a host, run the install through that
-entry too:
+resolves the host's `current` release at every start. Fleet cutover and rollback
+discover the installed bridge plists that target this host home and reload them
+with the other release units. The deployer checks for a fresh launchd PID from the
+selected release and checks that the bridge entry module imports. Acceptance
+requires no desktop app or network connection and does not monitor the bridge
+after startup. Old releases are pruned only after a verified cutover commits.
+
+Installing requires a deployed Meiva host. On a host, run the install through
+its release entrypoint:
 
 ```bash
 ~/.meiva/toolchains/python/bin/python3.12 ~/.meiva/host/bin/node_entry.py \

@@ -1,10 +1,13 @@
 import json
-from typing import Annotated, Literal
+from datetime import datetime
+from operator import not_
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from base.agents.inbox.host_write import DeliveryReceipt
+from base.agents.incarnation.host_sdk import RestartLetter
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
@@ -12,9 +15,12 @@ from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours
+from base.lm.effort import EFFORT_VOCAB
 
 from ..config import InboxID, StrictJSON
 from ..peer.agent_label import LabelText
+
+RUNTIME_CONFIGURE_PATH = "/host-local/agents/runtime"
 
 
 class OperatorSubmit(StrictJSON):
@@ -32,15 +38,66 @@ class OperatorLabel(OperatorAgentTarget):
     label: LabelText
 
 
-class RuntimePin(StrictJSON):
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] | None = None
+class QuotaFallbackEntry(StrictJSON):
+    harness: Harness
     model: Annotated[str, Field(pattern=r"\S", max_length=256)]
     reasoning_effort: str | None = None
+
+    @model_validator(mode="after")
+    def validate_effort(self) -> Self:
+        if self.reasoning_effort is not None and self.reasoning_effort not in EFFORT_VOCAB:
+            raise ValueError("Unknown fallback reasoning effort")
+        if self.reasoning_effort == "ultra" and self.harness is not Harness.CODEX:
+            raise ValueError("Ultra reasoning effort requires Codex")
+        return self
+
+
+type _RuntimeModel = Annotated[str, Field(pattern=r"\S", max_length=256)]
+
+
+class _RuntimeSettings[Model: str | None](StrictJSON):
+    harness: Harness | None = None
+    model: Model
+    reasoning_effort: str | None = None
+    quota_fallback: Annotated[tuple[QuotaFallbackEntry, ...], Field(max_length=4)] | None = None
+
+    @model_validator(mode="after")
+    def validate_fallback(self) -> Self:
+        harnesses = tuple(entry.harness for entry in self.quota_fallback or ())
+        if len(harnesses) != len(set(harnesses)):
+            raise ValueError("A fallback list can name each harness once")
+        if Harness.MEIVA in harnesses and harnesses[-1] is not Harness.MEIVA:
+            raise ValueError("The API-billed Meiva harness must be last")
+        return self
+
+
+class RuntimePin(_RuntimeSettings[_RuntimeModel]):
+    pass
+
+
+class QuotaTransition(StrictJSON):
+    from_harness: Harness
+    to_harness: Harness
+    reason: str
+    decided_at: datetime
+    inbox_id: InboxID | None = Field(default=None, exclude_if=not_)
+    wake: bool | None = Field(default=None, exclude_if=not_)
+    letter: str | None = Field(default=None, exclude=True)
+
+
+class PendingHarnessRestart(StrictJSON):
+    target: QuotaFallbackEntry
+    transition: QuotaTransition
+
+
+class StoredRuntimePin(_RuntimeSettings[_RuntimeModel | None]):
+    quota_transition: QuotaTransition | None = None
 
 
 # `meiva agents configure`: a runtime pin for the Agent's later turns, or `None` to clear it.
 class OperatorConfigure(OperatorAgentTarget):
     override: RuntimePin | None
+    message: RestartLetter | None = None
 
 
 class OperatorActivityQuery(OperatorAgentTarget):

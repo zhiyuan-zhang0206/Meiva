@@ -559,8 +559,8 @@ class CoreHostDeployer:
         write_status: bool = True,
     ) -> DeployResult:
         release_dir = (self.releases_dir / release_id).resolve()
-        if not (release_dir / "source").exists():
-            raise FileNotFoundError(f"Staged release not found: {release_dir}")
+        if (self.home / "deploy.git" / "HEAD").is_file() or not (release_dir / "source").exists():
+            raise FileNotFoundError(f"Standalone staged release not found: {release_dir}")
 
         if detached:
             return self._spawn_detached_activate(
@@ -618,6 +618,8 @@ class CoreHostDeployer:
         return active
 
     def rollback(self, *, health_timeout_s: float = 30.0, poll_s: float = 0.25) -> DeployResult:
+        if (self.home / "deploy.git" / "HEAD").is_file():
+            raise RuntimeError("use host_deploy host rollback for this fleet host")
         previous_target = read_symlink_target(self.previous_link)
         if previous_target is None or not previous_target.exists():
             raise FileNotFoundError(
@@ -642,6 +644,8 @@ class CoreHostDeployer:
         return result
 
     def prune(self, *, keep: int = 5, dry_run: bool = False) -> PruneResult:
+        if not dry_run and (self.home / "deploy.git" / "HEAD").is_file():
+            raise RuntimeError("fleet releases are pruned after a verified activation")
         return prune_releases(
             self.releases_dir,
             current_link=self.current_link,

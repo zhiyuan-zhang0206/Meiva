@@ -48,16 +48,6 @@ def _legacy_inode_changed(state: BridgeState, current_inode: int | None) -> bool
     )
 
 
-def _format_wake_prompt(item: Mapping[str, object]) -> str:
-    content = str(item.get("content") or "")
-    principal = str(item.get("from_principal") or "user")
-    if principal in {"user", "operator"} or principal.startswith("operator:"):
-        return content
-    alias = _as_int(item.get("from_alias"))
-    sender = f"{principal} (#{alias})" if alias is not None else principal
-    return f"[Meiva message from {sender}]\n{content}"
-
-
 @dataclass(frozen=True, slots=True)
 class ExternalBridgeConfig:
     mcp_url: str
@@ -172,7 +162,7 @@ class ExternalBridgeService:
             return False
         if inbox_id in self._state.processed_inbox_ids:
             return False
-        prompt_text = _format_wake_prompt(item)
+        prompt_text = str(item.get("content") or "")
         if self.config.ack_timing == "before":
             _ = await self.mcp.ack_inbox([inbox_id])
         self._pending_prompts[inbox_id] = prompt_text
@@ -345,16 +335,14 @@ class ExternalBridgeService:
         if payload.get("event_type") != "inbox_message":
             return
         inner = payload.get("payload")
-        if is_object_dict(inner) and _as_int(inner.get("inbox_id")) is not None:
-            msg: dict[str, object] = {
-                "id": inner.get("inbox_id"),
-                "from_principal": inner.get("from_principal"),
-                "from_alias": inner.get("from_alias"),
-                "content": inner.get("content"),
-            }
-            _ = await self._deliver_inbox_item(msg)
-        else:
+        inbox_id = _as_int(inner.get("inbox_id")) if is_object_dict(inner) else None
+        if inbox_id is None:
             _ = await self.drain_inbox_once()
+        elif inbox_id > 0:
+            # The next unread row may have a different ID if this item was already ACKed.
+            messages = await self.mcp.get_inbox(after_id=inbox_id - 1, limit=1)
+            if messages and _as_int(messages[0].get("id")) == inbox_id:
+                _ = await self._deliver_inbox_item(messages[0])
 
     async def _wake_loop(self, stop_event: asyncio.Event) -> None:
         delay = self.config.reconnect_base_s

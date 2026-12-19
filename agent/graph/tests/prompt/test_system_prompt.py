@@ -15,20 +15,20 @@ the stable production P95 module set.
 import pytest
 
 from agent.graph.tests.prompt.skill_support import write_skill
-from agent.preparation.prompt.live import (
-    LiveSdk,
-    SectionInputs,
-    discover_all_namespaces,
-    effective_sdk_expand,
-)
-from agent.preparation.prompt.sdk_scope import CAPABILITY_SURFACES
-from agent.preparation.prompt.skill_selection import SkillView
-from agent.preparation.prompt.system_prompt import sdk_expand_section
 from base.config import FIELD_INFOS, AgentSettings
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.paths import meiva_home, skills_dir
+from meiva.input_composer.prompt.live import (
+    LiveSdk,
+    SectionInputs,
+    discover_all_namespaces,
+    effective_sdk_expand,
+)
+from meiva.input_composer.prompt.sdk_scope import CAPABILITY_SURFACES
+from meiva.input_composer.prompt.skill_selection import SkillView
+from meiva.input_composer.prompt.system_prompt import sdk_expand_section
 
 # The framework-owned top-level namespaces the wildcard must always surface.
 # Asserted as a subset (not equality) so a plugin namespace installed into
@@ -143,7 +143,7 @@ def test_member_of_a_capability_surface_is_refused(
     that renders it."""
     configured = ["*", "skills.gmail", "mcps.chrome"]
 
-    with caplog.at_level("WARNING", logger="agent.preparation.prompt.system_prompt"):
+    with caplog.at_level("WARNING", logger="meiva.input_composer.prompt.system_prompt"):
         result = _expand(configured)
 
     assert "skills.gmail" not in result
@@ -201,7 +201,7 @@ def test_missing_unregistered_expand_path_warns(
     caplog: pytest.LogCaptureFixture, model_catalog: ModelCatalog
 ) -> None:
     """An unregistered missing path reaches the existing resolution warning."""
-    with caplog.at_level("WARNING", logger="agent.preparation.prompt.live"):
+    with caplog.at_level("WARNING", logger="meiva.input_composer.prompt.live"):
         text = sdk_expand_section(
             SectionInputs(_slices(["missing_sdk_namespace"]), model_catalog, _live())
         )
@@ -213,7 +213,7 @@ def test_missing_unregistered_expand_path_warns(
 def test_disabled_expand_path_is_skipped_without_a_warning(
     caplog: pytest.LogCaptureFixture, model_catalog: ModelCatalog
 ) -> None:
-    with caplog.at_level("WARNING", logger="agent.preparation.prompt.live"):
+    with caplog.at_level("WARNING", logger="meiva.input_composer.prompt.live"):
         text = sdk_expand_section(
             SectionInputs(
                 _slices(["missing_sdk_namespace"]),
@@ -279,7 +279,7 @@ def test_section_keeps_attach_for_media_capable_model(model_catalog: ModelCatalo
 def test_sdk_overview_and_expanded_stubs_are_fenced_python_code_blocks(
     model_catalog: ModelCatalog,
 ) -> None:
-    from agent.preparation.prompt.system_prompt import get_meiva_overview
+    from meiva.input_composer.prompt.system_prompt import get_meiva_overview
 
     overview = get_meiva_overview()
     assert overview.startswith("# meiva\n\n```python\n")

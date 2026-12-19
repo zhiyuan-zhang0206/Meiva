@@ -23,6 +23,7 @@ from base.agents.incarnation.host_sdk import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import (
+    LegacyAgentAliases,
     legacy_alias_payload,
     verify_legacy_aliases,
 )
@@ -46,12 +47,19 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    recorded_schedule_engine,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     LegacyAliasConfig,
     NativeConfig,
     NodeConfig,
     SignedDocument,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
+    HostExternalMcpBridge,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import (
     HostSteps,
@@ -80,6 +88,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.external_mcp import EventHub
 
 
 class _Wake:
@@ -324,6 +333,27 @@ class _AgentDirectory:
         )
 
 
+def _sdk_test_bridge(
+    home: Path, writes: HostLocalWrites, turns: HostTurnExecutor, aliases: LegacyAgentAliases
+) -> HostExternalMcpBridge:
+    now = datetime(2026, 12, 13, tzinfo=UTC)
+    db = ensure_host_db(home / "state")
+    return HostExternalMcpBridge(
+        host_db_path=db,
+        schedule_engine=recorded_schedule_engine(db, home, lambda: now),
+        default_timezone="UTC",
+        local_node="mini",
+        darwin=False,
+        clock=lambda: now,
+        allocate_uuid=lambda: UUID("01900000-0000-7000-8000-000000000017"),
+        hub=EventHub(clock=lambda: now),
+        writes=writes,
+        provider_roster={AGENT: Harness.CLAUDE_CODE},
+        aliases=aliases,
+        turns=turns,
+    )
+
+
 async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_methods(
     tmp_path: Path,
 ) -> None:
@@ -373,6 +403,25 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 assert await _request(caller, b"status") == "running"
                 await _reject_unauthorized(caller, b"last")
                 await _reject_unauthorized(caller, b"interrupt")
+            bridge = _sdk_test_bridge(home, writes, turns, aliases)
+            sdk.register_external_bridge(bridge)
+            ext = await bridge.register_agent("External peer")
+            with sdk.tools(claim, configs).register(caller.pid):
+                assert await _request(caller, b"alias-status:42") == str(AGENT)
+                assert (
+                    await _request(caller, f"alias-status:{ext['alias']}".encode()) == ext["uuid"]
+                )
+                compact_uuid = str(ext["uuid"]).replace("-", "")
+                assert (
+                    await _request(caller, f"alias-status:{compact_uuid}".encode()) == ext["uuid"]
+                )
+                assert (await _request(caller, b"alias-status:43")).endswith("unknown_alias")
+                with bridge.open_db() as conn:
+                    _ = conn.execute(
+                        "UPDATE external_agents SET alias = 42 WHERE uuid = ?", (ext["uuid"],)
+                    )
+                ambiguous = await _request(caller, b"alias-status:42")
+                assert str(AGENT) in ambiguous and str(ext["uuid"]) in ambiguous
     finally:
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
@@ -553,6 +602,7 @@ async def test_status_only_does_not_begin_quiesce() -> None:
     assert payload["quiescing"] is False and payload["drained"] is False
     assert payload["running_turns"] == 2 and payload["quiesce_started_at"] is None
     assert not gate.is_quiescing()
+    assert not gate.updating.is_set()
 
 
 async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
@@ -560,7 +610,7 @@ async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
     running = [1]
     task = asyncio.create_task(_call(quiesce_route(gate, lambda: running[0]), {"timeout_s": 5.0}))
     await asyncio.sleep(0.05)
-    assert gate.is_quiescing() and not task.done()
+    assert gate.is_quiescing() and gate.updating.is_set() and not task.done()
     first = gate.begin()
     running[0] = 0
     gate.notify_turn_finished()
@@ -568,6 +618,10 @@ async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
     assert payload["quiescing"] is True and payload["drained"] is True
     assert payload["quiesce_started_at"] == first.isoformat()
     assert gate.begin() == first
+    # Clearing the test's latch exposes any second publication from a retried request.
+    gate.updating.clear()
+    _ = await _call(quiesce_route(gate, lambda: 0), {})
+    assert not gate.updating.is_set()
 
 
 async def test_quiesce_times_out_with_a_running_turn() -> None:

@@ -78,12 +78,14 @@ def test_ls_says_how_many_agents_a_limit_left_out(capsys: pytest.CaptureFixture[
     assert err == "2 more agent(s); raise --limit or narrow --query\n"
 
 
-def test_timeline_sends_a_codex_worker_number_as_typed(
+@pytest.mark.parametrize("alias", [9759, 18], ids=["cluster", "external"])
+def test_timeline_sends_peer_alias_to_the_host(
     capsys: pytest.CaptureFixture[str],
+    alias: int,
 ) -> None:
     seen: list[str] = []
-    print_timeline(_client(seen), TimelineOptions(agent_id=9759, after_id=None, limit=None))
-    assert seen == ["/api/agents/9759/timeline"]
+    print_timeline(_client(seen), TimelineOptions(agent_id=alias, after_id=None, limit=None))
+    assert seen == [f"/api/agents/{alias}/timeline"]
     assert json.loads(capsys.readouterr().out) == {"entries": [], "next_after_id": None}
 
 
@@ -129,12 +131,29 @@ def test_ls_names_a_host_that_did_not_answer(capsys: pytest.CaptureFixture[str])
     assert err == "incomplete: mini\n"
 
 
-def test_ls_prints_why_a_row_does_not_fit(capsys: pytest.CaptureFixture[str]) -> None:
-    roster = {"agents": [{**_ROSTER["agents"][0], "display_to_user": "yes"}]}
+def test_ls_reports_and_skips_a_bad_row_between_valid_rows(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    first, broken, last = _ROSTER["agents"]
+    roster = {"agents": [first, {**broken, "display_to_user": "yes"}, last]}
 
     def handle(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=roster)
 
     client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
-    with pytest.raises(ValidationError, match=r"agents\.0\.display_to_user"):
+    print_agents(client, ListOptions(query="", limit=None))
+    out, err = capsys.readouterr()
+    assert out.splitlines()[1:] == [
+        f"7\t{_NATIVE}\tair\tmeiva\tyes\tReviewer",
+        f"-\t{_UNNUMBERED}\tair\tclaude_code\tyes\t-",
+    ]
+    assert "skipped roster row 2" in err and "display_to_user" in err
+
+
+def test_ls_rejects_a_malformed_envelope() -> None:
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"agents": {"not": "a list"}})
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    with pytest.raises(ValidationError, match="agents"):
         print_agents(client, ListOptions(query="", limit=None))

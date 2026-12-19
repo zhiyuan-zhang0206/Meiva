@@ -9,11 +9,15 @@ manifest, enable switch or reload: the graph is compiled once from the static re
 
 ## What a Feature Declares
 
-- `system_prompt_sections` — `PromptSection(build, rank=DEFAULT_SECTION_RANK)`; `build(slices: AgentSlices, *, catalog: ModelCatalog) -> str`; an empty string contributes nothing. Lower `rank` sits closer to the top; the default rank (`100`) places feature sections after core framework sections and before `# Capabilities` (`200`).
+- `system_prompt_sections` — `PromptSection(build, rank=DEFAULT_SECTION_RANK, portable=False)`; `build(slices: AgentSlices, *, catalog: ModelCatalog) -> str`; an empty string contributes nothing. Lower `rank` sits closer to the top; the default rank (`100`) places feature sections after core framework sections and before `# Capabilities` (`200`).
 - `compact_reminder_sections` — section builders for the compact reminder.
 - `context_notes` — `ContextNote(build, on_fork, rank)`; `build(ctx: MeivaContext)` returns a `HumanMessage` or `None`. Lower `rank` sits closer to the SystemMessage; `on_fork` also grafts the note onto a fork. Builders receive the actual turn context and never read `meiva.context` in the shared host.
 - `before_turn` — `Hook` instances (see below).
 - `state` — `BaseModel` classes whose fields become graph channels `<feature>__<field>`; the feature keeps its own `PluginStateHandle(cls, feature)` (`agent/state.py`; see [State Handle and the Exec Slot](../../../agent/docs/plugin-state-handle.md)).
+
+MMH uses all registered context notes and the prompt sections marked
+`portable=True`. These contributions are shared by the built-in and external
+harnesses. Graph hooks and feature state remain graph contributions.
 
 What an exec child adds to the SDK (the `files.*` wraps of `meiva_code` and `meiva_to_user`, and
 the project-skill root of `meiva_code`) is declared separately in

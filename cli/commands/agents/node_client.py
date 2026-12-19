@@ -7,6 +7,7 @@ import re
 import stat
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict
@@ -16,7 +17,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.agent_roster import AgentRoster
+from base.api_contracts.agent_roster import AgentRosterEnvelope, read_roster_rows
 from base.host.boundary.options import options
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.net.auth import bearer_header
@@ -35,6 +36,7 @@ _AGENTS = "/api/agents"
 # How long a Node gateway call may take before the CLI reports a timeout (not unreachable).
 GATEWAY_TIMEOUT_S = 10.0
 _NODE_ERROR = TypeAdapter(dict[str, object])
+_FALLBACK_JSON = TypeAdapter(list[dict[str, object]])
 
 
 class _Config(BaseModel):
@@ -179,7 +181,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
         raise ValueError("Node agent list --limit must be at least 1")
     response = client.get(_AGENTS).raise_for_status()
     print("alias\tuuid\tnode\tharness\tvisible\tlabel")
-    roster = AgentRoster.model_validate_json(response.content)
+    roster = AgentRosterEnvelope[object].model_validate_json(response.content)
     rows = [
         (
             "-" if row.alias is None else str(row.alias),
@@ -189,7 +191,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
             "yes" if row.display_to_user else "no",
             row.label or "-",
         )
-        for row in roster.agents
+        for _, row in read_roster_rows(roster.agents, lambda issue: print(issue, file=sys.stderr))
     ]
     query = opts.query.casefold()
     selected = [row for row in rows if query in "\t".join(map(str, row)).casefold()]
@@ -282,6 +284,8 @@ class _RuntimeOptions:
     harness: str | None
     reasoning_effort: str | None
     clear: bool
+    quota_fallback: str | None = None
+    message: str | None = None
 
 
 def _post_host_local(
@@ -314,7 +318,9 @@ def _post_host_local(
 
 def run_runtime_command(args: argparse.Namespace) -> int:
     opts = options(args, _RuntimeOptions)
-    if opts.clear and (opts.harness is not None or opts.reasoning_effort is not None):
+    if opts.clear and any(
+        value is not None for value in (opts.harness, opts.reasoning_effort, opts.quota_fallback)
+    ):
         print(
             "meiva agents configure: --clear cannot be combined with runtime settings",
             file=sys.stderr,
@@ -323,7 +329,7 @@ def run_runtime_command(args: argparse.Namespace) -> int:
     if not opts.clear and (opts.model is None or not opts.model.strip()):
         print("meiva agents configure: supply an explicit --model or use --clear", file=sys.stderr)
         return 1
-    pin = (
+    pin: dict[str, object] | None = (
         None
         if opts.clear
         else {
@@ -332,12 +338,24 @@ def run_runtime_command(args: argparse.Namespace) -> int:
             "reasoning_effort": opts.reasoning_effort,
         }
     )
+    if pin is not None and opts.quota_fallback is not None:
+        try:
+            pin["quota_fallback"] = _FALLBACK_JSON.validate_json(opts.quota_fallback)
+        except ValidationError:
+            print(
+                "meiva agents configure: --quota-fallback requires a JSON array of objects",
+                file=sys.stderr,
+            )
+            return 1
     agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
+    payload: dict[str, object] = {"agent": agent, "override": pin}
+    if opts.message is not None:
+        payload["message"] = opts.message
     return _post_host_local(
         command="configure",
         host_config=opts.host_config,
         path="/host-local/agents/runtime",
-        payload={"agent": agent, "override": pin},
+        payload=payload,
     )
 
 
@@ -414,6 +432,17 @@ def open_node_gateway(node_config: Path | None, node_token_file: Path | None) ->
     return _open_client(_connection_config(node_config, node_token_file))
 
 
+def _node_http_error(response: httpx.Response) -> str:
+    if response.status_code == 409:
+        with suppress(ValidationError):
+            error = _NODE_ERROR.validate_json(response.content)
+            if error.get("code") == "ambiguous_alias" and isinstance(
+                message := error.get("error"), str
+            ):
+                return message
+    return f"Node gateway returned HTTP {response.status_code}"
+
+
 def run_node_command(args: argparse.Namespace) -> int:
     connection = options(args, _Connection)
     try:
@@ -439,9 +468,7 @@ def run_node_command(args: argparse.Namespace) -> int:
         )
         return 1
     except httpx.HTTPStatusError as exc:
-        print(
-            f"meiva agents: Node gateway returned HTTP {exc.response.status_code}", file=sys.stderr
-        )
+        print(f"meiva agents: {_node_http_error(exc.response)}", file=sys.stderr)
         return 1
     except httpx.TimeoutException:
         print(

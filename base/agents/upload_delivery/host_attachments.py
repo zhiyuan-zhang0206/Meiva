@@ -23,15 +23,9 @@ from base.host.boundary.untyped import object_of
 
 CHUNK_BYTES = 24 << 10
 READ_BYTES = 3 << 20
-WORKSPACE_REPLY_INSTRUCTION = (
-    "To share an existing workspace file in your Chat reply, use a Markdown link such as "
-    "[Report](./report.md) or an image such as ![Plot](./plot.png). "
-    "Use paths relative to your workspace. Never include its absolute host path."
-)
 type AttachmentId = UUID4
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type AttachmentIds = Annotated[tuple[AttachmentId, ...], Field(max_length=16)]
-
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_chat_attachments (
     id TEXT NOT NULL,

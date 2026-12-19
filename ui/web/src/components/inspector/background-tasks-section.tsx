@@ -2,18 +2,19 @@
 
 import { SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { useMemo } from "react";
 
-import { AgentHoverDetails, AgentHoverGroup, AgentRowPill, AgentRowWorkingSlot } from "@/components/agents/agent-row";
-import { LiveAgentTree } from "@/components/agent-sidebar/live-tree";
+import { AgentHoverGroup, AgentRowPill, AgentRowWorkingSlot } from "@/components/agents/agent-row";
+import { LiveAgentTree, visibleAgentTree } from "@/components/agent-sidebar/live-tree";
 import { activeLiveSubagents, AGENT_ACTIVITIES, RowActivity } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
 import { WorkingRing } from "@/components/ui/working-ring";
-import { isAgentUuid, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
+import { isAgentUuid, liveConversationAddress, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative, formatUptime } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
-import { harnessLabel } from "@/lib/harness/harness";
+import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore, type InspectorActivitySection } from "@/lib/state/store";
 import { useLiveChatView, useWallNow } from "@/lib/transport/transport-context";
@@ -25,14 +26,20 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
   const t = useTranslations("inspector");
   const liveChat = useLiveChatView();
   const activeId = useStore((state) => state.activeId);
+  const showHidden = useStore((state) => state.showHiddenLiveAgents);
   const continuation = liveChat?.continuation;
+  const roster = liveChat?.agents;
+  const tree = useMemo(() => visibleAgentTree(roster ?? [], showHidden), [roster, showHidden]);
   const selectedAgent = isAgentUuid(activeId) ? activeId :
-    continuation?.address === activeId ? continuation.agent : null;
+    continuation?.address === activeId ? continuation.agent :
+      roster?.find((agent) => liveConversationAddress(agent) === activeId)?.agent;
+  const children = selectedAgent ? tree.nodes.get(selectedAgent)?.children ?? [] : [];
   const workers = activeLiveSubagents(liveWorkers)
+    .filter((worker) => !isAgentUuid(worker.agent) || !children.some(({ link }) => link.agent === worker.agent))
     .toSorted((a, b) => Number(b.status === "running") - Number(a.status === "running"));
-  if (workers.length === 0) return null;
+  if (!workers.length && !children.length) return null;
 
-  const rosterByAgent = new Map(liveChat?.agents.map((agent) => [agent.agent, agent]));
+  const rosterByAgent = new Map(roster?.map((agent) => [agent.agent, agent]));
   const { Icon, section, title } = AGENT_ACTIVITIES.subagents;
   function select(agent: AgentUuid) {
     const { setActiveId, setMobileSidebarOpen } = useStore.getState();
@@ -40,10 +47,16 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
     setMobileSidebarOpen(false);
   }
 
+  function inspect(_: unknown, uuid: AgentUuid, target: InspectorActivitySection) {
+    select(uuid);
+    onInspectActivity?.(uuid, target);
+  }
+
   return (
-    <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(workers.length)}>
+    <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(workers.length + children.length)}>
       <AgentHoverGroup>
         <ul>
+          <LiveAgentTree rows={children} active={selectedAgent ?? null} onSelect={(_, uuid) => select(uuid)} onInspectActivity={inspect} />
           {workers.map((worker, index) => {
             if (!isAgentUuid(worker.agent)) {
               return <ObservedSession key={worker.external_id ?? index} worker={worker} />;
@@ -59,7 +72,6 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
               llm_model: known?.llm_model ?? worker.model ?? undefined,
               reasoning_effort: known?.reasoning_effort,
               last_seen_at: worker.last_active_at ?? known?.last_seen_at,
-              client_name: known?.client_name,
               chat_view: known?.chat_view,
               capabilities: known?.capabilities,
               active_shells_count: worker.active_shells_count,
@@ -67,23 +79,19 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
               active_schedules: known?.active_schedules,
             };
             return (
-              <AgentHoverDetails key={agent.agent} value={
-                <SubagentHoverDetails
-                  startedAt={agent.last_seen_at ? null : worker.started_at}
-                  schedules={agent.active_schedules?.length ? 0 : worker.active_schedules_count}
-                />
-              }>
-                <LiveAgentTree
-                  agents={[agent]}
-                  showHidden
-                  active={selectedAgent}
-                  onSelect={() => select(agent.agent)}
-                  onInspectActivity={(_, uuid, target) => {
-                    select(uuid);
-                    onInspectActivity?.(uuid, target);
-                  }}
-                />
-              </AgentHoverDetails>
+              <LiveAgentTree
+                key={agent.agent}
+                rows={[{ link: agent, children: [] }]}
+                hoverDetails={
+                  <SubagentHoverDetails
+                    startedAt={agent.last_seen_at ? null : worker.started_at}
+                    schedules={agent.active_schedules?.length ? 0 : worker.active_schedules_count}
+                  />
+                }
+                active={selectedAgent ?? null}
+                onSelect={(_, uuid) => select(uuid)}
+                onInspectActivity={inspect}
+              />
             );
           })}
         </ul>
@@ -117,7 +125,7 @@ function ObservedSession({ worker }: { worker: LiveSubagent }) {
   const rowText = useTranslations("agentRow");
   const now = useNow(1_000, useWallNow());
   const name = worker.label ?? t("unnamed");
-  const scope = t("harnessSessionScope", { harness: harnessLabel(worker.harness) });
+  const scope = t("harnessSessionScope", { harness: harnessDisplayName(worker.harness) });
   const timestamp = worker.last_active_at ?? worker.started_at;
   const working = worker.status === "running";
   return (
@@ -163,7 +171,7 @@ function BackgroundTaskRow({ task }: { task: LiveShell }) {
   const isHarness = task.source === "harness";
   const kind = t("taskShell");
   const shellSessionId = isHarness ? null : (task.shell_session_id ?? null);
-  const harnessName = task.harness ? harnessLabel(task.harness) : t("sourceHarness");
+  const harnessName = task.harness ? harnessDisplayName(task.harness) : t("sourceHarness");
   const subtitle = isHarness
     ? `${kind} · ${harnessName}`
     : `${kind}${shellSessionId != null ? ` · #${shellSessionId}` : ""}`;

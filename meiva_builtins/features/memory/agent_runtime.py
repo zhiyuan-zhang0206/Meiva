@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Collection
+from dataclasses import replace
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
@@ -15,12 +16,6 @@ from agent.graph.hooks.compact import auto_compact_will_fire
 from agent.graph.recall.memory_recall import PassiveRecall, passive_memory_recall
 from agent.hooks import Hook
 from agent.messages import tail_has_recallable_inbound
-from agent.preparation.prompt.context_notes import (
-    RANK_CLUSTER_MEMORY,
-    RANK_INHERITED_MEMORY,
-    RANK_PER_AGENT_MEMORY,
-)
-from agent.preparation.prompt.system_prompt import RANK_MEMORY_DISCIPLINE
 from agent.state import AgentState, MemoryState
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import ContextNote, FeatureContributions, PromptSection
@@ -28,6 +23,12 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.log import logger
 from base.paths import memory_dir
+from meiva.input_composer.prompt.context_notes import (
+    RANK_CLUSTER_MEMORY,
+    RANK_INHERITED_MEMORY,
+    RANK_PER_AGENT_MEMORY,
+)
+from meiva.input_composer.prompt.system_prompt import RANK_MEMORY_DISCIPLINE
 
 from .inheritance.inherit import inherited_memory_note
 from .notes import memory_index_note, per_agent_memory_note
@@ -47,6 +48,7 @@ from .preparation.recall import recall_delta, recall_exclusions
 # this does not.
 _DISCIPLINE = (
     "# Remembering across sessions\n\n"
+    "Use Meiva memory for durable notes. Do not read or write the harness's built-in memory.\n\n"
     "- **Three scopes.** Shared memory (meiva.memory.SHARED_PATH) holds reusable rules "
     "and user rulings for the cluster. Personal memory (meiva.memory.PERSONAL_PATH) "
     "holds your own durable context across sessions and compactions. Put domain rules "
@@ -186,16 +188,20 @@ class _PassiveMemoryRecallHook(Hook):
 passive_memory_recall_before_llm = _PassiveMemoryRecallHook()
 
 
-def contribute() -> FeatureContributions:
-    """What this feature declares for the agent runtime."""
+def standing_context() -> FeatureContributions:
+    """Memory sections and notes rebuilt at window establishment."""
     return FeatureContributions(
         system_prompt_sections=(
-            PromptSection(memory_discipline_section, rank=RANK_MEMORY_DISCIPLINE),
+            PromptSection(memory_discipline_section, rank=RANK_MEMORY_DISCIPLINE, portable=True),
         ),
-        before_turn=(passive_memory_recall_before_llm,),
         context_notes=(
             ContextNote(memory_index_note, rank=RANK_CLUSTER_MEMORY),
             ContextNote(per_agent_memory_note, on_fork=True, rank=RANK_PER_AGENT_MEMORY),
             ContextNote(inherited_memory_note, on_fork=True, rank=RANK_INHERITED_MEMORY),
         ),
     )
+
+
+def contribute() -> FeatureContributions:
+    """What this feature declares for the agent runtime."""
+    return replace(standing_context(), before_turn=(passive_memory_recall_before_llm,))

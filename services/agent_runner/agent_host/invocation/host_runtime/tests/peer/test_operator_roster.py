@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -12,7 +13,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import LiveAgentParent, LiveSubagent
+from base.api_contracts.live_chat import AgentRoster, LiveAgentParent, LiveSubagent
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -35,8 +36,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_rela
     OperatorRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    OPERATOR_LINEAGE_PATH,
+    OPERATOR_ROSTER_PATH,
     LiveOperations,
     LiveOperatorAgent,
+    PeerLineageRequest,
     PeerRosterReply,
     WorkerObservation,
 )
@@ -93,7 +97,7 @@ def _peer_roster(node: str, agents: tuple[UUID, ...]) -> httpx.Response:
         )
         for agent in agents
     )
-    reply = PeerRosterReply(node=node, agents=rows)
+    reply = PeerRosterReply[LiveOperatorAgent](node=node, agents=rows)
     return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
 
 
@@ -533,6 +537,44 @@ async def test_the_roster_reads_no_hidden_worker_and_the_local_node_is_complete(
     assert "incomplete_nodes" not in payload
 
 
+@pytest.mark.parametrize("error", [ValueError, TimeoutError])
+async def test_roster_keeps_external_base_rows_if_worker_enrichment_fails(
+    tmp_path: Path, error: type[Exception]
+) -> None:
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    agent = "0190a000-0000-7000-8000-000000001234"
+    external = {
+        "agent": agent,
+        "harness": "external_mcp",
+        "node": "mini",
+        "alias": "123",
+        "status": "online",
+        "kind": "external",
+        "capabilities": {"submit": True, "stop": False},
+    }
+    reads: list[UUID] = []
+
+    async def children(
+        *roots: UUID, membership_verified: bool = False
+    ) -> tuple[WorkerObservation, ...]:
+        reads.extend(roots)
+        raise error("worker observations unavailable")
+
+    parent, hidden = fleet.mini
+    relay = replace(
+        _hidden_worker_relay(writes, parent, hidden, []),
+        external_rows=lambda: [external],
+        local_children=children,
+    )
+    status, body, _ = await relay.live_roster(b"{}")
+    roster = AgentRoster.model_validate_json(body)
+    assert status == 200
+    assert [str(row.agent) for row in roster.agents] == [str(fleet.mini[0]), agent]
+    assert roster.agents[-1].status == "online"
+    assert reads == [UUID(agent)]
+    assert roster.incomplete == ()
+
+
 @pytest.mark.parametrize("focus", ["77", "0190a000-0000-7000-8000-000000000015"])
 async def test_a_focused_hidden_worker_is_listed_by_alias_or_uuid(
     tmp_path: Path, focus: str
@@ -569,3 +611,62 @@ def test_the_peer_roster_request_carries_a_focus_only_when_one_is_given() -> Non
     assert PeerDirectoryRequest.model_validate_json(focused.wire()) == focused
     with pytest.raises(ValueError, match="exactly one"):
         _ = RosterFocus()
+
+
+@pytest.mark.parametrize("peer_supports_lineage", [True, False])
+async def test_roster_skips_missing_ancestors_across_hosts(
+    tmp_path: Path, peer_supports_lineage: bool
+) -> None:
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    root, child = fleet.mini
+    archived, hidden = fleet.air[:2]
+    parent_links: list[tuple[UUID, ...]] = []
+    relay = _hidden_worker_relay(writes, root, child, [])
+
+    async def activity(
+        agent: UUID, capabilities: LiveOperations, *_args: object, **_kw: object
+    ) -> LiveOperatorAgent:
+        return LiveOperatorAgent(
+            agent=agent,
+            harness=Harness.MEIVA,
+            node="mini",
+            capabilities=capabilities,
+            alias="10" if agent == root else "40",
+            parent=LiveAgentParent(agent=archived) if agent == child else None,
+        )
+
+    # The old endpoint and its response stay readable throughout a rolling upgrade.
+    async def transport(request: httpx.Request) -> httpx.Response:
+        if request.url.path == OPERATOR_ROSTER_PATH:
+            return _peer_roster("air", ())
+        assert request.url.path == OPERATOR_LINEAGE_PATH
+        parent_links.append(PeerLineageRequest.model_validate_json(request.content).agents)
+        if not peer_supports_lineage:
+            return httpx.Response(404)
+        status, body, _ = await archive.receive_lineage(request.content)
+        return httpx.Response(status, stream=httpx.ByteStream(body))
+
+    archive = replace(
+        relay,
+        workers={},
+        unlisted_parents={archived: hidden, hidden: root},
+        writes=replace(writes, node=replace(writes.node, local_node="air")),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(transport), trust_env=False
+    ) as client:
+        relay = replace(
+            relay,
+            activity=activity,
+            workers={},
+            exchange=AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}")),
+            peer_nodes=frozenset({"air"}),
+        )
+        status, body, _ = await relay.live_roster(b"{}")
+
+    assert status == 200 and parent_links == [(archived,)]
+    rows = {row.agent: row for row in AgentRoster.model_validate_json(body).agents}
+    assert set(rows) == {root, child}
+    assert rows[child].parent == (
+        LiveAgentParent(agent=root, alias="10") if peer_supports_lineage else None
+    )

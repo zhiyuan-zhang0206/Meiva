@@ -19,6 +19,11 @@ own an independent identity or borrow and restore the prior context's exact one.
 ### Lifecycle
 - `attach(path, label=None)` — Look at any local media file yourself (user uploads, screenshots, downloaded or generated images — not only files generated this turn). The file is read when the current `execute_code` call finishes and the media message is appended right after its result, so the model sees it on its next step in the same turn ([Tool Execution — Fault-Isolated Code Execution](../../agent/graph/exec/docs/exec.md)); it stays in the conversation. The choice against [`meiva.understand`](../understand/README.md): attach puts the pixels in the agent's own context (it sees them, they keep costing context); `understand` has a separate model answer in text and keeps the context small. Gated by the model's media capability (ruling 2026-08-28): a text-only model has no attach contract at all (SDK docs omit the member, the call raises), and a file whose modality the model's attach set excludes is rejected at registration with the allowed set — never a silent text-note delivery. Limits are 20 MiB per file, 8 files, and 48 MiB per turn. Native harness only: an external harness agent has the CLI's own read tools, so its help omits the member and the call raises, naming them.
 - `compact(summary) → NoReturn` — Replace entire conversation history with summary, irreversible. First write durable state to MEMORY.md + shared memory pool, then write summary (first person, covering Requests/Progress/In flight/Dead ends/Pitfalls/Verbatim tail).
+- `restart(message, config_overlay=...)` — Queue a switch to a different harness at your current
+  turn's end. Give the next harness a catch-up letter in `message` and set `harness`,
+  `llm_model` and optionally `reasoning_effort` in the overlay. The Agent Host SDK validates
+  the target before it queues the request. See [Subscription quota fallback](../../base/agents/docs/harness/harness.md#subscription-quota-fallback).
+
 Change the model, harness or reasoning effort for subsequent turns with
 `meiva agents configure <id> --model <model> [--harness <harness>] [--reasoning-effort <effort>]`;
 `--clear` restores the birth configuration.
@@ -42,3 +47,5 @@ note at every window establishment. An external harness sets its own label with 
 
 ## Notes
 `compact()` is irreversible—original conversation history is permanently lost. Must first write critical state to personal memory (workspace `memory/`) or workspace files before calling.
+
+`meiva.self.timeline()` reads the Agent’s full recorded timeline across harnesses.

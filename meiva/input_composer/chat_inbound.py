@@ -17,8 +17,7 @@ from typing import TypeGuard
 
 from langchain_core.messages import HumanMessage
 
-from agent.messages import InboundTimes, inbound_message
-from base.agents.messages.envelope import inbound_head, inbound_tail, wrap_inbound
+from base.agents.messages.envelope import inbound_tail
 from base.agents.messages.image_dimensions import (
     image_dimensions_from_bytes,
 )
@@ -33,6 +32,9 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict
 from base.log import logger
+
+from .compose import inbox_head, inbox_text
+from .message import InboundTimes, inbound_message
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,21 +147,13 @@ def _attach_image_dimensions(
 
 
 def _chat_head(item: ClaimedInbound, inputs: TimestampPolicy) -> str:
-    head = inbound_head(
+    return inbox_head(
         item.source,
         created_at=item.created_at,
         inputs=inputs,
         peer=item.peer,
+        attachment=item.attachment_notice,
     )
-    if item.attachment_notice is not None:
-        notice = wrap_inbound(
-            item.attachment_notice,
-            "system:attachments",
-            inputs=inputs,
-            created_at=item.created_at,
-        )
-        return f"{notice}\n\n{head}"
-    return head
 
 
 def _build_chat_inbound_with_uploads(
@@ -291,12 +285,19 @@ def _build_chat_inbound(
         )
     if not _is_object_list(raw_blocks):
         raw = expand_command(item.content)
-        head = _chat_head(item, envelope_inputs)
+        content, offset = inbox_text(
+            raw,
+            item.source,
+            inputs=envelope_inputs,
+            created_at=item.created_at,
+            peer=item.peer,
+            attachment=item.attachment_notice,
+        )
         message = inbound_message(
-            content=head + raw + inbound_tail(item.source),
+            content=content,
             source=item.source,
             inbound_id=item.id,
-            body_start=len(head),
+            body_start=offset,
             times=InboundTimes(arrived_at=item.created_at, picked_up_at=picked_up_at),
         )
         _attach_upload_files(message, item.agent_id, item.payload)

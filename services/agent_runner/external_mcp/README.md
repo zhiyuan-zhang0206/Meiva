@@ -20,7 +20,7 @@ External MCP tools keep human-facing output, structured questions, and peer orch
 | Tool(s) | Audience | Purpose & Persistence |
 |---|---|---|
 | `display_to_user` | **Human user** (Meiva UI) | Publishes status updates, progress, results, and final answers to the user. Persisted durably in SQLite and rendered in Meiva UI with unread notification state. Optional `suggestions` provide quick-reply candidates in the UI composer. |
-| `ask`, `close_question`, `list_open_questions` | **Human user** (Meiva UI) | Creates structured persistent questions (`text`, `single_select`, `multi_select`) rendered as interactive question cards in Meiva UI. When the user submits answers, they arrive in the agent's inbox (`get_inbox`) formatted with `Re: question #<id>` blocks. |
+| `ask`, `close_question`, `list_open_questions` | **Human user** (Meiva UI) | Creates structured persistent questions (`text`, `single_select`, `multi_select`) rendered as interactive question cards in Meiva UI. When the user submits answers, they arrive in the agent's inbox (`get_inbox`) as MMH system notes headed `Reply from the human:`, with the question IDs and answers in the body. |
 | `set_steps` | **Human user** (Meiva UI) | Replaces (or clears with `[]`) the pinned user-facing progress checklist (`AgentStepsSnapshot`) displayed above the Meiva UI composer. Strictly distinct from `report_work_steps` (which uploads L2 execution work-block trace items). |
 | `send_message` | **Agents only** (cluster or external peers) | Agent-to-Agent orchestration only. **Never** use `send_message` when replying to the human user. |
 
@@ -34,13 +34,18 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 - `set_label(caller, label)`
   - Sets or clears (`""`) the calling agent's human-readable label displayed in Meiva's sidebar and agent directory.
 - `get_inbox(caller, unread_only=True, after_id=0, limit=50)`
-  - Reads inbound messages delivered to the calling external agent from human users (`operator` / `user`), cluster agents, or answered `ask` question blocks (`Re: question #<id>`).
+  - Returns `{agent_uuid, messages}`. Each message keeps its ID, sender metadata, operation key, and timestamps. Its `content` is the text to deliver to the agent.
+  - Free human chat is plain text. Question replies, peer messages, schedule fires, watcher and shell notices, and lifecycle updates use the [MMH system note envelope](../../../agent/messages/docs/message-format.md). The first line inside `<system_note>` identifies the input and sender, including a peer's UUID, alias, and label when available.
 - `ack_inbox(caller, inbox_ids)`
   - Acknowledges processed inbox message IDs for the calling agent so `unread_only=True` does not return them again.
 
 ### Human-Facing Output & Structured Questions
 
 - `display_to_user(caller, content, suggestions?, inbox_id?, operation_key?)`
+  - Reuse the operation key to retrieve the original publication. Every call emits a reply event
+    with that publication ID. The optional inbox reference is saved when the caller's inbox
+    contains that row.
+    Public timelines and last-message lookup use the visible body.
   - Persists a user-visible message from the calling agent.
   - `suggestions`: optional list of short quick-reply candidate strings offered in the Meiva UI composer.
   - `inbox_id`: optional inbox message ID being answered.
@@ -59,7 +64,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
   - Withdraws an open question that is no longer needed.
 - `set_steps(caller, steps)`
   - Replaces (or clears with `[]`) the calling external agent's pinned user-facing progress checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, up to 30 items).
-  - Each item requires `title` (1..200 chars) and `status` (`"pending"`, `"in_progress"`, `"done"`, `"blocked"`, `"skipped"`), plus `blocked_reason` (required iff `status == "blocked"`).
+  - Each item requires `title` (1..200 chars) and `status` (`"pending"`, `"in_progress"`, `"done"`, `"skipped"`). Describe waits in the title.
   - Update only at stage transitions, replans, completion, or external waits; strictly separate from `report_work_steps`.
 - `report_work_steps(caller, steps, turn_key?, inbox_id?, display_id?)`
   - Reports intermediate L2 work steps (`agent_reasoning`, `agent_code`, `code_output`) for the calling external agent turn so Meiva UI renders them inside collapsible Working blocks.
@@ -102,7 +107,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 
 ## Event Subscriptions & Streaming Transport
 
-External clients can receive real-time `inbox_message` / `inbox.message_received` notifications without tight polling:
+External clients can receive real-time `inbox_message` / `inbox.message_received` notifications without tight polling. Use the notification to wake the client and read the agent-facing text through `get_inbox`:
 
 - **Streamable HTTP SSE Transport (`GET /mcp`)**:
   - Local Bridges (`services/external_bridge`) connect directly to `GET /mcp` SSE with `X-Meiva-Agent-UUID` without needing any subscribe tool or RPC.

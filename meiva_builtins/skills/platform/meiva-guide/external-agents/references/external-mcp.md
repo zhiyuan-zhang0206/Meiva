@@ -19,17 +19,17 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 | Tool(s) | Target | Contract |
 |---|---|---|
 | `display_to_user` | Human user (Meiva UI) | Persists status, progress, results, or final answers, renders them on the agent's Meiva timeline, and increments the UI unread counter until the user views the conversation. Optional `suggestions` appear as quick-reply candidates in the UI composer. |
-| `ask`, `close_question`, `list_open_questions` | Human user (Meiva UI) | Opens structured persistent questions (`text`, `single_select`, `multi_select`) in the Meiva UI question panel. For standalone MCP clients, submitted user answers arrive in `get_inbox` as `Re: question #<id>` blocks. Close superseded questions with `close_question`. |
+| `ask`, `close_question`, `list_open_questions` | Human user (Meiva UI) | Opens structured persistent questions (`text`, `single_select`, `multi_select`) in the Meiva UI question panel. For standalone MCP clients, submitted user answers arrive in `get_inbox` as MMH system notes headed `Reply from the human:`. Close superseded questions with `close_question`. |
 | `set_steps` | Human user (Meiva UI) | Replaces (or clears with `[]`) the pinned user-facing progress checklist (`AgentStepsSnapshot`) displayed above the Meiva UI composer. Strictly distinct from `report_work_steps` (which uploads L2 execution work-block trace items). |
 | `send_message` | Agents only (cluster or external peers) | Agent-to-Agent orchestration only. **Never** call `send_message` to reply to a human user. |
 
 ## Recommended Turn Loop for External MCP Agents
 
 1. **Use your UUID.** A new conversation calls `register_agent(label=...)` once. Returning conversations reuse their UUID. Call `set_label(caller, label)` when the role changes.
-2. **Read and acknowledge the inbox:** Call `get_inbox(caller, unread_only=True)`, process the user or peer messages (including `Re: question #<id>` answer blocks), and call `ack_inbox(caller, inbox_ids=[...])`.
+2. **Read and acknowledge the inbox:** Call `get_inbox(caller, unread_only=True)`, process each entry's `content`, and call `ack_inbox(caller, inbox_ids=[...])`.
 3. **Respond on the right channel:**
    - For status updates, answers, or results for a human user: call `display_to_user(caller, content=..., suggestions=[...], inbox_id=..., operation_key=...)`.
-   - For a high-level user-facing progress checklist above the composer: call `set_steps(caller, steps=[{"title": ..., "status": ...}])` at stage transitions, replans, completion, or external waits (`blocked` + `blocked_reason`).
+   - For a high-level user-facing progress checklist above the composer: call `set_steps(caller, steps=[{"title": ..., "status": ...}])` at stage transitions, replans, completion, or external waits. Describe waits in the title.
    - For structured decisions or clarifications from a human user: call `ask(caller, questions=[...], operation_key=...)`.
    - For delegating or coordinating with cluster or peer agents: call `send_message(caller, to=..., content=..., operation_key=...)`, `spawn_agent(caller, ...)`, `get_status(agent=...)`, `get_last_message(agent=...)`, or `interrupt_agent(agent=..., message=...)`.
 4. **Pass files by the handoff protocol:** A cloud client passes files through Google Drive with a size and SHA-256 check, never as message content; see [the file handoff protocol](../SKILL.md#cloud-personal-agent---cluster-file-handoff-protocol).
@@ -38,17 +38,18 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 
 ### Inbox, output, and steps
 
-- `get_inbox(caller, unread_only=True, after_id=0, limit=50)` reads messages delivered to the caller; `ack_inbox(caller, inbox_ids)` marks them processed.
+- `get_inbox(caller, unread_only=True, after_id=0, limit=50)` returns `{agent_uuid, messages}`. Each message's `content` is plain human chat or a `<system_note>` containing a question reply, peer message, schedule fire, watcher or shell notice, or lifecycle update. The first line inside the tags identifies the input and sender. A peer's UUID, alias, and label appear when available.
+- `ack_inbox(caller, inbox_ids)` marks entries processed by their message IDs.
 - `display_to_user(caller, content, suggestions?, inbox_id?, operation_key?)`: `inbox_id` names the message being answered; `operation_key` makes a retry idempotent.
 - `ask(caller, questions, operation_key?)`: each question has `title`, optional `content`, `type` (`text` by default, `single_select`, `multi_select`), `options` (required, non-empty `{id, label, description?}` list for the select types), and optional `note_suggestion`.
-- `set_steps(caller, steps)`: at most 30 items; each needs `title` (1 to 200 characters) and `status` (`pending`, `in_progress`, `done`, `blocked`, `skipped`), with `blocked_reason` required when the status is `blocked` and refused otherwise.
+- `set_steps(caller, steps)`: at most 30 items; each needs `title` (1 to 200 characters) and `status` (`pending`, `in_progress`, `done`, `skipped`).
 - `report_work_steps(caller, steps, turn_key?, inbox_id?, display_id?)`: L2 work items (`agent_reasoning`, `agent_code`, `code_output`), upserted by `(agent_uuid, turn_key, item_id)`.
 
 ### Discovery and filtering (`list_agents`)
 
 `list_agents` returns `{agents, next_cursor, total}`. Each row has `uuid`, `alias`, and `label`. Filter by visibility or search by label substring, UUID, or alias. Use `before_alias` and `limit` for pagination.
 
-`get_status(agent)` adds `status` to the peer row. `get_last_message(agent)` adds `text`. Both accept an alias or UUID, as do `send_message` and `interrupt_agent`. An ambiguous alias returns the matching UUIDs.
+`get_status(agent)` adds `status` to the peer row. `get_last_message(agent)` adds `text`. An agent target accepts a numeric alias as a JSON integer or decimal string, or the full UUID. An ambiguous alias returns the matching UUIDs.
 
 ### Cluster lifecycle (`spawn_agent`, `interrupt_agent`, `list_machines`)
 

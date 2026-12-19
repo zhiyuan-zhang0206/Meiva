@@ -97,6 +97,12 @@ class CodexConfig:
         return (
             *self.command(binary),
             "-c",
+            "features.memories=false",
+            "-c",
+            "memories.generate_memories=false",
+            "-c",
+            "memories.use_memories=false",
+            "-c",
             'otel.exporter="none"',
             "-c",
             'otel.trace_exporter="none"',

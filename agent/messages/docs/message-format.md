@@ -2,14 +2,15 @@
 
 ## What it is
 
-Message formats exchanged between agent, LLM, users, and other agents. `agent/messages/` defines construction of various messages; `agent/preparation/chat_inbound.py` assembles `kind='chat'` inbound rows into HumanMessage (including inline multimodal images).
+Message formats exchanged between agent, LLM, users, and other agents. `agent/messages/` defines construction of various messages; `meiva/input_composer/chat_inbound.py` assembles `kind='chat'` inbound rows into HumanMessage (including inline multimodal images).
 
 ## Message Types
 
 ### System note envelope
 
 The Meiva Meta-Harness (MMH) delivers two kinds of message to Meiva Harness (MH),
-Claude Code, Codex, and Antigravity. The harness receives both in the user role.
+Claude Code, Codex, Antigravity, and standalone MCP clients. A harness receives
+both in the user role. MCP exposes the same text in `get_inbox.messages[].content`.
 
 | MMH message | Source and model-facing text |
 |-------------|------------------------------|
@@ -52,7 +53,7 @@ the original body, including the `Re: question #<id>` blocks of a question reply
 `TimestampPolicy` carries the configured `message_timestamps` switch, cluster timezone,
 weekday flag and captured instant. All inbox sources use the policy supplied by
 their adapter. MH uses its configured policy. Hosted external harnesses retain
-their default without a timestamp prefix. Chat stamps its original creation time; the recorded
+their default without a timestamp prefix, as do standalone MCP clients. Chat stamps its original creation time; the recorded
 body offset includes the complete emitted head in either switch state.
 `system_note_message` owns its prefix, using `created_at` or otherwise `picked_up_at`.
 Callers pass unprefixed content and the policy rather than adding a second timestamp.
@@ -98,4 +99,4 @@ its already stamped ToolMessage; its caption/image pairing is unchanged.
 - `agent/messages/__init__.py:system_note_message(...)` — system notification (with `NoteTag`)
 - `agent/messages/__init__.py:exec_output_message(...)` — execution output; one shape for every ending. The structured record is `meiva_exec_status` (`ExecStatus`: completed / failed / timed_out / cancelled / halted / not_run / unknown), `meiva_exec_started_at` (the end is `meiva_created_at`), `meiva_exec_ms` and `meiva_exec_body_start` (where the body begins after the header); readers use these fields and never parse the header text, which is for the model. Results written before these fields existed carry no offset; the hierarchy catalog shows them whole, header included, instead of parsing the header
 - `agent/messages/__init__.py:attach_message(...)` — the media message of the files attached by one exec call ([Attachment Message](attachment-message.md))
-- `agent/preparation/chat_inbound.py` — chat inbound → HumanMessage assembly (multimodal inline)
+- `meiva/input_composer/chat_inbound.py` — chat inbound → HumanMessage assembly (multimodal inline)

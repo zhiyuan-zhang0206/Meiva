@@ -9,9 +9,18 @@ stores, the SDK surface, the notes, and the write-discipline section together
 inherited one —
 [Memory inheritance — INHERIT.md read off the birth chain](../../../../meiva_builtins/features/memory/docs/memory-inheritance.md) — and `agent_runtime.py`
 registers all three, the `memory_discipline_section` prompt section, and the recall
-hook; the `meiva.memory` SDK surface is `meiva/memory.py`). All are laid down by `init_context` behind
-the SystemMessage; see [[agent/graph/docs/context-notes/context-notes.md|Standing
-Context]] for the registry itself.
+hook. The `meiva.memory` SDK surface is `meiva/memory.py`.
+
+The built-in harness puts the discipline in its system prompt and the registered
+notes right after it. The Host-managed built-in graph installs the memory feature's
+standing contributions in native window initialization. External harnesses get
+the same ranked feature notes and portable discipline through the input composer.
+They receive standing context on a new provider session and after provider
+context compaction. On resume the provider record determines whether a
+post-compaction delivery is still due. See
+[Standing Context](context-notes.md) for the registry and
+[MMH input composition](../../../../base/agents/docs/harness/harness.md#mmh-input-composition)
+for delivery.
 
 ## The notes
 
@@ -30,8 +39,10 @@ Context]] for the registry itself.
   0..10, 0=off) up the immutable birth chain (`agents_meta.born_spawner`;
   on a fork the chain is the fork source's). Chain read: one light gateway call
   (`GET /api/agents/{id}/born-chain`, no tie graph), cached per process — the
-  chain is immutable; a failed read degrades to no note and retries at the next
-  establishment. Content is read off THIS machine's workspaces, so only
+  chain is immutable; a failed read yields no note and retries at the next
+  establishment. MMH reads its existing Host birth-chain service and resolves
+  local ancestors to their registered workspaces. Content is read from this
+  machine's workspaces, so only
   ancestors that ran here contribute — a remote ancestor is skipped and named
   in a footer (same-machine read, v1). Size guardrails
   (`memory_inherit_max_block_chars` / `memory_inherit_max_total_chars`, 0=off)

@@ -2,12 +2,12 @@ import os
 
 import pytest
 
-from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.agents.context.extensions import EMPTY
 from base.config.domains.agent.settings import AgentSettings
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
+from meiva.input_composer.prompt.system_prompt import build_system_prompt
 
 ENVIRON = dict(os.environ)
 

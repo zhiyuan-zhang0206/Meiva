@@ -262,8 +262,9 @@ class HostQuestions:
                     )
                 inbox_id = accepted.receipt.inbox_id
                 _record(conn, "answer", key, digest, _INBOX_ID.dump_json(inbox_id))
-        self.writes.waker.wake(agent)
-        return ResolvedQuestions(inbox_id, inserted=previous is None)
+        inserted = previous is None
+        self.writes.wake_committed_inbound(agent, inserted=inserted)
+        return ResolvedQuestions(inbox_id, inserted=inserted)
 
 
 async def apply_operator_questions(

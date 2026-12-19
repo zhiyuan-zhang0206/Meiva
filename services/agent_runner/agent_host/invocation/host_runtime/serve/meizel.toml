@@ -1,5 +1,6 @@
-exports = ["host_process.py", "process.py"]
+exports = ["host_process.py", "process.py", "quota.py"]
 
 [uses]
 "birth_workers.py" = ["host_process.py"]
-"process.py" = ["birth_workers.py", "host_process.py"]
+"process.py" = ["birth_workers.py", "host_process.py", "quota.py", "standing_context.py"]
+"quota.py" = ["host_process.py"]

@@ -220,7 +220,7 @@ async def test_conditional_timer_uses_a_real_parent_notice_as_its_wakeup(tmp_pat
     try:
         turn = session._prompt_turn
         assert turn is not None
-        rows = session._transcript().rows
+        rows = session.transcript().rows
         session._observe_parent_activity(turn, rows)
         session._track_schedule(
             ToolUse(

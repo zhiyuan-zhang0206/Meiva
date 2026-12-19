@@ -6,6 +6,7 @@
 // pick up the new schema (re-export names here are stable). The
 // pre-commit hook enforces codegen ↔ schema sync; drift fails the commit.
 
+import type { AgentUuid, LiveConversationLink } from "./chat-address";
 import type { ChatQuote } from "./types-quote";
 import type { components } from "./types-generated";
 
@@ -13,23 +14,25 @@ export type { LiveHostUsage, LiveSubscriptionBalances, NodeObservationState, Nod
 
 export type { BackendTimelineItem } from "./types-events";
 
-type StepStatus = "pending" | "in_progress" | "done" | "blocked" | "skipped";
-
-export interface StepItem {
-  readonly title: string;
-  readonly status: StepStatus;
-  readonly blocked_reason: string | null;
-  readonly status_changed_at: string;
-}
-
-export interface AgentStepsSnapshot {
-  readonly steps: readonly StepItem[];
-  readonly updated_at: string | null;
-  readonly max_visible_items: number;
-}
-
 type Schemas = components["schemas"];
+
+export type StepItem = Readonly<Schemas["StepItem"]>;
+export type AgentStepsSnapshotWire = Schemas["AgentStepsSnapshot"];
+export type AgentStepsSnapshot = Readonly<Omit<AgentStepsSnapshotWire, "steps">> & {
+  readonly steps: readonly StepItem[];
+};
 // Each schema a generated host wire validator checks, as `<Schema>Wire`.
+export type AgentRosterWire = Schemas["AgentRoster"];
+export type LiveHostModelWire = Schemas["LiveHostModel"];
+// Ajv leaves omitted worker fields absent. The view fills the Pydantic defaults.
+type RosterWorker = Schemas["LiveSubagent"];
+type WorkerDefaults = "source" | "active_shells_count" | "active_schedules_count" | "active_workers_count";
+type RosterWorkerWire = Omit<RosterWorker, WorkerDefaults> & Partial<Pick<RosterWorker, WorkerDefaults>>;
+export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "parent" | "subagents"> & {
+  agent: AgentUuid;
+  parent?: LiveConversationLink["parent"] | null;
+  subagents?: RosterWorkerWire[] | null;
+};
 export type LiveTimelinePageWire = Schemas["LiveTimelinePage"];
 export type LiveTimelineEntryWire = Schemas["LiveTimelineEntry"];
 export type LiveCliTurnWire = Schemas["LiveCliTurn"];

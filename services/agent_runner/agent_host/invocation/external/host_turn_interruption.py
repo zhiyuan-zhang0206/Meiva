@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from hashlib import sha256
 from sqlite3 import Connection
 from typing import Literal
@@ -27,13 +28,13 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     latest_completed,
     latest_turn,
     read_turn,
-    settle_turn,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
     HostTurnRecord,
     HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.settlement.commit import finish_turn
 
 
 class AgyTurnInterruption(BaseModel):
@@ -116,7 +117,12 @@ def interrupt_unknown_agy_turn(
                 status=HostTurnStatus.FAILED,
                 failure_reason=HostTurnFailure.INTERRUPTED,
             ),
-            settle_turn,
+            partial(
+                finish_turn,
+                writes=writes,
+                agent=interruption.agent,
+                now=interruption.decided_at,
+            ),
         )
         if has_writer:
             release_provider_writer(conn, writer=interruption.writer)

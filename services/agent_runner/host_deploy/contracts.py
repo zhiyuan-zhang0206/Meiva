@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -93,8 +93,23 @@ class HostLayout:
         return self.state_dir / "deploy-artifacts"
 
     @property
+    def activation_lock(self) -> Path:
+        return self.deploy_runs_dir / "activation.lock"
+
+    @property
     def backups_dir(self) -> Path:
         return self.state_dir / "backups"
+
+
+AWAITING_COMMIT = "awaiting_commit"
+
+
+def fleet_commit_ready(doc: Mapping[str, object]) -> bool:
+    return (
+        doc.get("status") == "activating"
+        and doc.get("phase") == AWAITING_COMMIT
+        and doc.get("healthy") is True
+    )
 
 
 DeployDecision = Literal["commit", "rollback"]
@@ -139,7 +154,7 @@ class PruneResult:
 
 @dataclass(frozen=True, slots=True)
 class ActivateSpec:
-    """One unified release activation: single tree, diff-driven service restarts."""
+    """One unified release activation for the installed release services."""
 
     release_id: str
     commit_sha: str
@@ -153,7 +168,7 @@ class ActivateSpec:
     host_label: str
     web_label: str | None
     deploy_label: str
-    plist_path: str
+    plist_path: str | None
     node_name: str = ""
     launch_agents_dir: str | None = None
     local_token_file: str | None = None
@@ -166,6 +181,8 @@ class ActivateSpec:
     darwin: bool = True
     # Once healthy, wait this long for the controller's commit before flipping back; None: no wait.
     commit_timeout_s: float | None = None
+    # A fleet recovery uses the failed rollout's release as its starting point.
+    rollback_from: str | None = None
 
 
 def validate_node_name(node_name: str) -> str:
@@ -178,6 +195,11 @@ def validate_release_id(release_id: str) -> str:
     if not _SHA_RE.fullmatch(release_id) or ".." in release_id:
         raise ValueError(f"Invalid release_id: {release_id!r}")
     return release_id
+
+
+def rollback_run_id(release_id: str) -> str:
+    """Give fleet rollback its own launchd job and status record."""
+    return validate_release_id(f"{release_id}.rollback")
 
 
 def format_release_id(

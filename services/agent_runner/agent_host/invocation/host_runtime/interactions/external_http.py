@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OperationKey
+from base.agents.messages.envelope import REPLY_SOURCE
 from base.agents.messages.quote import quoted_context
 from base.api_contracts.live_chat import (
     MAX_WATCH_EVENTS,
@@ -24,7 +25,7 @@ from base.api_contracts.live_chat import (
 from base.api_contracts.user_delivery import AgentStepsSnapshot
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_sequence
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
@@ -283,6 +284,7 @@ def _build_inbox_timeline_entry(
     is_operator = record.from_principal in {
         "user",
         "operator",
+        REPLY_SOURCE,
     } or record.from_principal.startswith("operator:")
     is_running, status = _inbox_entry_status(
         record, attached, reply_inbox_ids, force_running=force_running
@@ -321,7 +323,7 @@ def _build_reply_timeline_entry(
         "status": "completed",
         "input": "",
         "input_source": "other",
-        "reply": record.content if publication_id is not None else None,
+        "reply": record.public_content if publication_id is not None else None,
         "reply_created_at": record.created_at,
         "publication_id_decimal": None if publication_id is None else str(publication_id),
         "entry_kind": "display_to_user",
@@ -562,7 +564,6 @@ async def _handle_question_action(
                 agent_uuid=ext.uuid,
                 body=ans_req.answers,
                 operation_key=ans_req.operation_key,
-                from_principal="user",
                 now=now_iso,
             )
             if isinstance(res, list):
@@ -729,33 +730,6 @@ async def handle_external_http_action(
         return operator_json(200, (await asyncio.to_thread(read_steps)).model_dump(mode="json"))
 
     return operator_json(404, {"error": f"action {action!r} is not supported for external agents"})
-
-
-def wrap_live_roster_handler(
-    bridge: ExternalHttpBridge | None, base_handler: RouteHandler
-) -> RouteHandler:
-    if bridge is None:
-        return base_handler
-
-    async def handle(body: bytes) -> JSONAnswer:
-        status, payload_bytes, content_type = await base_handler(body)
-        if status != 200:
-            return status, payload_bytes, content_type
-        parsed = _RAW_JSON.validate_json(payload_bytes)
-        if not is_object_dict(parsed):
-            return status, payload_bytes, content_type
-        raw_agents = parsed.get("agents")
-        agents_list = list(raw_agents) if is_object_list(raw_agents) else []
-        seen = {row.get("agent") for row in agents_list if is_object_dict(row) and row.get("agent")}
-        ext_rows = await asyncio.to_thread(bridge.list_node_roster, live=True)
-        for ext_row in ext_rows:
-            if ext_row.get("agent") not in seen:
-                agents_list.append(ext_row)
-        out = dict(parsed)
-        out["agents"] = agents_list
-        return 200, canonical_json(out), "application/json"
-
-    return handle
 
 
 def wrap_scoped_handler(

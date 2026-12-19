@@ -14,6 +14,11 @@ from pathlib import Path
 from time import monotonic, sleep
 from typing import TypeGuard, cast
 
+from services.agent_runner.agent_host.invocation.provider.tests.claude_input import (
+    fixture_inbox,
+    previous_turns,
+)
+
 
 def _object(value: object) -> TypeGuard[dict[str, object]]:
     return isinstance(value, dict)
@@ -28,7 +33,6 @@ def _decode(line: str) -> dict[str, object]:
 
 _STDOUT = threading.Lock()
 # meiva:note
-# Like the real CLI, a stdin input that arrives while the CLI runs a turn of its own waits for that
 # turn to end (and then runs as the next turn), unless the turn absorbs it: `_ABSORBER` is the queue
 # of a turn of its own that takes the next input, the way the CLI joins one at a tool boundary.
 _TURN = threading.RLock()
@@ -83,18 +87,6 @@ def _result(session: str, **fields: object) -> dict[str, object]:
         "usage": {},
         **fields,
     }
-
-
-def _previous_turns(record: Path) -> tuple[str | None, int]:
-    parent, count = None, 0
-    if not record.exists():
-        return parent, count
-    with record.open(encoding="utf-8") as rows:
-        for line in rows:
-            row = _decode(line)
-            if row.get("type") == "assistant" and isinstance(key := row.get("uuid"), str):
-                parent, count = key, count + 1
-    return parent, count
 
 
 def _run_sdk_program(program: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -381,15 +373,13 @@ def _emit_rate_limits(prompt: str, session: str) -> None:
 
 
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
-    parent, count = _previous_turns(record)
+    parent, count = previous_turns(record)
     content = inbound["message"]
     if not _object(content):
         raise TypeError("expected the input message")
     sent, images = _input_blocks(content.get("content"))
     _assert_inline_image(sent, images)
-    ruled = sent.startswith("<system_note>\nNotice from MMH (turn guidance)")
-    prompt = sent.partition("\n</system_note>\n\n")[2] if ruled else sent
-    prompt = re.sub(r"\A<system_note>\n[^\n]+\n\n(.*)\n</system_note>\Z", r"\1", prompt, flags=re.S)
+    prompt, ruled = fixture_inbox(sent, record)
     common: dict[str, object] = {
         "sessionId": session,
         "timestamp": datetime.now(UTC).isoformat(),
@@ -440,6 +430,7 @@ def _fixture_answer(
         "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
         "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
         "render unmarked fixture": "unmarked fixture reply",
+        "visibility correction": "MEIVA_HIDE_FROM_USER\nVisibility corrected.",
     }.get(prompt, answer)
     answer = _reply_with_file_link(prompt) or answer
     if prompt.startswith("sdk send to "):
@@ -550,7 +541,7 @@ def _own_turn_rows(
     absorb: queue.Queue[dict[str, object]] | None,
 ) -> None:
     _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
-    parent, _ = _previous_turns(record)
+    parent, _ = previous_turns(record)
     if origin is not None or wake_prompt is not None:
         if origin is not None:
             kind: dict[str, object] = {"origin": origin}
@@ -737,6 +728,11 @@ def _control(frame: dict[str, object], session: str, workspace: Path) -> None:
 def _fixture_steering(
     prompt: str, record: Path, common: dict[str, object], session: str, parent: str
 ) -> tuple[str, dict[str, object] | None]:
+    if prompt in {"fixture compact once", "fixture compact twice"}:
+        for _ in range(2 if prompt.endswith("twice") else 1):
+            _emit({"type": "system", "subtype": "compact_boundary", "session_id": session})
+            parent = _absorb_queued(record, common, session, parent, _decode(sys.stdin.readline()))
+        return parent, None
     if prompt == "fixture absorb next message":
         return _absorb_queued(record, common, session, parent, _decode(sys.stdin.readline())), None
     if prompt == "fixture absorb two messages":
@@ -756,6 +752,8 @@ def _absorb_queued(
     key = queued["uuid"]
     assert isinstance(key, str)
     row = f"absorbed-{key}"
+    message = queued["message"]
+    assert _object(message)
     _append(
         record,
         dict(
@@ -763,7 +761,7 @@ def _absorb_queued(
             type="attachment",
             uuid=row,
             parentUuid=parent,
-            attachment={"type": "queued_command", "source_uuid": key, "prompt": "added request"},
+            attachment={"type": "queued_command", "source_uuid": key, "prompt": message["content"]},
         ),
     )
     _emit(dict(queued, session_id=session))
@@ -782,13 +780,15 @@ def main() -> None:
     if resumed != record.exists() or "--replay-user-messages" not in sys.argv:
         raise RuntimeError("unexpected resume or delivery flags")
     record.parent.mkdir(parents=True, exist_ok=True)
+    mismatch = resumed and (config / "resume-mismatch").is_file()
     mode = "resume" if resumed else "new"
     with (config / "launches").open("a", encoding="utf-8") as stream:
         _ = stream.write(f"{mode} {session} {os.getpid()}\n")
     for line in sys.stdin:
         frame = _decode(line)
         if frame["type"] == "control_request":
-            _control(frame, session, workspace)
+            reported = "00000000-0000-4000-8000-000000000063" if mismatch else session
+            _control(frame, reported, workspace)
         if frame["type"] == "user" and _ABSORBER:
             _ABSORBER.pop().put(frame)
         elif frame["type"] == "user":

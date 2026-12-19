@@ -17,6 +17,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.ask import AskBatch, AskQuestion
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
@@ -42,9 +43,6 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_routing.cluster_roster import (
-    local_agent_rows,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
 )
@@ -134,9 +132,7 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
             conn,
             [
                 StepItemIn(title="Collect metrics", status="done"),
-                StepItemIn(
-                    title="Await deploy", status="blocked", blocked_reason="Operator approval"
-                ),
+                StepItemIn(title="Waiting for operator approval to deploy", status="in_progress"),
             ],
             now=_NOW,
         )
@@ -210,7 +206,7 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
         lambda: _NOW,
         activity_b.read,
         activity_b.children,
-        agent_rows=local_agent_rows(routes_b.read_roster),
+        agent_rows=routes_b.read_agent_rows,
     )
 
 
@@ -264,11 +260,14 @@ async def _relay_http(
     stale_home: AgentHome | None = None,
     routes_out: dict[tuple[str, str], RouteHandler] | None = None,
     peers: frozenset[str] = frozenset({"mini"}),
+    legacy_live_roster: bytes | None = None,
 ) -> "AsyncGenerator[httpx.AsyncClient]":
     _, relay_b = _build_remote_host_relay(tmp_path)
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == OPERATOR_ROSTER_PATH and legacy_live_roster is not None:
+            return httpx.Response(200, stream=httpx.ByteStream(legacy_live_roster))
         status, body, content_type = await _serve_peer(relay_b, request)
         return httpx.Response(
             status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
@@ -324,6 +323,48 @@ async def _relay_http(
         )
 
 
+async def test_live_roster_skips_a_blank_label_from_an_old_peer(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Reply emitted by the ed5521a3b3 peer roster handler for these three labels.
+    agents = [f"0198c1a0-0000-7000-8000-{index:012x}" for index in range(3)]
+    capabilities = dict.fromkeys(
+        (
+            "activity",
+            "advance_chat_seen",
+            "attachments",
+            "clear_chat_unread",
+            "mark_chat_unread",
+            "set_chat_visibility",
+            "stop",
+            "submit",
+            "workspace_files",
+        ),
+        True,
+    )
+    rows = [
+        {
+            "agent": agent,
+            "alias": None,
+            "capabilities": capabilities,
+            "harness": "meiva",
+            "label": label,
+            "node": "mini",
+            "status": "idling",
+        }
+        for agent, label in zip(agents, ("First", "   ", "Third"), strict=True)
+    ]
+    reply = canonical_json({"node": "mini", "agents": rows})
+    async with _relay_http(tmp_path, legacy_live_roster=reply) as http:
+        response = await http.get("/api/chat/live/agents")
+    assert response.status_code == 200
+    assert _JSON_OBJ.validate_json(response.content) == {"agents": [rows[0], rows[2]]}
+    warnings = [msg for msg in caplog.messages if "skipped live roster row" in msg]
+    assert len(warnings) == 1
+    assert "Peer mini skipped live roster row 2" in warnings[0]
+    assert "label" in warnings[0]
+
+
 async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
     async with _relay_http(tmp_path) as http:
         r_1h = await http.get(f"/api/agents/{_RELAY_AGENT}/activity?hours=1")
@@ -354,8 +395,11 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
         r_steps = await http.get(f"/api/agents/{_RELAY_AGENT}/steps")
         assert r_steps.status_code == 200
         snap = AgentStepsSnapshot.model_validate_json(r_steps.content)
-        assert [step.title for step in snap.steps] == ["Collect metrics", "Await deploy"]
-        assert snap.steps[1].blocked_reason == "Operator approval"
+        assert [step.title for step in snap.steps] == [
+            "Collect metrics",
+            "Waiting for operator approval to deploy",
+        ]
+        assert snap.steps[1].status == "in_progress"
         assert snap.updated_at == _NOW
 
         # A browser tab from before the placement generation was removed still names one.
@@ -445,24 +489,58 @@ async def test_a_peer_that_cannot_list_its_agents_logs_and_returns_the_reason(
 ) -> None:
     _, relay_b = _build_remote_host_relay(tmp_path)
 
-    async def bad_roster(_body: bytes) -> tuple[int, bytes, str]:
-        row = {"agent": str(_RELAY_AGENT), "harness": "claude_code"}
-        return (
-            200,
-            canonical_json({"agents": [{**row, "node": "mini", "display_to_user": "no"}]}),
-            "",
-        )
+    async def bad_roster() -> tuple[RosterAgent, ...]:
+        raise ValueError("roster snapshot failed")
 
-    broken = replace(relay_b, agent_rows=local_agent_rows(bad_roster))
+    broken = replace(relay_b, agent_rows=bad_roster)
     request = PeerDirectoryRequest(ingress="air").wire()
     status, body, _ = await broken.receive_agents(request)
     assert status == 500
-    assert f"roster row of agent {_RELAY_AGENT} does not fit" in body.decode()
-    assert f"roster row of agent {_RELAY_AGENT} does not fit" in caplog.text
+    assert "roster snapshot failed" in body.decode()
+    assert "roster snapshot failed" in caplog.text
+
+
+async def test_peer_inventory_skips_only_the_bad_row_from_a_responding_host(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, relay = _build_remote_host_relay(tmp_path)
+    node = "air"
+    first = {
+        "agent": str(_RELAY_AGENT),
+        "node": node,
+        "harness": "codex",
+        "display_to_user": False,
+        "alias": None,
+        "label": None,
+    }
+    second = {**first, "agent": "0190a000-0000-7000-8000-000000000406", "alias": 406}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == OPERATOR_AGENTS_PATH
+        reply = canonical_json(
+            {"node": node, "agents": [first, {**first, "display_to_user": "no"}, second]}
+        )
+        return httpx.Response(200, stream=httpx.ByteStream(reply))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as client:
+        exchange = AgentMessagePeerExchange(client, lambda target: httpx.URL(f"http://{target}"))
+        peers, failed = await replace(
+            relay, peer_nodes=frozenset({node}), exchange=exchange
+        ).peer_agent_rows()
+    assert [str(row.agent) for row in peers[node]] == [first["agent"], second["agent"]]
+    assert not failed
+    assert "Peer air skipped roster row 2" in caplog.text
+    assert "display_to_user" in caplog.text
 
 
 async def test_local_questions_are_served_at_the_current_placement(tmp_path: Path) -> None:
     routes_b, relay_b = _build_remote_host_relay(tmp_path)
+    hints: list[UUID] = []
+    assert routes_b.questions is not None
+    writes = replace(routes_b.writes, hint_client=hints.append)
+    routes_b = replace(
+        routes_b, writes=writes, questions=replace(routes_b.questions, writes=writes)
+    )
     handlers = local_operator_routes(routes_b, None, relay_b)
     body = canonical_json({"agent": str(_RELAY_AGENT)})
     status, raw, _ = await handlers["POST", "/host-local/questions"](body)
@@ -479,6 +557,9 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
     )
     status, raw, _ = await handlers["POST", "/host-local/answer_questions"](submission)
     assert status == 200, raw
+    status, replay, _ = await handlers["POST", "/host-local/answer_questions"](submission)
+    assert status == 200, replay
+    assert hints == [_RELAY_AGENT]
     unknown = canonical_json({"agent": "0190a000-0000-7000-8000-0000000004ff"})
     status, _, _ = await handlers["POST", "/host-local/questions"](unknown)
     assert status == 404

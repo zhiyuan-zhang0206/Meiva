@@ -13,7 +13,9 @@ import psutil
 import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -27,6 +29,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.lm.harness import HarnessQuotaExhaustedError
 from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
@@ -34,10 +37,13 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalNode
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_settle import settle_unresolved
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_HANDOFF_KIND,
     HostTurnContractError,
     HostTurnFailure,
     HostTurnInput,
+    HostTurnInterruptedError,
     HostTurnOutcomeUnknownError,
+    HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
 )
@@ -294,3 +300,227 @@ def test_writer_fence_reports_a_survivor_and_keeps_its_record(tmp_path: Path) ->
     finally:
         survivor.kill()
         _ = survivor.wait()
+
+
+@pytest.mark.parametrize("replay", [True, False])
+async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_chat(
+    tmp_path: Path,
+    replay: bool,
+) -> None:
+    writes = _host(tmp_path.resolve())
+    original = _accept(writes, "original")
+    queued = _accept(writes, "already queued")
+    later = _accept(writes, "queued later")
+    calls: list[tuple[str, str | None, str]] = []
+    notes: list[str | None] = []
+
+    async def execute(request: HostTurnInput) -> HostTurnResult:
+        previous = None if request.previous is None else request.previous.provider_turn_id
+        key = request.inbound.receipt.inbox_operation_id
+        calls.append((request.inbound.content, previous, key))
+        notes.append(None if request.handoff is None else request.handoff.content)
+        if request.inbound.receipt.inbox_id == original:
+            raise HarnessQuotaExhaustedError("Account window exhausted", replayable=True)
+        return _result(request.inbound.content)
+
+    handoff: tuple[int | None, bool] = (None, False)
+    turns = HostTurnExecutor(
+        writes, execute, _now, quota_retry=lambda _: replay, active_handoff=lambda _: handoff
+    )
+    faulted = await turns.run_next(AGENT)
+    assert faulted is not None and faulted.status is HostTurnStatus.FAILED
+    assert faulted.failure_detail == "Quota exhausted: Account window exhausted"
+    if replay:
+        note = writes.accept(
+            InboundRequest(
+                AGENT,
+                OriginPrincipal("system"),
+                OperationKey("handoff"),
+                HARNESS_HANDOFF_KIND,
+                "Previous harness reached its quota",
+            )
+        )
+        handoff = (note.receipt.inbox_id, False)
+        repeated = await turns.run_next(AGENT)
+        assert repeated is not None and repeated.inbox_id > later
+        assert calls[0][0] == calls[1][0] and calls[0][2] != calls[1][2]
+        assert turns.read(AGENT, original) == faulted
+        assert notes == [None, "Previous harness reached its quota"]
+    second = await turns.run_next(AGENT)
+    assert notes[-1] is None
+    assert second is not None and second.inbox_id == queued
+    assert calls[-1][:2] == ("already queued", "original" if replay else None)
+    third = await turns.run_next(AGENT)
+    assert third is not None and third.inbox_id == later
+    assert calls[-1][:2] == ("queued later", "already queued")
+    assert await turns.run_next(AGENT) is None
+
+
+@pytest.mark.parametrize(
+    "path", ["normal", "live_recovery", "native_checkpoint", "interrupted", "unverifiable"]
+)
+async def test_handoff_delivery_is_recorded_during_live_settlement(
+    tmp_path: Path, path: str
+) -> None:
+    writes = _host(tmp_path.resolve())
+    first, next_input = (_accept(writes, text) for text in ("first", "next"))
+    handoff = _handoff_note(writes)
+    prompts: list[str | None] = []
+    result = _result("first")
+    if path == "native_checkpoint":
+        result = result.model_copy(update={"harness": "meiva"})
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        prompts.append(None if turn.handoff is None else turn.handoff.content)
+        if turn.inbound.receipt.inbox_id == next_input:
+            return _result("next")
+        if path == "interrupted":
+            raise HostTurnInterruptedError("Provider stopped after submitting the first input")
+        if path == "unverifiable":
+            raise HostTurnContractError("Provider completed but the local result is unverifiable")
+        if path == "live_recovery":
+            raise HostTurnOutcomeUnknownError("Provider wrote the result before disconnecting")
+        if path == "native_checkpoint":
+            with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+                turns.commit_native_checkpoint(conn, turn, result)
+        return result
+
+    turns = HostTurnExecutor(
+        writes,
+        execute,
+        _now,
+        active_handoff=lambda _: (handoff, False),
+        prove_completion=lambda _agent, _previous, _key: result,
+    )
+    settled = await turns.run_next(AGENT)
+    assert settled is not None and settled.inbox_id == first
+    _assert_handoff_settlement(
+        settled, handoff, interrupted=path in ("interrupted", "unverifiable")
+    )
+    assert await turns.run_next(AGENT) is not None
+    assert prompts == ["Letter for the successor", None]
+    assert (
+        turns.read_page(AGENT, before_id=None, descending=True, limit=3)[0].fact.receipt.inbox_id
+        == handoff
+    )
+    assert [entry.fact.receipt.inbox_id for entry in turns.read_page(AGENT, limit=4)] == [
+        first,
+        next_input,
+        handoff,
+    ]
+    assert await turns.run_next(AGENT) is None
+
+
+@pytest.mark.parametrize(
+    ("path", "failure"),
+    [
+        ("startup_proven", None),
+        ("startup_unproven", HostTurnFailure.INTERRUPTED),
+        ("reconciled", None),
+        ("operator_interrupted", HostTurnFailure.INTERRUPTED),
+        ("not_submitted", HostTurnFailure.NOT_SUBMITTED),
+    ],
+)
+async def test_handoff_delivery_after_daemon_restart(
+    tmp_path: Path, path: str, failure: HostTurnFailure | None
+) -> None:
+    writes = _host(tmp_path.resolve())
+    first, next_input = (_accept(writes, text) for text in ("first", "next"))
+    handoff = _handoff_note(writes)
+    prompts: list[str | None] = []
+
+    async def crash(turn: HostTurnInput) -> HostTurnResult:
+        assert turn.handoff is not None
+        assert turn.handoff.content == "Letter for the successor"
+        return await _crash(turn)
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        prompts.append(None if turn.handoff is None else turn.handoff.content)
+        return _result("next")
+
+    def active_handoff(_agent: UUID) -> tuple[int, bool]:
+        return handoff, False
+
+    crashed = HostTurnExecutor(writes, crash, _now, active_handoff=active_handoff)
+    with pytest.raises(CancelledError):
+        _ = await crashed.run_next(AGENT)
+
+    turns = HostTurnExecutor(writes, execute, _now, active_handoff=active_handoff)
+    settled = _settle_crashed_handoff(turns, first, path)
+    assert settled is not None
+    assert turns.read(AGENT, first) == settled
+    assert settled.failure_reason is failure
+    if failure is None:
+        _assert_handoff_settlement(settled, handoff, interrupted=False)
+    following = await turns.run_next(AGENT)
+    assert following is not None
+    assert following.inbox_id == next_input
+    assert prompts == ["Letter for the successor" if failure else None]
+    assert following.result is not None
+    assert following.result.handoff_inbox_id == (handoff if failure else None)
+
+
+def _settle_crashed_handoff(
+    turns: HostTurnExecutor, inbox_id: int, path: str
+) -> HostTurnRecord | None:
+    if path == "startup_unproven":
+        return turns.recover_startup(AGENT)
+    if path == "startup_proven":
+        return turns.recover_startup(
+            AGENT, prove_completion=lambda _agent, _previous, _key: _result("first")
+        )
+    assert turns.recover(AGENT) is not None
+    if path == "operator_interrupted":
+        return settle_unresolved(turns, AGENT, inbox_id)
+    proof = HostTurnFailure.NOT_SUBMITTED if path == "not_submitted" else _result("first")
+    return turns.reconcile(AGENT, inbox_id, proven_outcome=proof)
+
+
+def _handoff_note(writes: HostLocalWrites) -> int:
+    request = InboundRequest(
+        AGENT,
+        OriginPrincipal("system"),
+        OperationKey("letter"),
+        HARNESS_HANDOFF_KIND,
+        "Letter for the successor",
+    )
+    return writes.accept(request).receipt.inbox_id
+
+
+def _assert_handoff_settlement(settled: HostTurnRecord, handoff: int, *, interrupted: bool) -> None:
+    if interrupted:
+        assert settled.failure_reason is HostTurnFailure.INTERRUPTED
+        assert settled.result is None
+    else:
+        assert settled.status is HostTurnStatus.COMPLETED
+        assert settled.result is not None and settled.result.handoff_inbox_id == handoff
+
+
+async def test_ordinary_turn_persists_no_skill_or_visibility_metadata(tmp_path: Path) -> None:
+    writes = _host(tmp_path.resolve())
+    sent = writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("operator:fixture"),
+            OperationKey(f"{NODE_SEND_OPERATION_PREFIX}7c4901ef-c4ee-4b33-80f0-64aa72e028da"),
+            "chat",
+            "A human input",
+        )
+    ).receipt
+
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        return _result("ordinary").model_copy(
+            update={"recommended_skills": ("offered-skill",), "invalid_visibility": True}
+        )
+
+    turns = HostTurnExecutor(writes, execute, _now)
+    settled = await turns.run_next(AGENT)
+    assert settled is not None and settled.result == _result("ordinary")
+    assert turns.read(AGENT, sent.inbox_id) == settled
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert conn.execute(
+            "SELECT result_json FROM host_turns WHERE inbox_id = ?", (sent.inbox_id,)
+        ).fetchone() == (_result("ordinary").model_dump_json(),)
+        assert conn.execute(
+            "SELECT content FROM host_inbox WHERE id > ?", (sent.inbox_id,)
+        ).fetchall() == [(REPLY_VISIBILITY_RESEND,)]

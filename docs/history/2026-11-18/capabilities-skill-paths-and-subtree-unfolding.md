@@ -1,7 +1,7 @@
 # Capabilities skill paths and subtree unfolding
 
 `meiva.help(meiva.skills)` already rendered each skill's description and `SKILL.md`
-path, while `agent/preparation/prompt/capabilities.py` maintained a separate index
+path, while `meiva/input_composer/prompt/capabilities.py` maintained a separate index
 formatter that omitted the file path and instructed agents to call
 `meiva.help(meiva.skills.<path>)` first. On external harnesses (`claude_code`,
 `codex`, `antigravity`), resolving that path cost a 5-15s Python SDK cold start,
@@ -12,7 +12,7 @@ always-on index.
 
 `base.packages.skills.names:skill_md_path` now provides the single `SKILL.md`
 path projection shared by `meiva.skills.skill_proxies` (`meiva.help`) and
-`agent.preparation.prompt.capabilities` (`# Capabilities`, `new_skills` drift notes,
+`meiva.input_composer.prompt.capabilities` (`# Capabilities`, `new_skills` drift notes,
 and `skill_recall` notes), and top-level `meiva.help(meiva.skills)` reports
 `Sub-skills: <N>` on root skills. Publishing `meiva-workflow` or `meiva-goal`
 into user-global CLI directories (`~/.claude/skills`, `~/.codex/skills`) was
@@ -42,4 +42,4 @@ Targeted verification covers `base/packages/skills/tests/test_names.py`,
 `agent/graph/tests/test_init_context.py`,
 `agent/graph/tests/test_init_context_harness.py`, and `base/tests/config/`.
 Recall scoring calibration and peer-gate filtering remain owned separately by
-`agent/graph/recall/skill_recall.py`.
+`meiva/input_composer/recall/skill_recall.py`.

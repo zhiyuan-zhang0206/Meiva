@@ -6,7 +6,7 @@ import { createHostApi } from "./api";
 import { isAgentStepsSnapshot } from "./live-steps-wire";
 import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
 
-const readLiveRoster = (value: unknown) => readLiveRosterResult(value).agents;
+const readLiveRoster = (value: unknown) => readLiveRosterResult(value, ignore).agents;
 const ignore = () => undefined;
 
 const live: LiveChatAgent = {
@@ -43,18 +43,39 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("requires unambiguous UUIDs with explicit capabilities", async () => {
-    const inputs = [
-      [{ ...live, capabilities: undefined }], [live, live],
-      [{ ...live, agent: "42" }],
-      [live, { ...live, alias: "43" }],
-      [{ ...live, alias: "0042" }], [{ ...live, alias: 42 }],
+  it("skips malformed rows without granting access and rejects duplicate UUIDs", async () => {
+    const malformed = [
+      { ...live, capabilities: undefined }, { ...live, agent: "42" },
+      { ...live, alias: "0042" }, { ...live, alias: 42 },
+      { ...live, alias: "9223372036854775808" },
     ];
-    for (const agents of inputs) {
-      const { client } = await connected(() => Promise.resolve(Response.json({ agents })));
-      await expect(client.roster(signalled)).rejects.toThrow();
-      expect(() => client.prepareSubmit(live)).toThrow("unavailable");
-    }
+    const report = vi.fn();
+    expect(readLiveRosterResult({ agents: [...malformed, live] }, report).agents).toEqual([live]);
+    expect(report).toHaveBeenCalledTimes(malformed.length);
+    const { client } = await connected(() => Promise.resolve(Response.json({ agents: malformed })));
+    await expect(client.roster(signalled)).resolves.toEqual([]);
+    expect(() => client.prepareSubmit(live)).toThrow("unavailable");
+    expect(() => readLiveRoster({ agents: [live, { ...live, alias: "43" }] })).toThrow("lineage");
+  });
+
+  it.each([
+    "2026-99-15T08:00:00Z",
+    "2026-02-29T08:00:00Z",
+    "2026-12-15T25:00:00Z",
+    "2026-12-15T08:00:00+24:00",
+  ])("reports and skips a roster row with invalid last_seen_at %s", (last_seen_at) => {
+    const external = {
+      ...live, kind: "external", harness: "external_mcp", status: "online",
+      agent: "018f4a49-52fd-7afd-8291-c1e0ec45a122",
+    } as const;
+    const healthy = { ...external, last_seen_at: "2024-02-29T08:00:00+05:30" };
+    const invalid = {
+      ...external, agent: "018f4a49-52fd-7afd-8291-c1e0ec45a123", last_seen_at,
+    };
+    const report = vi.fn();
+    expect(readLiveRosterResult({ agents: [live, invalid, healthy] }, report).agents)
+      .toEqual([live, healthy]);
+    expect(report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/last_seen_at"));
   });
 
   it("accepts distinct agent UUIDs sharing an alias and disambiguated by label", () => {
@@ -72,7 +93,7 @@ describe("live Chat transport", () => {
       kind: "external",
       harness: "claude_duet",
     };
-    expect(readLiveRosterResult({ agents: [first, second] })).toEqual({
+    expect(readLiveRosterResult({ agents: [first, second] }, ignore)).toEqual({
       agents: [first, second],
       incompleteNodes: new Set(),
     });
@@ -86,14 +107,14 @@ describe("live Chat transport", () => {
     };
     expect(readLiveRoster({ agents: [row] })).toEqual([row]);
     for (const corrupt of [
-      { ...row, parent: { agent: live.agent } },
       { ...row, parent: { agent: "228" } },
       { ...row, parent: { ...parent, alias: "not-an-alias" } },
       { ...row, llm_model: [] },
       { ...row, spawned_at: "2026-09-14T10:12:22-01:00" },
     ]) {
-      expect(() => readLiveRoster({ agents: [corrupt] })).toThrow("Invalid live Chat roster");
+      expect(readLiveRoster({ agents: [corrupt] })).toEqual([]);
     }
+    expect(() => readLiveRoster({ agents: [{ ...row, parent: { agent: row.agent } }] })).toThrow("lineage");
     const cycle = [row, { ...live, ...parent, parent: { agent: live.agent } }];
     expect(() => readLiveRoster({ agents: cycle })).toThrow("Invalid live Chat roster");
   });
@@ -129,7 +150,7 @@ describe("live Chat transport", () => {
     expect(parse(worker).subagents).toEqual([{
       ...worker, source: "platform", active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
     }]);
-    expect(() => parse({ ...worker, active_workers_count: -1 })).toThrow("Invalid live Chat roster");
+    expect(parse({ ...worker, active_workers_count: -1 })).toBeUndefined();
 
     const harnessSubagent = {
       source: "harness", agent: null, external_id: "conv-abc", alias: null,
@@ -143,7 +164,7 @@ describe("live Chat transport", () => {
       { ...harnessSubagent, display_to_user: true },
       { ...harnessSubagent, agent: worker.agent },
     ]) {
-      expect(() => parse(bad)).toThrow("Invalid live Chat roster");
+      expect(parse(bad)).toBeUndefined();
     }
   });
 
@@ -166,7 +187,7 @@ describe("live Chat transport", () => {
       { ...harnessShell, inspectable: true },
       { ...harnessShell, shell_session_id: 1 },
     ]) {
-      expect(() => readLiveRoster({ agents: [{ ...live, shells: [bad] }] })).toThrow("Invalid live Chat roster");
+      expect(readLiveRoster({ agents: [{ ...live, shells: [bad] }] })).toEqual([]);
     }
   });
 
@@ -177,7 +198,7 @@ describe("live Chat transport", () => {
       cron_expr: null, run_at: null, timezone: null, next_launch_at: "2026-12-13T09:00:00Z",
     };
     const harness = {
-      id: null, external_id: "fixture:ping", source: "harness", name: "Check queue",
+      id: null, external_id: "1".repeat(64), source: "harness", name: "Check queue",
       status: "running", trigger_kind: "cron", interval_seconds: null,
       cron_expr: null, run_at: null, timezone: null, next_launch_at: null,
     };
@@ -190,7 +211,7 @@ describe("live Chat transport", () => {
       { ...harness, id: platform.id },
       { ...harness, next_launch_at: "2026-12-13" },
     ]) {
-      expect(() => readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }] })).toThrow("Invalid live Chat roster");
+      expect(readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }] })).toEqual([]);
     }
   });
 
@@ -441,10 +462,10 @@ describe("live Chat transport", () => {
   });
 
   it("checks the shape of optional incomplete peer metadata", () => {
-    expect(readLiveRosterResult({ agents: [] }).incompleteNodes).toEqual(new Set());
-    expect(readLiveRosterResult({ agents: [], incomplete_nodes: ["macmini"] }).incompleteNodes).toEqual(new Set(["macmini"]));
+    expect(readLiveRosterResult({ agents: [] }, ignore).incompleteNodes).toEqual(new Set());
+    expect(readLiveRosterResult({ agents: [], incomplete_nodes: ["macmini"] }, ignore).incompleteNodes).toEqual(new Set(["macmini"]));
     for (const invalid of [null, "macmini", [""], [405]]) {
-      expect(() => readLiveRoster({ agents: [], incomplete_nodes: invalid })).toThrow("Invalid live Chat roster nodes");
+      expect(() => readLiveRoster({ agents: [], incomplete_nodes: invalid })).toThrow("/incomplete_nodes");
     }
   });
 
@@ -567,9 +588,8 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     label: "Architect",
     kind: "external",
     node: "mac-mini",
-    harness: "claude_duet",
+    harness: "external_mcp",
     status: "online",
-    client_name: "Claude Duet",
     last_seen_at: "2026-12-15T08:00:00Z",
     chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
     capabilities: {
@@ -626,14 +646,14 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     operation_key: "view-op-1",
   }));
 
-  expect(() => readLiveRoster({ agents: [{ ...external, kind: "unknown" }] })).toThrow("Invalid live Chat roster");
+  expect(readLiveRoster({ agents: [{ ...external, kind: "unknown" }] })).toEqual([]);
 });
 
 it("parses live agent steps snapshots and degrades gracefully on 404 and 405", async () => {
   const snapshot = {
     steps: [
-      { title: "Inspect", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T08:00:00Z" },
-      { title: "Wait", status: "blocked", blocked_reason: "CI check", status_changed_at: "2026-12-15T08:01:00+00:00" },
+      { title: "Inspect", status: "done", status_changed_at: "2026-12-15T08:00:00Z" },
+      { title: "Waiting for the CI check", status: "in_progress", status_changed_at: "2026-12-15T08:01:00+00:00" },
     ],
     updated_at: "2026-12-15T08:01:00Z",
     max_visible_items: 6,
@@ -668,7 +688,11 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
 
   expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 6 })).toBe(true);
   expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 0 })).toBe(false);
-  expect(isAgentStepsSnapshot({ steps: [{ title: "Step", status: "pending", blocked_reason: null, status_changed_at: "not-a-date" }], updated_at: null, max_visible_items: 6 })).toBe(false);
+  expect(isAgentStepsSnapshot({ steps: [{ title: "Step", status: "pending", status_changed_at: "not-a-date" }], updated_at: null, max_visible_items: 6 })).toBe(false);
+  expect(isAgentStepsSnapshot({
+    ...snapshot,
+    steps: [{ title: "Step", status: "blocked", status_changed_at: "2026-12-15T08:00:00Z" }],
+  })).toBe(false);
 });
 
 it("fetches unscoped host commands and scoped per-agent commands", async () => {

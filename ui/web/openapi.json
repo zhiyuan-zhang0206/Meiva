@@ -339,248 +339,6 @@
         "title": "AdvanceChatSeen",
         "type": "object"
       },
-      "AgentAvailability": {
-        "description": "Dispatch/admission evidence, never proof of first-message completion.",
-        "properties": {
-          "reason": {
-            "$ref": "#/components/schemas/AvailabilityReason"
-          },
-          "observed_at": {
-            "format": "date-time",
-            "title": "Observed At",
-            "type": "string"
-          },
-          "evidence_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Evidence At"
-          }
-        },
-        "required": [
-          "reason",
-          "observed_at"
-        ],
-        "title": "AgentAvailability",
-        "type": "object"
-      },
-      "AgentCard": {
-        "properties": {
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "integer"
-          },
-          "spawner": {
-            "title": "Spawner",
-            "type": "string"
-          },
-          "fork_source_agent_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fork Source Agent Id"
-          },
-          "display_to_user": {
-            "default": true,
-            "title": "Display To User",
-            "type": "boolean"
-          },
-          "active_schedules_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Schedules Count",
-            "type": "integer"
-          },
-          "active_shells_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Shells Count",
-            "type": "integer"
-          },
-          "active_workers_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Workers Count",
-            "type": "integer"
-          },
-          "status": {
-            "$ref": "#/components/schemas/AgentStatus"
-          },
-          "harness": {
-            "$ref": "#/components/schemas/Harness"
-          },
-          "capabilities": {
-            "$ref": "#/components/schemas/HarnessCapabilities"
-          },
-          "spawned_at": {
-            "format": "date-time",
-            "title": "Spawned At",
-            "type": "string"
-          },
-          "last_active_at": {
-            "format": "date-time",
-            "title": "Last Active At",
-            "type": "string"
-          },
-          "last_inbound_at": {
-            "format": "date-time",
-            "title": "Last Inbound At",
-            "type": "string"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          },
-          "machine": {
-            "title": "Machine",
-            "type": "string"
-          },
-          "supports_vision": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Supports Vision"
-          },
-          "llm_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Llm Model"
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Effort"
-          },
-          "liveness_state": {
-            "$ref": "#/components/schemas/LivenessState"
-          },
-          "availability": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentAvailability"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "observation": {
-            "$ref": "#/components/schemas/AgentObservation"
-          },
-          "has_pending_question": {
-            "title": "Has Pending Question",
-            "type": "boolean"
-          },
-          "has_unread_user_messages": {
-            "default": false,
-            "title": "Has Unread User Messages",
-            "type": "boolean"
-          },
-          "harness_exit_code": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Harness Exit Code"
-          },
-          "harness_exit_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Harness Exit At"
-          },
-          "agent_uuid": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Agent Uuid"
-          },
-          "manual_unread_revision": {
-            "anyOf": [
-              {
-                "pattern": "^[1-9][0-9]{0,18}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manual Unread Revision"
-          }
-        },
-        "required": [
-          "agent_id",
-          "spawner",
-          "fork_source_agent_id",
-          "status",
-          "harness",
-          "capabilities",
-          "spawned_at",
-          "last_active_at",
-          "last_inbound_at",
-          "label",
-          "machine",
-          "supports_vision",
-          "llm_model",
-          "reasoning_effort",
-          "liveness_state",
-          "observation",
-          "has_pending_question"
-        ],
-        "title": "AgentCard",
-        "type": "object"
-      },
       "AgentCost": {
         "description": "Usage-time price and reported tokens for one agent over the requested window.",
         "properties": {
@@ -680,313 +438,8 @@
         "title": "AgentCost",
         "type": "object"
       },
-      "AgentDirectoryCard": {
-        "properties": {
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "integer"
-          },
-          "spawner": {
-            "title": "Spawner",
-            "type": "string"
-          },
-          "fork_source_agent_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fork Source Agent Id"
-          },
-          "display_to_user": {
-            "default": true,
-            "title": "Display To User",
-            "type": "boolean"
-          },
-          "active_schedules_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Schedules Count",
-            "type": "integer"
-          },
-          "active_shells_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Shells Count",
-            "type": "integer"
-          },
-          "active_workers_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Workers Count",
-            "type": "integer"
-          },
-          "status": {
-            "$ref": "#/components/schemas/AgentStatus"
-          },
-          "harness": {
-            "$ref": "#/components/schemas/Harness"
-          },
-          "capabilities": {
-            "$ref": "#/components/schemas/HarnessCapabilities"
-          },
-          "spawned_at": {
-            "format": "date-time",
-            "title": "Spawned At",
-            "type": "string"
-          },
-          "last_active_at": {
-            "format": "date-time",
-            "title": "Last Active At",
-            "type": "string"
-          },
-          "last_inbound_at": {
-            "format": "date-time",
-            "title": "Last Inbound At",
-            "type": "string"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          },
-          "machine": {
-            "title": "Machine",
-            "type": "string"
-          },
-          "supports_vision": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Supports Vision"
-          },
-          "llm_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Llm Model"
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Effort"
-          },
-          "liveness_state": {
-            "$ref": "#/components/schemas/LivenessState"
-          },
-          "availability": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentAvailability"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "observation": {
-            "$ref": "#/components/schemas/AgentObservation"
-          },
-          "has_pending_question": {
-            "title": "Has Pending Question",
-            "type": "boolean"
-          },
-          "has_unread_user_messages": {
-            "default": false,
-            "title": "Has Unread User Messages",
-            "type": "boolean"
-          },
-          "harness_exit_code": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Harness Exit Code"
-          },
-          "harness_exit_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Harness Exit At"
-          },
-          "permanent_reject_streak": {
-            "default": 0,
-            "title": "Permanent Reject Streak",
-            "type": "integer"
-          },
-          "last_permanent_reject_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Permanent Reject Reason"
-          }
-        },
-        "required": [
-          "agent_id",
-          "spawner",
-          "fork_source_agent_id",
-          "status",
-          "harness",
-          "capabilities",
-          "spawned_at",
-          "last_active_at",
-          "last_inbound_at",
-          "label",
-          "machine",
-          "supports_vision",
-          "llm_model",
-          "reasoning_effort",
-          "liveness_state",
-          "observation",
-          "has_pending_question"
-        ],
-        "title": "AgentDirectoryCard",
-        "type": "object"
-      },
-      "AgentDirectoryPage": {
-        "description": "One newest-first directory page; the cursor is the last returned agent ID.",
-        "properties": {
-          "agents": {
-            "items": {
-              "$ref": "#/components/schemas/AgentDirectoryCard"
-            },
-            "title": "Agents",
-            "type": "array"
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Cursor"
-          }
-        },
-        "required": [
-          "agents",
-          "next_cursor"
-        ],
-        "title": "AgentDirectoryPage",
-        "type": "object"
-      },
-      "AgentInspectLive": {
-        "description": "GET /api/agents/{id}/inspect/live response — the inspector's cheap,\nwindow-independent skeleton.\n\nEvery field reflects database or runner state. The response omits\ncost, stats, TPS, and activity so switching agents does not wait for the\nexpensive event-history aggregate fan-out.",
-        "properties": {
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "integer"
-          },
-          "machine": {
-            "title": "Machine",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "liveness_state": {
-            "$ref": "#/components/schemas/LivenessState"
-          },
-          "last_probe_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Probe At"
-          },
-          "observation": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentObservation"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "spawned_at": {
-            "format": "date-time",
-            "title": "Spawned At",
-            "type": "string"
-          },
-          "background_work": {
-            "$ref": "#/components/schemas/InspectorBackgroundWork"
-          },
-          "schedules": {
-            "items": {
-              "$ref": "#/components/schemas/InspectorScheduleInfo"
-            },
-            "title": "Schedules",
-            "type": "array"
-          },
-          "config_overlay": {
-            "additionalProperties": true,
-            "title": "Config Overlay",
-            "type": "object"
-          }
-        },
-        "required": [
-          "agent_id",
-          "machine",
-          "status",
-          "liveness_state",
-          "spawned_at",
-          "background_work",
-          "config_overlay"
-        ],
-        "title": "AgentInspectLive",
-        "type": "object"
-      },
       "AgentInspectStatistics": {
-        "description": "Window-dependent usage of one agent, read from the usage ledger.\n\n``window_hours`` identifies the requested view; ``applied_window_hours`` echoes the served\nhour window. Current state belongs exclusively to ``AgentInspectLive``.",
+        "description": "Window-dependent usage of one agent, read from the usage ledger.\n\n``window_hours`` identifies the requested view; ``applied_window_hours`` echoes the served\nhour window.",
         "properties": {
           "agent_id": {
             "title": "Agent Id",
@@ -1022,37 +475,6 @@
           "cost"
         ],
         "title": "AgentInspectStatistics",
-        "type": "object"
-      },
-      "AgentLineage": {
-        "description": "Immutable relationship facts needed to walk a visible node's ancestors.",
-        "properties": {
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "integer"
-          },
-          "spawner": {
-            "title": "Spawner",
-            "type": "string"
-          },
-          "fork_source_agent_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fork Source Agent Id"
-          }
-        },
-        "required": [
-          "agent_id",
-          "spawner",
-          "fork_source_agent_id"
-        ],
-        "title": "AgentLineage",
         "type": "object"
       },
       "AgentMachineRow": {
@@ -1119,344 +541,31 @@
         "title": "AgentMessageEnqueued",
         "type": "object"
       },
-      "AgentObservation": {
-        "properties": {
-          "machine_probe_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Machine Probe At"
-          },
-          "machine_probe_valid_until": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Machine Probe Valid Until"
-          },
-          "runtime_host": {
-            "const": "unknown",
-            "default": "unknown",
-            "title": "Runtime Host",
-            "type": "string"
-          }
-        },
-        "title": "AgentObservation",
-        "type": "object"
-      },
       "AgentRoster": {
-        "description": "A coherent live tree. Ancestors carry links, never historical agent details.",
+        "additionalProperties": false,
+        "description": "The browser roster and any hosts its read could not reach.",
         "properties": {
           "agents": {
             "items": {
-              "$ref": "#/components/schemas/AgentCard"
+              "$ref": "#/components/schemas/LiveRosterAgent"
             },
             "title": "Agents",
             "type": "array"
           },
-          "ancestors": {
+          "incomplete_nodes": {
+            "default": [],
             "items": {
-              "$ref": "#/components/schemas/AgentLineage"
+              "pattern": "\\S",
+              "type": "string"
             },
-            "title": "Ancestors",
+            "title": "Incomplete Nodes",
             "type": "array"
-          },
-          "nodes": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "$ref": "#/components/schemas/RosterNodeState"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Nodes"
           }
         },
         "required": [
-          "agents",
-          "ancestors"
+          "agents"
         ],
         "title": "AgentRoster",
-        "type": "object"
-      },
-      "AgentRow": {
-        "description": "GET /api/agents/{id} detail, including response-required notice bodies.\n\nThe directory and live roster use bounded cards from base.agents.observation.roster.\nlast_active_at is the real-activity clock; last_inbound_at is the latest\ninbound message clock.",
-        "properties": {
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "integer"
-          },
-          "display_to_user": {
-            "default": true,
-            "title": "Display To User",
-            "type": "boolean"
-          },
-          "spawner": {
-            "title": "Spawner",
-            "type": "string"
-          },
-          "fork_source_agent_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fork Source Agent Id"
-          },
-          "fork_source_checkpoint_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fork Source Checkpoint Id"
-          },
-          "status": {
-            "$ref": "#/components/schemas/AgentStatus"
-          },
-          "harness": {
-            "$ref": "#/components/schemas/Harness"
-          },
-          "capabilities": {
-            "$ref": "#/components/schemas/HarnessCapabilities"
-          },
-          "spawned_at": {
-            "format": "date-time",
-            "title": "Spawned At",
-            "type": "string"
-          },
-          "last_active_at": {
-            "format": "date-time",
-            "title": "Last Active At",
-            "type": "string"
-          },
-          "last_inbound_at": {
-            "format": "date-time",
-            "title": "Last Inbound At",
-            "type": "string"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          },
-          "machine": {
-            "title": "Machine",
-            "type": "string"
-          },
-          "supports_vision": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Supports Vision"
-          },
-          "llm_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Llm Model"
-          },
-          "reasoning_effort": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reasoning Effort"
-          },
-          "config_overlay": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Config Overlay"
-          },
-          "liveness_state": {
-            "$ref": "#/components/schemas/LivenessState"
-          },
-          "last_probe_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Probe At"
-          },
-          "last_launch_attempt_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Launch Attempt Id"
-          },
-          "availability": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentAvailability"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "observation": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AgentObservation"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "questions_awaiting_response": {
-            "items": {
-              "$ref": "#/components/schemas/OpenQuestion"
-            },
-            "title": "Questions Awaiting Response",
-            "type": "array"
-          },
-          "has_unread_user_messages": {
-            "title": "Has Unread User Messages",
-            "type": "boolean"
-          },
-          "harness_exit_code": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Harness Exit Code"
-          },
-          "harness_exit_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Harness Exit At"
-          },
-          "last_turn_fatal_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Turn Fatal At"
-          },
-          "last_turn_fatal_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Turn Fatal Reason"
-          },
-          "permanent_reject_streak": {
-            "default": 0,
-            "title": "Permanent Reject Streak",
-            "type": "integer"
-          },
-          "last_permanent_reject_reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Permanent Reject Reason"
-          }
-        },
-        "required": [
-          "agent_id",
-          "spawner",
-          "fork_source_agent_id",
-          "fork_source_checkpoint_id",
-          "status",
-          "harness",
-          "capabilities",
-          "spawned_at",
-          "last_active_at",
-          "last_inbound_at",
-          "label",
-          "machine",
-          "supports_vision",
-          "liveness_state",
-          "last_probe_at",
-          "questions_awaiting_response",
-          "has_unread_user_messages"
-        ],
-        "title": "AgentRow",
         "type": "object"
       },
       "AgentStatus": {
@@ -1466,6 +575,44 @@
         ],
         "title": "AgentStatus",
         "type": "string"
+      },
+      "AgentStepsSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepItem"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "max_visible_items": {
+            "default": 6,
+            "maximum": 30,
+            "minimum": 1,
+            "title": "Max Visible Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "steps",
+          "updated_at",
+          "max_visible_items"
+        ],
+        "title": "AgentStepsSnapshot",
+        "type": "object"
       },
       "AgentVisibilityResult": {
         "properties": {
@@ -1596,19 +743,6 @@
         ],
         "title": "AttentionFocusIn",
         "type": "object"
-      },
-      "AvailabilityReason": {
-        "enum": [
-          "unknown",
-          "host_unavailable",
-          "awaiting_admission",
-          "admitted",
-          "launch_unreachable",
-          "launch_rejected",
-          "launch_unknown"
-        ],
-        "title": "AvailabilityReason",
-        "type": "string"
       },
       "BackgroundTask": {
         "properties": {
@@ -3015,34 +2149,6 @@
         "title": "ImageDimensions",
         "type": "object"
       },
-      "InspectorBackgroundWork": {
-        "properties": {
-          "tasks": {
-            "items": {
-              "$ref": "#/components/schemas/BackgroundTask"
-            },
-            "title": "Tasks",
-            "type": "array"
-          },
-          "meiva_workers": {
-            "items": {
-              "$ref": "#/components/schemas/MeivaWorker"
-            },
-            "title": "Meiva Workers",
-            "type": "array"
-          },
-          "shells_available": {
-            "title": "Shells Available",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "tasks",
-          "shells_available"
-        ],
-        "title": "InspectorBackgroundWork",
-        "type": "object"
-      },
       "InspectorScheduleInfo": {
         "properties": {
           "id": {
@@ -3596,6 +2702,7 @@
       },
       "LiveOperatorAgent": {
         "additionalProperties": false,
+        "description": "Hosted activity including the observations used to build the visible roster.",
         "properties": {
           "agent": {
             "format": "uuid7",
@@ -3626,13 +2733,12 @@
           "label": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/_DisplayText"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Label"
+            ]
           },
           "status": {
             "anyOf": [
@@ -3711,20 +2817,6 @@
             ],
             "title": "Shells"
           },
-          "worker_observations": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/WorkerObservation"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Worker Observations"
-          },
           "active_shells_count": {
             "default": 0,
             "minimum": 0,
@@ -3753,16 +2845,6 @@
               }
             ]
           },
-          "worker": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LiveSubagent"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "kind": {
             "anyOf": [
               {
@@ -3778,17 +2860,6 @@
             ],
             "title": "Kind"
           },
-          "client_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Client Name"
-          },
           "last_seen_at": {
             "anyOf": [
               {
@@ -3800,6 +2871,63 @@
               }
             ],
             "title": "Last Seen At"
+          },
+          "llm_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spawned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spawned At"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveSubagent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worker_observations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WorkerObservation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Observations"
           }
         },
         "required": [
@@ -3845,6 +2973,223 @@
           "created_at"
         ],
         "title": "LivePriorMessage",
+        "type": "object"
+      },
+      "LiveRosterAgent": {
+        "additionalProperties": false,
+        "description": "One visible hosted or external agent in the browser roster.",
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/_RosterHarness"
+          },
+          "node": {
+            "$ref": "#/components/schemas/LiveNodeID"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/LiveOperations"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "idling",
+                  "online"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "chat_view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatViewState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_schedules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ActiveSchedule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Schedules"
+          },
+          "host_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveHostModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subagents": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveSubagent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagents"
+          },
+          "shells": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveShell"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shells"
+          },
+          "active_shells_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Shells Count",
+            "type": "integer"
+          },
+          "active_workers_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Workers Count"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveAgentParent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cluster",
+                  "external"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "llm_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spawned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spawned At"
+          }
+        },
+        "required": [
+          "agent",
+          "harness",
+          "node",
+          "capabilities",
+          "alias"
+        ],
+        "title": "LiveRosterAgent",
         "type": "object"
       },
       "LiveShell": {
@@ -4026,9 +3371,10 @@
             "type": "string"
           },
           "harness": {
-            "$ref": "#/components/schemas/Harness"
+            "$ref": "#/components/schemas/_RosterHarness"
           },
           "node": {
+            "minLength": 1,
             "title": "Node",
             "type": "string"
           },
@@ -4494,7 +3840,7 @@
       },
       "LiveTimelinePage": {
         "additionalProperties": false,
-        "description": "A newest-first page; `next_before_id` is the inbox id of its last row, None at the start.",
+        "description": "Newest-first inbox groups. The continuation is the last returned inbox ID.",
         "properties": {
           "entries": {
             "items": {
@@ -4852,16 +4198,6 @@
         "title": "LiveWorkItem",
         "type": "object"
       },
-      "LivenessState": {
-        "description": "Observed reachability, separate from agent lifecycle intent.",
-        "enum": [
-          "online",
-          "offline",
-          "unknown"
-        ],
-        "title": "LivenessState",
-        "type": "string"
-      },
       "MachineStatus": {
         "description": "A machines-table row state — augmented with live probe results.\n\n`online` / `paused` come from each machine's ops `status_probe`: the last one\nthe heartbeat liveness pass made (the default read, see `observed_at`), or a\ndial within the configured roster deadline (a fresh read):\n- online=True + paused has a value: probe succeeded\n- online=False + paused=None: probe failed (network unreachable /\n  gateway down)\n- online=True + paused=None: ops server responded, but the operation failed\n  or its response did not match ClusterStatus (abnormal)",
         "properties": {
@@ -5087,107 +4423,6 @@
           "action"
         ],
         "title": "MarkChatUnread",
-        "type": "object"
-      },
-      "MeivaWorker": {
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id"
-          },
-          "external_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "External Id"
-          },
-          "source": {
-            "default": "platform",
-            "enum": [
-              "platform",
-              "harness"
-            ],
-            "title": "Source",
-            "type": "string"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          },
-          "status": {
-            "$ref": "#/components/schemas/AgentStatus"
-          },
-          "harness": {
-            "$ref": "#/components/schemas/Harness"
-          },
-          "last_active_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Active At"
-          },
-          "started_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
-          },
-          "active_shells_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Shells Count",
-            "type": "integer"
-          },
-          "active_schedules_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Schedules Count",
-            "type": "integer"
-          },
-          "active_workers_count": {
-            "default": 0,
-            "minimum": 0,
-            "title": "Active Workers Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "label",
-          "status",
-          "harness"
-        ],
-        "title": "MeivaWorker",
         "type": "object"
       },
       "MemoryNoteResponse": {
@@ -6472,31 +5707,6 @@
           "disk_pct"
         ],
         "title": "ResourceSample",
-        "type": "object"
-      },
-      "RosterNodeState": {
-        "properties": {
-          "watermark": {
-            "anyOf": [
-              {
-                "pattern": "^(0|[1-9][0-9]{0,18})$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Watermark"
-          },
-          "liveness_state": {
-            "$ref": "#/components/schemas/LivenessState"
-          }
-        },
-        "required": [
-          "watermark",
-          "liveness_state"
-        ],
-        "title": "RosterNodeState",
         "type": "object"
       },
       "RuntimeAttachmentBody": {
@@ -8148,6 +7358,39 @@
         "title": "StatsWindowHours",
         "type": "integer"
       },
+      "StepItem": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "in_progress",
+              "done",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "format": "date-time",
+            "title": "Status Changed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "status_changed_at"
+        ],
+        "title": "StepItem",
+        "type": "object"
+      },
       "SubscriptionAccountID": {
         "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",
         "type": "string"
@@ -9003,6 +8246,11 @@
         "maxLength": 256,
         "minLength": 1,
         "pattern": "\\S",
+        "type": "string"
+      },
+      "_RosterHarness": {
+        "maxLength": 64,
+        "minLength": 1,
         "type": "string"
       }
     }

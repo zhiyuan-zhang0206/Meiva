@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
@@ -47,10 +47,13 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
+    ReadSelfTimeline,
     ReleaseShellSession,
     RenewShellSession,
     ReservedScheduleCall,
     ReserveScheduleCall,
+    RestartQueued,
+    RestartSelf,
     SendAccepted,
     SendFromSchedule,
     SendToAgent,
@@ -77,6 +80,7 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 
 from ..birth import ManagedBirthService
 from ..capabilities import sdk_routes
+from ..host_db import AmbiguousAgentAliasError
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge
 from ..interactions.host_shells import HostShells, ShellExpiredError, ShellNotFoundError
 from ..interactions.questions import HostQuestions
@@ -89,6 +93,7 @@ from ..interactions.sdk_contracts import (
 )
 from ..interactions.steps import HostSteps
 from ..peer.agent_calls import AgentPeerCalls
+from .self_timeline import HostSelfTimeline
 
 _REQUEST_TIMEOUT = 3.0
 _SHELL_REQUESTS = (
@@ -155,7 +160,11 @@ class HostSDKServer:
         self._steps = steps
         self._births: ManagedBirthService | None = None
         self._peer_calls: AgentPeerCalls | None = None
+        self.timeline = HostSelfTimeline()
         self._external_bridge: HostExternalMcpBridge | None = None
+        self.restart: Callable[[UUID, RestartSelf, Callable[[], None]], Awaitable[None]] | None = (
+            None
+        )
         self._launched: dict[int, LaunchSession | ScheduleProcess] = {}
 
     def register_external_bridge(self, bridge: HostExternalMcpBridge) -> None:
@@ -291,6 +300,11 @@ class HostSDKServer:
         raise UnverifiedCallerError("Peer has no live SDK registration")
 
     def _resolve_agent_number(self, number: int) -> UUID | None:
+        if self._external_bridge is not None:
+            return self._external_bridge.resolve_alias(number)
+        return self._resolve_cluster_number(number)
+
+    def _resolve_cluster_number(self, number: int) -> UUID | None:
         imported = None if self._aliases is None else self._aliases.by_alias.get(number)
         if imported is not None or self._births is None:
             return imported
@@ -311,6 +325,11 @@ class HostSDKServer:
             raise NotCurrentHostError("This host has no agent delivery configured")
         target = request.target
         self._require_active(launch)
+        if isinstance(target, int):
+            resolved = self._resolve_agent_number(target)
+            if resolved is None:
+                return HostSDKRefusal(reason="unknown_alias")
+            target = resolved
         bridge = self._external_bridge
         if (
             bridge is not None
@@ -323,11 +342,6 @@ class HostSDKServer:
             is not None
         ):
             return SendAccepted()
-        if isinstance(target, int):
-            resolved = self._resolve_agent_number(target)
-            if resolved is None:
-                return HostSDKRefusal(reason="unknown_alias")
-            target = resolved
         _ = self._delivery.enqueue(
             agent,
             target,
@@ -526,16 +540,16 @@ class HostSDKServer:
         if not isinstance(launch, LaunchSession) or not sdk_allowed(launch.disabled, method):
             return HostSDKRefusal(reason="unauthorized")
         await asyncio.to_thread(self._require_active, launch)
-        bridge = self._external_bridge
-        if bridge is not None:
-            result = await self._bridge_agent_call(launch, request, bridge)
-            if result is not None:
-                return result
         target = request.target
         if isinstance(target, int):
-            target = self._resolve_agent_number(target)
+            target = await asyncio.to_thread(self._resolve_agent_number, target)
         if target is None:
             return HostSDKRefusal(reason="unknown_alias")
+        bridge = self._external_bridge
+        if bridge is not None:
+            result = await self._bridge_agent_call(launch, request, bridge, target)
+            if result is not None:
+                return result
         if self._peer_calls is None:
             return HostSDKRefusal(reason="unavailable")
         result = await self._peer_calls.call(
@@ -548,11 +562,14 @@ class HostSDKServer:
         return result
 
     async def _bridge_agent_call(
-        self, launch: LaunchSession, request: HostAgentCall, bridge: HostExternalMcpBridge
+        self,
+        launch: LaunchSession,
+        request: HostAgentCall,
+        bridge: HostExternalMcpBridge,
+        target: UUID,
     ) -> HostSDKResult | HostSDKRefusal | None:
-        target = request.target if isinstance(request.target, int) else str(request.target)
         if isinstance(request, ReadAgentStatus):
-            row = await bridge.read_peer_status(target)
+            row = await bridge.read_peer_status(str(target))
             return AgentStatusRead(
                 status=row.status,
                 agent=AgentDirectoryRow(
@@ -562,7 +579,7 @@ class HostSDKServer:
                 ),
             )
         if isinstance(request, ReadAgentLastMessage):
-            row = await bridge.read_peer_message(target)
+            row = await bridge.read_peer_message(str(target))
             return AgentLastMessageRead(
                 text=row.text,
                 agent=AgentDirectoryRow(
@@ -574,7 +591,7 @@ class HostSDKServer:
         operation_key = request.operation_key or f"interrupt:{bridge.allocate_uuid()}"
         inbox_id = await asyncio.to_thread(
             bridge.deliver_to_external,
-            request.target,
+            target,
             OriginPrincipal(f"agent:{launch.agent}"),
             request.message,
             OperationKey(operation_key),
@@ -593,7 +610,10 @@ class HostSDKServer:
 
     def _schedule_target(self, launch: ScheduleProcess, alias: int) -> UUID | None:
         self._require_schedule_slot(launch)
-        return self._resolve_agent_number(alias)
+        if self._external_bridge is not None:
+            target = self._external_bridge.resolve_target(alias)
+            return target if isinstance(target, UUID) else None
+        return self._resolve_cluster_number(alias)
 
     def _reserve_schedule(
         self, launch: ScheduleProcess, peer: OwnedProcess, alias: int
@@ -684,6 +704,26 @@ class HostSDKServer:
             return HostSDKRefusal(reason="unauthorized")
         return await asyncio.to_thread(self._shell_action, launch, peer, request)
 
+    async def _restart_self(
+        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: RestartSelf
+    ) -> RestartQueued | HostSDKRefusal:
+        restart = self.restart
+        if (
+            restart is None
+            or not isinstance(launch, LaunchSession)
+            or not sdk_allowed(launch.disabled, "self.restart")
+        ):
+            return HostSDKRefusal(reason="unauthorized")
+
+        def authorize() -> None:
+            if self._authenticate(peer) is not launch:
+                raise UnverifiedCallerError("Harness restart requires its live SDK caller")
+            self._require_active(launch)
+
+        authorize()
+        await restart(launch.agent, request, authorize)
+        return RestartQueued()
+
     async def _route_request(
         self, peer: OwnedProcess, line: bytes
     ) -> HostSDKResult | HostSDKRefusal:
@@ -691,6 +731,12 @@ class HostSDKServer:
         if isinstance(request, _SHELL_REQUESTS):
             return await self._handle_shell_request(peer, request)
         launch = self._authenticate(peer)
+        if isinstance(request, ReadSelfTimeline):
+            if not isinstance(launch, LaunchSession):
+                return HostSDKRefusal(reason="unauthorized")
+            return await self.timeline.read(launch, request, partial(self._require_active, launch))
+        if isinstance(request, RestartSelf):
+            return await self._restart_self(launch, peer, request)
         if isinstance(request, SpawnAgent):
             return await self._spawn_child(launch, peer, request)
         if isinstance(request, ReadAgentDirectory):
@@ -727,6 +773,8 @@ class HostSDKServer:
             return HostSDKRefusal(reason="shell_not_found")
         except ShellExpiredError:
             return HostSDKRefusal(reason="shell_expired")
+        except AmbiguousAgentAliasError as exc:
+            return HostSDKRefusal(reason="ambiguous_alias", candidates=exc.candidates)
         except (AgentNumberConflictError, OperationKeyConflictError):
             return HostSDKRefusal(reason="operation_conflict")
         except (AgentFrozenError, NotCurrentHostError, Error, LookupError, OSError, RuntimeError):

@@ -5,9 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 
-from base.agents.observation.evidence import AgentObservation
-from base.agents.observation.roster import MeivaWorker
-from base.api_contracts.agent_contract import Harness, LivenessState
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.web.statistics import AgentCost, StatsWindowHours
 
 
@@ -47,14 +45,6 @@ class BackgroundTask(BaseModel):
     expires_at: datetime | None = None
 
 
-class InspectorBackgroundWork(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    tasks: list[BackgroundTask]
-    meiva_workers: list[MeivaWorker] = Field(default_factory=list)
-    shells_available: bool
-
-
 class BackgroundTaskUnavailable(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -70,33 +60,6 @@ class ShellTaskDetail(BaseModel):
     shell_session_id: NonNegativeInt
 
 
-class AgentInspectLive(BaseModel):
-    model_config = ConfigDict(
-        frozen=True,
-        json_schema_extra={
-            "description": (
-                "GET /api/agents/{id}/inspect/live response — the inspector's cheap,\n"
-                "window-independent skeleton.\n"
-                "\n"
-                "Every field reflects database or runner state. The response omits\n"
-                "cost, stats, TPS, and activity so switching agents does not wait for the\n"
-                "expensive event-history aggregate fan-out."
-            )
-        },
-    )
-
-    agent_id: int
-    machine: str
-    status: str
-    liveness_state: LivenessState
-    last_probe_at: datetime | None = None
-    observation: AgentObservation | None = None
-    spawned_at: datetime
-    background_work: InspectorBackgroundWork
-    schedules: list[InspectorScheduleInfo] = Field(default_factory=list[InspectorScheduleInfo])
-    config_overlay: dict[str, object]
-
-
 class AgentInspectStatistics(BaseModel):
     model_config = ConfigDict(
         frozen=True,
@@ -105,7 +68,7 @@ class AgentInspectStatistics(BaseModel):
                 "Window-dependent usage of one agent, read from the usage ledger.\n"
                 "\n"
                 "``window_hours`` identifies the requested view; ``applied_window_hours`` echoes the served\n"
-                "hour window. Current state belongs exclusively to ``AgentInspectLive``."
+                "hour window."
             )
         },
     )

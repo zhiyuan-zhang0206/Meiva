@@ -238,23 +238,122 @@ host bootstrap and placement roster can be read, and runs the staged release's
 `host preflight` to derive and validate the host plist. Agent provider settings are checked
 by the host runtime. An external Agent with an unavailable executable, workspace or
 provider home stays offline and logs the cause. If any prepare fails, nothing switches.
-Then every host
-activates, and each host's updater rolls itself back on failed health or when no commit
-arrives within its timeout (the slowest host's drain and health timeouts plus 120 s). The
-controller commits only when all hosts are healthy, otherwise it tells all hosts to roll
-back. Rollback restores code, units and the host plist, not databases. Old releases are
-pruned only after commit. The rollout runs in its own session and writes
-its output to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`, which the command
-relays; it survives the controller's host restarting.
+Each host then switches `current` and reloads the installed release LaunchAgents
+(Agent Host, Web, repo-backed sidecars and installed `io.meiva.bridge.*` jobs launched
+through this host's `node_entry.py`) on every release, including a release with no
+service source changes. The updater checks the host's expected commit, waits for the
+sidecars to run, and verifies each bridge's new launchd PID and release interpreter
+path. It checks that the bridge entry module imports without contacting the desktop
+app or network. Web must return HTTP 200 from loopback `/login` (default
+`http://127.0.0.1:8290/login`). It also verifies that the Web LaunchAgent owns that listener
+and its working directory is the target release's `ui/web`. The public Cloudflare Access
+redirect can answer before reaching the host.
 
-Read the per-host result (`ok`, `rolled back`, `failed`). Fix a failure and re-run, or run
-`host rollback` on a host to point `current` back at `previous`. `host stage` /
-`host activate` / `host rollback` remain for one host
+Immediately before deciding, the controller reads each peer's status again. It
+sends commit only when every host is healthy and still awaiting the decision
+on the target release. Otherwise, it sends rollback to every host. A host
+whose health fails while waiting reports it and waits for the controller. If
+the host never receives a decision, it rolls back when the wait expires.
+Rollback restores the previous release pointers and unit files and reloads
+the same units. The database backup remains a separate recovery point.
+
+The controller checks every host's final status after commit. It authorizes
+release pruning only once every host confirms the target is active. If the
+final states show both committed and uncommitted hosts, the controller uses
+the host rollback path once on each committed host. It reads every host again
+and checks that each is back on its previous release and passed Web acceptance
+there. The command exits nonzero with **FLEET ROLLED BACK AFTER SPLIT** and the
+verified per-host states when recovery succeeds. No release pruning is
+authorized after a partial commit.
+
+If the fleet state or recovery is still unconfirmed, the command exits
+nonzero with **FLEET SPLIT**, per-host states, and recovery commands. On each
+named host, first run the reported `status` command. Run the reported
+`host rollback` command only when `current` still points to the target and
+`previous` is the intended recovery release. For older targets, check the
+data recovery procedure below. Verify that the hosts agree on a release
+before another deployment.
+
+**Do not re-prepare a SHA that is already running on any selected host.** The
+prepare step replaces that release directory in place, including after a
+partial commit. Resolve a split before attempting another rollout. If
+prepare runs out of space, free space outside the release tree and try again.
+
+Every release reloads sidecars, including `pty-sessions` where installed.
+Open tool connections can be interrupted and PTY sessions end on update.
+The controller's activation wait can expire before all serial unit reload
+timeouts are exhausted. For a host configured with 120 seconds to drain,
+180 seconds for host health and 30 seconds for Web, the controller budget is
+390 seconds. Quiesce can report `drained=false` with HTTP 200 and the updater
+can still proceed with activation.
+
+The rollout runs in its own session and writes its relayed output to
+`<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`. It survives the
+controller's host restarting. A single host can use `host stage`,
+`host activate` and `host rollback`. A prepared fleet release uses the same
+cutover and local acceptance on this path
 (`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
 
 Use `meiva stop` to unload the local host job and wait for it to exit.
 `meiva start` loads the installed job for the current release and checks the
 host and browser health endpoints. Both commands leave sidecars running.
+
+#### Rolling back before durable harness handoffs
+
+When rolling back to `ed5521a3b3` or an earlier release with the same pin and turn-result
+schema, stop the host and take SQLite backups before editing its state. Strip the new
+JSON keys before starting the old release. Ordinary rows with a readable model pin
+retain their stored bytes. Run this on `state/runtime-overrides.sqlite3` if present to
+cover applied pins and queued restarts. The old pin reader also requires an explicit model. When a pin used
+the harness default (JSON `model: null`), clear that pin so the old host can use its
+configured model. A queued restart keeps its own explicit target model.
+
+```sql
+BEGIN IMMEDIATE;
+
+UPDATE host_runtime_overrides
+SET pin = json_remove(
+    pin,
+    '$.quota_transition.inbox_id', '$.quota_transition.wake',
+    '$.pin.quota_transition.inbox_id', '$.pin.quota_transition.wake',
+    '$.restart.transition.inbox_id', '$.restart.transition.wake'
+)
+WHERE json_type(pin, '$.quota_transition.inbox_id') IS NOT NULL
+   OR json_type(pin, '$.quota_transition.wake') IS NOT NULL
+   OR json_type(pin, '$.pin.quota_transition.inbox_id') IS NOT NULL
+   OR json_type(pin, '$.pin.quota_transition.wake') IS NOT NULL
+   OR json_type(pin, '$.restart.transition.inbox_id') IS NOT NULL
+   OR json_type(pin, '$.restart.transition.wake') IS NOT NULL;
+
+UPDATE host_runtime_overrides
+SET pin = CASE
+    WHEN json_type(pin, '$.model') = 'null' THEN NULL
+    ELSE json_set(pin, '$.pin', NULL)
+END
+WHERE json_type(pin, '$.model') = 'null'
+   OR json_type(pin, '$.pin.model') = 'null';
+
+COMMIT;
+```
+
+Run this on each `state/agents/<uuid>/agent.db` that has a `host_turns` table. The SQL
+removes the handoff ID from results that carry one and cleans up skill recommendation
+and visibility flags in rows written by earlier builds. Current ordinary turn results
+omit both flags. The visibility correction is queued in the settlement transaction,
+and the host keeps skill recommendations in the live external session's state.
+
+```sql
+UPDATE host_turns
+SET result_json = json_remove(
+    result_json, '$.handoff_inbox_id', '$.recommended_skills', '$.invalid_visibility'
+)
+WHERE json_type(result_json, '$.handoff_inbox_id') IS NOT NULL
+   OR json_type(result_json, '$.recommended_skills') IS NOT NULL
+   OR json_type(result_json, '$.invalid_visibility') IS NOT NULL;
+```
+
+The inbox retains the predecessor's letter. The rolled-back release resumes its own
+harness behavior using the remaining pin and turn data.
 
 ### Remote loops and deleting archives
 

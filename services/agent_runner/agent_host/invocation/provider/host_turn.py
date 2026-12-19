@@ -27,14 +27,17 @@ from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.session import BackgroundItem
+from base.lm.harness.delivery import InputPreparation
+from base.lm.harness.session import BackgroundItem, ResumeIdentityMismatchError
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.lm.system_note import wrap_system_note
 from base.log import logger
+from meiva.input_composer.startup import ComposerSettings
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
 from .agy_record import AgyHostRecordError
+from .context_window import ContextWindow, WindowRequest
 from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes
 from .foreground import (
     ClaudeRateLimitObserver as ClaudeRateLimitObserver,
@@ -50,6 +53,7 @@ from .foreground import (
 )
 from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts
 from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
+from .window_record import WindowRecord
 from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/host-turn.md
@@ -99,6 +103,8 @@ class HostHarnessConfig:
     external_handoff: ExternalHarnessHandoff | None = None
     display_to_user: bool = True
     meiva_home: Path | None = None
+    input_settings: ComposerSettings | None = None
+    label: str | None = None
 
     def record_provider_home(self, harness: str) -> Path | None:
         if harness == self.harness.value:
@@ -158,6 +164,7 @@ def provider_instructions(
         show_steps = tools.may_set_steps and display_to_user
         examples = (
             (tools.may_identify, "print(meiva.self.AGENT_ID)"),
+            (True, "meiva.self.timeline()"),
             ("list_agents" in tools.peer_tools, "print(meiva.agents.list_agents(limit=20))"),
             ("get_status" in tools.peer_tools, "meiva.agents.get_status(agent_id)"),
             ("get_last_message" in tools.peer_tools, "meiva.agents.get_last_message(agent_id)"),
@@ -355,7 +362,10 @@ class HostAgyResident:
         self._ready = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._unconfirmed_isolation = False
+        self._resume_mismatch = False
         self._registration = ProcessSDKRegistration()
+        self._window = ContextWindow(resumed=resume is not None)
+        self._window_record = WindowRecord()
         self._submitted = False
         # Set by an in-band interrupt the CLI confirmed: the turn settles interrupted and the
         # process keeps its background work.
@@ -368,6 +378,7 @@ class HostAgyResident:
             self._identity = opened_identity(self._session, self._resume)
             self._ready.set()
             async for event in self._session.events():
+                await self._window.observe(event)
                 if isinstance(event, SessionFailed):
                     self._unconfirmed_isolation = True
                 if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
@@ -381,6 +392,8 @@ class HostAgyResident:
                     background = None
                 elif self._wanted is not None:
                     self._wanted.put_nowait(event)
+        except ResumeIdentityMismatchError:
+            self._resume_mismatch = True
         except Exception:
             logger.opt(exception=True).warning("Resident Antigravity provider stopped")
         finally:
@@ -404,6 +417,8 @@ class HostAgyResident:
 
     def _admit(self) -> str | HostHarnessOutcome:
         """The session a new foreground input goes to, or why it cannot be submitted now."""
+        if self._resume_mismatch:
+            return HostHarnessOutcome("resume_mismatch", self._resume)
         if self._identity is None or self._task is None or self._task.done():
             return HostHarnessOutcome(
                 "not_submitted", self._resume, "Antigravity process unavailable"
@@ -428,6 +443,8 @@ class HostAgyResident:
         drafts: ProviderReplyDrafts | None = None,
         work: ProviderWorkSteps | None = None,
         steering: ProviderChatSteering | None = None,
+        prepare_input: InputPreparation | None = None,
+        window: WindowRequest | None = None,
     ) -> HostHarnessOutcome:
         observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
         submitted = foreground_settled = False
@@ -437,7 +454,8 @@ class HostAgyResident:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
             submitted = self._submitted = True
-            return _agy_sdk_input(entry, tools, display_to_user=self._display_to_user)
+            ready = entry if prepare_input is None else prepare_input(entry)
+            return _agy_sdk_input(ready, tools, display_to_user=self._display_to_user)
 
         try:
             _ = await self.open()
@@ -445,7 +463,14 @@ class HostAgyResident:
                 return identity
             events = asyncio.Queue[BridgeEvent]()
             self._wanted, self._submitted, self._interrupted = events, False, None
-            await self._session.deliver_with_opening((input,), prepare=prepare)
+            entry = await self._window.prepare(
+                input,
+                window,
+                read_compaction=lambda: asyncio.to_thread(
+                    self._window_record.agy_pending, self._home, identity
+                ),
+            )
+            await self._session.deliver_with_opening((entry,), prepare=prepare)
             outcome = await observed.wait(
                 self._session, input.key, identity, events=queued_events(events)
             )
@@ -464,6 +489,7 @@ class HostAgyResident:
                 "unknown" if submitted else "not_submitted", self._identity, type(error).__name__
             )
         finally:
+            self._window.finish()
             if submitted and not foreground_settled:
                 self._unconfirmed_isolation = True
             if events is not None:
@@ -575,7 +601,7 @@ def opened_identity(session: _Session, expected: str | None) -> str:
     opened = session.session_id
     if opened is not None:
         if expected is not None and opened != expected:
-            raise RuntimeError("Provider opened a different session")
+            raise ResumeIdentityMismatchError("Provider opened a different session")
         return _require_session_id(opened)
     if isinstance(session, ClaudeSession) and expected is not None:
         return expected

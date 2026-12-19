@@ -74,6 +74,7 @@ from .peer_client import (
     deploy_target_via_peer,
     prepare_target_via_peer,
     stage_release_artifacts,
+    status_via_peer,
 )
 from .peer_routes import PeerDeployService, build_deploy_route_table, build_deploy_routes
 from .plist import (
@@ -201,6 +202,7 @@ __all__ = [
     "sign_release_announcement",
     "sqlite_backup",
     "stage_release_artifacts",
+    "status_via_peer",
     "stream_bundle_to_disk",
     "summarize_timings",
     "validate_clean_plist",

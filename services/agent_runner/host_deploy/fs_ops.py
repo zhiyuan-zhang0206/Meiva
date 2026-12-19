@@ -138,7 +138,7 @@ def default_probe_url(url: str, timeout_s: float = 2.0) -> bool:
         response = httpx.get(url, timeout=timeout_s, trust_env=False)
     except httpx.HTTPError:
         return False
-    return 200 <= response.status_code < 300
+    return response.status_code == 200
 
 
 def default_health_probe(url: str, timeout_s: float = 2.0) -> tuple[bool, str | None]:

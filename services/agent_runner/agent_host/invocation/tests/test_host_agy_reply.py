@@ -40,6 +40,7 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalNode
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_HANDOFF_KIND,
     ExternalHarnessHandoff,
     HostTurnFailure,
     HostTurnInput,
@@ -505,7 +506,18 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
     first = writes.accept(first_req).receipt
     _ = writes.accept(second_req).receipt
 
+    handoff = writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("system"),
+            OperationKey("switch"),
+            HARNESS_HANDOFF_KIND,
+            "An Antigravity handoff letter",
+        )
+    ).receipt.inbox_id
+
     async def crash_mid_turn(turn: HostTurnInput) -> HostTurnResult:
+        assert turn.handoff is not None and turn.handoff.receipt.inbox_id == handoff
         HostAgyWriter(writes, system_clock().now).reserve(
             AGENT, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
         )
@@ -516,7 +528,9 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
             )
         raise asyncio.CancelledError
 
-    crashed_turns = HostTurnExecutor(writes, crash_mid_turn, system_clock().now)
+    crashed_turns = HostTurnExecutor(
+        writes, crash_mid_turn, system_clock().now, active_handoff=lambda _: (handoff, False)
+    )
     with pytest.raises(asyncio.CancelledError):
         _ = await crashed_turns.run_next(AGENT)
 
@@ -530,8 +544,17 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
         writes,
         clock=system_clock(),
     )
+
+    async def run_next_with_pending_letter(turn: HostTurnInput) -> HostTurnResult:
+        assert turn.handoff is not None and turn.handoff.receipt.inbox_id == handoff
+        return await restarted.run_turn(turn)
+
     executor = HostTurnExecutor(
-        writes, restarted.run_turn, system_clock().now, restarted.read_reply
+        writes,
+        run_next_with_pending_letter,
+        system_clock().now,
+        restarted.read_reply,
+        active_handoff=lambda _: (handoff, False),
     )
     recovered = executor.recover(AGENT)
     assert recovered is not None and recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
@@ -643,3 +666,48 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
     assert turn.after_inbox_id == first.inbox_id
     assert await adapter.read_reply(AGENT, turn.result) == "detached fixture reply"
     assert executor.read_page(AGENT, after_id=0, limit=5)[-1].turn == first, "no inbox row"
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+async def test_antigravity_checkpoint_refreshes_the_next_input(
+    tmp_path: Path, reopen: bool
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = _configured(home)
+    clock = system_clock()
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+
+    async def send(text: str) -> None:
+        _ = writes.accept(
+            InboundRequest(
+                AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+            )
+        )
+        result = await executor.run_next(AGENT)
+        assert result is not None and result.status is HostTurnStatus.COMPLETED
+
+    async with asyncio.timeout(10), adapter.resident_scope():
+        await send("first")
+        path = next(home.glob("**/transcript_full.jsonl"))
+        with path.open("a", encoding="utf-8") as stream:
+            _ = stream.write(
+                json.dumps(
+                    {
+                        "step_index": len(path.read_text().splitlines()),
+                        "type": "CHECKPOINT",
+                        "status": "DONE",
+                    }
+                )
+                + "\n"
+            )
+        if reopen:
+            await adapter.retire(AGENT)
+        await send("after checkpoint")
+        if reopen:
+            await adapter.retire(AGENT)
+        await send("ordinary follow-up")
+
+    inputs = [line for line in path.read_text().splitlines() if '"type": "USER_INPUT"' in line]
+    assert [line.count("Notice from MMH (turn guidance)") for line in inputs] == [1, 1, 0]
+    assert "The harness compacted its context." in inputs[1]

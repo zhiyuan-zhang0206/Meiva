@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import sys
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+import pytest
+
+from base.agents.context import HostedContext
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.incarnation.host_capability_wire import BornAncestor
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
@@ -26,6 +32,12 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.config.environment_read import environment_field_reader
+from base.host.env.agent_slices import AgentSlices
+from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.providers.registry import build_model_catalog
+from meiva.input_composer.startup import ComposerSettings
+from meiva_builtins.features.registry import builtin_registry
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
@@ -143,8 +155,10 @@ def test_provider_instructions_advertise_set_steps_without_native_bridging(tmp_p
     assert USER_MESSAGE_STEPS_REMINDER not in inst_hidden
 
 
+@pytest.mark.parametrize("with_startup_guidelines", [False, True])
 async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     tmp_path: Path,
+    with_startup_guidelines: bool,
 ) -> None:
     home = tmp_path.resolve()
     writes = _setup_writes(home)
@@ -153,13 +167,25 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
             conn,
             [
                 StepItemIn(title="Audit routes", status="done"),
-                StepItemIn(title="Wait review", status="blocked", blocked_reason="Need sign-off"),
+                StepItemIn(title="Waiting for review sign-off", status="in_progress"),
             ],
             now=_T0,
         )
 
     tools = HostToolLaunch(
         home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
+    )
+    environ = {"HOME": str(home)}
+    settings = (
+        ComposerSettings(
+            AgentSlices.resolve(
+                {"llm_model": "fixture"}, default_reader=environment_field_reader(environ)
+            ),
+            build_model_catalog(home=home),
+            ProviderKeys({}),
+        )
+        if with_startup_guidelines
+        else None
     )
     visible_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,
@@ -170,6 +196,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         tools=tools,
         meiva_home=home / "meiva-home",
         display_to_user=True,
+        input_settings=settings,
     )
     hidden_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,
@@ -197,8 +224,10 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     )
     prompt_fresh = await adapter._prepare_input(user_req, visible_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
+    assert ("# Responding to the user" in prompt_fresh.text) == with_startup_guidelines
+    assert prompt_fresh.text.count(REPLY_VISIBILITY_RULE) == 1
     assert "Audit routes" in prompt_fresh.text
-    assert "Need sign-off" in prompt_fresh.text
+    assert "[~] (in_progress) Waiting for review sign-off" in prompt_fresh.text
     assert STEPS_COMPACT_REMINDER in prompt_fresh.text
 
     prompt_hidden = await adapter._prepare_input(user_req, hidden_cfg, fresh_session=True)
@@ -221,6 +250,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     prompt_peer = await adapter._prepare_input(peer_req, visible_cfg, fresh_session=False)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_peer.text
     assert STEPS_COMPACT_REMINDER not in prompt_peer.text
+    await _assert_session_guidance_is_not_repeated(adapter, visible_cfg, user_req, prompt_peer.text)
 
     disabled_tools = HostToolLaunch(
         home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=False
@@ -237,3 +267,81 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     prompt_disabled = await adapter._prepare_input(user_req, disabled_cfg, fresh_session=True)
     assert "Audit routes" not in prompt_disabled.text
     assert STEPS_COMPACT_REMINDER not in prompt_disabled.text
+
+
+async def _assert_session_guidance_is_not_repeated(
+    adapter: HostHarnessAdapter, config: HostHarnessConfig, request: HostTurnInput, resume: str
+) -> None:
+    assert REPLY_VISIBILITY_RULE not in resume
+    correction = replace(request, inbound=replace(request.inbound, content=REPLY_VISIBILITY_RESEND))
+    prompt_correction = await adapter._prepare_input(correction, config)
+    assert REPLY_VISIBILITY_RESEND in prompt_correction.text
+    assert REPLY_VISIBILITY_RULE not in prompt_correction.text
+
+
+@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
+async def test_external_startup_delivers_ranked_meiva_memory(
+    tmp_path: Path, harness: Harness
+) -> None:
+    home = tmp_path.resolve()
+    writes = _setup_writes(home)
+    shared = home / "vault" / "memory"
+    workspace = home / "configured-agent"
+    ancestor = home / "configured-parent"
+    for path, content in (
+        (shared / "MEMORY.md", "shared index fixture"),
+        (workspace / "memory" / "MEMORY.md", "personal index fixture"),
+        (ancestor / "memory" / "INHERIT.md", "inheritance fixture"),
+    ):
+        path.parent.mkdir(parents=True)
+        _ = path.write_text(content, encoding="utf-8")
+    environ = {"HOME": str(home)}
+    settings = ComposerSettings(
+        AgentSlices.resolve(
+            {"llm_model": "fixture"}, default_reader=environment_field_reader(environ)
+        ),
+        build_model_catalog(home=home),
+        ProviderKeys({}),
+    )
+    config = HostHarnessConfig(
+        harness,
+        workspace,
+        environ,
+        Path(sys.executable),
+        home,
+        meiva_home=home,
+        input_settings=settings,
+    )
+    host = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    delivery = writes.accept(
+        InboundRequest(
+            AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("task"), "chat", "Continue"
+        )
+    )
+    standing = HostedContext(
+        workspace,
+        "mini",
+        shared,
+        lambda: ((BornAncestor(agent_id=42, label="Parent", machine="mini", depth=1), ancestor),),
+        builtin_registry().hosted_prompt(),
+    )
+    turn = HostTurnInput(
+        HostInboundFact(delivery.receipt, "chat", "Continue", None), None, hosted_context=standing
+    )
+    prompt = (await host._prepare_input(turn, config, fresh_session=True)).text
+    markers = (
+        "Use Meiva memory",
+        "meiva.memory.SHARED_PATH",
+        "Conversation timezone",
+        "shared index fixture",
+        "Your Agent ID",
+        "personal index fixture",
+        "inheritance fixture",
+    )
+    assert [prompt.index(marker) for marker in markers] == sorted(
+        prompt.index(marker) for marker in markers
+    )
+    assert str(shared) in prompt and str(workspace / "memory") in prompt
+    assert prompt.count(REPLY_VISIBILITY_RULE) == 1
+    resumed = (await host._prepare_input(turn, config)).text
+    assert not any(marker in resumed for marker in (*markers, REPLY_VISIBILITY_RULE))

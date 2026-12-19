@@ -358,7 +358,7 @@ The Node gateway uses this token on its internal requests.
 
 | Route | Fields | Committed result |
 | --- | --- | --- |
-| `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number, visibility and label, plus any configured local archive UUIDs. Each row is a `RosterAgent` (`base/api_contracts/agent_roster.py`), the one row definition the peer route and `meiva agents ls` also read; an unset number or label is `null`. With peers, it adds each peer's own rows (`/host-local/operator-peer-agents`, bounded by the roster deadline) and lists peers that did not answer in `incomplete_nodes` |
+| `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number, visibility and label, plus any configured local archive UUIDs. Each row is a `RosterAgent` (`base/api_contracts/agent_roster.py`), the one row definition the peer route and `meiva agents ls` also read; an unset number or label is `null`. With peers, it adds each peer's own rows (`/host-local/operator-peer-agents`, bounded by the roster deadline) and lists peers that did not answer in `incomplete_nodes`. The host logs and skips malformed rows, keeping valid rows from a responding peer |
 | `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/host-local/cancel` | `agent`, decimal string `inbox_id` | The target turn's status and durable `cancel_requested` flag |
@@ -699,10 +699,11 @@ The peer fleet deploy (`python -m scripts.host_ops.host_deploy fleet`, see the
 plist inside prepare: the staged release checks that it can read the host bootstrap and
 placement roster, then its `host preflight` writes `state/deploy-runs/<release>.host.plist`
 with the installed interpreter and `PATH`. Agent provider settings are validated by the runtime. The
-transient updater installs that plist and the release's entrypoints after the flip and reloads the
-host through `bootout` and `bootstrap` whenever it restarts the host, and also when only the plist
-or launchd's loaded arguments differ. A rollback restores the replaced files and reloads the same
-way.
+updater installs that plist and the release's entrypoints after the flip and reloads each
+installed release LaunchAgent through `bootout` and `bootstrap`. Before acknowledging a
+healthy cutover, it verifies the Agent Host commit, checks sidecar startup and requires Web's
+loopback `/login` to return 200 from the target release's Web process. A rollback restores the
+pointers and unit files and reloads the same jobs.
 
 ## Imported legacy Agent numbers
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import httpx
@@ -73,6 +73,23 @@ def _parse_sse_frame(lines: Sequence[str]) -> McpSseEvent | None:
         elif field_name == "data":
             data_parts.append(val)
     return _parse_sse_data(data_parts, event_id, event_name)
+
+
+async def _read_sse_events(resp: httpx.Response) -> AsyncGenerator[McpSseEvent]:
+    frame: list[str] = []
+    async for line in resp.aiter_lines():
+        if line == "":
+            if frame:
+                parsed = _parse_sse_frame(frame)
+                frame.clear()
+                if parsed is not None:
+                    yield parsed
+        else:
+            frame.append(line)
+    if frame:
+        parsed = _parse_sse_frame(frame)
+        if parsed is not None:
+            yield parsed
 
 
 @dataclass(slots=True)
@@ -278,7 +295,7 @@ class McpStreamableClient:
         *,
         last_event_id: int = 0,
         once: bool = False,
-    ) -> AsyncIterator[McpSseEvent]:
+    ) -> AsyncGenerator[McpSseEvent]:
         headers = self._headers(accept="text/event-stream")
         if last_event_id > 0:
             headers["Last-Event-ID"] = str(last_event_id)
@@ -297,17 +314,5 @@ class McpStreamableClient:
                 raise McpRpcError(
                     f"MCP SSE stream HTTP {resp.status_code}: {body.decode('utf-8', errors='replace')}"
                 )
-            frame: list[str] = []
-            async for line in resp.aiter_lines():
-                if line == "":
-                    if frame:
-                        parsed = _parse_sse_frame(frame)
-                        frame.clear()
-                        if parsed is not None:
-                            yield parsed
-                else:
-                    frame.append(line)
-            if frame:
-                parsed = _parse_sse_frame(frame)
-                if parsed is not None:
-                    yield parsed
+            async for event in _read_sse_events(resp):
+                yield event

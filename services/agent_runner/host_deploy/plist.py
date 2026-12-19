@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import plistlib
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -16,6 +16,7 @@ from .contracts import validate_node_name, validate_release_id
 
 LEGACY_STAGING_MARKERS: tuple[str, ...] = (".codex/staging", ".meiva-cutover-")
 DEPLOY_PLIST_PREFIX: str = "io.meiva.deploy."
+BRIDGE_PLIST_PREFIX: Final[str] = "io.meiva.bridge."
 _DISALLOWED_STAGING_SEGMENTS: frozenset[str] = frozenset(
     {
         "cumulative-roll",
@@ -57,13 +58,57 @@ def discover_installed_services(
     found: dict[str, str] = {}
     if (agents_dir / f"{host_label}.plist").is_file():
         found["host"] = host_label
-    if web_label is not None and (agents_dir / f"{web_label}.plist").is_file():
-        found["web"] = web_label
+    web = web_label if web_label is not None else web_plist_label(node_name)
+    if (agents_dir / f"{web}.plist").is_file():
+        found["web"] = web
     for kind in SIDECAR_MODULES:
         label = sidecar_plist_label(node_name, kind)
         if (agents_dir / f"{label}.plist").is_file():
             found[kind] = label
     return found
+
+
+class _BridgeEntryArgs(argparse.Namespace):
+    home: Path
+
+
+def _bridge_home(plist: Path, *, entry: Path, default_home: Path) -> Path | None:
+    try:
+        doc = object_of(plistlib.loads, plist.read_bytes())
+    except (plistlib.InvalidFileException, ValueError) as exc:
+        raise ValueError(f"Cannot read bridge LaunchAgent plist {plist}") from exc
+    if not is_object_dict(doc) or doc.get("Label") != plist.stem:
+        raise ValueError(f"Bridge LaunchAgent label does not match {plist}")
+    args = doc.get("ProgramArguments")
+    if not is_object_list(args):
+        return None
+    argv = [arg for arg in args if isinstance(arg, str)]
+    if len(argv) != len(args):
+        raise ValueError(f"Invalid bridge LaunchAgent ProgramArguments in {plist}")
+    for index, arg in enumerate(argv[1:], start=1):
+        if arg.startswith("-"):
+            continue
+        if not Path(arg).is_absolute() or Path(arg).resolve() != entry:
+            return None
+        parser = argparse.ArgumentParser(add_help=False, exit_on_error=False, allow_abbrev=False)
+        _ = parser.add_argument("--home", type=Path, default=default_home)
+        options = _BridgeEntryArgs()
+        _ = parser.parse_known_args(argv[index + 1 :], namespace=options)
+        return options.home
+    return None
+
+
+def discover_bridge_labels(
+    agents_dir: Path, host_home: Path, *, default_home: Path
+) -> tuple[str, ...]:
+    """Find installed bridge jobs that launch through this home's release entrypoint."""
+    entry = (host_home / "bin" / "node_entry.py").resolve()
+    labels: list[str] = []
+    for plist in sorted(agents_dir.glob(f"{BRIDGE_PLIST_PREFIX}*.plist")):
+        home = _bridge_home(plist, entry=entry, default_home=default_home)
+        if home is not None and home.is_absolute() and home.resolve() == host_home.resolve():
+            labels.append(plist.stem)
+    return tuple(labels)
 
 
 def web_plist_label(node_name: str) -> str:
@@ -405,86 +450,4 @@ def render_deploy_plist(
         environment=env_vars,
         lifecycle={"KeepAlive": False, "RunAtLoad": True},
         allowed_roots=(resolved_home,),
-    )
-
-
-# The release marker differs on every commit; counting it would restart everything each time.
-RELEASE_MARKER: Final[str] = ".meiva-release.json"
-
-_SHARED_BACKEND: Final[tuple[str, ...]] = (
-    "base/",
-    "pyproject.toml",
-    "uv.lock",
-    "scripts/host_ops/host_deploy/node_entry.py",
-)
-
-
-@dataclass(frozen=True)
-class ManagedService:
-    """One repo-backed LaunchAgent and the release paths whose change requires its restart."""
-
-    kind: str
-    watch: tuple[str, ...]
-    excluded: tuple[str, ...] = ()
-
-    def affected_by(self, path: str) -> bool:
-        if any(path.startswith(prefix) for prefix in self.excluded):
-            return False
-        return any(
-            path == rule or (rule.endswith("/") and path.startswith(rule)) for rule in self.watch
-        )
-
-
-MANAGED_SERVICES: Final[tuple[ManagedService, ...]] = (
-    ManagedService(
-        "host",
-        (
-            "services/agent_runner/",
-            "meiva/",
-            "meiva_builtins/",
-            *_SHARED_BACKEND,
-        ),
-        excluded=("services/agent_runner/pty_sessions/",),
-    ),
-    ManagedService("web", ("ui/web/", "scripts/host_ops/host_deploy/web_entry.py")),
-    ManagedService("browser", ("services/desktop/browser/", *_SHARED_BACKEND)),
-    ManagedService("browser-mcp", ("services/desktop/browser/", *_SHARED_BACKEND)),
-    ManagedService("computer-mcp", ("services/desktop/computer/", *_SHARED_BACKEND)),
-    ManagedService("embeddinggemma", ("services/derived/embeddinggemma/", *_SHARED_BACKEND)),
-    # meiva:note
-    # The memory indexer and search service import the embedding provider modules, so a change
-    # there restarts them too.
-    ManagedService(
-        "memory-indexer",
-        ("services/derived/memory_indexer/", "services/derived/embeddinggemma/", *_SHARED_BACKEND),
-    ),
-    ManagedService(
-        "memory-search",
-        (
-            "services/derived/memory_search/",
-            "services/derived/memory_indexer/embeddings/",
-            "services/derived/embeddinggemma/",
-            *_SHARED_BACKEND,
-        ),
-    ),
-    ManagedService("pty-sessions", ("services/agent_runner/pty_sessions/", *_SHARED_BACKEND)),
-)
-
-
-def affected_services(
-    changed_paths: Iterable[str] | None,
-    installed: Collection[str],
-    *,
-    force_restart_all: bool = False,
-) -> tuple[str, ...]:
-    """Installed service kinds to restart, in `MANAGED_SERVICES` order.
-
-    `changed_paths=None` means there is no previous release to diff against.
-    """
-    candidates = [service for service in MANAGED_SERVICES if service.kind in installed]
-    if force_restart_all or changed_paths is None:
-        return tuple(service.kind for service in candidates)
-    paths = [path for path in changed_paths if path != RELEASE_MARKER]
-    return tuple(
-        service.kind for service in candidates if any(service.affected_by(path) for path in paths)
     )

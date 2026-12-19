@@ -25,16 +25,9 @@ and [a restart interrupts after a grace](../../docs/decisions/runtime/processes/
 
 ## One MMH input composer
 
-After the system-note change lands, move inbox and context rendering into one MMH
-composer. It will produce human messages and system notes for every harness, both
-with the user role. MH will consume the same composed input as the other harnesses.
-
-Today MH builds MMH context in
-[`context_notes.py`](../../agent/preparation/prompt/context_notes.py), which has two
-`is not Harness.MEIVA` checks and imports `NoteTag` through
-[`agent.messages`](../../agent/messages/__init__.py). External harness assembly
-runs separately in `HostHarnessAdapter._prepare_input` in
-[`host_harness.py`](../../services/agent_runner/agent_host/invocation/external/host_harness.py).
+The [MMH input composer](../../meiva/input_composer/README.md) supplies human
+chat and system notes to all four harnesses. A future MH process receives that
+composed input over the harness protocol and manages its own context window.
 
 ## Inventory: what the in-process loop gets from the host today
 

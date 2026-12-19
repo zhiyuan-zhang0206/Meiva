@@ -36,6 +36,7 @@ from services.agent_runner.agent_host.invocation.external.host_harness import Ho
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_HANDOFF_KIND,
     HostTurnFailure,
     HostTurnInput,
     HostTurnResult,
@@ -131,6 +132,13 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
     first = writes.accept(_inbound("Interrupted before completion")).receipt
     second = writes.accept(_inbound("Completed on disk before restart")).receipt
     third = writes.accept(_inbound("Queued after restart")).receipt
+    handoff = InboundRequest(
+        AGENT,
+        OriginPrincipal("system"),
+        OperationKey("switch"),
+        HARNESS_HANDOFF_KIND,
+        "A predecessor letter",
+    )
     provider, workspace = home / "claude", home / "workspace"
     fresh_session = key_uuid(f"host-session:{first.inbox_operation_id}")
     provider.mkdir(parents=True)
@@ -156,6 +164,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
 
     async def complete_turn(turn: HostTurnInput) -> HostTurnResult:
         if turn.inbound.receipt == second:
+            assert turn.handoff is not None and turn.handoff.content == handoff.content
             record_path = project_record_path(provider, workspace, _SESSION)
             record_path.parent.mkdir(parents=True, exist_ok=True)
             _append_claude_closed_turn(
@@ -163,7 +172,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
             )
             raise CancelledError
         assert turn.inbound.receipt == third and turn.previous is not None
-        assert turn.previous.session_id == _SESSION
+        assert turn.previous.session_id == _SESSION and turn.handoff is None
         return HostTurnResult(
             harness="claude_code",
             session_id=_SESSION,
@@ -172,12 +181,14 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
         )
 
     assert fresh_session != _SESSION
+    active_id: int | None = None
     turns = HostTurnExecutor(
         reopened,
         complete_turn,
         _now,
         adapter.read_reply,
         observe_activity=lambda _agent, record: observed.append(record.status),
+        active_handoff=lambda _: (active_id, False),
     )
     # 1. Interrupted turn with no completed record settles cleanly as FAILED/INTERRUPTED.
     settled = turns.recover_startup(AGENT, prove_completion=adapter.prove_startup_completion)
@@ -188,6 +199,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
 
     # 2. Second turn writes sealed Claude record and crashes before settlement;
     #    startup recovery proves and completes it via explicit previous or deterministic session.
+    active_id = reopened.accept(handoff).receipt.inbox_id
     with pytest.raises(CancelledError):
         _ = await turns.run_next(AGENT)
     proved = turns.recover_startup(
@@ -197,6 +209,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
         ),
     )
     assert proved is not None and proved.status is HostTurnStatus.COMPLETED
+    assert proved.result is not None and proved.result.handoff_inbox_id == active_id
     assert await turns.read_reply(AGENT, second.inbox_id) == "Proved startup reply"
 
     # 3. Third turn proceeds immediately without manual reconciliation.

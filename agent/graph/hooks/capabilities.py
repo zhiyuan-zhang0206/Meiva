@@ -37,12 +37,12 @@ from agent import state as _state
 from agent.graph.hooks.compact import auto_compact_will_fire
 from agent.hooks import Hook
 from agent.messages import NoteTag, system_note_message
-from agent.preparation.prompt.capabilities import new_skills_note_text
-from agent.preparation.prompt.live import skill_view
-from agent.preparation.prompt.skill_selection import index_drift, skill_identifiers
 from agent.state import CapabilitiesState
 from base.agents.context import MeivaContext
 from base.log import logger
+from meiva.input_composer.prompt.capabilities import new_skills_note_text
+from meiva.input_composer.prompt.live import skill_view
+from meiva.input_composer.prompt.skill_selection import index_drift, skill_identifiers
 
 
 class _NewlyInstalledSkillsHook(Hook):

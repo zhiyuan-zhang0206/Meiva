@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 
+import httpx
 import psutil
 import pytest
 
@@ -25,6 +26,7 @@ from base.lm.harness.antigravity.rpc import (
     read_descendant_snapshot,
     read_trajectory,
 )
+from base.lm.harness.antigravity.trajectory import AgyInterfaceError
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,
     record_bound_inputs,
@@ -525,3 +527,21 @@ def test_discover_antigravity_server_falls_back_to_process_iter_and_errors(tmp_p
             probe=lambda _candidate, _timeout: False,
             process_iter=lambda _attrs: [],
         )
+
+
+async def test_trajectory_response_budget_is_opt_in() -> None:
+    payload = _large_trajectory_payload(2)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/GetCascadeTrajectory")
+        return httpx.Response(200, content=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        server = AntigravityServer("app:1234", "fixture-token")
+        uncapped = await read_trajectory(server, "parent-conv", client=client)
+        capped = await read_trajectory(server, "parent-conv", client=client, max_bytes=len(payload))
+        assert capped == uncapped
+        with pytest.raises(AgyInterfaceError, match="response limit"):
+            _ = await read_trajectory(
+                server, "parent-conv", client=client, max_bytes=len(payload) - 1
+            )
