@@ -51,7 +51,6 @@ class NoteTag(StrEnum):
     LIFECYCLE_RELEASE = "lifecycle_release"
     LIFECYCLE_INTERRUPT = "lifecycle_interrupt"
     LIFECYCLE_RESURRECT = "lifecycle_resurrect"
-    LIFECYCLE_FORK = "lifecycle_fork"
     HEARTBEAT = "heartbeat"
     # meiva:note
     # Retained for historical checkpoints; no runtime hook emits this note.

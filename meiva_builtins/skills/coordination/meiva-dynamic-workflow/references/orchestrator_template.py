@@ -1,4 +1,4 @@
-"""Full orchestrator skeleton: explore → fork → join → reduce.
+"""Full orchestrator skeleton: explore → spawn → join → reduce.
 
 Fill in the placeholders (marked with ✏️) to adapt to your task.
 Run from an Meiva agent's execute_code block in a fresh run directory only.
@@ -45,7 +45,7 @@ CHECKPOINT_FILES: list[str] = []
 CHECKPOINT_COUNT = 0
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# 2. FORK — spawn all workers in parallel
+# 2. SPAWN — start all workers in parallel
 # ═══════════════════════════════════════════════════════════════════════════════
 
 orchestrator_id = meiva.self.AGENT_ID

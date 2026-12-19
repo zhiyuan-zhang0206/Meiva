@@ -9,7 +9,6 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from base.agents.context import MeivaContext
-from base.agents.context.extensions import ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
 from base.agents.incarnation.host_capability_wire import BornAncestor, ReadBornChain
 from base.agents.incarnation.host_sdk import HostSDKRefusal
@@ -395,22 +394,3 @@ def test_the_size_caps_come_from_the_agents_slices(
     assert f"[truncated at 50 chars — full entry: {entry}]" in _note_text(note)
     (warned,) = loguru_records.extras(level="WARNING", message="truncated to 50")
     assert warned["agent_id"] == 1
-
-
-def test_the_fork_graft_builds_the_new_agents_own_chain(
-    host: HostReads, machine_identity: MachineIdentityReader
-) -> None:
-    from meiva_builtins.features.memory import agent_runtime
-
-    _write_inherit(600401, "fork chain block")
-    _chain(host, _row(600401, machine_identity.name(), label="Fork parent"))
-    registry = ExtensionRegistry((("meiva_memory", agent_runtime.contribute()),))
-    declared = [note for _plugin, note in registry.context_notes()]
-    inherited = next(note for note in declared if note.build is inherit.inherited_memory_note)
-
-    built = inherited.build(_context(host, machine_identity, agent_id=5))
-
-    assert inherited.on_fork
-    assert isinstance(built, HumanMessage)
-    assert _note_tag(built) == "inherited_memory"
-    assert "fork chain block" in _note_text(built)

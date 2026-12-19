@@ -440,22 +440,6 @@ def test_resolve_target_machine_aliases_and_refusals() -> None:
         _ = resolve_target_machine("unknown-machine", local_node="main-mini", peer_nodes=peers)
 
 
-async def test_cross_machine_fork_refused_cleanly(tmp_path: Path) -> None:
-    child_script = Path(__file__).parent.parent / "sdk_tool_child.py"
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(child_script),
-        str(tmp_path / "unused.sock"),
-        str(AGENT),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, _ = await asyncio.wait_for(proc.communicate(b"spawn-cross-fork\n"), timeout=10)
-    assert proc.returncode == 0
-    assert "fresh Agent" in stdout.decode()
-
-
 async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: Path) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air):
         request = SpawnAgent(

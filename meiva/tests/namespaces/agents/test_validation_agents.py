@@ -75,18 +75,6 @@ class TestAgentsEntries:
             )
         assert host_requests == []
 
-    def test_spawn_fork_from_never_unwraps(self, host_requests: list[HostSDKRequest]) -> None:
-        with pytest.raises(TypeError, match="fork_from must be int"):
-            agents.spawn(
-                fork_from=(5,),  # pyright: ignore[reportArgumentType]
-            )
-        assert host_requests == []
-
-    def test_a_fork_is_refused_by_the_host_sdk(self, host_requests: list[HostSDKRequest]) -> None:
-        with pytest.raises(ValueError, match="fresh Agent"):
-            agents.spawn(fork_from=5, config_overlay={"llm_model": "deepseek-flash"})
-        assert host_requests == []
-
     def test_send_message_content_unwraps(self, host_requests: list[HostSDKRequest]) -> None:
         agents.send_message(7, ("hi",), operation_key="op-1")  # pyright: ignore[reportArgumentType]
         assert host_requests == [SendToAgent(target=7, operation_key="op-1", content="hi")]

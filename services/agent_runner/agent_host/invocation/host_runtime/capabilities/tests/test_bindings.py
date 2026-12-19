@@ -585,11 +585,6 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "reasoning_effort": 1}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "machine": 1}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "display_to_user": "false"}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": "   "}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": True}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": 0}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": 2**63}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": 405.0}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "extra": True}),
         (InterruptAgentQuery, {}),
         (InterruptAgentQuery, {"agent": "   "}),
@@ -659,12 +654,10 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
             "caller": "u-1",
             "model": "m",
             "harness": "codex",
-            "fork_from": " 0190a000-0000-7000-8000-000000000001 ",
             "display_to_user": True,
         }
     )
     assert spawned.harness is Harness.CODEX
-    assert spawned.fork_from == "0190a000-0000-7000-8000-000000000001"
     interrupted = InterruptAgentQuery.model_validate({"agent": 405, "message": "  "})
     assert interrupted.message == "  "
 

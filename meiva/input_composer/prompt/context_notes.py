@@ -1,5 +1,5 @@
 # meiva:note
-# Framework and plugin notes are stably sorted by cache rank, placing stable settings before changing memory indexes. Agent identity and concrete workspace paths live in `on_fork` notes, not the shared system prompt; a fork keeps the inherited copy byte-identical (the prefix cache it rides) and appends its own after the marker, which says the notes above are the source's. The timezone IANA name remains authoritative when an offset becomes stale across DST. Fork skill additions append at the tail to preserve the inherited prefix.
+# Framework and plugin notes are stably sorted by cache rank, placing stable settings before changing memory indexes. Agent identity and concrete workspace paths live in context notes, not the shared system prompt. The timezone IANA name remains authoritative when an offset becomes stale across DST.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -27,7 +27,6 @@ from meiva.input_composer.profile import INPUT_PROFILES
 
 from .live import (
     effective_sdk_disable,
-    read_skills,
     read_view,
     skipped_expand_entries,
     warn_unresolved,
@@ -42,7 +41,7 @@ from .note_text import (
     workspace_display,
 )
 from .sdk_scope import ExpandSkip, SkippedExpand
-from .skill_selection import SkillView, resolve_prompt_skills
+from .skill_selection import resolve_prompt_skills
 
 # meiva:note
 # Adding a framework note means answering two questions: does it show a timestamp in the timeline
@@ -59,20 +58,15 @@ RANK_INHERITED_MEMORY = 45
 RANK_PRELOADED_SKILLS = 50
 
 
-def _ordered(extensions: ExtensionRegistry, *, fork_only: bool) -> list[ContextNote]:
+def _ordered(extensions: ExtensionRegistry) -> list[ContextNote]:
 
     plugin_notes = [note for _plugin, note in extensions.context_notes()]
-    return [n for n in (*FRAMEWORK_NOTES, *plugin_notes) if n.on_fork or not fork_only]
+    return [*FRAMEWORK_NOTES, *plugin_notes]
 
 
 def context_notes(extensions: ExtensionRegistry, ctx: MeivaContext) -> list[HumanMessage]:
 
-    return _rendered(_ordered(extensions, fork_only=False), ctx)
-
-
-def fork_notes(extensions: ExtensionRegistry, ctx: MeivaContext) -> list[HumanMessage]:
-
-    return _rendered(_ordered(extensions, fork_only=True), ctx)
+    return _rendered(_ordered(extensions), ctx)
 
 
 def external_context_notes(
@@ -277,12 +271,6 @@ _PRELOADED_SKILLS_FRAMING = (
     "{file_tool}."
 )
 
-_FORK_TAIL_SKILLS_FRAMING = (
-    "Additional skills for you — each section below contains a skill's complete "
-    "SKILL.md. Follow these instructions as standing guidance alongside the "
-    "skills already in your context; you do not need to reload these bodies."
-)
-
 
 def _render_skill_bodies(
     skills: Sequence[Skill], *, label: str
@@ -378,36 +366,10 @@ def configured_skills_note(
     return preloaded_note(selection.skills, harness=harness, created_at=created_at, inputs=inputs)
 
 
-def fork_tail_skills_note(
-    names: list[str],
-    sdk_disable: Sequence[str],
-    *,
-    inputs: TimestampPolicy,
-    home: Path,
-    environ: Mapping[str, str],
-    created_at: datetime,
-) -> HumanMessage | None:
-
-    if not names:
-        return None
-    disabled = effective_sdk_disable(sdk_disable)
-    selection = resolve_prompt_skills(
-        names, SkillView((), (), disabled, read_skills(disabled, home=home, environ=environ))
-    )
-    warn_unresolved("fork_tail_skills", selection.unresolved)
-    return _skill_bodies_note(
-        selection.skills,
-        framing=_FORK_TAIL_SKILLS_FRAMING,
-        label="fork-tail-skills",
-        created_at=created_at,
-        inputs=inputs,
-    )
-
-
 FRAMEWORK_NOTES: tuple[ContextNote, ...] = (
     ContextNote(build=exec_timeout_note, rank=RANK_EXEC_TIMEOUT),
     ContextNote(build=timezone_note, rank=RANK_TIMEZONE),
-    ContextNote(build=sdk_expand_note, on_fork=True, rank=RANK_SDK_EXPAND),
-    ContextNote(build=agent_id_note, on_fork=True, rank=RANK_AGENT_ID),
-    ContextNote(build=preloaded_skills_note, on_fork=True, rank=RANK_PRELOADED_SKILLS),
+    ContextNote(build=sdk_expand_note, rank=RANK_SDK_EXPAND),
+    ContextNote(build=agent_id_note, rank=RANK_AGENT_ID),
+    ContextNote(build=preloaded_skills_note, rank=RANK_PRELOADED_SKILLS),
 )

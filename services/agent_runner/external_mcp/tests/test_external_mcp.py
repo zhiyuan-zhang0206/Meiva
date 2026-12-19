@@ -196,7 +196,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
 
         removed = await call_tool(client, 3, "post_reply", {"content": "nope"}, session_hdrs)
         assert removed["isError"] is True
-        spawn_args = {"model": "gemini-4-hydrogen", "fork_from": 405}
+        spawn_args = {"model": "gemini-4-hydrogen"}
         unbound = await call_tool(client, 4, "spawn_agent", spawn_args, session_hdrs)
         assert unbound["isError"] is True
         assert "caller" in str(unbound)
@@ -219,7 +219,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
         assert spawned["isError"] is False
         assert OBJ.validate_python(spawned["structuredContent"])["alias"] == 406
         assert backend.peer_calls == [
-            ("spawn_agent", {"caller": "u-1", "model": "gemini-4-hydrogen", "fork_from": 405})
+            ("spawn_agent", {"caller": "u-1", "model": "gemini-4-hydrogen"})
         ]
 
 

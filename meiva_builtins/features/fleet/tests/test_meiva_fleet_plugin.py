@@ -228,10 +228,8 @@ def test_fleet_spawn_reaches_the_host_with_its_child_profile(load_activity_plugi
     assert "idempotency_key" not in inspect.signature(meiva.agents.spawn).parameters
 
 
-def test_fleet_spawn_refuses_a_fork_and_obsolete_keywords(load_activity_plugin: None) -> None:
+def test_fleet_spawn_refuses_obsolete_keywords(load_activity_plugin: None) -> None:
     with bound_host(_spawned) as host:
-        with pytest.raises(ValueError, match="fresh Agent"):
-            meiva.agents.spawn(fork_from=1, config_overlay={"llm_model": "gpt-6.2-sol"})
         assert "require_idempotency" not in inspect.signature(meiva.agents.spawn).parameters
         obsolete: dict[str, Any] = {"require_idempotency": True}
         with pytest.raises(TypeError, match="require_idempotency"):

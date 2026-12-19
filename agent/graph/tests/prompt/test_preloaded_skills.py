@@ -25,7 +25,6 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.packages.skills.tree import Skill, identifier
 from base.paths import meiva_home, skills_dir
 from meiva.input_composer.prompt.context_notes import (
-    fork_tail_skills_note,
     preloaded_note,
     preloaded_skills_note,
 )
@@ -291,40 +290,3 @@ def test_no_note_without_configured_skills() -> None:
     _install_skill("real", "r", "REAL body")
 
     assert preloaded_skills_note(_context(skills_to_expand_at_start=[])) is None
-
-
-@pytest.mark.usefixtures("unit_home")
-def test_fork_tail_note_grafts_the_named_installed_skills() -> None:
-    _install_skill("extra", "the extra skill", "EXTRA body")
-
-    note = fork_tail_skills_note(
-        ["extra"],
-        [],
-        home=meiva_home(),
-        created_at=_PICKED_UP_AT,
-        environ=ENVIRON,
-        inputs=TimestampPolicy.off(),
-    )
-
-    assert note is not None
-    text = _text(note)
-    assert text.startswith("<system_note>\nPreloaded skills from MMH:\n\nAdditional skills for you")
-    assert "## meiva.skills.extra" in text
-    assert "EXTRA body" in text
-
-
-@pytest.mark.usefixtures("unit_home")
-def test_fork_tail_note_is_empty_when_the_skills_surface_is_disabled() -> None:
-    _install_skill("extra", "the extra skill", "EXTRA body")
-
-    assert (
-        fork_tail_skills_note(
-            ["extra"],
-            ["skills"],
-            home=meiva_home(),
-            created_at=_PICKED_UP_AT,
-            environ=ENVIRON,
-            inputs=TimestampPolicy.off(),
-        )
-        is None
-    )

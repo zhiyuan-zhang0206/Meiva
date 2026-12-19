@@ -17,7 +17,6 @@ from base.host.env.processes import ProcessKind, with_launch_facts
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
-    require_fork_support,
     require_steering_version,
 )
 from base.lm.harness.antigravity.rpc import (
@@ -266,11 +265,6 @@ class AgyTransport:
         self._initialized = initialized
         return initialized
 
-    def require_fork(self) -> str:
-        if self._initialized is None:
-            raise RuntimeError("agy ACP initialize has not completed")
-        return require_fork_support(self._initialized)
-
     def _session_setup(
         self, mcp_servers: tuple[StdioMcpServer, ...]
     ) -> tuple[tuple[StdioMcpServer, ...], dict[str, object] | None]:
@@ -321,21 +315,6 @@ class AgyTransport:
         self._log_startup(
             opening, initialized_at, opened_at, configured_at, resumed=resume is not None
         )
-        return session_id
-
-    async def fork_session(self, *, source: str) -> str:
-        opening = self._clock.monotonic()
-        _ = await self.initialize()
-        _ = self.require_fork()
-        initialized_at = self._clock.monotonic()
-        mcp_servers, metadata = self._session_setup(())
-        session_id = await self.acp.fork_session(
-            source=source, mcp_servers=mcp_servers, metadata=metadata
-        )
-        opened_at = self._clock.monotonic()
-        _ = await self._set_model(session_id)
-        configured_at = self._clock.monotonic()
-        self._log_startup(opening, initialized_at, opened_at, configured_at, resumed=False)
         return session_id
 
     async def _set_model(self, session_id: str) -> None:

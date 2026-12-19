@@ -564,9 +564,9 @@ async def test_birth_supports_grandchild_and_external_caller(
         nullcontext,
     )
     external_spawn = SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra")
-    external_one = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_A)
-    external_dup = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_A)
-    external_other = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_B)
+    external_one = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_A)
+    external_dup = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_A)
+    external_other = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_B)
     assert external_dup != external_one
     assert external_other[1] not in {external_one[1], external_dup[1]}
     assert [entry.harness for entry in registered] == [

@@ -148,7 +148,7 @@ class Settlement:
 
 # meiva:note
 # One app-server connection serves one thread, and a notification naming another one belongs to work
-# this session never asked for: a fork, or a thread the CLI opened for itself. A turn-scoped
+# this session never asked for: a sub-agent thread, or a thread the CLI opened for itself. A turn-scoped
 # notification names the bound parent thread before it is eligible for dispatch.
 # meiva:link base/lm/harness/docs/attribution.md
 def inbound(method: str, params: RequestParams, *, session_id: str | None) -> Inbound | None:

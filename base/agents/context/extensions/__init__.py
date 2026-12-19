@@ -69,7 +69,6 @@ class PromptSection:
 @dataclass(frozen=True)
 class ContextNote:
     build: NoteBuilder
-    on_fork: bool = False
     rank: int = DEFAULT_NOTE_RANK
 
 

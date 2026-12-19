@@ -620,7 +620,6 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
         ("spawn_agent", {"caller": str(AGENT)}),
         ("spawn_agent", {"caller": str(AGENT), "model": "   "}),
         ("spawn_agent", {"caller": str(AGENT), "model": "m", "harness": "bogus"}),
-        ("spawn_agent", {"caller": str(AGENT), "model": "m", "fork_from": True}),
         ("spawn_agent", {"caller": str(AGENT), "model": "m", "extra": True}),
         ("interrupt_agent", {}),
         ("interrupt_agent", {"agent": 405, "extra": True}),

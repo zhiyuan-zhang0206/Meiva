@@ -3,13 +3,12 @@
 #
 # Chat appends an envelope; compaction replaces history with its summary.
 # Restart ends the invocation so the host can flush the checkpoint before
-# applying the command. Fork appends identity context.
+# applying the command.
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TypeGuard
 
 from langchain_core.messages import BaseMessage
 
@@ -21,9 +20,6 @@ from agent.graph.hooks.compact import (
 )
 from agent.messages import NoteTag, system_note_message
 from agent.nodes import BEFORE_TURN, CLAIM, END
-from agent.preparation.inbound import (
-    fork_marker_text as fork_marker_text,
-)
 from agent.preparation.inbound import (
     is_human_wake_item as is_human_wake_item,
 )
@@ -43,22 +39,15 @@ from agent.preparation.inbound import (
     system_note_tag,
 )
 from base.agents.context import MeivaContext
-from base.agents.context.extensions import ExtensionRegistry
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, ClaimedInbound, InboundKind
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.messages.lifecycle_text import (
     fast_acknowledgement_note,
     restart_accepted_text,
 )
-from base.host.env.agent_slices import AgentSlices
 from base.log import logger
-from meiva.input_composer.prompt import context_notes
 
 from ._routing import ClaimGoto, Routing
-
-
-def _is_object_list(value: object) -> TypeGuard[list[object]]:
-    return isinstance(value, list)
 
 
 @dataclass
@@ -254,50 +243,6 @@ def _turn_was_idle(state: _state.AgentState, item: ClaimedInbound) -> bool:
     return (halted or no_history) and item.source != "self"
 
 
-# meiva:note
-# A fork appends its lifecycle marker and its own context notes after the inherited history and never rewrites that history: the inherited messages stay byte-identical so the first fork of a checkpoint reuses the provider prefix cache its source warmed. The marker states that the identity, memory and skill notes above it belong to the source; the shared memory index is not re-grafted.
-# meiva:link agent/graph/docs/context-notes/context-notes.md
-async def _handle_fork(
-    agent_id: int,
-    item: ClaimedInbound,
-    st: BatchState,
-    slices: AgentSlices,
-    extensions: ExtensionRegistry,
-    ctx: MeivaContext,
-) -> None:
-    now = ctx.require_clock().now()
-    st.new_msgs.append(
-        system_note_message(
-            content=fork_marker_text("", item.source, agent_id, None),
-            tag=NoteTag.LIFECYCLE_FORK,
-            picked_up_at=now,
-            created_at=now,
-            inputs=ctx.timestamp_policy(),
-        )
-    )
-    st.new_msgs.extend(context_notes.fork_notes(extensions, ctx))
-    # Tail-graft skill additions (docs/decisions/2026-09-10-preset-in-config-overlay-
-    # fork-cache): skills the fork's config added to
-    # skills_to_inject_into_system_prompt (minus what the expand list already
-    # grafts) arrive in the fork inbound's payload. Their full bodies append
-    # AFTER the fork marker + on_fork notes — the tail, never the cached prefix.
-    # Old fork rows carry no payload: skip.
-    tail_skills = (item.payload or {}).get("tail_skills")
-    if _is_object_list(tail_skills):
-        from meiva.input_composer.prompt.context_notes import fork_tail_skills_note
-
-        note = fork_tail_skills_note(
-            [s for s in tail_skills if isinstance(s, str)],
-            slices.prompt.sdk_disable,
-            home=ctx.require_meiva_home(),
-            environ=ctx.require_environ(),
-            created_at=now,
-            inputs=ctx.timestamp_policy(),
-        )
-        if note is not None:
-            st.new_msgs.append(note)
-
-
 async def _dispatch_item(
     ctx: MeivaContext,
     state: _state.AgentState,
@@ -321,8 +266,6 @@ async def _dispatch_item(
         await handle_heartbeat(ctx, item, st)
     elif kind == InboundKind.RESTART:
         await handle_restart(ctx, state, item, st)
-    elif kind == InboundKind.FORK:
-        await _handle_fork(agent_id, item, st, ctx.require_agent(), ctx.feature_registry(), ctx)
     else:
         raise ValueError(f"Unknown inbound kind: {kind!r} (id={item.id})")
 

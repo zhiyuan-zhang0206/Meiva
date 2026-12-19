@@ -28,8 +28,8 @@ class OverlayColumns(NamedTuple):
 
 # meiva:note
 # The one reading of an overlay's row-column keys, shared by spawn and restart. A missing key is
-# None (the caller's own default: a plain spawn runs the Meiva Harness, a fork keeps its source's harness, a
-# restart keeps the stored one). A present key must name a `Harness`: an unknown value or a
+# None (the caller's own default: a plain spawn runs the Meiva Harness, a restart keeps the
+# stored one). A present key must name a `Harness`: an unknown value or a
 # non-string, including an explicit null, is refused instead of falling back to the default.
 def split_overlay_columns(overlay: Mapping[str, object] | None) -> OverlayColumns:
     fields = {k: v for k, v in (overlay or {}).items() if k not in COLUMN_OVERLAY_KEYS}

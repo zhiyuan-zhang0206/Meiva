@@ -28,7 +28,6 @@ _AGENT_CALLS = frozenset(
         "last",
         "interrupt",
         "spawn-without-model",
-        "spawn-cross-fork",
     }
 )
 
@@ -51,15 +50,6 @@ def _agent_call(client: HostSDKClient, action: str) -> str:
             return str(agents.get_last_message(42).text)
         case "spawn-without-model":
             return str(agents.spawn(config_overlay={"harness": "codex"}))
-        case "spawn-cross-fork":
-            return str(
-                agents.spawn(
-                    prompt="fork me",
-                    fork_from=405,
-                    machine="office-air",
-                    config_overlay={"llm_model": "child-model"},
-                )
-            )
         case _:
             return str(agents.interrupt(42, "fixture reason"))
 

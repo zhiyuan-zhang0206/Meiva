@@ -107,7 +107,6 @@ def configure_birth(
             node=config.node,
         )
         try:
-            # A provider fork or seed for a later fork PR runs here, before commit.
             registry.register(prepared.entry, prepared.kind)
         except BaseException:
             _discard_birth_workspace(prepared.workspace)
@@ -461,7 +460,6 @@ class ManagedBirthService:
                     self._prepare_child, parent, request, remote=remote, spawner=spawner
                 )
                 try:
-                    # A provider fork or seed for a later fork PR runs here, before commit.
                     entry, alias = await asyncio.to_thread(self._commit_prepared, prepared)
                 except BaseException:
                     _ = await asyncio.to_thread(_discard_birth_workspace, prepared.workspace)
@@ -510,10 +508,10 @@ class ManagedBirthService:
         return alias
 
     async def create_external_child(
-        self, parent: UUID | None, request: SpawnAgent, *, spawner: UUID
+        self, request: SpawnAgent, *, spawner: UUID
     ) -> tuple[int, UUID]:
         entry, alias = await self._commit_child(
-            parent, request, nullcontext, remote=True, spawner=spawner
+            None, request, nullcontext, remote=True, spawner=spawner
         )
         return alias, entry.agent
 

@@ -35,7 +35,6 @@ def test_note_tag_value_set() -> None:
         "lifecycle_release",
         "lifecycle_interrupt",
         "lifecycle_resurrect",
-        "lifecycle_fork",
         "heartbeat",
         "security",
         "context",

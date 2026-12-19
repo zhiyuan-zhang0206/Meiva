@@ -71,7 +71,7 @@ class SendMessageQuery(_Strict):
 
 
 class SpawnAgentQuery(_Strict):
-    """MCP `spawn_agent`: spawn or fork one worker across a configured harness."""
+    """MCP `spawn_agent`: spawn one worker across a configured harness."""
 
     caller: CallerAgent
     model: SpawnModel
@@ -81,7 +81,6 @@ class SpawnAgentQuery(_Strict):
     reasoning_effort: str | None = None
     machine: str | None = None
     display_to_user: bool = False
-    fork_from: AgentTarget | None = None
 
 
 class InterruptAgentQuery(_Strict):
@@ -112,17 +111,12 @@ class SendMessageResult(_Strict):
     inbox_id: int | None
 
 
-def _missing(value: object) -> bool:
-    return value is None
-
-
 class SpawnAgentResult(_Strict):
     alias: LegacyAgentAlias
     uuid: str | None
     harness: AgentHarness | None
     model: SpawnModel
     machine: str
-    fork_from: AgentTarget | None = Field(default=None, exclude_if=_missing)
 
 
 class InterruptAgentResult(_Strict):

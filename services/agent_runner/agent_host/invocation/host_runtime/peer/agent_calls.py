@@ -92,9 +92,7 @@ class RemoteBirthHandler(Protocol):
 
 
 class ExternalBirthHandler(Protocol):
-    async def __call__(
-        self, parent: UUID | None, request: SpawnAgent, *, spawner: UUID
-    ) -> tuple[int, UUID]: ...
+    async def __call__(self, request: SpawnAgent, *, spawner: UUID) -> tuple[int, UUID]: ...
 
 
 class TurnCancelPort(Protocol):
@@ -416,7 +414,7 @@ class AgentPeerCalls:
             external_birth = self.external_birth
             if external_birth is None:
                 raise NotCurrentHostError("Remote spawn is unavailable on this node")
-            alias, agent = await external_birth(None, request, spawner=packet.agent)
+            alias, agent = await external_birth(request, spawner=packet.agent)
             return agent, alias
         remote_birth = self.remote_birth
         if remote_birth is None:

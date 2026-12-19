@@ -114,7 +114,7 @@ class PeerBirths(Protocol):
     def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str: ...
 
     async def create_external_child(
-        self, parent: UUID | None, request: SpawnAgent, *, spawner: UUID
+        self, request: SpawnAgent, *, spawner: UUID
     ) -> tuple[int, UUID]: ...
 
     def lookup(self, alias: int) -> UUID | None: ...
@@ -439,23 +439,14 @@ async def spawn_external_agent(
     local_node: str,
     provider_roster: Mapping[UUID, Harness],
     agent_calls: PeerCalls | None,
-    resolve_fork_parent: Callable[[int | str], UUID],
 ) -> SpawnAgentResult:
     raw = dict(params)
-    fork_from = raw.pop("fork_from", None)
     if isinstance(raw.get("harness"), str):
         raw["harness"] = Harness(str(raw["harness"]))
     request = SpawnAgent.model_validate(raw)
-    parent_uuid: UUID | None = None
-    if fork_from is not None:
-        if not isinstance(fork_from, int | str) or isinstance(fork_from, bool):
-            raise ValueError("fork_from must be an agent alias or UUID")
-        parent_uuid = await asyncio.to_thread(resolve_fork_parent, fork_from)
     target_host = births.resolve_host(request.machine)
     if target_host == local_node:
-        alias, agent_uuid = await births.create_external_child(
-            parent_uuid, request, spawner=spawner_uuid
-        )
+        alias, agent_uuid = await births.create_external_child(request, spawner=spawner_uuid)
         harness = provider_roster.get(agent_uuid) or request.harness
         return SpawnAgentResult.model_validate(
             {
@@ -464,7 +455,6 @@ async def spawn_external_agent(
                 "harness": harness,
                 "model": request.model,
                 "machine": local_node,
-                **({"fork_from": fork_from} if fork_from is not None else {}),
             }
         )
     if agent_calls is not None:
@@ -477,7 +467,6 @@ async def spawn_external_agent(
                 "harness": request.harness,
                 "model": request.model,
                 "machine": target_host,
-                **({"fork_from": fork_from} if fork_from is not None else {}),
             }
         )
     raise RuntimeError(f"Remote spawn on {target_host} requires peer agent calls on this host")

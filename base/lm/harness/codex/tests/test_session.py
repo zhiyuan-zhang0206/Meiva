@@ -66,7 +66,6 @@ async def test_start_binds_the_thread_and_handshakes(tmp_path: Path) -> None:
         assert bound.resumed is False
         assert harness.server.started is True
         assert harness.server.methods()[:2] == ["initialize", "thread/start"]
-        assert "excludeTurns" not in harness.server.params_for("thread/start")[0]
         assert ("initialized", None) in harness.server.notifications
     finally:
         await harness.stop()
@@ -267,7 +266,6 @@ async def test_resume_uses_the_registry(tmp_path: Path) -> None:
         assert harness.session.resumed is True
         resume_params = harness.server.params_for("thread/resume")[0]
         assert resume_params["threadId"] == "thread-old"
-        assert resume_params["excludeTurns"] is True
         assert resume_params["cwd"] == str(tmp_path)
         assert resume_params["approvalPolicy"] == "never"
         assert resume_params["sandbox"] == "danger-full-access"
@@ -278,20 +276,6 @@ async def test_resume_uses_the_registry(tmp_path: Path) -> None:
         assert record is not None
         assert record.session_id == "thread-old"
         assert record.resumes == 1
-    finally:
-        await harness.stop()
-
-
-async def test_a_resumed_thread_asks_for_metadata_only_and_delivers_no_replayed_turn(
-    tmp_path: Path,
-) -> None:
-    delivered: list[object] = []
-    harness = await start(tmp_path, resume="thread-old", unsolicited=delivered.append)
-    try:
-        resume_params = harness.server.params_for("thread/resume")[0]
-        assert resume_params["excludeTurns"] is True
-        await asyncio.sleep(0)
-        assert delivered == []
     finally:
         await harness.stop()
 

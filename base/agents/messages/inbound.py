@@ -48,7 +48,6 @@ class InboundKind(StrEnum):
     TERMINATE = "terminate"
     RESTART = "restart"
     RESURRECT = "resurrect"
-    FORK = "fork"
     HEARTBEAT = "heartbeat"
 
 

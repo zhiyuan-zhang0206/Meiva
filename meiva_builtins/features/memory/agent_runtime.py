@@ -196,8 +196,8 @@ def standing_context() -> FeatureContributions:
         ),
         context_notes=(
             ContextNote(memory_index_note, rank=RANK_CLUSTER_MEMORY),
-            ContextNote(per_agent_memory_note, on_fork=True, rank=RANK_PER_AGENT_MEMORY),
-            ContextNote(inherited_memory_note, on_fork=True, rank=RANK_INHERITED_MEMORY),
+            ContextNote(per_agent_memory_note, rank=RANK_PER_AGENT_MEMORY),
+            ContextNote(inherited_memory_note, rank=RANK_INHERITED_MEMORY),
         ),
     )
 

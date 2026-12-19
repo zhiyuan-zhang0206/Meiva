@@ -80,7 +80,7 @@ def system_note_message(
     """A framework-injected, system-styled note added to the conversation.
     Covers one-time guidance notes (SDK-primitive hints, the agent-reply
     pointer, the compact reminder, memory recall) and process-lifecycle
-    transitions (terminate / restart-complete / resurrect / fork identity).
+    transitions (terminate / restart-complete / resurrect).
     The tag identifies the note unless the caller supplies a more specific
     heading, such as the path of a project instruction file.
 

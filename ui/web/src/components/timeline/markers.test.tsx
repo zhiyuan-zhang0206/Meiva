@@ -59,7 +59,10 @@ describe("classifyMarker", () => {
   });
 
   it("splits known sources and payload prefixes into typed card families", () => {
-    expect(classifyMarker("lifecycle_fork")).toEqual({ kind: "lifecycle", tag: "lifecycle_fork" });
+    expect(classifyMarker("lifecycle_resurrect")).toEqual({
+      kind: "lifecycle",
+      tag: "lifecycle_resurrect",
+    });
     expect(classifyMarker("agent_memory")).toEqual({ kind: "memory" });
     expect(classifyMarker("background_task", "status:done")).toEqual({ kind: "background_task" });
     expect(classifyMarker("task-notification", "status:done")).toEqual({ kind: "background_task" });

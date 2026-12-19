@@ -2,7 +2,7 @@
 Codebase Sweep: Legacy Code & Stale Patterns
 =============================================
 
-Complete orchestrator reference script — explore→fork→join→reduce pattern for codebase scanning.
+Complete orchestrator reference script — explore→spawn→join→reduce pattern for codebase scanning.
 
 Completion protocol: silent workers, file handoff
   Worker completes → writes JSON file to handoff directory, silently

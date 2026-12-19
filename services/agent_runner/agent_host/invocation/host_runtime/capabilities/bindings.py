@@ -290,8 +290,8 @@ SPAWN_AGENT = OperationBinding(
     key="spawn_agent",
     family="peer",
     description=(
-        "Spawn a new worker agent (or fork from an existing agent) across any configured "
-        "harness (meiva, claude_code, codex, antigravity)."
+        "Spawn a new worker agent across any configured harness "
+        "(meiva, claude_code, codex, antigravity)."
     ),
     sdk=sdk_binding(
         SpawnAgent,

@@ -80,14 +80,6 @@ def test_notes_render_in_the_documented_rank_order(memory_plugin: Any) -> None:
     assert len(ranks) == len(set(ranks))
 
 
-def test_only_the_shared_index_is_grafted_onto_a_fork(memory_plugin: Any) -> None:
-    on_fork = {e.build.__name__ for e in _all_notes(memory_plugin) if e.on_fork}
-    assert "memory_index_note" not in on_fork
-    assert "per_agent_memory_note" in on_fork
-    assert "inherited_memory_note" in on_fork
-    assert "timezone_note" not in on_fork
-
-
 def test_discipline_keeps_four_rules_and_defers_format_to_dream(memory_plugin: Any) -> None:
     section = memory_plugin.memory_discipline_section(
         _slices(), catalog=build_model_catalog(home=meiva_home())

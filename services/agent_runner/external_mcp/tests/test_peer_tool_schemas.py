@@ -21,7 +21,6 @@ async def test_peer_tool_strict_schemas_reject_invalid_arguments_unit() -> None:
             ),
             ("send_message", {"caller": "u-405", "to": 405, "content": "hi", "extra": True}),
             ("spawn_agent", {"caller": "u-405", "model": "m", "harness": "bogus"}),
-            ("spawn_agent", {"caller": "u-405", "model": "m", "fork_from": True}),
             ("spawn_agent", {"caller": "u-405", "model": "m", "extra": True}),
             ("interrupt_agent", {}),
             ("interrupt_agent", {"agent": 405, "message": 1}),
@@ -65,7 +64,7 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             client,
             2,
             "spawn_agent",
-            {"caller": "u-1", "model": "gemini-4-hydrogen", "fork_from": 405},
+            {"caller": "u-1", "model": "gemini-4-hydrogen"},
             session_hdrs,
         )
         assert OBJ.validate_python(spawned["structuredContent"]) == {
@@ -74,7 +73,6 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             "harness": "antigravity",
             "model": "gemini-4-hydrogen",
             "machine": "mini",
-            "fork_from": 405,
         }
         sent = await call_tool(
             client,

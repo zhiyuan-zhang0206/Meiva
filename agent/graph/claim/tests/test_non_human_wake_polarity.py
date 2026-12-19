@@ -70,7 +70,6 @@ def test_a_user_message_resolves_human_polarity_from_idle_or_background_run() ->
         ("chat", "system:harness", None),
         ("heartbeat", "system", None),
         ("system_note", "agent:12", {"note_tag": NoteTag.CONTEXT.value}),
-        ("fork", "agent:5", None),
         ("reminder", "system", None),
     ],
 )

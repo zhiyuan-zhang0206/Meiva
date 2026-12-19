@@ -178,7 +178,7 @@ log("Waiting for Wave 1 workers to finish. Will wake on watcher signal.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# WAVE 2 — Deep-dive (1 planner → fork 10 verifiers)
+# WAVE 2 — Deep-dive (1 planner → spawn 10 verifiers)
 # ═══════════════════════════════════════════════════════════════════════════════
 # This section executes after the watcher wakes the orchestrator
 
@@ -376,8 +376,7 @@ Do not message anyone — writing the file IS the handoff.
             feedback_count += 1
         else:
             log(f"  ⚠️  Target '{target}' not found in registry, spawning new agent")
-            # Fallback: spawn new agent with fork context
-            # (simplified in demo)
+            # Fallback: spawn a new agent (simplified in demo)
 
     show_progress(5, feedback_count, len(all_critiques), "feedback sent")
     # Checkpoint by glob + count: only the critiques that mapped to a live agent

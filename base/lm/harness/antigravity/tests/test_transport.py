@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
@@ -117,64 +116,6 @@ async def test_startup_rejects_earlier_cli_that_preempts_steer(tmp_path: Path) -
     try:
         with pytest.raises(RuntimeError, match=r"lossless ACP steering requires agy 1\.5\.14"):
             _ = await transport.open_session(resume=None)
-    finally:
-        await transport.close()
-
-
-async def test_fork_session_requires_the_version_and_capability_and_sets_the_model(
-    tmp_path: Path,
-) -> None:
-    config = AntigravityConfig(
-        cwd=tmp_path,
-        model="gemini-4-hydrogen-low",
-        executable=(sys.executable, str(FAKE_CLI)),
-        extra_args=("--test-agy-version=1.6.1",),
-    )
-    transport = _transport(config)
-    await transport.start()
-    try:
-        assert await transport.fork_session(source="conv-acp") == "conv-fork"
-    finally:
-        await transport.close()
-    frames = [json.loads(line) for line in (tmp_path / "frames.jsonl").read_text().splitlines()]
-    assert [frame.get("method") for frame in frames] == [
-        "initialize",
-        "session/fork",
-        "session/set_model",
-    ]
-    fork = next(frame for frame in frames if frame.get("method") == "session/fork")
-    assert fork["params"] == {
-        "cwd": str(tmp_path),
-        "mcpServers": [],
-        "sessionId": "conv-acp",
-    }
-    set_model = next(frame for frame in frames if frame.get("method") == "session/set_model")
-    assert set_model["params"] == {"sessionId": "conv-fork", "modelId": "gemini-4-hydrogen-low"}
-
-
-@pytest.mark.parametrize(
-    ("extra_args", "message"),
-    [
-        ((), r"ACP session/fork requires agy 1\.5\.23 or later"),
-        (
-            ("--test-agy-version=1.6.1", "--test-no-fork-capability"),
-            r"does not advertise ACP session/fork",
-        ),
-    ],
-)
-async def test_fork_session_refuses_an_unsupported_cli(
-    tmp_path: Path, extra_args: tuple[str, ...], message: str
-) -> None:
-    config = AntigravityConfig(
-        cwd=tmp_path,
-        executable=(sys.executable, str(FAKE_CLI)),
-        extra_args=extra_args,
-    )
-    transport = _transport(config)
-    await transport.start()
-    try:
-        with pytest.raises(RuntimeError, match=message):
-            _ = await transport.fork_session(source="conv-acp")
     finally:
         await transport.close()
 

@@ -483,8 +483,8 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     # meiva:note
     # An SDK agent spawns a child under its live caller scope on this host, or asks the target
     # node through `spawn_remote` after the same birth-scope check. An external MCP caller must
-    # carry a verified identity; its fork parent resolves to an agent UUID and the child records
-    # the external spawner. Remote spawns return no local UUID, only the assigned alias.
+    # carry a verified identity; the child records the external spawner. Remote spawns return no
+    # local UUID, only the assigned alias.
     @overload
     async def spawn_agent(self, request: SpawnAgent, caller: AgentCaller) -> int: ...
 
@@ -535,13 +535,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             local_node=self._local_node,
             provider_roster=self._provider_roster,
             agent_calls=self._peer.calls,
-            resolve_fork_parent=self._resolve_fork_parent,
-        )
-
-    def _resolve_fork_parent(self, target: int | str) -> UUID:
-        return self._cluster_agent(
-            target,
-            invalid=lambda _resolved: UnknownAgentError(f"Unknown fork_from agent: {target}"),
         )
 
     # meiva:note

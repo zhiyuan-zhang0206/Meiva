@@ -88,7 +88,6 @@ def list_agents(
 
 def spawn(
     prompt: str | None = None,
-    fork_from: int | None = None,
     machine: str | None = None,
     config_overlay: dict[str, object] | None = None,
     label: str | None = None,
@@ -108,12 +107,10 @@ def spawn(
     `config_overlay` must supply `llm_model` and may supply `reasoning_effort` and `harness`
     ("meiva", "claude_code", "codex" or "antigravity", default the parent's); any other key is
     refused. Choose the model under shared memory's
-    `meiva/rulings/model/model-and-provider-policy.md`. `fork_from` is refused: the machine
-    creates fresh agents only.
+    `meiva/rulings/model/model-and-provider-policy.md`.
     """
     return spawn_impl(
         prompt=prompt,
-        fork_from=fork_from,
         machine=machine,
         config=config_overlay,
         label=label,
@@ -124,14 +121,12 @@ def spawn(
 def spawn_impl(
     *,
     prompt: str | None,
-    fork_from: int | None,
     machine: str | None,
     config: dict[str, object] | None,
     label: str | None,
     display_to_user: bool,
 ) -> int:
     prompt = coerce_str(prompt, "prompt", allow_none=True)
-    fork_from = coerce_typed(fork_from, "fork_from", int, allow_none=True)
     machine = coerce_str(machine, "machine", allow_none=True)
     config = coerce_typed(config, "config", dict, allow_none=True)
     label = coerce_str(label, "label", allow_none=True)
@@ -140,7 +135,7 @@ def spawn_impl(
 
     harness, fields = split_overlay_columns(config)
     host = attachment_transport.require_node_host_client("meiva.agents.spawn")
-    if fork_from is not None or fields.keys() - {"llm_model", "reasoning_effort"}:
+    if fields.keys() - {"llm_model", "reasoning_effort"}:
         raise ValueError("Node creation requires a fresh Agent and its approved child profile")
     model = require_spawn_model(fields)
     effort = fields.get("reasoning_effort")

@@ -183,7 +183,7 @@ async def test_bridge_peer_effects_admit_only_matching_known_callers(tmp_path: P
         assert registered == []
 
 
-async def test_bridge_peer_spawn_local_and_fork_validate_strict_outputs(
+async def test_bridge_peer_spawn_local_validates_strict_outputs(
     tmp_path: Path,
 ) -> None:
     app, _bridge, _reg = setup_bridge_app(tmp_path)
@@ -201,29 +201,14 @@ async def test_bridge_peer_spawn_local_and_fork_validate_strict_outputs(
                 "label": "child",
             },
         )
-        forked = await tool_call(
-            client,
-            "spawn_agent",
-            {
-                "caller": str(AGENT),
-                "model": "child-model",
-                "harness": "codex",
-                "fork_from": 405,
-            },
-        )
         assert spawned["model"] == "child-model"
         assert spawned["harness"] == "codex"
         assert spawned["machine"] == "mini"
         assert isinstance(spawned["uuid"], str)
-        assert "fork_from" not in spawned
-        assert forked["fork_from"] == 405
         spawned_alias = spawned["alias"]
-        forked_alias = forked["alias"]
-        assert isinstance(spawned_alias, int) and isinstance(forked_alias, int)
-        assert forked_alias > spawned_alias
-        for payload in (spawned, forked):
-            output_schema = _OBJ.validate_python(tools["spawn_agent"]["outputSchema"])
-            jsonschema.validate(payload, output_schema)
+        assert isinstance(spawned_alias, int)
+        output_schema = _OBJ.validate_python(tools["spawn_agent"]["outputSchema"])
+        jsonschema.validate(spawned, output_schema)
 
 
 def _peer_bridge(
@@ -271,7 +256,6 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         child = air.birth.lookup(spawned.alias)
         assert child is not None and child in air.active
         assert spawned.uuid == str(child)
-        assert "fork_from" not in spawned.model_dump()
         record_host(
             mini.writes.node.host_db,
             child,

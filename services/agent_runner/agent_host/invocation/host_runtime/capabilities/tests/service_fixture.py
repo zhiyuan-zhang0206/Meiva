@@ -298,8 +298,8 @@ class RecordedBirths:
     remote_authorized: list[tuple[UUID, SpawnAgent]] = field(
         default_factory=list[tuple[UUID, SpawnAgent]]
     )
-    external_children: list[tuple[UUID | None, SpawnAgent, UUID]] = field(
-        default_factory=list[tuple[UUID | None, SpawnAgent, UUID]]
+    external_children: list[tuple[SpawnAgent, UUID]] = field(
+        default_factory=list[tuple[SpawnAgent, UUID]]
     )
 
     def resolve_host(self, target: str | None) -> str:
@@ -327,9 +327,9 @@ class RecordedBirths:
         return self.resolve_host(request.machine)
 
     async def create_external_child(
-        self, parent: UUID | None, request: SpawnAgent, *, spawner: UUID
+        self, request: SpawnAgent, *, spawner: UUID
     ) -> tuple[int, UUID]:
-        self.external_children.append((parent, request, spawner))
+        self.external_children.append((request, spawner))
         self.lookup_aliases[self.external_alias] = self.external_child
         return self.external_alias, self.external_child
 

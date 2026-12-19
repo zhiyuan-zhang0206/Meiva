@@ -60,7 +60,7 @@ def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, J
     if config.developer_instructions is not None:
         params["developerInstructions"] = config.developer_instructions
     if resume:
-        return ("thread/resume", {"threadId": resume, "excludeTurns": True, **params})
+        return ("thread/resume", {"threadId": resume, **params})
     return ("thread/start", params)
 
 

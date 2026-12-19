@@ -43,8 +43,8 @@ class LivenessState(StrEnum):
 # meiva:note
 # The runtime loop an agent runs on, fixed for the agent's whole life: `meiva` is
 # the built-in runtime, the others run the loop on an external CLI. The model is a
-# separate choice, `spawn(harness=...)` picks it, a fork keeps its source's, and
-# `meiva harness status` reports what this machine can run.
+# separate choice, `spawn(harness=...)` picks it, and `meiva harness status`
+# reports what this machine can run.
 # meiva:link base/agents/docs/harness/harness.md
 class Harness(StrEnum):
     MEIVA = "meiva"

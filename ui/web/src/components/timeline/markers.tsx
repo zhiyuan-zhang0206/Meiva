@@ -3,7 +3,6 @@
 import {
   AlertTriangle,
   ArrowLeftRight,
-  GitFork,
   Hand,
   Info,
   NotebookText,
@@ -39,7 +38,6 @@ const LIFECYCLE_META: Record<
   lifecycle_restart: { icon: RotateCw, title: "Restarted" },
   lifecycle_interrupt: { icon: Hand, title: "Interrupted" },
   lifecycle_resurrect: { icon: RotateCw, title: "Resurrected" },
-  lifecycle_fork: { icon: GitFork, title: "Forked" },
 };
 
 const HARNESS_SWITCH_META: MarkerVisual = {

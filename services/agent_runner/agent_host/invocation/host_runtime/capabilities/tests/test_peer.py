@@ -481,9 +481,7 @@ async def test_sdk_spawn_uses_the_live_scope_for_local_and_remote_children(
         _ = await no_births.service.spawn_agent(local, _agent_caller(ROOT))
 
 
-async def test_external_spawn_resolves_the_fork_parent_and_records_the_spawner(
-    tmp_path: Path,
-) -> None:
+async def test_external_spawn_records_the_spawner(tmp_path: Path) -> None:
     births = RecordedBirths(machines={None: "mini", "air": "air"})
     host = capability_host(tmp_path / "local", peer=RecordedPeer(births=births))
     caller = ExternalCaller(str(ROOT))
@@ -504,10 +502,9 @@ async def test_external_spawn_resolves_the_fork_parent_and_records_the_spawner(
         machine="mini",
     )
     assert result.harness is Harness.CODEX
-    assert "fork_from" not in result.model_dump()
     assert len(births.external_children) == 1
-    parent, request, spawner = births.external_children[0]
-    assert (parent, spawner) == (None, ROOT)
+    request, spawner = births.external_children[0]
+    assert spawner == ROOT
     assert request.model_dump(mode="json") == {
         "action": "spawn",
         "prompt": "task",
@@ -518,16 +515,6 @@ async def test_external_spawn_resolves_the_fork_parent_and_records_the_spawner(
         "machine": None,
         "display_to_user": True,
     }
-
-    forked = SpawnAgentQuery(caller=str(ROOT), model="m", fork_from=405, machine=None)
-    forked_result = await host.service.spawn_agent(forked, caller)
-    assert forked_result.fork_from == 405
-    assert forked_result.model_dump()["fork_from"] == 405
-    assert births.external_children[-1][0] == ROOT
-    with pytest.raises(LookupError, match="Unknown fork_from agent: 999"):
-        _ = await host.service.spawn_agent(
-            SpawnAgentQuery(caller=str(ROOT), model="m", fork_from=999), caller
-        )
 
 
 async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) -> None:
@@ -549,7 +536,6 @@ async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) ->
     assert calls.spawned_external[-1][0] == ROOT
     assert calls.spawned_external[-1][1] == "air"
     assert calls.spawned_external[-1][2].machine == "air"
-    assert "fork_from" not in result.model_dump()
 
     missing_uuid = capability_host(
         tmp_path / "missing-uuid",

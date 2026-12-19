@@ -19,7 +19,6 @@ export const NOTE_TAGS = [
   "lifecycle_release",
   "lifecycle_interrupt",
   "lifecycle_resurrect",
-  "lifecycle_fork",
   "heartbeat",
   "security",
   "context",

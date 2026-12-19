@@ -15,7 +15,6 @@ export const LIFECYCLE_TAGS = [
   "lifecycle_restart",
   "lifecycle_interrupt",
   "lifecycle_resurrect",
-  "lifecycle_fork",
 ] as const satisfies readonly NoteTag[];
 
 export type LifecycleTag = (typeof LIFECYCLE_TAGS)[number];

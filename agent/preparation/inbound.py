@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from langchain_core.messages import BaseMessage
 
 from agent.messages import NoteTag, system_note_message
@@ -79,55 +77,3 @@ def system_note_tag(payload: dict[str, object] | None) -> NoteTag:
 
 def is_human_wake_item(item: ClaimedInbound) -> bool:
     return item.kind == InboundKind.CHAT and sender_class(item.source) == "user"
-
-
-# meiva:link base/lm/harness/docs/fork.md
-def fork_marker_text(prefix: str, source: str, agent_id: int, workspace: Path | None) -> str:
-    where = "" if workspace is None else f" Your working directory is now {workspace}."
-    return (
-        f"{prefix}You have been forked from {source}. "
-        f"You are now a new, independent agent with id {agent_id} — the "
-        f"conversation above is inherited from {source}, not your own "
-        f"history. Identity, memory and skill notes in that history belong "
-        f"to {source}; the notes below this marker are yours. "
-        f"Continue as agent {agent_id}.{where}"
-    )
-
-
-def prepare_external_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    from base.host.boundary.json_values import is_object_list
-    from base.paths import workspace_dir
-    from meiva.input_composer.prompt.context_notes import fork_notes, fork_tail_skills_note
-
-    kind = InboundKind(item.kind)
-    if kind != InboundKind.FORK:
-        return prepare_steered_inbound(ctx, item)
-    now = ctx.require_clock().now()
-    inputs = ctx.timestamp_policy()
-    home = ctx.require_meiva_home()
-    notes: list[BaseMessage] = [
-        system_note_message(
-            content=fork_marker_text(
-                "", item.source, item.agent_id, workspace_dir(item.agent_id, home=home)
-            ),
-            tag=NoteTag.LIFECYCLE_FORK,
-            picked_up_at=now,
-            created_at=now,
-            inputs=inputs,
-        ),
-        *fork_notes(ctx.feature_registry(), ctx),
-    ]
-    tail_skills = (item.payload or {}).get("tail_skills")
-    if is_object_list(tail_skills):
-        prompt = ctx.require_agent().prompt
-        note = fork_tail_skills_note(
-            [skill for skill in tail_skills if isinstance(skill, str)],
-            prompt.sdk_disable,
-            home=home,
-            environ=ctx.require_environ(),
-            created_at=now,
-            inputs=inputs,
-        )
-        if note is not None:
-            notes.append(note)
-    return notes
