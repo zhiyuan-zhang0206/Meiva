@@ -59,7 +59,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 from .config import ManagedBirthFacts, NodeConfig
-from .history import read_history
+from .history import HistoryUnavailableError, read_history
 from .interactions.file_routes import OperatorFiles
 from .interactions.mcp_ops.attached_chat import (
     AttachedCursorStaleError,
@@ -140,6 +140,7 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
         {"code": "prior_cursor_stale", "error": "prior message cursor is stale"},
     ),
     (PriorChatPageUnavailableError, 503, {"error": "prior message page is unavailable"}),
+    (HistoryUnavailableError, 503, {"error": "agent history is unavailable"}),
     (HostTurnNotFoundError, 404, {"error": "turn has not been claimed"}),
     (AttachmentConflictError, 409, {"error": "attachment operation identifies different content"}),
     (OperationKeyConflictError, 409, {"error": "operation key identifies another message"}),

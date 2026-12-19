@@ -28,6 +28,12 @@ _SELECT: Final = (
     "SELECT id, source_key, runtime_source_key, mode, content, suggestions, created_at "
     "FROM agent_publications "
 )
+_SELECT_AFTER: Final = (
+    "SELECT p.id, p.source_key, p.runtime_source_key, p.mode, p.content, p.suggestions, "
+    "p.created_at, r.seq FROM agent_publications AS p "
+    "LEFT JOIN agent_timeline_row AS r ON r.publication_id = p.id "
+    "WHERE p.id > ? ORDER BY p.id LIMIT ?"
+)
 
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS agent_publications (
@@ -62,6 +68,12 @@ class StoredPublication:
     content: str | None = None
     suggestions: tuple[str, ...] = ()
     replayed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class StoredPublicationEvent:
+    publication: StoredPublication
+    timeline_seq: int
 
 
 def ensure_publication_schema(conn: sqlite3.Connection) -> None:
@@ -158,6 +170,13 @@ def inline_publications_before(
     return [_stored(row) for row in rows]
 
 
+def publications_after(
+    conn: sqlite3.Connection, after_id: int, limit: int
+) -> list[StoredPublicationEvent]:
+    rows = object_sequence(conn.execute(_SELECT_AFTER, (after_id, limit)).fetchall())
+    return [_stored_event(row) for row in rows]
+
+
 def normalized_publication(row: StoredPublication) -> StoredPublication:
     _validate_identity(row)
     try:
@@ -252,6 +271,26 @@ def _stored(row: object) -> StoredPublication:
                 content=content,
                 suggestions=_SUGGESTIONS.validate_json(suggestions),
             )
+        case _:
+            raise ValueError("Malformed publication row")
+
+
+def _stored_event(row: object) -> StoredPublicationEvent:
+    match row:
+        case (
+            int() as pid,
+            str() as key,
+            (bytes() | None) as ref,
+            str() as mode,
+            (str() | None) as content,
+            str() as suggestions,
+            str() as at,
+            int() as timeline_seq,
+        ):
+            publication = normalized_publication(
+                _stored((pid, key, ref, mode, content, suggestions, at))
+            )
+            return StoredPublicationEvent(publication, timeline_seq)
         case _:
             raise ValueError("Malformed publication row")
 

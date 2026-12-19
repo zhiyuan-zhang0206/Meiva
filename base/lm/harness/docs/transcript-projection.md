@@ -38,8 +38,7 @@ envelope. A row of a kind a CLI's reader does not know is skipped and
 reported once for each kind (`harness_record_row_unread`, by the `UnreadRows` of `record_file.py` that the reading process owns and hands to every parser it builds, so a page that is polled says it once and not once per poll), for all three CLIs. A marker that is not a tagged note reaches the page as a `status:` or
 an `error:` line, the only two a page shows: the interrupt, compaction and failure markers are written that way, and a
 notice the CLI filed (a finished background task, a timer, a sub-agent's start or end) is made a status line in
-`items.py`, with its cause kept as the item's source. `sent.py` reads back which inbox rows were handed to the CLI as which
-input (their key gives the row's `uuid`) and what each of them shows; `read.py` reads a window of `limit` items from
+`items.py`, with its cause kept as the item's source. `read.py` reads a window of `limit` items from
 the end of the file or before an item, with a bounded look-back for tool calls and turn openings.
 Windows keep record order through equal, missing and backward timestamps. A page contains whole rows
 and keeps each tool call and result together when both fit in the bounded read. The exclusive
