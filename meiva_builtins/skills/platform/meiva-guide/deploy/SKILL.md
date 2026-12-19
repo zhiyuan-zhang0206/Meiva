@@ -1,6 +1,6 @@
 ---
 name: deploy
-description: "Sets up a Meiva agent host on a new machine and deploys, updates or rolls it back. Use for initial deployment, environment prerequisites, or host deployment."
+description: "Sets up a Meiva agent host on a new machine and deploys or updates it. Use for initial deployment, environment prerequisites, or host deployment."
 ---
 
 # Deploy a Meiva agent host
