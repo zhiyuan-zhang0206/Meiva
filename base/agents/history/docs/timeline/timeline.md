@@ -112,7 +112,18 @@ source supplies the required time anchors.
 
 ## Live Chat pages
 
-Managed Live Chat builds a page from inbox groups. A group carries its independently proved CLI
-publications in the same order as their existing inbox placement. The page assembler keeps that
-group together when enforcing the managed byte budget. The continuation names the last accepted
-group so a budget cut leaves the next group for the following request.
+Managed Live Chat reads inbox rows and published CLI-origin turns from one snapshot, gives every
+row a stable `timeline_key`, and merges them by one ordering tuple. An inbox row uses
+`inbox:<inbox_id>` and `(inbox_id, 0, 0)`; a CLI turn uses
+`cli:<after_inbox_id>:<publication_id>` and `(after_inbox_id, 1, publication_id)`, so it follows
+the inbox row it was recorded after and CLI turns before every row sort first. A CLI turn is a
+top-level `entry_kind: "cli_turn"` row, never nested under an inbox row.
+
+One opaque `next_cursor` continues the page: managed cursors encode
+`seq1:<anchor>:<rank>:<publication>` and attached-home cursors keep
+`attached:<binding>:<signature>:<upper>:<native>:<inbox>:<publication>`. Request `before` for a
+descending read or `after` for an ascending read; a cursor from another home, binding, record
+signature, direction or a malformed value is rejected. The page keeps at most `limit` rows and
+the managed 512 KiB complete-row byte budget; a cut resumes after the last accepted row,
+including a CLI turn. Hidden legacy `harness_turn` rows are skipped before counting. Prior-message
+history keeps its separate `before_prior_id` / `next_before_prior_id` cursor.

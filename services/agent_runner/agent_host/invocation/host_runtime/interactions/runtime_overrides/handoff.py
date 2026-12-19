@@ -27,7 +27,12 @@ from meiva.input_composer.handoff import (
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_claims import claim_input
-from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    HostTimelineEntry,
+    has_turn_schema,
+    read_timeline_facts,
+    timeline_entries,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_HANDOFF_KIND,
     QUOTA_RETRY_KIND,
@@ -90,8 +95,20 @@ def _handoff_facts(
             raise ValueError("Invalid pending inbox count")
 
 
+def _recent_entries(turns: HostTurnExecutor, agent: UUID) -> tuple[HostTimelineEntry, ...]:
+    with turns.writes.local_turn_transaction(agent, write=False) as (conn, _):
+        facts = read_timeline_facts(
+            conn,
+            agent,
+            cursor=None,
+            descending=True,
+            limit=_SCAN_ROWS,
+        )
+        return timeline_entries(conn, facts, may_replay_work=False)
+
+
 async def _recent_exchanges(turns: HostTurnExecutor, agent: UUID) -> tuple[HumanExchange, ...]:
-    rows = await asyncio.to_thread(turns.read_page, agent, limit=_SCAN_ROWS, descending=True)
+    rows = await asyncio.to_thread(_recent_entries, turns, agent)
     exchanges: list[HumanExchange] = []
     for row in rows:
         turn = row.turn

@@ -14,7 +14,7 @@ import {
   readLiveTimeline,
   readLiveWorkspaceDocument,
   type LiveChatAgent,
-  type LiveTurn,
+  type LiveInboxTurn,
 } from "./live-wire";
 
 import { checkChatViewReceipt } from "./view-wire";
@@ -172,25 +172,24 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         throw error;
       }
     },
-    async timeline(agent: AgentUuid, before: number | string | null, signal: AbortSignal, expected?: LiveChatAgent, prior?: "latest") {
+    async timeline(agent: AgentUuid, before: string | null, signal: AbortSignal, expected?: LiveChatAgent, prior?: "latest") {
       const session = authorize();
       const row = session.liveAgents.get(agent);
       if (!row) throw new ApiError(404, "Unknown live Chat agent.");
       if (expected && !sameGrant(row, expected)) throw new ApiError(409, "The live Chat scope changed.");
-      if (typeof before === "number" && (!Number.isSafeInteger(before) || before <= 0)) {
+      if (before !== null && (typeof before !== "string" || before.length === 0)) {
         throw new ApiError(422, "Invalid live Chat cursor.");
       }
       const query = new URLSearchParams({ order: "desc", limit: "32" });
-      if (typeof before === "number") query.set("before_id", String(before));
-      if (typeof before === "string") query.set("before_prior_id", before);
-      else if (prior !== undefined) query.set("before_prior_id", prior);
+      if (before !== null) query.set("before", before);
+      if (prior !== undefined) query.set("before_prior_id", prior);
       const payload = await request(resource(row, "timeline", query), signal);
       const signedIn = authorize();
       const current = signedIn.liveAgents.get(agent);
       if (signedIn !== session || !current || !sameGrant(current, row)) {
         throw new ApiError(409, "The live Chat scope changed.");
       }
-      return readLiveTimeline(payload, typeof before === "number" ? before : null, reportSkippedRow);
+      return readLiveTimeline(payload, before, reportSkippedRow);
     },
     async earlierTimeline(row: LiveChatAgent, before: string, signal: AbortSignal) {
       const session = authorize();
@@ -302,7 +301,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       requireScope(session, row);
       return checkChatViewReceipt(reply, row, key);
     },
-    async stop(row: LiveChatAgent, turn: LiveTurn) {
+    async stop(row: LiveChatAgent, turn: LiveInboxTurn) {
       const current = requireGrant(row, "stop");
       const inbox = turn.inbox_id_decimal;
       if (turn.status !== "running" || turn.cancel_requested !== false ||

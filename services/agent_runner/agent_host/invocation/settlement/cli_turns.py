@@ -6,7 +6,9 @@ from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
+from base.agents.history.live_cursor import TimelineKey
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
@@ -102,17 +104,44 @@ def record_cli_turn(
     return after
 
 
-def read_cli_turns(conn: Connection, *, low: int, high: int) -> tuple[CliTurn, ...]:
-    """The published CLI turns placed after an inbox row in `low..high`, in timeline order."""
+def read_cli_turns_page(
+    conn: Connection,
+    *,
+    cursor: TimelineKey | None,
+    descending: bool,
+    limit: int,
+) -> tuple[CliTurn, ...]:
+    """At most `limit` published CLI turns on one side of `cursor` in timeline order."""
+    if type(limit) is not int or not 0 < limit <= MAX_SEQ:
+        raise ValueError("invalid CLI turn page")
     if not _has_table(conn):
         return ()
-    rows = object_sequence(
-        conn.execute(
-            _SELECT + "WHERE t.after_inbox_id BETWEEN ? AND ? "
-            "ORDER BY t.after_inbox_id, t.publication_id",
-            (low, high),
-        ).fetchall()
+    order = "DESC" if descending else "ASC"
+    where = ""
+    params: tuple[int, ...] = ()
+    if cursor is not None:
+        if descending:
+            if cursor.is_inbox:
+                where = "WHERE t.after_inbox_id < ?"
+                params = (cursor.anchor,)
+            else:
+                where = (
+                    "WHERE (t.after_inbox_id < ? "
+                    "OR (t.after_inbox_id = ? AND t.publication_id < ?))"
+                )
+                params = (cursor.anchor, cursor.anchor, cursor.publication_id)
+        elif cursor.is_inbox:
+            where = "WHERE t.after_inbox_id >= ?"
+            params = (cursor.anchor,)
+        else:
+            where = (
+                "WHERE (t.after_inbox_id > ? OR (t.after_inbox_id = ? AND t.publication_id > ?))"
+            )
+            params = (cursor.anchor, cursor.anchor, cursor.publication_id)
+    query = (
+        _SELECT + where + f" ORDER BY t.after_inbox_id {order}, t.publication_id {order} LIMIT ?"
     )
+    rows = object_sequence(conn.execute(query, (*params, limit)).fetchall())
     return tuple(_cli_turn(row) for row in rows)
 
 

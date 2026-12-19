@@ -6,12 +6,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isHostQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/host/live";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
+import type { LiveChatAgent, LiveInboxTurn, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
 import { currentLiveTurn, currentTimelineItems, hostFiles, latestEntrySuggestions, liveEntries, livePendingMessages } from "./timeline";
+import { compareTimelineKeys, isInboxTurn } from "./timeline-keys";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
@@ -27,17 +28,30 @@ interface PendingReceipt {
 type SendIssue = ReturnType<typeof savedSend> | "retryTextMismatch" | "sendUnconfirmed" | "sendRejected";
 
 const MAX_HEAD_CONTINUATION_PAGES = 8;
+const INITIAL_TIMELINE_CURSOR: string | null = null;
 
-function needsOlderHeadPage(entries: readonly LiveTurn[], nextBeforeId: number | null): boolean {
-  if (nextBeforeId === null || entries.length === 0) return false;
-  if (entries.every(({ status }) => status === "received")) return true;
-  const loadedIds = new Set(entries.map((entry) => entry.inbox_id));
-  if (entries.some(({ foreground_inbox_id: root }) =>
-    root != null && root < nextBeforeId && !loadedIds.has(root)
+function managedCursorBound(cursor: string): number | null {
+  if (!cursor.startsWith("seq1:")) return null;
+  const [, anchor = "", rank = ""] = cursor.split(":");
+  if (!/^(0|[1-9][0-9]*)$/.test(anchor) || (rank !== "0" && rank !== "1")) return null;
+  const value = Number(anchor);
+  if (!Number.isSafeInteger(value)) return null;
+  return rank === "0" ? value : value + 1;
+}
+
+function needsOlderHeadPage(entries: readonly LiveTurn[], nextCursor: string | null): boolean {
+  if (nextCursor === null || nextCursor.startsWith("attached:")) return false;
+  const inboxEntries = entries.filter(isInboxTurn);
+  if (inboxEntries.length === 0) return true;
+  if (inboxEntries.every(({ status }) => status === "received")) return true;
+  const loadedIds = new Set(inboxEntries.map((entry) => entry.inbox_id));
+  const bound = managedCursorBound(nextCursor);
+  if (bound !== null && inboxEntries.some(({ foreground_inbox_id: root }) =>
+    root != null && root < bound && !loadedIds.has(root)
   )) {
     return true;
   }
-  return entries.every((entry) =>
+  return inboxEntries.every((entry) =>
     entry.status === "received" ||
     (entry.foreground_inbox_id === undefined &&
       entry.status === "running" &&
@@ -46,8 +60,15 @@ function needsOlderHeadPage(entries: readonly LiveTurn[], nextBeforeId: number |
   );
 }
 
+function isAttachedTimeline(page: LiveTimelinePage): boolean {
+  return page.next_cursor?.startsWith("attached:") === true ||
+    page.entries.some((entry) =>
+      !entry.timeline_key.startsWith("inbox:") && !entry.timeline_key.startsWith("cli:")
+    );
+}
+
 async function readLivePage(
-  client: LiveChatClient, row: LiveChatAgent, before: number | string | null, signal: AbortSignal, wallNow: () => number,
+  client: LiveChatClient, row: LiveChatAgent, before: string | null, signal: AbortSignal, wallNow: () => number,
 ) {
   const t0 = wallNow();
   const firstPage = await client.timeline(row.agent, before, signal, row, "latest");
@@ -61,15 +82,15 @@ async function readLivePage(
   let pagesFetched = 1;
   while (
     pagesFetched < MAX_HEAD_CONTINUATION_PAGES &&
-    page.next_before_id !== null &&
-    needsOlderHeadPage(entries, page.next_before_id)
+    page.next_cursor !== null &&
+    needsOlderHeadPage(entries, page.next_cursor)
   ) {
-    const cursor = page.next_before_id;
+    const cursor = page.next_cursor;
     const nextPage = await client.timeline(row.agent, cursor, signal, row, "latest");
     entries.push(...nextPage.entries);
     pagesFetched += 1;
     page = nextPage;
-    if (page.next_before_id !== null && page.next_before_id >= cursor) break;
+    if (page.next_cursor !== null && page.next_cursor === cursor) break;
   }
   return { page: { ...page, entries }, offsetSample, rttMs };
 }
@@ -95,7 +116,7 @@ export function useLiveConversation(
   const scope = JSON.stringify(key);
   const bestClock = useRef<{ scope: string; rttMs: number; offsetMs: number } | null>(null);
   const olderRead = useRef<{ scope: string; done: Promise<unknown> } | null>(null);
-  const readPage = useCallback(async (before: number | string | null, signal: AbortSignal) => {
+  const readPage = useCallback(async (before: string | null, signal: AbortSignal) => {
     if (!row) throw new Error("Missing live Chat grant.");
     const { page, offsetSample, rttMs } = await readLivePage(client, row, before, signal, wallNow);
     const previous = bestClock.current;
@@ -110,10 +131,10 @@ export function useLiveConversation(
   const timeline = useInfiniteQuery({
     queryKey: key,
     enabled: row !== undefined,
-    queryFn: ({ pageParam, signal }: { pageParam: number | string; signal: AbortSignal }) =>
-      readPage(pageParam === 0 ? null : pageParam, signal),
-    initialPageParam: 0,
-    getNextPageParam: (page) => page.next_attached ?? page.next_before_id,
+    queryFn: ({ pageParam, signal }: { pageParam: string | null; signal: AbortSignal }) =>
+      readPage(pageParam, signal),
+    initialPageParam: INITIAL_TIMELINE_CURSOR,
+    getNextPageParam: (page) => page.next_cursor,
     retry: false,
   });
   const questionKey = useMemo(() => ["original-chat", "live-questions", agent, node] as const,
@@ -172,31 +193,36 @@ export function useLiveConversation(
     queryClient.setQueryData<InfiniteData<LiveTimelinePage & { serverClockOffsetMs?: number }>>(key, (current) => {
       if (!current) return current;
       const [previous, ...older] = current.pages;
-      if (head.entries.some((entry) => entry.attached_id)) {
-        const fresh = new Set(head.entries.map((entry) => entry.attached_id));
-        const overlap = previous.entries.findIndex((entry) => fresh.has(entry.attached_id));
-        if (older.length === 0 || overlap < 0) return { ...current, pages: [head], pageParams: [0] };
+      if (isAttachedTimeline(head) || isAttachedTimeline(previous)) {
+        const fresh = new Set(head.entries.map((entry) => entry.timeline_key));
+        const overlap = previous.entries.findIndex((entry) => fresh.has(entry.timeline_key));
+        if (older.length === 0 || overlap < 0) {
+          return { ...current, pages: [head], pageParams: [INITIAL_TIMELINE_CURSOR] };
+        }
         return {
           ...current,
           pages: [{ ...head, entries: [...head.entries, ...previous.entries.slice(overlap).filter(
-            (entry) => !fresh.has(entry.attached_id)
-          )], next_attached: previous.next_attached }, ...older],
+            (entry) => !fresh.has(entry.timeline_key)
+          )], next_cursor: previous.next_cursor }, ...older],
         };
       }
-      const tail = head.entries.at(-1)?.inbox_id;
+      const tail = head.entries.at(-1)?.timeline_key;
       const bridge = older.length > 0 && tail !== undefined
-        ? previous.entries.filter((entry) => entry.inbox_id < tail)
+        ? previous.entries.filter((entry) => {
+            const order = compareTimelineKeys(entry.timeline_key, tail);
+            return order !== null && order < 0;
+          })
         : [];
       const first = {
         ...head,
         entries: [...head.entries, ...bridge],
-        next_before_id: older.length > 0 ? previous.next_before_id : head.next_before_id,
+        next_cursor: older.length > 0 ? previous.next_cursor : head.next_cursor,
       };
       return { ...current, pages: [first, ...older] };
     });
   }, [queryClient, key, row, readPage, scope, refreshSteps]);
   const stop = useMutation({
-    mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveTurn }) => client.stop(grant, turn),
+    mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveInboxTurn }) => client.stop(grant, turn),
     onSettled: refresh,
     retry: false,
   });
@@ -204,7 +230,7 @@ export function useLiveConversation(
   const scopedData = timeline.data;
   const available = !timeline.isError && scopedData !== undefined;
   const entries = useMemo(() => liveEntries(scopedData?.pages ?? []), [scopedData]);
-  const settledInboxes = useMemo(() => new Set(entries.flatMap((entry) =>
+  const settledInboxes = useMemo(() => new Set(entries.filter(isInboxTurn).flatMap((entry) =>
     (entry.status === "running" || entry.status === "received") && entry.reply === null ? [] : [String(entry.inbox_id)]
   )), [entries]);
   const drafts = useLiveStream(row, client, refresh, settledInboxes, refreshSteps);
@@ -238,7 +264,9 @@ export function useLiveConversation(
     active.cancel_requested === false && !target?.isPending && !target?.isSuccess;
   const canSend = available && row?.capabilities.submit === true && journal !== null &&
     sendIssue !== "sendJournalUnavailable";
-  const latest = entries.findLast((entry) => entry.status !== "received");
+  const latest = entries.findLast((entry): entry is Extract<LiveTurn, { inbox_id: number }> =>
+    isInboxTurn(entry) && entry.status !== "received"
+  );
   const latestTurn = scopedData === undefined ? undefined : latest ? `${latest.inbox_id}:${latest.status}` : null;
   const lastQuestionTurn = useRef<{ scope: string; turn: typeof latestTurn } | null>(null);
   useEffect(() => {
@@ -247,7 +275,7 @@ export function useLiveConversation(
     if (previous?.scope === scope && previous.turn !== undefined &&
       latestTurn !== undefined && previous.turn !== latestTurn) void refreshQuestions();
   }, [latestTurn, refreshQuestions, scope]);
-  const observed = new Set(entries.map((entry) => entry.inbox_id));
+  const observed = new Set(entries.filter(isInboxTurn).map((entry) => entry.inbox_id));
   const unseenReceipts = receipts.filter(({ scope: target, message }) =>
     target !== scope || !observed.has(message.id));
   if (unseenReceipts.length !== receipts.length) setReceipts(unseenReceipts);

@@ -6,7 +6,7 @@ export declare const validateAgentRoster: Validator<Omit<AgentRosterWire, "agent
 export declare const validateAgentStepsSnapshot: Validator<AgentStepsSnapshotWire>;
 export declare const validateLiveRosterAgent: Validator<LiveRosterAgentWire>;
 export declare const validateLiveHostModel: Validator<LiveHostModelWire>;
-export declare const validateLiveTimelinePage: Validator<Omit<LiveTimelinePageWire, "entries" | "leading_cli_turns" | "prior_messages"> & { entries: unknown[]; leading_cli_turns?: unknown[] | null; prior_messages?: unknown[] | null }>;
-export declare const validateLiveTimelineEntry: Validator<Omit<LiveTimelineEntryWire, "cli_turns"> & { cli_turns?: unknown[] | null }>;
+export declare const validateLiveTimelinePage: Validator<Omit<LiveTimelinePageWire, "entries" | "prior_messages"> & { entries: unknown[]; prior_messages?: unknown[] | null }>;
+export declare const validateLiveTimelineEntry: Validator<LiveTimelineEntryWire>;
 export declare const validateLiveCliTurn: Validator<LiveCliTurnWire>;
 export declare const validateLivePriorMessage: Validator<LivePriorMessageWire>;

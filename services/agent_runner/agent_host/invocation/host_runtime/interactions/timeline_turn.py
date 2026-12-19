@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-from bisect import bisect_right
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -13,6 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 
+from base.agents.history.live_cursor import TimelineCursor, TimelineKey
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, PageAssembly
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
@@ -21,14 +21,19 @@ from base.agents.messages.quote import host_chat_quote
 from base.agents.upload_delivery.host_attachments import inbound_attachments
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn import (
-    HostTimelineEntry,
     HostTurnExecutor,
     HostTurnNotFoundError,
+)
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    HostTimelineEntry as HostTimelineEntry,
+)
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
@@ -41,11 +46,16 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
-    read_cli_turns,
+    read_cli_turns_page,
 )
 
 from ..config import ManagedBirthFacts
-from .operator_contracts import JSONAnswer, OperatorReconcileTurn, operator_json
+from .operator_contracts import (
+    JSONAnswer,
+    OperatorReconcileTurn,
+    OperatorTimelinePage,
+    operator_json,
+)
 
 _log = logging.getLogger(__name__)
 _LIVE_PAGE_ENTRY_BYTES = 512 << 10
@@ -90,66 +100,6 @@ def timeline_sender_lookup(
     return lookup
 
 
-# meiva:note
-# A turn a CLI ran by itself has no inbox row (`settlement/cli_turns.py`), so it has no timeline key
-# of its own. It rides on the visible inbox row it follows, the newest one at or before its
-# `after_inbox_id`, and the page key and cursor stay the inbox id. A page holds the CLI turns of its
-# own rows, so each CLI turn is on one page and a cut page keeps a row with its CLI turns. CLI turns
-# before every visible row ride on the page that reaches the start of the timeline (`leading`).
-# meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
-@dataclass(frozen=True, slots=True)
-class TimelineRow:
-    entry: HostTimelineEntry
-    cli_turns: tuple[CliTurn, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class TimelinePlacement:
-    rows: list[TimelineRow]
-    leading: tuple[CliTurn, ...]
-
-
-def with_cli_turns(
-    turns: HostTurnExecutor,
-    agent: UUID,
-    page: Sequence[HostTimelineEntry],
-    *,
-    cursor: int | None,
-    beyond: int | None,
-    descending: bool,
-    authorize: HostScopeCheck | None,
-) -> TimelinePlacement:
-    """Place CLI turns on `page`; `beyond` is the inbox id of the next row past it, None at the end."""
-    ids = sorted(entry.fact.receipt.inbox_id for entry in page)
-    span = _cli_span(ids, cursor=cursor, beyond=beyond, descending=descending)
-    with turns.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-        conn,
-        _,
-    ):
-        cli = () if span is None else read_cli_turns(conn, low=span[0], high=span[1])
-    following: dict[int, list[CliTurn]] = {}
-    leading: list[CliTurn] = []
-    for turn in cli:
-        place = bisect_right(ids, turn.after_inbox_id)
-        (following.setdefault(ids[place - 1], []) if place else leading).append(turn)
-    rows = [
-        TimelineRow(entry, tuple(following.get(entry.fact.receipt.inbox_id, ()))) for entry in page
-    ]
-    return TimelinePlacement(rows, tuple(leading))
-
-
-def _cli_span(
-    ids: Sequence[int], *, cursor: int | None, beyond: int | None, descending: bool
-) -> tuple[int, int] | None:
-    """The `after_inbox_id` range of the CLI turns a page of rows `ids` (ascending) carries."""
-    if descending:
-        low = ids[0] if beyond is not None and ids else 0
-        return low, MAX_SEQ if cursor is None else cursor - 1
-    if cursor and not ids:
-        return None  # past the last row: its CLI turns follow the cursor row on the page before
-    return ids[0] if cursor else 0, MAX_SEQ if beyond is None else beyond - 1
-
-
 def check_live_row(contract: type[BaseModel], row: Mapping[str, object]) -> None:
     """Log a served row that breaks its contract; the web client leaves such a row out."""
     try:
@@ -157,8 +107,81 @@ def check_live_row(contract: type[BaseModel], row: Mapping[str, object]) -> None
     except ValidationError as error:
         fields = sorted({".".join(map(str, issue["loc"])) for issue in error.errors()})
         _log.error(
-            "Live timeline row %s breaks %s: %s", row.get("inbox_id"), contract.__name__, fields
+            "Live timeline row %s breaks %s: %s",
+            row.get("timeline_key") or row.get("inbox_id"),
+            contract.__name__,
+            fields,
         )
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineRequestPlan:
+    live_cursor: str | None
+    attached_cursor: bool
+    managed_cursor: bool
+    prior_window: bool
+    needs_attached: bool
+
+
+def plan_timeline_request(query: OperatorTimelinePage) -> TimelineRequestPlan:
+    descending = query.order == "desc"
+    wrong_direction = (
+        "after" in query.model_fields_set if descending else "before" in query.model_fields_set
+    )
+    if wrong_direction:
+        raise ValueError("timeline cursor must match its order")
+    live_cursor = query.before if descending else query.after
+    attached_cursor = live_cursor is not None and live_cursor.startswith("attached:")
+    if attached_cursor and not descending:
+        raise ValueError("attached Chat cursor requires descending order")
+    managed_cursor = live_cursor is not None and live_cursor.startswith("seq1:")
+    prior_window = query.before_prior_id is not None and query.before_prior_id != "latest"
+    needs_attached = descending and (live_cursor is None or attached_cursor)
+    return TimelineRequestPlan(
+        live_cursor,
+        attached_cursor,
+        managed_cursor,
+        prior_window,
+        needs_attached,
+    )
+
+
+def read_timeline_candidates(
+    turns: HostTurnExecutor,
+    agent: UUID,
+    *,
+    cursor: TimelineKey | None,
+    descending: bool,
+    limit: int,
+    authorize: HostScopeCheck | None,
+    replay_work: bool,
+) -> tuple[tuple[HostTimelineEntry, ...], tuple[CliTurn, ...]]:
+    """Read inbox and CLI-turn candidates for one page from one read snapshot."""
+    if type(limit) is not int or not 0 < limit <= 64:
+        raise ValueError("invalid timeline page size")
+    with turns.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+        conn,
+        _,
+    ):
+        facts = read_timeline_facts(
+            conn,
+            agent,
+            cursor=cursor,
+            descending=descending,
+            limit=limit + 1,
+        )
+        entries = timeline_entries(
+            conn,
+            facts,
+            may_replay_work=replay_work and turns.resolve_work_steps is not None,
+        )
+        cli_turns = read_cli_turns_page(
+            conn,
+            cursor=cursor,
+            descending=descending,
+            limit=limit + 1,
+        )
+        return entries, cli_turns
 
 
 async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -> dict[str, object]:
@@ -168,7 +191,10 @@ async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -
         reply = None if resolve is None else await resolve(agent, turn.result) or None
     except (LookupError, ValueError, OSError, RuntimeError) as error:
         _log.warning("CLI turn reply unavailable for agent %s: %s", agent, type(error).__name__)
+    key = TimelineKey.cli_turn(turn.after_inbox_id, turn.publication_id)
     return {
+        "timeline_key": key.wire_key,
+        "entry_kind": "cli_turn",
         "publication_id": turn.publication_id,
         "publication_id_decimal": str(turn.publication_id),
         "result": turn.result.model_dump(mode="json"),
@@ -181,46 +207,53 @@ async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -
 @dataclass(frozen=True, slots=True)
 class RenderedTimeline:
     entries: list[dict[str, object]]
-    leading_cli_turns: list[dict[str, object]]
-    next_id: int | None
+    next_cursor: str | None
 
 
 async def render_timeline_entries(
     turns: HostTurnExecutor,
     agent: UUID,
-    placement: TimelinePlacement,
+    entries: Sequence[HostTimelineEntry],
+    cli_turns: Sequence[CliTurn],
     operator: OriginPrincipal,
     authorize: HostScopeCheck | None,
     *,
+    descending: bool,
+    limit: int,
     bounded: bool,
-    more: bool,
     sender_lookup: SenderLookup | None = None,
 ) -> RenderedTimeline:
-    """Render the rows in page order; a bounded page stops between rows past its byte budget."""
-    page = PageAssembly[dict[str, object], int](_LIVE_PAGE_ENTRY_BYTES if bounded else None)
-    cached_lookup = None if sender_lookup is None else cache(sender_lookup)
-    for row in placement.rows:
-        entry = await render_timeline_entry(
-            turns, agent, row.entry, operator, authorize, sender_lookup=cached_lookup
-        )
-        if row.cli_turns:
-            entry["cli_turns"] = [
-                await render_cli_turn(turns, agent, turn) for turn in row.cli_turns
-            ]
-        check_live_row(LiveTimelineEntry, entry)
-        size = len(json.dumps(entry).encode()) + 2 if bounded else 0
-        if (
-            not page.append((entry,), before=row.entry.fact.receipt.inbox_id, size=size)
-            or page.full
-        ):
-            break
-    whole = len(page.entries) == len(placement.rows)
-    leading = [
-        await render_cli_turn(turns, agent, turn) for turn in (placement.leading if whole else ())
+    """Merge and render one page; a bounded page stops before a row past its byte budget."""
+    rows: list[tuple[TimelineKey, HostTimelineEntry | CliTurn]] = [
+        (TimelineKey.inbox(entry.fact.receipt.inbox_id), entry) for entry in entries
     ]
-    for turn in leading:
-        check_live_row(LiveCliTurn, turn)
-    return RenderedTimeline(page.entries, leading, page.continuation(more=more or not whole))
+    rows.extend(
+        (TimelineKey.cli_turn(turn.after_inbox_id, turn.publication_id), turn) for turn in cli_turns
+    )
+    rows.sort(key=lambda row: row[0], reverse=descending)
+    page = PageAssembly[dict[str, object], TimelineKey](_LIVE_PAGE_ENTRY_BYTES if bounded else None)
+    cached_lookup = None if sender_lookup is None else cache(sender_lookup)
+    accepted = 0
+    for key, item in rows:
+        if accepted >= limit:
+            break
+        if isinstance(item, CliTurn):
+            rendered = await render_cli_turn(turns, agent, item)
+            check_live_row(LiveCliTurn, rendered)
+        else:
+            rendered = await render_timeline_entry(
+                turns, agent, item, operator, authorize, sender_lookup=cached_lookup
+            )
+            check_live_row(LiveTimelineEntry, rendered)
+        size = len(json.dumps(rendered).encode()) + 2 if bounded else 0
+        if not page.append((rendered,), before=key, size=size):
+            break
+        accepted += 1
+        if page.full:
+            break
+    position = page.continuation(more=accepted < len(rows))
+    cursor = None if position is None else TimelineCursor(position).encode()
+    return RenderedTimeline(page.entries, cursor)
 
 
 async def render_timeline_entry(
@@ -270,6 +303,7 @@ async def render_timeline_entry(
     origin = input_origin(fact.receipt.principal)
     details.update(await _input_sender_fields(origin, sender_lookup, fact.payload_json))
     return {
+        "timeline_key": TimelineKey.inbox(fact.receipt.inbox_id).wire_key,
         **details,
         **(
             {"foreground_inbox_id": item.foreground_inbox_id}

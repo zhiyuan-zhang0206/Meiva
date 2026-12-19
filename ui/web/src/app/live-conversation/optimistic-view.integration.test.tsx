@@ -45,6 +45,7 @@ function makeAgent(
 }
 
 const replyTurn: LiveTurn = {
+  timeline_key: "inbox:1",
   inbox_id: 1,
   inbox_id_decimal: "1",
   input: "Status check",
@@ -93,7 +94,7 @@ function setupLiveHarness(
       }
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
       if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-      if (path.includes("/timeline?")) return Promise.resolve({ entries: [replyTurn], next_before_id: null });
+      if (path.includes("/timeline?")) return Promise.resolve({ entries: [replyTurn], next_cursor: null });
       throw new Error(`Unexpected request: ${path}`);
     },
     (_path, signal) => new Promise<void>((resolve) => {

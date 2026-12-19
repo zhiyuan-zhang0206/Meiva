@@ -15,6 +15,7 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from base.agents.history.live_cursor import MAX_TIMELINE_CURSOR_LENGTH
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.agents.upload_delivery.host_attachments import (
@@ -181,17 +182,17 @@ def _agent_routes(
     @router.get("/{agent}/timeline")
     async def timeline(
         agent: AgentRef,
-        after_id: int | None = None,
+        after: Annotated[str | None, Query(max_length=MAX_TIMELINE_CURSOR_LENGTH)] = None,
         limit: int | None = None,
-        before_id: int | None = None,
+        before: Annotated[str | None, Query(max_length=MAX_TIMELINE_CURSOR_LENGTH)] = None,
         order: Literal["asc", "desc"] | None = None,
         before_prior_id: Annotated[str | None, Query(max_length=256)] = None,
     ) -> Response:
         payload: dict[str, object] = {}
-        if after_id is not None:
-            payload["after_id"] = after_id
-        if before_id is not None:
-            payload["before_id"] = before_id
+        if after is not None:
+            payload["after"] = after
+        if before is not None:
+            payload["before"] = before
         if order is not None:
             payload["order"] = order
         if limit is not None:

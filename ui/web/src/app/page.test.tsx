@@ -89,7 +89,7 @@ it.each([200, 403])("keeps Chat mounted during roster outages until a definitive
       });
       return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
     }
-    if (path.includes("/timeline?")) return Promise.resolve(Response.json({ entries: [], next_before_id: null }));
+    if (path.includes("/timeline?")) return Promise.resolve(Response.json({ entries: [], next_cursor: null }));
     if (path.endsWith("/questions")) return Promise.resolve(Response.json({ questions: [] }));
     return Promise.resolve(new Response(null, { status: 403 }));
   });

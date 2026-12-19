@@ -52,7 +52,7 @@ def _client(seen: list[str]) -> httpx.Client:
         seen.append(request.url.path)
         if request.url.path == "/api/agents":
             return httpx.Response(200, json=_ROSTER)
-        return httpx.Response(200, json={"entries": [], "next_after_id": None})
+        return httpx.Response(200, json={"entries": [], "next_cursor": None})
 
     return httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
 
@@ -84,9 +84,32 @@ def test_timeline_sends_peer_alias_to_the_host(
     alias: int,
 ) -> None:
     seen: list[str] = []
-    print_timeline(_client(seen), TimelineOptions(agent_id=alias, after_id=None, limit=None))
+    print_timeline(_client(seen), TimelineOptions(agent_id=alias, after=None, limit=None))
     assert seen == [f"/api/agents/{alias}/timeline"]
-    assert json.loads(capsys.readouterr().out) == {"entries": [], "next_after_id": None}
+    assert json.loads(capsys.readouterr().out) == {"entries": [], "next_cursor": None}
+
+
+def test_timeline_forwards_an_opaque_after_cursor(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    seen: list[httpx.URL] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url)
+        return httpx.Response(200, json={"entries": [], "next_cursor": "seq1:2:0:0"})
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    print_timeline(
+        client,
+        TimelineOptions(agent_id=7, after="seq1:2:1:9", limit=3),
+    )
+    assert seen == [
+        httpx.URL("http://127.0.0.1:1/api/agents/7/timeline?after=seq1%3A2%3A1%3A9&limit=3")
+    ]
+    assert json.loads(capsys.readouterr().out) == {
+        "entries": [],
+        "next_cursor": "seq1:2:0:0",
+    }
 
 
 def _label_client(seen: list[tuple[str, object]], reply: httpx.Response) -> httpx.Client:

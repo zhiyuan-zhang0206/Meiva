@@ -180,11 +180,11 @@ def compact(summary: str) -> NoReturn:
 
 
 def timeline(
-    *, before_id: int | None = None, before_prior_id: str | None = None, limit: int = 16
+    *, before: str | None = None, before_prior_id: str | None = None, limit: int = 16
 ) -> LiveTimelinePage:
     """Read your timeline newest first, including earlier harnesses and imported history.
 
-    Pass `next_before_id` as `before_id` for the next live page. When the page
+    Pass `next_cursor` as `before` for the next live page. When the page
     returns `next_before_prior_id`, pass that cursor as `before_prior_id` to
     continue into the imported timeline.
     """
@@ -192,5 +192,5 @@ def timeline(
     if host is None:
         raise RuntimeError("Timeline access requires an Agent Host SDK session")
     return host.self_timeline(
-        ReadSelfTimeline(before_id=before_id, before_prior_id=before_prior_id, limit=limit)
+        ReadSelfTimeline(before=before, before_prior_id=before_prior_id, limit=limit)
     )

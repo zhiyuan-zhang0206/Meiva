@@ -48,7 +48,7 @@ class _Config(BaseModel):
 
 class _Timeline(TypedDict):
     entries: list[dict[str, object]]
-    next_after_id: int | None
+    next_cursor: str | None
 
 
 class _Label(TypedDict):
@@ -86,7 +86,7 @@ class ListOptions:
 @dataclass(frozen=True)
 class TimelineOptions:
     agent_id: int | UUID
-    after_id: int | None
+    after: str | None
     limit: int | None
 
 
@@ -202,7 +202,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
 
 
 def print_timeline(client: httpx.Client, opts: TimelineOptions) -> None:
-    params = {"after_id": opts.after_id, "limit": opts.limit}
+    params = {"after": opts.after, "limit": opts.limit}
     agent = opts.agent_id
     response = client.get(
         f"{_AGENTS}/{agent}/timeline",

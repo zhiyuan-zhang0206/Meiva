@@ -6,6 +6,7 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.agents.history.live_cursor import TimelineCursor, TimelineKey
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -19,7 +20,11 @@ from base.lm.harness import AssistantText
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
 )
-from services.agent_runner.agent_host.invocation.host_turn_store import write_work_step
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
+    write_work_step,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
@@ -72,13 +77,13 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
 
     objects = TypeAdapter(dict[str, JsonValue])
     rows = TypeAdapter(list[dict[str, JsonValue]])
-    cursor: int | None = None
+    cursor: JsonValue = None
     for inbox in (4, 3, 2, 1):
-        request = {
+        request: dict[str, object] = {
             "agent": str(AGENT),
             "order": "desc",
             "limit": 32,
-            "before_id": cursor,
+            "before": cursor,
             "before_prior_id": "latest",
         }
         status, raw, _ = await routes.apply_operator(
@@ -90,14 +95,14 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         assert entry["inbox_id"] == inbox
         (work,) = rows.validate_python(entry["work_items"])
         assert work["payload"] == work_payloads[inbox - 1]
-        next_id = page["next_before_id"]
-        assert next_id is None or type(next_id) is int
-        cursor = next_id
+        next_cursor = page["next_cursor"]
         if inbox > 1:
-            assert cursor == inbox and "prior_messages" not in page
+            assert next_cursor == TimelineCursor(TimelineKey.inbox(inbox)).encode()
+            assert "prior_messages" not in page
+            cursor = next_cursor
         else:
             (prior,) = rows.validate_python(page["prior_messages"])
-            assert cursor is None and prior["content"] == "original archive"
+            assert next_cursor is None and prior["content"] == "original archive"
 
     _, raw, _ = await routes.read_timeline(json.dumps({"agent": str(AGENT)}).encode())
     assert [
@@ -201,7 +206,9 @@ async def test_timeline_wire_resolves_queued_agent_sender(
         InboundRequest(AGENT, sender, OperationKey("agent-message:fixture"), "chat", "Hello")
     )
     turns = HostTurnExecutor(writes, execute, fixed_now)
-    (entry,) = turns.read_page(AGENT, limit=1)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_timeline_facts(conn, AGENT, cursor=None, descending=False, limit=1)
+        (entry,) = timeline_entries(conn, facts, may_replay_work=False)
     lookup = timeline_sender_lookup(
         {AGENT: label}.get,
         {AGENT: ManagedBirthFacts(receipt="a" * 64, label=label, alias=9934)},
