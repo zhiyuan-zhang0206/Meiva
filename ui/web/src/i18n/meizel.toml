@@ -1,4 +1,0 @@
-exports = ["messages-provider.tsx"]
-
-[uses]
-"messages-provider.test.tsx" = ["messages-provider.tsx"]

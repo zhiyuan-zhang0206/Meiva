@@ -1,6 +1,5 @@
 "use client";
 
-import { useTranslations } from "next-intl";
 import { useLayoutEffect, useRef } from "react";
 
 import type { OperatorImages } from "@/components/content/chat-markdown/markdown-renderer";
@@ -11,9 +10,15 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import type { LiveWorkspaceDocument } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
+import { FILES_SHARED_CONTEXT, LOADING, UNREADABLE_FILE } from "@/lib/shared-copy";
 
 
 type RefusalText = "unavailable" | "unreadable";
+
+const REFUSAL_TEXT: Record<RefusalText, string> = {
+  unavailable: "Document unavailable. Try again later.",
+  unreadable: UNREADABLE_FILE,
+};
 
 function fixedDocumentLink(href: string): string {
   return /^(https?:|mailto:|#)/i.test(href) ? href : "about:blank";
@@ -47,7 +52,6 @@ export function ToUserDocumentView({ document, failure, pending, bodyHidden = fa
   bodyHidden?: boolean;
   onViewportMount?: (viewport: HTMLDivElement) => () => void;
 }) {
-  const t = useTranslations("toUser");
   const viewportRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -57,10 +61,10 @@ export function ToUserDocumentView({ document, failure, pending, bodyHidden = fa
   const current = document;
   const content = current?.content;
   return (
-    <section className={cn(FLEX, MIN_H_0, FLEX_COL, bodyHidden ? "shrink-0" : FLEX_1)} aria-label={t("sharedContext")}>
+    <section className={cn(FLEX, MIN_H_0, FLEX_COL, bodyHidden ? "shrink-0" : FLEX_1)} aria-label={FILES_SHARED_CONTEXT}>
       {!bodyHidden && current && refusal ? (
-        <InlineError data-testid="document-stale" className={cn("relative shrink-0 px-5 py-2", BAR_DIVIDER_CLASS)} detail={t(refusal)}>
-          {t("stale")}
+        <InlineError data-testid="document-stale" className={cn("relative shrink-0 px-5 py-2", BAR_DIVIDER_CLASS)} detail={REFUSAL_TEXT[refusal]}>
+          Refresh failed. Showing the last loaded version.
         </InlineError>
       ) : null}
       <ScrollArea data-testid="shared-document" hidden={bodyHidden} viewportRef={viewportRef} className={cn(MIN_H_0, FLEX_1)}>
@@ -68,11 +72,11 @@ export function ToUserDocumentView({ document, failure, pending, bodyHidden = fa
           <>
             {!content ? (
               <DocumentEmpty>
-                {pending && !current ? <Spinner className="size-4" label={t("loading")} /> : refusal && !current ? (
+                {pending && !current ? <Spinner className="size-4" label={LOADING} /> : refusal && !current ? (
                   <div data-testid="document-failure" className="space-y-1">
-                    <InlineError>{t(refusal)}</InlineError>
+                    <InlineError>{REFUSAL_TEXT[refusal]}</InlineError>
                   </div>
-                ) : t("empty")}
+                ) : "No content"}
               </DocumentEmpty>
             ) : (
               <div data-testid="document-content" className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">

@@ -75,7 +75,6 @@ describe("messageCardConfig", () => {
     expect(cfg).not.toBeNull();
     expect(cfg!.rich).toBeNull();
     expect(cfg!.title).toBe("System prompt");
-    expect(cfg!.titleKey).toBe("timeline.systemPrompt");
     expect(cfg!.fixedDefault).toBe(false);
   });
 
@@ -95,7 +94,7 @@ describe("messageCardConfig", () => {
     const cfg = messageCardConfig(item("attach"));
     expect(cfg).not.toBeNull();
     expect(cfg!.icon?.displayName).toBe("Paperclip");
-    expect(cfg!.titleKey).toBe("timeline.attachedFiles");
+    expect(cfg!.title).toBe("Attached files");
     expect(cfg!.fixedDefault).toBe(false);
     expect(cfg!.showTimestamp).toBe(true);
   });
@@ -138,8 +137,6 @@ describe("messageCardConfig", () => {
     expect(cfg!.icon).toBe(Mail);
     expect(cfg!.icon).not.toBe(Bot);
     expect(cfg!.title).toBe("Message from an agent");
-    expect(cfg!.titleKey).toBe("timeline.agent");
-    expect(cfg!.titleValues).toEqual({ sender: "an agent" });
     expect(cfg!.fixedDefault).toBe(false);
   });
 
@@ -150,26 +147,18 @@ describe("messageCardConfig", () => {
     const unknownCfg = messageCardConfig(inbound);
     expect(unknownCfg?.icon).toBe(Mail);
     expect(unknownCfg?.title).toBe(`Message from Agent ${id}`);
-    expect(unknownCfg?.titleKey).toBe("timeline.agent");
-    expect(unknownCfg?.titleValues).toEqual({ sender: `Agent ${id}` });
 
     const aliasCfg = messageCardConfig(inbound, new Map([[id, { alias: "9934" }]]));
     expect(aliasCfg?.icon).toBe(Mail);
     expect(aliasCfg?.title).toBe("Message from an agent");
-    expect(aliasCfg?.titleKey).toBe("timeline.agent");
-    expect(aliasCfg?.titleValues).toEqual({ sender: "an agent" });
 
     const labelCfg = messageCardConfig(inbound, new Map([[id, { label: "Gateway Sessions" }]]));
     expect(labelCfg?.icon).toBe(Mail);
     expect(labelCfg?.title).toBe("Message from Gateway Sessions");
-    expect(labelCfg?.titleKey).toBe("timeline.agent");
-    expect(labelCfg?.titleValues).toEqual({ sender: "Gateway Sessions" });
 
     const bothCfg = messageCardConfig(inbound, new Map([[id, { alias: "9934", label: "Gateway Sessions" }]]));
     expect(bothCfg?.icon).toBe(Mail);
     expect(bothCfg?.title).toBe("Message from Gateway Sessions");
-    expect(bothCfg?.titleKey).toBe("timeline.agent");
-    expect(bothCfg?.titleValues).toEqual({ sender: "Gateway Sessions" });
   });
 
   it("keeps external agent messages collapsed with Mail icon and Message from wording", () => {
@@ -177,30 +166,24 @@ describe("messageCardConfig", () => {
     expect(cfg?.icon).toBe(Mail);
     expect(cfg?.icon).not.toBe(Bot);
     expect(cfg?.title).toBe("Message from external agent codex");
-    expect(cfg?.titleKey).toBe("timeline.externalAgent");
-    expect(cfg?.titleValues).toEqual({ name: "codex" });
     expect(cfg?.fixedDefault).toBe(false);
   });
 
   it("classifies system inbound_chat sources and keeps them collapsed by default", () => {
     const shellCfg = messageCardConfig(item("inbound_chat", { source: "shell:3" }));
     expect(shellCfg!.title).toBe("Shell");
-    expect(shellCfg!.titleKey).toBe("timeline.inboundShell");
     expect(shellCfg!.fixedDefault).toBe(false);
 
     const watcherCfg = messageCardConfig(item("inbound_chat", { source: "watcher:7" }));
     expect(watcherCfg!.title).toBe("Watcher");
-    expect(watcherCfg!.titleKey).toBe("timeline.inboundWatcher");
     expect(watcherCfg!.fixedDefault).toBe(false);
 
     const scheduleCfg = messageCardConfig(item("inbound_chat", { source: "schedule:1" }));
     expect(scheduleCfg!.title).toBe("Schedule");
-    expect(scheduleCfg!.titleKey).toBe("timeline.inboundSchedule");
     expect(scheduleCfg!.fixedDefault).toBe(false);
 
     const kernelCfg = messageCardConfig(item("inbound_chat", { source: "kernel" }));
     expect(kernelCfg!.title).toBe("System");
-    expect(kernelCfg!.titleKey).toBe("timeline.system");
     expect(kernelCfg!.fixedDefault).toBe(false);
   });
 
@@ -246,7 +229,6 @@ describe("messageCardConfig", () => {
   it("classifies archived notes, background_task, status, error, and unrecognized system_markers as collapsed cards", () => {
     const taskCfg = messageCardConfig(item("system_marker", { source: "task", payload: "Task updated" }));
     expect(taskCfg!.title).toBe("Note");
-    expect(taskCfg!.titleKey).toBe("markers.note");
     expect(taskCfg!.fixedDefault).toBe(false);
 
     for (const src of ["background_task", "task-notification"]) {
@@ -254,7 +236,6 @@ describe("messageCardConfig", () => {
         item("system_marker", { source: src, payload: "status:Task finished" }),
       );
       expect(bgCfg!.title).toBe("Background task");
-      expect(bgCfg!.titleKey).toBe("markers.backgroundTask");
       expect(bgCfg!.fixedDefault).toBe(false);
     }
 
@@ -263,7 +244,6 @@ describe("messageCardConfig", () => {
         item("system_marker", { source: src, payload: "status:Retrying attempt 2" }),
       );
       expect(noticeCfg!.title).toBe("System notice");
-      expect(noticeCfg!.titleKey).toBe("markers.systemNotice");
       expect(noticeCfg!.fixedDefault).toBe(false);
     }
 
@@ -271,7 +251,6 @@ describe("messageCardConfig", () => {
       item("system_marker", { source: null, payload: "error:boom" }),
     );
     expect(errCfg!.title).toBe("Error");
-    expect(errCfg!.titleKey).toBe("markers.error");
     expect(errCfg!.fixedDefault).toBe(false);
     expect(errCfg!.ownQuoteBody).toBe(true);
 
@@ -282,28 +261,23 @@ describe("messageCardConfig", () => {
       }),
     );
     expect(switchCfg!.title).toBe("Harness switch · Antigravity → Claude Code");
-    expect(switchCfg!.titleKey).toBe("markers.harnessSwitchFromTo");
-    expect(switchCfg!.titleValues).toEqual({ from: "Antigravity", to: "Claude Code" });
     expect(switchCfg!.fixedDefault).toBe(false);
     expect(switchCfg!.ownQuoteBody).toBe(false);
 
     const unknownHarnessCfg = messageCardConfig(
       item("system_marker", { source: "harness_switch", payload: "Switched harness: kimi_code -> meiva" }),
     );
-    expect(unknownHarnessCfg!.titleValues).toEqual({ from: "Kimi Code", to: "Meiva" });
+    expect(unknownHarnessCfg!.title).toBe("Harness switch · Kimi Code → Meiva");
 
     const bareSwitchCfg = messageCardConfig(
       item("system_marker", { source: "harness_switch", payload: "Switched harness" }),
     );
     expect(bareSwitchCfg!.title).toBe("Harness switch");
-    expect(bareSwitchCfg!.titleKey).toBe("markers.harnessSwitch");
-    expect(bareSwitchCfg!.titleValues).toBeUndefined();
 
     const unrecognizedCfg = messageCardConfig(
       item("system_marker", { source: "future_tag", payload: "raw payload" }),
     );
     expect(unrecognizedCfg!.title).toBe("Unrecognized system_marker");
-    expect(unrecognizedCfg!.titleKey).toBe("markers.unrecognized");
     expect(unrecognizedCfg!.fixedDefault).toBe(false);
     expect(unrecognizedCfg!.ownQuoteBody).toBe(true);
   });

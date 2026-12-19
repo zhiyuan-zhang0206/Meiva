@@ -1,7 +1,6 @@
 "use client";
 
 import { onlineManager } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,7 +11,6 @@ import type { DeployState } from "@/lib/transport/deploy-state";
 
 interface DeployBannerProps {
   state: DeployState;
-  locale: "en" | "zh";
   reconnect: (signal: AbortSignal) => Promise<unknown>;
   webRelease: (signal: AbortSignal) => Promise<string | null>;
   reload: () => void;
@@ -36,8 +34,7 @@ function retry(work: (signal: AbortSignal) => Promise<boolean>, delay: number) {
   };
 }
 
-export function DeployBanner({ state, locale, reconnect, webRelease, reload }: DeployBannerProps) {
-  const t = useTranslations("common");
+export function DeployBanner({ state, reconnect, webRelease, reload }: DeployBannerProps) {
   const { session } = useBrowser();
   const { phase, release, draft, offerRefresh, retry: disconnected } = useSyncExternalStore(
     state.subscribe, state.getSnapshot, state.getSnapshot,
@@ -91,23 +88,23 @@ export function DeployBanner({ state, locale, reconnect, webRelease, reload }: D
 
   if (phase === "ready" && !offerRefresh) return null;
   return (
-    <div lang={locale} className={cn(
+    <div className={cn(
       "shrink-0 items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-2 text-sm text-foreground",
       FLEX,
     )}>
       {(phase !== "ready" || blocked) && (
         <span role="status">
-          {phase !== "ready" && t(
-            phase === "updating" ? "deployUpdating" : phase === "reconnecting" ? "deployReconnecting" : "deployUpdated",
+          {phase !== "ready" && (
+            phase === "updating" ? "Meiva is updating…" : phase === "reconnecting" ? "Connection lost. Reconnecting…" : "Updated to a new version"
           )}
           {refreshAvailable && blocked && (
-            <span className="block">{t(draft === "attachments" ? "deployAttachmentDraft" : "deployDraftSaveFailed")}</span>
+            <span className="block">{draft === "attachments" ? "Send or remove the unsent attachments before refreshing." : "Could not save your text draft. Copy or send it before refreshing."}</span>
           )}
         </span>
       )}
       {refreshAvailable && (offerRefresh || draft !== "empty" || reloadBlocked) && (
         <Button size="sm" variant="secondary" disabled={blocked} onClick={() => setManual(true)}>
-          {t("deployRefresh")}
+          Refresh
         </Button>
       )}
     </div>

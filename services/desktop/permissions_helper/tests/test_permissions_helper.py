@@ -424,18 +424,10 @@ def stage_bundle(tmp_path: Path, *, exe_present: bool, identity: bool = True) ->
         exe = app / "Contents" / "MacOS" / "MeivaPermissionsHelper"
         exe.parent.mkdir(parents=True)
         exe.write_bytes(b"\x00")  # written last, so its mtime is at least the sources'
-    locales = tmp_path / "locales"
-    en_lproj = locales / "en.lproj"
-    en_lproj.mkdir(parents=True)
-    (en_lproj / "Localizable.strings").write_text('"panel.title" = "Meiva Permissions Helper";')
-    zh_lproj = locales / "zh-Hans.lproj"
-    zh_lproj.mkdir()
-    (zh_lproj / "Localizable.strings").write_text('"panel.title" = "zh";')
     sources = lifecycle.HelperSources(
         source=src,
         info_plist=info,
         entitlements=entitlements,
-        locales=locales,
     )
     if identity:
         stage_signing_identity(build)

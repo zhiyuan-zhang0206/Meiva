@@ -304,7 +304,7 @@ describe("card hover footer", () => {
 });
 
 describe("agent_chat canvas prose and streaming indicators", () => {
-  it("plain agent_chat renders directly on canvas with no 'Meiva' header and no i18n key leak", () => {
+  it("plain agent_chat renders directly on canvas with no 'Meiva' header and no template key leak", () => {
     render(
       <TimelineView
         items={[makeItem({ kind: "agent_chat", payload: "x" })]}
@@ -312,7 +312,7 @@ describe("agent_chat canvas prose and streaming indicators", () => {
     );
     expect(screen.getByTestId("agent-message-prose")).toBeTruthy();
     expect(screen.queryByTestId("card-toggle")).toBeNull();
-    expect(screen.queryByText(/timeline\.agentChat/)).toBeNull();
+    expect(screen.queryByText(/timeline\.|markers\./)).toBeNull();
     expect(screen.queryByText(/\{suffix\}/)).toBeNull();
   });
   it("agent_chat partial=true → renders no streaming dot and no '(streaming…)' label", () => {

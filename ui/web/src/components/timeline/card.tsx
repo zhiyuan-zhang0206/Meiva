@@ -22,7 +22,6 @@ import {
   User,
   type LucideIcon,
 } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { memo, useContext, type ReactNode } from "react";
 
 import { usePythonCodeHighlighter } from "@/components/content/python-code";
@@ -48,8 +47,6 @@ export interface CardConfig {
   readonly rich: SummaryKind | null;
   readonly icon: LucideIcon | null;
   readonly title: string | null;
-  readonly titleKey?: string;
-  readonly titleValues?: Record<string, string | number>;
   // meiva:note
 
 
@@ -73,19 +70,18 @@ export interface CardConfig {
 function systemInboundMeta(source: string | null): {
   readonly icon: LucideIcon;
   readonly title: string;
-  readonly titleKey: string;
 } {
   const s = source ?? "";
   if (s === "shell" || s.startsWith("shell:")) {
-    return { icon: Terminal, title: "Shell", titleKey: "timeline.inboundShell" };
+    return { icon: Terminal, title: "Shell" };
   }
   if (s === "watcher" || s.startsWith("watcher:")) {
-    return { icon: Eye, title: "Watcher", titleKey: "timeline.inboundWatcher" };
+    return { icon: Eye, title: "Watcher" };
   }
   if (s === "schedule" || s.startsWith("schedule:")) {
-    return { icon: Clock, title: "Schedule", titleKey: "timeline.inboundSchedule" };
+    return { icon: Clock, title: "Schedule" };
   }
-  return { icon: Info, title: "System", titleKey: "timeline.system" };
+  return { icon: Info, title: "System" };
 }
 
 export function inboundChatAuthor(
@@ -116,7 +112,6 @@ export function messageCardConfig(
         rich: null,
         icon: Settings,
         title: "System prompt",
-        titleKey: "timeline.systemPrompt",
         fixedDefault: false,
         showTimestamp: false,
         copy: false,
@@ -149,13 +144,10 @@ export function messageCardConfig(
         copy: false,
       };
     case "agent_chat": {
-      const chatTitle = agentChatTitle(item);
       return {
         rich: null,
         icon: Bot,
-        title: chatTitle.title,
-        titleKey: `timeline.${chatTitle.titleKey}`,
-        titleValues: chatTitle.titleValues,
+        title: agentChatTitle(item),
         fixedDefault: true,
         showTimestamp: true,
         copy: true,
@@ -165,8 +157,7 @@ export function messageCardConfig(
       return {
         rich: null,
         icon: Paperclip,
-        title: null,
-        titleKey: "timeline.attachedFiles",
+        title: "Attached files",
         fixedDefault: false,
         showTimestamp: true,
         copy: false,
@@ -181,8 +172,6 @@ export function messageCardConfig(
           rich: null,
           icon: Mail,
           title: `Message from ${sender}`,
-          titleKey: "timeline.agent",
-          titleValues: { sender },
           fixedDefault: false,
           showTimestamp: true,
           copy: true,
@@ -194,8 +183,6 @@ export function messageCardConfig(
           rich: null,
           icon: Mail,
           title: `Message from external agent ${name}`,
-          titleKey: "timeline.externalAgent",
-          titleValues: { name },
           fixedDefault: false,
           showTimestamp: true,
           copy: true,
@@ -206,7 +193,6 @@ export function messageCardConfig(
           rich: null,
           icon: User,
           title: "Human",
-          titleKey: "timeline.human",
           fixedDefault: true,
           showTimestamp: true,
           copy: true,
@@ -217,7 +203,6 @@ export function messageCardConfig(
         rich: null,
         icon: meta.icon,
         title: meta.title,
-        titleKey: meta.titleKey,
         fixedDefault: false,
         showTimestamp: true,
         copy: false,
@@ -228,7 +213,6 @@ export function messageCardConfig(
         rich: null,
         icon: FileText,
         title: "Compact summary",
-        titleKey: "timeline.compactSummary",
         fixedDefault: false,
         showTimestamp: true,
         copy: false,
@@ -238,7 +222,6 @@ export function messageCardConfig(
         rich: null,
         icon: FileText,
         title: "Compact request",
-        titleKey: "timeline.compactRequest",
         fixedDefault: false,
         showTimestamp: true,
         copy: false,
@@ -251,8 +234,6 @@ export function messageCardConfig(
         rich: null,
         icon: v.icon,
         title: v.title,
-        titleKey: v.titleKey ? `markers.${v.titleKey}` : undefined,
-        titleValues: v.titleValues,
         fixedDefault: false,
         showTimestamp: item.show_timestamp,
         copy: false,
@@ -288,16 +269,8 @@ export function MessageCard({
   return <div className="relative rounded-md">{children}</div>;
 }
 
-function cardTitle(config: CardConfig, t: ReturnType<typeof useTranslations>): string {
-  if (!config.titleKey) return config.title ?? "";
-  const suffixKey = config.titleValues?.suffixKey;
-  // meiva:note
-  // Always supply `suffix` (empty string when unset) so next-intl never falls back
-  // to rendering the raw "timeline.agentChat" key on plain agent_chat items.
-  const values = suffixKey
-    ? { ...config.titleValues, suffix: t(suffixKey as Parameters<typeof t>[0]) }
-    : { ...config.titleValues, suffix: "" };
-  return t(config.titleKey as Parameters<typeof t>[0], values);
+function cardTitle(config: CardConfig): string {
+  return config.title ?? "";
 }
 
 export const CardHeader = memo(function CardHeader({
@@ -311,7 +284,6 @@ export const CardHeader = memo(function CardHeader({
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const t = useTranslations();
   const gate = useContext(LiveClockGate);
   const live = gate && (isLiveReasoning(item) || isLiveCode(item) || isLiveExecution(item));
   const now = useNow(live);
@@ -344,7 +316,7 @@ export const CardHeader = memo(function CardHeader({
           {config.rich ? <Summary item={item} now={now} live={live} /> : (
             <>
               {Icon ? <Icon className="size-3.5 shrink-0 opacity-80" /> : null}
-              <span className={DISCLOSURE_TITLE_CLS}>{cardTitle(config, t)}</span>
+              <span className={DISCLOSURE_TITLE_CLS}>{cardTitle(config)}</span>
             </>
           )}
           <DisclosureChevron expanded={expanded} />

@@ -347,10 +347,10 @@ repos:
         types: [python]
 
       # Ban raw CJK characters anywhere in the repo — English-only source
-      #. Exemption: i18n /
-      # locale copy only (<dir>/messages/**, */locales/*, *.po). Skill bodies,
-      # code comments, docs, tests, fixtures, demos all fail on raw CJK;
-      # functional CJK data is written as \uXXXX escapes (runtime-identical).
+      # (tightening English-primary). There are no
+      # locale trees. Skill bodies, code comments, docs, tests, fixtures, demos
+      # all fail on raw CJK; functional CJK data is written as \uXXXX escapes
+      # (runtime-identical).
       # Scope: every tracked file; a commit judges the changed ones (--only), `--all-files` all of
       # them. See scripts/content_lint/lint_no_cjk.py header.
       - id: lint-no-cjk

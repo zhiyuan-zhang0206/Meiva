@@ -39,16 +39,15 @@ _GLOBAL = {
     "ui/web/postcss.config.mjs",
 }
 # meiva:note
-# _DISK_CONSUMERS pairs each input read from disk outside Vitest's import graph (fixtures, locale files, css, layout, gate html) with the contract test that proves it; a new out-of-graph reader must join the table or its push-stage verification silently disappears. The input side is matched by prefix against the contribution paths.
+# _DISK_CONSUMERS pairs each input read from disk outside Vitest's import graph (fixtures, css, layout, gate html) with the contract test that proves it; a new out-of-graph reader must join the table or its push-stage verification silently disappears. The input side is matched by prefix against the contribution paths.
 # meiva:link scripts/provision/docs/prepush-selection.md
 _DISK_CONSUMERS = (
     ("ui/web/src/", "src/lib/auth/localstorage-policy.test.ts"),
-    ("ui/web/messages/", "src/i18n/messages-layout.test.ts"),
     ("ui/web/src/app/globals.css", "src/app/globals-font-stack.test.ts"),
     ("ui/web/src/app/globals.css", "src/app/color-scheme.test.ts"),
     ("ui/web/src/app/layout.tsx", "src/app/color-scheme.test.ts"),
     ("ui/web/package.json", "src/lib/transport/frontend-bind.test.ts"),
-    ("ui/app/app-ui/", "src/app/app-ui-locale.test.ts"),
+    ("ui/app/app-ui/", "src/app/app-ui.test.ts"),
 )
 _RSC_MARKERS = ("next/navigation", "next/headers", '"use client"', "'use client'")
 # meiva:note

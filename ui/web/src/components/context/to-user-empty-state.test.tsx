@@ -1,10 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, screen } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
-import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import en from "../../../messages/en";
 import { ToUserDocumentView } from "./to-user-document";
 import { WallClockProvider } from "@/lib/transport/transport-context";
 
@@ -35,13 +33,11 @@ function renderEmpty() {
   return renderWithBrowser(
     <WallClockProvider wallNow={() => Date.now()}>
       <QueryClientProvider client={qc}>
-        <NextIntlClientProvider locale="en" messages={{ toUser: en.toUser }}>
-          <ToUserDocumentView
-            document={{ content: null, modified_at: null }}
-            failure={null}
-            pending={false}
-          />
-        </NextIntlClientProvider>
+        <ToUserDocumentView
+          document={{ content: null, modified_at: null }}
+          failure={null}
+          pending={false}
+        />
       </QueryClientProvider>
     </WallClockProvider>,
   );
@@ -55,7 +51,6 @@ describe("To user empty state", () => {
   });
 
   it("renders the empty state without fetching or traversing", () => {
-    expect(en.toUser.empty).toBe("No content");
     const view = renderEmpty();
     expect(screen.getByText("No content")).toBeTruthy();
     const { browser } = view;

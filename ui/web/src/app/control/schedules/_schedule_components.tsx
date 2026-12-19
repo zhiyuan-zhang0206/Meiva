@@ -2,7 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Play, Trash2 } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -30,19 +29,16 @@ export function nodeScheduleTarget(schedule: ScheduleSummary): NodeScheduleTarge
 
 function schedulePresentation(schedule: ScheduleSummary) {
   if (!schedule.enabled) {
-    return { label: "pausedState", tone: "bg-muted text-muted-foreground" } as const;
+    return { label: "Paused", tone: "bg-muted text-muted-foreground" } as const;
   }
-  return { label: "enabledState", tone: "bg-blue-500/10 text-blue-700 dark:text-blue-300" } as const;
+  return { label: "Enabled", tone: "bg-blue-500/10 text-blue-700 dark:text-blue-300" } as const;
 }
 
-function scheduleScopeLabel(
-  schedule: ScheduleSummary,
-  t: ReturnType<typeof useTranslations<"schedules">>,
-): string {
+function scheduleScopeLabel(schedule: ScheduleSummary): string {
   if (schedule.agent_id != null) {
-    return t("scopeAgentId", { id: schedule.agent_id });
+    return `Agent #${schedule.agent_id}`;
   }
-  return t("scopeCluster");
+  return "Cluster";
 }
 
 export function ScheduleRow({
@@ -64,12 +60,11 @@ export function ScheduleRow({
   onDelete: () => void;
   pending: boolean;
 }) {
-  const t = useTranslations("schedules");
   const now = useWallDate();
   const { view } = useBrowser();
   const rowRef = useRef<HTMLTableRowElement>(null);
   const presentation = schedulePresentation(schedule);
-  const scopeLabel = scheduleScopeLabel(schedule, t);
+  const scopeLabel = scheduleScopeLabel(schedule);
 
   useEffect(() => {
     if (highlighted && rowRef.current !== null) {
@@ -101,7 +96,7 @@ export function ScheduleRow({
           <span
             className={cn("inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium", presentation.tone)}
           >
-            {pending ? t("updatingState") : t(presentation.label)}
+            {pending ? "Updating…" : presentation.label}
           </span>
         </TableCell>
         <TableCell className="text-sm font-medium">
@@ -135,19 +130,19 @@ export function ScheduleRow({
               disabled={pending}
               aria-label={
                 schedule.enabled
-                  ? t("disableSchedule", { name: schedule.name })
-                  : t("enableSchedule", { name: schedule.name })
+                  ? `Disable ${schedule.name}`
+                  : `Enable ${schedule.name}`
               }
               onCheckedChange={() => onToggle()}
             />
             <IconButton
-              label={t("runNow")}
+              label="Run now"
               disabled={pending || !schedule.enabled}
               onClick={onRunNow}
               icon={<Play className="size-3.5" />}
             />
             <IconButton
-              label={t("delete")}
+              label="Delete"
               disabled={pending}
               onClick={onDelete}
               icon={<Trash2 className="size-3.5" />}
@@ -168,7 +163,6 @@ export function ScheduleRow({
 
 function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
   const client = useApi();
-  const t = useTranslations("schedules");
   const now = useWallDate();
   const visible = useSectionVisible();
   const rowKey = schedule.schedule_key;
@@ -191,7 +185,7 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
     <div className="space-y-3 py-2 text-xs">
       {schedule.last_error && (
         <div>
-          <div className="font-medium text-destructive">{t("lastError")}</div>
+          <div className="font-medium text-destructive">Last error</div>
           <ScrollArea className="mt-1 rounded bg-background" viewportClassName="max-h-40" showHorizontalScrollbar>
             <pre className="w-max min-w-full p-2 font-mono text-[11px] text-destructive">
               {schedule.last_error}
@@ -213,7 +207,7 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
             ))}
           </ul>
         ) : (
-          <p className="mt-1 text-muted-foreground/60">{t("noRuns")}</p>
+          <p className="mt-1 text-muted-foreground/60">No runs recorded yet</p>
         )}
       </div>
       <div>

@@ -1,7 +1,6 @@
 "use client";
 
 import { Search, X } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 
 import { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -17,6 +16,7 @@ import { SidebarIconButton } from "./icon-button";
 import type { DesktopProps, MobileProps, Props } from "./types";
 import { FLEX, FLEX_COL, ICON_SIZE_CLASS } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
+import { SEARCH_AGENTS } from "@/lib/shared-copy";
 
 export function AgentSidebar(props: Props) {
   // R4 layer 4: one responsive mechanism — breakpoint + conditional render.
@@ -85,7 +85,6 @@ export function AgentSidebar(props: Props) {
 
 
 function DesktopSidebar(props: DesktopProps) {
-  const t = useTranslations("sidebar");
   const { onSearchOpen } = props;
 
   return (
@@ -105,7 +104,7 @@ function DesktopSidebar(props: DesktopProps) {
           <>
             {/* Search in the header (not inline in the body) — opens the
                 floating overlay. */}
-            <SidebarIconButton label={t("searchAgents")} onClick={onSearchOpen}>
+            <SidebarIconButton label={SEARCH_AGENTS} onClick={onSearchOpen}>
               <Search className={ICON_SIZE_CLASS} />
             </SidebarIconButton>
           </>
@@ -119,7 +118,6 @@ function DesktopSidebar(props: DesktopProps) {
 
 
 function MobileSidebar(props: MobileProps) {
-  const t = useTranslations("sidebar");
   const { mobileOpen, onMobileClose, onSearchOpen } = props;
   if (!mobileOpen) return null;
   return (
@@ -138,10 +136,10 @@ function MobileSidebar(props: MobileProps) {
         <SidebarHeader
           trailing={
             <>
-              <SidebarIconButton label={t("searchAgents")} onClick={onSearchOpen}>
+              <SidebarIconButton label={SEARCH_AGENTS} onClick={onSearchOpen}>
                 <Search className={ICON_SIZE_CLASS} />
               </SidebarIconButton>
-              <SidebarIconButton label={t("closeSidebar")} onClick={onMobileClose}>
+              <SidebarIconButton label={"Close sidebar"} onClick={onMobileClose}>
                 <X className={ICON_SIZE_CLASS} />
               </SidebarIconButton>
             </>

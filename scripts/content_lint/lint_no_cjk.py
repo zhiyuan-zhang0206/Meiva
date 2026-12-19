@@ -14,9 +14,7 @@
 
 # repo must not contain Chinese characters at all — not "English primary", not
 # "Chinese only in skill descriptions". A raw CJK character anywhere in a
-# tracked file fails, with ONE exemption class: locale copy trees whose whole
-# purpose is rendering another language to the user (the Android app UI's
-# `locales/` directory).
+# tracked file fails. There are no locale trees and no exemption.
 #
 # ## What is scanned
 #
@@ -29,12 +27,7 @@
 # previous SKILL.md description gate used, plus the punctuation that real CJK
 # text always carries.
 #
-# ## Exemption — locale copy only
-#
-# - `**/locales/**` and `**/*.po` — gettext-style locale trees, should they
-# ever appear.
-#
-# Nothing else is exempt — skill bodies, code comments, docs, tests, fixtures,
+# Nothing is exempt — skill bodies, code comments, docs, tests, fixtures,
 # generated files (the codegen sources are what must be clean), demo apps all
 # fail on raw CJK. Functional CJK data (keyword lists, 2FA regexes, test
 # fixtures that must exercise CJK handling) is written as `\\uXXXX` escapes —
@@ -79,24 +72,9 @@ _CJK_RE = re.compile(
     "\uac00-\ud7a3\u3000-\u303f\uff00-\uffef]"
 )
 
-# Repo-relative path prefixes that are locale copy and never scanned.
-# A path under these is locale DATA — the exact exemption the ruling grants.
-_LOCALE_PATH_MARKERS = (
-    "/locales/",  # gettext-style locale trees
-)
-_LOCALE_SUFFIXES = (".po",)
-
-
-def _is_locale_path(rel_path: str) -> bool:
-    return rel_path.endswith(_LOCALE_SUFFIXES) or any(
-        m in "/" + rel_path for m in _LOCALE_PATH_MARKERS
-    )
-
 
 def _scan_file(tree: SourceTree, rel_path: str) -> list[tuple[int, str, str]]:
     """Return violations [(lineno, char, line_stripped), ...]."""
-    if _is_locale_path(rel_path):
-        return []
     text = lint_common.read_utf8_text(tree, tree.root / rel_path)
     if text is None:
         return []
@@ -138,8 +116,7 @@ def main(argv: list[str], *, repo_root: Path = _REPO_ROOT) -> int:
             "\nRaw CJK found in the repo. The tree is read in one language by every "
             "contributor and agent, so a passage a reader cannot read is a passage nobody "
             "maintains. Translate prose/copy to English, or escape functional CJK data as "
-            "\\uXXXX (runtime-identical); the only exemption is locale copy — "
-            "*/locales/* and *.po. "
+            "\\uXXXX (runtime-identical). "
             "See AGENTS.md (project invariants: English source) and the docstring at the top of "
             "scripts/content_lint/lint_no_cjk.py.",
             file=sys.stderr,

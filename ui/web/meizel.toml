@@ -1,6 +1,6 @@
 [uses]
-"src" = ["messages"]
-"tests" = ["messages", "next.config.ts", "src"]
+"src" = []
+"tests" = ["next.config.ts", "src"]
 
 [purity]
 "next.config.ts" = "strict"

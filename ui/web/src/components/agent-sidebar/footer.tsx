@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
 import { useState } from "react";
-import { useTranslations } from "next-intl";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
@@ -41,6 +40,9 @@ import { useTimeFormat } from "@/lib/format/use-time-format";
 
 import { SidebarIconButton } from "./icon-button";
 import { SubscriptionBalances } from "./subscription-balances";
+import { SETTINGS_TITLE, STATUS_PANEL_UPDATING } from "@/lib/shared-copy";
+
+const ACTIVE_AGENTS_LABEL = "Active Agents";
 
 export const STATUS_POPOVER_CLASS =
   "z-50 w-80 max-w-[calc(var(--visual-viewport-width,100vw)-1.5rem)] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md outline-none";
@@ -66,10 +68,9 @@ export function StatusCards({
   onWindowChange: (h: StatsWindowHours) => void;
   onRetry: () => void;
 }) {
-  const t = useTranslations("sidebar");
   const wallNow = useWallNow();
   const now = useNow(1000, wallNow);
-  const errMsg = error ? t("statusLiveUsageUnavailable") : null;
+  const errMsg = error ? "Current Agent Host usage is unavailable." : null;
   const failedWithoutData = errMsg !== null && liveUsage === undefined;
   const firstLoad = liveUsage === undefined && error === null && fetching;
   const placeholder = "—";
@@ -86,7 +87,7 @@ export function StatusCards({
     (liveUsage.tokens !== null || liveUsage.cost_usd !== null || liveUsage.subscription_cost_usd !== null);
   const coreCards: { label: string; value: string }[] = [
     {
-      label: t("tokens"),
+      label: "Tokens",
       value: windowMismatch
         ? windowedPlaceholder
         : tokens
@@ -94,7 +95,7 @@ export function StatusCards({
           : placeholder,
     },
     {
-      label: t("cacheHit"),
+      label: "Cache hit",
       value: windowMismatch
         ? windowedPlaceholder
         : tokens
@@ -108,7 +109,7 @@ export function StatusCards({
     // the one number it replaced. The inspector does the opposite — it hides a zero block.
     // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
     {
-      label: t("costApi"),
+      label: "Cost (API)",
       value: windowMismatch
         ? windowedPlaceholder
         : costUsd !== null
@@ -116,7 +117,7 @@ export function StatusCards({
           : placeholder,
     },
     {
-      label: t("costSubscription"),
+      label: "Cost (subscription)",
       value: windowMismatch
         ? windowedPlaceholder
         : subscriptionCostUsd !== null
@@ -125,9 +126,9 @@ export function StatusCards({
     },
   ];
   const providerCards: { label: string; value: string }[] = [
-    { label: t("openaiCost"), cost: openaiCostUsd },
-    { label: t("anthropicCost"), cost: anthropicCostUsd },
-    { label: t("googleCost"), cost: googleCostUsd },
+    { label: "OpenAI API", cost: openaiCostUsd },
+    { label: "Anthropic API", cost: anthropicCostUsd },
+    { label: "Google API", cost: googleCostUsd },
   ].map(({ label, cost }) => ({
     label,
     value: windowMismatch
@@ -140,21 +141,21 @@ export function StatusCards({
   const attention = liveUsage?.attention;
   const attentionCards: { label: string; value: string }[] = [
     {
-      label: t("attentionSwitches"),
+      label: "Switches",
       value: attention ? String(attention.switches) : placeholder,
     },
     {
-      label: t("attentionGlances"),
+      label: "Glances",
       value: attention ? String(attention.glances) : placeholder,
     },
     {
-      label: t("attentionMeanLook"),
+      label: "Mean look",
       value: attention
         ? attention.mean_look_seconds === null ? "—" : formatDuration(attention.mean_look_seconds * 1000)
         : placeholder,
     },
     {
-      label: t("attentionQuietHours"),
+      label: "Quiet-hours looking",
       value: attention
         ? attention.quiet_seconds === null ? "—" : `${Math.round(attention.quiet_seconds / 60)}m`
         : placeholder,
@@ -187,16 +188,16 @@ export function StatusCards({
       <div className={cn("items-center justify-between border-b border-border px-3 py-1.5", FLEX)}>
         <div className={cn("items-center gap-1.5", FLEX)}>
           <span className="text-[10px] tracking-wide text-muted-foreground">
-            {t("statusPanel")}
+            {"Status"}
           </span>
           {fetching ? (
-            <Spinner className="size-3" label={t("statusPanelUpdating")} />
+            <Spinner className="size-3" label={STATUS_PANEL_UPDATING} />
           ) : null}
           {failedWithoutData ? (
             <button
               type="button"
               onClick={onRetry}
-              aria-label={t("statusPanelRetry")}
+              aria-label={"Retry"}
               title={errMsg}
               className="rounded p-0.5 text-destructive hover:bg-sidebar-accent"
             >
@@ -214,7 +215,7 @@ export function StatusCards({
         <div className={cn("items-center justify-between px-3 pt-1.5 pb-1", FLEX)}>
           <div className={cn("items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground", FLEX)}>
             <Activity className="size-3" aria-hidden />
-            <span>{t("statusUsageSection")}</span>
+            <span>{"Usage"}</span>
           </div>
           <WindowSelect
             value={String(windowHours)}
@@ -230,7 +231,7 @@ export function StatusCards({
               const picked = STATS_WINDOWS.find((h) => String(h) === v);
               if (picked !== undefined) onWindowChange(picked);
             }}
-            ariaLabel={t("statusPanelWindow")}
+            ariaLabel={"Status time window"}
             className="bg-transparent text-[10px] text-muted-foreground hover:text-foreground rounded px-1 py-0.5 cursor-pointer focus:outline-none"
           />
         </div>
@@ -238,8 +239,8 @@ export function StatusCards({
           <div className="px-3 pb-1.5 text-[11px] leading-4 text-muted-foreground">
             {liveUsage
               ? liveHasMetrics
-                ? t("statusLiveUsageClusterSource", { since: formatAbsolute(liveUsage.recording_since) })
-                : t("statusLiveUsageSource", { node: liveUsage.node, since: formatAbsolute(liveUsage.recording_since) })
+                ? `Cluster usage since ${formatAbsolute(liveUsage.recording_since)}.`
+                : `Observed on ${liveUsage.node} since ${formatAbsolute(liveUsage.recording_since)}. Provider tokens and costs are unavailable.`
               : errMsg}
           </div>
         )}
@@ -248,7 +249,7 @@ export function StatusCards({
           {providerCards.map(renderUsageCard)}
           {liveUsage && !windowMismatch
             ? renderUsageCard({
-                label: t("statusObservedAgents"),
+                label: ACTIVE_AGENTS_LABEL,
                 value: liveUsage.activity?.agents.toLocaleString() ?? "—",
                 testId: "status-host-activity",
               })
@@ -256,10 +257,10 @@ export function StatusCards({
         </div>
         <div className="px-3 pb-2" data-testid="status-attention">
           <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">
-            {t("attentionSection")}
+            {"Your attention"}
           </div>
           {!attention
-            ? <p className="text-muted-foreground">{t("statusAttentionUnavailable")}</p>
+            ? <p className="text-muted-foreground">{"Attention history is unavailable."}</p>
             : <div className="grid grid-cols-2 gap-1">{attentionCards.map(renderUsageCard)}</div>}
         </div>
       </div>
@@ -277,14 +278,13 @@ export function StatusCards({
 // the age itself rides the tooltip.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 function StatusCard({ card, now }: { card: StatusCardModel; now: Date }) {
-  const t = useTranslations("sidebar");
   const { formatAbsolute } = useTimeFormat();
   const age = card.updatedAt !== null ? formatRelative(card.updatedAt, now) : null;
   const title =
     card.value === null
-      ? t("pluginStatNoData")
+      ? "No data yet"
       : age !== null
-        ? t("pluginStatUpdated", { ago: age })
+        ? `Updated ${age}`
         : undefined;
   return (
     <div
@@ -318,10 +318,10 @@ function StatusCard({ card, now }: { card: StatusCardModel; now: Date }) {
           {card.resets.map((reset) => {
             const remainingMs = Date.parse(reset.resets_at) - now.getTime();
             const text = remainingMs <= 0
-              ? t("pluginStatAwaitingRefresh")
+              ? "awaiting refresh"
               : remainingMs < 60_000
-                ? t("pluginStatResetSoon")
-                : t("pluginStatResetIn", { time: formatResetCountdown(reset.resets_at, now) });
+                ? "resets soon"
+                : `resets in ${formatResetCountdown(reset.resets_at, now)}`;
             return (
               <span
                 key={reset.label}
@@ -344,8 +344,6 @@ function StatusCard({ card, now }: { card: StatusCardModel; now: Date }) {
 // on the right.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function SidebarFooter() {
-  const t = useTranslations("sidebar");
-  const navT = useTranslations("nav");
   const openSettingsModal = useStore((s) => s.openSettingsModal);
   const { windowHours, setWindowHours } = useStatsWindow();
   const [statusOpen, setStatusOpen] = useState(false);
@@ -369,7 +367,7 @@ export function SidebarFooter() {
           <Popover.Trigger asChild>
             <button
               type="button"
-              aria-label={t("statusPanel")}
+              aria-label={"Status"}
               className="p-1.5 rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
             >
               <BarChart3 className={ICON_SIZE_CLASS} />
@@ -397,7 +395,7 @@ export function SidebarFooter() {
 
         <div className={cn("items-center gap-0.5", FLEX)}>
           <SidebarIconButton
-            label={navT("settings")}
+            label={SETTINGS_TITLE}
             onClick={() => openSettingsModal()}
             testid="sidebar-settings"
           >

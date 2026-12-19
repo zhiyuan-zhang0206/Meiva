@@ -2,7 +2,6 @@
 
 import { useStore } from "@/lib/state/store";
 import { Search, X } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useEffect } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -11,6 +10,7 @@ import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
 import { compareLiveAliases } from "./live-tree";
+import { SEARCH_AGENTS } from "@/lib/shared-copy";
 
 const MAX_QUERY_LENGTH = 200;
 
@@ -29,7 +29,6 @@ export function SearchOverlay({
   liveAgents?: readonly LiveConversationLink[];
   onSelectLive?: (id: ConversationAddress) => void;
 }) {
-  const t = useTranslations("sidebar");
   const showHidden = useStore((s) => s.showHiddenLiveAgents);
   const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
 
@@ -61,7 +60,7 @@ export function SearchOverlay({
         onClick={onClose}
         aria-hidden="true"
       />
-      <div role="dialog" aria-label={t("searchAgents")} className={cn("relative mx-auto mt-[min(12vh,calc(var(--visual-viewport-height,100dvh)*0.08))] w-[min(30rem,calc(var(--visual-viewport-width,100vw)-2rem))] rounded-lg border border-border bg-background shadow-2xl", OVERFLOW_HIDDEN)}>
+      <div role="dialog" aria-label={SEARCH_AGENTS} className={cn("relative mx-auto mt-[min(12vh,calc(var(--visual-viewport-height,100dvh)*0.08))] w-[min(30rem,calc(var(--visual-viewport-width,100vw)-2rem))] rounded-lg border border-border bg-background shadow-2xl", OVERFLOW_HIDDEN)}>
         <div className={cn("items-center gap-2 border-b border-border px-3", FLEX)}>
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
@@ -78,15 +77,15 @@ export function SearchOverlay({
             maxLength={MAX_QUERY_LENGTH}
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
-            placeholder={t("searchPlaceholder")}
-            aria-label={t("searchAgent")}
+            placeholder={"Search agent…"}
+            aria-label={"Search agent"}
             className="w-full bg-transparent py-2.5 text-base md:pointer-fine:text-sm focus:outline-none placeholder:text-muted-foreground/60"
           />
           {searchQuery && (
             <button
               onClick={() => onSearchQueryChange("")}
               className="relative rounded-sm p-0.5 text-muted-foreground hover:bg-sidebar-accent pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
-              aria-label={t("clearSearch")}
+              aria-label={"Clear search"}
             >
               <X className="size-3.5" />
             </button>
@@ -96,7 +95,7 @@ export function SearchOverlay({
           <ul className="py-1">
             {reportNoMatch && (
               <li className="px-3 py-2.5 text-xs text-muted-foreground">
-                {query ? t("noMatch", { query }) : t("emptySearch")}
+                {query ? `No agents match “${query}”` : "No visible agents. Search by label or ID."}
               </li>
             )}
             {liveResults.map((agent) => (

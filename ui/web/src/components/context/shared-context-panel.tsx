@@ -2,7 +2,6 @@
 
 import { ArrowLeft, ScanSearch } from "lucide-react";
 import { FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
-import { useTranslations } from "next-intl";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
@@ -20,6 +19,7 @@ import type { LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveContinuationView } from "@/lib/transport/transport-context";
+import { FILES_SHARED_CONTEXT } from "@/lib/shared-copy";
 
 // meiva:note
 // The right panel is a file viewer: one bar of tabs and
@@ -36,7 +36,6 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   onDocument: () => void;
   onInspect: () => void;
 } & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "onInspectSubagentActivity">) {
-  const t = useTranslations("toUser");
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const [browsing, setBrowsing] = useState(false);
   const operatorScope = `${conversation.agent}:${metadata.node}`;
@@ -79,11 +78,11 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
         onMaximize={() => useWorkspaceFileStore.getState().setMaximized(!maximized)}
         tabs={(
           <ContextTabs>
-            <ContextTab selected={!showFiles && !currentFile} onSelect={showDocument}>{t("filesSharedContext")}</ContextTab>
+            <ContextTab selected={!showFiles && !currentFile} onSelect={showDocument}>{FILES_SHARED_CONTEXT}</ContextTab>
             {workspace && <ContextTab selected={showFiles} onSelect={() => {
               setBrowsing(true);
               openWorkspace?.(undefined);
-            }}>{t("workspaceFiles")}</ContextTab>}
+            }}>Files</ContextTab>}
             {conversation.workspaceTabs?.map((file) => {
               const key = workspaceTabKey(file);
               let name = fileName(file.path.split("#", 1)[0]);
@@ -130,8 +129,6 @@ function ContextFrame({ mobile, inspecting, onClose, onInspect, children }: {
   onInspect?: () => void;
   children: ReactNode;
 }) {
-  const t = useTranslations("toUser");
-  const tInspector = useTranslations("inspector");
   return (
     <aside
       className={cn(
@@ -143,15 +140,15 @@ function ContextFrame({ mobile, inspecting, onClose, onInspect, children }: {
           ? "fixed inset-x-0 top-0 z-50 w-[var(--visual-viewport-width,100%)] h-[var(--visual-viewport-height,100dvh)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pb-[var(--safe-area-bottom,env(safe-area-inset-bottom,0px))]"
           : "h-full",
       )}
-      aria-label={t("title")}
+      aria-label="To user"
     >
       {mobile && <header ref={attachNativeTitlebar} data-window-leading-header className={cn("h-11 shrink-0 items-center justify-between border-b px-3 text-xs", FLEX)}>
-        <SidebarIconButton label={t("backToMessages")} onClick={onClose} className={cn("items-center gap-2", FLEX)}>
-          <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />{t("backToMessages")}
+        <SidebarIconButton label="Back to messages" onClick={onClose} className={cn("items-center gap-2", FLEX)}>
+          <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />Back to messages
         </SidebarIconButton>
         {onInspect ? (
           <SidebarIconButton
-            label={tInspector(inspecting ? "closeInspector" : "openInspector")}
+            label={inspecting ? "Close inspector" : "Open inspector"}
             aria-pressed={inspecting}
             onClick={onInspect}
             className={inspecting ? "bg-foreground/20 text-foreground" : undefined}

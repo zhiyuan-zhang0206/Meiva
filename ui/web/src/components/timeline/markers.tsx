@@ -12,7 +12,6 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
-import { useTranslations } from "next-intl";
 
 import { ChatMarkdown } from "@/components/content/markdown";
 import { cn } from "@/lib/format/utils";
@@ -30,25 +29,22 @@ import {
 export interface MarkerVisual {
   readonly icon: LucideIcon;
   readonly title: string;
-  readonly titleKey?: string;
-  readonly titleValues?: Record<string, string>;
 }
 
 const LIFECYCLE_META: Record<
   LifecycleTag,
-  { icon: LucideIcon; title: string; titleKey: string }
+  { icon: LucideIcon; title: string }
 > = {
-  lifecycle_terminate: { icon: PowerOff, title: "Terminated", titleKey: "terminated" },
-  lifecycle_restart: { icon: RotateCw, title: "Restarted", titleKey: "restarted" },
-  lifecycle_interrupt: { icon: Hand, title: "Interrupted", titleKey: "interrupted" },
-  lifecycle_resurrect: { icon: RotateCw, title: "Resurrected", titleKey: "resurrected" },
-  lifecycle_fork: { icon: GitFork, title: "Forked", titleKey: "forked" },
+  lifecycle_terminate: { icon: PowerOff, title: "Terminated" },
+  lifecycle_restart: { icon: RotateCw, title: "Restarted" },
+  lifecycle_interrupt: { icon: Hand, title: "Interrupted" },
+  lifecycle_resurrect: { icon: RotateCw, title: "Resurrected" },
+  lifecycle_fork: { icon: GitFork, title: "Forked" },
 };
 
 const HARNESS_SWITCH_META: MarkerVisual = {
   icon: ArrowLeftRight,
   title: "Harness switch",
-  titleKey: "harnessSwitch",
 };
 function harnessSwitchVisual(transition: HarnessSwitch | null): MarkerVisual {
   if (transition === null) return HARNESS_SWITCH_META;
@@ -57,8 +53,6 @@ function harnessSwitchVisual(transition: HarnessSwitch | null): MarkerVisual {
   return {
     icon: ArrowLeftRight,
     title: `Harness switch · ${from} → ${to}`,
-    titleKey: "harnessSwitchFromTo",
-    titleValues: { from, to },
   };
 }
 
@@ -70,23 +64,20 @@ export function harnessSwitchBody(payload: string): string {
   return `Switched harness: ${from} → ${to}${parsed.tail}${parsed.rest}`;
 }
 
-const MEMORY_META: MarkerVisual = { icon: NotebookText, title: "Memory", titleKey: "memory" };
+const MEMORY_META: MarkerVisual = { icon: NotebookText, title: "Memory" };
 const BACKGROUND_TASK_META: MarkerVisual = {
   icon: Terminal,
   title: "Background task",
-  titleKey: "backgroundTask",
 };
-const NOTE_META: MarkerVisual = { icon: Info, title: "Note", titleKey: "note" };
+const NOTE_META: MarkerVisual = { icon: Info, title: "Note" };
 const SYSTEM_NOTICE_META: MarkerVisual = {
   icon: Info,
   title: "System notice",
-  titleKey: "systemNotice",
 };
-const ERROR_META: MarkerVisual = { icon: AlertTriangle, title: "Error", titleKey: "error" };
+const ERROR_META: MarkerVisual = { icon: AlertTriangle, title: "Error" };
 const UNRECOGNIZED_META: MarkerVisual = {
   icon: AlertTriangle,
   title: "Unrecognized system_marker",
-  titleKey: "unrecognized",
 };
 
 export function markerVisual(cls: MarkerClass): MarkerVisual {
@@ -137,7 +128,6 @@ export function UnknownMarkerChip({
   payload: string;
   showHeading?: boolean;
 }) {
-  const t = useTranslations("markers");
   console.warn("[timeline] unrecognized system_marker", { source, payload });
   return (
     <div
@@ -146,12 +136,12 @@ export function UnknownMarkerChip({
     >
       {showHeading ? (
         <div className="text-[11px] font-mono uppercase tracking-widest mb-1">
-          {t("unrecognized")}
+          Unrecognized system_marker
         </div>
       ) : null}
       {source !== null ? (
         <div data-testid="marker-unrecognized-reload" className="text-[12px] mb-1">
-          {t("unrecognizedReload")}
+          This page is older than the server. Reload to show this note.
         </div>
       ) : null}
       <div className="text-[11px] font-mono opacity-70 mb-1">
@@ -175,9 +165,8 @@ function EphemeralMarker({ label, isError = false }: { label: string; isError?: 
 }
 
 export function ErrorMarkerBody({ payload }: { payload: string }) {
-  const t = useTranslations("markers");
   const content = payload.startsWith("error:") ? payload.slice("error:".length) : payload;
-  return <EphemeralMarker label={t("errorPrefix", { content })} isError />;
+  return <EphemeralMarker label={`[error] ${content}`} isError />;
 }
 
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/markers.md

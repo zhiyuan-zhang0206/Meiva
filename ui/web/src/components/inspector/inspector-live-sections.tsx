@@ -3,7 +3,6 @@
 import { modelLabel } from "@/lib/contracts/models";
 
 import { SlidersHorizontal } from "lucide-react";
-import { useTranslations } from "next-intl";
 
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
@@ -17,6 +16,7 @@ import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 import { harnessLabel } from "@/lib/harness/harness";
 import { useWallNow } from "@/lib/transport/transport-context";
+import { SOURCE_HARNESS, harnessSessionScope } from "@/lib/shared-copy";
 
 import { formatInterval } from "./inspector-cost-section";
 
@@ -77,7 +77,6 @@ export function SchedulesSection({ schedules }: {
   schedules: readonly InspectorScheduleInfo[] | undefined;
 }) {
   const now = useNow(1_000, useWallNow());
-  const t = useTranslations("inspector");
   const { formatAbsolute } = useTimeFormat();
   if (!schedules?.length) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.schedules;
@@ -85,7 +84,7 @@ export function SchedulesSection({ schedules }: {
   return (
     <Section
       icon={<Icon className="size-3" aria-hidden />}
-      title={t(title)}
+      title={title}
       focusTarget={section}
       badge={String(schedules.length)}
     >
@@ -112,18 +111,17 @@ function ScheduleItemRow({
   now: Date;
   formatAbsolute: (instant: string) => string;
 }) {
-  const t = useTranslations("inspector");
   const isHarness = schedule.source === "harness";
   const running = schedule.status === "running";
-  const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
+  const harnessName = schedule.harness ? harnessLabel(schedule.harness) : SOURCE_HARNESS;
   const next = schedule.enabled ? schedule.next_launch_at : null;
-  const rightLabel = !schedule.enabled ? t("scheduleStatusPaused") : formatScheduleFrequency(schedule);
+  const rightLabel = !schedule.enabled ? "Paused" : formatScheduleFrequency(schedule);
   const tooltipParts = [
     schedule.name,
     scheduleTriggerLabel(schedule),
     schedule.machine,
   ];
-  if (isHarness) tooltipParts.push(t("harnessSessionScope", { harness: harnessName }));
+  if (isHarness) tooltipParts.push(harnessSessionScope(harnessName));
   const tooltip = tooltipParts.join(" · ");
 
   return (
@@ -161,7 +159,6 @@ export function ConfigurationSection({ machine, harness, model, effort }: {
   model?: string;
   effort?: string;
 }) {
-  const t = useTranslations("inspector");
   const resolvedMachine = machine.length > 0 ? machine : null;
   const resolvedHarness = harness.length > 0 ? formatHarnessDisplayName(harness) : null;
   const resolvedModel = model ? modelLabel(model) : null;
@@ -170,13 +167,13 @@ export function ConfigurationSection({ machine, harness, model, effort }: {
   return (
     <Section
       icon={<SlidersHorizontal className="size-3" />}
-      title={t("sectionConfigOverlay")}
+      title="Configuration"
     >
       <div className="grid grid-cols-2 gap-1">
-        <Metric label={t("metricMachine")} value={resolvedMachine ?? "—"} />
-        <Metric label={t("metricHarness")} value={resolvedHarness ?? "—"} />
-        <Metric label={t("metricModel")} value={resolvedModel ?? "—"} />
-        <Metric label={t("metricEffort")} value={resolvedEffort ?? "—"} />
+        <Metric label="Machine" value={resolvedMachine ?? "—"} />
+        <Metric label="Harness" value={resolvedHarness ?? "—"} />
+        <Metric label="Model" value={resolvedModel ?? "—"} />
+        <Metric label="Effort" value={resolvedEffort ?? "—"} />
       </div>
     </Section>
   );

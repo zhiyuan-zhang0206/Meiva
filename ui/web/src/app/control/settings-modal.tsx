@@ -8,7 +8,6 @@ import {
   Settings2,
   X,
 } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
 
@@ -20,6 +19,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
+import { SETTINGS_TITLE } from "@/lib/shared-copy";
 import { ControlSection } from "./section";
 import { useSettledAnchorScroll } from "./anchor/anchor-scroll";
 
@@ -73,8 +73,6 @@ export function SettingsModal({
   Schedules,
   Status,
 }: SettingsModalProps) {
-  const t = useTranslations("control");
-  const tCommon = useTranslations("common");
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -96,13 +94,13 @@ export function SettingsModal({
         >
           <header className={cn("shrink-0 items-center justify-between border-b border-border px-5 py-3", FLEX)}>
             <DialogPrimitive.Title className="text-sm font-semibold">
-              {t("title")}
+              {SETTINGS_TITLE}
             </DialogPrimitive.Title>
             <DialogPrimitive.Description className="sr-only">
-              {t("modalDescription")}
+              Configure Meiva preferences, schedules, extensions, and live cluster status.
             </DialogPrimitive.Description>
             <DialogPrimitive.Close
-              aria-label={tCommon("close")}
+              aria-label="Close"
               className="rounded-md p-1.5 -mr-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="size-4" aria-hidden />
@@ -131,8 +129,6 @@ function SettingsModalBody({
   Schedules,
   Status,
 }: Omit<SettingsModalProps, "open" | "onOpenChange">) {
-  const t = useTranslations("control");
-  const ts = useTranslations("control.sections");
   const appBridge = useAppBridge();
   const [anchor, setAnchor] = useState(initialAnchor.length > 0 ? initialAnchor : "config");
   const active = panelFor(anchor);
@@ -144,20 +140,31 @@ function SettingsModalBody({
     document.getElementById(CONTROL_SCROLL_ID)?.scrollTo({ top: 0 });
   };
 
-  const label = (id: SettingsPanelId) => (id === "config" ? t("general") : ts(id));
+  const sectionLabels: Record<SettingsPanelId, string> = {
+    config: "General",
+    schedules: "Schedules",
+    status: "Status",
+    app: "App",
+  };
+  const groupLabels: Record<(typeof SETTINGS_GROUPS)[number], string> = {
+    preferences: "Preferences",
+    manage: "Manage",
+    system: "System",
+  };
+  const label = (id: SettingsPanelId) => sectionLabels[id];
   const description =
     active === "config"
-      ? t("generalDescription")
+      ? "How your agents work with you, and your everyday preferences."
       : active === "schedules"
-        ? t("schedulesDescription")
+        ? "Manage your automations and see their current status."
         : active === "status"
-          ? t("statusDescription")
+          ? "Live node hosts and the services each one answers for."
           : undefined;
 
   return (
     <div className={cn("md:flex-row", FLEX, FLEX_COL, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN)}>
       <nav
-        aria-label={t("navigation")}
+        aria-label="Settings sections"
         className="shrink-0 border-b border-border bg-muted/15 md:w-52 md:border-b-0 md:border-r"
       >
         <ScrollArea className="md:h-full" showHorizontalScrollbar>
@@ -165,7 +172,7 @@ function SettingsModalBody({
             {SETTINGS_GROUPS.map((group) => (
               <div key={group} className={cn(FLEX, "gap-1 md:block md:space-y-0.5")}>
                 <p className="hidden px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground md:block">
-                  {t(group)}
+                  {groupLabels[group]}
                 </p>
                 {panels
                   .filter((panel) => panel.group === group)

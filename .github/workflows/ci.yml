@@ -386,7 +386,7 @@ jobs:
         with:
           key: ${{ steps.durations.outputs.key }}
 
-      - name: Scan for raw CJK (locale copy trees exempt)
+      - name: Scan for raw CJK
         if: github.event_name != 'pull_request'
         run: uv run --no-sync python scripts/content_lint/lint_no_cjk.py
 

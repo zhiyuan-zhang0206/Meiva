@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { Composer } from "@/components/conversation/composer";
 import { DeployBanner } from "@/components/shell/deploy-banner";
-import { MessagesProvider } from "@/i18n/messages-provider";
 import { watchNextAssetFailures } from "@/lib/browser/system-browser";
 import { fakeBrowser } from "@/lib/browser/testing";
 import type { AgentUuid } from "@/lib/contracts/types";
@@ -19,12 +18,10 @@ function mount({
   browser = fakeBrowser({ session: {} }),
   draft = false,
   hostUploads,
-  locale = "en",
 }: {
   browser?: ReturnType<typeof fakeBrowser>;
   draft?: boolean;
   hostUploads?: HostAttachmentUpload;
-  locale?: "en" | "zh";
 } = {}) {
   const state = createDeployState("rel-first");
   const reload = vi.fn();
@@ -34,19 +31,17 @@ function mount({
     headers: path.endsWith("/legacy") ? {} : { [RELEASE_HEADER]: path.endsWith("/first") ? "rel-first" : "rel-second" },
   })) });
   const view = renderWithProviders(
-    <MessagesProvider deployLocale={locale}>
-      <DeployStateContext.Provider value={state}>
-        <DeployBanner state={state} locale={locale} reconnect={reconnect} webRelease={webRelease} reload={reload} />
-        {draft && <Composer
-          mode="idle"
-          draftAddress={agent}
-          hostUploads={hostUploads}
-          diagnostics={{ error: vi.fn(), warn: vi.fn() }}
-          onSend={vi.fn(() => Promise.resolve(true))}
-          onStop={vi.fn()}
-        />}
-      </DeployStateContext.Provider>
-    </MessagesProvider>,
+    <DeployStateContext.Provider value={state}>
+      <DeployBanner state={state} reconnect={reconnect} webRelease={webRelease} reload={reload} />
+      {draft && <Composer
+        mode="idle"
+        draftAddress={agent}
+        hostUploads={hostUploads}
+        diagnostics={{ error: vi.fn(), warn: vi.fn() }}
+        onSend={vi.fn(() => Promise.resolve(true))}
+        onStop={vi.fn()}
+      />}
+    </DeployStateContext.Provider>,
     { browser },
   );
   return {
@@ -73,10 +68,10 @@ afterEach(() => {
 });
 
 it("announces a planned update, pauses reads, and clears after reconnecting to the same release", async () => {
-  const { state, reconnect, gateway } = mount({ locale: "zh" });
+  const { state, reconnect, gateway } = mount();
   expect(screen.queryByRole("status")).toBeNull();
   act(() => state.updating());
-  expect(screen.getByRole("status").textContent).toBe("Meiva \u6b63\u5728\u66f4\u65b0\u2026");
+  expect(screen.getByRole("status").textContent).toBe("Meiva is updating…");
   expect(onlineManager.isOnline()).toBe(false);
   act(() => state.disconnected());
   expect(screen.getByRole("status").textContent).toMatch(/^Meiva/);

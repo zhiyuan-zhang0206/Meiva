@@ -2,7 +2,6 @@
 
 import { Clock, FileText } from "lucide-react";
 import type { ReactNode } from "react";
-import { useTranslations } from "next-intl";
 
 import { QuotePreview } from "./quote-preview";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -29,10 +28,9 @@ export function userPending(items: readonly PendingChatMessage[]): PendingChatMe
 }
 
 function PendingQuoteLine({ quote }: { quote: ChatQuote }) {
-  const t = useTranslations("pendingStrip");
   return (
     <div data-testid="pending-quote" data-quote-exclude className="text-[11px] text-muted-foreground">
-      <div className="truncate">{t("quoteSource", { author: quote.author })}</div>
+      <div className="truncate">{`↳ Quoted ${quote.author}:`}</div>
       <div className="text-foreground/60"><QuotePreview text={quote.text} /></div>
     </div>
   );
@@ -75,7 +73,6 @@ export function PendingStrip({
   host?: AttachmentReader;
   maxWidthCss?: string;
 }) {
-  const t = useTranslations("pendingStrip");
   const queued = userPending(items);
   const hostPrefix = host && `host-attachment:${host.agent}:`;
   const totalCount = queued.length;
@@ -94,7 +91,7 @@ export function PendingStrip({
       <div className="border-t border-border py-1">
         <div className={cn("items-center gap-1.5 font-medium", FLEX)}>
           <Clock className="size-3 shrink-0" />
-          {t("pending", { count: totalCount })}
+          {`${totalCount} pending`}
         </div>
         <ScrollArea className="mt-0.5" viewportClassName="max-h-36">
         <ul className="space-y-1.5">
@@ -133,7 +130,7 @@ export function PendingStrip({
                 {host && hostPrefix && hostImages.length > 0 ? (
                   <span className={cn("shrink-0 gap-1", FLEX)}>
                     {hostImages.map((file) => (
-                      <PendingHostImage key={file.url} host={host} id={file.url.slice(hostPrefix.length)} alt={t("imageAlt")} />
+                      <PendingHostImage key={file.url} host={host} id={file.url.slice(hostPrefix.length)} alt={"pending image"} />
                     ))}
                   </span>
                 ) : null}

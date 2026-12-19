@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { isExternalAgent, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatViewChange, type LiveChatViewState, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
@@ -23,6 +22,7 @@ import {
 import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
 import { useLiveWorkspaceTabs } from "./workspace-tabs";
+import { visibilityFailed } from "@/lib/shared-copy";
 
 const EMPTY_ROSTER: readonly LiveChatAgent[] = [];
 // How long an opened Agent the roster does not list may stay "loading" before the view says it is
@@ -41,7 +41,6 @@ export function LiveChat({ children, client, getJournal }: {
 }) {
   const [journal] = useState(getJournal);
   const queryClient = useQueryClient();
-  const t = useTranslations("agentRow");
   const viewAttempts = useRef(new Map<string, { fingerprint: string; key: string }>());
   const [pendingViewOps, setPendingViewOps] = useState<readonly PendingChatViewOp[]>([]);
   const [settledViewOverrides, setSettledViewOverrides] = useState<ReadonlyMap<string, SettledChatViewOverride>>(
@@ -245,7 +244,7 @@ export function LiveChat({ children, client, getJournal }: {
       onReadingTail,
       unhide: liveContinuing.chat_view?.hidden && liveContinuing.capabilities.set_chat_visibility
         ? () => void updateView(liveContinuing.agent, { action: "set_chat_visibility", hidden: false }).catch((error: unknown) => {
-          useStore.getState().showToast(t("visibilityFailed", { error: String(error) }));
+          useStore.getState().showToast(visibilityFailed(String(error)));
         })
         : undefined,
       workspace, attachmentUploads, hostCommands, readAttachment,
@@ -258,7 +257,7 @@ export function LiveChat({ children, client, getJournal }: {
     },
   }), [
     attachmentUploads, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, liveAgents, liveContinuing, onReadingTail,
-    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, t, updateView, workspace,
+    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

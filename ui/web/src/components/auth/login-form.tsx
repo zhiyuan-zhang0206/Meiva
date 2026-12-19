@@ -3,7 +3,6 @@
 // meiva:note
 // Login form — accepts the web login password and authenticates.
 
-import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { useAuth } from "@/lib/auth/auth-context";
@@ -11,7 +10,6 @@ import { FLEX, FLEX_COL } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
 export function LoginForm() {
-  const t = useTranslations("login");
   const { login } = useAuth();
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -23,10 +21,10 @@ export function LoginForm() {
     setError("");
     setLoading(true);
     const result = await login(password.trim());
-    if (result === "invalid-credentials") setError(t("invalidPassword"));
+    if (result === "invalid-credentials") setError("Invalid password");
     else if (result === "rate-limited")
-      setError(t("tooManyAttempts"));
-    else if (result === "network-error") setError(t("connectionFailed"));
+      setError("Too many failed attempts — try again in a few minutes");
+    else if (result === "network-error") setError("Connection failed — is the host running?");
     setLoading(false);
   };
 
@@ -37,7 +35,7 @@ export function LoginForm() {
     >
       <div className={cn("gap-2", FLEX, FLEX_COL)}>
         <label htmlFor="password" className="text-sm font-medium">
-          {t("password")}
+          {"Password"}
         </label>
         <input
           id="password"
@@ -45,7 +43,7 @@ export function LoginForm() {
           name="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder={t("password")}
+          placeholder={"Password"}
           autoComplete="off"
           enterKeyHint="go"
           disabled={loading}
@@ -62,7 +60,7 @@ export function LoginForm() {
         disabled={loading || !password.trim()}
         className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground ring-offset-background transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
       >
-        {loading ? t("signingIn") : t("signIn")}
+        {loading ? "Signing in…" : "Sign in"}
       </button>
     </form>
   );

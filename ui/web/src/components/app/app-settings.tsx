@@ -1,7 +1,6 @@
 "use client";
 
 import { Smartphone } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -18,7 +17,6 @@ import {
 export { type AppBridge, type AppUpdatePrompt, readAppBridge, useAppBridge };
 
 export function AppSettingsEntry({ bridge }: { bridge: AppBridge }) {
-  const t = useTranslations("control");
   const [failed, setFailed] = useState(false);
   return (
     <div className={cn("items-start gap-2", FLEX, FLEX_COL)}>
@@ -31,11 +29,11 @@ export function AppSettingsEntry({ bridge }: { bridge: AppBridge }) {
         }}
       >
         <Smartphone className="size-4" aria-hidden />
-        {t("appOpenSettings")}
+        {"Open app settings"}
       </Button>
       {failed ? (
         <p role="status" className="text-xs text-destructive">
-          {t("appOpenSettingsFailed")}
+          {"The app did not open its settings page."}
         </p>
       ) : null}
     </div>

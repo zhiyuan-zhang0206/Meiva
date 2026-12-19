@@ -12,7 +12,6 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
@@ -48,18 +47,9 @@ export function DisclosureChevron({ expanded }: { expanded: boolean }) {
   );
 }
 
-export function agentChatTitle(item: BackendTimelineItem): {
-  title: string;
-  titleKey: string;
-  titleValues: Record<string, string>;
-} {
-  const suffixKey = item.partial ? "timeline.streamingSuffix" : "";
+export function agentChatTitle(item: BackendTimelineItem): string {
   const suffix = item.partial ? " (streaming…)" : "";
-  return {
-    title: `Meiva${suffix}`,
-    titleKey: "agentChat",
-    titleValues: { suffixKey },
-  };
+  return `Meiva${suffix}`;
 }
 
 export function toolCallIcon(source: string | null | undefined): LucideIcon {
@@ -153,17 +143,15 @@ function ThinkingSummary({
   now: number;
   live: boolean;
 }) {
-  const t = useTranslations("timeline");
-
   let label: string;
   const startedAt = itemStartedAtMs(item);
   const duration = itemDurationMs(item);
   if (live && isLiveReasoning(item) && startedAt !== null) {
-    label = t("thinkingFor", { duration: formatDuration(Math.max(0, now - startedAt)) });
+    label = `Thinking for ${formatDuration(Math.max(0, now - startedAt))}`;
   } else if (duration !== null) {
-    label = t("thoughtFor", { duration: formatDuration(duration) });
+    label = `Thought for ${formatDuration(duration)}`;
   } else {
-    label = item.hostWorkTurn && !item.partial ? t("thought") : t("thinking");
+    label = item.hostWorkTurn && !item.partial ? "Thought" : "Thinking";
   }
 
   return (
@@ -183,7 +171,6 @@ function CodeSummary({
   now: number;
   live: boolean;
 }) {
-  const t = useTranslations("timeline");
   const isExternalTool = Boolean(item.source && item.source !== "execute_code");
   const { calls } = summarizeCode(isExternalTool ? null : item.sdk_calls);
 
@@ -191,13 +178,13 @@ function CodeSummary({
   const startedAt = itemStartedAtMs(item);
   const duration = itemDurationMs(item);
   if (live && isLiveCode(item) && startedAt !== null) {
-    timing = t("writingToolCallFor", { duration: formatDuration(Math.max(0, now - startedAt)) });
+    timing = `Writing tool call for ${formatDuration(Math.max(0, now - startedAt))}`;
   } else if (duration !== null) {
-    timing = t("wroteToolCallFor", { duration: formatDuration(duration) });
+    timing = `Wrote tool call for ${formatDuration(duration)}`;
   }
 
   if (timing === null && item.hostWorkTurn) {
-    timing = t(item.partial ? "writingToolCall" : "wroteToolCall");
+    timing = item.partial ? "Writing tool call" : "Wrote tool call";
   }
 
   if (isExternalTool) {
@@ -227,7 +214,7 @@ function CodeSummary({
             ))}
           </>
         ) : (
-          timing ?? t("toolCall")
+          timing ?? "Tool call"
         )}
       </span>
     </>
@@ -252,19 +239,18 @@ function OutputSummary({
   now: number;
   live: boolean;
 }) {
-  const t = useTranslations("timeline");
   const startedAt = itemStartedAtMs(item);
   const duration = itemDurationMs(item);
   let ran: string | null = null;
   if (duration !== null) {
-    ran = t("ranIn", { duration: formatDuration(duration) });
+    ran = `Ran in ${formatDuration(duration)}`;
   } else if (live && isLiveExecution(item) && startedAt !== null) {
-    ran = t("runningFor", { duration: formatDuration(Math.max(0, now - startedAt)) });
+    ran = `Running for ${formatDuration(Math.max(0, now - startedAt))}`;
   }
   return (
     <>
       <Terminal className="size-3.5 shrink-0" />
-      <span className={cn(DISCLOSURE_TITLE_CLS, "tabular-nums")}>{ran ?? t(item.hostWorkTurn?.active && item.partial ? "running" : "output")}</span>
+      <span className={cn(DISCLOSURE_TITLE_CLS, "tabular-nums")}>{ran ?? (item.hostWorkTurn?.active && item.partial ? "Running" : "Output")}</span>
     </>
   );
 }

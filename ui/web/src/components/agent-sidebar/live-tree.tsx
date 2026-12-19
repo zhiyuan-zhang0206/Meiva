@@ -5,7 +5,6 @@ import type { ReactNode } from "react";
 
 import * as Popover from "@radix-ui/react-popover";
 import { Eye, EyeOff, Mail } from "lucide-react";
-import { useTranslations } from "next-intl";
 
 import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
@@ -22,6 +21,7 @@ import { cn } from "@/lib/format/utils";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
+import { STATUS_MANUAL_UNREAD, STATUS_UNREAD, STATUS_WORKING, visibilityFailed } from "@/lib/shared-copy";
 
 interface LiveNode {
   readonly link: LiveConversationLink;
@@ -78,7 +78,6 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   depth: number;
   renderChild: (node: LiveNode, depth: number) => React.ReactNode;
 }) {
-  const t = useTranslations("agentRow");
   const updateView = useLiveChatView()?.updateView;
   const showToast = useStore((s) => s.showToast);
   const link = node.link;
@@ -91,17 +90,17 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const mayHide = view && link.capabilities?.set_chat_visibility;
   const mayMark = view && link.capabilities?.mark_chat_unread;
   const hasUnread = view?.unread ?? false;
-  const unreadLabel = view?.manual_unread_revision ? t("statusManualUnread") : t("statusUnread");
+  const unreadLabel = view?.manual_unread_revision ? STATUS_MANUAL_UNREAD : STATUS_UNREAD;
   async function change(change: LiveChatViewChange) {
     if (!updateView) return;
     try {
       await updateView(link.agent, change);
     } catch (error: unknown) {
       showToast(change.action === "set_chat_visibility"
-        ? t("visibilityFailed", { error: String(error) })
+        ? visibilityFailed(String(error))
         : change.action === "clear_chat_unread"
-          ? t("clearUnreadFailed")
-          : t("markUnreadFailed"));
+          ? "Could not clear the unread mark"
+          : "Could not mark as unread");
     }
   }
   return (
@@ -129,7 +128,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                     <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>
                       {label}
                     </span>
-                    {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
+                    {working ? <span className="sr-only">{STATUS_WORKING}</span> : null}
                   </button>
                   {onInspectActivity && (
                     <RowActivity agent={{
@@ -158,12 +157,12 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
           <ContextMenuContent>
             {mayMark && (
               <ContextMenuItem onSelect={() => void change({ action: "mark_chat_unread" })}>
-                <Mail /> {t("menuMarkUnread")}
+                <Mail /> {"Mark as unread"}
               </ContextMenuItem>
             )}
             {mayHide && (
               <ContextMenuItem onSelect={() => void change({ action: "set_chat_visibility", hidden: !view.hidden })}>
-                {view.hidden ? <Eye /> : <EyeOff />} {view.hidden ? t("unhide") : t("hide")}
+                {view.hidden ? <Eye /> : <EyeOff />} {view.hidden ? "Unhide" : "Hide"}
               </ContextMenuItem>
             )}
           </ContextMenuContent>

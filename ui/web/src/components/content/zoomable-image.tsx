@@ -1,7 +1,6 @@
 "use client";
 
 import { X } from "lucide-react";
-import { useTranslations } from "next-intl";
 import type { ComponentPropsWithoutRef, ReactNode, RefObject } from "react";
 import {
   createContext,
@@ -136,7 +135,6 @@ function ImageLightbox({
   alt: string;
   triggerRef: RefObject<HTMLElement | null>;
 }) {
-  const t = useTranslations("common");
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -165,14 +163,14 @@ function ImageLightbox({
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
-      aria-label={alt || t("openImage")}
+      aria-label={alt || "Open image"}
       data-testid="image-lightbox"
       tabIndex={-1}
       className={cn("fixed inset-0 z-50 items-center justify-center p-4 outline-none", FLEX)}
     >
       <button
         type="button"
-        aria-label={t("closeImage")}
+        aria-label={"Close image"}
         data-testid="image-lightbox-backdrop"
         onClick={(event) => {
           event.stopPropagation();
@@ -190,7 +188,7 @@ function ImageLightbox({
       </div>
       <button
         type="button"
-        aria-label={t("closeImage")}
+        aria-label={"Close image"}
         data-testid="image-lightbox-close"
         onClick={(event) => {
           event.stopPropagation();
@@ -221,7 +219,6 @@ export function ZoomableImage({
   buttonClassName?: string;
   overlay?: ReactNode;
 }) {
-  const t = useTranslations("common");
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -232,7 +229,7 @@ export function ZoomableImage({
         ref={buttonRef}
         type="button"
         onClick={() => setOpen(true)}
-        aria-label={alt || t("openImage")}
+        aria-label={alt || "Open image"}
         data-testid="zoomable-image"
         className={cn(
           "relative block cursor-zoom-in rounded border-0 bg-transparent p-0",

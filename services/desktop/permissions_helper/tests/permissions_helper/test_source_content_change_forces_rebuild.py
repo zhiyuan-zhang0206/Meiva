@@ -46,24 +46,6 @@ def test_source_content_change_forces_rebuild(
     assert not any(c[0] == "swiftc" for c in recorded_argvs(recorded))
 
 
-def test_locale_content_change_forces_rebuild(
-    tmp_path: Path,
-) -> None:
-    from services.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=True)
-    recorded, env = fake_tools(bundle)
-    write_current_build_state(bundle.app, bundle.source_hash())
-    locale_file = bundle.sources.locales / "en.lproj" / "Localizable.strings"
-    locale_file.write_text('"panel.title" = "Changed";')
-
-    before = (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes()
-    with pytest.raises(RuntimeError, match="still in use"):
-        lifecycle.build_and_sign(destination=None, env=env)
-    assert (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes() == before
-    assert not any(c[0] == "swiftc" for c in recorded_argvs(recorded))
-
-
 def test_entitlements_content_change_forces_rebuild(
     tmp_path: Path,
 ) -> None:
@@ -79,24 +61,6 @@ def test_entitlements_content_change_forces_rebuild(
         lifecycle.build_and_sign(destination=None, env=env)
     assert (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes() == before
     assert not any(c[0] == "swiftc" for c in recorded_argvs(recorded))
-
-
-def test_build_copies_locale_resources_into_the_bundle(
-    tmp_path: Path,
-) -> None:
-    from services.desktop.permissions_helper import lifecycle
-
-    bundle = stage_bundle(tmp_path, exe_present=False)
-    _, env = fake_tools(bundle)
-
-    assert lifecycle.build_and_sign(destination=None, env=env) == (bundle.app, True)
-    for language in ("en", "zh-Hans"):
-        source = bundle.sources.locales / (language + ".lproj") / "Localizable.strings"
-        copied = (
-            bundle.app / "Contents" / "Resources" / (language + ".lproj") / "Localizable.strings"
-        )
-        assert copied.is_file()
-        assert copied.read_text() == source.read_text()
 
 
 def test_missing_build_state_forces_rebuild(

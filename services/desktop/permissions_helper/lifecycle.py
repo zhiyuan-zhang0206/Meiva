@@ -46,7 +46,6 @@ INFO_PLIST = _SERVICE_DIR / "helper" / "Info.plist"
 # helper-spawned `osascript`/AE children; without it the request dies as
 # -1712/-609 before any prompt can appear.
 ENTITLEMENTS = _SERVICE_DIR / "helper" / "helper.entitlements"
-LOCALES = _SERVICE_DIR / "helper" / "locales"
 _DESIGNATED_REQUIREMENT_RE = re.compile(r"^(?:# )?designated => (.+)$", re.MULTILINE)
 
 # meiva:note
@@ -83,7 +82,6 @@ class HelperSources:
     source: Path = SOURCE
     info_plist: Path = INFO_PLIST
     entitlements: Path = ENTITLEMENTS
-    locales: Path = LOCALES
 
 
 _DEFAULT_SOURCES = HelperSources()
@@ -166,8 +164,6 @@ def source_content_hash(sources: HelperSources = _DEFAULT_SOURCES) -> str:
     digest.update(sources.source.read_bytes())
     digest.update(sources.info_plist.read_bytes())
     digest.update(sources.entitlements.read_bytes())
-    for path in sorted(p for p in sources.locales.rglob("*") if p.is_file()):
-        digest.update(path.relative_to(sources.locales).as_posix().encode() + path.read_bytes())
     # A signing-policy change is a new artifact, never an in-place re-sign.
     digest.update(" ".join(hardened_runtime.SIGNING_OPTIONS).encode())
     digest.update(signing_identity.policy().encode())
@@ -301,8 +297,6 @@ def build_and_sign(*, destination: Path | None, env: BuildEnv) -> tuple[Path, bo
     )
     exe.write_bytes(binary.read_bytes())
     exe.chmod(0o755)
-    for lproj in sorted(env.sources.locales.glob("*.lproj")):
-        shutil.copytree(lproj, app / "Contents" / "Resources" / lproj.name, dirs_exist_ok=True)
 
     run_tool(
         signing_identity.sign_arguments(
