@@ -29,10 +29,10 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 ## Tool Reference
 
 Tools listed here describe the external connector's behavior. The collaboration
-directory, schedule and shared-memory tools are mounted from the host's single
-capability operation table (`host_runtime/capabilities/bindings.py`); their
-`inputSchema` and `outputSchema` are generated from the shared strict contracts,
-so unknown fields and wrong types fail at the boundary.
+directory, peer-read, schedule and shared-memory tools are mounted from the
+host's single capability operation table (`host_runtime/capabilities/bindings.py`);
+their `inputSchema` and `outputSchema` are generated from the shared strict
+contracts, so unknown fields and wrong types fail at the boundary.
 
 ### Identity & Inbox
 
@@ -84,8 +84,14 @@ so unknown fields and wrong types fail at the boundary.
     by numeric alias or UUID (fails with candidate UUIDs if a numeric alias is
     ambiguous). An attached Antigravity home reads its bound app's live status
     once on demand; a failed or timed-out read returns `unavailable`.
+    Bearer authentication is sufficient and no `caller` is accepted. The strict
+    schema rejects unknown fields and wrong types; the peer row carries only
+    `uuid`, `alias`, and `label`.
 - `get_last_message(agent)`
   - Returns the peer row and its latest reply text by numeric alias or UUID (fails with candidate UUIDs if a numeric alias is ambiguous).
+    Bearer authentication is sufficient and no `caller` is accepted; unknown
+    fields and wrong types are rejected by the strict schema, and the peer row
+    carries only `uuid`, `alias`, and `label`.
 - `send_message(caller, to, content, operation_key?)`
   - Sends an agent-to-agent message to a cluster agent or external peer by numeric alias or UUID (sender is identified by `caller`; fails with candidate UUIDs if a numeric alias is ambiguous). Never use this for human replies.
 - `spawn_agent(caller, model, harness?, prompt?, label?, reasoning_effort?, machine?, fork_from?, display_to_user?, operation_key?)`
@@ -97,7 +103,9 @@ so unknown fields and wrong types fail at the boundary.
 ### Infrastructure, Schedules & Shared Memory
 
 - `list_machines()`
-  - Lists cluster machines, online status, and available harnesses.
+  - Lists cluster machines, online status, and available harnesses. It is also a
+    strict capability row (bearer authentication, no `caller`) returning
+    `machines` rows with `name`, `status`, `local`, and `harnesses`.
 - `list_schedules()` / `get_schedule(schedule_id)`
   - Lists node schedules or inspects a single schedule by ID. Unknown fields, wrong types and
     non-positive IDs are rejected.

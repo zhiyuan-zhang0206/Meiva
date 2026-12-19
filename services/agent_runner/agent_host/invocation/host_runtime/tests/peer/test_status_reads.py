@@ -33,12 +33,12 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
 )
 from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import (
+    read_peer_status,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AgyProviderStatus,
     AttachedRunStatusReader,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.external_mcp_ops import (
-    cluster_get_status,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wire import AGENT_CALL
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import AgentPeerCalls
@@ -243,9 +243,9 @@ def _unexpected_running(_agent: UUID) -> int | None:
     raise AssertionError("a remote status read must not inspect local turns")
 
 
-async def test_cluster_get_status_without_agent_calls_returns_unavailable() -> None:
+async def test_read_peer_status_without_agent_calls_returns_unavailable() -> None:
     assert (
-        await cluster_get_status(
+        await read_peer_status(
             cluster_uuid=OTHER_AGENT,
             host_node="air",
             local_node="mini",
@@ -260,7 +260,7 @@ async def test_cluster_get_status_without_agent_calls_returns_unavailable() -> N
     "failure",
     [PeerHTTPStatusError(422), ConnectionError("peer exchange failed")],
 )
-async def test_cluster_get_status_maps_failed_remote_status_to_unavailable(
+async def test_read_peer_status_maps_failed_remote_status_to_unavailable(
     tmp_path: Path, failure: Exception
 ) -> None:
     ingress = _node(tmp_path / "source", "mini", "air")
@@ -278,7 +278,7 @@ async def test_cluster_get_status_maps_failed_remote_status_to_unavailable(
         read_attached_status=_no_attached_status,
     )
     assert (
-        await cluster_get_status(
+        await read_peer_status(
             cluster_uuid=OTHER_AGENT,
             host_node="air",
             local_node="mini",

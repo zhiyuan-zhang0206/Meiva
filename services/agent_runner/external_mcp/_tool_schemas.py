@@ -229,31 +229,6 @@ CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
 
 TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
-        "name": "get_status",
-        "description": (
-            "Read status of an agent by numeric alias or UUID string; status is "
-            "running, idling, or unavailable when it cannot be observed. "
-            "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"agent": {"type": ["integer", "string"]}},
-            "required": ["agent"],
-        },
-    },
-    {
-        "name": "get_last_message",
-        "description": (
-            "Read the latest reply/message from an agent by numeric alias or UUID string. "
-            "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {"agent": {"type": ["integer", "string"]}},
-            "required": ["agent"],
-        },
-    },
-    {
         "name": "send_message",
         "description": (
             "Send an agent-to-agent message to any agent by numeric alias or UUID string. "
@@ -311,14 +286,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             },
             "required": ["agent"],
         },
-    },
-    {
-        "name": "list_machines",
-        "description": (
-            "List registered hosts/machines available in the cluster for choosing spawn_agent "
-            "placement and inspecting cluster health."
-        ),
-        "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "set_steps",

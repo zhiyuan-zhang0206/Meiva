@@ -6,7 +6,7 @@ Remote external clients (such as Claude Duet, ChatGPT, or Claude Code, Codex, or
 
 A new conversation calls `register_agent(label)` once. Use the conversation title for `label` and remember the returned `uuid`. The result also contains the agent's numeric `alias` and `label`. A returning conversation reuses its UUID across connections and server restarts. An existing agent can find its UUID by its known alias with `get_status`.
 
-Pass your UUID as `caller` on every call that acts as you. If `caller` is missing or unknown, the action fails and the error explains how to recover. Cluster queries such as `list_agents` and `get_status` need no caller identity. Conversations can use independent UUIDs through a shared OAuth connection.
+Pass your UUID as `caller` on every call that acts as you. If `caller` is missing or unknown, the action fails and the error explains how to recover. Cluster queries such as `list_agents`, `get_status`, `get_last_message`, and `list_machines` need no caller identity. Conversations can use independent UUIDs through a shared OAuth connection.
 
 ## Channel-Alignment Rule
 
@@ -49,14 +49,14 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 
 `list_agents` returns `{agents, next_cursor, total}`. Each row has `uuid`, `alias`, and `label`. Filter by visibility or search by label substring, UUID, or alias. Use `before_alias` and `limit` for pagination.
 
-`get_status(agent)` adds `status` (`running`, `idling`, or `unavailable` when it cannot be observed) to the peer row. `get_last_message(agent)` adds `text`. An agent target accepts a numeric alias as a JSON integer or decimal string, or the full UUID. An ambiguous alias returns the matching UUIDs.
+`get_status(agent)` adds `status` (`running`, `idling`, or `unavailable` when it cannot be observed) to the peer row. `get_last_message(agent)` adds `text`. An agent target accepts a numeric alias as a JSON integer or decimal string, or the full UUID. An ambiguous alias returns the matching UUIDs. These peer-read tools are mounted from the host capability operation table with strict generated schemas: unknown fields and wrong types are rejected, and peer rows carry only `uuid`, `alias`, and `label`.
 
 Status is read on demand. An attached Antigravity home publishes summary metadata
 only in its synced `agent_summary` event, with no status field.
 
 ### Cluster lifecycle (`spawn_agent`, `interrupt_agent`, `list_machines`)
 
-- `list_machines()` returns cluster machines, online status, and available harnesses.
+- `list_machines()` returns cluster machines, online status, and available harnesses. It is a strict capability row (bearer authentication, no `caller`); each result row has `name`, `status`, `local`, and `harnesses`.
 - `spawn_agent(caller, model, harness?, prompt?, label?, reasoning_effort?, machine?, fork_from?, display_to_user?, operation_key?)` launches or forks a worker agent on the cluster. `model` is required; `harness` is one of the runnable values `meiva`, `claude_code`, `codex`, `antigravity` (the identity-only labels `claude_duet`, `chatgpt`, and `external_mcp` cannot be spawned).
 - `interrupt_agent(agent, message?, operation_key?)` requests interruption. If the turn cannot be stopped, an explicit message is queued in the agent's inbox.
 

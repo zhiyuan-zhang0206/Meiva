@@ -1,15 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AbstractContextManager
 from hashlib import sha256
-from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
-
-from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
@@ -18,147 +13,17 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from base.agents.incarnation.host_sdk import (
-    AgentLastMessageRead,
-    AgentStatusRead,
-    InterruptAgent,
-    ReadAgentLastMessage,
-    ReadAgentStatus,
-    SpawnAgent,
-)
+from base.agents.incarnation.host_sdk import InterruptAgent, SpawnAgent
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import (
-    AgentRunStatus,
-    AttachedRunStatus,
-    agent_run_status_from_attached,
-)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 
 from ...birth import ManagedBirthService
-from ...host_db import (
-    read_all_peer_cursors,
-    read_cluster_agent_summaries,
-)
 from ...peer.agent_calls import NODE_CALLER, AgentPeerCalls
-from ...peer.host_status import HostStatusPeer
-
-_log = logging.getLogger(__name__)
-_RAW_JSON = TypeAdapter(object)
 
 
 def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
     return f"{prefix}:{allocate_uuid()}"
-
-
-async def list_machines_snapshot(
-    *,
-    writes: HostLocalWrites,
-    open_db: Callable[[], AbstractContextManager[Connection]],
-    local_node: str,
-    available_harnesses: tuple[str, ...],
-    peer_status: HostStatusPeer | None,
-) -> list[dict[str, object]]:
-    def _read() -> tuple[list[str], dict[str, bool], dict[str, set[str]]]:
-        nodes = sorted(writes.node.known_hosts)
-        with open_db() as conn:
-            cursors = {
-                host: cursor.reachable for host, cursor in read_all_peer_cursors(conn).items()
-            }
-            harnesses_by_host: dict[str, set[str]] = {}
-            for summary in read_cluster_agent_summaries(conn):
-                if summary.harness:
-                    harnesses_by_host.setdefault(summary.host, set()).add(summary.harness)
-        return nodes, cursors, harnesses_by_host
-
-    nodes, cursors, harnesses_by_host = await asyncio.to_thread(_read)
-    if local_node not in nodes:
-        nodes.insert(0, local_node)
-    out: list[dict[str, object]] = []
-    for node_id in nodes:
-        if node_id == local_node:
-            out.append(
-                {
-                    "name": node_id,
-                    "status": "online",
-                    "local": True,
-                    "harnesses": list(available_harnesses),
-                }
-            )
-            continue
-        status = "unknown"
-        if peer_status is not None and node_id in peer_status.endpoints:
-            obs = await peer_status.observe(node_id)
-            status = (
-                "online"
-                if obs.state == "responding"
-                else "offline"
-                if obs.state == "unavailable"
-                else "unknown"
-            )
-        elif node_id in cursors:
-            status = "online" if cursors[node_id] else "offline"
-        out.append(
-            {
-                "name": node_id,
-                "status": status,
-                "local": False,
-                "harnesses": sorted(harnesses_by_host.get(node_id, set())),
-            }
-        )
-    return out
-
-
-async def cluster_get_status(
-    *,
-    cluster_uuid: UUID,
-    host_node: str | None,
-    local_node: str,
-    read_running: Callable[[UUID], int | None],
-    read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None = None,
-    agent_calls: AgentPeerCalls | None,
-) -> AgentRunStatus:
-    if host_node == local_node or host_node is None:
-        if read_attached is not None:
-            attached = await read_attached(cluster_uuid)
-            if attached is not None:
-                return agent_run_status_from_attached(attached)
-        running = await asyncio.to_thread(read_running, cluster_uuid)
-        return "running" if running is not None else "idling"
-    if agent_calls is not None:
-        try:
-            res = await agent_calls.call(
-                NODE_CALLER, cluster_uuid, ReadAgentStatus(target=cluster_uuid)
-            )
-        except PermissionError:
-            raise
-        except (OSError, ValueError, NotCurrentHostError) as error:
-            _log.debug("Remote Agent status unavailable (%s)", type(error).__name__)
-            return "unavailable"
-        if isinstance(res, AgentStatusRead):
-            return res.status
-    return "unavailable"
-
-
-async def cluster_get_last_message(
-    *,
-    cluster_uuid: UUID,
-    host_node: str | None,
-    local_node: str,
-    turns: HostTurnExecutor,
-    agent_calls: AgentPeerCalls | None,
-) -> str | None:
-    if host_node == local_node or host_node is None:
-        return await turns.read_latest_reply(cluster_uuid, authorize=lambda _state: None)
-    if agent_calls is not None:
-        res = await agent_calls.call(
-            NODE_CALLER, cluster_uuid, ReadAgentLastMessage(target=cluster_uuid)
-        )
-        if isinstance(res, AgentLastMessageRead):
-            return res.text
-    raise RuntimeError(
-        f"Cannot read remote last message on {host_node}: peer agent calls unavailable"
-    )
 
 
 class HostDeliverFn(Protocol):

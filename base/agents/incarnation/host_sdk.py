@@ -47,6 +47,7 @@ from base.api_contracts.agent_roster import (
 )
 from base.api_contracts.ask import AskBatch
 from base.api_contracts.live_chat import AgentRunStatus
+from base.api_contracts.peer_capability import AgentMessageRow, AgentStatusRow
 from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.api_contracts.schedule_capability import ScheduleOperation
 from base.api_contracts.user_delivery import (
@@ -307,14 +308,6 @@ class InterruptAgent(_Wire):
 
 
 type HostAgentCall = ReadAgentStatus | ReadAgentLastMessage | InterruptAgent
-
-
-class AgentStatusRow(AgentDirectoryRow):
-    status: AgentRunStatus
-
-
-class AgentMessageRow(AgentDirectoryRow):
-    text: str | None
 
 
 def _missing(value: object) -> bool:

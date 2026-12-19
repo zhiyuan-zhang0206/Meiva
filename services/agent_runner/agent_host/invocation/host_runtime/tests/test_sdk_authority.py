@@ -241,6 +241,39 @@ def _sdk_test_bridge(
     )
 
 
+async def _assert_peer_read_grants_before_bridge(
+    sdk: HostSDKServer,
+    claim: HostTurnInput,
+    home: Path,
+    caller: asyncio.subprocess.Process,
+) -> None:
+    for grant in ("agents", "agents.list_agents"):
+        with sdk.register_native_child(claim, home, caller.pid, disabled=(grant,)):
+            await _reject_unauthorized(caller, b"list")
+    for grant, action in (
+        ("agents.get_status", b"status"),
+        ("agents.get_last_message", b"last"),
+    ):
+        with sdk.register_native_child(claim, home, caller.pid, disabled=(grant,)):
+            await _reject_unauthorized(caller, action)
+
+
+async def _assert_peer_read_grants_with_bridge(
+    sdk: HostSDKServer,
+    claim: HostTurnInput,
+    home: Path,
+    caller: asyncio.subprocess.Process,
+) -> None:
+    with sdk.register_native_child(claim, home, caller.pid, disabled=("agents.get_status",)):
+        await _reject_unauthorized(caller, b"status")
+        assert await _request(caller, b"last") == "None"
+    disabled = ("agents.get_last_message", "agents.interrupt")
+    with sdk.register_native_child(claim, home, caller.pid, disabled=disabled):
+        assert await _request(caller, b"status") == "running"
+        await _reject_unauthorized(caller, b"last")
+        await _reject_unauthorized(caller, b"interrupt")
+
+
 async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_methods(
     tmp_path: Path,
 ) -> None:
@@ -284,7 +317,7 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
             )
             launch = sdk.tools(claim, configs)
-            assert "list_agents" not in launch.peer_tools
+            assert not {"list_agents", "get_status", "get_last_message"} & set(launch.peer_tools)
             with launch.register(caller.pid):
                 assert (await _request(caller, b"list")).endswith("cluster_unavailable")
                 for wire in (
@@ -295,20 +328,14 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                         "result": "refused",
                         "reason": "unavailable",
                     }
-                assert await _request(caller, b"status") == "running"
-                assert await _request(caller, b"last") == "None"
-            for grant in ("agents", "agents.list_agents"):
-                with sdk.register_native_child(claim, home, caller.pid, disabled=(grant,)):
-                    await _reject_unauthorized(caller, b"list")
-            disabled = ("agents.get_last_message", "agents.interrupt")
-            with sdk.register_native_child(claim, home, caller.pid, disabled=disabled):
-                assert await _request(caller, b"status") == "running"
-                await _reject_unauthorized(caller, b"last")
-                await _reject_unauthorized(caller, b"interrupt")
+                assert (await _request(caller, b"status")).endswith("unavailable")
+                assert (await _request(caller, b"last")).endswith("unavailable")
+            await _assert_peer_read_grants_before_bridge(sdk, claim, home, caller)
             bridge = _sdk_test_bridge(home, writes, turns, aliases)
             sdk.register_external_bridge(bridge)
             launch = sdk.tools(claim, configs)
             assert launch.peer_tools.count("list_agents") == 1
+            assert {"get_status", "get_last_message"} <= set(launch.peer_tools)
             with launch.register(caller.pid):
                 for wire in (
                     b'{"action":"schedule_reserve","target":42}',
@@ -318,6 +345,10 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                         "result": "refused",
                         "reason": "unauthorized",
                     }
+                assert await _request(caller, b"status") == "running"
+                assert await _request(caller, b"last") == "None"
+            await _assert_peer_read_grants_with_bridge(sdk, claim, home, caller)
+            with launch.register(caller.pid):
                 await _assert_mounted_directory(bridge, caller, aliases)
     finally:
         _ = processing.cancel()
@@ -365,6 +396,8 @@ async def _assert_mounted_directory(
     bridge.aliases = LegacyAgentAliases(aliases.by_alias, _HandoffOnRead(bridge.writes))
     assert (await _request(caller, b"list")).endswith("unavailable")
     assert (await _request(caller, b"list")).endswith("unavailable")
+    assert (await _request(caller, b"status")).endswith("unavailable")
+    assert (await _request(caller, b"last")).endswith("unavailable")
 
 
 def _pair_directory_identity(writes: HostLocalWrites) -> None:
