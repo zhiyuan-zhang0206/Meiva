@@ -1,13 +1,14 @@
 """External-harness record follower and projection reader (step 9, part 2a).
 
 The CLI record is the truth for an external turn. `follow_external_record` scans a session record
-and writes its input-bearing turns into the projected-turn cache. `ExternalRecordReader` answers
-reply, work and input-timestamp reads for a projected turn identity from the same record.
+once and writes its input-bearing turns into the projected-turn cache. `ExternalRecordReader`
+answers reply, work and input-timestamp reads for a projected turn identity from the same parsed
+record context, resolving work and timestamps per turn from its primary input.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -18,58 +19,50 @@ from base.agents.history.runtime_locators import RecordHarness
 from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn_projection import (
-    ProjectedTurn,
     ProjectedTurnEvidence,
     ProjectedTurnQuery,
-    ProjectedTurnResult,
-    ProjectedTurnStatus,
-    ProjectionFollow,
-    RecordScan,
-    persist_record_scan,
-    read_inbox_operation_ids,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    ProjectedTurn,
+    ProjectedTurnStatus,
+    ProjectionFollow,
+    ProjectionGap,
+    RecordScan,
     TurnObservation,
     projection_gap,
 )
-from services.agent_runner.agent_host.invocation.provider.agy_projection import (
+from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyRecordAnalysis,
-    AgyTurn,
-    agy_evidence,
-    agy_turn_for_identity,
+    AgyTerminalReason,
+    agy_record_signature,
     analyze_agy_record,
+    read_agy_turn_input_timestamp,
+    read_agy_turn_reply_blocks,
+    read_agy_turn_reply_with_work,
     scan_agy_record,
 )
-from services.agent_runner.agent_host.invocation.provider.agy_record import (
-    AgyHostRecord,
-    read_agy_input_timestamp,
-    read_agy_reply_blocks,
-    read_agy_reply_with_work,
-)
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
-    ClaudeHostRecord,
     ClaudeHostRecordError,
     ClaudeRecordContext,
-    claude_turn_evidence,
-    claude_turn_for_identity,
+    claude_record_signature,
     load_claude_context,
-    read_claude_input_timestamp,
-    read_claude_reply_with_work,
-    read_host_reply,
+    read_claude_turn_input_timestamp,
+    read_claude_turn_reply,
+    read_claude_turn_reply_with_work,
     scan_claude_record,
 )
-from services.agent_runner.agent_host.invocation.provider.codex_projection import (
+from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexRecordAnalysis,
     analyze_codex_record,
-    codex_turn_evidence,
-    codex_turn_for_identity,
+    codex_record_signature,
+    read_codex_turn_input_timestamp,
+    read_codex_turn_reply,
+    read_codex_turn_reply_with_work,
     scan_codex_record,
 )
-from services.agent_runner.agent_host.invocation.provider.codex_record import (
-    CodexHostRecord,
-    read_codex_host_reply,
-    read_codex_input_timestamp,
-    read_codex_reply_with_work,
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    persist_record_scan,
+    read_inbox_operation_ids,
 )
 
 from .reply import public_reply, public_reply_blocks
@@ -111,15 +104,15 @@ def _claude_workspace(source: ExternalRecordSource) -> Path:
     return source.workspace
 
 
-def scan_external_record(
+def _scan_source(
     source: ExternalRecordSource,
     session_id: str,
     input_keys: Sequence[str],
     *,
     now: datetime,
-    writer_alive: bool = False,
-) -> RecordScan:
-    """Read one session's record into closed input-bearing turns and CLI-origin turns."""
+    writer_alive: bool,
+    live_stop_reasons: Mapping[str, AgyTerminalReason] | None,
+) -> tuple[object | None, RecordScan]:
     keys = tuple(dict.fromkeys(input_keys))
     match source.harness:
         case "claude_code":
@@ -146,7 +139,97 @@ def scan_external_record(
                 keys,
                 now=now,
                 writer_alive=writer_alive,
+                live_stop_reasons=live_stop_reasons,
             )
+
+
+def scan_external_record(
+    source: ExternalRecordSource,
+    session_id: str,
+    input_keys: Sequence[str],
+    *,
+    now: datetime,
+    writer_alive: bool = False,
+    live_stop_reasons: Mapping[str, AgyTerminalReason] | None = None,
+) -> RecordScan:
+    """Read one session's record into closed input-bearing turns and record gaps."""
+    return _scan_source(
+        source,
+        session_id,
+        input_keys,
+        now=now,
+        writer_alive=writer_alive,
+        live_stop_reasons=live_stop_reasons,
+    )[1]
+
+
+def _read_work(
+    context: object,
+    provider_turn_id: str,
+    input_key: str,
+    mode: ReplyMode | None,
+) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+    match context:
+        case ClaudeRecordContext():
+            return read_claude_turn_reply_with_work(
+                context, provider_turn_id, input_key, public_text=_public_text(mode)
+            )
+        case CodexRecordAnalysis():
+            return read_codex_turn_reply_with_work(
+                context, provider_turn_id, input_key, public_text=_public_text(mode)
+            )
+        case AgyRecordAnalysis():
+            return read_agy_turn_reply_with_work(
+                context,
+                provider_turn_id,
+                input_key,
+                project_reply=(
+                    (lambda blocks: public_reply_blocks(blocks, mode))
+                    if mode is not None
+                    else (lambda _blocks: None)
+                ),
+            )
+        case _:
+            raise ValueError("Unsupported projected record context")
+
+
+def collect_external_work(
+    source: ExternalRecordSource,
+    context: object | None,
+    turns: Sequence[TurnObservation],
+    operations: Mapping[str, int],
+    now: datetime,
+    *,
+    read_work: Callable[..., tuple[str | None, tuple[TimelineItem, ...]] | None] = _read_work,
+) -> tuple[dict[str, tuple[TimelineItem, ...]], list[ProjectionGap]]:
+    work_steps: dict[str, tuple[TimelineItem, ...]] = {}
+    gaps: list[ProjectionGap] = []
+    for observed in turns:
+        if (
+            context is None
+            or not observed.input_keys
+            or observed.status is not ProjectedTurnStatus.COMPLETED
+            or any(key not in operations for key in observed.input_keys)
+        ):
+            continue
+        try:
+            replay = read_work(
+                context, observed.result.provider_turn_id, observed.input_keys[0], None
+            )
+        except (OSError, RuntimeError, TypeError, ValueError) as error:
+            gaps.append(
+                projection_gap(
+                    source.harness,
+                    observed.result.session_id,
+                    f"work:{observed.turn_key}",
+                    f"{type(error).__name__}: {error}",
+                    now,
+                )
+            )
+            continue
+        if replay is not None:
+            work_steps[observed.turn_key] = replay[1]
+    return work_steps, gaps
 
 
 def follow_external_record(
@@ -157,64 +240,33 @@ def follow_external_record(
     now: datetime,
     writer_alive: bool = False,
     rebuild: bool = False,
+    live_stop_reasons: Mapping[str, AgyTerminalReason] | None = None,
 ) -> ProjectionFollow:
     """Project the closed turns of one external session into the projected-turn store."""
     operations = read_inbox_operation_ids(conn)
-    scan = scan_external_record(
+    context, scan = _scan_source(
         source,
         session_id,
         tuple(operations),
         now=now,
         writer_alive=writer_alive,
+        live_stop_reasons=live_stop_reasons,
     )
-    reader = ExternalRecordReader(conn, {source.harness: source})
-    work_steps: dict[str, tuple[TimelineItem, ...]] = {}
-    gaps = list(scan.gaps)
-    turns: list[TurnObservation] = []
-    for observed in scan.turns:
-        if not observed.input_keys or observed.status is not ProjectedTurnStatus.COMPLETED:
-            turns.append(observed)
-            continue
-        if any(key not in operations for key in observed.input_keys):
-            turns.append(observed)
-            continue
-        pairs = tuple((operations[key], key) for key in observed.input_keys)
-        turn = ProjectedTurn(
-            observed.turn_key,
-            observed.status,
-            observed.result,
-            None,
-            observed.failure_reason,
-            observed.failure_detail,
-            observed.started_at,
-            observed.ended_at,
-        )
-        query = ProjectedTurnQuery(turn, pairs[0][0], pairs[0][1], pairs)
-        try:
-            replay = reader.read_work(query)
-        except (OSError, RuntimeError, ValueError) as error:
-            gaps.append(
-                projection_gap(
-                    source.harness,
-                    session_id,
-                    f"work:{observed.turn_key}",
-                    f"{type(error).__name__}: {error}",
-                    now,
-                )
-            )
-            continue
-        if replay is not None:
-            work_steps[observed.turn_key] = replay[1]
-        turns.append(observed)
+    work_steps, work_gaps = collect_external_work(
+        source, context, scan.turns, operations, now, read_work=_read_work
+    )
     return persist_record_scan(
         conn,
-        RecordScan(tuple(turns), tuple(gaps)),
+        RecordScan(scan.turns, (*scan.gaps, *work_gaps)),
         work_steps=work_steps,
         inbox_ids=operations,
         rebuild=rebuild,
         session=(source.harness, session_id),
         now=now,
     )
+
+
+type _Context = ClaudeRecordContext | CodexRecordAnalysis | AgyRecordAnalysis
 
 
 class ExternalRecordReader(ProjectedTurnEvidence):
@@ -225,90 +277,44 @@ class ExternalRecordReader(ProjectedTurnEvidence):
     ) -> None:
         self._conn = conn
         self._sources = {} if sources is None else dict(sources)
-        self._contexts: dict[tuple[str, str, tuple[str, ...]], object] = {}
-        self._evidence: dict[tuple[str, str, str], object] = {}
+        self._contexts: dict[tuple[str, str], tuple[tuple[int, ...] | None, _Context]] = {}
 
-    def _operations(self) -> tuple[str, ...]:
-        return tuple(read_inbox_operation_ids(self._conn))
+    def _signature(self, source: ExternalRecordSource, session_id: str) -> tuple[int, ...] | None:
+        match source.harness:
+            case "claude_code":
+                return claude_record_signature(
+                    source.provider_home, _claude_workspace(source), session_id
+                )
+            case "codex":
+                return codex_record_signature(source.provider_home, session_id)
+            case "antigravity":
+                return agy_record_signature(source.provider_home, session_id)
 
-    def _claude_context(self, source: ExternalRecordSource, session_id: str) -> ClaudeRecordContext:
-        keys = self._operations()
-        cache_key = (source.harness, session_id, keys)
-        cached = self._contexts.get(cache_key)
-        if isinstance(cached, ClaudeRecordContext):
-            return cached
-        context = load_claude_context(
-            source.provider_home, _claude_workspace(source), session_id, keys
-        )
-        if context is None:
-            raise ClaudeHostRecordError("Claude session record is missing")
-        self._contexts[cache_key] = context
+    def _context(self, source: ExternalRecordSource, session_id: str) -> _Context:
+        key = (source.harness, session_id)
+        signature = self._signature(source, session_id)
+        cached = self._contexts.get(key)
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+        keys = tuple(read_inbox_operation_ids(self._conn))
+        context: _Context | None
+        match source.harness:
+            case "claude_code":
+                context = load_claude_context(
+                    source.provider_home, _claude_workspace(source), session_id, keys
+                )
+                if context is None:
+                    raise ClaudeHostRecordError("Claude session record is missing")
+            case "codex":
+                context = analyze_codex_record(source.provider_home, session_id, keys)
+                if context is None:
+                    raise ValueError("Codex rollout is missing")
+            case "antigravity":
+                context = analyze_agy_record(source.provider_home, session_id, keys)
+                if context is None:
+                    raise ValueError("Antigravity record is missing")
+        self._contexts[key] = (signature, context)
         return context
-
-    def _codex_analysis(self, source: ExternalRecordSource, session_id: str) -> CodexRecordAnalysis:
-        keys = self._operations()
-        cache_key = (source.harness, session_id, keys)
-        cached = self._contexts.get(cache_key)
-        if isinstance(cached, CodexRecordAnalysis):
-            return cached
-        analysis = analyze_codex_record(source.provider_home, session_id, keys)
-        if analysis is None:
-            raise ValueError("Codex rollout is missing")
-        self._contexts[cache_key] = analysis
-        return analysis
-
-    def _agy_analysis(self, source: ExternalRecordSource, session_id: str) -> AgyRecordAnalysis:
-        keys = self._operations()
-        cache_key = (source.harness, session_id, keys)
-        cached = self._contexts.get(cache_key)
-        if isinstance(cached, AgyRecordAnalysis):
-            return cached
-        analysis = analyze_agy_record(source.provider_home, session_id, keys)
-        if analysis is None:
-            raise ValueError("Antigravity record is missing")
-        self._contexts[cache_key] = analysis
-        return analysis
-
-    def _claude_evidence(
-        self, source: ExternalRecordSource, result: ProjectedTurnResult
-    ) -> ClaudeHostRecord:
-        context = self._claude_context(source, result.session_id)
-        turn = claude_turn_for_identity(context, result.provider_turn_id)
-        key = (source.harness, result.session_id, result.provider_turn_id)
-        cached = self._evidence.get(key)
-        if isinstance(cached, ClaudeHostRecord):
-            return cached
-        evidence = claude_turn_evidence(context, turn)
-        self._evidence[key] = evidence
-        return evidence
-
-    def _codex_evidence(
-        self, source: ExternalRecordSource, result: ProjectedTurnResult
-    ) -> CodexHostRecord:
-        analysis = self._codex_analysis(source, result.session_id)
-        turn = codex_turn_for_identity(analysis, result.provider_turn_id)
-        key = (source.harness, result.session_id, result.provider_turn_id)
-        cached = self._evidence.get(key)
-        if isinstance(cached, CodexHostRecord):
-            return cached
-        evidence = codex_turn_evidence(analysis, turn.turn, turn.inputs)
-        self._evidence[key] = evidence
-        return evidence
-
-    def _agy_evidence(
-        self, source: ExternalRecordSource, result: ProjectedTurnResult
-    ) -> tuple[AgyTurn, AgyHostRecord]:
-        analysis = self._agy_analysis(source, result.session_id)
-        turn = agy_turn_for_identity(analysis, result.provider_turn_id)
-        if turn.origin != "input":
-            raise ValueError("Antigravity projected turn is not an input turn")
-        key = (source.harness, result.session_id, result.provider_turn_id)
-        cached = self._evidence.get(key)
-        if isinstance(cached, AgyHostRecord):
-            return turn, cached
-        evidence = agy_evidence(analysis, turn, turn.input_keys)
-        self._evidence[key] = evidence
-        return turn, evidence
 
     def read_reply(self, query: ProjectedTurnQuery) -> str | None:
         turn = query.turn
@@ -319,21 +325,16 @@ class ExternalRecordReader(ProjectedTurnEvidence):
         mode = self._reply_mode(turn)
         if source is None or mode is None:
             return None
-        match result.harness:
-            case "claude_code":
-                evidence = self._claude_evidence(source, result)
-                raw = read_host_reply(source.provider_home, _claude_workspace(source), evidence)
-                return public_reply(raw, mode)
-            case "codex":
-                evidence = self._codex_evidence(source, result)
-                raw = read_codex_host_reply(source.provider_home, evidence)
-                return public_reply(raw, mode)
-            case "antigravity":
-                _turn, evidence = self._agy_evidence(source, result)
-                blocks = read_agy_reply_blocks(source.provider_home, evidence)
-                return public_reply_blocks(blocks, mode)
-            case _:
-                raise ValueError(f"Unsupported projected harness: {result.harness!r}")
+        context = self._context(source, result.session_id)
+        match context:
+            case ClaudeRecordContext():
+                return public_reply(read_claude_turn_reply(context, result.provider_turn_id), mode)
+            case CodexRecordAnalysis():
+                return public_reply(read_codex_turn_reply(context, result.provider_turn_id), mode)
+            case AgyRecordAnalysis():
+                return public_reply_blocks(
+                    read_agy_turn_reply_blocks(context, result.provider_turn_id), mode
+                )
 
     def read_work(
         self, query: ProjectedTurnQuery
@@ -344,38 +345,9 @@ class ExternalRecordReader(ProjectedTurnEvidence):
         if source is None:
             return None
         mode = self._reply_mode(turn) if turn.publication_id is not None else None
-        match result.harness:
-            case "claude_code":
-                evidence = self._claude_evidence(source, result)
-                return read_claude_reply_with_work(
-                    source.provider_home,
-                    _claude_workspace(source),
-                    evidence,
-                    query.inbox_operation_id,
-                    public_text=_public_text(mode),
-                )
-            case "codex":
-                evidence = self._codex_evidence(source, result)
-                return read_codex_reply_with_work(
-                    source.provider_home,
-                    evidence,
-                    query.inbox_operation_id,
-                    public_text=_public_text(mode),
-                )
-            case "antigravity":
-                _turn, evidence = self._agy_evidence(source, result)
-                return read_agy_reply_with_work(
-                    source.provider_home,
-                    evidence,
-                    query.inbox_operation_id,
-                    project_reply=(
-                        (lambda blocks: public_reply_blocks(blocks, mode))
-                        if mode is not None
-                        else (lambda _blocks: None)
-                    ),
-                )
-            case _:
-                raise ValueError(f"Unsupported projected harness: {result.harness!r}")
+        context = self._context(source, result.session_id)
+        primary = query.inputs[0][1] if query.inputs else query.inbox_operation_id
+        return _read_work(context, result.provider_turn_id, primary, mode)
 
     def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
         turn = query.turn
@@ -383,29 +355,15 @@ class ExternalRecordReader(ProjectedTurnEvidence):
         source = self._sources.get(result.harness)
         if source is None:
             return None
-        match result.harness:
-            case "claude_code":
-                evidence = self._claude_evidence(source, result)
-                return read_claude_input_timestamp(
-                    source.provider_home,
-                    _claude_workspace(source),
-                    evidence,
-                    query.inbox_operation_id,
-                )
-            case "codex":
-                evidence = self._codex_evidence(source, result)
-                return read_codex_input_timestamp(
-                    source.provider_home, evidence, query.inbox_operation_id
-                )
-            case "antigravity":
-                _turn, evidence = self._agy_evidence(source, result)
-                return read_agy_input_timestamp(
-                    source.provider_home,
-                    evidence,
-                    query.inbox_operation_id,
-                )
-            case _:
-                raise ValueError(f"Unsupported projected harness: {result.harness!r}")
+        context = self._context(source, result.session_id)
+        primary = query.inputs[0][1] if query.inputs else query.inbox_operation_id
+        match context:
+            case ClaudeRecordContext():
+                return read_claude_turn_input_timestamp(context, result.provider_turn_id, primary)
+            case CodexRecordAnalysis():
+                return read_codex_turn_input_timestamp(context, result.provider_turn_id, primary)
+            case AgyRecordAnalysis():
+                return read_agy_turn_input_timestamp(context, result.provider_turn_id, primary)
 
     def _reply_mode(self, turn: ProjectedTurn) -> ReplyMode | None:
         if turn.publication_id is None:

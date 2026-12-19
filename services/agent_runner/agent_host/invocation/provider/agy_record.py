@@ -3,7 +3,8 @@ from __future__ import annotations
 import os
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from hashlib import sha256
 from operator import not_
 from pathlib import Path
@@ -13,13 +14,16 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.history.timeline_item import TimelineItem
-from base.lm.harness import ProviderRecordProjection
+from base.lm.harness import ProviderRecordProjection, TurnOrigin
 from base.lm.harness.antigravity import sealed_command_completions
+from base.lm.harness.antigravity.transcript import AgyLedgerTurn, agy_ledger
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
     Ledger,
     SentInput,
     answers,
+    bind_inputs,
+    input_ledger_signature,
     input_row_digest,
     inputs_path,
     load_ledger,
@@ -27,8 +31,23 @@ from base.lm.harness.antigravity.transcript.input_store import (
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.session.evidence.model import Indeterminate
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
+from base.lm.harness.session.transcript.projection import TurnLedger
 from base.lm.harness.session.transcript.record_file import (
     MAX_BLOCK_BYTES,
+    FileRow,
+    RecordFile,
+    normalized_stamp,
+)
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostProviderStatus,
+    ProjectedTurnFailure,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    ProjectionGap,
+    RecordScan,
+    TurnObservation,
+    projected_turn_status,
+    projection_gap,
 )
 
 from .work_record import project_work_record
@@ -42,6 +61,21 @@ class AgyHostRecordError(RuntimeError): ...
 type AgyTerminalReason = Literal[
     "end_turn", "refusal", "max_tokens", "max_turn_requests", "permission_denied"
 ]
+
+# The turn id prefix a result of Antigravity's own turn carries.
+AGY_BACKGROUND_TURN = "agy-background:"
+
+
+def agy_provider_status(stop_reason: AgyTerminalReason | None) -> HostProviderStatus | None:
+    match stop_reason:
+        case "refusal":
+            return "refused"
+        case "permission_denied":
+            return "permission_denied"
+        case "max_tokens" | "max_turn_requests":
+            return "limit_reached"
+        case _:
+            return None
 
 
 class AgyHostRecord(BaseModel):
@@ -58,16 +92,8 @@ class AgyHostRecord(BaseModel):
     steered_offsets: tuple[int, ...] = Field(default=(), max_length=511, exclude_if=not_)
 
     @property
-    def provider_status(self) -> Literal["refused", "permission_denied", "limit_reached"] | None:
-        match self.stop_reason:
-            case "refusal":
-                return "refused"
-            case "permission_denied":
-                return "permission_denied"
-            case "max_tokens" | "max_turn_requests":
-                return "limit_reached"
-            case _:
-                return None
+    def provider_status(self) -> HostProviderStatus | None:
+        return agy_provider_status(self.stop_reason)
 
     @model_validator(mode="after")
     def check_span(self) -> Self:
@@ -234,18 +260,39 @@ def _matches_planner_digests(
     )
 
 
+def _steered_bound_ok(ledger: Ledger, key: str, offset: int, digest: str, *, bound: bool) -> bool:
+    if not bound:
+        return True
+    entry = next(
+        (item for item in ledger.bound_entries() if item.key == key and item.offset == offset),
+        None,
+    )
+    return (
+        entry is not None
+        and ledger.bound.get(offset) == key
+        and (entry.row_digest is None or entry.row_digest == digest)
+    )
+
+
 def _verify_steered_rows(
-    rows: Sequence[RecordRow], start: int, ledger: Ledger, witness: ProviderRecordProjection
+    rows: Sequence[RecordRow],
+    start: int,
+    ledger: Ledger,
+    witness: ProviderRecordProjection,
+    *,
+    bound: bool = False,
 ) -> None:
     native = {start + row.offset: row for row in rows}
     for key, offset, digest in witness.steered_rows:
         entry = agy_sent_input(ledger, key)
         row = native[offset]
-        if (
-            offset < entry.min_offset
-            or not answers(row.fields, entry)
-            or input_row_digest(row.fields) != digest
-        ):
+        valid = (
+            offset >= entry.min_offset
+            and answers(row.fields, entry)
+            and input_row_digest(row.fields) == digest
+            and _steered_bound_ok(ledger, key, offset, digest, bound=bound)
+        )
+        if not valid:
             raise AgyHostRecordError("Antigravity steered input does not match its journal")
 
 
@@ -471,3 +518,281 @@ def has_agy_current_bound_input(path: Path, start: int, prompt: RecordRow, key: 
         and sent.min_offset <= start
         and answers(prompt.fields, sent)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class AgyRecordAnalysis:
+    path: Path
+    rows: tuple[FileRow, ...]
+    session_id: str
+    ledger: TurnLedger
+    turns: tuple[AgyLedgerTurn, ...]
+    provider_statuses: Mapping[str, HostProviderStatus | None]
+
+
+def _record_stop_reason(row: Mapping[str, object]) -> AgyTerminalReason | None:
+    raw = next((row[k] for k in ("stop_reason", "stopReason", "finish_reason") if k in row), None)
+    if raw is None:
+        return None
+    if raw in ("end_turn", "refusal", "max_tokens", "max_turn_requests", "permission_denied"):
+        return raw
+    raise AgyHostRecordError("Antigravity record has an invalid stop reason")
+
+
+def _provider_turn_id(turn: AgyLedgerTurn) -> str:
+    prefix = AGY_BACKGROUND_TURN if turn.turn.origin is TurnOrigin.HARNESS else "agy:"
+    return f"{prefix}{turn.start}"
+
+
+def analyze_agy_record(
+    home: Path,
+    session_id: str,
+    input_keys: Sequence[str],
+    *,
+    live_stop_reasons: Mapping[str, AgyTerminalReason] | None = None,
+) -> AgyRecordAnalysis | None:
+    path = transcript_path(session_id, home=home)
+    if path is None or not path.is_file():
+        return None
+    if path.resolve(strict=True) != path:
+        raise AgyHostRecordError("Antigravity record is not at its canonical provider path")
+    raw_rows = RecordFile(path).rows_after(0).rows
+    bound, _fresh = bind_inputs(path, raw_rows)
+    rows = tuple(
+        FileRow(row.offset, row.end, fields) for row, fields in zip(raw_rows, bound, strict=True)
+    )
+    ledger_turns = agy_ledger(rows, input_keys)
+    by_offset = {row.offset: row for row in rows}
+    statuses: dict[str, HostProviderStatus | None] = {}
+    for item in ledger_turns:
+        turn_id = _provider_turn_id(item)
+        planner = by_offset.get(item.planner_offsets[-1]) if item.planner_offsets else None
+        reason = None if planner is None else _record_stop_reason(planner.row)
+        if live_stop_reasons is not None and turn_id in live_stop_reasons:
+            reason = live_stop_reasons[turn_id]
+        statuses[turn_id] = agy_provider_status(reason)
+    ledger = TurnLedger(tuple(item.turn for item in ledger_turns))
+    return AgyRecordAnalysis(path, rows, session_id, ledger, ledger_turns, statuses)
+
+
+def agy_record_signature(home: Path, session_id: str) -> tuple[int, ...] | None:
+    path = transcript_path(session_id, home=home)
+    if path is None or not path.is_file():
+        return None
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    signature = input_ledger_signature(inputs_path(path))
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, *signature
+
+
+def agy_turn_for_identity(analysis: AgyRecordAnalysis, turn_id: str) -> AgyLedgerTurn:
+    found = next((turn for turn in analysis.turns if _provider_turn_id(turn) == turn_id), None)
+    if found is not None:
+        return found
+    raise AgyHostRecordError("Antigravity record has no such turn")
+
+
+def _agy_span(
+    analysis: AgyRecordAnalysis, turn: AgyLedgerTurn
+) -> tuple[tuple[RecordRow, ...], tuple[RecordRow, ...], tuple[RecordRow, ...]]:
+    rows = tuple(
+        RecordRow(row.offset, row.end, row.row)
+        for row in analysis.rows
+        if turn.start <= row.offset < turn.end
+    )
+    if not rows or not all(
+        (
+            rows[-1].offset == turn.planner_offsets[-1],
+            0 < turn.end - turn.start <= MAX_BLOCK_BYTES,
+            tuple(sorted(set(turn.planner_offsets))) == turn.planner_offsets,
+            tuple(sorted(set(turn.steered_offsets))) == turn.steered_offsets,
+        )
+    ):
+        raise AgyHostRecordError("Antigravity turn record span is incomplete or invalid")
+    relative = tuple(
+        RecordRow(row.offset - turn.start, row.end - turn.start, row.fields) for row in rows
+    )
+    planners = tuple(
+        next(row for row in relative if row.offset == offset - turn.start)
+        for offset in turn.planner_offsets
+    )
+    seen = tuple(
+        row.offset + turn.start for row in relative if row.fields.get("type") == "PLANNER_RESPONSE"
+    )
+    if not all(
+        (
+            seen == turn.planner_offsets,
+            _foreground_rows(relative, planners, turn.start, turn.steered_offsets),
+        )
+    ):
+        raise AgyHostRecordError("Antigravity turn does not name a complete foreground turn")
+    return rows, relative, planners
+
+
+def _agy_journal_valid(
+    analysis: AgyRecordAnalysis,
+    turn: AgyLedgerTurn,
+    rows: Sequence[RecordRow],
+    relative: Sequence[RecordRow],
+) -> None:
+    ledger = agy_input_ledger(analysis.path)
+    if not (ledger.sent or ledger.bound or ledger.locations):
+        return
+    if not has_agy_current_bound_input(analysis.path, turn.start, rows[0], turn.turn.inputs[0]):
+        raise AgyHostRecordError("Antigravity input row does not match its journal")
+    absolute = {row.offset: row for row in rows}
+    steered = tuple(
+        (key, offset, input_row_digest(absolute[offset].fields))
+        for key, offset in zip(turn.turn.inputs[1:], turn.steered_offsets, strict=True)
+    )
+    witness = ProviderRecordProjection(
+        (0, 0),
+        turn.turn.inputs[0],
+        (turn.start, input_row_digest(rows[0].fields)),
+        (),
+        steered,
+    )
+    _verify_steered_rows(relative, turn.start, ledger, witness, bound=True)
+
+
+def _agy_turn_view(
+    analysis: AgyRecordAnalysis, turn: AgyLedgerTurn
+) -> tuple[tuple[RecordRow, ...], tuple[RecordRow, ...], tuple[RecordRow, ...]]:
+    if turn.turn.origin is TurnOrigin.HARNESS:
+        raise AgyHostRecordError("Antigravity projected turn is not an input turn")
+    if not turn.turn.inputs or not turn.planner_offsets or turn.end <= turn.start:
+        raise AgyHostRecordError("Antigravity projected turn has no native planner evidence")
+    rows, relative, planners = _agy_span(analysis, turn)
+    _agy_journal_valid(analysis, turn, rows, relative)
+    return rows, relative, planners
+
+
+def read_agy_turn_reply_blocks(
+    analysis: AgyRecordAnalysis, provider_turn_id: str
+) -> tuple[str, ...]:
+    _, _, planners = _agy_turn_view(analysis, agy_turn_for_identity(analysis, provider_turn_id))
+    return _planner_blocks(planners)
+
+
+def read_agy_turn_input_timestamp(
+    analysis: AgyRecordAnalysis, provider_turn_id: str, input_key: str
+) -> str | None:
+    turn = agy_turn_for_identity(analysis, provider_turn_id)
+    if input_key not in turn.turn.inputs:
+        return None
+    rows, _, _ = _agy_turn_view(analysis, turn)
+    raw = rows[0].fields.get("created_at")
+    return raw if isinstance(raw, str) else None
+
+
+def read_agy_turn_reply_with_work(
+    analysis: AgyRecordAnalysis,
+    provider_turn_id: str,
+    input_key: str,
+    *,
+    project_reply: Callable[[tuple[str, ...]], str | None],
+) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+    turn = agy_turn_for_identity(analysis, provider_turn_id)
+    if not turn.turn.inputs or input_key not in turn.turn.inputs:
+        return None
+    _, relative, planners = _agy_turn_view(analysis, turn)
+    attributed = frozenset(row.offset for row in planners)
+    primary = turn.turn.inputs[0]
+    bound = replace(relative[0], fields={**relative[0].fields, ROW_KEY: primary})
+    selected = (bound, *_sealed_work_rows(relative, attributed, analysis.session_id))
+    return project_reply(_planner_blocks(planners)), project_work_record(
+        "antigravity", primary, selected, offset=turn.start, settled_tools_only=True
+    )
+
+
+def _agy_observation(
+    analysis: AgyRecordAnalysis, turn: AgyLedgerTurn, status: ProjectedTurnStatus
+) -> TurnObservation | None:
+    turn_id = _provider_turn_id(turn)
+    origin = "cli" if turn.turn.origin is TurnOrigin.HARNESS else "input"
+    if (origin == "cli" and not turn.planner_offsets) or (
+        origin == "input" and not turn.turn.inputs
+    ):
+        return None
+    if status is ProjectedTurnStatus.COMPLETED and origin == "input":
+        _ = _agy_turn_view(analysis, turn)
+    reason = (
+        ProjectedTurnFailure.PROVIDER_FAILED
+        if status is ProjectedTurnStatus.FAILED
+        else ProjectedTurnFailure.INTERRUPTED
+        if status is ProjectedTurnStatus.INTERRUPTED
+        else None
+    )
+    return TurnObservation(
+        ProjectedTurnResult(
+            harness="antigravity",
+            session_id=analysis.session_id,
+            provider_turn_id=turn_id,
+            provider_status=analysis.provider_statuses.get(turn_id),
+        ),
+        status,
+        turn.turn.inputs,
+        origin,
+        normalized_stamp(turn.started_raw, "started_at"),
+        normalized_stamp(turn.ended_raw, "ended_at"),
+        reason,
+        turn.failure_detail if status is ProjectedTurnStatus.FAILED else None,
+    )
+
+
+def scan_agy_context(
+    analysis: AgyRecordAnalysis, *, now: datetime, writer_alive: bool
+) -> RecordScan:
+    gaps: list[ProjectionGap] = []
+    statuses = {
+        turn.turn: turn.status for turn in analysis.ledger.settled(writer_alive=writer_alive).turns
+    }
+    turns: list[TurnObservation] = []
+    for turn in analysis.turns:
+        status = projected_turn_status(statuses.get(turn.turn.turn, turn.turn.status))
+        if status is None:
+            continue
+        try:
+            observed = _agy_observation(analysis, turn, status)
+            if observed is not None:
+                turns.append(observed)
+        except (AgyHostRecordError, OSError, TypeError, ValueError) as error:
+            gaps.append(
+                projection_gap(
+                    "antigravity",
+                    analysis.session_id,
+                    f"agy:turn:{_provider_turn_id(turn)}",
+                    f"{type(error).__name__}: {error}",
+                    now,
+                )
+            )
+    return RecordScan(tuple(turns), tuple(gaps))
+
+
+def scan_agy_record(
+    home: Path,
+    session_id: str,
+    input_keys: Sequence[str],
+    *,
+    now: datetime,
+    writer_alive: bool,
+    live_stop_reasons: Mapping[str, AgyTerminalReason] | None = None,
+) -> tuple[AgyRecordAnalysis | None, RecordScan]:
+    try:
+        analysis = analyze_agy_record(
+            home, session_id, input_keys, live_stop_reasons=live_stop_reasons
+        )
+    except (AgyHostRecordError, OSError, TypeError, ValueError) as error:
+        gap = projection_gap(
+            "antigravity",
+            session_id,
+            f"agy:record:{session_id}",
+            f"{type(error).__name__}: {error}",
+            now,
+        )
+        return None, RecordScan((), (gap,))
+    if analysis is None:
+        return None, RecordScan()
+    return analysis, scan_agy_context(analysis, now=now, writer_alive=writer_alive)

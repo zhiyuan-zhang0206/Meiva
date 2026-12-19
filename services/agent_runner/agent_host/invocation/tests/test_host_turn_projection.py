@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
+import sys
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
+from pathlib import Path
 from uuid import UUID
 
 import pytest
-from pydantic import ValidationError
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
@@ -18,18 +20,42 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.sqlite_store import insert_inbound, install_inbox_schema
 from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
+from base.api_contracts.agent_contract import Harness
+from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_of
+from base.lm.harness.delivery import HarnessInput
+from services.agent_runner.agent_host.invocation.external.host_projection import (
+    ExternalRecordReader,
+    ExternalRecordSource,
+    follow_external_record,
+)
 from services.agent_runner.agent_host.invocation.host_turn_projection import (
+    ProjectedTurnQuery,
+    read_projected_input_timestamp,
+    read_projected_reply,
+    read_projected_work,
+)
+from services.agent_runner.agent_host.invocation.host_turn_store import REPLY_PUBLICATION_DOMAIN
+from services.agent_runner.agent_host.invocation.host_turn_types import (
     PROJECTION_VERSION,
-    REPLY_PUBLICATION_DOMAIN,
     ProjectedTurn,
     ProjectedTurnFailure,
-    ProjectedTurnQuery,
     ProjectedTurnResult,
     ProjectedTurnStatus,
     ProjectionGap,
     RecordScan,
     TurnObservation,
+    result_turn_key,
+)
+from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
+    AgyBackgroundRecord,
+)
+from services.agent_runner.agent_host.invocation.provider.agy_record import AgyTerminalReason
+from services.agent_runner.agent_host.invocation.provider.host_turn import (
+    HostAgyResident,
+    HostHarnessConfig,
+)
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
     ensure_projection_schema,
     has_projected_reply,
@@ -39,18 +65,14 @@ from services.agent_runner.agent_host.invocation.host_turn_projection import (
     projected_publication_source_key,
     projected_reply_created_at,
     read_inbox_operation_ids,
-    read_projected_input_timestamp,
-    read_projected_reply,
     read_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_for_publication,
     read_projected_turn_inputs,
     read_projected_turns_for_inboxes,
-    read_projected_work,
     read_projected_work_steps,
     read_projection_gaps,
     record_projection_gap,
-    result_turn_key,
     write_projected_reply_publication,
     write_projected_turn,
     write_projected_work_step,
@@ -297,7 +319,7 @@ def test_persist_record_scan_maps_inputs_skips_cli_turns_and_rebuilds_session() 
         inbox_ids=read_inbox_operation_ids(conn),
     )
     assert follow.written == (result_turn_key(result),)
-    assert [turn.result for turn in follow.cli_turns] == [cli_result]
+    assert read_projected_turn(conn, result_turn_key(cli_result)) is None
     assert follow.gaps == (gap,)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.result == result
@@ -335,25 +357,6 @@ def test_persist_record_scan_rejects_a_record_input_missing_from_the_inbox() -> 
     scan = RecordScan((TurnObservation(result, ProjectedTurnStatus.COMPLETED, ("9" * 64,)),))
     with pytest.raises(ValueError, match="host_inbox"):
         _ = persist_record_scan(conn, scan, inbox_ids={})
-
-
-def test_projected_turn_result_distinguishes_record_and_checkpoint_identity() -> None:
-    checkpoint = ProjectedTurnResult(
-        harness="meiva",
-        session_id="7",
-        provider_turn_id="1",
-        checkpoint_id="cp-1",
-    )
-    assert checkpoint.checkpoint_id == "cp-1"
-    with pytest.raises(ValidationError, match="checkpoint id"):
-        _ = ProjectedTurnResult(harness="meiva", session_id="7", provider_turn_id="1")
-    with pytest.raises(ValidationError, match="external record turn"):
-        _ = ProjectedTurnResult(
-            harness="claude_code",
-            session_id=_SESSION,
-            provider_turn_id="turn-1",
-            checkpoint_id="cp-1",
-        )
 
 
 def test_writers_require_a_transaction_and_rollback_leaves_no_orphan_publications() -> None:
@@ -521,41 +524,55 @@ def test_persist_record_scan_records_a_mapping_gap_when_now_is_given() -> None:
     assert read_projected_turn(conn, result_turn_key(result)) is None
 
 
-def test_checkpoint_id_is_part_of_the_meiva_turn_key_and_failure_reason_is_strict() -> None:
-    first = ProjectedTurnResult(
-        harness="meiva", session_id="7", provider_turn_id="1", checkpoint_id="cp-1"
-    )
-    second = ProjectedTurnResult(
-        harness="meiva", session_id="7", provider_turn_id="1", checkpoint_id="cp-2"
-    )
-    assert result_turn_key(first) != result_turn_key(second)
-    assert "cp-1" in result_turn_key(first) and "cp-2" in result_turn_key(second)
-    conn = _database()
-    inbox_a, _ = _fact(conn, "checkpoint-a")
-    inbox_b, _ = _fact(conn, "checkpoint-b")
-    _ = write_projected_turn(
-        conn,
-        ProjectedTurn(result_turn_key(first), ProjectedTurnStatus.COMPLETED, first),
-        inbox_ids=(inbox_a,),
-    )
-    _ = write_projected_turn(
-        conn,
-        ProjectedTurn(result_turn_key(second), ProjectedTurnStatus.COMPLETED, second),
-        inbox_ids=(inbox_b,),
-    )
-    assert read_projected_turn_for_inbox(conn, inbox_a) == ProjectedTurn(
-        result_turn_key(first), ProjectedTurnStatus.COMPLETED, first
-    )
-    assert read_projected_turn_for_inbox(conn, inbox_b) == ProjectedTurn(
-        result_turn_key(second), ProjectedTurnStatus.COMPLETED, second
-    )
+def test_failure_reason_is_strict() -> None:
+    result = _result("strict-failure")
     with pytest.raises(ValueError, match="failure reason"):
         _ = ProjectedTurn(
-            "bad:key",
+            result_turn_key(result),
             ProjectedTurnStatus.FAILED,
-            first,
+            result,
             failure_reason="failed",  # pyright: ignore[reportArgumentType]
         )
+
+
+def test_interrupted_turn_is_replaced_by_its_late_close_and_clears_its_gap() -> None:
+    conn = _database()
+    inbox_id, operation_id = _fact(conn, "late-close")
+    result = _result("late-turn")
+    interrupted = ProjectedTurn(
+        result_turn_key(result),
+        ProjectedTurnStatus.INTERRUPTED,
+        result,
+        failure_reason=ProjectedTurnFailure.INTERRUPTED,
+        started_at="2026-12-19T12:00:00Z",
+    )
+    stored = write_projected_turn(conn, interrupted, inbox_ids=(inbox_id,))
+    gap = ProjectionGap(
+        "claude_code", _SESSION, f"input:{stored.turn_key}", "immutable", _TIMESTAMP
+    )
+    record_projection_gap(conn, gap)
+    closed = ProjectedTurn(
+        stored.turn_key,
+        ProjectedTurnStatus.COMPLETED,
+        result,
+        started_at="2026-12-19T12:00:00Z",
+        ended_at="2026-12-19T12:00:05Z",
+    )
+    updated = write_projected_turn(conn, closed, inbox_ids=(inbox_id,))
+    assert updated.status is ProjectedTurnStatus.COMPLETED
+    assert updated.failure_reason is None
+    assert updated.ended_at == "2026-12-19T12:00:05+00:00"
+    assert read_projected_turn(conn, stored.turn_key) == updated
+    assert read_projection_gaps(conn, harness="claude_code", session_id=_SESSION) == ()
+    publication = attach_projected_reply_publication(
+        conn,
+        stored.turn_key,
+        inbox_operation_id=operation_id,
+        mode="prefix",
+        created_at=_NOW,
+    )
+    replayed = write_projected_turn(conn, closed, inbox_ids=(inbox_id,))
+    assert replayed.publication_id == publication.id
 
 
 def test_partial_projection_schema_reads_as_absent() -> None:
@@ -564,3 +581,91 @@ def test_partial_projection_schema_reads_as_absent() -> None:
     _ = conn.execute("DROP TABLE host_projected_turn_inputs")
     assert not has_projection_schema(conn)
     assert read_projected_reply(conn, inbox_id, _Evidence()) is None
+
+
+def test_partial_schema_rebuild_clears_stale_rows() -> None:
+    conn = _database()
+    inbox_id, _operation_id = _fact(conn, "partial-rebuild")
+    result = _result("partial-rebuild-turn")
+    turn = ProjectedTurn(result_turn_key(result), ProjectedTurnStatus.COMPLETED, result)
+    _ = write_projected_turn(conn, turn, inbox_ids=(inbox_id,))
+    _ = conn.execute("DROP TABLE host_projected_turn_inputs")
+    assert not has_projection_schema(conn)
+    follow = persist_record_scan(
+        conn,
+        RecordScan(),
+        rebuild=True,
+        session=("claude_code", _SESSION),
+    )
+    assert follow.written == ()
+    assert read_projected_turn(conn, turn.turn_key) is None
+    assert read_projected_turn_for_inbox(conn, inbox_id) is None
+
+
+def _agy_live_config(root: Path) -> HostHarnessConfig:
+    executable = root / "agy"
+    fixture = (Path(__file__).parent.parent / "provider" / "tests" / "host_agy_cli.py").read_text(
+        encoding="utf-8"
+    )
+    _ = executable.write_text(f"#!{sys.executable}\n{fixture}")
+    executable.chmod(0o700)
+    return HostHarnessConfig(
+        Harness.ANTIGRAVITY,
+        root,
+        {"HOME": str(root)},
+        executable,
+        root,
+        meiva_home=root / "meiva-home",
+    )
+
+
+@pytest.mark.parametrize(
+    ("marker", "stop_reason", "status"),
+    [("refuse", "refusal", "refused"), ("reject-tool", "permission_denied", "permission_denied")],
+)
+async def test_antigravity_live_stop_reason_projects_the_closed_provider_status(
+    tmp_path: Path, marker: str, stop_reason: AgyTerminalReason, status: str
+) -> None:
+    root = tmp_path.resolve()
+    (root / marker).touch()
+    config = _agy_live_config(root)
+    conn = sqlite3.connect(":memory:")
+    _ = conn.execute("BEGIN")
+    install_inbox_schema(conn)
+    ensure_projection_schema(conn)
+    request = InboundRequest(
+        _AGENT, _OPERATOR, OperationKey(f"live-{marker}"), "chat", "fixture text"
+    )
+    receipt = insert_inbound(conn, request, digest=request_digest(request))
+    operation_id = receipt.inbox_operation_id
+
+    async def publish(_: AgyBackgroundRecord) -> None:
+        pytest.fail("fixture has no detached publication")
+
+    async with asyncio.TaskGroup() as tasks:
+        resident = HostAgyResident(config, None, system_clock(), publish, tasks)
+        try:
+            outcome = await resident.turn(HarnessInput.of(operation_id, "fixture text"))
+        finally:
+            assert await resident.close() is True
+    assert outcome.status == "completed" and outcome.session_id
+    assert outcome.agy_projection is not None
+    assert outcome.agy_stop_reason == stop_reason
+    source = ExternalRecordSource("antigravity", root, root)
+    live: dict[str, AgyTerminalReason] = {f"agy:{outcome.agy_projection.input_row[0]}": stop_reason}
+    follow = follow_external_record(
+        conn, source, outcome.session_id, now=_NOW, live_stop_reasons=live
+    )
+    assert len(follow.written) == 1 and not follow.gaps
+    stored = read_projected_turn_for_inbox(conn, receipt.inbox_id)
+    assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
+    assert stored.result.provider_status == status
+    _ = attach_projected_reply_publication(
+        conn,
+        stored.turn_key,
+        inbox_operation_id=operation_id,
+        mode="naive",
+        created_at=_NOW,
+    )
+    reader = ExternalRecordReader(conn, {"antigravity": source})
+    assert read_projected_reply(conn, receipt.inbox_id, reader) == "reply 1: fixture text"

@@ -494,9 +494,8 @@ def _merged_wire_ids(raw: Mapping[str, object], primary: str) -> tuple[str, ...]
     merged = raw.get("mergedSendUuids")
     if not is_object_list(merged):
         return ()
-    return tuple(
-        wire for wire in dict.fromkeys(merged) if isinstance(wire, str) and wire != primary
-    )
+    wires = (wire for wire in merged if isinstance(wire, str))
+    return tuple(wire for wire in dict.fromkeys(wires) if wire != primary)
 
 
 # meiva:note

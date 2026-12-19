@@ -1,34 +1,39 @@
 # Projected turns (step 9)
 
-The projected-turn cache replaces the `host_turns` journal at step 9. One immutable row per closed
-input-bearing turn lives in `agent.db`, keyed by the provider record or checkpoint identity, with the
-inbox inputs the turn consumed and the work steps it produced. The provider record or checkpoint
-stays the truth; the cache is rebuildable from it. The projection never becomes a second source of
-truth: a rebuild discards the session's cache and re-reads the record.
+The projected-turn cache replaces the `host_turns` journal at step 9. One row per closed
+input-bearing turn lives in `agent.db`, keyed by the provider record identity, with the inbox
+inputs the turn consumed and the work steps it produced. The provider record stays the truth; the
+cache is rebuildable from it. The projection never becomes a second source of truth: a rebuild
+discards the session's cache and re-reads the record.
 
 ## Tables
 
-`host_turn_projection.ensure_projection_schema` installs the publication/timeline schema and then
-creates the projection tables:
+`settlement.projection_store.ensure_projection_schema` installs the publication/timeline schema
+and then creates the projection tables:
 
 - `host_projected_turns`: `turn_key`, `status` (`completed` / `failed` / `interrupted`),
-  non-null record/checkpoint identity JSON (`ProjectedTurnResult`, no proof digest), nullable
-  `publication_id`, `failure_reason`, `failure_detail`, `started_at`, `ended_at` and
-  `projection_version`. `result_turn_key` includes `checkpoint_id` for the Meiva harness
-  (`meiva:<session>:<provider_turn>:<checkpoint>`), so a changed checkpoint cannot collide with an
-  existing turn. `failure_reason` is a strict `ProjectedTurnFailure` enum checked by the DDL:
-  `not_submitted`, `interrupted`, `execution_uncertain`, `daemon_restart` and `provider_failed`.
+  non-null record identity JSON (`ProjectedTurnResult`, no proof digest), nullable `publication_id`,
+  `failure_reason`, `failure_detail`, `started_at`, `ended_at` and `projection_version`.
+  `result_turn_key` is `<harness>:<session>:<provider_turn_id>`. `failure_reason` is a strict
+  `ProjectedTurnFailure` enum checked by the DDL: `interrupted` or `provider_failed`.
+  `ProjectedTurnResult.provider_status` carries the closed provider status (`refused`,
+  `permission_denied` or `limit_reached`) when the provider reported one.
 - `host_projected_turn_inputs`: `inbox_id -> turn_key` with input order, so merged or queued
   inputs share the turn and reply that consumed them.
 - `host_projected_work_steps`: the turn's ordered `TimelineItem` cache with a foreign key to
   `host_projected_turns`; live work and record replay both write it by `(turn_key, item_id)`.
-- `host_projection_gaps`: an unreadable record or checkpoint range, with its raw-record reference
-  and detail, recorded without blocking the inbox or the CLI.
+- `host_projection_gaps`: an unreadable record range, with its raw-record reference and detail,
+  recorded without blocking the inbox or the CLI.
 
 `has_projection_schema` requires all four tables; every read path tolerates an absent or partial
 schema and every writer installs it in the caller's transaction. Schema creation stays lazy
 alongside `host_turns`/`host_cli_turns` for S9.2a; S9.2b's cutover installs the same schema from
 every live path.
+
+A turn first projected `interrupted` because no writer remained and the record was still open is
+provisional. When the record later closes the same turn, the row is replaced in place with its
+closed status, result, timestamps and failure fields, its turn-specific projection gap is cleared,
+and any existing `publication_id` is preserved. A closed turn is immutable.
 
 ## Publications and transactions
 
@@ -47,57 +52,59 @@ Every multi-statement writer (`write_projected_turn`, `write_projected_work_step
 transaction. Production callers use the autocommit `write_transaction`; a failed statement inside
 the transaction leaves no turn, publication or timeline row behind. `follow_external_record`
 clears a rebuilt session once through `persist_record_scan`, which clears by session independently
-of whether the scan produced any turns.
+of whether the scan produced any turns and installs a partial schema before clearing stale rows.
 
 ## Failure vocabulary and S9.3 UI mapping
 
 `status` is `completed`, `failed` or `interrupted`; `completed` carries no failure fields and
 `failed` requires a `failure_reason`. `provider_failed` is a provider turn that closed in error
-and keeps the provider's error text in `failure_detail`. For S9.3, map `failed`/`provider_failed`
-to the generic failed-turn rendering with `failure_detail`, `failed`/`not_submitted` to the
-existing `hostSendNotSubmitted` input marker, `failed`/`interrupted` and
-`interrupted`/`interrupted` to the interrupted marker, and keep `execution_uncertain` and
-`daemon_restart` for the existing reconciliation copy.
+and keeps the provider's error text in `failure_detail`; `interrupted` is an open turn whose
+writer is gone or a turn the record left unclosed. For S9.3, map `failed`/`provider_failed` to the
+generic failed-turn rendering with `failure_detail`, and `failed`/`interrupted` and
+`interrupted`/`interrupted` to the interrupted marker.
 
 ## One parser per record format
 
-Each harness keeps one record parser, and the projector consumes it:
+Each harness owns one record parser, and the projector consumes it inside the record owner:
 
-- Claude Code: `base/lm/harness/claude/transcript` parses rows and builds the turn ledger;
-  `provider/claude_record.py` owns the turn identity (`cli_turn_id` for CLI-origin turns and the
-  opening-input uuid for input turns), evidence builder, validation via `inspect_claude_rows` and
-  closing-row/session checks, and the scan. The shared parser attributes every `mergedSendUuids` wire
-  id to its turn in record order.
-- Codex: the base rollout/projection parser builds and closes turns;
-  `provider/codex_projection.py` shares `provider/codex_record.py`'s canonical/regular-record
-  checks, session header validation, unique-stop check, `codex_record_input_keys` and
-  `inspect_codex_rows` verification.
-- Antigravity: `base/lm/harness/antigravity/transcript/parse.py` parses rows and classifies system
-  messages; `provider/agy_projection.py` groups turns, validates completed turns with
-  `read_agy_reply_blocks` and the input-ledger/steered-row checks in `provider/agy_record.py`, and
-  keeps the record's native stop reason when present. CLI-origin turns are only opened by a
-  classified background notice.
+- Claude Code: the base `claude/transcript` parser feeds the shared `Projector`/`TurnLedger`
+  once; `provider/claude_record.py` owns turn identity (`cli_turn_id` for CLI-origin turns and the
+  opening-input uuid for input turns), observations, validation and reply/work/timestamp reads.
+  The shared parser attributes every `mergedSendUuids` wire id to its turn in record order and
+  ignores malformed wire ids.
+- Codex: `provider/codex_record.py` loads the rollout once, parses it once through the base
+  rollout parser, reuses `rollout_event_is_causal` and `rollout_parent_start`, validates completed
+  turns with `codex_record_input_keys` and `inspect_codex_rows`, and reads replies, work and input
+  timestamps from the same parsed analysis.
+- Antigravity: the base `antigravity/transcript/ledger.py` folds rows through the shared
+  `Projector`/`TurnLedger`; `provider/agy_record.py` maps the record's stop reason and the live
+  ACP `TurnCompleted` witness through `agy_provider_status`, validates completed input turns with
+  the journal and foreground-row checks, and reads replies, work and timestamps from the parsed
+  analysis. An input turn's identity is its opening input-row offset (`agy:<offset>`); a
+  CLI-origin turn uses `AGY_BACKGROUND_TURN<offset>`, so the identity is stable as the turn grows.
 
 An unreadable record, malformed per-turn evidence or bad timestamp becomes a `ProjectionGap`; the
-valid turns of the same session still project. Missing `host_inbox` attribution for a scanned input
-also becomes a gap when `now` is available to the follower. `read_projected_reply`,
+valid turns of the same session still project. A missing `host_inbox` attribution for a scanned
+input also becomes a gap when `now` is available to the follower. A completed turn whose work
+replay fails still projects, with a separate `work:<turn_key>` gap. `read_projected_reply`,
 `read_projected_work` and `read_projected_input_timestamp` treat an unreadable record as `None`, so
-a bad record never breaks a timeline read.
+a bad record never breaks a timeline read. Work replay and input timestamps resolve per turn from
+the turn's primary input, so merged or queued secondary inputs read the same work and timestamp.
 
 ## Writers and readers
 
-- `host_turn_projection.py`: the public door for the store's writer/reader API and the
-  identity-based reply/work/timestamp helpers (`ProjectedTurnEvidence`). The record/checkpoint
-  identity model accepts either an external record identity or a Meiva Harness checkpoint identity;
-  the concrete checkpoint reader stays with the Meiva Harness driver until its settlement hooks in.
-- `settlement/projection_store.py`: the SQLite schema, immutable turn/input/work/publication/gap
-  writers, read helpers and publication binding.
+- `settlement/projection_store.py`: the SQLite schema, turn/input/work/publication/gap writers and
+  read helpers, the scan persistence/rebuild and the publication binding.
+- `host_turn_projection.py`: the identity-based read API (`ProjectedTurnEvidence`,
+  `ProjectedTurnQuery`, `read_projected_reply`/`work`/`input_timestamp`). Callers import the store
+  API directly from `settlement.projection_store`.
 - `external/host_projection.py`: the Claude Code, Codex and Antigravity record follower
   (`follow_external_record`, `scan_external_record`) and record reader (`ExternalRecordReader`).
-  `ExternalRecordReader` caches the parsed session context/analysis and evidence per session, so
-  following a session and replaying each turn's work reads and parses the record once rather than
-  once per turn; per-turn reply reads use the bounded sealed spans. A closed turn with inputs is
-  projected; a CLI-origin turn without inputs remains for the existing `host_cli_turns` writer.
+  The follower scans once and reuses that parsed context for work replay. `ExternalRecordReader`
+  caches the parsed context per session and compares its record signature before re-reading, so
+  unrelated host inbox rows do not invalidate the cache. A closed input-bearing turn is projected;
+  a CLI-origin turn without inputs is returned by the scan for the existing `host_cli_turns`
+  writer but is not stored in `host_projected_turns`.
 
 ## Sequencing
 
