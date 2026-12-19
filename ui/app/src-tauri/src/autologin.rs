@@ -287,17 +287,10 @@ pub fn cluster_secret() -> Option<String> {
     parse_secret(&text)
 }
 
-/// Discover the desktop host's cluster endpoints from `$MEIVA_HOME/.env`.
-#[cfg(desktop)]
-pub fn discover_env_endpoints() -> Option<Endpoints> {
-    let text = host_env_text()?;
-    crate::urls::endpoints_from_env_text(&text)
-}
-
 /// Extract a key's value from `.env` text. Tolerates `#` comments, surrounding
 /// whitespace, `export ` prefixes, and matching quotes; an empty assignment
 /// yields `None`.
-pub(crate) fn parse_env_value(text: &str, key: &str) -> Option<String> {
+fn parse_env_value(text: &str, key: &str) -> Option<String> {
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -389,24 +382,24 @@ mod tests {
 
     #[test]
     fn the_login_endpoints_hang_off_the_gateway_origin() {
-        let gateway = Url::parse("https://meiva.example.com:8000/").unwrap();
+        let gateway = Url::parse("https://meiva.example.com:8280/").unwrap();
         assert_eq!(
             endpoint(&gateway, "/api/auth/login-ticket")
                 .unwrap()
                 .as_str(),
-            "https://meiva.example.com:8000/api/auth/login-ticket"
+            "https://meiva.example.com:8280/api/auth/login-ticket"
         );
         assert_eq!(
             endpoint(&gateway, "/api/auth/login-ticket/redeem")
                 .unwrap()
                 .as_str(),
-            "https://meiva.example.com:8000/api/auth/login-ticket/redeem"
+            "https://meiva.example.com:8280/api/auth/login-ticket/redeem"
         );
     }
 
     #[test]
     fn gateway_cookie_keeps_security_flags_and_gets_the_gateway_domain() {
-        let gateway = Url::parse("https://meiva.example.com:8000/").unwrap();
+        let gateway = Url::parse("https://meiva.example.com:8280/").unwrap();
         let cookie = cookie_for_gateway(
             "meiva_session=token; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=604800",
             &gateway,

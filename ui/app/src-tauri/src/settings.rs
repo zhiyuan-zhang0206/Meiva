@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Desktop entry default — the always-up gate, which serves the login page when
-/// signed out and proxies the console when signed in. Android has no default:
-/// a phone is never the machine the cluster runs on, so it must be told.
+/// Desktop entry default — the local single origin, which serves the console,
+/// gateway API and SSE. Android has no default: a phone is never the machine
+/// the cluster runs on, so it must be told.
 #[cfg(not(target_os = "android"))]
-pub const DEFAULT_ENTRY_URL: &str = "http://127.0.0.1:18280";
+pub const DEFAULT_ENTRY_URL: &str = "http://127.0.0.1:8280";
 
 /// File name inside the app config directory.
 const FILE_NAME: &str = "settings.json";
@@ -24,9 +24,9 @@ const FILE_NAME: &str = "settings.json";
 /// Persisted app configuration.
 ///
 /// `entry_url` is `None` on Android until first-run onboarding stores one; on
-/// desktop it defaults to the local gate. `gateway_url` is `None` unless the
-/// user pins it — otherwise it is derived from the entry URL the same way the
-/// web console derives `API_BASE` (same host, gateway port).
+/// desktop it defaults to the local single origin. `gateway_url` is `None`
+/// unless the user pins it — otherwise it is derived from the entry URL's own
+/// origin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -86,43 +86,6 @@ impl Settings {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
     }
-
-    /// Apply endpoints discovered from the desktop host's `$MEIVA_HOME/.env` when
-    /// settings have not been customized away from the default loopback gate.
-    ///
-    /// On a gateway host (`MEIVA_MACHINE_SERVE_GATEWAY=true`), this picks up
-    /// local worktree port overrides (`MEIVA_FRONTEND_HEALTHCHECK_URL`,
-    /// `MEIVA_GATEWAY_PORT`). On an agent-runner host
-    /// (`MEIVA_MACHINE_SERVE_GATEWAY=false`), this replaces the default
-    /// the default loopback origin with the cluster's remote gate and gateway derived from
-    /// `MEIVA_GATEWAY_URL`.
-    #[cfg(any(desktop, test))]
-    pub fn apply_env_endpoints(&mut self, discovered: Option<&crate::urls::Endpoints>) {
-        let Some(endpoints) = discovered else {
-            return;
-        };
-        if self.gateway_url.is_some() || !is_default_loopback_entry(self.entry_url.as_deref()) {
-            return;
-        }
-        self.entry_url = Some(endpoints.entry.to_string());
-        if endpoints.gateway != crate::urls::derive_gateway(&endpoints.entry) {
-            self.gateway_url = Some(endpoints.gateway.to_string());
-        }
-    }
-}
-
-#[cfg(any(desktop, test))]
-fn is_default_loopback_entry(raw: Option<&str>) -> bool {
-    let Some(raw) = raw else {
-        return true;
-    };
-    matches!(
-        raw.trim().trim_end_matches('/'),
-        "" | "http://localhost:18280"
-            | "http://127.0.0.1:18280"
-            | "http://localhost:3000"
-            | "http://127.0.0.1:3000"
-    )
 }
 
 /// Where `settings.json` lives. Resolved from the Tauri path API so each
@@ -157,7 +120,7 @@ mod tests {
         let dir = std::env::temp_dir().join("meiva-app-settings-roundtrip");
         let _ = fs::remove_dir_all(&dir);
         let settings = Settings {
-            entry_url: Some("http://box:3000".into()),
+            entry_url: Some("http://box:8280".into()),
             gateway_url: Some("http://box:8123".into()),
             tailscale_host: Some("box.tail1234.ts.net".into()),
             auto_login: false,
@@ -195,50 +158,11 @@ mod tests {
     }
 
     #[test]
-    fn default_loopback_settings_adopt_discovered_runner_endpoints() {
-        let mut settings = Settings::default();
-        let discovered = crate::urls::endpoints_from_env_text(
-            "MEIVA_MACHINE_SERVE_GATEWAY=false\nMEIVA_GATEWAY_URL=http://10.0.0.46:18280\n",
-        );
-        settings.apply_env_endpoints(discovered.as_ref());
+    #[cfg(not(target_os = "android"))]
+    fn default_single_origin_is_the_desktop_entry() {
         assert_eq!(
-            settings.entry_url.as_deref(),
-            Some("http://10.0.0.46:18280/")
-        );
-        assert_eq!(settings.gateway_url, None);
-    }
-
-    #[test]
-    fn default_loopback_settings_record_custom_gateway_port_from_env() {
-        let mut settings = Settings::default();
-        let discovered = crate::urls::endpoints_from_env_text(
-            "MEIVA_MACHINE_SERVE_GATEWAY=true\nMEIVA_FRONTEND_HEALTHCHECK_URL=http://localhost:3100\nMEIVA_GATEWAY_PORT=8100\n",
-        );
-        settings.apply_env_endpoints(discovered.as_ref());
-        assert_eq!(
-            settings.entry_url.as_deref(),
-            Some("http://localhost:3100/")
-        );
-        assert_eq!(
-            settings.gateway_url.as_deref(),
-            Some("http://localhost:8100/")
-        );
-    }
-
-    #[test]
-    fn explicit_custom_entry_url_is_not_overwritten_by_env_discovery() {
-        let mut settings = Settings {
-            entry_url: Some("https://meiva.example.com".into()),
-            gateway_url: None,
-            ..Settings::default()
-        };
-        let discovered = crate::urls::endpoints_from_env_text(
-            "MEIVA_MACHINE_SERVE_GATEWAY=false\nMEIVA_GATEWAY_URL=http://10.0.0.46:8000\n",
-        );
-        settings.apply_env_endpoints(discovered.as_ref());
-        assert_eq!(
-            settings.entry_url.as_deref(),
-            Some("https://meiva.example.com")
+            Settings::default().entry_url.as_deref(),
+            Some("http://127.0.0.1:8280")
         );
     }
 }

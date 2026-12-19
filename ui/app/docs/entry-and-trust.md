@@ -2,28 +2,21 @@
 
 `settings.json` in the platform app-config directory is the persisted
 non-credential configuration. `entryUrl` names the single origin (default
-`http://127.0.0.1:18280`) that serves both console and gateway; `gatewayUrl` is
+`http://127.0.0.1:8280`) that serves both console and gateway; `gatewayUrl` is
 optional and otherwise equals the entry origin. `tailscaleHost` optionally names
 the Tailscale route. `endpoint_candidates.rs` orders the routes to try: local
-loopback (desktop only), then the Tailscale host on `:18280`, then the public
+loopback (desktop only), then the Tailscale host on `:8280`, then the public
 HTTPS domain; the first candidate whose `/healthz` answers wins. The reachability watchdog applies
 this: when the configured entry stops answering it probes the other candidates in
 order and moves the window to the first healthy one. That choice is held in memory
 only (the navigation allow list follows it) and is dropped when settings change, so
 the next launch tries the configured entry first.
 
-On desktop, when `settings.json` still carries the uncustomized loopback default
-(`18280`, or the legacy `3000`, without an explicit `gatewayUrl`), startup
-inspects `$MEIVA_HOME/.env`: a gateway host (`MEIVA_MACHINE_SERVE_GATEWAY=true`)
-resolves to `MEIVA_FRONTEND_HEALTHCHECK_URL` (default `http://localhost:18280/`)
-with the same origin as gateway unless `MEIVA_GATEWAY_PORT` pins another port,
-while an agent runner host (`MEIVA_MACHINE_SERVE_GATEWAY=false` with
-`MEIVA_GATEWAY_URL`) uses that origin for both (a legacy `:8000` gateway maps to
-the `:3000` console). Android starts on onboarding. The primary server field
-gives an `http` host without a port the single-origin port, keeps `https`
-default ports and any explicit custom port, and removes paths, queries, and
-fragments. Desktop shares the one-field page but preserves its existing
-arbitrary entry and gateway URLs for worktree clusters.
+Android starts on onboarding. The primary server field gives an `http` host
+without a port the single-origin port `8280`, keeps `https` default ports and
+any explicit custom port, and removes paths, queries, and fragments. Desktop
+shares the one-field page but preserves its existing arbitrary entry and
+gateway URLs for worktree clusters.
 
 Tauri merges `src-tauri/Info.plist` into `Meiva.app/Contents/Info.plist`. Its
 `NSAllowsArbitraryLoadsInWebContent` setting permits WKWebView to load the
@@ -51,11 +44,10 @@ fail its own provisional navigation, which is outside this probe's visibility.
 background color (`#F0F2F4` Moonlight White in light mode, `#292824` Coal Black
 in dark mode) to the OS theme (updating on `WindowEvent::ThemeChanged` on
 desktop) alongside `prefers-color-scheme` CSS tokens in `app-ui/index.html`, and
-makes bounded HTTP probes of the gate while it connects. Native navigation
-accepts only the exact gate
-and gateway origins plus bundled Tauri assets. New-window links leave through
-`src-tauri/src/external.rs`: local headed cluster Chrome first on supported Unix
-desktops, then the system browser. Only HTTP(S), `mailto:`, and `tel:` may cross
+makes bounded HTTP probes of the entry while it connects. Native navigation
+accepts only the exact entry and gateway origins plus bundled Tauri assets.
+New-window links leave through `src-tauri/src/external.rs`: local headed
+cluster Chrome first on supported Unix desktops, then the system browser. Only HTTP(S), `mailto:`, and `tel:` may cross
 that OS-opening boundary.
 
 The bundled origin gets settings commands through `capabilities/local.json`.
