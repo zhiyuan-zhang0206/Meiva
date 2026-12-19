@@ -4,7 +4,6 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
 import { Highlight, type PrismTheme } from "prism-react-renderer";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -20,6 +19,7 @@ import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
 import type { HostWorkspace } from "@/lib/transport/host/live";
+import { LOADING } from "@/lib/shared-copy";
 
 const theme: PrismTheme = {
   plain: {
@@ -85,7 +85,6 @@ export const FILE_REFRESH_MS = 10_000;
 // One file's reading area. The panel bar above owns the tabs and controls; the path bar its name.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function WorkspaceFileView({ target, operator }: WorkspaceFileViewProps) {
-  const t = useTranslations("toUser");
 
   const requestPath = target.path;
   const { sourceItemId, via } = target;
@@ -157,7 +156,7 @@ export function WorkspaceFileView({ target, operator }: WorkspaceFileViewProps) 
       <ScrollArea className={cn(MIN_H_0, FLEX_1)}>
         {isLoading ? (
           <div className={cn("items-center justify-center px-8 py-20", FLEX, FLEX_1)}>
-            <Spinner className="size-4" label={t("loading")} />
+            <Spinner className="size-4" label={LOADING} />
           </div>
         ) : error ? (
           <div className="p-6 space-y-3 text-center">
@@ -168,13 +167,13 @@ export function WorkspaceFileView({ target, operator }: WorkspaceFileViewProps) 
                 onClick={() => void refetch()}
                 className="text-xs text-primary underline hover:opacity-80"
               >
-                {t("refresh")}
+                {"Refresh"}
               </button>
             </div>
           </div>
         ) : !data ? null : binary && !rawUrl ? (
           <div className="p-6 text-center text-sm">
-            {preview.error ? <InlineError>{errText(preview.error)}</InlineError> : <Spinner className="size-4" label={t("loading")} />}
+            {preview.error ? <InlineError>{errText(preview.error)}</InlineError> : <Spinner className="size-4" label={LOADING} />}
           </div>
         ) : isMarkdown && !data.binary && (sourceItemId === undefined || parsedRange === null) ? (
           <div className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
@@ -206,7 +205,7 @@ export function WorkspaceFileView({ target, operator }: WorkspaceFileViewProps) 
           </div>
         ) : isAudio ? (
           <div className={cn("items-center justify-center p-6", FLEX, FLEX_COL)}>
-            <audio controls preload="metadata" src={rawUrl} data-testid="workspace-audio-player" aria-label={t("filesAudio")} className="w-full max-w-xl">
+            <audio controls preload="metadata" src={rawUrl} data-testid="workspace-audio-player" aria-label={"Audio"} className="w-full max-w-xl">
               <track kind="captions" />
             </audio>
           </div>
@@ -267,9 +266,9 @@ export function WorkspaceFileView({ target, operator }: WorkspaceFileViewProps) 
         )}
       </ScrollArea>
       {data && (rawUrl ? (
-        <a ref={(anchor) => save.connect(anchor)} className="px-5 pb-2 text-xs underline" href={rawUrl} download={data.name}>{t("downloadFile")}</a>
+        <a ref={(anchor) => save.connect(anchor)} className="px-5 pb-2 text-xs underline" href={rawUrl} download={data.name}>{"Download file"}</a>
       ) : (
-        <button className="px-5 pb-2 text-left text-xs underline" type="button" onClick={requestDownload}>{t("downloadFile")}</button>
+        <button className="px-5 pb-2 text-left text-xs underline" type="button" onClick={requestDownload}>{"Download file"}</button>
       ))}
     </section>
   );

@@ -2,7 +2,6 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useState, useSyncExternalStore } from "react";
 
 import { InlineError } from "@/components/ui/inline-error";
@@ -50,7 +49,6 @@ export function SchedulesPanel({
   focusedScheduleId?: number | null;
 }) {
   const client = useApi();
-  const t = useTranslations("schedules");
   const queryClient = useQueryClient();
   const showToast = useStore((s) => s.showToast);
   const visible = useSectionVisible();
@@ -86,7 +84,7 @@ export function SchedulesPanel({
     mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => client.nodeSchedules.runNow(nodeScheduleTarget(schedule)),
     onSuccess: () => {
       invalidate();
-      showToast(t("triggered"));
+      showToast("Schedule triggered");
     },
     onError: onErr("Run now"),
   });
@@ -125,7 +123,7 @@ export function SchedulesPanel({
   if (error && !snapshot) {
     return (
       <div className={cn("p-8 justify-center", FLEX)}>
-        <InlineError>{t("couldntLoad")}</InlineError>
+        <InlineError>{"Couldn't load schedules — retrying…"}</InlineError>
       </div>
     );
   }
@@ -147,7 +145,7 @@ export function SchedulesPanel({
       <div className={cn("items-center justify-between", FLEX)}>
         <div className={cn("items-center gap-2", FLEX)}>
           <CalendarClock className="size-4" />
-          <h3 className="text-sm font-semibold">{t("pageTitle")}</h3>
+          <h3 className="text-sm font-semibold">{"Schedules"}</h3>
           <span className="text-xs text-muted-foreground">({shown.length}/{registered.length})</span>
           <select
             aria-label="Schedule scope"
@@ -158,9 +156,9 @@ export function SchedulesPanel({
               if (nextFilter !== null) setFilter(nextFilter);
             }}
           >
-            <option value="all">{t("scopeAll")}</option>
-            <option value="system">{t("scopeSystem")}</option>
-            <option value="agent">{t("scopeAgent")}</option>
+            <option value="all">{"All"}</option>
+            <option value="system">{"System"}</option>
+            <option value="agent">{"Agent-owned"}</option>
           </select>
         </div>
       </div>
@@ -170,7 +168,7 @@ export function SchedulesPanel({
           role="status"
           className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
-          {t("unavailableHosts", { hosts: unavailableNodes.join(", ") })}
+          {`Some hosts are unreachable: ${unavailableNodes.join(", ")}`}
         </p>
       )}
 
@@ -180,28 +178,24 @@ export function SchedulesPanel({
           role="status"
           className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
-          {t("unavailableScope", {
-            host: issue.host,
-            scope: issue.scope_agent == null ? issue.scope : `#${issue.agent_id ?? issue.scope_agent}`,
-            reason: issue.reason,
-          })}
+          {`Schedules of ${issue.host} ${issue.scope_agent == null ? issue.scope : `#${issue.agent_id ?? issue.scope_agent}`} are not listed: ${issue.reason}`}
         </p>
       ))}
 
       {shown.length === 0 ? (
-        <p className="text-xs text-muted-foreground py-4 text-center">{t("noSchedules")}</p>
+        <p className="text-xs text-muted-foreground py-4 text-center">{"No schedules configured"}</p>
       ) : (
         <div className={cn("border border-border rounded-md", OVERFLOW_HIDDEN)}>
           <Table className="[&_th]:border-r [&_th]:border-border [&_th:last-child]:border-r-0 [&_td]:border-r [&_td]:border-border [&_td:last-child]:border-r-0">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-6" />
-                <TableHead className="w-16">{t("id")}</TableHead>
-                <TableHead className="w-28">{t("status")}</TableHead>
-                <TableHead>{t("name")}</TableHead>
-                <TableHead>{t("trigger")}</TableHead>
-                <TableHead>{t("nextRun")}</TableHead>
-                <TableHead>{t("description")}</TableHead>
+                <TableHead className="w-16">{"ID"}</TableHead>
+                <TableHead className="w-28">{"Status"}</TableHead>
+                <TableHead>{"Name"}</TableHead>
+                <TableHead>{"Trigger"}</TableHead>
+                <TableHead>{"Next run"}</TableHead>
+                <TableHead>{"Description"}</TableHead>
                 <TableHead className="w-28" />
               </TableRow>
             </TableHeader>
@@ -231,7 +225,7 @@ export function SchedulesPanel({
                     }
                     onRunNow={() => runNowMutation.mutate(s)}
                     onDelete={() => {
-                      if (window.confirm(t("deleteConfirm", { name: s.name }))) {
+                      if (window.confirm(`Delete schedule "${s.name}"?`)) {
                         deleteMutation.mutate(s);
                       }
                     }}

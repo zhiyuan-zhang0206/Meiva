@@ -4,7 +4,6 @@ import type { AgentUuid, ChatQuote, CommandItem } from "@/lib/contracts/types";
 import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
 import { useQuery } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -107,7 +106,6 @@ export function Composer({
   suggestions = null,
   children,
 }: Props) {
-  const t = useTranslations("common");
   const browser = useBrowser();
   const session = browser.session;
   const objectUrls = browser.objectUrls;
@@ -366,8 +364,8 @@ export function Composer({
         {quote && (
           <div data-quote-exclude className="rounded border border-border bg-muted/40 px-3 py-2 text-sm" data-testid="composer-quote">
             <div className={cn(FLEX, "items-center justify-between gap-2 text-xs text-muted-foreground")}>
-              <span>{t("quote")} · {quote.author}</span>
-              <button type="button" aria-label={t("removeQuote")} disabled={composerLocked} onClick={clearQuote}>×</button>
+              <span>Quote · {quote.author}</span>
+              <button type="button" aria-label="Remove quote" disabled={composerLocked} onClick={clearQuote}>×</button>
             </div>
             <QuotePreview text={quote.text} />
           </div>
@@ -391,15 +389,15 @@ export function Composer({
             <Textarea
               ref={taRef}
               data-testid="composer-input"
-              aria-label={t("composerInput")}
-              aria-description={offeredSuggestion !== null ? t("replySuggestionKeys") : undefined}
+              aria-label="Message your agent"
+              aria-description={offeredSuggestion !== null ? "Up/Down to choose, Tab or Right Arrow to apply, then Enter to send." : undefined}
               autoComplete="off"
               data-form-type="other"
               data-1p-ignore
               data-lpignore="true"
               placeholder={
                 suggestionPlaceholder ??
-                t(emptyConversation ? "composerFirstMessage" : "composerPlaceholder")
+                (emptyConversation ? "Send the first message" : "Send a message")
               }
               value={value}
               onChange={(e) => {

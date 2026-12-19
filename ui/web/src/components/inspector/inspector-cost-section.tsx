@@ -2,7 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Activity, RefreshCw } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useCallback, type ComponentProps } from "react";
 
 import { WindowSelect } from "@/components/agents/window-select";
@@ -16,13 +15,8 @@ import { FLEX } from "@/lib/layout/layout";
 import { INSPECTOR_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 
-// meiva:note
-// `labelKey` carries the translator's own key type: a window whose label key is missing fails at
-// this table, not at a cast on the render path.
 // meiva:link ui/web/src/docs/frontend-components/inspector/inspector.md
-type InspectorKey = Parameters<ReturnType<typeof useTranslations<"inspector">>>[0];
-
-const WINDOW_LABELS = ["windowAll", "window5m", "window1h", "window24h", "window7d"] as const satisfies readonly InspectorKey[];
+const WINDOW_LABELS = ["All", "5m", "1h", "24h", "7d"] as const;
 
 function InspectReadError({ message, retryLabel, pending, onRetry }: {
   message: string;
@@ -42,8 +36,7 @@ function InspectReadError({ message, retryLabel, pending, onRetry }: {
 }
 
 function ActivitySection(props: Omit<ComponentProps<typeof Section>, "icon" | "title">) {
-  const t = useTranslations("inspector");
-  return <Section {...props} icon={<Activity className="size-3" />} title={t("sectionCostActivity")} />;
+  return <Section {...props} icon={<Activity className="size-3" />} title="Activity" />;
 }
 
 export function CurrentCostActivitySection() {
@@ -107,12 +100,11 @@ function ActivityWindows({ hours, onHoursChange, appliedHours }: {
   onHoursChange: (hours: number | null) => void;
   appliedHours?: number | null;
 }) {
-  const t = useTranslations("inspector");
   return (
     <WindowSelect
       value={hours == null ? "all" : String(hours)}
       options={INSPECTOR_ACTIVITY_WINDOWS.map((value, index) => {
-        const label = t(WINDOW_LABELS[index]);
+        const label = WINDOW_LABELS[index];
         return {
           value: String(value ?? "all"),
           label: value === hours && appliedHours != null && value != null && appliedHours < value
@@ -120,7 +112,7 @@ function ActivityWindows({ hours, onHoursChange, appliedHours }: {
         };
       })}
       onChange={(value) => onHoursChange(value === "all" ? null : Number(value))}
-      ariaLabel={t("windowAriaLabel")}
+      ariaLabel="Cost + activity window"
       className="cursor-pointer rounded border border-border bg-transparent px-1 py-0.5 text-[10px] text-muted-foreground hover:text-foreground focus:ring-1 focus:ring-ring focus:outline-none"
     />
   );
@@ -135,7 +127,6 @@ function LiveCostActivitySection({
   fetching,
   onRefresh,
 }: LiveCostActivity) {
-  const t = useTranslations("inspector");
   return (
     <ActivitySection
       loading={!inspect && !failed && pending}
@@ -145,7 +136,7 @@ function LiveCostActivitySection({
             type="button"
             onClick={onRefresh}
             disabled={fetching}
-            aria-label={t("refreshCostActivity")}
+            aria-label="Refresh cost and activity"
             className="rounded p-1 text-muted-foreground hover:bg-sidebar-accent hover:text-foreground disabled:opacity-50"
           >
             <RefreshCw className={cn("size-3.5", Boolean(inspect) && fetching && "animate-spin")} />
@@ -157,8 +148,8 @@ function LiveCostActivitySection({
       {!inspect ? (
         failed || !pending ? (
           <InspectReadError
-            message={t("windowedUnavailable")}
-            retryLabel={t("retryWindowed")}
+            message="Windowed inspector data unavailable"
+            retryLabel="Retry windowed data"
             pending={fetching}
             onRetry={onRefresh}
           />
@@ -180,30 +171,29 @@ function LiveCostActivitySection({
 // ledger keeps every call under the agent.
 // meiva:link ui/web/src/docs/frontend-components/inspector/activity.md
 function CostActivityMetrics({ cost }: { cost: AgentInspectStatistics["cost"] | null | undefined }) {
-  const t = useTranslations("inspector");
   return (
     <div className="space-y-1">
       {cost ? (
         <div className="grid grid-cols-2 gap-1">
           {cost.cost_usd_subscription > 0 ? (
             <Metric
-              label={t("metricCostSubscription")}
+              label="Cost (subscription)"
               value={usd(cost.cost_usd_subscription)}
-              sub={unpricedLine(t, cost.unpriced_calls_subscription)}
+              sub={unpricedLine(cost.unpriced_calls_subscription)}
               valueTestId="inspector-cost-subscription"
             />
           ) : null}
           {cost.cost_usd_api > 0 ? (
             <Metric
-              label={t("metricCostApi")}
+              label="Cost (API)"
               value={usd(cost.cost_usd_api)}
-              sub={unpricedLine(t, cost.unpriced_calls_api)}
+              sub={unpricedLine(cost.unpriced_calls_api)}
               valueTestId="inspector-cost-api"
             />
           ) : null}
-          <Metric label={t("metricLlmCalls")} value={String(cost.llm_calls)} />
-          <Metric label={t("metricTokens")} value={`${formatTokens(cost.tokens_in)} / ${formatTokens(cost.tokens_out)}`} />
-          <Metric label={t("metricCacheHit")} value={cost.cache_hit_pct === null ? "N/A" : `${cost.cache_hit_pct.toFixed(2)}%`} />
+          <Metric label="LLM calls" value={String(cost.llm_calls)} />
+          <Metric label="Tokens" value={`${formatTokens(cost.tokens_in)} / ${formatTokens(cost.tokens_out)}`} />
+          <Metric label="Cache hit" value={cost.cache_hit_pct === null ? "N/A" : `${cost.cache_hit_pct.toFixed(2)}%`} />
         </div>
       ) : null}
     </div>
@@ -220,11 +210,8 @@ function usd(amount: number): string {
   return `$${amount.toFixed(4)}`;
 }
 
-function unpricedLine(
-  t: ReturnType<typeof useTranslations<"inspector">>,
-  count: number,
-): string | undefined {
-  return count > 0 ? t("unpriced", { count: String(count) }) : undefined;
+function unpricedLine(count: number): string | undefined {
+  return count > 0 ? `${String(count)} unpriced` : undefined;
 }
 
 export function formatInterval(seconds: number): string {

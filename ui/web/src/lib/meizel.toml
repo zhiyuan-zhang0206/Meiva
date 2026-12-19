@@ -1,4 +1,4 @@
-exports = ["agents", "auth", "browser", "context", "contracts", "focus", "fold", "format", "harness", "input", "inspector", "layout", "markdown", "state", "timeline", "transport"]
+exports = ["agents", "auth", "browser", "context", "contracts", "focus", "fold", "format", "harness", "input", "inspector", "layout", "markdown", "shared-copy.ts", "state", "timeline", "transport"]
 
 [uses]
 "browser" = ["contracts"]

@@ -34,8 +34,7 @@ desktop app relies on operator-configured origins. Use HTTP on trusted private
 networks and HTTPS for public targets. Android checks that HTTP endpoints
 resolve only to loopback, link-local, private LAN, or `100.64.0.0/10` addresses.
 
-The bundled onboarding page (in the device locale from the webview language) immediately changes to a 30-second
-connecting state while saving. `app_save_settings` persists Android-normalized
+The bundled onboarding page immediately changes to a 30-second connecting state while saving. `app_save_settings` persists Android-normalized
 settings, then defers the window change until the asynchronous IPC reply flushes.
 Android refreshes the existing webview's prelude and navigates it rather than
 destroying it; its navigation allowlist and page-load prelude resolve from live

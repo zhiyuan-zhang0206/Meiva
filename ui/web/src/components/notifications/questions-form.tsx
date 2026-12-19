@@ -2,7 +2,6 @@
 
 import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
 
 import { ChatMarkdown } from "@/components/content/markdown";
 import { Button } from "@/components/ui/button";
@@ -43,7 +42,6 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
   onChanged: (open: T[]) => void;
   className?: string;
 }) {
-  const t = useTranslations("questionDetail");
   const { formatAbsolute, formatShort } = useTimeFormat();
   const ordered = useMemo(() => [...questions].sort((a, b) => a.id - b.id), [questions]);
   const drafts = useStore((st) => st.questionDrafts[agentId]);
@@ -78,7 +76,7 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
   if (!question) return null;
   const nextQuestion = ordered.at(index + 1);
   const draft = draftOf(question.id);
-  const askedAt = t("askedAt", { time: formatAbsolute(question.created_at) });
+  const askedAt = `Asked ${formatAbsolute(question.created_at)}`;
 
   const submit = async () => {
     if (!answerable || nextQuestion || inFlight.current) return;
@@ -110,7 +108,7 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
         setPending(false);
       }
     } catch (e: unknown) {
-      setError(t("failed", { verb: t("submit"), msg: errMsg(e) }));
+      setError(`Submit failed: ${errMsg(e)}`);
       setPending(false);
     } finally {
       inFlight.current = false;
@@ -142,7 +140,7 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
             onDraftChange={(nextDraft) => setQuestionDraft(agentId, question.id, nextDraft)}
           />
         </ScrollArea>
-        {changed && <p role="status" className="px-4 pb-2 text-xs text-muted-foreground">{t("questionsChanged")}</p>}
+        {changed && <p role="status" className="px-4 pb-2 text-xs text-muted-foreground">The questions changed. Review them and submit again.</p>}
         {error && <p role="alert" className="px-4 pb-2 text-xs text-destructive">{error}</p>}
       </div>
       <div className={cn("min-h-11 items-center gap-2 py-1.5", expanded ? "pl-11 pr-1.5" : "pl-11 pr-4 justify-end", FLEX)}>
@@ -156,11 +154,11 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
         </time>
         <div hidden={!expanded} className={cn("ml-auto items-center gap-1", expanded && FLEX)}>
           {ordered.length > 1 && (
-            <nav aria-label={t("questionNavigation")} className={cn("items-center", FLEX)}>
+            <nav aria-label="Question navigation" className={cn("items-center", FLEX)}>
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label={t("previousQuestion")}
+                aria-label="Previous question"
                 disabled={pending || index === 0}
                 onClick={() => setSelectedId(ordered[index - 1].id)}
               >
@@ -170,16 +168,16 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
                 <span
                   aria-hidden="true"
                   className="invisible col-start-1 row-start-1 before:content-[attr(data-width-label)]"
-                  data-width-label={t("questionPosition", { current: ordered.length, total: ordered.length })}
+                  data-width-label={`${ordered.length} / ${ordered.length}`}
                 />
                 <span aria-live="polite" className="col-start-1 row-start-1">
-                  {t("questionPosition", { current: index + 1, total: ordered.length })}
+                  {`${index + 1} / ${ordered.length}`}
                 </span>
               </span>
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label={t("nextQuestion")}
+                aria-label="Next question"
                 disabled={pending || !nextQuestion}
                 onClick={() => setSelectedId(nextQuestion?.id ?? question.id)}
               >
@@ -192,10 +190,10 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
             className="relative rounded-md px-3 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
             disabled={pending || !answerable || Boolean(nextQuestion)}
             aria-busy={pending}
-            aria-label={t("submit")}
+            aria-label="Submit"
             onClick={() => void submit()}
           >
-            <span className={pending ? "invisible" : undefined}>{t("submit")}</span>
+            <span className={pending ? "invisible" : undefined}>Submit</span>
             {pending && <LoaderCircle aria-hidden="true" className="absolute size-3.5 animate-spin" />}
           </Button>
         </div>

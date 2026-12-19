@@ -28,8 +28,8 @@ permanent repository code. Do not bake transitional shims into the repository.
   runtime upgrades require an explicit project decision. No beta/nightly dependencies. The OpenTelemetry
   Python contrib `0.xbN` release line is its regular release channel. Pin new
   contrib instrumentation to the same release as the existing locked components.
-- Source, comments, documentation, prompts and errors are English. Locale copy
-  trees (`locales/`, `*.po`) are the only raw-CJK exception.
+- Source, comments, documentation, prompts, errors and UI copy are English;
+  there are no locale trees.
 - Keep one source of truth for shared facts and
   [vocabulary](docs/conventions/architecture/vocabulary.md). Respect the enforced import
   contracts and generate derived schema/types/constants from their sources.

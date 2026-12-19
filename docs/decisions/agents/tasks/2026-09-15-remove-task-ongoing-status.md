@@ -18,7 +18,7 @@ Remove `"ongoing"` entirely (user ruling 2026-09-15):
 
 - Task statuses are exactly `in_progress` / `done` / `cancelled`: the DB CHECK
   narrows, and the SDK, gateway wire schemas, OpenAPI, generated frontend types,
-  i18n catalogs, docs, and OKF nodes all drop the value.
+  docs and OKF nodes all drop the value.
 - `shared/task_status.py::TaskStatus` is the one source of the set.
   `tests/test_db_check_enum_sync.py` locks db/schema.sql to it; a wire-format
   test locks the generated OpenAPI enum and the TS mirror; the frontend legend

@@ -1,7 +1,6 @@
 "use client";
 
 import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isHostQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
@@ -26,6 +25,14 @@ interface PendingReceipt {
 }
 
 type SendIssue = ReturnType<typeof savedSend> | "retryTextMismatch" | "sendUnconfirmed" | "sendRejected";
+
+const SEND_ISSUE_MESSAGES: Record<NonNullable<SendIssue>, string> = {
+  reenterRetryText: "Re-enter the original message to retry its existing operation.",
+  retryTextMismatch: "The text differs from the message saved for this retry.",
+  sendUnconfirmed: "Delivery could not be confirmed. Retry to check the same message.",
+  sendRejected: "The node rejected this message before accepting it. Edit it and send again.",
+  sendJournalUnavailable: "Retry information could not be saved in this tab.",
+};
 
 const MAX_HEAD_CONTINUATION_PAGES = 8;
 const INITIAL_TIMELINE_CURSOR: string | null = null;
@@ -100,7 +107,6 @@ export function useLiveConversation(
   client: LiveChatClient,
   journal: PendingSendIO | null,
 ) {
-  const t = useTranslations("node");
   const wallNow = useWallNow();
   const queryClient = useQueryClient();
   const [sendIssues, setSendIssues] = useState<ReadonlyMap<string, SendIssue>>(() => new Map());
@@ -253,7 +259,7 @@ export function useLiveConversation(
   const priorChanged = prior.error instanceof ApiError && prior.error.status === 409;
   const olderPages = priorChanged ? undefined : prior.data?.pages;
   const hasOlderPrior = priorStart != null && (prior.data === undefined || priorChanged || prior.hasNextPage);
-  const unavailable = t("replyUnavailable");
+  const unavailable = "Provider evidence for this reply is currently unavailable.";
   const items = useMemo(() => agent === undefined ? [] : currentTimelineItems(scopedData?.pages, entries, unavailable, agent, olderPages),
     [scopedData, entries, agent, unavailable, olderPages]);
   const active = currentLiveTurn(entries);
@@ -404,13 +410,13 @@ export function useLiveConversation(
     },
     status: (
       <>
-        {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("timelineUnavailable")}</p>}
-        {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">{t("earlierTimelineUnavailable")}</p>}
+        {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">The conversation is unavailable.</p>}
+        {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">Earlier messages could not be loaded.</p>}
         {(latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
             {latest?.reply_unavailable && <p>{unavailable}</p>}
-            {stopUnconfirmed && <p role="alert">{t("stopUnconfirmed")}</p>}
-            {sendIssue && <p role="alert">{t(sendIssue)}</p>}
+            {stopUnconfirmed && <p role="alert">The stop request could not be confirmed. You can retry it.</p>}
+            {sendIssue && <p role="alert">{SEND_ISSUE_MESSAGES[sendIssue]}</p>}
           </div>
         )}
       </>

@@ -2,7 +2,6 @@
 
 // Login page — full-screen centered form.
 
-import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect } from "react";
 
@@ -41,7 +40,6 @@ export default function LoginPage() {
 }
 
 export function LoginPageView({ status, redirectHome }: LoginPageViewProps) {
-  const t = useTranslations("login");
 
   // meiva:note
   // Redirect to home if already authenticated.
@@ -55,7 +53,7 @@ export function LoginPageView({ status, redirectHome }: LoginPageViewProps) {
   if (status === "loading") {
     return (
       <div className={cn("p-4", FLEX, FLEX_1, MIN_H_0)}>
-        <p className="m-auto text-muted-foreground">{t("checkingSession")}</p>
+        <p className="m-auto text-muted-foreground">{"Checking session…"}</p>
       </div>
     );
   }
@@ -72,7 +70,7 @@ export function LoginPageView({ status, redirectHome }: LoginPageViewProps) {
           <div className="space-y-2 text-center">
             <h1 className="text-2xl font-semibold tracking-tight">Meiva</h1>
             <p className="text-sm text-muted-foreground">
-              {t("enterPassword")}
+              {"Enter your password to continue"}
             </p>
           </div>
           <LoginForm />

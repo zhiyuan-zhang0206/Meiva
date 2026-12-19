@@ -21,7 +21,6 @@
 // UnknownMarkerChip.
 
 import { FileText } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -301,7 +300,6 @@ function AttachContent({
   imageDimensions: (ImageDimensions | null)[] | null;
   imageCaptions: string[] | null;
 }) {
-  const t = useTranslations("timeline");
   const lines = payload.split("\n");
   let imgIdx = 0;
   const rows = lines.map((line, i) => {
@@ -328,7 +326,7 @@ function AttachContent({
         </div>
         {src ? (
           <div className="mt-1">
-            <Thumbnail src={src} alt={t("attachedImage")} dimensions={dims} />
+            <Thumbnail src={src} alt={"attached image"} dimensions={dims} />
           </div>
         ) : null}
       </Fragment>
@@ -348,7 +346,7 @@ function AttachContent({
             <Thumbnail
               key={src}
               src={src}
-              alt={t("attachedImage")}
+              alt={"attached image"}
               dimensions={imageDimensions?.[trailingStart + offset] ?? null}
             />
           ))}
@@ -455,7 +453,6 @@ function EnvelopeContent({
   imageCaptions?: string[] | null;
   imagesFirst?: boolean;
 }) {
-  const t = useTranslations("timeline");
   const body = payload;
   const showBody =
     Boolean(body) &&
@@ -481,7 +478,7 @@ function EnvelopeContent({
         <Thumbnail
           key={src}
           src={src}
-          alt={t("attachedImage")}
+          alt={"attached image"}
           dimensions={imageDimensions?.[idx] ?? null}
         />
       ))}

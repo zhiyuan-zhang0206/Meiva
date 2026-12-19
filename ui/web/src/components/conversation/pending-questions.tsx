@@ -2,7 +2,6 @@
 
 import { ChevronUp } from "lucide-react";
 import { useId } from "react";
-import { useTranslations } from "next-intl";
 
 import { QuestionBatchForm, type QuestionBatchAnswer } from "@/components/notifications/questions-form";
 import type { QuestionDisplay } from "@/lib/contracts/types";
@@ -22,12 +21,11 @@ export function QuestionPanel<T extends QuestionDisplay>({
   onSettled: (ids: number[]) => void | Promise<void>;
   onChanged: (open: T[]) => void;
 }) {
-  const t = useTranslations("questionDetail");
   const expanded = useStore((s) => !s.questionPanelCollapsed[agentId]);
   const toggleQuestionPanel = useStore((s) => s.toggleQuestionPanel);
   const contentId = useId();
   if (!questions.length && !failed) return null;
-  const label = t("pendingQuestions", { count: questions.length });
+  const label = (questions.length === 1 ? `${questions.length} question waiting` : `${questions.length} questions waiting`);
   return (
     <section
       data-testid="pending-questions"
@@ -40,7 +38,7 @@ export function QuestionPanel<T extends QuestionDisplay>({
           "absolute inset-x-4 bottom-2 rounded-xl border border-border/80 bg-background shadow-md dark:shadow-black/30",
           OVERFLOW_HIDDEN,
         )}>
-        {failed && <p role="status" className="px-4 py-2.5 text-xs text-muted-foreground">{t("questionsUnavailable")}</p>}
+        {failed && <p role="status" className="px-4 py-2.5 text-xs text-muted-foreground">{"Could not load pending questions."}</p>}
         {questions.length > 0 && (
           <>
             <div id={contentId}>

@@ -6,7 +6,6 @@ import { useCallback, useState } from "react";
 import { AppUpdateBanner } from "@/components/app/app-settings";
 import { ThemeColorSync } from "@/components/shell/theme-color-sync";
 import { ToastHost } from "@/components/notifications/toast";
-import { MessagesProvider } from "@/i18n/messages-provider";
 import { AuthProvider, notifySessionInvalid } from "@/lib/auth/auth-context";
 import type { Browser } from "@/lib/browser/browser";
 import { BrowserProvider } from "@/lib/browser/browser-provider";
@@ -130,7 +129,6 @@ export function Providers({
   browser = systemBrowser,
   navigation,
   banner,
-  deployLocale,
 }: {
   children: React.ReactNode;
   nonce?: string;
@@ -140,7 +138,6 @@ export function Providers({
   browser?: Browser;
   navigation?: AppNavigation;
   banner?: React.ReactNode;
-  deployLocale?: "en" | "zh";
 }) {
   const [queryClient] = useState(() => createQueryClient());
   const clearSession = useCallback(() => {
@@ -157,13 +154,11 @@ export function Providers({
         <QueryClientProvider client={queryClient}>
           <AuthProvider onSessionEnd={clearSession}>
             <theme.Provider nonce={nonce}>
-              <MessagesProvider deployLocale={deployLocale}>
-                <ThemedSlots theme={theme} />
-                <AppUpdateBanner />
-                {banner}
-                {children}
-                <ToastHost />
-              </MessagesProvider>
+              <ThemedSlots theme={theme} />
+              <AppUpdateBanner />
+              {banner}
+              {children}
+              <ToastHost />
             </theme.Provider>
           </AuthProvider>
         </QueryClientProvider>

@@ -103,7 +103,7 @@ These rules operate on `FileScan` (`Fact` edges, exported symbols, parameter cou
 
 ### Phase 2: TypeScript Frontend (`ui/web/src/`) and External Repo Assessment
 1. Add a TypeScript scanner (`typescript.py` / `tree-sitter-typescript` in `meizel-rs`) resolving relative (`./`, `../`) and alias (`@/`) imports, barrel `index.ts` doors, `vi.spyOn` / `vi.mock` patch debt, and the 15 purity/container-budget rules.
-2. Apply `purity = "strict"` to pure frontend domain libraries (`ui/web/src/i18n/`, `ui/web/src/lib/markdown/`, pure state reducers and timeline transforms) and `strict-to-be` to transport/store hooks.
+2. Apply `purity = "strict"` to pure frontend domain libraries (`ui/web/src/lib/markdown/`, pure state reducers and timeline transforms) and `strict-to-be` to transport/store hooks.
 
 ### Phase 3: Standalone Open-Source Rust Tool (`meizel-rs`)
 1. Port the `meizel` graph, manifest, ledger, and rule engine to a standalone Rust workspace (`meizel-rs`) reading the identical `meizel.toml` and `meizel.policy.toml` schema.

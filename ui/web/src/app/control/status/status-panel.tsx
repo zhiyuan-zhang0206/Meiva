@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
 
 import {
   Table,
@@ -19,11 +18,10 @@ import { useSectionVisible } from "@/app/control/visibility";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 import { useApi } from "@/lib/transport/transport-context";
+import { RETRY } from "@/lib/shared-copy";
 
 export default function StatusPanel() {
   const client = useApi();
-  const t = useTranslations("insights.status");
-  const tCommon = useTranslations("common");
   const visible = useSectionVisible();
   const { data, isLoading, error, refetch } = useQuery<NodeSystemStatus>({
     queryKey: ["node", "status"],
@@ -43,8 +41,8 @@ export default function StatusPanel() {
     return (
       <div className="space-y-4">
         <div className={cn("p-8 justify-center", FLEX)}>
-          <InlineError onRetry={() => void refetch()} retryLabel={tCommon("retry")}>
-            {t("couldNotReach")}
+          <InlineError onRetry={() => void refetch()} retryLabel={RETRY}>
+            {"Couldn't reach the gateway — retrying…"}
           </InlineError>
         </div>
       </div>
@@ -54,7 +52,7 @@ export default function StatusPanel() {
     return (
       <div className="space-y-4">
         <div className="p-8 text-center text-sm text-muted-foreground">
-          {t("noData")}
+          No status data yet
         </div>
       </div>
     );
@@ -63,12 +61,12 @@ export default function StatusPanel() {
   return (
     <div className="space-y-4">
       {error && (
-        <InlineError onRetry={() => void refetch()} retryLabel={tCommon("retry")}>
-          {t("nodeStatusRefreshFailed")}
+        <InlineError onRetry={() => void refetch()} retryLabel={RETRY}>
+          The latest Node probe failed. Showing the previous result.
         </InlineError>
       )}
       <MachinesCard machines={data.nodes} />
-      <p className="text-xs text-muted-foreground">{t("nodeStatusScope")}</p>
+      <p className="text-xs text-muted-foreground">This view shows verified Node responses. Full cluster health, agent counts, and uptime are unavailable.</p>
     </div>
   );
 }
@@ -86,30 +84,29 @@ const TONE_DOT: Record<StatusTone, string> = {
 };
 
 const NODE_STATE_LABELS = {
-  responding: "nodeResponding",
-  unavailable: "nodeProbeUnavailable",
-  unverified: "nodeUnverified",
+  responding: "responding",
+  unavailable: "probe unavailable",
+  unverified: "unverified",
   degraded: "degraded",
 } as const;
 
 const NODE_SERVICE_LABELS = {
-  entry_gateway: "nodeEntryGateway",
-  local_agent_host: "nodeAgentHost",
-  agent_host_peer: "nodeAgentHostPeer",
+  entry_gateway: "Entry gateway",
+  local_agent_host: "Agent Host",
+  agent_host_peer: "Agent Host peer",
 } as const;
 
 function NodeStatusText({ observation }: { observation: NodeStatusObservation }) {
-  const t = useTranslations("insights.status");
   const tone = observation.state === "responding" ? "ok" : "muted";
   return (
     <div className="space-y-0.5">
       <span className={`inline-flex items-center gap-1.5 ${TONE_TEXT[tone]}`}>
         <span className={`size-1.5 rounded-full ${TONE_DOT[tone]}`} aria-hidden />
-        {t(NODE_STATE_LABELS[observation.state])}
+        {NODE_STATE_LABELS[observation.state]}
       </span>
       {observation.services.map(({ service, state }) => (
         <div key={service} className="text-muted-foreground">
-          {t(NODE_SERVICE_LABELS[service])} · {t(NODE_STATE_LABELS[state])}
+          {NODE_SERVICE_LABELS[service]} · {NODE_STATE_LABELS[state]}
         </div>
       ))}
     </div>
@@ -117,12 +114,10 @@ function NodeStatusText({ observation }: { observation: NodeStatusObservation })
 }
 
 function MachinesCard({ machines }: { machines: readonly NodeStatusObservation[] }) {
-  const t = useTranslations("insights.status");
-
   if (machines.length === 0) {
     return (
       <p className="py-4 text-xs text-muted-foreground">
-        {t("noData")}
+        No status data yet
       </p>
     );
   }
@@ -130,15 +125,15 @@ function MachinesCard({ machines }: { machines: readonly NodeStatusObservation[]
   return (
     <div className={cn("rounded-md border border-border", OVERFLOW_HIDDEN)} data-testid="status-machines-card">
       <div className="border-b border-border px-3 py-2">
-        <h3 className="text-sm font-semibold">{t("machines")}</h3>
+        <h3 className="text-sm font-semibold">Machines</h3>
       </div>
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>{t("host")}</TableHead>
-            <TableHead>{t("status")}</TableHead>
-            <TableHead>{t("agents")}</TableHead>
-            <TableHead>{t("upSince")}</TableHead>
+            <TableHead>Host</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Agents</TableHead>
+            <TableHead>Up since</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>

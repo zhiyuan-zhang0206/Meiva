@@ -1,6 +1,5 @@
 "use client";
 
-import { useTranslations } from "next-intl";
 import { useMemo } from "react";
 
 import { AgentHoverGroup } from "@/components/agents/agent-row";
@@ -13,7 +12,6 @@ import type { InnerProps } from "./types";
 import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 
 export function SidebarBody(props: InnerProps) {
-  const t = useTranslations("sidebar");
   const { showHidden, isLoading } = props;
   const { liveAgents } = props;
   const { roots } = useMemo(() => visibleAgentTree(liveAgents ?? [], showHidden), [liveAgents, showHidden]);
@@ -23,11 +21,11 @@ export function SidebarBody(props: InnerProps) {
       <ScrollArea className={cn(FLEX_1, MIN_H_0)}>
         {isLoading && !liveAgents?.length ? (
           <div className={cn("items-center justify-center py-8", FLEX)}>
-            <Spinner label={t("loadingAgents")} />
+            <Spinner label={"Loading agents…"} />
           </div>
         ) : roots.length === 0 ? (
           <div className="px-4 py-4 text-xs text-muted-foreground">
-            <p>{showHidden ? t("emptyAgents") : t("emptyVisibleAgents")}</p>
+            <p>{showHidden ? "No agents yet." : "No visible agents."}</p>
           </div>
         ) : (
           <ul className="py-1 px-1.5">

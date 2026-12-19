@@ -11,8 +11,8 @@ belongs inside a Work Block and starts collapsed (`fixedDefault: false`).
 bodies (`MarkerBody`, `ErrorMarkerBody`, `UnknownMarkerChip`, plus legacy direct
 `EphemeralSystemMarker`). All marker families share the same borderless monochrome
 `CardHeader` chrome inside a `TurnBlock` (no colored accent overrides; user
-ruling 2026-11-01); titles are i18n keys under the `markers` namespace with an
-English fallback.
+ruling 2026-11-01); titles are the plain English strings owned by
+`markers.tsx`.
 
 The vocabulary is generated, not mirrored: `NOTE_TAGS` in
 `lib/contracts/constants-generated.ts` comes from the backend `NoteTag` enum

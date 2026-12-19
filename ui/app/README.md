@@ -97,9 +97,7 @@ for the three Android signing secrets.
 The shared onboarding page has one primary server field. On Android, a bare
 host means `http://host:18280` (the single origin serving console and gateway);
 an `https` URL keeps its default port and custom ports are kept as entered. Both bundled pre-auth screens (the onboarding page
-and the gate's login page) render in the device locale: English by default,
-Chinese when the webview language starts with `zh`, picked from
-`navigator.language` at load; the server/secret fields carry
+and the gate's login page) render in English; the server/secret fields carry
 `autocomplete="username"` / `"current-password"` so password managers offer to
 fill an existing credential. The server field's placeholder is a neutral
 `host or http://host:port` — the cluster address is never a bundled default. Paths, queries, and fragments are stripped; `https`

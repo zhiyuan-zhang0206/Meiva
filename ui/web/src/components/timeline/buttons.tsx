@@ -5,7 +5,6 @@
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
 
 import { Check, Copy } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/format/utils";
@@ -24,7 +23,6 @@ const ACTION_BTN_CLS = cn(
 // fallback for non-secure contexts lives.
 // meiva:link ui/web/src/docs/frontend-state/browser-port.md
 export function CopyButton({ text, compact = false }: { text: string; compact?: boolean }) {
-  const t = useTranslations("timeline");
   const browser = useBrowser();
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -67,7 +65,7 @@ export function CopyButton({ text, compact = false }: { text: string; compact?: 
         compact && "relative p-0 after:absolute after:-inset-1 after:content-['']",
         copied && "text-emerald-500",
       )}
-      aria-label={copied ? t("copied") : t("copyMessage")}
+      aria-label={copied ? "Copied" : "Copy message"}
     >
       {copied ? <Check className={iconClass} /> : <Copy className={iconClass} />}
     </button>

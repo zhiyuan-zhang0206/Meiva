@@ -1,7 +1,6 @@
 "use client";
 
 import { FileText, RotateCcw, ZoomIn } from "lucide-react";
-import { useTranslations } from "next-intl";
 
 import { ZoomableImage } from "@/components/content/zoomable-image";
 import { type SlashAutocompleteHandle } from "@/components/conversation/slash-autocomplete";
@@ -50,7 +49,6 @@ export function ComposerAttachmentStrip({
   onRemove: (key: string) => void;
   onRetry: (key: string) => void;
 }) {
-  const t = useTranslations("common");
   if (attachments.length === 0) return null;
   return (
     <div className={cn("flex-wrap gap-2 px-0.5 pb-1", FLEX)} data-testid="composer-attachments">
@@ -118,16 +116,16 @@ export function ComposerAttachmentStrip({
               )}
             >
               {att.status === "error"
-                ? t("failed")
+                ? "Failed"
                 : att.progress >= 100
-                  ? t("processingUpload")
+                  ? "Processing…"
                   : `${att.progress}%`}
             </span>
           ) : null}
           {att.status === "error" && att.file !== null ? (
             <button
               type="button"
-              aria-label={t("retryUpload", { name: att.name })}
+              aria-label={`Retry ${att.name}`}
               title={att.error ?? undefined}
               onClick={() => onRetry(att.key)}
               disabled={composerLocked}
@@ -141,7 +139,7 @@ export function ComposerAttachmentStrip({
           ) : null}
           <button
             type="button"
-            aria-label={t("removeImage", { name: att.name })}
+            aria-label={`Remove ${att.name}`}
             onClick={() => onRemove(att.key)}
             disabled={composerLocked}
             className={cn(
