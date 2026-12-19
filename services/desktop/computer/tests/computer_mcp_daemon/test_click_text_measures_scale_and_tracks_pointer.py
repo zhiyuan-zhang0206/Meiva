@@ -232,9 +232,7 @@ async def test_session_start_stamps_the_wall_time_of_the_first_action(
 ) -> None:
     wall_start = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
     timers = ManualTimers(start=123456.0, wall_start=wall_start)
-    clock = Clock(
-        ClockConfig("UTC", "UTC", message_timestamp_weekday=False), timers=timers, now=timers.now
-    )
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
     d = computer_daemon(helper=fake_helper, clock=clock)
 
     await call(d, "click", {"x": 1, "y": 2, "task_id": 42})

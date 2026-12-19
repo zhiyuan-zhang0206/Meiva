@@ -91,7 +91,6 @@ def _run_watcher(
         ClockConfig(
             timezone="UTC",
             authoritative_timezone="UTC",
-            message_timestamp_weekday=True,
         ),
         timers=timers,
         now=timers.now,
@@ -143,7 +142,7 @@ def _run_watcher(
         ("import meiva\n", ""),
         ("from base.clock import SYSTEM_TIMERS, Clock, ClockConfig\n", ""),
         (
-            'clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)\n',
+            'clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)\n',
             "clock = injected_clock\n",
         ),
         ("from base.host.system.hostport import Host\n", ""),

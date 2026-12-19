@@ -176,7 +176,7 @@ def test_the_readiness_wait_precedes_the_profile_directory(tmp_path: Path) -> No
             self.sleep(seconds)
 
     timers = ProfileWatchingTimers()
-    clock = Clock(ClockConfig("UTC", "UTC", message_timestamp_weekday=False), timers=timers)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers)
     with pytest.raises(SystemExit):
         bd.run_browser_daemon(
             host=_capable_host(fake_chrome),

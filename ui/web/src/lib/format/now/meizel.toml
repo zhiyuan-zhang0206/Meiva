@@ -1,4 +1,5 @@
-exports = ["use-now.ts", "use-wall-date.ts"]
+exports = ["shared-ticker.ts", "use-now.ts", "use-wall-date.ts"]
 
 [uses]
 "use-now.test.tsx" = ["use-now.ts"]
+"use-now.ts" = ["shared-ticker.ts"]

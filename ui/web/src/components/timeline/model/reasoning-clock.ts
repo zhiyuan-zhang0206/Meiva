@@ -6,6 +6,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
+import { subscribeToTicker } from "@/lib/format/now/shared-ticker";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 export function parseServerTimestampMs(iso: string | null | undefined): number | null {
@@ -56,34 +57,6 @@ const LIVE_CLOCK_INTERVAL_MS = 100;
 // The ticker reads the wall clock the page provides (`useWallNow`), one ticker per clock function:
 // every clock of a page shares the one the root hands down, and a test that provides its own gets
 // a ticker of its own.
-interface Ticker {
-  listeners: Set<(now: number) => void>;
-  id: ReturnType<typeof setInterval> | null;
-}
-const tickers = new Map<() => number, Ticker>();
-
-function subscribeTick(wallNow: () => number, listener: (now: number) => void): () => void {
-  let ticker = tickers.get(wallNow);
-  if (ticker === undefined) {
-    ticker = { listeners: new Set(), id: null };
-    tickers.set(wallNow, ticker);
-  }
-  const owned = ticker;
-  owned.listeners.add(listener);
-  owned.id ??= setInterval(() => {
-    const now = wallNow();
-    for (const notify of owned.listeners) notify(now);
-  }, LIVE_CLOCK_INTERVAL_MS);
-  return () => {
-    owned.listeners.delete(listener);
-    if (owned.listeners.size === 0 && owned.id !== null) {
-      clearInterval(owned.id);
-      owned.id = null;
-      tickers.delete(wallNow);
-    }
-  };
-}
-
 // Whether the agent is busy. TimelineView provides it; a clock outside a busy
 // agent never ticks, so a block whose live stamp outlived a missed turn-end
 // event freezes instead of re-rendering 10x/s on an idle page. The default
@@ -105,7 +78,7 @@ export function useNow(active: boolean): number {
   const [localNow, setLocalNow] = useState(() => wallNow());
   useEffect(() => {
     if (!ticking) return;
-    return subscribeTick(wallNow, setLocalNow);
+    return subscribeToTicker(LIVE_CLOCK_INTERVAL_MS, wallNow, setLocalNow);
   }, [ticking, wallNow]);
   const currentLocal = ticking ? Math.max(localNow, wallNow()) : localNow;
   return currentLocal + offsetMs;

@@ -45,9 +45,7 @@ async def test_pg_free_browser_mcp_serves_unix_socket_without_gateway() -> None:
         cdp_port = 9555
         stop = asyncio.Event()
         clock = Clock(
-            ClockConfig(
-                timezone="UTC", authoritative_timezone="UTC", message_timestamp_weekday=False
-            ),
+            ClockConfig(timezone="UTC", authoritative_timezone="UTC"),
             timers=SYSTEM_TIMERS,
             now=lambda: datetime(2026, 12, 14, tzinfo=UTC),
         )

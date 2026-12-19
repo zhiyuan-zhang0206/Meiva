@@ -83,7 +83,7 @@ async def run_exec_child(
         cancel_task = asyncio.create_task(_set_cancel())
     context = exec_context(AGENT_ID)
     if timers is not None:
-        clock_cfg = ClockConfig("UTC", None, message_timestamp_weekday=False)
+        clock_cfg = ClockConfig("UTC", None)
         context = replace(context, clock_factory=lambda: Clock(clock_cfg, timers=timers))
     try:
         result, _payload = await run_in_subprocess(

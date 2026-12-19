@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatAbsolute,
   formatClockText,
+  formatMessageTime,
   formatRelative,
   formatResetCountdown,
   formatShort,
@@ -129,20 +130,118 @@ describe("formatUpcoming input handling", () => {
 const INSTANT = "2026-10-17T08:26:07.250Z";
 
 describe("formatAbsolute clock format", () => {
-  it("renders 24-hour text without a zone name by default", () => {
-    expect(formatAbsolute(INSTANT)).toBe("2026-10-17 08:26:07");
+  it("renders 24-hour text with the weekday and no zone name by default", () => {
+    expect(formatAbsolute(INSTANT)).toBe("2026-10-17 Sat 08:26:07");
   });
 
-  it("adds the weekday between date and time when asked", () => {
-    expect(formatAbsolute(INSTANT, { weekday: true })).toBe("2026-10-17 Sat 08:26:07");
+  it("always includes the abbreviated weekday", () => {
+    expect(formatAbsolute("2026-12-19T18:44:03Z")).toBe("2026-12-19 Sat 18:44:03");
   });
 
   it("renders a 12-hour clock when the viewer picked it", () => {
-    expect(formatAbsolute(INSTANT, { clockFormat: "12h" })).toBe("2026-10-17 8:26:07 AM");
+    expect(formatAbsolute(INSTANT, { clockFormat: "12h" })).toBe("2026-10-17 Sat 8:26:07 AM");
   });
 
   it("returns an empty string for an unparseable iso", () => {
     expect(formatAbsolute("not-a-timestamp")).toBe("");
+  });
+});
+
+describe("formatMessageTime", () => {
+  const NOW = new Date("2026-12-19T18:44:03Z");
+  const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString();
+  const ahead = (ms: number) => new Date(NOW.getTime() + ms).toISOString();
+  const format = (
+    iso: string,
+    now: Date = NOW,
+    opts: { timeZone?: string; clockFormat?: "24h" | "12h" } = {},
+  ) => formatMessageTime(iso, now, { timeZone: "UTC", ...opts });
+
+  it.each([
+    ["59 s ago", ago(59_000), "Just now"],
+    ["60 s ago", ago(60_000), "1 minute ago"],
+    ["1 minute singular", ago(60_000), "1 minute ago"],
+    ["3 minutes", ago(180_000), "3 minutes ago"],
+    ["59 min 59 s ago", ago(59 * 60_000 + 59_000), "59 minutes ago"],
+    ["60 min ago, same day", ago(60 * 60_000), "17:44"],
+  ])("%s reads %s", (_label, iso, expected) => {
+    expect(format(iso)).toBe(expected);
+  });
+
+  it("keeps the relative form under an hour across midnight", () => {
+    expect(
+      format("2026-12-19T23:58:00Z", new Date("2026-12-20T00:01:00Z")),
+    ).toBe("3 minutes ago");
+  });
+
+  it("labels the previous local date as Yesterday", () => {
+    expect(
+      format("2026-12-19T23:00:00Z", new Date("2026-12-20T00:30:00Z")),
+    ).toBe("Yesterday 23:00");
+  });
+
+  it("names the weekday and date from two local dates back", () => {
+    expect(
+      format("2026-12-15T14:05:00Z", new Date("2026-12-17T12:00:00Z")),
+    ).toBe("Tue, Dec 15 14:05");
+  });
+
+  it("keeps the weekday and date form a week back", () => {
+    expect(format("2026-12-12T14:05:00Z")).toBe("Sat, Dec 12 14:05");
+  });
+
+  it("says Yesterday without a year when Jan 1 sees Dec 31", () => {
+    expect(
+      format("2025-12-31T23:00:00Z", new Date("2026-01-01T00:30:00Z")),
+    ).toBe("Yesterday 23:00");
+  });
+
+  it("shows the year when Jan 2 sees Dec 30 of the previous year", () => {
+    expect(
+      format("2025-12-30T14:05:00Z", new Date("2026-01-02T12:00:00Z")),
+    ).toBe("Tue, Dec 30, 2025 14:05");
+  });
+
+  it("counts a DST transition day by local calendar dates, not elapsed hours", () => {
+    expect(
+      format("2026-11-01T00:10:00-04:00", new Date("2026-11-01T23:50:00-05:00"), {
+        timeZone: NEW_YORK,
+      }),
+    ).toBe("00:10");
+    expect(
+      format("2026-03-07T12:00:00-05:00", new Date("2026-03-09T12:00:00-04:00"), {
+        timeZone: NEW_YORK,
+      }),
+    ).toBe("Sat, Mar 7 12:00");
+    expect(
+      format("2026-03-07T20:00:00-05:00", new Date("2026-03-08T20:30:00-04:00"), {
+        timeZone: NEW_YORK,
+      }),
+    ).toBe("Yesterday 20:00");
+  });
+
+  it("renders the calendar form on a 12-hour clock", () => {
+    expect(format("2026-12-19T14:05:00Z", NOW, { clockFormat: "12h" })).toBe("2:05 PM");
+    expect(
+      format("2026-12-19T23:00:00Z", new Date("2026-12-20T00:30:00Z"), {
+        clockFormat: "12h",
+      }),
+    ).toBe("Yesterday 11:00 PM");
+  });
+
+  it("shows Just now for a future instant under 60 seconds (clock skew)", () => {
+    expect(format(ahead(30_000))).toBe("Just now");
+  });
+
+  it("uses the calendar form for a future instant 60 seconds or more ahead", () => {
+    expect(
+      format("2026-12-19T14:05:00Z", new Date("2026-12-19T14:03:00Z")),
+    ).toBe("14:05");
+    expect(format(ahead(120_000))).toBe("18:46");
+  });
+
+  it("returns an em dash for an unparseable instant", () => {
+    expect(formatMessageTime("not-a-timestamp", NOW)).toBe("—");
   });
 });
 

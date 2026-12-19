@@ -36,9 +36,7 @@ def clock_scope() -> Iterator[None]:
 
 
 def _clock(timezone: str) -> Clock:
-    config = ClockConfig(
-        timezone=timezone, authoritative_timezone=timezone, message_timestamp_weekday=False
-    )
+    config = ClockConfig(timezone=timezone, authoritative_timezone=timezone)
     return Clock(config, timers=SYSTEM_TIMERS)
 
 

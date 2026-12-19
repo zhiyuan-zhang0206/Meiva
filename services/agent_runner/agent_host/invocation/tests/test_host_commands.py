@@ -211,7 +211,7 @@ async def test_hosted_harness_receives_an_mmh_envelope(
         harness, tmp_path, {"HOME": str(tmp_path)}, tmp_path / "provider", tmp_path
     )
     clock = Clock(
-        ClockConfig("UTC", "UTC", False),
+        ClockConfig("UTC", "UTC"),
         now=lambda: datetime(2026, 12, 18, 9, tzinfo=UTC),
         timers=SYSTEM_TIMERS,
     )
@@ -224,7 +224,7 @@ async def test_hosted_harness_receives_an_mmh_envelope(
     fact = HostInboundFact(receipt, "chat", "Inbound body", payload)
     request = HostTurnInput(fact, None, sender_lookup=lambda _: ("Research", 42))
     prompt = await adapter._prepare_input(request, config)
-    stamp = "[2026-12-18 09:00:00]"
+    stamp = "[2026-12-18 Fri 09:00:00]"
     if heading is None:
         assert prompt.text == f"{stamp}\n\nInbound body"
     else:

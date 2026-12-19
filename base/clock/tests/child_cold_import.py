@@ -21,7 +21,7 @@ def main() -> None:
 
     moment = datetime(2026, 5, 6, 6, 32, 5, tzinfo=UTC)
     clock = Clock(
-        ClockConfig("Asia/Shanghai", "Asia/Shanghai", False),
+        ClockConfig("Asia/Shanghai", "Asia/Shanghai"),
         timers=SYSTEM_TIMERS,
         now=lambda: moment,
     )
@@ -30,7 +30,7 @@ def main() -> None:
     timers.sleep(0)
     asyncio.run(timers.asleep(0))
     assert timers.monotonic() >= before
-    assert clock.now_timestamp() == "[2026-05-06 14:32:05]"
+    assert clock.now_timestamp() == "[2026-05-06 Wed 14:32:05]"
     assert "base.config" not in sys.modules
     assert system_clock({"TZ": "Asia/Shanghai"}).timezone == "Asia/Shanghai"
     assert "base.config" not in sys.modules

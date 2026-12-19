@@ -1,9 +1,9 @@
 // meiva:note
-// This module is the single owner of turning an ISO instant into text a person reads; it replaced nine drifting implementations at the tz audit (2026-08). Views see BROWSER-LOCAL time, a deliberate divergence from the host system zone an agent sees — consistency means one wording scheme per audience, not one clock for every audience. Three shapes, one job each: `formatAbsolute` (full precision) for a dedicated "when exactly" slot, `formatShort` (compact) for space-constrained rows, and `formatRelative` (one signed wording, `in 4m` / `5m ago` / `just now`) for every relative-time surface.
+// This module is the single owner of turning an ISO instant into text a person reads; it replaced nine drifting implementations at the tz audit (2026-08). Views see BROWSER-LOCAL time, a deliberate divergence from the host system zone an agent sees — consistency means one wording scheme per audience, not one clock for every audience. Each shape has one job: `formatAbsolute` (full precision with the weekday) for a dedicated "when exactly" slot and exact-time hover titles, `formatShort` (compact) for space-constrained rows, `formatRelative` (one signed compact wording, `in 4m` / `5m ago` / `just now`) for every compact relative-time surface, and `formatMessageTime` (long relative/calendar wording) for chat message stamps, which have room for `3 minutes ago` and a full date.
 // meiva:link ui/web/src/lib/format/docs/time.md
 
 // meiva:note
-// Clock times are written in one of two formats, chosen by the viewer's `display.clock_format` setting and 24-hour by default: `15:45` or `3:45 PM`. `formatClockText` is the single owner of that choice for the viewer's local zone; every formatter here takes `clockFormat` so no call site can hard-code a 12-hour clock. Timezone names are never appended: the viewer's own zone is implied context.
+// Clock times are written in one of two formats, 24-hour by default: `15:45` or `3:45 PM`. The viewer has no 12/24-hour display setting today (`useTimeFormat` returns the 24-hour default), and `formatClockText` is the single owner of the choice for the viewer's local zone; every formatter here takes `clockFormat` so a future preference has one path and no call site can hard-code a 12-hour clock. Timezone names are never appended: the viewer's own zone is implied context.
 // meiva:link ui/web/src/lib/format/docs/time.md
 
 import {
@@ -47,29 +47,28 @@ export function formatClockText(d: Date, opts: ClockTextOptions = {}): string {
 }
 
 // meiva:note
-// FormatAbsoluteOptions: `weekday` inserts the abbreviated weekday between date and time, and `clockFormat` chooses 24- or 12-hour (default 24).
+// FormatAbsoluteOptions: `clockFormat` chooses 24- or 12-hour (default 24).
 // meiva:link ui/web/src/lib/format/docs/time.md
 export interface FormatAbsoluteOptions {
-  weekday?: boolean;
   clockFormat?: ClockFormat;
 }
 
 // meiva:note
-// formatAbsolute renders the viewer-local full datetime with seconds: `2026-07-25 02:53:29`, `2026-07-25 Sat 02:53:29` with the weekday, and `2:53:29 AM` on the 12-hour clock. An unparseable iso string yields an empty string; the caller substitutes its own placeholder.
+// formatAbsolute renders the viewer-local full datetime with seconds and the abbreviated weekday: `2026-07-25 Sat 02:53:29`, and `2:53:29 AM` on the 12-hour clock. The weekday is always shown. An unparseable iso string yields an empty string; the caller substitutes its own placeholder.
 // meiva:link ui/web/src/lib/format/docs/time.md
 export function formatAbsolute(iso: string, opts: FormatAbsoluteOptions = {}): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const { weekday = false, clockFormat = DEFAULT_CLOCK_FORMAT } = opts;
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const { clockFormat = DEFAULT_CLOCK_FORMAT } = opts;
+  const parts = intlFormatter(undefined, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-    ...(weekday ? { weekday: "short" } : {}),
+    weekday: "short",
   }).formatToParts(d);
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   const datePart = `${get("year")}-${get("month")}-${get("day")}`;
-  const weekdayPart = weekday ? ` ${get("weekday")}` : "";
+  const weekdayPart = ` ${get("weekday")}`;
   const timePart = formatClockText(d, { clockFormat, seconds: true });
   return `${datePart}${weekdayPart} ${timePart}`;
 }
@@ -110,7 +109,7 @@ export function formatUptime(seconds: number): string {
 }
 
 // meiva:note
-// Signed relative time in both directions: `in 4m` (future), `5m ago` (past), and `just now` under a minute; seconds through years. The one wording scheme every relative-time surface in the app uses, so a copy change belongs here rather than at a call site. An unparseable iso string yields an em dash.
+// Signed compact relative time in both directions: `in 4m` (future), `5m ago` (past), and `just now` under a minute; seconds through years. This is the wording for compact rows (sidebar, hover cards, schedules), so a copy change there belongs here rather than at a call site. Chat message cards use `formatMessageTime` instead: a stamp has room for long wording (`3 minutes ago`) and calendar context, while compact rows do not. An unparseable iso string yields an em dash.
 // meiva:link ui/web/src/lib/format/docs/time.md
 export function formatRelative(
   iso: string,
@@ -153,11 +152,18 @@ export function formatResetCountdown(iso: string, now: Date): string {
 }
 
 const MS_PER_DAY = 86_400_000;
+const MS_PER_MINUTE = 60_000;
+const MS_PER_HOUR = 60 * MS_PER_MINUTE;
 const TOMORROW_DAYS = 1;
 const WEEKDAY_DAYS_MAX = 6;
 const DATE_DAYS_MIN = 30;
 
 export interface FormatUpcomingOptions {
+  timeZone?: string;
+  clockFormat?: ClockFormat;
+}
+
+export interface FormatMessageTimeOptions {
   timeZone?: string;
   clockFormat?: ClockFormat;
 }
@@ -184,9 +190,38 @@ export function formatUpcoming(
 
   if (days <= 0) return clock;
   if (days === TOMORROW_DAYS) return `Tomorrow ${clock}`;
-  if (days <= WEEKDAY_DAYS_MAX) return `${intlPart(target, zone, { weekday: "short" })} ${clock}`;
+  if (days <= WEEKDAY_DAYS_MAX) return `${weekdayLabel(target, zone)} ${clock}`;
   if (days < DATE_DAYS_MIN) return `In ${days} days (${monthDay})`;
   return monthDay;
+}
+
+// meiva:note
+// formatMessageTime renders a chat message card's stamp: `Just now` under a minute (including a future instant under 60 seconds from clock skew), `N minute(s) ago` from one to 59 minutes, then the viewer-local calendar form `14:05` today, `Yesterday 14:05` on the previous local date, `Mon, Dec 15 14:05` on an earlier local date in the same year, and `Mon, Dec 15, 2025 14:05` in another year. Relative wording wins under an hour even across midnight, and day boundaries use local calendar dates like formatUpcoming, so a DST day counts as one day. A future instant 60 seconds or more ahead takes the calendar form by its local date, never `in 3m`. An unparseable input yields an em dash.
+// meiva:link ui/web/src/lib/format/docs/time.md
+export function formatMessageTime(
+  iso: string,
+  now: Date,
+  opts: FormatMessageTimeOptions = {},
+): string {
+  const target = new Date(iso);
+  if (Number.isNaN(target.getTime())) return "—";
+  const zone = opts.timeZone;
+  const clockFormat = opts.clockFormat ?? DEFAULT_CLOCK_FORMAT;
+  const elapsedMs = now.getTime() - target.getTime();
+  if (Math.abs(elapsedMs) < MS_PER_MINUTE) return "Just now";
+  if (elapsedMs >= MS_PER_MINUTE && elapsedMs < MS_PER_HOUR) {
+    const minutes = Math.floor(elapsedMs / MS_PER_MINUTE);
+    return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
+  }
+
+  const targetDate = localDateFields(target, zone);
+  const nowDate = localDateFields(now, zone);
+  const days = dayOrdinal(nowDate) - dayOrdinal(targetDate);
+  const clock = clockLabel(target, zone, clockFormat);
+  if (days === 0) return clock;
+  if (days === 1) return `Yesterday ${clock}`;
+  const date = monthDayLabel(target, zone, targetDate.year !== nowDate.year);
+  return `${weekdayLabel(target, zone)}, ${date} ${clock}`;
 }
 
 interface LocalDateFields {
@@ -195,11 +230,29 @@ interface LocalDateFields {
   day: number;
 }
 
+// meiva:note
+// Cache one `Intl.DateTimeFormat` per options/zone pair: constructing the ICU
+// formatter is the expensive part of every render, so repeat renders and
+// same-zone labels reuse one instance instead of rebuilding it.
+// meiva:link ui/web/src/lib/format/docs/time.md
+const intlFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function intlFormatter(
   timeZone: string | undefined,
   options: Intl.DateTimeFormatOptions,
 ): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+  const entries = Object.entries(options)
+    .filter(([, value]) => value !== undefined)
+    .sort(([left], [right]) => left.localeCompare(right));
+  const key = `${timeZone ?? ""}\u0000${entries
+    .map(([name, value]) => `${name}=${String(value)}`)
+    .join("\u0000")}`;
+  let formatter = intlFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+    intlFormatters.set(key, formatter);
+  }
+  return formatter;
 }
 
 function intlPart(
@@ -233,6 +286,10 @@ function clockLabel(d: Date, timeZone: string | undefined, clockFormat: ClockFor
       hour12: twelveHour,
     }),
   );
+}
+
+function weekdayLabel(d: Date, timeZone: string | undefined): string {
+  return intlPart(d, timeZone, { weekday: "short" });
 }
 
 function monthDayLabel(d: Date, timeZone: string | undefined, withYear: boolean): string {

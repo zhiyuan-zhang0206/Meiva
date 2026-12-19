@@ -56,19 +56,6 @@ class GeneralSettings(EnvSettings):
         },
     )
 
-    message_timestamp_weekday: bool = Field(
-        title="Include weekday in agent message timestamps",
-        default=False,
-        alias="MEIVA_MESSAGE_TIMESTAMP_WEEKDAY",
-        description="Whether the agent-facing timestamp includes the weekday (e.g. `Mon`). No effect when message_timestamps is off.",
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     track_branch: str = Field(
         title="Memory repository tracking branch",
         default="main",

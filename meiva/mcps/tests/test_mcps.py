@@ -33,9 +33,7 @@ Start = Callable[[Respond], StubDaemon]
 
 def _clock() -> Clock:
     timers = ManualTimers()
-    return Clock(
-        ClockConfig("UTC", None, message_timestamp_weekday=False), timers=timers, now=timers.now
-    )
+    return Clock(ClockConfig("UTC", None), timers=timers, now=timers.now)
 
 
 # meiva:note

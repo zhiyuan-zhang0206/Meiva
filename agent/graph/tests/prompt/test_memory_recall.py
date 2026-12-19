@@ -126,7 +126,7 @@ def _agent(**changes: object) -> AgentSlices:
 
 
 def _clock() -> Clock:
-    return Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS)
+    return Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS)
 
 
 def _context(agent_id: int | None = None, *, environ: Mapping[str, str]) -> MeivaContext:

@@ -32,7 +32,7 @@ from meiva.input_composer.reply_visibility import reply_visibility_note
 from meiva.input_composer.startup import ComposerSettings, external_startup
 
 _NOW = datetime(2026, 12, 18, tzinfo=UTC)
-_INPUTS = TimestampPolicy(timestamps_enabled=True, timezone="UTC", weekday=False, now=_NOW)
+_INPUTS = TimestampPolicy(timestamps_enabled=True, timezone="UTC", now=_NOW)
 
 
 @pytest.mark.parametrize("source", ["user", "reply", "agent:3", "schedule:4", "system:restart"])

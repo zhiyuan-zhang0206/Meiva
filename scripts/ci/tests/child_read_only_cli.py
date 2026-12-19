@@ -55,7 +55,7 @@ runner.on(
 runner.on(["gh", "api"], Reply(stdout="[]"), Reply(stdout="1"))
 timers = ManualTimers()
 clock = Clock(
-    ClockConfig(timezone="UTC", authoritative_timezone="UTC", message_timestamp_weekday=False),
+    ClockConfig(timezone="UTC", authoritative_timezone="UTC"),
     timers=timers,
     now=timers.now,
 )

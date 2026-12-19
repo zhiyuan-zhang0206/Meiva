@@ -60,7 +60,7 @@ class _SteppableTimers:
 
 
 def _clock_for(timers: _SteppableTimers) -> Clock:
-    return Clock(ClockConfig("UTC", "UTC", False), timers=timers, now=timers.now)
+    return Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
 
 
 async def _call_ok(

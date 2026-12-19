@@ -573,7 +573,7 @@ async def test_session_reconciles_subagents_and_commands(
     tmp_path: Path,
 ) -> None:
     wall = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS, now=wall.now)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
     registry = FileSessionRegistry(tmp_path / "registry")
     harness = await start(tmp_path, clock=clock, registry=registry)
     try:

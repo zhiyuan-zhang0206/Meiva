@@ -13,7 +13,7 @@ def test_replacement_summary_keeps_its_classifier_with_both_timestamp_states() -
 
     at = datetime(2026, 11, 14, 8, 5, 51, tzinfo=UTC)
     for enabled in (False, True):
-        policy = TimestampPolicy(enabled, "Asia/Shanghai", True, at)
+        policy = TimestampPolicy(enabled, "Asia/Shanghai", at)
         transition = build_compact_transition(
             "Remember the whole body.", resume=CLAIM, inputs=policy
         )

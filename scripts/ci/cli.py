@@ -30,7 +30,7 @@ from scripts.ci.pull_requests.status import repo_has_workflows
 
 if __name__ == "__main__":
     clock = Clock(
-        ClockConfig(timezone="UTC", authoritative_timezone="UTC", message_timestamp_weekday=False),
+        ClockConfig(timezone="UTC", authoritative_timezone="UTC"),
         timers=SYSTEM_TIMERS,
     )
     sys.exit(

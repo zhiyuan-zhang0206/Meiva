@@ -2,12 +2,11 @@
 # Whether messages carry a timestamp, and how one renders, as one pure value.
 #
 # The history renderers, the inbound envelope and the takeover notes each stamp messages with the
-# same facts: the `general.message_timestamps` switch, the cluster timezone, whether the weekday
-# shows, and the instant of the unit of work that renders. A composition root mints the value for
-# the unit of work it starts (a node, a settle, a request) and hands it down; nothing below it
-# reads Settings or builds a clock. A root that outlives one unit of work holds a
-# `TimestampSource` and mints a fresh value from it per use, so a long-lived holder never serves a
-# stale instant.
+# same facts: the `general.message_timestamps` switch, the cluster timezone, and the instant of the
+# unit of work that renders. A composition root mints the value for the unit of work it starts (a
+# node, a settle, a request) and hands it down; nothing below it reads Settings or builds a clock.
+# A root that outlives one unit of work holds a `TimestampSource` and mints a fresh value from it
+# per use, so a long-lived holder never serves a stale instant.
 
 from __future__ import annotations
 
@@ -20,14 +19,13 @@ __all__ = ["TimestampPolicy", "TimestampSource"]
 
 
 # meiva:note
-# `timestamps_enabled` is the display switch; `timezone` and `weekday` shape every stamp; `now` is
-# the instant of the unit of work. `now` is None only for a policy that stamps nothing and notes
-# no time (`off()`); a stamp or a note time asked of a policy without one raises.
+# `timestamps_enabled` is the display switch; `timezone` shapes every stamp; `now` is the instant
+# of the unit of work. `now` is None only for a policy that stamps nothing and notes no time
+# (`off()`); a stamp or a note time asked of a policy without one raises.
 @dataclass(frozen=True)
 class TimestampPolicy:
     timestamps_enabled: bool
     timezone: str
-    weekday: bool
     now: datetime | None
 
     @classmethod
@@ -35,13 +33,12 @@ class TimestampPolicy:
         return cls(
             timestamps_enabled=timestamps_enabled,
             timezone=clock.timezone,
-            weekday=clock.message_timestamp_weekday,
             now=clock.now(),
         )
 
     @classmethod
     def off(cls) -> TimestampPolicy:
-        return cls(timestamps_enabled=False, timezone="UTC", weekday=False, now=None)
+        return cls(timestamps_enabled=False, timezone="UTC", now=None)
 
     def require_now(self) -> datetime:
         if self.now is None:
@@ -49,7 +46,7 @@ class TimestampPolicy:
         return self.now
 
     def format(self, moment: datetime) -> str:
-        return format_message_timestamp(moment, timezone=self.timezone, weekday=self.weekday)
+        return format_message_timestamp(moment, timezone=self.timezone)
 
     # meiva:note
     # The model-facing prefix, empty when disabled; an off policy needs no instant.

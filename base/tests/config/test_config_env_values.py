@@ -70,9 +70,9 @@ def test_current_field_values_coerces_secretstr(authority: ConfigAuthority):
 def test_current_field_values_coerces_bool(authority: ConfigAuthority):
     """A bool field written to .env round-trips through the field type unchanged."""
 
-    _write(authority, {"message_timestamp_weekday": True}, set())
+    _write(authority, {"message_timestamps": False}, set())
 
-    assert authority.current_field_values()["message_timestamp_weekday"] is True
+    assert authority.current_field_values()["message_timestamps"] is False
 
 
 def test_current_field_values_decodes_nodecode_comma_list(authority: ConfigAuthority):
@@ -151,7 +151,7 @@ def test_current_field_values_rejects_undecodable_env_value(
     """Invalid file values fail at the explicit reader without serving boot defaults."""
 
     rec = _Logged(loguru_records)
-    _write(authority, {"message_timestamp_weekday": "banana"}, set())
+    _write(authority, {"message_timestamps": "banana"}, set())
 
     with pytest.raises(ValidationError):
         authority.current_field_values()

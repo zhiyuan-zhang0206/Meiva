@@ -247,7 +247,7 @@ def _install_skill(name: str, description: str, body: str) -> None:
 
 
 def _clock() -> Clock:
-    return Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS)
+    return Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS)
 
 
 def _context(**pins: object) -> MeivaContext:

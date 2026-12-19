@@ -47,7 +47,7 @@ def helper_build_env(
     sources: HelperSources | None = None,
     timers: Timers | None = None,
 ) -> BuildEnv:
-    config = ClockConfig("UTC", None, message_timestamp_weekday=False)
+    config = ClockConfig("UTC", None)
     if timers is None:
         manual = ManualTimers()
         clock_timers, clock = manual, Clock(config, timers=manual, now=manual.now)

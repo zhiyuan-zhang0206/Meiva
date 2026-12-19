@@ -23,7 +23,6 @@ def _make_clock() -> Clock:
         ClockConfig(
             timezone="UTC",
             authoritative_timezone="UTC",
-            message_timestamp_weekday=False,
         ),
         timers=timers,
         now=timers.now,

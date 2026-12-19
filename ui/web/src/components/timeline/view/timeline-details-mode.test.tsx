@@ -173,7 +173,7 @@ describe("UnknownMarkerChip console.warn", () => {
 
 describe("ItemTimestamp", () => {
   it("invalid iso → no timestamp span rendered (Number.isNaN(d.getTime()) guard)", () => {
-    render(
+    const { container } = render(
       <TimelineView
         items={[
           makeItem({
@@ -184,9 +184,9 @@ describe("ItemTimestamp", () => {
         ]}
       />,
     );
-    expect(screen.queryByText(/\[\d{4}-\d{2}-\d{2}/)).toBeNull();
+    expect(container.querySelector("time")).toBeNull();
   });
-  it("valid iso → renders YYYY-MM-DD DayOfWeek HH:MM:SS with no brackets and no hover tooltip", () => {
+  it("valid iso → renders a <time> whose title is the exact absolute time with the weekday", () => {
     render(
       <TimelineView
         items={[
@@ -198,12 +198,13 @@ describe("ItemTimestamp", () => {
         ]}
       />,
     );
-    const stamp = screen.getByText(/^\d{4}-\d{2}-\d{2}( [A-Z][a-z]{2})? \d{2}:\d{2}:\d{2}$/);
+    const stamp = screen.getByTitle("2026-05-15 Fri 12:00:00");
     expect(stamp).toBeTruthy();
-    expect(stamp.getAttribute("title")).toBeNull();
+    expect(stamp.tagName).toBe("TIME");
+    expect(stamp.getAttribute("dateTime")).toBe("2026-05-15T12:00:00Z");
   });
   it("empty iso (created_at='') → no timestamp rendered", () => {
-    render(
+    const { container } = render(
       <TimelineView
         items={[
           makeItem({
@@ -214,7 +215,7 @@ describe("ItemTimestamp", () => {
         ]}
       />,
     );
-    expect(screen.queryByText(/\[\d{4}-\d{2}-\d{2}/)).toBeNull();
+    expect(container.querySelector("time")).toBeNull();
   });
 });
 
@@ -237,10 +238,10 @@ describe("card hover footer", () => {
       created_at: "2026-10-06T13:39:25+00:00",
     });
     render(<TimelineView items={[humanItem, agentItem]} />);
-    const humanStamp = screen.getByText(formatItemTime(humanItem.created_at!, { showWeekday: true }));
+    const humanStamp = screen.getByTitle(formatItemTime(humanItem.created_at!));
     expect(humanStamp.parentElement?.className).toContain("justify-end");
 
-    const stamp = screen.getByText(formatItemTime(agentItem.created_at!, { showWeekday: true }));
+    const stamp = screen.getByTitle(formatItemTime(agentItem.created_at!));
     const band = stamp.parentElement;
     const [, agentCopy] = screen.getAllByLabelText("Copy message");
     expect(band).toBe(agentCopy.parentElement);
@@ -267,9 +268,9 @@ describe("card hover footer", () => {
     });
     render(<TimelineView items={[item]} />);
     revealCollapsedCards();
-    const stamped = formatItemTime(item.created_at!, { showWeekday: true });
+    const stamped = formatItemTime(item.created_at!);
     expect(screen.getByText("deep thought")).toBeTruthy();
-    expect(screen.queryByText(stamped)).toBeNull();
+    expect(screen.queryByTitle(stamped)).toBeNull();
   });
   it("a streaming reply stamps the right-aligned timestamp but offers no Copy", () => {
     const item = makeItem({
@@ -279,7 +280,7 @@ describe("card hover footer", () => {
       created_at: "2026-10-06T13:39:25+00:00",
     });
     render(<TimelineView items={[item]} />);
-    const stamp = screen.getByText(formatItemTime(item.created_at!, { showWeekday: true }));
+    const stamp = screen.getByTitle(formatItemTime(item.created_at!));
     expect(stamp.parentElement?.className).toContain("justify-end");
     expect(screen.queryByLabelText("Copy message")).toBeNull();
   });
@@ -298,7 +299,7 @@ describe("card hover footer", () => {
       created_at: null,
     });
     const { container } = render(<TimelineView items={[standing, undated]} />);
-    expect(container.textContent).not.toContain(formatItemTime(standing.created_at!, { showWeekday: true }));
+    expect(screen.queryByTitle(formatItemTime(standing.created_at!))).toBeNull();
     expect(container.querySelectorAll(".font-mono.tabular-nums")).toHaveLength(0);
   });
 });

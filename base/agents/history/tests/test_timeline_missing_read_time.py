@@ -119,7 +119,6 @@ def test_inbound_payload_is_writer_body_in_every_projection(
     policy = TimestampPolicy(
         timestamps_enabled=timestamps,
         timezone="UTC",
-        weekday=True,
         now=datetime(2026, 11, 14, tzinfo=UTC),
     )
     body = (

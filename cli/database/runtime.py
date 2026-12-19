@@ -219,9 +219,7 @@ class CommandRuntime:
             timers=SYSTEM_TIMERS,
             rng=_new_rng(),
             secure_rng=random.SystemRandom(),
-            clock=Clock(
-                ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS
-            ),
+            clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),
             checkout=repo_root(),
             terminal=Terminal.current(),
             scratch=SYSTEM_SCRATCH,

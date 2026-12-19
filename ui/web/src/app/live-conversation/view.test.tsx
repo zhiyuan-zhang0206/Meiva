@@ -146,7 +146,7 @@ it("shows both Host message times in the original hover and touch footers", asyn
     [inputTime, "user-message-bubble", "user"],
     [replyTime, "agent-message-prose", "assistant"],
   ] as const) {
-    const stamp = screen.getByText(formatAbsolute(time, { weekday: true }));
+    const stamp = screen.getByTitle(formatAbsolute(time));
     expect(stamp.closest("[data-message-role]")?.getAttribute("data-message-role")).toBe(role);
     const footer = stamp.closest('[data-testid="card-chrome"]');
     expect(footer?.classList.contains("group-hover/msgcard:opacity-100")).toBe(true);

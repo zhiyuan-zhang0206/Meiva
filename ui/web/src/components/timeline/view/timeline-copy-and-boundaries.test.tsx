@@ -150,7 +150,7 @@ describe("Copy is scoped to message text (per-kind whitelist)", () => {
   it("a streaming primary reply keeps its timestamp and drops only the button", () => {
     const item = makeItem({ kind: "agent_chat", payload: "streaming", partial: true });
     render(<TimelineView items={[item]} />);
-    const stamp = screen.getByText(formatItemTime(item.created_at!, { showWeekday: true }));
+    const stamp = screen.getByTitle(formatItemTime(item.created_at!));
     expect(stamp.parentElement?.className).toContain("justify-end");
     expect(stamp.parentElement?.querySelectorAll("button")).toHaveLength(0);
   });
@@ -215,9 +215,9 @@ describe("block-level copy actions (hover band)", () => {
     const primaryBand = container.querySelector<HTMLElement>(
       '.timeline-item[data-item-id="2.0"] [data-testid="card-chrome"]',
     )!;
-    for (const [itemId, expectedTime] of [
-      ["1.1", formatItemTime(internal.created_at!, { showWeekday: true })],
-      ["1.2", formatItemTime(peer.created_at!, { showWeekday: true })],
+    for (const [itemId, expectedTitle] of [
+      ["1.1", formatItemTime(internal.created_at!)],
+      ["1.2", formatItemTime(peer.created_at!)],
     ] as const) {
       const band = container.querySelector<HTMLElement>(
         `.timeline-item[data-item-id="${itemId}"] [data-testid="card-chrome"]`,
@@ -228,7 +228,7 @@ describe("block-level copy actions (hover band)", () => {
       expect(band.className).not.toContain("backdrop-blur");
       expect(band.previousElementSibling?.classList).toContain("pb-4");
       expect(band.closest("[data-quote-body]")).toBeNull();
-      expect(band.textContent).toContain(expectedTime);
+      expect(band.querySelector("time")?.getAttribute("title")).toBe(expectedTitle);
       expect(band.querySelector('button[aria-label="Copy message"]')).not.toBeNull();
     }
   });
@@ -247,7 +247,9 @@ describe("block-level copy actions (hover band)", () => {
       '.timeline-item[data-item-id="1.0"] [data-testid="card-chrome"]',
     )!;
     expect(band).not.toBeNull();
-    expect(band.textContent).toContain(formatItemTime(streaming.created_at!, { showWeekday: true }));
+    expect(band.querySelector("time")?.getAttribute("title")).toBe(
+      formatItemTime(streaming.created_at!),
+    );
     expect(band.querySelectorAll("button")).toHaveLength(0);
   });
   it("copy button carries no title tooltip (aria-label only)", () => {
@@ -417,8 +419,8 @@ describe("UnknownMarkerChip source render", () => {
   });
 });
 
-describe("formatItemTime: clock format without zone name", () => {
-  it("renders 24-hour text with no zone name by default", () => {
+describe("ItemTimestamp: exact title without a zone name", () => {
+  it("titles the exact absolute time with the weekday and no zone name", () => {
     render(
       <TimelineView
         items={[
@@ -430,7 +432,9 @@ describe("formatItemTime: clock format without zone name", () => {
         ]}
       />,
     );
-    expect(screen.getByText("2026-05-15 Fri 12:00:00")).toBeTruthy();
+    const stamp = screen.getByTitle("2026-05-15 Fri 12:00:00");
+    expect(stamp.tagName).toBe("TIME");
+    expect(stamp.getAttribute("dateTime")).toBe("2026-05-15T12:00:00Z");
   });
 });
 

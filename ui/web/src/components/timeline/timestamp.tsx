@@ -1,35 +1,58 @@
 "use client";
 
-import { formatAbsolute, type ClockFormat } from "@/lib/format/time";
+import { useCallback, useContext } from "react";
+
+import {
+  formatAbsolute,
+  formatMessageTime,
+  type ClockFormat,
+} from "@/lib/format/time";
+import { useTickerValue } from "@/lib/format/now/use-now";
 import { useTimeFormat } from "@/lib/format/use-time-format";
+import { useWallNow } from "@/lib/transport/transport-context";
+
+import { ServerClockOffset } from "./model/reasoning-clock";
 
 // meiva:note
-// Timestamp in a message card's hover footer (every kind whose config stamps one): `YYYY-MM-DD HH:MM:SS`, with the abbreviated weekday inserted when Show weekday is set and `2:53:29 AM` on the 12-hour clock. It renders the viewer's local timezone (Intl default) without appending a timezone suffix.
+// formatItemTime renders the exact absolute form carried by a message card stamp's title and accessible label: `YYYY-MM-DD Weekday HH:MM:SS`, and `2:53:29 AM` on the 12-hour clock. The weekday is always shown, and the viewer's local timezone (Intl default) renders without a timezone suffix.
 // meiva:link ui/web/src/lib/format/docs/time.md
 
 export interface FormatItemTimeOptions {
-  showWeekday?: boolean;
   clockFormat?: ClockFormat;
 }
 
 export function formatItemTime(iso: string, opts: FormatItemTimeOptions = {}): string {
-  const formatted = formatAbsolute(iso, {
-    weekday: opts.showWeekday,
-    clockFormat: opts.clockFormat,
-  });
-  return formatted;
+  return formatAbsolute(iso, { clockFormat: opts.clockFormat });
 }
 
 // meiva:note
-// The stamp is text, not a control: it carries no title tooltip and no button chrome, and it reads the console's clock form instead of taking it as a prop, so every call site renders the same shape.
+// The stamp is a `<time>` in a message card's hover footer (every kind whose config stamps one): `Just now`, `3 minutes ago`, then the viewer-local calendar form `14:05`, `Yesterday 14:05`, `Mon, Dec 15 14:05`, or `Mon, Dec 15, 2025 14:05` when the year differs. The visible text trades precision for readability, so the exact absolute time stays in `title` and in the accessible label (`<visible> (<absolute>)`) for assistive technology. Relative labels and the midnight rollover update from the one shared page ticker over the wall clock shifted by the timeline's `ServerClockOffset`, and the component re-renders only when its visible label changes rather than on every tick. The server render is deterministic: it renders the exact absolute time until hydration, then follows the client clock.
 // meiva:link ui/web/src/lib/format/docs/time.md
 export function ItemTimestamp({ iso }: { iso: string }) {
   const { clockFormat } = useTimeFormat();
-  const time = formatItemTime(iso, { showWeekday: true, clockFormat });
-  if (!time) return null;
+  const wallNow = useWallNow();
+  const offsetMs = useContext(ServerClockOffset);
+  const absolute = formatItemTime(iso, { clockFormat });
+  const select = useCallback(
+    (nowMs: number) => formatMessageTime(iso, new Date(nowMs + offsetMs), { clockFormat }),
+    [iso, offsetMs, clockFormat],
+  );
+  const selectServerValue = useCallback(() => absolute, [absolute]);
+  const time = useTickerValue(
+    1_000,
+    wallNow,
+    select,
+    selectServerValue,
+  );
+  if (!absolute) return null;
   return (
-    <span className="text-[9px] leading-none text-muted-foreground/80 font-mono tabular-nums">
+    <time
+      dateTime={iso}
+      title={absolute}
+      aria-label={`${time} (${absolute})`}
+      className="text-[9px] leading-none text-muted-foreground/80 font-mono tabular-nums"
+    >
       {time}
-    </span>
+    </time>
   );
 }
