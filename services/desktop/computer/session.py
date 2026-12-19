@@ -1,6 +1,6 @@
 """Machine-wide screen ownership and audit emission for the computer-use daemon.
 
-Coordinates holder + renewable lease + FIFO queue + release_control/operator kick
+Coordinates holder + renewable lease + FIFO queue + release_control/user kick
 (`config.COMPUTER_USE_CONFIG`: lease and queue timeout).
 """
 
@@ -211,7 +211,7 @@ class ScreenSession:
                 self._generation += 1
 
     async def release(self, agent_id: int | None = None) -> int | None:
-        """Release the screen. agent_id None = operator kick (any holder).
+        """Release the screen. agent_id None = user kick (any holder).
         Returns the released holder, or None when nobody was released."""
         async with self._state_lock:
             if self._holder is not None and (agent_id is None or self._holder == agent_id):
@@ -414,9 +414,7 @@ class TargetSessionState:
             ("ok", None) if released is not None else ("error", "not the screen holder")
         )
         if force and released is not None:
-            logger.info(
-                f"[computer-mcp] operator forced release of agent {released} on {target_uri}"
-            )
+            logger.info(f"[computer-mcp] user forced release of agent {released} on {target_uri}")
         mouse: dict[str, object] = {}
         if (
             helper is not None

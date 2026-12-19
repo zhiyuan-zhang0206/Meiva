@@ -262,7 +262,7 @@ class LiveRosterAgent(_LiveRosterAgent[_RosterHarness, Literal["running", "idlin
     """One visible hosted or external agent in the browser roster."""
 
 
-class LiveOperatorAgent(_LiveRosterAgent[Harness, Literal["running", "idling"]]):
+class LiveUserAgent(_LiveRosterAgent[Harness, Literal["running", "idling"]]):
     """Hosted activity including the observations used to build the visible roster."""
 
     alias: ConfirmedSeq | None = None

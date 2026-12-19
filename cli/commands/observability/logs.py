@@ -1,4 +1,4 @@
-"""Rotate and delete local logs within narrow operator-approved boundaries."""
+"""Rotate and delete local logs within narrow user-approved boundaries."""
 
 from __future__ import annotations
 

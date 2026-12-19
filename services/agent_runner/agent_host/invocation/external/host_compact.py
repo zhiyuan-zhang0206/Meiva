@@ -1,4 +1,4 @@
-"""The operator's `/compact` composer command on an external harness."""
+"""The user's `/compact` composer command on an external harness."""
 
 from __future__ import annotations
 

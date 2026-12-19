@@ -12,17 +12,17 @@ def _real_home() -> Path:
     return Path.home() / ".meiva"
 
 
-def test_home_is_not_the_operators_real_home() -> None:
+def test_home_is_not_the_users_real_home() -> None:
     """The resolved home is the session's tmpfs home, not `~/.meiva`.
 
     This is the single fact everything else follows from — boot loads
     `$MEIVA_HOME/.env` and force-assigns its cluster keys, and the CLI's `.env`
     writers land beside it, so if it points at the real home a test can read or
-    rewrite the operator's live cluster config.
+    rewrite the user's live cluster config.
     """
     home = resolve_meiva_home()
     assert home != _real_home(), (
-        f"the resolved home is the operator's real home ({home}). MEIVA_HOME was set too "
+        f"the resolved home is the user's real home ({home}). MEIVA_HOME was set too "
         "late — see the env block at the top of tests/fixtures/env_bootstrap.py."
     )
     assert home == Path(os.environ["MEIVA_HOME"])

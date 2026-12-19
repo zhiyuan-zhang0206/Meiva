@@ -1,7 +1,7 @@
 # meiva:note
-# One row of the operator roster, the single definition its producer and every consumer share:
+# One row of the user roster, the single definition its producer and every consumer share:
 # a host's `/host-local/roster` builds its rows from it, a peer sends it on
-# `/host-local/operator-peer-agents`, and `meiva agents ls` reads `GET /api/agents` through it.
+# `/host-local/user-peer-agents`, and `meiva agents ls` reads `GET /api/agents` through it.
 # An Agent with no number or no label is legal: `alias` and `label` are always present and null
 # when unset. A row may carry more fields (an External MCP Agent's status, a host model); readers
 # ignore them, so a host on a newer build can add one without breaking an older reader.

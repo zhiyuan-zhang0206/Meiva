@@ -1,4 +1,4 @@
-"""Legacy HostTurnResult proof reads kept for the still-unconverted operator and recovery paths.
+"""Legacy HostTurnResult proof reads kept for the still-unconverted user and recovery paths.
 
 The live delivery loop never constructs a turn proof; it projects record observations instead.
 S9.4b/S9.5 delete these readers with the reconcile/settle routes and startup recovery.

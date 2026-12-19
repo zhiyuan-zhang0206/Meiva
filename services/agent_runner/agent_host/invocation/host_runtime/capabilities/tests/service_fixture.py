@@ -47,9 +47,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.direc
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.capability import (
-    OperatorAccess,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import PeerAccess
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.self_capability import (
     SelfAccess,
@@ -57,6 +54,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.self_
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     HostCapabilityService,
     MemoryAccess,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.capability import (
+    UserAccess,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import ManagedBirthFacts
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
@@ -531,6 +531,6 @@ def capability_host(
             client_claim=lambda _client: lambda _conn: None,
         ),
         lifecycle=lifecycle,
-        operator=OperatorAccess(),
+        user=UserAccess(),
     )
     return CapabilityHost(service, agents, db, engine, sink, writes, peer, lifecycle)

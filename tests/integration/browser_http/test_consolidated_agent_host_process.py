@@ -15,9 +15,9 @@ from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
     get_when,
-    operator_key,
     save_node_config,
     serve_fixture,
+    user_key,
     write_cluster_token,
 )
 
@@ -101,7 +101,7 @@ async def _verify_sse_stream(client: httpx.AsyncClient, browser_port: int) -> No
         send = await client.post(
             f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/inbox",
             headers={"Origin": _BROWSER_ORIGIN},
-            json={"operation_key": operator_key("consolidated-sse"), "content": "hello"},
+            json={"operation_key": user_key("consolidated-sse"), "content": "hello"},
         )
         assert send.status_code == 200
         assert await _next_event(lines, "timeline_head") == "timeline_head"

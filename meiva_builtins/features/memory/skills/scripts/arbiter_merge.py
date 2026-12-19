@@ -97,7 +97,7 @@ def _dirty(pool: Path) -> str:
 
 
 # meiva:note
-# The operator's optional face list: `<pool>/../memory-faces.txt`, one `name<TAB>ssh-target`
+# The user's optional face list: `<pool>/../memory-faces.txt`, one `name<TAB>ssh-target`
 # row per remote checkout.
 def _faces(pool: Path) -> list[tuple[str, str]]:
     listing = pool.parent.parent / FACES_FILE

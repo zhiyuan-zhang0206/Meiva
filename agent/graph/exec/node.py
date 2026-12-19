@@ -348,7 +348,7 @@ def _log_crash(
 
 # meiva:note
 # Word what the plan decided. A failed execute_code logs at INFO with event=exec_failed:
-# trial-and-error is the normal dev loop, not an operator alert (metrics still aggregate by
+# trial-and-error is the normal dev loop, not a user alert (metrics still aggregate by
 # event name). The log gets the full unfiltered chain, so framework or SDK bugs invisible in
 # the agent view stay diagnosable: the child's formatted traceback, or one formatted here for
 # a parent-side failure.

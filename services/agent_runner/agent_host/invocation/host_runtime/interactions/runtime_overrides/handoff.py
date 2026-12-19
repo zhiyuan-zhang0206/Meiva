@@ -45,7 +45,7 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     has_projection_schema,
 )
 
-from ...capabilities.operator.contracts import (
+from ...capabilities.user.contracts import (
     QuotaTransition,
     RuntimePin,
     StoredRuntimePin,
@@ -203,7 +203,7 @@ def switch_handoff(
     return pin.model_copy(update={"quota_transition": transition})
 
 
-def operator_pin(
+def user_pin(
     base: AgentConfig,
     override: RuntimePin | None,
     previous: StoredRuntimePin | None,
@@ -221,7 +221,7 @@ def operator_pin(
         transition = QuotaTransition(
             from_harness=current,
             to_harness=target,
-            reason="the operator requested a harness switch",
+            reason="the user requested a harness switch",
             decided_at=now(),
             wake=True,
         )

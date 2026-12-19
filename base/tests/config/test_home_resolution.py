@@ -6,7 +6,7 @@ pointer file and no in-process injection channel: a process that changes the var
 is followed by every later call.
 
 The default-home cases point HOME at a temporary directory, so a bug here can never
-read, create or write the operator's real `~/.meiva`.
+read, create or write the user's real `~/.meiva`.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ _CHILD = Path(__file__).with_name("_home_child.py")
 # meiva:note
 # composition root. The pure cases hand it a dict and a user home, so a bug here can never
 # meiva:note
-# read, create or write the operator's real `~/.meiva`.
+# read, create or write the user's real `~/.meiva`.
 
 
 @pytest.fixture

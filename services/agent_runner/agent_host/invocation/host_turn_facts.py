@@ -1,7 +1,7 @@
 """Facts kept beside a host turn's journal row, in tables of their own keyed by its inbox id.
 
 - The turn's stage times (`host_turn_timing`): claim and settlement.
-- The operator-facing detail of a failed turn (`host_turn_failure_details`). `failure_reason` is a
+- The user-facing detail of a failed turn (`host_turn_failure_details`). `failure_reason` is a
   closed vocabulary the journal's CHECK constraint and the web view branch on. The detail is free
   text that says what to fix (for example which model credential is missing), so it never widens
   that vocabulary.

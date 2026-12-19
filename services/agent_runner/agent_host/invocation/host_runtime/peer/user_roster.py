@@ -14,13 +14,13 @@ from base.cluster.authority.peer_contract.trust import canonical_json
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from .listener import PeerRoute
-from .operator_activity import OperatorActivity
-from .operator_wire import LiveOperatorAgent, RosterFocus, WorkerObservation
+from .user_activity import UserActivity
+from .user_wire import LiveUserAgent, RosterFocus, WorkerObservation
 
 _log = logging.getLogger(__name__)
-OPERATOR_WORKERS_PEER_PATH = "/host-local/operator-workers"
-OPERATOR_WORKERS_REQUEST_LIMIT = 64 << 10
-OPERATOR_WORKERS_REPLY_LIMIT = 1 << 20
+USER_WORKERS_PEER_PATH = "/host-local/user-workers"
+USER_WORKERS_REQUEST_LIMIT = 64 << 10
+USER_WORKERS_REPLY_LIMIT = 1 << 20
 _JSON = "application/json"
 
 
@@ -32,7 +32,7 @@ class AgentRoute:
     audience: str
 
 
-type ReadRosterActivity = Callable[[AgentRoute], Awaitable[LiveOperatorAgent | None]]
+type ReadRosterActivity = Callable[[AgentRoute], Awaitable[LiveUserAgent | None]]
 
 
 class ReadWorkerObservations(Protocol):
@@ -52,59 +52,59 @@ class _WorkersWire(BaseModel):
         return canonical_json(self.model_dump(mode="json"))
 
 
-class OperatorWorkersRequest(_WorkersWire):
+class UserWorkersRequest(_WorkersWire):
     roots: tuple[UUID7, ...]
 
 
-class OperatorWorkersReply(_WorkersWire):
+class UserWorkersReply(_WorkersWire):
     workers: tuple[WorkerObservation, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class OperatorWorkersPeer:
+class UserWorkersPeer:
     node: str
-    activity: OperatorActivity
+    activity: UserActivity
     exchange: AgentMessagePeerExchange
 
     def route(self) -> PeerRoute:
-        return PeerRoute(OPERATOR_WORKERS_PEER_PATH, self.receive, OPERATOR_WORKERS_REQUEST_LIMIT)
+        return PeerRoute(USER_WORKERS_PEER_PATH, self.receive, USER_WORKERS_REQUEST_LIMIT)
 
     async def query(
         self, target_node: str, roots: tuple[UUID, ...]
     ) -> tuple[WorkerObservation, ...]:
         if not roots or target_node == self.node:
             return ()
-        payload = OperatorWorkersRequest(roots=roots).wire()
+        payload = UserWorkersRequest(roots=roots).wire()
         raw = await self.exchange.post_peer(
-            target_node, OPERATOR_WORKERS_PEER_PATH, payload, limit=OPERATOR_WORKERS_REPLY_LIMIT
+            target_node, USER_WORKERS_PEER_PATH, payload, limit=USER_WORKERS_REPLY_LIMIT
         )
-        reply = OperatorWorkersReply.model_validate_json(raw)
+        reply = UserWorkersReply.model_validate_json(raw)
         if any(item.worker.node != target_node for item in reply.workers):
-            raise ValueError("Operator workers reply names another node")
+            raise ValueError("User workers reply names another node")
         return reply.workers
 
     async def receive(self, raw: bytes) -> tuple[int, bytes, str]:
-        if len(raw) > OPERATOR_WORKERS_REQUEST_LIMIT:
-            return 413, b'{"error":"operator workers request exceeds its limit"}', _JSON
+        if len(raw) > USER_WORKERS_REQUEST_LIMIT:
+            return 413, b'{"error":"user workers request exceeds its limit"}', _JSON
         try:
-            request = OperatorWorkersRequest.model_validate_json(raw)
+            request = UserWorkersRequest.model_validate_json(raw)
         except ValueError:
-            return 400, b'{"error":"invalid operator workers request"}', _JSON
+            return 400, b'{"error":"invalid user workers request"}', _JSON
         workers = await self.activity.children(*request.roots)
-        body = OperatorWorkersReply(workers=workers).wire()
-        if len(body) > OPERATOR_WORKERS_REPLY_LIMIT:
-            return 503, b'{"error":"operator workers reply exceeds its limit"}', _JSON
+        body = UserWorkersReply(workers=workers).wire()
+        if len(body) > USER_WORKERS_REPLY_LIMIT:
+            return 503, b'{"error":"user workers reply exceeds its limit"}', _JSON
         return 200, body, _JSON
 
 
-def build_operator_workers(
+def build_user_workers(
     node: str,
-    activity: OperatorActivity,
+    activity: UserActivity,
     exchange: AgentMessagePeerExchange | None,
-) -> OperatorWorkersPeer | None:
+) -> UserWorkersPeer | None:
     if exchange is None:
         return None
-    return OperatorWorkersPeer(node, activity, exchange)
+    return UserWorkersPeer(node, activity, exchange)
 
 
 async def _collect_rows(
@@ -112,13 +112,13 @@ async def _collect_rows(
     read_activity: ReadRosterActivity,
     local: str,
     cutoff: float,
-    remote_rows: Sequence[LiveOperatorAgent] = (),
-) -> tuple[dict[UUID, LiveOperatorAgent], set[str]]:
+    remote_rows: Sequence[LiveUserAgent] = (),
+) -> tuple[dict[UUID, LiveUserAgent], set[str]]:
     limits = {
         node: asyncio.Semaphore(8 if node == local else 4)
         for node in {route.audience for route in routes}
     }
-    rows: list[LiveOperatorAgent] = list(remote_rows)
+    rows: list[LiveUserAgent] = list(remote_rows)
     incomplete: set[str] = set()
     completed: set[tuple[str, UUID]] = set()
 
@@ -145,7 +145,7 @@ async def _collect_rows(
                 incomplete.add(route.audience)
         _log.debug("Roster query deadline reached with %d verified rows", len(rows))
 
-    entries: dict[UUID, LiveOperatorAgent] = {}
+    entries: dict[UUID, LiveUserAgent] = {}
     conflicts: set[UUID] = set()
     for row in rows:
         if row.agent in entries:
@@ -155,7 +155,7 @@ async def _collect_rows(
 
 
 def _known_nodes_by_agent(
-    entries: dict[UUID, LiveOperatorAgent], local_children: tuple[WorkerObservation, ...]
+    entries: dict[UUID, LiveUserAgent], local_children: tuple[WorkerObservation, ...]
 ) -> dict[UUID, str]:
     known: dict[UUID, str] = {agent: row.node for agent, row in entries.items()}
     for item in local_children:
@@ -212,7 +212,7 @@ async def _fetch_remote_round(
 
 async def _collect_remote_children(
     peer_nodes: frozenset[str],
-    entries: dict[UUID, LiveOperatorAgent],
+    entries: dict[UUID, LiveUserAgent],
     local_children: tuple[WorkerObservation, ...],
     remote_children: ReadRemoteWorkerObservations,
     cutoff: float,
@@ -237,7 +237,7 @@ async def _collect_remote_children(
 
 
 async def _collect_local_children(
-    entries: dict[UUID, LiveOperatorAgent],
+    entries: dict[UUID, LiveUserAgent],
     local: str,
     local_children: ReadWorkerObservations,
     cutoff: float,
@@ -272,11 +272,11 @@ async def collect_roster(
     local_children: ReadWorkerObservations,
     deadline: float,
     *,
-    remote_rows: Mapping[str, Sequence[LiveOperatorAgent]] | None = None,
+    remote_rows: Mapping[str, Sequence[LiveUserAgent]] | None = None,
     failed_nodes: set[str] | None = None,
     remote_children: ReadRemoteWorkerObservations | None = None,
     peer_nodes: frozenset[str] = frozenset(),
-) -> tuple[dict[UUID, LiveOperatorAgent], tuple[WorkerObservation, ...], set[str]]:
+) -> tuple[dict[UUID, LiveUserAgent], tuple[WorkerObservation, ...], set[str]]:
     cutoff = asyncio.get_running_loop().time() + deadline
     remote_peers = peer_nodes - {local}
     has_remote = bool(remote_peers) or any(route.audience != local for route in routes)
@@ -298,7 +298,7 @@ async def collect_roster(
     return entries, children, incomplete
 
 
-def _host_observations(row: LiveOperatorAgent) -> tuple[WorkerObservation, ...]:
+def _host_observations(row: LiveUserAgent) -> tuple[WorkerObservation, ...]:
     if row.worker_observations is not None:
         return tuple(item for item in row.worker_observations if item.worker.node == row.node)
     return tuple(
@@ -309,7 +309,7 @@ def _host_observations(row: LiveOperatorAgent) -> tuple[WorkerObservation, ...]:
 
 
 def _worker_children(
-    entries: dict[UUID, LiveOperatorAgent],
+    entries: dict[UUID, LiveUserAgent],
     local_children: tuple[WorkerObservation, ...],
 ) -> dict[UUID, dict[UUID, LiveSubagent]]:
     children: dict[UUID, dict[UUID, LiveSubagent]] = {}
@@ -396,7 +396,7 @@ def _active_children(
 
 def _visible_entry(
     agent: UUID,
-    row: LiveOperatorAgent,
+    row: LiveUserAgent,
     children: Mapping[UUID, Mapping[UUID, LiveSubagent]],
     active: Mapping[UUID, tuple[LiveSubagent, ...]],
 ) -> dict[str, object]:
@@ -416,7 +416,7 @@ def _visible_entry(
 
 
 def roster_parent_links(
-    entries: Mapping[UUID, LiveOperatorAgent],
+    entries: Mapping[UUID, LiveUserAgent],
     observations: Sequence[WorkerObservation],
 ) -> dict[UUID, UUID]:
     parents = {
@@ -452,7 +452,7 @@ def lineage_links(roots: Sequence[UUID], parents: Mapping[UUID, UUID]) -> dict[U
 
 
 def visible_roster(
-    entries: dict[UUID, LiveOperatorAgent],
+    entries: dict[UUID, LiveUserAgent],
     local_children: tuple[WorkerObservation, ...],
     *,
     focus: RosterFocus | None = None,

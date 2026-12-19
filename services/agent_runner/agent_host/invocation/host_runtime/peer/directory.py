@@ -7,9 +7,9 @@ from uuid import UUID
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentHome
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
-from .operator_wire import (
-    MAX_OPERATOR_REPLY,
-    OPERATOR_DIRECTORY_PATH,
+from .user_wire import (
+    MAX_USER_REPLY,
+    USER_DIRECTORY_PATH,
     PeerDirectoryReply,
     PeerDirectoryRequest,
 )
@@ -22,7 +22,7 @@ class PeerDirectory:
     """Which peer hosts an Agent, as each peer reports for the Agents it hosts itself.
 
     No node keeps a signed placement for another node's Agent. A miss asks every peer at
-    `/host-local/operator-peer-directory` and remembers the answers; a caller forgets an entry
+    `/host-local/user-peer-directory` and remembers the answers; a caller forgets an entry
     when its host refuses or cannot be reached, so the next call asks again. A miss for an Agent
     no peer reports asks again only after `retry_after_s`.
     """
@@ -65,7 +65,7 @@ class PeerDirectory:
             try:
                 async with asyncio.timeout(_DIRECTORY_TIMEOUT_S):
                     raw = await self.exchange.post_peer(
-                        node, OPERATOR_DIRECTORY_PATH, request, limit=MAX_OPERATOR_REPLY
+                        node, USER_DIRECTORY_PATH, request, limit=MAX_USER_REPLY
                     )
                 reply = PeerDirectoryReply.model_validate_json(raw)
             except (OSError, ValueError, TimeoutError):

@@ -7,7 +7,7 @@
 # (`MEIVA_EMBEDDING_BACKEND`, default `gemini`). Unknown names fail fast — an
 # unrecognized value raises ValueError naming the known providers instead of
 # silently falling back to Gemini (a typo would otherwise keep the old
-# provider while the operator believes the switch happened).
+# provider while the user believes the switch happened).
 #
 # Each call returns a fresh provider holding the root's captured inputs; construction does no
 # network I/O. Gemini alone uses the model catalog for accounting. Every registry entry pairs its constructor with a document-batch

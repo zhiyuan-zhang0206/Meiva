@@ -41,7 +41,7 @@ def test_a_recorded_failure_sits_directly_under_the_status_it_disagrees_with(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     # meiva:note
-    # The shape an operator met: the runner died inside a live session, so the
+    # The runner died inside a live session, so the
     # bookkeeping still said `running` while `last_error` held the traceback. Adjacency is the fix.
     print_schedule(
         _entry(last_error="TypeError: run_loop() got an unexpected keyword argument 'home'")

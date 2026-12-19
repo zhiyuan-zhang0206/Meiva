@@ -4,7 +4,7 @@
 # in `merge_gate.py`, and changing the rules there must never require editing this file.
 #
 # Why it lives in the repository (2026-11-08, an earlier task): the module moved here on 2026-11-07 but
-# this shell stayed in one operator's workspace, so the half every lane actually runs had no test
+# this shell stayed in one user's workspace, so the half every lane actually runs had no test
 # and no CI. A gate whose shell is untested is a gate whose failure modes -- calling the module
 # twice, swallowing its exit code, printing something the module did not -- stay invisible until one
 # of them lets a wrong merge through.

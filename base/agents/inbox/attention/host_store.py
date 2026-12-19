@@ -1,6 +1,6 @@
 # meiva:note
 # The attention data a host runtime keeps on its own disk, read back as the model's events: focus
-# spans from `operator_attention_spans` in `state/host.db` (replicated between peers) and operator
+# spans from `user_attention_spans` in `state/host.db` (replicated between peers) and user
 # chat sends from `user_sends` in `turn-activity.sqlite3`. The host's status summary and the
 # hourly attention report read the same two tables through these readers, so both count one way.
 # Times are stored as UTC ISO-8601 text with microseconds and a `Z`, which sorts as it compares.
@@ -65,7 +65,7 @@ def read_host_focus_events(
         conn.execute(
             """
             SELECT client_id, agent_id, started_at, ended_at
-            FROM operator_attention_spans
+            FROM user_attention_spans
             WHERE ended_at >= ? AND started_at <= ?
             ORDER BY started_at ASC, span_id ASC
             """,

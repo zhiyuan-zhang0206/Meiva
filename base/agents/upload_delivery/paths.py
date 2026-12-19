@@ -72,7 +72,7 @@ def resolve_upload_path(directory: Path, name: str) -> Path:
 # browser a rendered HTML/SVG payload (stored XSS). These constants bound the
 # write; `serve_upload` headers bound the serve-back. Deliberately constants,
 # not config: a limit that can be tuned away per-cluster is a limit that
-# silently disappears; operators who need more change the constant.
+# silently disappears; users who need more change the constant.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # per file — read-into-memory + disk cap
 MAX_AGENT_UPLOAD_BYTES = 500 * 1024 * 1024  # total per agent (quota)
 MAX_AGENT_UPLOAD_FILES = 1000  # file count per agent (inode-ish bound)

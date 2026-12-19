@@ -40,7 +40,7 @@ from ...host_local import (
     QuotaWarningNote,
 )
 from ..capabilities.lifecycle_capability import LifecycleAccess
-from ..capabilities.operator.contracts import (
+from ..capabilities.user.contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
     QuotaTransition,
@@ -48,8 +48,8 @@ from ..capabilities.operator.contracts import (
 )
 from ..interactions.runtime_overrides import RuntimeHarnesses
 from ..peer.host_status import HostStatusService
-from ..peer.operator_activity import WorkerIdentity
 from ..peer.queue_workers import QueueWake
+from ..peer.user_activity import WorkerIdentity
 from ..provider_settings import FallbackCatalogue
 from .host_process import HostProcess
 

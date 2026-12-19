@@ -576,7 +576,7 @@ def poll() -> Callable[..., Host]:
 # --- --rerun-failed-jobs CLI ---
 
 
-# --- Trunk queue operator commands: --queue-status / --evict ---
+# --- Trunk queue user commands: --queue-status / --evict ---
 
 
 # --- --diagnose: Trunk/CI failure triage ---

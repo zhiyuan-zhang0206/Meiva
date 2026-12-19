@@ -5,7 +5,7 @@
 //!
 //! 1. the cluster's own headed Chrome (`meiva-browser`), when its browser-MCP
 //!    unix socket is present locally — the link lands in the browser the agents
-//!    already drive, logged into the sites the operator signed into;
+//!    already drive, logged into the sites the user signed into;
 //! 2. otherwise the system default browser.
 //!
 //! No cross-machine forwarding: a link is opened on the machine that clicked it.
@@ -123,7 +123,7 @@ mod tests {
         for allowed in [
             "https://example.com/path",
             "http://box.local:8280/",
-            "mailto:operator@example.com",
+            "mailto:user@example.com",
             "tel:+12025550123",
         ] {
             assert!(allowed_external_url(allowed).is_some(), "{allowed}");

@@ -199,7 +199,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     user_delivery = writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
             "chat",
             "Please ship this",
@@ -259,7 +259,7 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
     user_delivery = writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
             "chat",
             "Please ship this",

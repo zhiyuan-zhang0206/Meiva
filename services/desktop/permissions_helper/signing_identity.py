@@ -369,7 +369,7 @@ directory beside the keychain and removed after the import.
 from the installed one, and that hash now includes the signing policy. A host
 whose `$MEIVA_HOME/source` predates this change computes a different hash, reads
 the installed helper as stale, and signs it ad-hoc again on its next start --
-which silently invalidates the grants the operator just granted. Update that
+which silently invalidates the grants the user just granted. Update that
 checkout to a release that contains this identity *before* switching, and never
 switch a host whose deployment still runs older code.
 

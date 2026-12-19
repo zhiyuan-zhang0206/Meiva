@@ -7,55 +7,55 @@ from base.api_contracts.live_chat import (
     ActiveSchedule,
     LiveHostModel,
     LiveOperations,
-    LiveOperatorAgent,
     LiveShell,
     LiveSubagent,
+    LiveUserAgent,
     WorkerObservation,
 )
 from base.api_contracts.live_chat import (
     LiveNodeID as NodeID,
 )
 from base.api_contracts.runtime_event import ConfirmedSeq
-from base.api_contracts.web.operator_capability import OperatorAction
+from base.api_contracts.web.user_capability import UserAction
 from base.cluster.authority.peer_contract.trust import canonical_json
 
-OPERATOR_PEER_PATH = "/host-local/operator-peer"
-OPERATOR_DIRECTORY_PATH = "/host-local/operator-peer-directory"
-OPERATOR_ROSTER_PATH = "/host-local/operator-peer-roster"
-OPERATOR_LINEAGE_PATH = "/host-local/operator-peer-lineage"
-OPERATOR_AGENTS_PATH = "/host-local/operator-peer-agents"
-MAX_OPERATOR_REQUEST = 64 << 10
-MAX_OPERATOR_REPLY = 8 << 20
+USER_PEER_PATH = "/host-local/user-peer"
+USER_DIRECTORY_PATH = "/host-local/user-peer-directory"
+USER_ROSTER_PATH = "/host-local/user-peer-roster"
+USER_LINEAGE_PATH = "/host-local/user-peer-lineage"
+USER_AGENTS_PATH = "/host-local/user-peer-agents"
+MAX_USER_REQUEST = 64 << 10
+MAX_USER_REPLY = 8 << 20
 
 __all__ = [
-    "MAX_OPERATOR_REPLY",
-    "MAX_OPERATOR_REQUEST",
-    "OPERATOR_AGENTS_PATH",
-    "OPERATOR_DIRECTORY_PATH",
-    "OPERATOR_LINEAGE_PATH",
-    "OPERATOR_PEER_PATH",
-    "OPERATOR_ROSTER_PATH",
+    "MAX_USER_REPLY",
+    "MAX_USER_REQUEST",
+    "USER_AGENTS_PATH",
+    "USER_DIRECTORY_PATH",
+    "USER_LINEAGE_PATH",
+    "USER_PEER_PATH",
+    "USER_ROSTER_PATH",
     "ActiveSchedule",
     "Digest",
     "LiveHostModel",
     "LiveOperations",
-    "LiveOperatorAgent",
     "LiveShell",
     "LiveSubagent",
+    "LiveUserAgent",
     "NodeID",
-    "OperatorAction",
-    "OperatorReply",
     "PeerAgentsReply",
     "PeerDirectoryReply",
     "PeerDirectoryRequest",
     "PeerHostedAgent",
     "PeerLineageReply",
     "PeerLineageRequest",
-    "PeerOperatorRequest",
     "PeerRosterReply",
+    "PeerUserRequest",
     "ReplyStatus",
     "RosterFocus",
-    "ScopedOperatorCall",
+    "ScopedUserCall",
+    "UserAction",
+    "UserReply",
     "WorkerObservation",
     "live_operations",
 ]
@@ -71,22 +71,22 @@ class _Wire(BaseModel):
         return canonical_json(self.model_dump(mode="json"))
 
 
-class PeerOperatorRequest(_Wire):
-    """One operator call from the node that serves the frontend to the node that hosts the Agent."""
+class PeerUserRequest(_Wire):
+    """One user call from the node that serves the frontend to the node that hosts the Agent."""
 
     ingress: NodeID
     agent: UUID7
-    action: OperatorAction
+    action: UserAction
     values: dict[str, JsonValue]
 
 
-class OperatorReply(_Wire):
+class UserReply(_Wire):
     status: ReplyStatus
     values: dict[str, JsonValue]
 
 
 class RosterFocus(_Wire):
-    """The one Agent the operator opened, by UUID or alias: listed even when it is a hidden worker."""
+    """The one Agent the user opened, by UUID or alias: listed even when it is a hidden worker."""
 
     agent: UUID7 | None = None
     alias: ConfirmedSeq | None = None
@@ -122,7 +122,7 @@ class PeerDirectoryReply(_Wire):
     agents: tuple[PeerHostedAgent, ...]
 
 
-# A peer's operator roster rows for `meiva agents ls` (`RosterAgent`, the roster's own row): every
+# A peer's user roster rows for `meiva agents ls` (`RosterAgent`, the roster's own row): every
 # Agent it runs, hidden workers and External MCP Agents included. The live roster
 # (`PeerRosterReply`) cannot carry these: it lists only Agents shown in Chat and computes full
 # activity for each, while `ls` needs every Agent's identity and no activity.
@@ -144,14 +144,14 @@ class PeerLineageReply(_Wire):
     parents: dict[UUID7, UUID7]
 
 
-class ScopedOperatorCall(_Wire):
-    action: OperatorAction
+class ScopedUserCall(_Wire):
+    action: UserAction
     agent: UUID7
     values: dict[str, JsonValue]
 
 
 def live_operations() -> LiveOperations:
-    """A cluster member may do everything an operator can do; the cluster token is the gate."""
+    """A cluster member may do everything a user can do; the cluster token is the gate."""
     return LiveOperations(
         submit=True,
         stop=True,

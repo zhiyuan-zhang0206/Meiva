@@ -58,7 +58,7 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
                     {"title": "Inspect schema", "status": "done"},
                     {"title": "Write tests", "status": "pending"},
                     {
-                        "title": "Waiting for operator sign-off",
+                        "title": "Waiting for user sign-off",
                         "status": "in_progress",
                     },
                 ],
@@ -71,7 +71,7 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
         second_steps = ROWS.validate_python(second_data["steps"])
         assert second_steps[0]["status_changed_at"] != t0_iso
         assert second_steps[1]["status_changed_at"] == t0_iso
-        assert second_steps[2]["title"] == "Waiting for operator sign-off"
+        assert second_steps[2]["title"] == "Waiting for user sign-off"
         assert second_steps[2]["status"] == "in_progress"
 
         await _assert_clears_without_goal(client, session_hdrs)

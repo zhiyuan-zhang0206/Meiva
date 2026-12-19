@@ -24,7 +24,7 @@
   suffix, and this
   domain-config is not the actual security boundary anyway: base-config above
   already permits cleartext for every domain, so a per-domain entry here is
-  pure documentation, never a widening of what's allowed. An operator whose
+  pure documentation, never a widening of what's allowed. A user whose
   overlay uses such a suffix can add their own <domain> entry to this file for
   their deployment; nothing else in the app depends on it.
 -->

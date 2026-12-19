@@ -13,7 +13,7 @@ Chrome MCP socket derived from the home and CDP port.
 
 The profile lives at `$MEIVA_HOME/chrome-profile/` — dedicated and persistent,
 separate from the user's daily Chrome profile (isolated cookie jar; the user
-signs it in once). At first `meiva start` the operator may instead seed it from
+signs it in once). At first `meiva start` the user may instead seed it from
 their daily Chrome (converge's `_ensure_browser` -> `profile.ensure_browser_profile`);
 either way, by the time this daemon runs the profile dir is the source of truth
 and `mkdir(exist_ok=True)` only backstops the fresh-empty case.
@@ -65,7 +65,7 @@ def assert_browser_capable(*, host: Host, chrome_binary: str | None = None) -> N
     cannot host the shared headed browser. Called by the converge preflight and
     main(). The capability check itself lives in base.host.system.probes
     (browser_incapability); this raises its reason so a launch fails loudly with
-    the same wording the operator sees in `meiva status`."""
+    the same wording the user sees in `meiva status`."""
     reason = browser_incapability(chrome_binary, host=host)
     if reason is not None:
         raise RuntimeError(f"meiva-browser: {reason}")

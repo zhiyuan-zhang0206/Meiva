@@ -35,7 +35,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_routing.settle_route import (
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.user_routing.settle_route import (
     settle_unresolved,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
@@ -385,7 +385,7 @@ async def test_handoff_delivery_is_recorded_during_live_settlement(
         ("startup_proven", None),
         ("startup_unproven", HostTurnFailure.INTERRUPTED),
         ("reconciled", None),
-        ("operator_interrupted", HostTurnFailure.INTERRUPTED),
+        ("user_interrupted", HostTurnFailure.INTERRUPTED),
         ("not_submitted", HostTurnFailure.NOT_SUBMITTED),
     ],
 )
@@ -438,7 +438,7 @@ def _settle_crashed_handoff(
             AGENT, prove_completion=lambda _agent, _previous, _key: _result("first")
         )
     assert turns.recover(AGENT) is not None
-    if path == "operator_interrupted":
+    if path == "user_interrupted":
         return settle_unresolved(turns, AGENT, inbox_id)
     proof = HostTurnFailure.NOT_SUBMITTED if path == "not_submitted" else _result("first")
     return turns.reconcile(AGENT, inbox_id, proven_outcome=proof)
@@ -469,7 +469,7 @@ async def test_ordinary_turn_persists_no_skill_or_visibility_metadata(tmp_path: 
     sent = writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey(f"{NODE_SEND_OPERATION_PREFIX}0190a000-0000-44dc-8dae-a7cc4ecd6397"),
             "chat",
             "A human input",

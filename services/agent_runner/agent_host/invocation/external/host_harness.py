@@ -729,7 +729,7 @@ class HostHarnessAdapter:
         agent: UUID,
         inbox_id: int,
         *,
-        operator: str,
+        user: str,
         decided_at: datetime,
         session_id: str | None = None,
         dry_run: bool = False,
@@ -742,7 +742,7 @@ class HostHarnessAdapter:
             self._writes,
             agent,
             inbox_id,
-            operator=operator,
+            user=user,
             decided_at=decided_at,
             session_id=session_id,
         )

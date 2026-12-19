@@ -40,13 +40,13 @@ def record_attention_focus(
     at: datetime,
     span_id: str,
 ) -> None:
-    """Persist one operator focus sample to host_db and enqueue peer replication."""
+    """Persist one user focus sample to host_db and enqueue peer replication."""
     at_str = format_utc_us(at)
 
     def _write() -> None:
         _ = conn.execute(
             """
-            INSERT OR IGNORE INTO operator_attention_spans (
+            INSERT OR IGNORE INTO user_attention_spans (
                 span_id, source_host, client_id, agent_id, started_at, ended_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
@@ -99,7 +99,7 @@ def summarize_host_attention(
     until: datetime,
     default_timezone: str | tzinfo | None = None,
 ) -> HostAttentionSummary:
-    """Summarize operator attention from replicated spans, user sends, and default quiet hours."""
+    """Summarize user attention from replicated spans, user sends, and default quiet hours."""
     events = read_attention_focus_events(conn, since=since, until=until)
     quiet = QuietHours(0, 6, _coerce_timezone(default_timezone))
     spans = segments(events, until=until)
@@ -161,7 +161,7 @@ class HostAttentionService:
                     (agent_id, format_utc_us(sent_at), operation_key),
                 )
         except (OSError, SQLiteError, WriteConnectionRejectedError):
-            logger.warning("Unable to record operator send for attention summary")
+            logger.warning("Unable to record user send for attention summary")
 
     def _store_focus(self, request: AttentionFocusIn) -> None:
         if self.host_db is None or not self.host_db.is_file() or self.mint_span_id is None:

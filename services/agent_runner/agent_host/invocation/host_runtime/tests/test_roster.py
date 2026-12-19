@@ -33,10 +33,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from ..capabilities.operator.capability import OperatorLabels
+from ..capabilities.user.capability import UserLabels
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
-from ..interactions.operator_routing.agent_ref import with_agent_refs
 from ..interactions.timeline_turn import timeline_sender_lookup
+from ..interactions.user_routing.agent_ref import with_agent_refs
 from ..peer.agent_label import ShownLabels, birth_displays
 from ..routes import LocalRoutes
 from .host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
@@ -315,7 +315,7 @@ def _hidden_codex_routes(tmp_path: Path) -> tuple[LocalRoutes, HostTurnExecutor]
         writes,
         turns,
         {AGENT: Harness.CODEX},
-        OriginPrincipal("operator:fixture"),
+        OriginPrincipal("user:fixture"),
         managed_births={AGENT: worker},
         birth_displays=birth_displays((), {AGENT: worker}),
         lookup_number={9759: AGENT}.get,
@@ -404,10 +404,10 @@ async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -
     assert _OBJECT.validate_json(by_number[1])["entries"]
 
 
-async def test_operator_label_overrides_the_birth_label_in_the_roster(tmp_path: Path) -> None:
+async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path) -> None:
     routes, _ = _hidden_codex_routes(tmp_path)
     published: list[UUID] = []
-    routes = replace(routes, labels=OperatorLabels({AGENT: "Born"}.get, published.append))
+    routes = replace(routes, labels=UserLabels({AGENT: "Born"}.get, published.append))
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
     shown = ShownLabels(routes.writes, {AGENT: "Born"}.get)
     sender = timeline_sender_lookup(shown, {}, None, None)

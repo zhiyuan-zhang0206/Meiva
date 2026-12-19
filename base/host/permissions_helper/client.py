@@ -180,7 +180,7 @@ def connect(path: str, *, sleep: Callable[[float], None] = retry_sleep) -> socke
             # Not an unreachability signal — the socket exists and answers, but
             # this caller's ACLs are wrong. Surface it raw instead of closing
             # the socket and relabeling it "not reachable": that message would
-            # send an operator chasing a dead helper instead of a permissions fix.
+            # send a user chasing a dead helper instead of a permissions fix.
             raise
         except OSError:
             phase[0] = "close"

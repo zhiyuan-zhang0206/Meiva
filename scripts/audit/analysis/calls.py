@@ -53,7 +53,7 @@ _CODE_PREFIXES = ("def ", "class ", "async def ", "import ", "from ", "pytest_pl
 # One callable parameter to look for, and how a call may carry it. `module` narrows the search to
 # files that can reach it; `position` (0-based, in the call's own positional arguments) says a call
 # may satisfy the parameter positionally. The position is the only place the judge needs the
-# signature, and it takes it from the operator rather than importing the function: the tool has to
+# signature, and it takes it from the user rather than importing the function: the tool has to
 # run before the tree imports cleanly with the new signature.
 @dataclass(frozen=True)
 class CallSpec:

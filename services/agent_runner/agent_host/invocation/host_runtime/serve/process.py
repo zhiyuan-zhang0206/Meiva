@@ -32,8 +32,6 @@ from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import API_KEY_ENV, semantic_memory
-from ..capabilities.operator.capability import OperatorAccess, OperatorLabels
-from ..capabilities.operator.contracts import RUNTIME_CONFIGURE_PATH
 from ..capabilities.peer import HostDeliverFn
 from ..capabilities.schedule_engine import (
     HostScheduleDatabases,
@@ -44,6 +42,8 @@ from ..capabilities.schedule_engine import (
     run_schedule_engine,
     script_launch,
 )
+from ..capabilities.user.capability import UserAccess, UserLabels
+from ..capabilities.user.contracts import RUNTIME_CONFIGURE_PATH
 from ..config import AgentConfig, HostConfig
 from ..interactions.activity import (
     HostBalanceHandles,
@@ -70,11 +70,11 @@ from ..peer.agent_label import birth_displays
 from ..peer.host_status import HostStatusService, host_status
 from ..peer.listener import PeerRoute
 from ..peer.live_chat import LiveChatWatch
-from ..peer.operator_activity import OperatorActivity
-from ..peer.operator_relay import OperatorRelay, configure_operator_peers
-from ..peer.operator_roster import OperatorWorkersPeer
 from ..peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from ..peer.queue_workers import QueueWake, sweep_queues
+from ..peer.user_activity import UserActivity
+from ..peer.user_relay import UserRelay, configure_user_peers
+from ..peer.user_roster import UserWorkersPeer
 from ..provider_settings import (
     InputSettings,
     default_provider_home,
@@ -84,7 +84,7 @@ from ..provider_settings import (
 from ..provision import ProvisionedHost, provision, vault_memory_root
 from ..quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from ..registry.host_registry import HostRegistry
-from ..routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
+from ..routes import HostCommands, LocalRoutes, local_user_routes, user_worker_identities
 from ..sdk.host_sdk import HostSDKServer
 from ..sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
 from .birth_workers import BirthWorkers, start_birth_service
@@ -100,7 +100,7 @@ _PEER_TIMEOUT_S = 5.0
 _PEERS = ("agent:", "machine-schedule:")
 
 
-async def _warm_rosters(routes: LocalRoutes, relay: OperatorRelay) -> None:
+async def _warm_rosters(routes: LocalRoutes, relay: UserRelay) -> None:
     """Read every local roster row once in the background, so the first roster after a start
     answers from the cache instead of opening thousands of agent databases in the request."""
     try:
@@ -192,29 +192,27 @@ async def _provision_harnesses(
 def _live_extra_routes(
     local_routes: LocalRoutes,
     delivery: AgentMessageDelivery | None,
-    relay: OperatorRelay | None,
+    relay: UserRelay | None,
     quiesce: QuiesceGate,
     delivery_service: DeliveryService,
 ) -> dict[tuple[str, str], RouteHandler]:
     return {
-        **local_operator_routes(local_routes, delivery, relay),
+        **local_user_routes(local_routes, delivery, relay),
         ("POST", HOST_QUIESCE_PATH): quiesce_route(quiesce, lambda: delivery_service.running_count),
     }
 
 
-def _wire_operator_access(
-    operator_access: OperatorAccess,
+def _wire_user_access(
+    user_access: UserAccess,
     sched_service: HostSchedulesService,
     live_status: HostStatusService,
     usage: HostUsageServices,
     delivery_service: DeliveryService,
 ) -> None:
-    operator_access.host_schedules = sched_service
-    operator_access.status = live_status.read
-    operator_access.balances = live_status.read_balances
-    operator_access.usage = lambda request: usage.activity.read(
-        request, delivery_service.running_count
-    )
+    user_access.host_schedules = sched_service
+    user_access.status = live_status.read
+    user_access.balances = live_status.read_balances
+    user_access.usage = lambda request: usage.activity.read(request, delivery_service.running_count)
 
 
 async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
@@ -239,8 +237,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         mint_secret=mint_secret,
         allow_fake_ip_webhooks=config.external_mcp_allow_fake_ip_webhooks,
     )
-    operator = OriginPrincipal(f"operator:{config.cluster}")
-    known = initial_known_principals(config, operator)
+    user = OriginPrincipal(f"user:{config.cluster}")
+    known = initial_known_principals(config, user)
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
         # Any Agent, external identity or machine schedule of a cluster member may reach an
@@ -370,7 +368,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             active,
             inbox,
             outbox,
-            operator,
+            user,
             delivery,
             sdk,
             peer,
@@ -434,7 +432,7 @@ async def _run_live_services(
     active: set[UUID],
     inbox: QueueWake,
     outbox: QueueWake,
-    operator: OriginPrincipal,
+    user: OriginPrincipal,
     delivery: AgentMessageDelivery | None,
     sdk: HostSDKServer,
     peer: PeerWorker | None,
@@ -451,7 +449,7 @@ async def _run_live_services(
 ) -> None:
     config = process.config
     worker_identities = await asyncio.to_thread(
-        operator_worker_identities,
+        user_worker_identities,
         config,
         provisioned.aliases,
         provider_roster,
@@ -585,7 +583,7 @@ async def _run_live_services(
             writes,
             delivery_service,  # type: ignore[arg-type]
             provider_roster,
-            operator,
+            user,
             inactive_agents=frozenset(entry.agent for entry in config.agents if not entry.activate),
             aliases=provisioned.aliases,
             managed_births=usage.births,
@@ -603,17 +601,17 @@ async def _run_live_services(
             usage_activity=usage.query_activity,
             on_user_send=usage.observe_user_send,
             commands=HostCommands(home=home, environ=process.environ),
-            labels=OperatorLabels(
+            labels=UserLabels(
                 mcp_bridge.labels.birth, lambda agent: mcp_bridge.seed_sync_state((agent,))
             ),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
             attached_run_status=attached_status.read_current,
-            operator_access=mcp_bridge.operator,
+            user_access=mcp_bridge.user,
             attention_focus=usage.activity.record_focus,
         )
         lifecycle.timeline = local_routes.read_self_timeline
-        operator_activity = OperatorActivity(
+        user_activity = UserActivity(
             writes,
             provider_roster,
             provisioned.aliases,
@@ -627,12 +625,12 @@ async def _run_live_services(
             context_usage=harness.initial.context_usage_store.get,
             running_inbox=delivery_service.running_inbox,
         )
-        op_workers, op_relay = await configure_operator_peers(
+        op_workers, op_relay = await configure_user_peers(
             config,
             writes,
             lambda: tuple(active),
-            local_routes.apply_operator,
-            operator_activity,
+            local_routes.apply_user,
+            user_activity,
             exchange=None if peer is None else peer.exchange,
             directory=None if peer is None else peer.directory,
             now=process.clock.now,
@@ -650,9 +648,7 @@ async def _run_live_services(
             agent_alias=lambda agent: sender_lookup(agent)[1],
             delivery=delivery,
         )
-        _wire_operator_access(
-            mcp_bridge.operator, sched_service, live_status, usage, delivery_service
-        )
+        _wire_user_access(mcp_bridge.user, sched_service, live_status, usage, delivery_service)
         extra_routes = _live_extra_routes(
             local_routes, delivery, op_relay, quiesce, delivery_service
         )
@@ -701,8 +697,8 @@ def _start_peer_tasks(
     home: Path,
     process: HostProcess,
     stop: asyncio.Event,
-    operator: OperatorRelay | None,
-    workers: OperatorWorkersPeer | None,
+    user: UserRelay | None,
+    workers: UserWorkersPeer | None,
     mcp_bridge: HostExternalMcpBridge,
     schedule_peer_routes: tuple[PeerRoute, ...],
 ) -> None:
@@ -718,7 +714,7 @@ def _start_peer_tasks(
             process.image,
             stop,
             poll_s=poll_s,
-            operator=operator,
+            user=user,
             workers=workers,
             clock=process.clock.now,
             extra_routes=peer_extra_routes,

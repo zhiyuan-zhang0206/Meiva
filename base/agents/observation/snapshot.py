@@ -104,6 +104,6 @@ class AgentSnapshot(BaseModel):
     # Recovery breaker state carried by snapshots: consecutive provider rejections or harness quota
     # exhaustions since the last completed turn, and the class of the latest one
     # ('quota_exhausted', 'billing', ...). At or above the halt threshold the agent is stopped:
-    # nothing automatic wakes it, and a new chat or an operator restart resumes it.
+    # nothing automatic wakes it, and a new chat or a user restart resumes it.
     permanent_reject_streak: int = 0
     last_permanent_reject_reason: str | None = None

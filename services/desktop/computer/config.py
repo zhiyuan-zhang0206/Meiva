@@ -38,7 +38,7 @@ def effective_stall_s(configured_s: float) -> float:
 
 # meiva:note
 # How often the loop re-beats: the base cadence, shrunk to a third of a small window so an
-# operator tuning the window down cannot trip a healthy loop.
+# user tuning the window down cannot trip a healthy loop.
 def beat_interval_s(beat_s: float, stall_s: float) -> float:
     return min(beat_s, stall_s / 3)
 

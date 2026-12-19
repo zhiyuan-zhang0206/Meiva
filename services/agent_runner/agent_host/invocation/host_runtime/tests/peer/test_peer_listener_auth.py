@@ -36,11 +36,11 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.capability import (
-    OperatorAccess,
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.capability import (
+    UserAccess,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
-    OperatorSubmit,
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    UserSubmit,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
@@ -63,7 +63,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.listener impo
 )
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
-    local_operator_routes,
+    local_user_routes,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -177,8 +177,8 @@ def test_node_config_rejects_legacy_cluster_read(tmp_path: Path) -> None:
     }
     with pytest.raises(ValidationError, match="cluster_read"):
         _ = NodeConfig.model_validate_json(json.dumps(retired))
-    with pytest.raises(ValidationError, match="operator_peer_grants"):
-        _ = NodeConfig.model_validate_json(json.dumps({**profile, "operator_peer_grants": []}))
+    with pytest.raises(ValidationError, match="user_peer_grants"):
+        _ = NodeConfig.model_validate_json(json.dumps({**profile, "user_peer_grants": []}))
 
 
 class _CompatWake:
@@ -247,7 +247,7 @@ def test_host_boot_mount_requires_host_local_prefix(
 
 async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Path) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
-    operator = OriginPrincipal(f"operator:{CLUSTER}")
+    user = OriginPrincipal(f"user:{CLUSTER}")
     writes = _compat_writes(tmp_path)
 
     async def run_turn(_request: HostTurnInput) -> HostTurnResult:
@@ -269,11 +269,11 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         writes,
         turns,
         {AGENT: Harness.CLAUDE_CODE},
-        operator,
+        user,
         projection=ProjectionReader(writes, now=lambda: now),
         prove_reconciliation=prove,
     )
-    route_map = local_operator_routes(local_routes, None, None)
+    route_map = local_user_routes(local_routes, None, None)
 
     for suffix in (
         "inbox",
@@ -287,11 +287,11 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         "answer_questions",
         "steps",
         "reconcile",
-        "operator-scoped",
+        "user-scoped",
     ):
         assert ("POST", f"/host-local/{suffix}") in route_map
 
-    assert ("POST", "/host-local/operator-live-agents") not in route_map
+    assert ("POST", "/host-local/user-live-agents") not in route_map
 
     roster_host = await route_map["POST", "/host-local/roster"](b"{}")
     assert roster_host[0] == 200
@@ -315,21 +315,21 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
     assert json.loads(watch[1]) == {"error": "invalid request payload"}
 
 
-async def test_operator_submit_accepts_queue_delivery_and_rejects_unknown(tmp_path: Path) -> None:
+async def test_user_submit_accepts_queue_delivery_and_rejects_unknown(tmp_path: Path) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
-    operator = OriginPrincipal(f"operator:{CLUSTER}")
+    user = OriginPrincipal(f"user:{CLUSTER}")
     writes = _compat_writes(tmp_path)
 
     async def run_turn(_request: HostTurnInput) -> HostTurnResult:
         raise AssertionError("not executed")
 
     turns = HostTurnExecutor(writes, run_turn, lambda: now)
-    routes = local_operator_routes(
+    routes = local_user_routes(
         LocalRoutes(
             writes,
             turns,
             {AGENT: Harness.CLAUDE_CODE},
-            operator,
+            user,
             projection=ProjectionReader(writes, now=lambda: now),
         ),
         None,
@@ -355,14 +355,14 @@ async def test_operator_submit_accepts_queue_delivery_and_rejects_unknown(tmp_pa
     )
     assert unknown[0] == 400
 
-    submitted = OperatorSubmit.model_validate_json(json.dumps(payload))
+    submitted = UserSubmit.model_validate_json(json.dumps(payload))
     assert submitted.delivery is InboxDelivery.QUEUE
-    default = OperatorSubmit.model_validate_json(
+    default = UserSubmit.model_validate_json(
         json.dumps({key: value for key, value in payload.items() if key != "delivery"})
     )
     assert default.delivery is None
     with pytest.raises(ValidationError):
-        _ = OperatorSubmit.model_validate_json(json.dumps({**payload, "delivery": "later"}))
+        _ = UserSubmit.model_validate_json(json.dumps({**payload, "delivery": "later"}))
 
     default_response = await routes["POST", "/host-local/inbox"](
         json.dumps(
@@ -390,7 +390,7 @@ def _mounted_status_routes(
         clock=lambda: now,
         peer=None,
     )
-    operator = OriginPrincipal(f"operator:{CLUSTER}")
+    user = OriginPrincipal(f"user:{CLUSTER}")
     writes = _compat_writes(tmp_path)
     usage_calls: list[HostUsageRequest] = []
 
@@ -405,7 +405,7 @@ def _mounted_status_routes(
         raise AssertionError("not executed")
 
     turns = HostTurnExecutor(writes, run_turn, lambda: now)
-    access = OperatorAccess(
+    access = UserAccess(
         status=status_svc.read,
         balances=status_svc.read_balances,
         usage=usage,
@@ -414,9 +414,9 @@ def _mounted_status_routes(
         writes,
         turns,
         {AGENT: Harness.CLAUDE_CODE},
-        operator,
+        user,
         projection=ProjectionReader(writes, now=lambda: now),
-        operator_access=access,
+        user_access=access,
         attention_focus=focus,
     ).build(None)
     return route_map, usage_calls
@@ -425,21 +425,21 @@ def _mounted_status_routes(
 _STATUS_PATHS = ("/status", "/balances", "/usage", "/attention-focus")
 
 
-def _assert_operator_paths(route_map: dict[tuple[str, str], RouteHandler]) -> None:
+def _assert_user_route_paths(route_map: dict[tuple[str, str], RouteHandler]) -> None:
     paths = {
-        operation.operator.local_path
+        operation.user.local_path
         for operation in OPERATIONS
-        if operation.operator is not None and operation.operator.local_path is not None
+        if operation.user is not None and operation.user.local_path is not None
     }
     assert set(_STATUS_PATHS) <= paths
     for path in _STATUS_PATHS:
         assert ("POST", f"/host-local{path}") in route_map
 
 
-async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: Path) -> None:
+async def test_status_routes_and_user_wire_serve_host_local_only(tmp_path: Path) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
     route_map, usage_calls = _mounted_status_routes(tmp_path, now)
-    _assert_operator_paths(route_map)
+    _assert_user_route_paths(route_map)
 
     assert (await route_map["POST", "/host-local/status"](b"{}"))[0] == 200
     assert (await route_map["POST", "/host-local/balances"](b"{}"))[0] == 200

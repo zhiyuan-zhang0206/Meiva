@@ -82,6 +82,6 @@ PROVIDER = DecisionProviderContribution(
 
 
 def decision_providers(*, home: Path) -> tuple[DecisionProviderContribution, ...]:
-    """The hosted SystemOne providers plus the local service the operator registered under ``home``."""
+    """The hosted SystemOne providers plus the local service the user registered under ``home``."""
     local = local_contribution(read_local_decision_config(home=home))
     return (PROVIDER, LIQUID_PROVIDER, BASETEN_PROVIDER, NACE_PROVIDER, local)

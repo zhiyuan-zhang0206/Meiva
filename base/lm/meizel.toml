@@ -1,7 +1,7 @@
 exports = ["attach", "call.py", "catalog", "compat", "content.py", "decision", "effort.py", "errors.py", "factory.py", "harness", "pricing", "provider_api.py", "providers", "reasoning.py", "registry.py", "system_note.py", "tests", "usage"]
 
 [dynamic-attrs]
-"factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is operator input"
+"factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is user input"
 
 [purity]
 "__init__.py" = "strict"

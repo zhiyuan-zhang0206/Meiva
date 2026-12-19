@@ -4,9 +4,9 @@
 # release at each run. Reconciling creates a missing built-in disabled in the host's system zone,
 # rewrites what the release owns of an existing one (description, trigger, timeout) and deletes
 # one the release no longer ships, if the release created it, it is disabled and it never ran.
-# A dropped built-in an operator enabled, or one that ran, is kept with the reason in
-# `last_error` (the engine refuses its fires) for the operator to stop and delete. Whether a
-# built-in runs stays the operator's choice (`meiva schedules start`).
+# A dropped built-in a user enabled, or one that ran, is kept with the reason in
+# `last_error` (the engine refuses its fires) for the user to stop and delete. Whether a
+# built-in runs stays the user's choice (`meiva schedules start`).
 # meiva:link docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md
 from __future__ import annotations
 
@@ -144,7 +144,7 @@ def _settle_dropped(
     return tuple(deleted), tuple(kept)
 
 
-# A dropped built-in is deleted only while nothing says an operator relied on it: the release
+# A dropped built-in is deleted only while nothing says a user relied on it: the release
 # created it, it is disabled, and it never ran.
 def _unused(conn: sqlite3.Connection, row: ScheduleRow) -> bool:
     return (

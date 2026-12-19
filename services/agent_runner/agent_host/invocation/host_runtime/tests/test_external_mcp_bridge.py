@@ -158,7 +158,7 @@ def setup_bridge_app(
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
     known = {
-        OriginPrincipal(f"operator:{CLUSTER}"),
+        OriginPrincipal(f"user:{CLUSTER}"),
         OriginPrincipal(f"agent:{AGENT}"),
         machine_schedule_principal("mini"),
     }

@@ -21,7 +21,7 @@ are blanked before matching.
 The invariant is that committed repository content carries no reference to the
 old path. Scan working-tree text for `git ls-files` entries, excluding the frozen
 docs/decisions/ and docs/postmortems/ axes and this script itself. Untracked
-environments, caches, and operator scaffolding are outside that universe. Stage
+environments, caches, and user scaffolding are outside that universe. Stage
 new files before auditing. Binary files are skipped. Any failed check exits 1.
 
 This audit checks references and importable names, not pytest fixture resolution.

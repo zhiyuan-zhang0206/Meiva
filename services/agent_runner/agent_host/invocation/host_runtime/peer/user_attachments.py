@@ -63,7 +63,7 @@ class QuoteUnavailableError(LookupError):
 
 
 @dataclass(frozen=True, slots=True)
-class OperatorAttachments:
+class UserAttachments:
     writes: HostLocalWrites
     principal: OriginPrincipal
     agent: UUID
@@ -87,7 +87,7 @@ class OperatorAttachments:
         self, query: AttachmentPart | AttachmentRequest
     ) -> AttachmentWindow | _Staged | _Discarded:
         if query.agent != self.agent:
-            raise ValueError("operator attachment targets a different Agent")
+            raise ValueError("user attachment targets a different Agent")
         with self.writes.local_turn_transaction(
             self.agent, write=query.mode != "read", authorize=self.authorize
         ) as (conn, _):
@@ -102,9 +102,9 @@ class OperatorAttachments:
         self, message: AttachmentSend, check_quote: Callable[[HostChatQuote], Awaitable[bool]]
     ) -> AttachedReceipt:
         if message.agent != self.agent or not message.attachment_ids:
-            raise ValueError("operator attachment send requires the granted Agent and files")
+            raise ValueError("user attachment send requires the granted Agent and files")
         if len(message.attachment_ids) != len(set(message.attachment_ids)):
-            raise ValueError("operator attachment send requires distinct files")
+            raise ValueError("user attachment send requires distinct files")
         workspace = self.workspace
         if workspace is None:
             raise OSError("workspace is unavailable")
@@ -138,7 +138,7 @@ class OperatorAttachments:
             before_commit=assign,
         )
         if result is None:
-            raise NotCurrentHostError("operator send returned no committed receipt")
+            raise NotCurrentHostError("user send returned no committed receipt")
         return AttachedReceipt(result, payload)
 
     def _payload(self, message: AttachmentSend) -> str:

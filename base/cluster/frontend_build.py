@@ -213,7 +213,7 @@ def port_busy_reason(port: int, *, host: str = _FRONTEND_BIND_HOST) -> str | Non
 
 
 # meiva:note
-# The decision is printed because a unit's stdout is the only record an operator
+# The decision is printed because a unit's stdout is the only record a user
 # can read after a start: this one-shot module has no CLI process to carry a log
 # sink, and "the UI did not change" must not look like "the build was skipped by
 # accident".

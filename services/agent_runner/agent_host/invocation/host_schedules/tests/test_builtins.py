@@ -54,7 +54,7 @@ def test_a_missing_builtin_is_created_disabled_in_the_host_zone(conn: sqlite3.Co
     assert again == BuiltinsReconciled((), (), ())
 
 
-def test_a_release_change_keeps_the_operator_choice_and_reschedules(
+def test_a_release_change_keeps_the_user_choice_and_reschedules(
     conn: sqlite3.Connection,
 ) -> None:
     _ = reconcile_builtins(conn, [_DAILY, _POLL], timezone="Asia/Shanghai", now=_T0)
@@ -86,7 +86,7 @@ def test_rows_that_are_not_builtins_are_left_alone(conn: sqlite3.Connection) -> 
     assert list(_rows(conn)) == ["own"]
 
 
-def test_a_dropped_builtin_an_operator_enabled_is_kept_with_the_reason(
+def test_a_dropped_builtin_an_user_enabled_is_kept_with_the_reason(
     conn: sqlite3.Connection,
 ) -> None:
     _ = reconcile_builtins(conn, [_DAILY, _POLL], timezone="UTC", now=_T0)
@@ -115,7 +115,7 @@ def test_a_builtin_ref_the_release_did_not_create_is_never_deleted(
     conn: sqlite3.Connection,
 ) -> None:
     _ = reconcile_builtins(conn, [_DAILY], timezone="UTC", now=_T0)
-    _ = conn.execute("UPDATE schedules SET created_by = 'operator'")
+    _ = conn.execute("UPDATE schedules SET created_by = 'user'")
 
     done = reconcile_builtins(conn, [], timezone="UTC", now=_T0)
 

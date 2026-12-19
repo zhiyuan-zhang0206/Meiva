@@ -143,20 +143,20 @@ def is_quota_warning(fact: HostInboundFact) -> bool:
     )
 
 
-def _operator_source(payload_json: str | None) -> str:
+def _user_source(payload_json: str | None) -> str:
     if payload_json is None:
         return "user"
     payload = object_of(json.loads, payload_json)
     if is_object_dict(payload) and "source" in payload:
         if payload["source"] != REPLY_SOURCE:
-            raise ValueError("Invalid operator reply source")
+            raise ValueError("Invalid user reply source")
         return REPLY_SOURCE
     return "user"
 
 
 def inbound_source_from_origin(principal: OriginPrincipal, operation_key: str) -> str:
     source = principal.value
-    if source == "operator" or source.startswith("operator:"):
+    if source == "user" or source.startswith("user:"):
         return "user"
     if source == "system" and operation_key.startswith("reply-visibility:"):
         return "system:reply_visibility"
@@ -174,8 +174,8 @@ def inbound_source_from_origin(principal: OriginPrincipal, operation_key: str) -
 
 def inbound_source(fact: HostInboundFact) -> str:
     principal = fact.receipt.principal
-    if principal.value.startswith("operator:"):
-        source = _operator_source(fact.payload_json)
+    if principal.value.startswith("user:"):
+        source = _user_source(fact.payload_json)
     elif principal.value == "system" and fact.kind == HARNESS_HANDOFF_KIND:
         source = "system:harness_switch"
     else:

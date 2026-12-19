@@ -1,4 +1,4 @@
-"""Settings-free browser dependency operator guidance.
+"""Settings-free browser dependency user guidance.
 
 This is the settings-free half of the browser-deps contract, used by converge's
 browser step. It imports only the standard library plus settings-free probes
@@ -20,7 +20,7 @@ def node_install_command(*, host: Host) -> str:
 
 
 def browser_deps_notice(reason: str) -> str:
-    """Return the informational display-less-host outcome for operator output."""
+    """Return the informational display-less-host outcome for user output."""
     return (
         f"meiva-browser is not applicable on this host: {reason} — a headed browser cannot run "
         "here; nothing to install. The service stays skipped by design."

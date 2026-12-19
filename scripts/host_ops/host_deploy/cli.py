@@ -346,7 +346,7 @@ def _parse_targets_arg(raw: str | None) -> tuple[str, ...] | None:
 def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
     """Run the update in its own session and relay its log until it ends.
 
-    The controller's own host restarts mid-update; an operator shell living under that host is
+    The controller's own host restarts mid-update; a user shell living under that host is
     killed with it, while a process in its own session keeps going and leaves its whole output
     in the log.
     """

@@ -1,7 +1,7 @@
 # meiva:note
 # The built-in schedules a release ships: `schedules/manifest.json`, parsed strictly. Each host
 # reconciles them into its own `host.db` (`host_schedules.builtins`): a missing one is created
-# disabled in the host's system zone, and an operator enables it where it should run.
+# disabled in the host's system zone, and a user enables it where it should run.
 # meiva:link docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md
 from __future__ import annotations
 

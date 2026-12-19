@@ -1,7 +1,7 @@
 # meiva:note
 # `meiva computer release` against a computer-use daemon on a unix socket in the invocation's
 # home: the daemon answers one line per connection the way the real one does, and each case
-# asserts the request it was sent and what the operator was told.
+# asserts the request it was sent and what the user was told.
 
 from __future__ import annotations
 

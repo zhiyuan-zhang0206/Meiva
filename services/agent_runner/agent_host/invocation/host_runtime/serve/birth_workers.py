@@ -12,9 +12,9 @@ from ...agent_message_http import unconfigured_exchange
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
 from ..config import AgentConfig, ManagedBirthFacts
 from ..interactions.runtime_overrides import RuntimeHarnesses
-from ..peer.operator_activity import WorkerIdentity, managed_worker
 from ..peer.peer_worker import PeerWorker
 from ..peer.queue_workers import QueueWake, run_outbox
+from ..peer.user_activity import WorkerIdentity, managed_worker
 from ..provision import ProvisionedHost, ensure_placement_directory
 from ..sdk.host_sdk import HostSDKServer
 from .delivery import DeliveryService

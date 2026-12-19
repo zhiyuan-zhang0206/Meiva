@@ -133,7 +133,7 @@ def test_non_macos_is_a_no_op(tmp_path: Path) -> None:
         host=fake_host(commands, platform=LINUX_X86, programs=_TOOLS),
     )
     assert audit.verdict is fw.FirewallVerdict.NOT_MACOS
-    assert not audit.needs_operator
+    assert not audit.needs_user
     assert commands.argvs == []
 
 
@@ -150,7 +150,7 @@ def test_loopback_only_host_is_a_no_op(tmp_path: Path, machine_host: str) -> Non
         (_existing(tmp_path, "python3.12"),), machine_host=machine_host, host=host
     )
     assert audit.verdict is fw.FirewallVerdict.LOOPBACK_ONLY
-    assert not audit.needs_operator
+    assert not audit.needs_user
 
 
 def test_firewall_off_rules_itself_out(tmp_path: Path) -> None:
@@ -158,14 +158,14 @@ def test_firewall_off_rules_itself_out(tmp_path: Path) -> None:
 
     This verdict is load-bearing beyond staying quiet: it is what lets an off-box
     reachability diagnosis say the firewall is *not* the cause and send the
-    operator to the address configuration instead.
+    user to the address configuration instead.
     """
     host = _alf("State = 0", _LISTAPPS_OUTPUT)
     audit = fw.audit_allowlist(
         (_existing(tmp_path, "python3.12"),), machine_host="10.0.0.4", host=host
     )
     assert audit.verdict is fw.FirewallVerdict.FIREWALL_OFF
-    assert not audit.needs_operator
+    assert not audit.needs_user
 
 
 def test_already_correct_is_a_no_op(tmp_path: Path) -> None:
@@ -240,9 +240,9 @@ def test_a_rule_on_the_symlink_path_also_counts_as_covered(tmp_path: Path) -> No
 
     Both forms occur in the wild: `$(brew --prefix pgbouncer)/bin/pgbouncer` is the
     stable `/opt/homebrew/opt/pgbouncer/…` symlink onto a versioned Cellar path, and
-    that symlink form is exactly what this repo's own older runbook told operators
+    that symlink form is exactly what this repo's own older runbook told users
     to `--add`. Flagging a host whose rule was added that way would print a scary
-    block on every `meiva start` of a host that is fine — and a step operators learn
+    block on every `meiva start` of a host that is fine — and a step users learn
     to ignore cannot report the real occurrence either.
     """
     real = _existing(tmp_path, "redis-server-8.8.0")
@@ -269,7 +269,7 @@ def test_unreadable_firewall_is_not_reported_as_healthy(tmp_path: Path) -> None:
         (_existing(tmp_path, "python3.12"),), machine_host="10.0.0.4", host=host
     )
     assert audit.verdict is fw.FirewallVerdict.UNREADABLE
-    assert not audit.needs_operator
+    assert not audit.needs_user
 
 
 # --- declarative manifest --------------------------------------------------

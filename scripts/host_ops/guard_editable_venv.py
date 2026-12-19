@@ -137,7 +137,7 @@ def main(argv: Sequence[str]) -> int:
         print("usage: guard_editable_venv.py [checkout-root]", file=sys.stderr)
         return 2
     # meiva:note
-    # The guard expands the `~` the operator names exactly once, here: `_resolved` resolves only, so
+    # The guard expands the `~` the user names exactly once, here: `_resolved` resolves only, so
     # a path that reaches it with a `~` still in it is a path this process was told to use literally.
     checkout = Path(args[0]).expanduser() if args else Path.cwd()
     env = dict(os.environ)

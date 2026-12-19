@@ -1,6 +1,6 @@
 # meiva:note
-# The operator transport's action vocabulary: the one source for the wire action names
-# Browser HTTP sends to the host-local operator routes and the operator relay forwards to a
+# The user transport's action vocabulary: the one source for the wire action names
+# Browser HTTP sends to the host-local user routes and the user relay forwards to a
 # peer. The capability table owns each action's request contract, routing placement, principal
 # rule and dispatch; the chat-view actions come from the shared live-chat contract.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
@@ -11,7 +11,7 @@ from typing import Literal
 
 from ..live_chat import ChatViewAction
 
-type OperatorAction = (
+type UserAction = (
     Literal[
         "timeline",
         "send",
@@ -33,13 +33,13 @@ type OperatorAction = (
 )
 
 # The Browser HTTP engine actions: the single vocabulary `call_host` uses for the host-local
-# routes, including the operator-scoped and host schedule/status rows of the capability table.
+# routes, including the user-scoped and host schedule/status rows of the capability table.
 type HostLocalAction = Literal[
-    "operator-scoped",
+    "user-scoped",
     "roster",
     "history",
     "commands",
-    "operator-live-agents",
+    "user-live-agents",
     "attention-focus",
     "host-schedules",
     "host-schedules/item",

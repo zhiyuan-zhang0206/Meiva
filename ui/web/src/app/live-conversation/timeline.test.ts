@@ -19,7 +19,7 @@ const prior = [
 ] as const;
 const fresh: LiveTurn = {
   ...inboxFields(1),
-  input_source: "operator",
+  input_source: "user",
   input: "New question",
   reply: "New answer",
   status: "completed",
@@ -33,7 +33,7 @@ it("renders the prior block even when there are no live turns", () => {
   ]);
 });
 
-it("marks a waiting queued operator input in the timeline instead of the pending strip", () => {
+it("marks a waiting queued user input in the timeline instead of the pending strip", () => {
   const waiting: LiveTurn = {
     ...fresh,
     ...inboxFields(4),
@@ -71,7 +71,7 @@ it("joins the terminal block before live turns, preserving one stable item per m
     .toEqual(currentTimelineItems([{ ...latest }, { ...terminal }], turns, "Unavailable", agent).map(({ item_id }) => item_id));
 });
 
-it("allows quoting committed non-operator inputs while keeping unavailable reply markers non-quotable", () => {
+it("allows quoting committed non-user inputs while keeping unavailable reply markers non-quotable", () => {
   const items = currentTimelineItems(undefined, [{ ...fresh, input_source: "other", reply: null, reply_unavailable: true }], "Unavailable", agent);
   expect(items[0]).toMatchObject({ kind: "inbound_chat", runtimeQuoteEligible: true });
   expect(items[1]).toMatchObject({ kind: "system_marker", runtimeQuoteEligible: false });
@@ -143,21 +143,21 @@ it("keeps input and publication times independent of missing messages and Host w
   ]);
 });
 
-it("moves only unclaimed operator input into the pending queue and keeps its inbox identity", () => {
+it("moves only unclaimed user input into the pending queue and keeps its inbox identity", () => {
   const browserSendId = "web-send:0190a000-0000-47b9-81d8-9c2dc7b05bf6";
-  const operator = { ...fresh, status: "received", reply: null, browser_send_id: browserSendId } as const;
-  const other = { ...operator, ...inboxFields(2), input_source: "other" } as const;
-  const claimed = { ...operator, status: "running" } as const;
-  expect(livePendingMessages([operator, other], agent)).toEqual([
+  const user = { ...fresh, status: "received", reply: null, browser_send_id: browserSendId } as const;
+  const other = { ...user, ...inboxFields(2), input_source: "other" } as const;
+  const claimed = { ...user, status: "running" } as const;
+  expect(livePendingMessages([user, other], agent)).toEqual([
     expect.objectContaining({
-      id: operator.inbox_id, content: operator.input, sender: "user", browser_send_id: browserSendId,
+      id: user.inbox_id, content: user.input, sender: "user", browser_send_id: browserSendId,
     }),
   ]);
-  expect(currentTimelineItems(undefined, [operator, other], "", agent).map((item) => item.inbound_id))
+  expect(currentTimelineItems(undefined, [user, other], "", agent).map((item) => item.inbound_id))
     .toEqual([other.inbox_id]);
   expect(livePendingMessages([claimed, other], agent)).toEqual([]);
   expect(currentTimelineItems(undefined, [claimed, other], "", agent)).toEqual([
-    expect.objectContaining({ inbound_id: operator.inbox_id, browser_send_id: browserSendId }),
+    expect.objectContaining({ inbound_id: user.inbox_id, browser_send_id: browserSendId }),
     expect.objectContaining({ inbound_id: other.inbox_id }),
   ]);
 });
@@ -221,7 +221,7 @@ it("folds consecutive Host wakeups and hidden replies through the last queued in
 it("preserves pre-steer and post-steer public replies in settled steered cohorts without duplicating tail", () => {
   const root: LiveTurn = {
     ...inboxFields(10),
-    input_source: "operator",
+    input_source: "user",
     input: "Root question",
     input_created_at: "2026-12-15T00:00:00Z",
     started_at: "2026-12-15T00:00:00Z",
@@ -248,7 +248,7 @@ it("preserves pre-steer and post-steer public replies in settled steered cohorts
   const steered: LiveTurn = {
     ...inboxFields(11),
     foreground_inbox_id: 10,
-    input_source: "operator",
+    input_source: "user",
     input: "Steered follow-up",
     input_created_at: "2026-12-15T00:00:04Z",
     started_at: "2026-12-15T00:00:04Z",
@@ -284,7 +284,7 @@ it("preserves pre-steer and post-steer public replies in settled steered cohorts
 it("keeps earlier-timestamped reasoning before a steering boundary after a later-timestamped agent_chat", () => {
   const root: LiveTurn = {
     ...inboxFields(20),
-    input_source: "operator",
+    input_source: "user",
     input: "Start task",
     input_created_at: "2026-12-15T00:00:00Z",
     started_at: "2026-12-15T00:00:00Z",
@@ -315,7 +315,7 @@ it("keeps earlier-timestamped reasoning before a steering boundary after a later
   const steered: LiveTurn = {
     ...inboxFields(21),
     foreground_inbox_id: 20,
-    input_source: "operator",
+    input_source: "user",
     input: "Steer mid-turn",
     input_created_at: "2026-12-15T00:00:10Z",
     started_at: "2026-12-15T00:00:10Z",
@@ -386,7 +386,7 @@ it("renders a top-level CLI turn by its own key without borrowing an inbox row",
 it("infers steered cohorts when a legacy backend omits foreground_inbox_id on running turns", () => {
   const root: LiveTurn = {
     ...inboxFields(51),
-    input_source: "operator",
+    input_source: "user",
     input: "Start legacy run",
     input_created_at: "2026-12-15T07:15:58Z",
     started_at: "2026-12-15T07:15:58Z",
@@ -418,7 +418,7 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
   };
   const steer52: LiveTurn = {
     ...inboxFields(52),
-    input_source: "operator",
+    input_source: "user",
     input: "Follow up 52",
     input_created_at: "2026-12-15T07:43:30Z",
     started_at: "2026-12-15T07:43:30Z",
@@ -429,7 +429,7 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
   };
   const steer53: LiveTurn = {
     ...inboxFields(53),
-    input_source: "operator",
+    input_source: "user",
     input: "Follow up 53",
     input_created_at: "2026-12-15T09:01:32Z",
     started_at: "2026-12-15T09:01:32Z",
@@ -456,10 +456,10 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
   expect(currentLiveTurn(entries)?.inbox_id).toBe(51);
 });
 
-it("keeps a new operator message below the previous reply when the previous turn has no end time", () => {
+it("keeps a new user message below the previous reply when the previous turn has no end time", () => {
   const first: LiveTurn = {
     ...inboxFields(10),
-    input_source: "operator",
+    input_source: "user",
     input: "First question",
     input_created_at: "2026-12-16T16:20:00Z",
     started_at: "2026-12-16T16:20:00Z",
@@ -469,7 +469,7 @@ it("keeps a new operator message below the previous reply when the previous turn
   };
   const next: LiveTurn = {
     ...inboxFields(11),
-    input_source: "operator",
+    input_source: "user",
     input: "Second question",
     input_created_at: "2026-12-16T16:53:32Z",
     started_at: "2026-12-16T16:53:32Z",
@@ -487,7 +487,7 @@ it("keeps a new operator message below the previous reply when the previous turn
 it("keeps mixed attached sources in page order and native replies in Working", () => {
   const input: LiveTurn = {
     inbox_id: 4, timeline_key: "inbox:4", input: "Ordinary prompt", reply: null,
-    status: "completed", input_source: "operator",
+    status: "completed", input_source: "user",
   };
   const work: LiveTurn = {
     inbox_id: 912, timeline_key: "native:binding:opening", input: "", reply: null,

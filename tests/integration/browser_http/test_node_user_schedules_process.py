@@ -26,7 +26,7 @@ from .node_fixture import (
     serve_fixture,
     start_host,
 )
-from .node_operator_fixture import configure_operator_relay
+from .node_user_fixture import configure_user_relay
 
 _LIVE_AGENTS = "/api/chat/live/agents"
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
@@ -98,7 +98,7 @@ async def test_live_roster_shows_current_agent_schedule_metadata(
     ingress_port, host_port, ingress_peer, host_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    ingress, host = configure_operator_relay(
+    ingress, host = configure_user_relay(
         source,
         target,
         ingress_port,

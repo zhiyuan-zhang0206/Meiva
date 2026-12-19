@@ -28,14 +28,14 @@ from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     configure_node,
     get_when,
-    operator_cli,
     save_node_config,
     serve_fixture,
     start_host,
+    user_cli,
     write_cluster_token,
 )
 from tests.integration.browser_http.node_fixture import (
-    operator_key as _node_key,
+    user_key as _node_key,
 )
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
@@ -57,7 +57,7 @@ class _Entry(TypedDict):
     inbox_id: int
     cancel_requested: NotRequired[bool]
     input: str
-    input_source: Literal["operator", "other"]
+    input_source: Literal["user", "other"]
     status: str
     result: _Result | None
     reply: str | None
@@ -83,8 +83,8 @@ class _BeforePage(TypedDict):
 _BEFORE_PAGE = TypeAdapter(_BeforePage)
 
 
-def _seed_existing_operator_receipt(home: Path) -> None:
-    principal = OriginPrincipal(f"operator:{CLUSTER}")
+def _seed_existing_user_receipt(home: Path) -> None:
+    principal = OriginPrincipal(f"user:{CLUSTER}")
     key = OperationKey("existing-node-key")
     request = InboundRequest(AGENT, principal, key, "chat", "already committed")
     operation = inbox_operation_id(AGENT, principal, key)
@@ -105,14 +105,14 @@ def _seed_existing_operator_receipt(home: Path) -> None:
         _ = record_inbox_timeline_row(conn, 1)
 
 
-async def test_node_operator_keyspace_preserves_receipts(
+async def test_node_user_keyspace_preserves_receipts(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, host_port)
     host = partial(start_host, home, config, browser_port=gateway_port)
-    _ = (home / "operator.json").write_text(
+    _ = (home / "user.json").write_text(
         json.dumps(
             {
                 "url": f"http://127.0.0.1:{gateway_port}",
@@ -132,7 +132,7 @@ async def test_node_operator_keyspace_preserves_receipts(
         roster_path = "/api/agents"
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
-        _seed_existing_operator_receipt(home)
+        _seed_existing_user_receipt(home)
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             _ = await _completed(web, 1, "reply 1: already committed")
@@ -147,16 +147,14 @@ async def test_node_operator_keyspace_preserves_receipts(
             assert _RECEIPT.validate_json(replay.content)["inserted"] is False
             assert _RECEIPT.validate_json(replay.content)["inbox_id"] == 1
             operation = ("send", str(AGENT), "a distinct new operation", "--source", "user")
-            code, output, error = await operator_cli(home, *operation, "--new-operation")
+            code, output, error = await user_cli(home, *operation, "--new-operation")
             assert code == 0, error
             accepted = _RECEIPT.validate_json(output)
             new_key = str(accepted["operation_key"])
             assert new_key.startswith("node-send-v2:") and error.endswith(f"{new_key}\n")
             assert accepted["inserted"] is True
             _ = await _completed(web, accepted["inbox_id"], "reply 2: a distinct new operation")
-            code, output, error = await operator_cli(
-                home, *operation, "--client-message-id", new_key
-            )
+            code, output, error = await user_cli(home, *operation, "--client-message-id", new_key)
             assert (code, error) == (0, "")
             assert _RECEIPT.validate_json(output) == {
                 **accepted,
@@ -273,7 +271,7 @@ async def _replay_and_continue(
     second = await _submit(web, "second-local", "continued message")
     assert second["inserted"] is True
     second_turn = await _completed(web, second["inbox_id"], "reply 2: continued message")
-    assert (second_turn["input"], second_turn["input_source"]) == ("continued message", "operator")
+    assert (second_turn["input"], second_turn["input_source"]) == ("continued message", "user")
     assert await _submit(web, "second-local", "continued message") == {
         **second,
         "inserted": False,
@@ -410,8 +408,8 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     assert (home / "state" / "agents" / str(AGENT) / "agent.db").is_file()
 
 
-async def _operator_send(home: Path, agent: str, content: str) -> tuple[int, str, str]:
-    return await operator_cli(
+async def _user_send(home: Path, agent: str, content: str) -> tuple[int, str, str]:
+    return await user_cli(
         home,
         "send",
         agent,
@@ -425,24 +423,24 @@ async def _operator_send(home: Path, agent: str, content: str) -> tuple[int, str
 
 async def _assert_unknown_alias_refused(home: Path) -> None:
     # The host resolves agent numbers; one it does not list is the gateway's 404, nothing sent.
-    code, out, error = await _operator_send(home, "999", "unknown alias")
+    code, out, error = await _user_send(home, "999", "unknown alias")
     assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 404\n")
 
 
-async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
+async def test_user_cli_alias_uuid_replay_and_gateway_failure(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, host_port, legacy_aliases=True)
     gateway_url = f"http://127.0.0.1:{gateway_port}"
-    operator_file = home / "operator.json"
-    operator: dict[str, object] = {
+    user_file = home / "user.json"
+    user: dict[str, object] = {
         "url": gateway_url,
         "token_file": str(home / "gateway-token"),
     }
-    _ = operator_file.write_text(json.dumps(operator), encoding="utf-8")
-    code, out, error = await operator_cli(home, "ls")
+    _ = user_file.write_text(json.dumps(user), encoding="utf-8")
+    code, out, error = await user_cli(home, "ls")
     assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
     host = partial(start_host, home, config, browser_port=gateway_port)
     async with httpx.AsyncClient(
@@ -453,28 +451,28 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
         roster_path = "/api/agents"
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
-            code, out, error = await operator_cli(home, "ls", "--query", "42")
+            code, out, error = await user_cli(home, "ls", "--query", "42")
             assert (code, error) == (0, "")
             assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"
             await _assert_unknown_alias_refused(home)
 
-            code, out, error = await _operator_send(home, "42", "first CLI message")
+            code, out, error = await _user_send(home, "42", "first CLI message")
             assert (code, error) == (0, "")
             receipt = _RECEIPT.validate_json(out)
             assert receipt["inserted"] is True
 
-            code, out, error = await _operator_send(home, str(AGENT), "first CLI message")
+            code, out, error = await _user_send(home, str(AGENT), "first CLI message")
             assert (code, error) == (0, "")
             assert _RECEIPT.validate_json(out) == {**receipt, "inserted": False}
 
-            code, out, error = await _operator_send(home, "42", "changed")
+            code, out, error = await _user_send(home, "42", "changed")
             assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 409\n")
 
             first = await _completed(web, receipt["inbox_id"], "reply 1: first CLI message")
-            code, out, error = await operator_cli(home, "timeline", "42", "--limit", "1")
+            code, out, error = await user_cli(home, "timeline", "42", "--limit", "1")
             assert (code, error) == (0, "")
             assert _PAGE.validate_json(out) == {"entries": [first], "next_cursor": None}
-            code, out, error = await operator_cli(
+            code, out, error = await user_cli(
                 home,
                 "timeline",
                 str(AGENT),
@@ -484,7 +482,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
             assert (code, error) == (0, "")
             assert _PAGE.validate_json(out) == {"entries": [], "next_cursor": None}
 
-    code, out, error = await operator_cli(home, "ls")
+    code, out, error = await user_cli(home, "ls")
     assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
 
 
@@ -567,7 +565,7 @@ async def test_host_shutdown_interrupts_active_turn_and_its_steered_input(
 
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with read_transaction(database, timeout_s=2) as conn:
-        # A stop cancels the running turn (the drain is the operator quiesce before a restart, not
+        # A stop cancels the running turn (the drain is the user quiesce before a restart, not
         # SIGTERM). The queued message was steered into that turn, so it settles with it as
         # interrupted rather than being left reconciliation_required, which would block the lane.
         states = conn.execute(

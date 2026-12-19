@@ -1,5 +1,5 @@
 # meiva:note
-# How the verifier reports its outcomes, as values: the lines or JSON the operator reads and the
+# How the verifier reports its outcomes, as values: the lines or JSON the user reads and the
 # exit status a script branches on.
 
 from __future__ import annotations

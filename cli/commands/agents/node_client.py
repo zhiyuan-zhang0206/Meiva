@@ -29,7 +29,7 @@ from base.host.host_bootstrap import (
 )
 from base.host.net.auth import bearer_header
 from base.paths.host_home import host_home
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
     LabelBody,
     LabelResult,
@@ -234,7 +234,7 @@ def set_label(client: httpx.Client, opts: LabelOptions) -> None:
 
 def _send(client: httpx.Client, opts: _SendOptions) -> None:
     if opts.source != "user":
-        raise ValueError("Node sends support --source user for operator chat")
+        raise ValueError("Node sends support --source user for user chat")
     key = opts.client_message_id
     if opts.node_operation_id is not None:
         key = node_operation_key(opts.node_operation_id)

@@ -36,7 +36,7 @@ DESCRIPTION = (
 # rebuild it signed with the fixed identity, prove the designated requirement now
 # names the certificate, and restore the backup if any step fails.
 #
-# A loaded helper is never replaced in place, so the operator stops this home
+# A loaded helper is never replaced in place, so the user stops this home
 # first (`meiva stop --yes`, which also stops this home's agent host and its agents); the
 # build refuses while the job is still loaded, by design.
 #

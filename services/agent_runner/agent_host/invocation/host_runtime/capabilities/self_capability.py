@@ -125,7 +125,7 @@ class SelfCapability:
 
     async def register_agent(self, label: str) -> RegisterAgentResult:
         del label
-        raise ValueError("Register this MCP identity with the operator before connecting")
+        raise ValueError("Register this MCP identity with the user before connecting")
 
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
         inbox = self._access.inbox

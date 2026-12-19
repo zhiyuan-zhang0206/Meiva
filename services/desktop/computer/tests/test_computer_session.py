@@ -87,7 +87,7 @@ async def test_release_by_non_holder_is_noop() -> None:
     assert s.holder == 7
 
 
-async def test_operator_kick_releases_any_holder() -> None:
+async def test_user_kick_releases_any_holder() -> None:
     s = ScreenSession(timers=SYSTEM_TIMERS)
     await s.acquire(7)
     assert await s.release(None) == 7

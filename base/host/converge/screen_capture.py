@@ -48,7 +48,7 @@ _HEADLINES = {
 @dataclass
 class ScreenCaptureStatus:
     state: ScreenCaptureState
-    diagnostic: str = ""  # operator-facing explanation + fix; empty when available
+    diagnostic: str = ""  # user-facing explanation + fix; empty when available
 
     @property
     def available(self) -> bool:

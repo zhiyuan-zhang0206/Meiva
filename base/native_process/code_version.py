@@ -18,7 +18,7 @@ counts only the commits it holds; that under-reports and can only make the
 process look older, which the gate then refuses loudly.
 
 The database gate's admission posture belongs to its entry-owned `ProcessDbGate`.
-Operator factories are explicitly exempt; this module holds no mutable process
+User factories are explicitly exempt; this module holds no mutable process
 posture or cached process-global version.
 """
 

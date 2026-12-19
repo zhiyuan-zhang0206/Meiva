@@ -257,9 +257,9 @@ def select_birth_profile(
     return profile
 
 
-def initial_known_principals(config: HostConfig, operator: OriginPrincipal) -> set[OriginPrincipal]:
+def initial_known_principals(config: HostConfig, user: OriginPrincipal) -> set[OriginPrincipal]:
     """The fixed non-Agent principals this node admits; every Agent principal is admitted."""
-    return {operator, OriginPrincipal("system"), machine_schedule_principal(config.node)}
+    return {user, OriginPrincipal("system"), machine_schedule_principal(config.node)}
 
 
 def resolve_target_machine(raw: str | None, *, local_node: str, peer_nodes: Set[str]) -> str:

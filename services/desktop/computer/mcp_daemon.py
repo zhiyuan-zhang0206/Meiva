@@ -141,7 +141,7 @@ def dump_and_exit(reason: str) -> None:
 #
 # Returns the watchdog so the shutdown path can stop it. The re-beat cadence stays well
 # inside the window (`beat_s` shrunk to a third of it when the configured window is small),
-# so an operator tuning the window down cannot trip a healthy loop; a tiny window is floored
+# so a user tuning the window down cannot trip a healthy loop; a tiny window is floored
 # so a misconfiguration cannot restart-loop the daemon.
 def guard_loop_liveness(
     loop: asyncio.AbstractEventLoop,

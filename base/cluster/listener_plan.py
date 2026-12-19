@@ -14,7 +14,7 @@ class ListenerDiscoveryError(RuntimeError):
 # carry a PATH that often omits the platform's lsof location — macOS keeps
 # lsof in /usr/sbin, which cron's /usr/bin:/bin PATH never reaches — so PATH
 # lookup alone cannot be trusted. PATH wins when it resolves (fast, and it
-# honours an operator's own binary), then these candidates, in order.
+# honours a user's own binary), then these candidates, in order.
 LSOF_CANDIDATE_PATHS = (
     "/usr/sbin/lsof",
     "/usr/bin/lsof",

@@ -26,8 +26,8 @@ from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.api_contracts.web.attention import AttentionFocusIn
-from base.api_contracts.web.operator_capability import HostLocalAction, OperatorAction
 from base.api_contracts.web.statistics import StatsWindowHours
+from base.api_contracts.web.user_capability import HostLocalAction, UserAction
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 from .chat_view import node_chat_view_router
@@ -38,7 +38,7 @@ from .status import live_node_status_router
 from .web_proxy import install_web_proxy
 
 type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
-# An agent by UUID or by its number: the host resolves the number (`interactions/operator_routing/agent_ref.py`).
+# An agent by UUID or by its number: the host resolves the number (`interactions/user_routing/agent_ref.py`).
 type AgentRef = UUID7 | LegacyAgentAlias
 # The Agent being opened, by alias or UUID: listed even when it is a hidden worker.
 type LiveRosterFocus = Annotated[
@@ -47,7 +47,7 @@ type LiveRosterFocus = Annotated[
         max_length=36, pattern=r"^(?:[1-9][0-9]{0,18}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$"
     ),
 ]
-type _InvokeFn = Callable[[OperatorAction, AgentRef, dict[str, object]], Awaitable[Response]]
+type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[Response]]
 _FILE_VALUES = TypeAdapter(dict[str, JsonValue])
 
 
@@ -87,7 +87,7 @@ class QuestionSubmission(BaseModel):
 class LabelSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    # The operator's label for the Agent; the empty text clears it. The Agent's host validates it.
+    # The user's label for the Agent; the empty text clears it. The Agent's host validates it.
     label: str
 
 
@@ -156,14 +156,12 @@ def _agent_routes(
     router = APIRouter(prefix="/api/agents", dependencies=[Depends(sessions.authenticate)])
 
     # meiva:note
-    # Every per-Agent call is an operator call scoped to the Agent's host: the host that serves
+    # Every per-Agent call is a user call scoped to the Agent's host: the host that serves
     # this gateway authorizes it there, or relays it to the host that does.
-    async def invoke(
-        action: OperatorAction, agent: AgentRef, values: dict[str, object]
-    ) -> Response:
+    async def invoke(action: UserAction, agent: AgentRef, values: dict[str, object]) -> Response:
         payload = {**values, "agent": str(agent)}
         return await call_host(
-            "operator-scoped", {"action": action, "agent": str(agent), "values": payload}
+            "user-scoped", {"action": action, "agent": str(agent), "values": payload}
         )
 
     @router.get("")
@@ -390,8 +388,8 @@ def create_browser_app(
         return _unwrap_commands_response(await call_host("commands", {}))
 
     @app.get("/api/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
-    async def operator_live_agents(focus: LiveRosterFocus = None) -> Response:
-        return await call_host("operator-live-agents", {} if focus is None else {"focus": focus})
+    async def user_live_agents(focus: LiveRosterFocus = None) -> Response:
+        return await call_host("user-live-agents", {} if focus is None else {"focus": focus})
 
     @app.post("/api/attention/focus", dependencies=[Depends(sessions.authenticate)])
     async def attention_focus(submission: AttentionFocusIn) -> Response:

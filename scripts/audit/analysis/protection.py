@@ -47,10 +47,10 @@ _SAFE_URL_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 
 
 # meiva:note
-# The repository to audit: the one the operator names, or the one this checkout's origin remote
+# The repository to audit: the one the user names, or the one this checkout's origin remote
 # names (github.com over https or ssh, with or without `.git`), which the caller reads. A name
 # that is not `owner/repo`, an empty branch, or a remote that names no GitHub repository is an
-# operator error rather than a guess.
+# user error rather than a guess.
 def audit_target(repo: str | None, branch: str, remote_url: str | None) -> str:
     if not branch:
         raise ValueError("--branch must not be empty")

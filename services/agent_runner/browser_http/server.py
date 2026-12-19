@@ -12,7 +12,7 @@ import uvicorn
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import JSONResponse
 
-from base.api_contracts.web.operator_capability import HostLocalAction
+from base.api_contracts.web.user_capability import HostLocalAction
 from base.clock import Clock
 from base.daemon.health import RouteHandler
 
@@ -84,7 +84,7 @@ def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallHo
         if handler is None:
             raise HTTPException(503, "Local agent host is unavailable")
         status_code, body, content_type = await handler(json.dumps(payload).encode())
-        if status_code == 403 and body == b'{"error":"operator peer proof refused"}':
+        if status_code == 403 and body == b'{"error":"user peer proof refused"}':
             return JSONResponse({"code": "request_verification_failed"}, status_code=403)
         if (
             content_type.partition(";")[0] != "application/json"

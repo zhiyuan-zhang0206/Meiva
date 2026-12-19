@@ -52,7 +52,7 @@ BACKENDS: dict[str, Callable[[int, str, str, bool], MemorySearchBackend]] = {
 # Construct the backend `name` selects (the root read it from
 # `MEIVA_MEMORY_SEARCH_BACKEND`) for the given embedding vector space; unknown names
 # fail fast (an unrecognized value must not silently fall back to numpy: a typo would
-# otherwise keep the old storage while the operator believes the switch happened).
+# otherwise keep the old storage while the user believes the switch happened).
 def get_backend(
     name: str,
     *,

@@ -1,6 +1,6 @@
 """Three-way causal settlement for a turn that did not complete normally.
 
-- Path A, a planned stop: an operator interrupt, a quiesce or deploy SIGTERM. Once the writer is
+- Path A, a planned stop: a user interrupt, a quiesce or deploy SIGTERM. Once the writer is
   isolated the turn settles `FAILED(INTERRUPTED)` and the inbox moves on. The input is never
   replayed; a shutdown interruption queues one System Note (`stage_stop_note`) instead.
 - Path B, an unexpected end: a provider crash, an unconfirmed stop or a daemon restart. Once the
@@ -10,7 +10,7 @@
   2026-12-18, rule 4). The turn settles `FAILED(INTERRUPTED)` with a loud alert and the inbox moves
   on; the provider's own record keeps what happened. Only a writer that survives isolation is
   quarantined as `RECONCILIATION_REQUIRED(EXECUTION_UNCERTAIN)`: two writers on one session is the
-  one state that waits for an operator.
+  one state that waits for a user.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ MAX_RESTART_NOTES_IN_A_ROW = 3
 
 
 def not_submitted(running: HostTurnRecord, error: Exception) -> HostTurnRecord:
-    """The terminal for a refusal before submit; the refusal's message is the operator's detail."""
+    """The terminal for a refusal before submit; the refusal's message is the user's detail."""
     logger.warning("Turn {} was not submitted: {}", running.inbox_operation_id, error)
     return replace(
         running,
@@ -121,7 +121,7 @@ def quarantine(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnReco
         event="turn_quarantined",
         body=(
             f"ALERT: Agent {agent} turn inbox #{running.inbox_id} is quarantined ({cause}); "
-            "its new turns wait until an operator reconciles or settles it"
+            "its new turns wait until a user reconciles or settles it"
         ),
         agent_id=str(agent),
         inbox_id=running.inbox_id,

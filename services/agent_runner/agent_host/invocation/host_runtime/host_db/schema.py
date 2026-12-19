@@ -146,7 +146,7 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     """
-    CREATE TABLE IF NOT EXISTS operator_attention_spans (
+    CREATE TABLE IF NOT EXISTS user_attention_spans (
         span_id TEXT PRIMARY KEY,
         source_host TEXT NOT NULL,
         client_id TEXT NOT NULL,
@@ -156,7 +156,7 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         updated_at TEXT NOT NULL
     ) STRICT
     """,
-    "CREATE INDEX IF NOT EXISTS idx_operator_attention_started ON operator_attention_spans(started_at)",
+    "CREATE INDEX IF NOT EXISTS idx_user_attention_started ON user_attention_spans(started_at)",
     """
     CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
         client_id TEXT PRIMARY KEY,

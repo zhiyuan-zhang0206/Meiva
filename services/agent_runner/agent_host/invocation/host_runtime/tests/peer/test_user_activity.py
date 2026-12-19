@@ -34,13 +34,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     read_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_label import write_label
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
-    OperatorActivity,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
+    UserActivity,
     WorkerIdentity,
     managed_worker,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
-    OperatorRelay,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
+    UserRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
@@ -103,7 +103,7 @@ def _managed_worker_fixture(
         (BackgroundKind.AGENT, "active_workers_count"),
     ],
 )
-async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
+async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     tmp_path: Path, kind: BackgroundKind, field: str
 ) -> None:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
@@ -134,14 +134,14 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
     )
     work: dict[UUID, tuple[BackgroundItem, ...]] = {}
     aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
-    activity = OperatorActivity(
+    activity = UserActivity(
         writes, roster, aliases, lambda agent: work.get(agent, ()), {}, identities
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
 
-    relay = OperatorRelay(
+    relay = UserRelay(
         writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
 
@@ -205,37 +205,37 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
     await _assert_grandchild_activity(relay, identities, work, kind, expected)
 
 
-async def _live_rows(relay: OperatorRelay) -> list[dict[str, object]]:
+async def _live_rows(relay: UserRelay) -> list[dict[str, object]]:
     status, body, _ = await relay.live_roster(b"{}")
     assert status == 200
     payload = TypeAdapter(dict[str, object]).validate_json(body)
     return TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
 
 
-async def _only_live_row(relay: OperatorRelay) -> dict[str, object]:
+async def _only_live_row(relay: UserRelay) -> dict[str, object]:
     (row,) = await _live_rows(relay)
     assert row["agent"] == str(relay.local_agents()[0])
     return row
 
 
-async def _assert_no_active_workers(relay: OperatorRelay) -> None:
+async def _assert_no_active_workers(relay: UserRelay) -> None:
     row = await _only_live_row(relay)
     assert row.get("active_workers_count", 0) == 0
     assert "subagents" not in row
 
 
-async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: Path) -> None:
+async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path) -> None:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
-    activity = OperatorActivity(writes, roster, aliases, lambda _agent: (), {}, {})
+    activity = UserActivity(writes, roster, aliases, lambda _agent: (), {}, {})
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
 
-    relay = OperatorRelay(
+    relay = UserRelay(
         writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
     assert (await _only_live_row(relay))["status"] == "idling"
@@ -268,19 +268,19 @@ async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: 
     assert (await _only_live_row(relay))["status"] == "idling"
 
 
-async def test_live_rows_carry_the_operator_label_over_the_birth_label(tmp_path: Path) -> None:
+async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Path) -> None:
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     births = {parent.agent: "Born"}.get
-    activity = OperatorActivity(
+    activity = UserActivity(
         writes, {parent.agent: parent.harness}, None, lambda _a: (), {}, {}, birth_labels=births
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
 
-    relay = OperatorRelay(
+    relay = UserRelay(
         writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
     assert (await _only_live_row(relay))["label"] == "Born"
@@ -297,7 +297,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
     request, parent, state, now = _managed_worker_fixture(tmp_path)
     writes = birth_writer(request, state.config)
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
-    activity = OperatorActivity(
+    activity = UserActivity(
         writes,
         {parent.agent: parent.harness},
         None,
@@ -310,7 +310,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
 
-    relay = OperatorRelay(
+    relay = UserRelay(
         writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
     view = (await _only_live_row(relay))["chat_view"]
@@ -319,7 +319,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
 
 
 async def _assert_grandchild_activity(
-    relay: OperatorRelay,
+    relay: UserRelay,
     identities: dict[UUID, WorkerIdentity],
     work: dict[UUID, tuple[BackgroundItem, ...]],
     kind: BackgroundKind,
@@ -348,7 +348,7 @@ async def _assert_grandchild_activity(
     await asyncio.wait_for(_assert_no_active_workers(visible), timeout=3)
 
 
-async def _assert_parallel_worker_snapshots(activity: OperatorActivity, parent: UUID) -> None:
+async def _assert_parallel_worker_snapshots(activity: UserActivity, parent: UUID) -> None:
     gate = Lock()
     writes = activity.writes
     claimed_writes = replace(writes, node=replace(writes.node, commit_gate=gate))
@@ -612,7 +612,7 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     _ = writes.accept(
         InboundRequest(
             parent.agent,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
             "chat",
             "Spawn",
@@ -679,7 +679,7 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
             finish.set()
 
 
-async def test_operator_live_agents_projects_harness_subagents_and_unified_shells(
+async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     tmp_path: Path,
 ) -> None:
     from services.agent_runner.agent_host.invocation.host_runtime.interactions.host_shells import (
@@ -751,7 +751,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
         ),
     }
     aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
-    activity = OperatorActivity(
+    activity = UserActivity(
         writes,
         roster,
         aliases,
@@ -765,7 +765,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
 
-    relay = OperatorRelay(
+    relay = UserRelay(
         writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
     row = await _only_live_row(relay)

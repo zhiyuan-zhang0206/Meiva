@@ -161,7 +161,7 @@ _SESSION_DELIVERY_KEYS = frozenset(
 # the web-search keys to harness/SDK children; the generic session child set stays credential-free.)
 #
 # `MEIVA_DB_URL` and `MEIVA_REDIS_URL` are deliberately NOT here: they also carry a password, but
-# they are the operator's psql/redis-cli channel for a live session, and stripping them would
+# they are the user's psql/redis-cli channel for a live session, and stripping them would
 # break diagnosis on every host. They are the first candidates of the second step.
 SESSION_CREDENTIAL_KEYS = frozenset(
     {

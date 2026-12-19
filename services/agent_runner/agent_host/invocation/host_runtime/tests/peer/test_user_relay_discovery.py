@@ -1,4 +1,4 @@
-"""Operator relay without per-Agent grants: discovery, refusal and the 404 boundary."""
+"""User relay without per-Agent grants: discovery, refusal and the 404 boundary."""
 
 import hashlib
 from collections.abc import AsyncGenerator
@@ -26,21 +26,21 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
-    OperatorActivity,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
+    UserActivity,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
     NOT_HOSTED_HERE,
-    OperatorRelay,
+    UserRelay,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
-    OPERATOR_DIRECTORY_PATH,
-    OPERATOR_PEER_PATH,
-    OPERATOR_ROSTER_PATH,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
+    USER_DIRECTORY_PATH,
+    USER_PEER_PATH,
+    USER_ROSTER_PATH,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
-    local_operator_routes,
+    local_user_routes,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -87,7 +87,7 @@ def _routes(writes: HostLocalWrites, harnesses: dict[UUID, Harness]) -> LocalRou
         writes,
         HostTurnExecutor(writes, _no_execute, lambda: _NOW),
         harnesses,
-        OriginPrincipal(f"operator:{writes.node.cluster_id}"),
+        OriginPrincipal(f"user:{writes.node.cluster_id}"),
         projection=ProjectionReader(writes, now=lambda: _NOW),
         steps=HostSteps(writes, lambda: _NOW),
     )
@@ -99,12 +99,12 @@ def _relay(
     hosted: list[UUID],
     exchange: AgentMessagePeerExchange | None,
     peers: frozenset[str] = frozenset(),
-) -> OperatorRelay:
+) -> UserRelay:
     harnesses = dict.fromkeys(hosted, Harness.CLAUDE_CODE)
-    activity = OperatorActivity(writes, harnesses, None, _no_schedules, {}, {}, lambda _: 0)
-    return OperatorRelay(
+    activity = UserActivity(writes, harnesses, None, _no_schedules, {}, {}, lambda _: 0)
+    return UserRelay(
         writes,
-        routes.apply_operator,
+        routes.apply_user,
         lambda: tuple(hosted),
         exchange,
         lambda: _NOW,
@@ -121,7 +121,7 @@ class _Cluster:
     home: Path
     host: HostLocalWrites
     host_routes: LocalRoutes
-    host_relay: OperatorRelay
+    host_relay: UserRelay
     hosted: list[UUID]
     harnesses: dict[UUID, Harness]
     gateway: httpx.AsyncClient
@@ -150,9 +150,9 @@ async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
     hosted: list[UUID] = []
     host_relay = _relay(host, host_routes, hosted, None)
     handlers = {
-        OPERATOR_PEER_PATH: host_relay.receive,
-        OPERATOR_DIRECTORY_PATH: host_relay.receive_directory,
-        OPERATOR_ROSTER_PATH: host_relay.receive_roster,
+        USER_PEER_PATH: host_relay.receive,
+        USER_DIRECTORY_PATH: host_relay.receive_directory,
+        USER_ROSTER_PATH: host_relay.receive_roster,
     }
     offline: set[str] = set()
 
@@ -173,7 +173,7 @@ async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
         exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("https://mini.local"))
         ingress_relay = _relay(ingress, ingress_routes, [], exchange, frozenset({"mini"}))
         app = create_browser_app(
-            local_route_caller(local_operator_routes(ingress_routes, None, ingress_relay)),
+            local_route_caller(local_user_routes(ingress_routes, None, ingress_relay)),
             gateway_token_digest=hashlib.sha256(_GATEWAY.encode("ascii")).hexdigest(),
             monotonic=lambda: 100.0,
             wall_clock=_NOW.timestamp,

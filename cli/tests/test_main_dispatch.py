@@ -178,7 +178,7 @@ def test_migrations_subcommand_removed() -> None:
     ],
 )
 def test_image_release_and_pitr_activation_verbs_are_removed(argv: list[str]) -> None:
-    """The retained-image release and PITR-activation operator verbs no longer parse."""
+    """The retained-image release and PITR-activation user verbs no longer parse."""
     with pytest.raises(SystemExit) as exited:
         _parsers.parse_args(argv)
 

@@ -872,7 +872,7 @@ func numericDouble(_ v: Any?) -> Double? {
 // MARK: - Desktop grant prompts
 //
 // The two desktop grants are the only ones a system dialog can still raise from this
-// process, and the dialog steals focus: an operator cannot keep working until it is
+// process, and the dialog steals focus: a user cannot keep working until it is
 // answered. A background daemon that re-asks on a timer therefore turns one missing
 // grant into a stream of interruptions, which is the bug this section exists to stop.
 //
@@ -881,11 +881,11 @@ func numericDouble(_ v: Any?) -> Double? {
 // grant as state -- never as another dialog. "State" is what the caller acts on: the
 // AX-gated operations fail with `axGrantError`, `ping` reports `ax_trusted` /
 // `preflight_screen`, and `request_grants` returns both booleans so the onboarding gate
-// and the UI can explain the fix once instead of re-asking the operator.
+// and the UI can explain the fix once instead of re-asking the user.
 //
 // A restarted helper asks again, and that is deliberate: a grant nobody has answered
 // yet can only be answered through the dialog, so the first start after an unanswered
-// grant owns the single prompt of its own lifetime. Meanwhile the operator who dismisses
+// grant owns the single prompt of its own lifetime. Meanwhile the user who dismisses
 // a dialog, or opens System Settings by hand, is never interrupted a second time by the
 // same process.
 final class GrantPromptOnce {
@@ -3071,7 +3071,7 @@ func socketPath() -> String {
     runPanelMode()
 }
 
-/// Register the helper into the Screen Recording and Accessibility lists so the operator
+/// Register the helper into the Screen Recording and Accessibility lists so the user
 /// grants by flipping a toggle rather than hunting via the "+" button. Both grants go
 /// through the once-per-process gates: a granted helper raises nothing, and an unanswered
 /// grant costs this process the one dialog the first start spends.

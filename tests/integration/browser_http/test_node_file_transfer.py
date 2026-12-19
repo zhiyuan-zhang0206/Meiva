@@ -16,12 +16,12 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
-    operator_key,
     serve_fixture,
     start_host,
+    user_key,
 )
-from tests.integration.browser_http.node_operator_fixture import configure_operator_relay
-from tests.integration.browser_http.test_node_operator_relay_process import (
+from tests.integration.browser_http.node_user_fixture import configure_user_relay
+from tests.integration.browser_http.test_node_user_relay_process import (
     seed_prior_chat,
 )
 
@@ -131,7 +131,7 @@ async def _exercise_message(
     private_name = owned / ".meiva-upload-0"
     _ = private_name.write_text("Unrelated existing workspace file")
     receipt = {
-        "operation_key": operator_key("with-file"),
+        "operation_key": user_key("with-file"),
         "content": "Read the uploaded file.",
         "attachment_ids": [str(_FILE)],
         **({"quote": quote.model_dump(mode="json")} if quote is not None else {}),
@@ -226,7 +226,7 @@ async def _exercise_image_and_resume(
         accepted = await client.post(
             href,
             json={
-                "operation_key": operator_key(key),
+                "operation_key": user_key(key),
                 "content": prompt,
                 "attachment_ids": ids,
                 **({"quote": reference.model_dump(mode="json")} if reference is not None else {}),
@@ -261,7 +261,7 @@ async def test_files_and_chat_attachments_follow_the_host_over_real_http(
     air_port, mini_port, air_peer, mini_peer, gateway = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    ingress, target = configure_operator_relay(
+    ingress, target = configure_user_relay(
         air,
         mini,
         air_port,

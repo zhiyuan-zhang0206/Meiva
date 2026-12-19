@@ -50,7 +50,7 @@ const replyTurn: LiveTurn = {
   inbox_id: 1,
   inbox_id_decimal: "1",
   input: "Status check",
-  input_source: "operator",
+  input_source: "user",
   status: "completed",
   reply: "Latest reply",
   reply_created_at: "2026-12-15T08:00:00Z",

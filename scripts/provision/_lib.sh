@@ -10,7 +10,7 @@
 # Supported platforms: Linux (Debian/Ubuntu, via apt) and macOS (via brew).
 set -euo pipefail
 
-# Provisioning must never upgrade formulae without explicit operator approval.
+# Provisioning must never upgrade formulae without explicit user approval.
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1
 
 prov_log() { echo "  [provision] $*"; }

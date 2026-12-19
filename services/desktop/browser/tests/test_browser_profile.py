@@ -1,6 +1,6 @@
 # meiva:note
 # services.desktop.browser.profile: the first-start choice between a fresh dedicated Chrome
-# profile and one seeded from the operator's daily Chrome.
+# profile and one seeded from the user's daily Chrome.
 #
 # The interactive orchestration consumes explicit daily-profile paths and real mini profiles
 # inside the isolated unit home. Console input is finite StringIO; an unexpected prompt fails.

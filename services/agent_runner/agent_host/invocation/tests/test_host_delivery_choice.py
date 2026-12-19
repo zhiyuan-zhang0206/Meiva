@@ -83,7 +83,7 @@ class _Host:
     def accept(self, text: str, delivery: InboxDelivery = InboxDelivery.STEER) -> int:
         request = InboundRequest(
             AGENT,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey(f"node-send-v2:{text}"),
             "chat",
             text,

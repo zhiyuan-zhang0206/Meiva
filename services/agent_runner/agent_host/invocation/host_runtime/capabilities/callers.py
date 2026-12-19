@@ -1,7 +1,7 @@
 # meiva:note
 # The caller principals of the capability operation table: the SDK agent process, the SDK
 # schedule process, the detached background-shell completion, the verified external MCP caller
-# context and the operator principal. Kept apart from the service so the table, routes and
+# context and the user principal. Kept apart from the service so the table, routes and
 # self-operation helpers can share them without a module cycle.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
@@ -60,12 +60,12 @@ class DetachedShellCaller:
 
 
 # meiva:note
-# The operator principal: an authenticated operator call (Browser HTTP session or gateway
+# The user principal: an authenticated user call (Browser HTTP session or gateway
 # bearer, or a cluster peer relaying one). It is explicit at the service so an agent or external
-# MCP caller can never reach an operator binding.
+# MCP caller can never reach a user binding.
 @dataclass(frozen=True, slots=True)
-class OperatorCaller:
+class UserCaller:
     node: str
 
 
-type OperatorAuthorize = Callable[[AuthorityState], None]
+type UserAuthorize = Callable[[AuthorityState], None]

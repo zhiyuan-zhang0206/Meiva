@@ -1,5 +1,5 @@
 // Frontend type surface — HTTP wire schemas (Pydantic models) are derived from
-// types-generated.ts; operator-facing projections are explicit overlays.
+// types-generated.ts; user-facing projections are explicit overlays.
 //
 // Edit a backend Pydantic model → `./scripts/codegen/codegen-types.sh` regenerates
 // types-generated.ts → consumers don't need to change import paths to

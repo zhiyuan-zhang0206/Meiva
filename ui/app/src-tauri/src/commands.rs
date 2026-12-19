@@ -113,7 +113,7 @@ pub fn app_open_external(app: AppHandle, url: String) -> Result<(), String> {
 ///
 /// This is the range policy Android's network security config is meant to
 /// carry and cannot express (`ui/app/android/network_security_config.xml`), so
-/// it lives here instead. An operator pointing the desktop app at an address
+/// it lives here instead. A user pointing the desktop app at an address
 /// is not the threat model this
 /// guards, and localhost is the overwhelming case there.
 fn check_cleartext_target(url: &tauri::Url) -> Result<(), String> {

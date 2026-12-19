@@ -88,7 +88,7 @@ class LiveTimelineEntry(_Row):
     reply: str | None
     entry_kind: Literal["turn", "display_to_user"] | None = Field(default=None, exclude_if=_omitted)
     kind: str | None = Field(default=None, exclude_if=_omitted)
-    input_source: Literal["operator", "other"] | None = Field(default=None, exclude_if=_omitted)
+    input_source: Literal["user", "other"] | None = Field(default=None, exclude_if=_omitted)
     input_origin: str | None = Field(default=None, exclude_if=_omitted)
     input_sender_label: str | None = Field(default=None, exclude_if=_omitted)
     input_sender_alias: ConfirmedSeq | None = Field(default=None, exclude_if=_omitted)

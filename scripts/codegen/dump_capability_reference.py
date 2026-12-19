@@ -23,8 +23,8 @@ if __name__ == "__main__":
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (  # noqa: E402
     OPERATIONS,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.table import (  # noqa: E402
-    OPERATOR_SCOPED_PATH,
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.table import (  # noqa: E402
+    USER_SCOPED_PATH,
     AgentSdkBinding,
     OperationBinding,
     SdkBinding,
@@ -35,8 +35,8 @@ _REFERENCE_RELATIVE = Path(
 )
 REFERENCE_PATH = _REPO_ROOT / _REFERENCE_RELATIVE
 
-# The operator binding's call contract returns this type alias name.
-_OPERATOR_RESPONSE = "JSONAnswer"
+# The user binding's call contract returns this type alias name.
+_USER_RESPONSE = "JSONAnswer"
 
 _PRINCIPALS = {
     "agent": "SDK agent",
@@ -54,7 +54,7 @@ after changing an operation row.
 The table lists every operation once, sorted by family and operation name. It is the one reference
 for which operations exist, who may call them, through which surface, and which strict contracts
 they use. An SDK socket call may answer with its listed response contract or with `HostSDKRefusal`.
-Operator host-local routes accept `POST` with a JSON request body and answer with status, JSON body
+User host-local routes accept `POST` with a JSON request body and answer with status, JSON body
 and content type (`JSONAnswer`).
 
 | Operation | Family | Caller / principal | Grant | Surfaces | Placement | Request / response contracts | Summary |
@@ -68,13 +68,13 @@ def _surface_names(operation: OperationBinding) -> str:
         surfaces.append("SDK socket")
     if operation.mcp is not None:
         surfaces.append("`/mcp`")
-    if operation.operator is not None:
-        binding = operation.operator
+    if operation.user is not None:
+        binding = operation.user
         if binding.local_path is not None:
-            surfaces.append(f"operator HTTP `POST /host-local{binding.local_path}`")
+            surfaces.append(f"user HTTP `POST /host-local{binding.local_path}`")
         else:
             action = binding.action or "-"
-            surfaces.append(f"operator HTTP `POST {OPERATOR_SCOPED_PATH}` (action `{action}`)")
+            surfaces.append(f"user HTTP `POST {USER_SCOPED_PATH}` (action `{action}`)")
     return "; ".join(surfaces)
 
 
@@ -84,8 +84,8 @@ def _caller_principal(operation: OperationBinding) -> str:
         callers.append(_PRINCIPALS.get(operation.sdk.principal, operation.sdk.principal))
     if operation.mcp is not None:
         callers.append(f"external MCP caller (`caller`: {operation.mcp.caller})")
-    if operation.operator is not None:
-        callers.append("operator")
+    if operation.user is not None:
+        callers.append("user")
     return "; ".join(callers)
 
 
@@ -103,9 +103,9 @@ def _grant(operation: OperationBinding) -> str:
 
 
 def _placement(operation: OperationBinding) -> str:
-    if operation.operator is None:
+    if operation.user is None:
         return "-"
-    return operation.operator.placement
+    return operation.user.placement
 
 
 def _model_name(model: type[object] | None, role: str, operation: OperationBinding) -> str:
@@ -127,9 +127,9 @@ def _contracts(operation: OperationBinding) -> str:
         query = _model_name(operation.mcp.query, "MCP query", operation)
         result = _model_name(operation.mcp.result, "MCP result", operation)
         contracts.append(f"`/mcp`: `{query}` -> `{result}`")
-    if operation.operator is not None:
-        request = _model_name(operation.operator.request, "operator request", operation)
-        contracts.append(f"operator HTTP: `{request}` -> `{_OPERATOR_RESPONSE}`")
+    if operation.user is not None:
+        request = _model_name(operation.user.request, "user request", operation)
+        contracts.append(f"user HTTP: `{request}` -> `{_USER_RESPONSE}`")
     return "<br>".join(contracts)
 
 
@@ -152,7 +152,7 @@ def validate_operations(rows: Iterable[OperationBinding]) -> tuple[OperationBind
         keys.add(operation.key)
         if not operation.description.strip():
             raise ValueError(f"Capability operation {operation.key} has an empty summary")
-        if operation.sdk is None and operation.mcp is None and operation.operator is None:
+        if operation.sdk is None and operation.mcp is None and operation.user is None:
             raise ValueError(f"Capability operation {operation.key} has no contract")
         if operation.sdk is not None:
             _ = _model_name(operation.sdk.request, "SDK request", operation)
@@ -160,8 +160,8 @@ def validate_operations(rows: Iterable[OperationBinding]) -> tuple[OperationBind
         if operation.mcp is not None:
             _ = _model_name(operation.mcp.query, "MCP query", operation)
             _ = _model_name(operation.mcp.result, "MCP result", operation)
-        if operation.operator is not None:
-            _ = _model_name(operation.operator.request, "operator request", operation)
+        if operation.user is not None:
+            _ = _model_name(operation.user.request, "user request", operation)
         if not operation.family.strip():
             raise ValueError(f"Capability operation {operation.key} has an empty family")
     return tuple(sorted(operations, key=lambda operation: (operation.family, operation.key)))

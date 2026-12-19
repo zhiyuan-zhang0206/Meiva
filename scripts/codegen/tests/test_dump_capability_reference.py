@@ -9,7 +9,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindi
     OPERATIONS,
     AgentSdkBinding,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.table import (
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.table import (
     OperationBinding,
 )
 
@@ -35,7 +35,7 @@ def test_render_lists_every_operation_with_its_reference_facts() -> None:
     assert "`ReadAgentDirectory` -> `AgentDirectoryRead`" in rendered
     assert "`AgentDirectoryQuery` -> `AgentDirectoryPage[int]`" in rendered
     assert "`POST /host-local/roster`" in rendered
-    assert "`OperatorEmpty` -> `JSONAnswer`" in rendered
+    assert "`UserEmpty` -> `JSONAnswer`" in rendered
 
 
 def test_render_fails_loudly_on_an_empty_summary() -> None:
@@ -59,7 +59,7 @@ def test_render_fails_loudly_on_a_missing_response_contract() -> None:
         for operation in OPERATIONS
         if isinstance(operation.sdk, AgentSdkBinding)
         and operation.mcp is None
-        and operation.operator is None
+        and operation.user is None
     )
     sdk = row.sdk
     assert isinstance(sdk, AgentSdkBinding)

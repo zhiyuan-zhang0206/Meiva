@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Final
 
 IDENTITY_INSTRUCTIONS: Final[str] = (
-    "Each conversation is its own Meiva agent. The operator provisions its UUID before connecting; "
+    "Each conversation is its own Meiva agent. The user provisions its UUID before connecting; "
     "reuse that UUID, and pass it as caller on every call that acts as you. "
     "register_agent is unavailable."
 )

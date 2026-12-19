@@ -106,7 +106,7 @@ def test_wildcard_skips_capability_surfaces(model_catalog: ModelCatalog) -> None
 
 @pytest.mark.usefixtures("unit_home")
 def test_capability_surface_expands_when_named_explicitly(model_catalog: ModelCatalog) -> None:
-    """The skip is a wildcard default, not a ban — an operator who names a
+    """The skip is a wildcard default, not a ban — a user who names a
     capability SURFACE explicitly still gets it expanded. Expanding the surface
     is index-style, so it costs a duplicate index and nothing worse: no SKILL.md
     body reaches the prompt and no attribution is recorded."""

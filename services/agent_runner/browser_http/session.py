@@ -14,8 +14,8 @@ from fastapi.responses import JSONResponse
 from base.db.sqlite.write import write_transaction
 from base.host.net.auth import verify_bearer_digest
 
-# Browser session and bearer admission is the operator transport's principal gate: an
-# authenticated operator session reaches the host-local capability operator bindings, while an
+# Browser session and bearer admission is the user transport's principal gate: an
+# authenticated user session reaches the host-local capability user bindings, while an
 # unauthenticated caller and every agent or external MCP transport are refused.
 
 _BROWSER_ORIGIN = "X-Meiva-Browser-Origin"

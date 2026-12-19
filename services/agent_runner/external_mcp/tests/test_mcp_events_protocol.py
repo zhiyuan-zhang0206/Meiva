@@ -90,7 +90,7 @@ async def test_mcp_events_instructions_require_a_provisioned_caller() -> None:
     ) as client:
         init_resp = await _rpc(client, 1, "initialize", {"protocolVersion": "2026-07-28"}, hdrs)
         instructions = str(OBJ.validate_python(init_resp["result"])["instructions"])
-    assert "caller" in instructions and "operator" in instructions
+    assert "caller" in instructions and "user" in instructions
     assert "register_agent is unavailable" in instructions
 
 

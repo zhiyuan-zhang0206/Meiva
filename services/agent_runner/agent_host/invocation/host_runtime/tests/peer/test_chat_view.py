@@ -17,7 +17,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.chat_view imp
     write_chat_view,
 )
 
-_OPERATOR = OriginPrincipal("operator")
+_USER = OriginPrincipal("user")
 
 
 def _publish(conn: sqlite3.Connection, key: str) -> int:
@@ -40,7 +40,7 @@ def test_a_publication_without_a_host_turn_is_unread_and_bounds_seen() -> None:
     with pytest.raises(ValueError, match="newest delivery"):
         _ = write_chat_view(
             conn,
-            _OPERATOR,
+            _USER,
             AdvanceChatSeen(
                 action="advance_chat_seen",
                 operation_key="ahead",
@@ -50,7 +50,7 @@ def test_a_publication_without_a_host_turn_is_unread_and_bounds_seen() -> None:
         )
     seen = write_chat_view(
         conn,
-        _OPERATOR,
+        _USER,
         AdvanceChatSeen(
             action="advance_chat_seen", operation_key="read", up_to_seq=str(background_seq)
         ),
@@ -62,10 +62,10 @@ def test_a_publication_without_a_host_turn_is_unread_and_bounds_seen() -> None:
 
 def _hide(conn: sqlite3.Connection, key: str, *, hidden: bool, born_displayed: bool) -> bool:
     command = SetChatVisibility(action="set_chat_visibility", operation_key=key, hidden=hidden)
-    return write_chat_view(conn, _OPERATOR, command, born_displayed=born_displayed).hidden
+    return write_chat_view(conn, _USER, command, born_displayed=born_displayed).hidden
 
 
-def test_an_agent_born_hidden_starts_hidden_until_the_operator_unhides_it() -> None:
+def test_an_agent_born_hidden_starts_hidden_until_the_user_unhides_it() -> None:
     conn = sqlite3.connect(":memory:", isolation_level=None)
     _ = conn.execute("BEGIN")
     ensure_publication_schema(conn)
@@ -79,7 +79,7 @@ def test_an_agent_born_hidden_starts_hidden_until_the_operator_unhides_it() -> N
     assert read_chat_view(conn, born_displayed=False).hidden is True
 
 
-def test_an_operator_hide_outlasts_a_displayed_birth() -> None:
+def test_an_user_hide_outlasts_a_displayed_birth() -> None:
     conn = sqlite3.connect(":memory:", isolation_level=None)
     _ = conn.execute("BEGIN")
     ensure_publication_schema(conn)

@@ -39,7 +39,7 @@ export function browserSendJournal(): PendingSendIO | null {
   }
 }
 
-const STORAGE_KEY = "meiva-node.pending-operator-send.v1";
+const STORAGE_KEY = "meiva-node.pending-user-send.v1";
 const KEY = /^node-send-v[12]:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 

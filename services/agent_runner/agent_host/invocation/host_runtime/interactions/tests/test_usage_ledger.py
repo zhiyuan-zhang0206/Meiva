@@ -90,7 +90,7 @@ def _commit_settled_turn(
     result: HostTurnResult,
     started_at: datetime,
 ) -> int:
-    principal = OriginPrincipal(f"operator:{CLUSTER}")
+    principal = OriginPrincipal(f"user:{CLUSTER}")
     inbound = InboundRequest(
         _AGENT, principal, OperationKey(f"node-send-v2:{uuid4()}"), "chat", op_key, None
     )

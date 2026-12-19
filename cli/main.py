@@ -62,7 +62,7 @@ def print_settings_load_failure(e: ValidationError) -> int:
 def normalize_process_profile() -> None:
     """Pop the launcher's process profile, recording it for the boot pass.
 
-    The CLI is a settings-free operator process and must never inherit a launcher-set
+    The CLI is a settings-free user process and must never inherit a launcher-set
     process profile. First start resolves and persists unit identity before importing
     cli.commands; parser construction remains settings-free.
 
@@ -140,7 +140,7 @@ def dispatch_parsed(
     from base.paths.private_dir import ensure_private_dir
 
     # meiva:note
-    # The one place the operator's home is created (owner-only, a symlinked home refused); the
+    # The one place the user's home is created (owner-only, a symlinked home refused); the
     # runtime built next only holds the path.
     ensure_private_dir(declared)
     command = _invocation_runtime(home)

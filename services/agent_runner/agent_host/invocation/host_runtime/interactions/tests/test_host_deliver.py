@@ -394,7 +394,7 @@ async def test_peer_worker_serves_host_deliver_over_http(
                 LoadedCommit(source_root=tmp_path, sha="a" * 40),
                 stop,
                 poll_s=0.05,
-                operator=None,
+                user=None,
                 clock=lambda: now,
             )
         )
@@ -470,7 +470,7 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
     by_content: dict[str, dict[str, object]] = {}
     for item in entries:
         rendered = await render_timeline_entry(
-            reader, AGENT, item, OriginPrincipal("operator:fixture"), None, sender_lookup=lookup
+            reader, AGENT, item, OriginPrincipal("user:fixture"), None, sender_lookup=lookup
         )
         by_content[str(rendered["input"])] = rendered
 
@@ -678,7 +678,7 @@ async def _relabel_reaches_both_hosts(
     air: HostExternalMcpBridge,
     sync_air: Callable[[], Awaitable[dict[str, int]]],
 ) -> None:
-    """The operator relabels the Agent on its own host; the summary is republished, so
+    """The user relabels the Agent on its own host; the summary is republished, so
     `list_agents` on both hosts shows the new label, not the configured birth label."""
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = write_label(conn, "Renamed")

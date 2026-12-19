@@ -19,17 +19,17 @@ from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
-    OperatorActivity,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
+    UserActivity,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
-    OperatorRelay,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
+    UserRelay,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
-    OPERATOR_LINEAGE_PATH,
-    OPERATOR_ROSTER_PATH,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
+    USER_LINEAGE_PATH,
+    USER_ROSTER_PATH,
     LiveOperations,
-    LiveOperatorAgent,
+    LiveUserAgent,
     PeerLineageRequest,
     PeerRosterReply,
     WorkerObservation,
@@ -68,7 +68,7 @@ def _roster_fixture(home: Path) -> tuple[HostLocalWrites, _Fleet]:
 
 def _peer_roster(node: str, agents: tuple[UUID, ...]) -> httpx.Response:
     rows = tuple(
-        LiveOperatorAgent(
+        LiveUserAgent(
             agent=agent,
             harness=Harness.MEIVA,
             node=node,
@@ -76,12 +76,12 @@ def _peer_roster(node: str, agents: tuple[UUID, ...]) -> httpx.Response:
         )
         for agent in agents
     )
-    reply = PeerRosterReply[LiveOperatorAgent](node=node, agents=rows)
+    reply = PeerRosterReply[LiveUserAgent](node=node, agents=rows)
     return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
 
 
 async def _unused(*_args: object) -> tuple[int, bytes, str]:
-    raise AssertionError("Roster must not perform an operator action")
+    raise AssertionError("Roster must not perform a user action")
 
 
 class _VisibleRow(TypedDict):
@@ -129,7 +129,7 @@ async def _peer_response_for_failure(
     on_cancel: Callable[[], None],
 ) -> httpx.Response:
     audience = request.url.host
-    assert request.url.path == "/host-local/operator-peer-roster"
+    assert request.url.path == "/host-local/user-peer-roster"
     agents = fleet.air if audience == "air" else fleet.laptop
     if failure == "healthy" or audience != "air":
         return _peer_roster(audience, agents)
@@ -155,7 +155,7 @@ async def test_live_roster_isolates_an_unavailable_host(
     writes, fleet = _roster_fixture(tmp_path.resolve())
     local = dict.fromkeys(fleet.mini, Harness.MEIVA)
     healthy = list(fleet.laptop)
-    activity = OperatorActivity(writes, local, None, lambda _agent: (), {}, {})
+    activity = UserActivity(writes, local, None, lambda _agent: (), {}, {})
     blocked = asyncio.Event()
     cancelled = 0
     children_calls: list[tuple[UUID, ...]] = []
@@ -176,7 +176,7 @@ async def test_live_roster_isolates_an_unavailable_host(
         httpx.AsyncClient(transport=httpx.MockTransport(transport), trust_env=False) as client,
     ):
         exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}"))
-        relay = OperatorRelay(
+        relay = UserRelay(
             writes,
             _unused,
             lambda: fleet.mini,
@@ -232,8 +232,8 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
     writes, fleet = _roster_fixture(tmp_path.resolve())
     agent = fleet.mini[-1]
     node = writes.node
-    activity = OperatorActivity(writes, {agent: Harness.MEIVA}, None, lambda _agent: (), {}, {})
-    relay = OperatorRelay(
+    activity = UserActivity(writes, {agent: Harness.MEIVA}, None, lambda _agent: (), {}, {})
+    relay = UserRelay(
         writes,
         _unused,
         lambda: (agent,),
@@ -256,14 +256,14 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
         assert "incomplete_nodes" not in payload
 
 
-async def test_operator_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -> None:
-    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
+async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -> None:
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
         WorkerIdentity,
     )
 
     writes, fleet = _roster_fixture(tmp_path.resolve())
     parent, child = fleet.mini[0], fleet.mini[1]
-    activity = OperatorActivity(
+    activity = UserActivity(
         writes,
         {parent: Harness.MEIVA, child: Harness.MEIVA},
         None,
@@ -293,13 +293,13 @@ async def test_operator_activity_caches_unchanged_worker_snapshots(tmp_path: Pat
 
 
 def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_subagents() -> None:
-    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_roster import (
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.user_roster import (
         visible_roster,
     )
-    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
         LiveOperations,
-        LiveOperatorAgent,
         LiveSubagent,
+        LiveUserAgent,
         WorkerObservation,
     )
 
@@ -308,7 +308,7 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
     child_active = UUID("0190a000-0000-7000-8000-000000009694")
     caps = LiveOperations(submit=True, stop=True)
     entries = {
-        root_stale: LiveOperatorAgent(
+        root_stale: LiveUserAgent(
             agent=root_stale,
             harness=Harness.ANTIGRAVITY,
             node="mini",
@@ -329,7 +329,7 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
                 ),
             ),
         ),
-        root_mixed: LiveOperatorAgent(
+        root_mixed: LiveUserAgent(
             agent=root_mixed,
             harness=Harness.ANTIGRAVITY,
             node="mini",
@@ -382,8 +382,8 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
 
 def _hidden_worker_relay(
     writes: HostLocalWrites, parent: UUID, hidden: UUID, read: list[UUID]
-) -> OperatorRelay:
-    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
+) -> UserRelay:
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
         WorkerIdentity,
     )
 
@@ -399,7 +399,7 @@ def _hidden_worker_relay(
                 node="mini",
                 display_to_user=False,
             )
-        return LiveOperatorAgent(
+        return LiveUserAgent(
             agent=agent,
             harness=Harness.MEIVA,
             node="mini",
@@ -412,7 +412,7 @@ def _hidden_worker_relay(
     async def children(*_roots: UUID):
         return ()
 
-    return OperatorRelay(
+    return UserRelay(
         writes,
         _unused,
         lambda: (parent, hidden),
@@ -427,7 +427,7 @@ def _hidden_worker_relay(
 # meiva:note
 # A host's finished hidden workers are not roster rows: they reach the roster through their
 # parent. Reading every one of them overran the deadline and the local node reported itself
-# incomplete in its own answer, so the roster never reads them unless the operator opens one.
+# incomplete in its own answer, so the roster never reads them unless the user opens one.
 async def test_the_roster_reads_no_hidden_worker_and_the_local_node_is_complete(
     tmp_path: Path,
 ) -> None:
@@ -467,7 +467,7 @@ async def test_the_roster_refuses_anything_but_a_focus(tmp_path: Path, raw: byte
 # meiva:note
 # A peer request without a focus is byte-identical to the wire peers already accept.
 def test_the_peer_roster_request_carries_a_focus_only_when_one_is_given() -> None:
-    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
         PeerDirectoryRequest,
         RosterFocus,
     )
@@ -491,8 +491,8 @@ async def test_roster_skips_missing_ancestors_across_hosts(
 
     async def activity(
         agent: UUID, capabilities: LiveOperations, *_args: object, **_kw: object
-    ) -> LiveOperatorAgent:
-        return LiveOperatorAgent(
+    ) -> LiveUserAgent:
+        return LiveUserAgent(
             agent=agent,
             harness=Harness.MEIVA,
             node="mini",
@@ -503,9 +503,9 @@ async def test_roster_skips_missing_ancestors_across_hosts(
 
     # The old endpoint and its response stay readable throughout a rolling upgrade.
     async def transport(request: httpx.Request) -> httpx.Response:
-        if request.url.path == OPERATOR_ROSTER_PATH:
+        if request.url.path == USER_ROSTER_PATH:
             return _peer_roster("air", ())
-        assert request.url.path == OPERATOR_LINEAGE_PATH
+        assert request.url.path == USER_LINEAGE_PATH
         parent_links.append(PeerLineageRequest.model_validate_json(request.content).agents)
         if not peer_supports_lineage:
             return httpx.Response(404)

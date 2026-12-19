@@ -28,7 +28,7 @@ INSERT_SPECIAL_TOKENS = True
 
 def fingerprint_for_revision(revision: str | None) -> str:
     # meiva:note
-    # Identify an operator-pinned artifact and this exact retrieval protocol.
+    # Identify a user-pinned artifact and this exact retrieval protocol.
     if revision is None or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) is None:
         raise ValueError(
             "MEIVA_EMBEDDINGGEMMA_REVISION must pin a lowercase 40-hex checkpoint commit "

@@ -80,7 +80,7 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000305")
 _SESSION = "0190a000-0000-7000-8000-000000009999"
-_OPERATOR = OriginPrincipal("operator:cluster")
+_USER = OriginPrincipal("user:cluster")
 _NOW = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
 _TIMESTAMP = "2026-12-19T12:00:00+00:00"
 
@@ -95,7 +95,7 @@ def _database() -> sqlite3.Connection:
 
 
 def _fact(conn: sqlite3.Connection, key: str, text: str = "hello") -> tuple[int, str]:
-    request = InboundRequest(_AGENT, _OPERATOR, OperationKey(key), "chat", text)
+    request = InboundRequest(_AGENT, _USER, OperationKey(key), "chat", text)
     receipt = insert_inbound(conn, request, digest=request_digest(request))
     return receipt.inbox_id, receipt.inbox_operation_id
 
@@ -633,9 +633,7 @@ async def test_antigravity_live_stop_reason_projects_the_closed_provider_status(
     _ = conn.execute("BEGIN")
     install_inbox_schema(conn)
     ensure_projection_schema(conn)
-    request = InboundRequest(
-        _AGENT, _OPERATOR, OperationKey(f"live-{marker}"), "chat", "fixture text"
-    )
+    request = InboundRequest(_AGENT, _USER, OperationKey(f"live-{marker}"), "chat", "fixture text")
     receipt = insert_inbound(conn, request, digest=request_digest(request))
     operation_id = receipt.inbox_operation_id
 

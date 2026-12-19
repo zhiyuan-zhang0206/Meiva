@@ -300,6 +300,6 @@ def test_apply_peer_sync_batch_conflict_resolution_semantics(tmp_path: Path) -> 
         assert bal == ("host-a", "2026-12-15T01:20:00Z")
 
         spans = conn.execute(
-            "SELECT span_id, source_host FROM operator_attention_spans ORDER BY span_id"
+            "SELECT span_id, source_host FROM user_attention_spans ORDER BY span_id"
         ).fetchall()
         assert spans == [("span-1", "host-a"), ("span-2", "host-b")]

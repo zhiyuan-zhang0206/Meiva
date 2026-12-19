@@ -85,7 +85,7 @@ describe("Node Status adapter", () => {
     expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/status/live"]);
   });
 
-  it("invalidates the browser session on an expired operator bearer", async () => {
+  it("invalidates the browser session on an expired user bearer", async () => {
     const { api, expire } = setup(() => Promise.resolve(new Response(null, { status: 401 })));
     await api.login("fixture");
     await expect(api.nodeStatus.read()).rejects.toMatchObject({ status: 401 });

@@ -13,12 +13,12 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
-    operator_key,
     serve_fixture,
     start_host,
+    user_key,
 )
-from tests.integration.browser_http.node_operator_fixture import configure_operator_relay
-from tests.integration.browser_http.test_node_operator_relay_process import (
+from tests.integration.browser_http.node_user_fixture import configure_user_relay
+from tests.integration.browser_http.test_node_user_relay_process import (
     seed_prior_chat,
 )
 
@@ -49,7 +49,7 @@ async def _relay(
     ingress.mkdir()
     host.mkdir()
     ingress_port, host_port, ingress_peer, host_peer, gateway_port = (port() for _ in range(5))
-    origin, target = configure_operator_relay(
+    origin, target = configure_user_relay(
         ingress,
         host,
         ingress_port,
@@ -91,7 +91,7 @@ def _seed_sources(host: Path, report: Path, download: Path) -> None:
 async def _publish(client: httpx.AsyncClient, prompt: str) -> _Turn:
     submitted = await client.post(
         f"{_AGENT}/inbox",
-        json={"operation_key": operator_key(prompt), "content": prompt},
+        json={"operation_key": user_key(prompt), "content": prompt},
     )
     assert submitted.is_success, submitted.text
 

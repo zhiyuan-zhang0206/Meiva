@@ -2,7 +2,7 @@
 
 `MemoryConfig` is the schema of the one persisted config image of the memory feature,
 `<home>/configs/meiva_memory/config.json`. `meiva memory init` reads it directly through
-`read_memory_config`; the file is operator-edited JSON and no process writes it.
+`read_memory_config`; the file is user-edited JSON and no process writes it.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ class MemoryConfig(BaseModel):
 
 # meiva:note
 # The image path is the one the plugin config store has always used for this feature, so an
-# operator's existing `configs/meiva_memory/config.json` keeps applying. A missing image is the
+# user's existing `configs/meiva_memory/config.json` keeps applying. A missing image is the
 # default; an unreadable or invalid one raises.
 def read_memory_config(*, home: Path) -> MemoryConfig:
     path = home.resolve() / "configs" / MEMORY_CONFIG_NAME / "config.json"

@@ -80,7 +80,7 @@ _CONTEXT_OVERFLOW_VOCABULARY: frozenset[str] = frozenset(
 # about a failure, not a fourth ErrorClass: it is orthogonal to retryability
 # (DeepSeek says it with a PERMANENT 402, OpenAI with a TRANSIENT 429), and it
 # is the one failure a human, not a retry, has to clear. Classified here so the
-# operator-facing consumers (the `llm_provider_error` billing field, the Grafana
+# user-facing consumers (the `llm_provider_error` billing field, the Grafana
 # billing alert) read one predicate instead of each re-deriving a status set.
 #
 # HTTP 402 Payment Required is the unambiguous signal — DeepSeek returns it for
@@ -121,7 +121,7 @@ _CONTEXT_OVERFLOW_VOCABULARY: frozenset[str] = frozenset(
 # A wrong or missing string costs a MISSED alert, never a false one — but silence
 # here is indistinguishable from health: an unmatched string means nothing is
 # ever tagged and the rule stays quiet forever, so no incident "surfaces" the gap
-# on its own. Two things close it, both operator-driven: the first real arrears
+# on its own. Two things close it, both user-driven: the first real arrears
 # rejection (capture the raw body and reconcile it with this set), or an opt-in
 # live run against a drained key — `base/tests/test_qwen_live_smoke.py` carries
 # both instructions. That is why these caveats sit at the definition site rather
@@ -143,7 +143,7 @@ _BILLING_ERROR_VOCABULARY: frozenset[str] = frozenset(
         # predicate promises "only a payment clears it" and the alert fires on
         # the FIRST occurrence:
         #   `Throttling.AllocationQuota` / `Throttling.RateQuota` (429) — TPS/TPM
-        #     rate limiting, not an exhausted account; it would page the operator
+        #     rate limiting, not an exhausted account; it would page the user
         #     during ordinary traffic.
         #   `CommodityNotPurchased` (429) — a model that was never activated: a
         #     setup mistake, not arrears.
@@ -225,7 +225,7 @@ class ErrorClassification(NamedTuple):
         rate-limit rejection quoting the same words cannot fire the
         first-occurrence pager. Deliberately independent of `error_class` —
         an out-of-credit key arrives as a PERMANENT 402 from one vendor and a
-        TRANSIENT 429 from another, and the operator has to top the key up
+        TRANSIENT 429 from another, and the user has to top the key up
         either way.
         """
         if self.status == _BILLING_STATUS:

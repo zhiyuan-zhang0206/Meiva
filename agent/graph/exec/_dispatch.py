@@ -39,7 +39,7 @@ class DispatchKind(Enum):
 
 # meiva:note
 # What the shell logs about a crash: the exception, and the type and message the child reported
-# (or the parent-side exception's own) that the operator-facing signals carry.
+# (or the parent-side exception's own) that the user-facing signals carry.
 @dataclass(frozen=True)
 class CrashFacts:
     exc: BaseException
@@ -51,7 +51,7 @@ class CrashFacts:
 # meiva:note
 # The outcome of one exec as values; the shell executes it (wrap, log). `writes_back`
 # is False for a compaction halt: claim wipes the history, so no ToolMessage follows. `halt_log` words the halt line a lifecycle outcome logs. `boot_failed` marks a child
-# that died before the agent's code ran, the operator-visible boot-failure signal.
+# that died before the agent's code ran, the user-visible boot-failure signal.
 @dataclass(frozen=True)
 class DispatchPlan:
     kind: DispatchKind

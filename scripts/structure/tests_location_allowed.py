@@ -149,31 +149,31 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/integration/browser_http/test_node_chat_questions_quote_process.py": (
         "integration",
-        "real-process proof of operator chat questions and quote flows across agent_host, host_runtime, and browser_http",
+        "real-process proof of user chat questions and quote flows across agent_host, host_runtime, and browser_http",
     ),
     "tests/integration/browser_http/test_node_chat_view_process.py": (
         "integration",
-        "real-process proof of chat_view state across agent_host, operator relay, and browser_http",
+        "real-process proof of chat_view state across agent_host, user relay, and browser_http",
     ),
     "tests/integration/browser_http/test_node_file_transfer.py": (
         "integration",
-        "real-process proof of operator file transfer across agent_host, operator relay, and browser_http",
+        "real-process proof of user file transfer across agent_host, user relay, and browser_http",
     ),
     "tests/integration/browser_http/test_node_gateway_process.py": (
         "integration",
-        "real-process proof of node browser_http, agent_host, and cli operator commands across services and cli",
+        "real-process proof of node browser_http, agent_host, and cli user commands across services and cli",
     ),
     "tests/integration/browser_http/test_node_history_process.py": (
         "integration",
-        "real-process proof of operator history reads across agent_host and browser_http",
+        "real-process proof of user history reads across agent_host and browser_http",
     ),
     "tests/integration/browser_http/test_node_message_files_process.py": (
         "integration",
-        "real-process proof of message attachments across agent_host, operator relay, and browser_http",
+        "real-process proof of message attachments across agent_host, user relay, and browser_http",
     ),
-    "tests/integration/browser_http/test_node_operator_relay_process.py": (
+    "tests/integration/browser_http/test_node_user_relay_process.py": (
         "integration",
-        "real-process proof of the operator relay across agent_host, the peer contract, host.db and browser_http",
+        "real-process proof of the user relay across agent_host, the peer contract, host.db and browser_http",
     ),
     "tests/integration/browser_http/test_node_schedules.py": (
         "integration",
@@ -185,7 +185,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/integration/browser_http/test_node_work_steps_process.py": (
         "integration",
-        "real-process proof of scoped SSE work steps across agent_host, operator relay, and browser_http",
+        "real-process proof of scoped SSE work steps across agent_host, user relay, and browser_http",
     ),
     "tests/scripts/structure/test_placement_contract.py": (
         "contract",

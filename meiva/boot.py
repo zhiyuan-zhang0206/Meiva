@@ -361,7 +361,7 @@ def _new_rng() -> random.Random:
 
 # meiva:note
 # The agent settings of an SDK process its launcher delivered none to (a schedule script, a
-# harness CLI's SDK process, an operator's script): each setting's code default. Delivered
+# harness CLI's SDK process, a user's script): each setting's code default. Delivered
 # launch settings still win over these (`agent_setting`). No `.env` is read.
 def default_fields() -> LaunchedFields:
     return LaunchedFields({name: setting_default(name) for name in CHILD_SETTING_NAMES})

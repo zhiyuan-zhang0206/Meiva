@@ -64,9 +64,9 @@ def local_config_path(*, home: Path) -> Path:
 
 
 class _MalformedOverlayError(McpEnabledConfigError):
-    """The overlay file exists but cannot be parsed — the operator's explicit
+    """The overlay file exists but cannot be parsed — the user's explicit
     enable/disable intent is unknown, and defaulting it to "all enabled"
-    would silently resurrect servers the operator disabled (audit 2026-08-08
+    would silently resurrect servers the user disabled (the fail-open default turned a corrupt file
     P2: the fail-open default turned a corrupt file into a security-relevant
     state change with no visible error)."""
 

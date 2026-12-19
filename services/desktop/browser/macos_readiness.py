@@ -13,7 +13,7 @@ probe relaunches the service. One wait is diagnosed as
 unfixable in place: ``launchctl managername`` says whether the process chain
 runs inside the GUI login session ("Aqua") or outside it ("Background" — an
 agent or SSH chain, or a respawn from one), where no amount of waiting makes
-the login Keychain readable. The reason text names that case; an operator
+the login Keychain readable. The reason text names that case; a user
 must relaunch the service from the GUI domain.
 """
 

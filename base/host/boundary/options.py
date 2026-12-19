@@ -7,7 +7,7 @@
 # parsed flags (the command runtime, a database factory) is read with `attribute`.
 #
 # Nothing is defaulted: an attribute the namespace lacks, or one of the wrong type, is an
-# `OptionsError` naming every such field at once. argparse has already checked what the operator
+# `OptionsError` naming every such field at once. argparse has already checked what the user
 # typed, so this is a programming error (the shape and the parser disagree): it raises and is not
 # reported as a usage error, and a mismatch fails the first time the verb runs.
 

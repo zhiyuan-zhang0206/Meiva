@@ -57,7 +57,7 @@ def main(argv: Sequence[str]) -> int:
         help="certified CalVer tag (vYYYY.MM.DD.HHMMSS[-hfN]) to promote to channel/stable",
     )
     parser.add_argument("--updated-at", required=True, help="ISO-8601 UTC promotion timestamp")
-    parser.add_argument("--reason", default="", help="operator note recorded in channel/stable")
+    parser.add_argument("--reason", default="", help="user note recorded in channel/stable")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--github-output", default=None, type=Path)
     args = options(parser.parse_args(argv), Options)

@@ -59,7 +59,7 @@ def lease_fixture_ports(count: int) -> list[int]:
     return lease_ports(count, rng=random.SystemRandom())
 
 
-def operator_key(label: str) -> str:
+def user_key(label: str) -> str:
     identifier = UUID(bytes=blake2s(label.encode(), digest_size=16).digest(), version=4)
     return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
@@ -355,15 +355,15 @@ def seed_publications(home: Path) -> Path:
     return database
 
 
-async def operator_cli(home: Path, *args: str) -> tuple[int, str, str]:
-    """Run `meiva agents` against the gateway named in `home/operator.json`."""
+async def user_cli(home: Path, *args: str) -> tuple[int, str, str]:
+    """Run `meiva agents` against the gateway named in `home/user.json`."""
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
         "cli",
         "agents",
         "--node-config",
-        str(home / "operator.json"),
+        str(home / "user.json"),
         *args,
         env={
             "HOME": str(home),

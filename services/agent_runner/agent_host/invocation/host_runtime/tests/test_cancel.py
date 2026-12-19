@@ -126,7 +126,7 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_host(tmp_path: Pa
         _ = turns.request_cancel(AGENT, first)
 
 
-async def test_operator_stop_quarantines_when_the_writer_survives(tmp_path: Path) -> None:
+async def test_user_stop_quarantines_when_the_writer_survives(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path)
     first, queued = submit_chat(writes, "running"), submit_chat(writes, "queued")
     launched = Event()
@@ -258,7 +258,7 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
         writes,
         turns,
         {AGENT: Harness.CLAUDE_CODE},
-        OriginPrincipal("operator:fixture"),
+        OriginPrincipal("user:fixture"),
         projection=ProjectionReader(writes, now=fixed_now),
         prove_reconciliation=prove,
     )
@@ -266,7 +266,7 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
     request: dict[str, object] = {"agent": str(AGENT), "inbox_id": first, "session_id": session}
     status, _, _ = await route(json.dumps({**request, "dry_run": False}).encode())
     assert status == 409
-    # The operator names the turn only; a caller-supplied generation is not part of the request.
+    # The user names the turn only; a caller-supplied generation is not part of the request.
     status, _, _ = await route(
         json.dumps(
             {**request, "generation": 0, "provider_turn_id": "stopped", "dry_run": False}
@@ -294,7 +294,7 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
 
 
 @pytest.mark.parametrize("fenced", [False, True])
-async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
+async def test_user_enqueue_wakes_chat_watch_behind_existing_turn(
     tmp_path: Path, fenced: bool
 ) -> None:
     writes = fixture_host(tmp_path)
@@ -323,7 +323,7 @@ async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
             writes,
             turns,
             {AGENT: Harness.CLAUDE_CODE},
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             projection=ProjectionReader(writes, now=fixed_now),
             watch=watch,
         )
@@ -420,7 +420,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
             reader,
             AGENT,
             replace(entry, received_at=received_at),
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             lambda _state: checks.append(True),
         )
         assert rendered["input_created_at"] == received_at

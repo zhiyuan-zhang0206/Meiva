@@ -1,7 +1,7 @@
 # meiva:note
-# Operator HTTP wire contracts shared by the Browser HTTP gateway, the host-local
-# operator routes, the capability operator bindings and the peer operator relay.
-# The capability operation table references these strict models as each operator
+# User HTTP wire contracts shared by the Browser HTTP gateway, the host-local
+# user routes, the capability user bindings and the peer user relay.
+# The capability operation table references these strict models as each user
 # binding's request contract; the HTTP edge only parses paths, query strings and
 # session authentication.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
@@ -33,16 +33,16 @@ from base.lm.effort import EFFORT_VOCAB
 
 from ...config import InboxID, StrictJSON
 from ...peer.agent_label import LabelText
-from ...peer.operator_attachments import AttachmentSend
+from ...peer.user_attachments import AttachmentSend
 
 RUNTIME_CONFIGURE_PATH = "/host-local/agents/runtime"
 
 
-class OperatorEmpty(StrictJSON):
+class UserEmpty(StrictJSON):
     pass
 
 
-class OperatorSubmit(StrictJSON):
+class UserSubmit(StrictJSON):
     agent: UUID
     operation_key: str
     content: str
@@ -50,11 +50,11 @@ class OperatorSubmit(StrictJSON):
     delivery: StrictInboxDelivery | None = None
 
 
-class OperatorAgentTarget(StrictJSON):
+class UserAgentTarget(StrictJSON):
     agent: UUID
 
 
-class OperatorLabel(OperatorAgentTarget):
+class UserLabel(UserAgentTarget):
     label: LabelText
 
 
@@ -62,7 +62,7 @@ class LabelBody(StrictJSON):
     label: str
 
 
-class LabelResult(OperatorAgentTarget):
+class LabelResult(UserAgentTarget):
     label: str | None
 
 
@@ -123,20 +123,20 @@ class StoredRuntimePin(_RuntimeSettings[_RuntimeModel | None]):
 
 
 # `meiva agents configure`: a runtime pin for the Agent's later turns, or `None` to clear it.
-class OperatorConfigure(OperatorAgentTarget):
+class UserConfigure(UserAgentTarget):
     override: RuntimePin | None
     message: RestartLetter | None = None
 
 
-class OperatorActivityQuery(OperatorAgentTarget):
+class UserActivityQuery(UserAgentTarget):
     hours: StatsWindowHours | None = None
 
 
-class OperatorCommandsQuery(StrictJSON):
+class UserCommandsQuery(StrictJSON):
     agent: UUID | None = None
 
 
-class OperatorLiveRosterQuery(StrictJSON):
+class UserLiveRosterQuery(StrictJSON):
     focus: (
         Annotated[
             str,
@@ -150,26 +150,26 @@ class OperatorLiveRosterQuery(StrictJSON):
     ) = None
 
 
-class OperatorAnswerQuestions(OperatorAgentTarget):
+class UserAnswerQuestions(UserAgentTarget):
     operation_key: str
     answers: AnswerQuestions
 
 
-class QuestionAnswerReceipt(OperatorAgentTarget):
+class QuestionAnswerReceipt(UserAgentTarget):
     operation_key: str
     inbox_id: InboxID
 
 
-class OperatorReadTurn(OperatorAgentTarget):
+class UserReadTurn(UserAgentTarget):
     inbox_id: InboxID
 
 
-class OperatorCancelTurn(StrictJSON):
+class UserCancelTurn(StrictJSON):
     agent: UUID
     inbox_id: ConfirmedSeq
 
 
-class OperatorReconcileTurn(OperatorReadTurn):
+class UserReconcileTurn(UserReadTurn):
     session_id: (
         Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")] | None
     ) = None
@@ -177,35 +177,35 @@ class OperatorReconcileTurn(OperatorReadTurn):
     dry_run: bool
 
 
-class OperatorSettleTurn(OperatorReadTurn):
+class UserSettleTurn(UserReadTurn):
     dry_run: bool
 
 
-class OperatorTimelineTail(StrictJSON):
+class UserTimelineTail(StrictJSON):
     agent: UUID
     after: LiveCursor | None = None
     limit: Annotated[int, Field(ge=1, le=64)] = 32
 
 
-class OperatorTimelinePage(OperatorTimelineTail):
+class UserTimelinePage(UserTimelineTail):
     before: LiveCursor | None = None
     order: Literal["asc", "desc"] = "asc"
     before_prior_id: Annotated[str, Field(max_length=256)] | None = None
 
 
-class OperatorWorkspaceDocument(OperatorAgentTarget):
+class UserWorkspaceDocument(UserAgentTarget):
     kind: WorkspaceDocumentKind
 
 
-class OperatorScopedWatch(OperatorAgentTarget):
+class UserScopedWatch(UserAgentTarget):
     watch: LiveWatch
 
 
-class OperatorTimelineRequest(RootModel[OperatorTimelinePage | OperatorScopedWatch]):
+class UserTimelineRequest(RootModel[UserTimelinePage | UserScopedWatch]):
     """One scoped timeline call: a page query or a live Chat watch."""
 
 
-class OperatorHistory(StrictJSON):
+class UserHistory(StrictJSON):
     agent: UUID
     after_id: Seq = "0"
     limit: Annotated[int, Field(ge=1, le=64)] = 32
@@ -221,14 +221,14 @@ class AgentSend(StrictJSON):
 type AttachmentSubmission = AttachmentSend | AttachmentPart | AttachmentRequest
 
 
-class OperatorAttachmentRequest(RootModel[AttachmentSubmission]):
+class UserAttachmentRequest(RootModel[AttachmentSubmission]):
     """One attachment request: a staged part, a read/discard request or a chat send."""
 
 
 type JSONAnswer = tuple[int, bytes, str]
 
 
-def operator_json(status: int, response: dict[str, object]) -> JSONAnswer:
+def user_json(status: int, response: dict[str, object]) -> JSONAnswer:
     return status, json.dumps(response).encode(), "application/json"
 
 
@@ -244,7 +244,7 @@ class SendReceipt(Receipt):
     inserted: bool
 
 
-def operator_receipt(receipt: DeliveryReceipt) -> Receipt:
+def user_receipt(receipt: DeliveryReceipt) -> Receipt:
     return Receipt(
         agent=receipt.agent,
         operation_key=receipt.operation_key.value,
@@ -255,7 +255,7 @@ def operator_receipt(receipt: DeliveryReceipt) -> Receipt:
 
 
 def send_receipt(receipt: DeliveryReceipt, *, inserted: bool) -> SendReceipt:
-    base = operator_receipt(receipt)
+    base = user_receipt(receipt)
     return SendReceipt(
         agent=base.agent,
         operation_key=base.operation_key,

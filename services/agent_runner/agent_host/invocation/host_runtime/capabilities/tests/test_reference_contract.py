@@ -37,7 +37,7 @@ def test_every_operation_row_has_a_summary_and_a_contract() -> None:
             _assert_model(operation.mcp.query, operation.key)
             _assert_model(operation.mcp.result, operation.key)
             surfaces.append("mcp")
-        if operation.operator is not None:
-            _assert_model(operation.operator.request, operation.key)
-            surfaces.append("operator")
+        if operation.user is not None:
+            _assert_model(operation.user.request, operation.key)
+            surfaces.append("user")
         assert surfaces, operation.key

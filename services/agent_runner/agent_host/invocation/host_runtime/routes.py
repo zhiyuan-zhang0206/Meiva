@@ -64,34 +64,34 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 from .capabilities.bindings import OPERATIONS
-from .capabilities.callers import OperatorCaller
-from .capabilities.operator.capability import (
+from .capabilities.callers import UserCaller
+from .capabilities.user.capability import (
     LocalRoster,
-    OperatorAccess,
-    OperatorLabels,
-    OperatorOperations,
-    invoke_operator,
-    operator_endpoint,
-    operator_payload,
-    operator_request_agent,
+    UserAccess,
+    UserLabels,
+    UserOperations,
+    invoke_user,
+    user_endpoint,
+    user_payload,
+    user_request_agent,
 )
-from .capabilities.operator.contracts import (
+from .capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
     AgentSend,
-    OperatorCancelTurn,
-    OperatorConfigure,
-    OperatorLiveRosterQuery,
-    OperatorReadTurn,
-    OperatorReconcileTurn,
-    OperatorScopedWatch,
-    OperatorSettleTurn,
-    OperatorSubmit,
-    OperatorTimelinePage,
-    operator_json,
-    operator_receipt,
+    UserCancelTurn,
+    UserConfigure,
+    UserLiveRosterQuery,
+    UserReadTurn,
+    UserReconcileTurn,
+    UserScopedWatch,
+    UserSettleTurn,
+    UserSubmit,
+    UserTimelinePage,
     send_receipt,
+    user_json,
+    user_receipt,
 )
-from .capabilities.operator.table import OPERATOR_SCOPED_PATH, OperatorBinding
+from .capabilities.user.table import USER_SCOPED_PATH, UserBinding
 from .config import HostConfig, ManagedBirthFacts
 from .history import HistoryUnavailableError
 from .interactions.mcp_ops.attached_chat import (
@@ -99,10 +99,6 @@ from .interactions.mcp_ops.attached_chat import (
     ReadRunStatus,
     attached_chat_page,
 )
-from .interactions.operator_routing.agent_ref import with_agent_refs
-from .interactions.operator_routing.current_placement import CurrentPlacement
-from .interactions.operator_routing.route_actions import OperatorRouteActions
-from .interactions.operator_routing.settle_route import reconcile_route, settle_route
 from .interactions.prior_timeline import (
     prior_timeline_fields,
     prior_window_page,
@@ -120,25 +116,29 @@ from .interactions.timeline_turn import (
     render_timeline_entries,
 )
 from .interactions.usage_ledger import ActivityReader
+from .interactions.user_routing.agent_ref import with_agent_refs
+from .interactions.user_routing.current_placement import CurrentPlacement
+from .interactions.user_routing.route_actions import UserRouteActions
+from .interactions.user_routing.settle_route import reconcile_route, settle_route
 from .peer.agent_label import LabelledAgent, birth_displays, labelled_agent
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
-from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
-from .peer.operator_relay import (
-    OperatorRelay,
+from .peer.user_activity import WorkerIdentity, directory_worker, managed_worker
+from .peer.user_relay import (
+    UserRelay,
     UserSendObserver,
     notify_inserted_user_send,
     wrap_scoped_send_observer,
 )
-from .peer.operator_wire import LiveHostModel, OperatorAction
+from .peer.user_wire import LiveHostModel, UserAction
 
 _log = logging.getLogger(__name__)
-_json, _receipt = operator_json, operator_receipt
+_json, _receipt = user_json, user_receipt
 
 
 type JSONAnswer = tuple[int, bytes, str]
 type RouteMap = dict[tuple[str, str], RouteHandler]
-type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAnswer | None]]
+type UserForward = Callable[[UserAction, UUID, bytes], Awaitable[JSONAnswer | None]]
 
 
 _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
@@ -174,7 +174,7 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
 
 
 @dataclass(frozen=True, slots=True)
-class LocalRoutes(OperatorRouteActions):
+class LocalRoutes(UserRouteActions):
     writes: HostLocalWrites
     turns: HostTurnExecutor
     agents: Mapping[UUID, Harness]
@@ -197,32 +197,32 @@ class LocalRoutes(OperatorRouteActions):
     usage_activity: ActivityReader | None = None
     on_user_send: UserSendObserver | None = None
     commands: HostCommands | None = None
-    labels: OperatorLabels = field(default_factory=OperatorLabels)
+    labels: UserLabels = field(default_factory=UserLabels)
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
     runtime: RouteHandler | None = None
     attached_run_status: ReadRunStatus | None = None
     projection: ProjectionReader | None = None
-    operator_access: OperatorAccess = field(default_factory=OperatorAccess)
+    user_access: UserAccess = field(default_factory=UserAccess)
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
     _roster: RosterCache[LabelledAgent] = field(default_factory=RosterCache, init=False)
 
     def __post_init__(self) -> None:
-        access = self.operator_access
+        access = self.user_access
         access.writes = self.writes
         access.require_agent = self.require_agent
         access.labels = self.labels
         access.roster = self.read_roster
-        access.timeline = self._operator_timeline
-        access.watch_timeline = self._operator_watch_timeline
-        access.send_message = self._operator_send_message
-        access.activity = self._operator_activity
-        access.history = self._operator_history
-        access.questions = self._operator_questions
-        access.steps = self._operator_steps
-        access.commands = self._operator_commands
-        access.files = self._operator_files
-        access.write_view = self._operator_write_view
-        access.local_send = self._operator_local_send
+        access.timeline = self._user_timeline
+        access.watch_timeline = self._user_watch_timeline
+        access.send_message = self._user_send_message
+        access.activity = self._user_activity
+        access.history = self._user_history
+        access.questions = self._user_questions
+        access.steps = self._user_steps
+        access.commands = self._user_slash_commands
+        access.files = self._user_files
+        access.write_view = self._user_write_view
+        access.local_send = self._user_local_send
         access.attention_focus = (
             self._call_attention_focus if self.attention_focus is not None else None
         )
@@ -237,17 +237,17 @@ class LocalRoutes(OperatorRouteActions):
         self,
         delivery: AgentMessageDelivery | None,
         *,
-        relay: OperatorRelay | None = None,
+        relay: UserRelay | None = None,
     ) -> RouteMap:
-        operator = None if relay is None else relay.forward
-        access = self.operator_access
+        user = None if relay is None else relay.forward
+        access = self.user_access
         access.peer_roster = None if relay is None else relay.peer_agent_rows
-        access.watch_timeline = self._operator_watch_timeline
+        access.watch_timeline = self._user_watch_timeline
         if relay is None:
             access.live_roster = None
         else:
 
-            async def live_roster(request: OperatorLiveRosterQuery) -> JSONAnswer:
+            async def live_roster(request: UserLiveRosterQuery) -> JSONAnswer:
                 return await relay.live_roster(request.model_dump_json(exclude_none=True).encode())
 
             access.live_roster = live_roster
@@ -259,11 +259,11 @@ class LocalRoutes(OperatorRouteActions):
                 return await self._send_message(request, delivery)
 
             access.local_send = local_send
-        endpoint = operator_endpoint(access)
-        current = CurrentPlacement(self.writes, self.apply_operator, self.require_agent, operator)
+        endpoint = user_endpoint(access)
+        current = CurrentPlacement(self.writes, self.apply_user, self.require_agent, user)
         routes: RouteMap = {}
         for operation in OPERATIONS:
-            binding = operation.operator
+            binding = operation.user
             if binding is None or binding.local_path is None:
                 continue
             if binding.requires == "relay" and relay is None:
@@ -273,34 +273,32 @@ class LocalRoutes(OperatorRouteActions):
             if binding.placement == "current":
                 handler = current.route(binding)
             elif binding.placement == "routed":
-                handler = self._routed(binding, endpoint, operator)
+                handler = self._routed(binding, endpoint, user)
             else:
-                handler = self._local_operator_route(endpoint, binding)
+                handler = self._local_user_route(endpoint, binding)
             routes["POST", f"/host-local{binding.local_path}"] = _errors(handler)
         routes["POST", "/host-local/turns"] = _errors(self.read_turn)
         routes["POST", "/host-local/cancel"] = _errors(
-            self._routed_legacy("cancel", OperatorCancelTurn, self.cancel_turn, operator)
+            self._routed_legacy("cancel", UserCancelTurn, self.cancel_turn, user)
         )
         routes["POST", "/host-local/reconcile"] = _errors(
-            current.route_legacy("reconcile", OperatorReconcileTurn)
+            current.route_legacy("reconcile", UserReconcileTurn)
         )
         routes["POST", "/host-local/settle"] = _errors(
-            current.route_legacy("settle", OperatorSettleTurn)
+            current.route_legacy("settle", UserSettleTurn)
         )
         routes["POST", RUNTIME_CONFIGURE_PATH] = _errors(
-            current.route_legacy("configure", OperatorConfigure)
+            current.route_legacy("configure", UserConfigure)
         )
         return routes
 
-    def _local_operator_route(
-        self, endpoint: OperatorOperations, binding: OperatorBinding
-    ) -> RouteHandler:
-        caller = OperatorCaller(self.writes.node.local_node)
+    def _local_user_route(self, endpoint: UserOperations, binding: UserBinding) -> RouteHandler:
+        caller = UserCaller(self.writes.node.local_node)
 
         async def route(body: bytes) -> JSONAnswer:
             if binding.local_request is not None:
                 _ = binding.local_request.model_validate_json(body)
-            return await invoke_operator(
+            return await invoke_user(
                 endpoint,
                 caller,
                 binding.action or binding.local_path,
@@ -314,21 +312,21 @@ class LocalRoutes(OperatorRouteActions):
 
     def _routed(
         self,
-        binding: OperatorBinding,
-        endpoint: OperatorOperations,
-        operator: OperatorForward | None,
+        binding: UserBinding,
+        endpoint: UserOperations,
+        user: UserForward | None,
     ) -> RouteHandler:
-        local = self._local_operator_route(endpoint, binding)
+        local = self._local_user_route(endpoint, binding)
         action = binding.action
-        if operator is None or action is None:
+        if user is None or action is None:
             return local
         request_model = binding.local_request or binding.request
 
         async def call(body: bytes) -> JSONAnswer:
             request = request_model.model_validate_json(body)
-            target = operator_request_agent(request)
+            target = user_request_agent(request)
             if target is not None:
-                result = await operator(action, target, operator_payload(request))
+                result = await user(action, target, user_payload(request))
                 if result is not None:
                     if action == "send":
                         notify_inserted_user_send(self.on_user_send, target, result)
@@ -338,25 +336,25 @@ class LocalRoutes(OperatorRouteActions):
                         )
                     return result
             elif action != "commands":
-                raise ValueError(f"operator {action} names no Agent")
+                raise ValueError(f"user {action} names no Agent")
             return await local(body)
 
         return call
 
     def _routed_legacy(
         self,
-        action: OperatorAction,
-        model: type[OperatorCancelTurn],
+        action: UserAction,
+        model: type[UserCancelTurn],
         local: RouteHandler,
-        operator: OperatorForward | None,
+        user: UserForward | None,
     ) -> RouteHandler:
-        if operator is None:
+        if user is None:
             return local
 
         async def call(body: bytes) -> JSONAnswer:
             request = model.model_validate_json(body)
             target = parse_agent_uuid(request.agent)
-            result = await operator(
+            result = await user(
                 action, target, request.model_dump_json(exclude_unset=True).encode()
             )
             if result is None:
@@ -367,7 +365,7 @@ class LocalRoutes(OperatorRouteActions):
 
         return call
 
-    def _turn_repair(self, action: OperatorAction | str) -> RouteHandler:
+    def _turn_repair(self, action: UserAction | str) -> RouteHandler:
         if action == "settle":
             return partial(settle_route, self.turns, self.require_agent)
         if action == "configure":
@@ -376,29 +374,29 @@ class LocalRoutes(OperatorRouteActions):
         args = (self.turns, self.agents, self.require_agent, self.local_principal.value, *repair)
         return partial(reconcile_route, *args)
 
-    async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
-        return _json(404, {"error": "operator relay is not configured on this Node"})
+    async def refuse_scoped_user(self, _body: bytes) -> JSONAnswer:
+        return _json(404, {"error": "user relay is not configured on this Node"})
 
-    def scoped_handler(self, relay: OperatorRelay | None) -> RouteHandler:
-        base = _errors(self.refuse_scoped_operator if relay is None else relay.scoped)
+    def scoped_handler(self, relay: UserRelay | None) -> RouteHandler:
+        base = _errors(self.refuse_scoped_user if relay is None else relay.scoped)
         observed = wrap_scoped_send_observer(base, self.on_user_send)
         return wrap_scoped_commands(self.commands, self.agents, observed)
 
-    async def apply_operator(
+    async def apply_user(
         self,
-        action: OperatorAction,
+        action: UserAction,
         agent: UUID,
         body: bytes,
         authorize: HostScopeCheck,
     ) -> JSONAnswer:
-        bindings = OPERATIONS.operator_bindings()
+        bindings = OPERATIONS.user_bindings()
         if action in bindings:
             _, binding = bindings[action]
-            endpoint = operator_endpoint(self.operator_access)
-            caller = OperatorCaller(self.writes.node.local_node)
+            endpoint = user_endpoint(self.user_access)
+            caller = UserCaller(self.writes.node.local_node)
 
             async def call(raw: bytes) -> JSONAnswer:
-                return await invoke_operator(
+                return await invoke_user(
                     endpoint,
                     caller,
                     action,
@@ -414,16 +412,16 @@ class LocalRoutes(OperatorRouteActions):
         if action == "cancel":
 
             async def cancel(raw: bytes) -> JSONAnswer:
-                query = OperatorCancelTurn.model_validate_json(raw)
+                query = UserCancelTurn.model_validate_json(raw)
                 if query.agent != agent:
-                    raise ValueError("operator cancellation targets a different Agent")
+                    raise ValueError("user cancellation targets a different Agent")
                 return self._commit_cancel(query, authorize=authorize)
 
             return await _errors(cancel)(body)
 
         if action in {"reconcile", "settle", "configure"}:
             return await _errors(self._turn_repair(action))(body)
-        raise ValueError(f"unsupported operator action: {action}")
+        raise ValueError(f"unsupported user action: {action}")
 
     def _write_chat_view(
         self, request: ChatViewSubmission, authorize: HostScopeCheck
@@ -445,7 +443,7 @@ class LocalRoutes(OperatorRouteActions):
         )
 
     async def _watch_timeline(
-        self, request: OperatorScopedWatch, authorize: HostScopeCheck
+        self, request: UserScopedWatch, authorize: HostScopeCheck
     ) -> JSONAnswer:
         agent = self.require_agent(request.agent)
         if self.watch is None:
@@ -471,11 +469,11 @@ class LocalRoutes(OperatorRouteActions):
         return agent
 
     async def submit(self, body: bytes) -> JSONAnswer:
-        return await self._commit_message(OperatorSubmit.model_validate_json(body))
+        return await self._commit_message(UserSubmit.model_validate_json(body))
 
     async def _commit_message(
         self,
-        message: OperatorSubmit,
+        message: UserSubmit,
         *,
         authorize: HostScopeCheck | None = None,
     ) -> JSONAnswer:
@@ -538,7 +536,7 @@ class LocalRoutes(OperatorRouteActions):
                 else self.writes.peer_inbound_receipt(request, commit=True, authorize=authorize)
             )
             if result is None:
-                raise NotCurrentHostError("operator send returned no committed receipt")
+                raise NotCurrentHostError("user send returned no committed receipt")
             return result
 
         result = await asyncio.to_thread(commit)
@@ -555,7 +553,7 @@ class LocalRoutes(OperatorRouteActions):
             self.watch.publish(agent, TimelineHead())
 
     async def read_turn(self, body: bytes) -> JSONAnswer:
-        query = OperatorReadTurn.model_validate_json(body)
+        query = UserReadTurn.model_validate_json(body)
         agent = self.require_agent(query.agent)
         reader = self.projection_reader
         entry = await asyncio.to_thread(
@@ -568,10 +566,10 @@ class LocalRoutes(OperatorRouteActions):
         return _json(status, response)
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
-        return self._commit_cancel(OperatorCancelTurn.model_validate_json(body))
+        return self._commit_cancel(UserCancelTurn.model_validate_json(body))
 
     def _commit_cancel(
-        self, query: OperatorCancelTurn, *, authorize: HostScopeCheck | None = None
+        self, query: UserCancelTurn, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
         record = self.turns.request_cancel(agent, int(query.inbox_id), authorize=authorize)
@@ -629,14 +627,14 @@ class LocalRoutes(OperatorRouteActions):
         return None if self.aliases is None else self.aliases.by_alias.get(alias)
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
-        return await self._query_timeline(OperatorTimelinePage.model_validate_json(body))
+        return await self._query_timeline(UserTimelinePage.model_validate_json(body))
 
     async def read_self_timeline(self, agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
         def require_active(state: AuthorityState) -> None:
             if not state.writable:
                 raise NotCurrentHostError("Timeline requires an active local Agent")
 
-        query = OperatorTimelinePage(
+        query = UserTimelinePage(
             agent=agent,
             limit=request.limit,
             order="desc",
@@ -651,7 +649,7 @@ class LocalRoutes(OperatorRouteActions):
     async def _attached_timeline_page(
         self,
         agent: UUID,
-        query: OperatorTimelinePage,
+        query: UserTimelinePage,
         plan: TimelineRequestPlan,
         authorize: HostScopeCheck | None,
     ) -> JSONAnswer | None:
@@ -661,7 +659,7 @@ class LocalRoutes(OperatorRouteActions):
                 agent,
                 before=plan.live_cursor if plan.attached_cursor else None,
                 limit=query.limit,
-                operator=self.local_principal.value,
+                user=self.local_principal.value,
                 authorize=authorize,
                 clock=self.projection_reader.now,
                 read_status=self.attached_run_status,
@@ -671,7 +669,7 @@ class LocalRoutes(OperatorRouteActions):
         return None if attached is None else _json(200, attached)
 
     async def _query_timeline(
-        self, query: OperatorTimelinePage, *, authorize: HostScopeCheck | None = None
+        self, query: UserTimelinePage, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
         plan = plan_timeline_request(query)
@@ -690,7 +688,7 @@ class LocalRoutes(OperatorRouteActions):
         return await self._live_timeline(agent, query, authorize)
 
     async def _live_timeline(
-        self, agent: UUID, query: OperatorTimelinePage, authorize: HostScopeCheck | None
+        self, agent: UUID, query: UserTimelinePage, authorize: HostScopeCheck | None
     ) -> JSONAnswer:
         descending = query.order == "desc"
         cursor_text = query.before if descending else query.after
@@ -751,11 +749,11 @@ class LocalRoutes(OperatorRouteActions):
         )
 
 
-def local_operator_routes(
-    routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
+def local_user_routes(
+    routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: UserRelay | None
 ) -> RouteMap:
     built = routes.build(delivery, relay=relay)
-    scoped = {("POST", OPERATOR_SCOPED_PATH): routes.scoped_handler(relay)}
+    scoped = {("POST", USER_SCOPED_PATH): routes.scoped_handler(relay)}
     return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
 
 
@@ -763,7 +761,7 @@ async def _no_runtime(_raw: bytes) -> JSONAnswer:
     return _json(404, {"error": "runtime overrides need an external harness host"})
 
 
-def operator_worker_identities(
+def user_worker_identities(
     config: HostConfig,
     aliases: LegacyAgentAliases | None,
     roster: Mapping[UUID, Harness],

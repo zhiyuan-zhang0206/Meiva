@@ -42,7 +42,7 @@ def _stub_python(tmp_path: Path, exit_code: int) -> Path:
     return stub
 
 
-def test_the_children_do_not_inherit_the_operators_meiva_environment() -> None:
+def test_the_children_do_not_inherit_the_users_meiva_environment() -> None:
     parent = {"MEIVA_HOME": "/operator/home", "HOME": "/operator", "PATH": "/bin"}
     assert child_environment(parent) == {"HOME": "/operator", "PATH": "/bin"}
 

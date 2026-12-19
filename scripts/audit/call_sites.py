@@ -8,7 +8,7 @@
 # pass it — but only where the type check looks. A caller under `scripts/tests`, `tests/e2e` or a
 # plugin's own tree can sit outside a scoped run, and a call that hands the value over positionally
 # never appears in a search for `parameter=`. The judge is `analysis/calls.py`; this walks the tree
-# the operator names, prints, and owns the exit code.
+# the user names, prints, and owns the exit code.
 #
 # The spec grammar, the four verdicts and what a `checked` of zero means are
 # [[scripts/audit/docs/call-sites.meiva.okf.md]].

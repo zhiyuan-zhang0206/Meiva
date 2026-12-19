@@ -54,8 +54,8 @@ export function currentTimelineItems(
   return [...prior, ...liveTimelineItems(entries, unavailable, agent)];
 }
 
-function pendingOperatorInput(entry: LiveTurn): entry is LiveInboxTurn {
-  return isInboxTurn(entry) && entry.status === "received" && entry.input_source === "operator" &&
+function pendingUserInput(entry: LiveTurn): entry is LiveInboxTurn {
+  return isInboxTurn(entry) && entry.status === "received" && entry.input_source === "user" &&
     entry.delivery !== "queue";
 }
 
@@ -79,7 +79,7 @@ export function hostFiles(entry: Pick<LiveInboxTurn, "attachments">, agent: Agen
 }
 
 export function livePendingMessages(entries: readonly LiveTurn[], agent: AgentUuid): PendingChatMessage[] {
-  return entries.filter(pendingOperatorInput).map((entry) => ({
+  return entries.filter(pendingUserInput).map((entry) => ({
     id: entry.inbox_id, source: "user", sender: "user", content: entry.input,
     browser_send_id: entry.browser_send_id, images: null, quote: hostQuote(entry, agent), files: hostFiles(entry, agent),
   }));
@@ -129,14 +129,14 @@ function makeInputItem(
     payload: entry.input,
     created_at: inputTime,
     show_timestamp: inputTime !== null,
-    source: entry.input_source === "operator" ? "user"
+    source: entry.input_source === "user" ? "user"
       : agentSource(entry.input_origin ?? null, entry.input_sender_label ?? undefined, entry.input_sender_alias ?? undefined),
     hostWorkTurn,
     inbound_id: entry.inbox_id,
     browser_send_id: entry.browser_send_id,
     runtimeQuoteEligible: true,
     ...(waitingQueued(entry) ? { queued: true } : {}),
-    ...(entry.input_source === "operator" && entry.status === "failed" && entry.failure_reason === "not_submitted"
+    ...(entry.input_source === "user" && entry.status === "failed" && entry.failure_reason === "not_submitted"
       ? {
         hostSendNotSubmitted: true,
         ...(entry.failure_detail ? { hostSendFailureDetail: entry.failure_detail } : {}),
@@ -294,7 +294,7 @@ function renderSingleEntry(entry: LiveInboxTurn, unavailable: string, agent: Age
     }));
   }
   const displayOnly = entry.entry_kind === "display_to_user" ||
-    (entry.input === "" && entry.reply !== null && entry.input_source !== "operator");
+    (entry.input === "" && entry.reply !== null && entry.input_source !== "user");
   const input = displayOnly ? null : makeInputItem(entry, agent, hostWorkTurn);
   const settled = entry.status === "completed" && entry.reply !== null;
   const work = (entry.work_items ?? [])
@@ -335,7 +335,7 @@ function renderSteeredCohort(cohort: readonly LiveInboxTurn[], unavailable: stri
   const tail = cohortSettled && hasPublicWork
     ? null
     : makeReplyItem(replyEntry, unavailableEntry, unavailable, agent);
-  const humanIndices = cohort.flatMap((entry, index) => entry.input_source === "operator" ? [index] : []);
+  const humanIndices = cohort.flatMap((entry, index) => entry.input_source === "user" ? [index] : []);
 
   if (humanIndices.length === 0) {
     const hostWorkTurn: HostWorkTurnMeta = {
@@ -368,7 +368,7 @@ function renderSteeredCohort(cohort: readonly LiveInboxTurn[], unavailable: stri
   }
   let secBucket = 0;
   for (const entry of cohort) {
-    if (entry.input_source === "operator") {
+    if (entry.input_source === "user") {
       while (secBucket + 1 < buckets.length && buckets[secBucket].humanEntry !== entry) {
         secBucket += 1;
       }
@@ -486,7 +486,7 @@ function resolveCohortRoots(entries: readonly LiveInboxTurn[]): Map<number, numb
 }
 
 function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
-  const visible = entries.filter((entry): boolean => !pendingOperatorInput(entry));
+  const visible = entries.filter((entry): boolean => !pendingUserInput(entry));
   const inboxEntries = visible.filter(isInboxTurn);
   const roots = resolveCohortRoots(inboxEntries);
   const cohorts = new Map<string, LiveTurn[]>();

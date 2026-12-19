@@ -6,7 +6,7 @@ another local user can create that directory first, or plant a socket in it, and
 answer the service's clients. The service and every client therefore require the
 directory to be a real directory this user owns with mode exactly 0700, and the
 socket to be a real socket this user owns, before they bind or dial. A mismatch
-is never repaired or routed around: the operator removes or fixes the path by hand.
+is never repaired or routed around: the user removes or fixes the path by hand.
 
 The directory and the uid are parameters, so a test points both at its own tmp
 directory; `paths` binds them to ``/tmp/meiva-pty-<uid>`` and ``os.getuid()``.

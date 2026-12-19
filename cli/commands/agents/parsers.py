@@ -116,14 +116,14 @@ def _add_list_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
 
 
 def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    parser = sub.add_parser("send", help="deliver a chat message from the operator")
+    parser = sub.add_parser("send", help="deliver a chat message from the user")
     parser.add_argument("agent_id", type=_integer_or_uuid, help="agent alias or UUID")
     parser.add_argument("content", help="message text")
     parser.add_argument(
         "--source",
         default="user",
         choices=("user",),
-        help="provenance of the message; the Node gateway takes operator chat only (default: user)",
+        help="provenance of the message; the Node gateway takes user chat only (default: user)",
     )
     parser.add_argument(
         "--queue",

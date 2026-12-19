@@ -85,7 +85,7 @@ class _MemoryInitOptions:
 
 
 # meiva:note
-# The pool's provisioning choice is the operator's, stated on the command line: `--keep-local`
+# The pool's provisioning choice is the user's, stated on the command line: `--keep-local`
 # for a pool that never leaves this machine, `--remote` for the git remote a new remote-backed
 # pool pushes to. Neither reads the environment or the home's `.env`.
 def h_memory_init(args: argparse.Namespace) -> int:

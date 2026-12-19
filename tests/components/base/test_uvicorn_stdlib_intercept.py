@@ -98,7 +98,7 @@ def test_intercept_resets_uvicorn_error_level_after_default_config(
 
 def test_uvicorn_error_startup_info_reaches_loguru(loguru_records: LogRecords) -> None:
     """INFO startup lines ("Uvicorn running on ...", "Started server process")
-    still pass — they are the pane-scrollback staples operators grep for."""
+    still pass — they are the pane-scrollback staples users grep for."""
     install_stdlib_intercept()
     logging.getLogger("uvicorn.error").info("Uvicorn running on http://127.0.0.1:8000")
     assert any(

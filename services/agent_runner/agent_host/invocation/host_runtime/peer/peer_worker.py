@@ -38,15 +38,15 @@ from .endpoint import peer_endpoint, resolve_peer_endpoint
 from .host_deliver import HostDeliverClient, host_deliver_peer_route
 from .host_status import HostStatusPeer
 from .listener import PeerRoute, StreamPeerRoute, serve_peer_listener
-from .operator_relay import OperatorRelay
-from .operator_roster import OperatorWorkersPeer
-from .operator_wire import (
-    MAX_OPERATOR_REQUEST,
-    OPERATOR_AGENTS_PATH,
-    OPERATOR_DIRECTORY_PATH,
-    OPERATOR_LINEAGE_PATH,
-    OPERATOR_PEER_PATH,
-    OPERATOR_ROSTER_PATH,
+from .user_relay import UserRelay
+from .user_roster import UserWorkersPeer
+from .user_wire import (
+    MAX_USER_REQUEST,
+    USER_AGENTS_PATH,
+    USER_DIRECTORY_PATH,
+    USER_LINEAGE_PATH,
+    USER_PEER_PATH,
+    USER_ROSTER_PATH,
 )
 
 
@@ -173,8 +173,8 @@ async def serve_peer_worker(
     stop: asyncio.Event,
     *,
     poll_s: float,
-    operator: OperatorRelay | None,
-    workers: OperatorWorkersPeer | None = None,
+    user: UserRelay | None,
+    workers: UserWorkersPeer | None = None,
     clock: Callable[[], datetime] | None = None,
     extra_routes: tuple[PeerRoute, ...] = (),
     deploy_context: tuple[HostConfig, Path | None, Path, int] | None = None,
@@ -191,21 +191,19 @@ async def serve_peer_worker(
         host_deliver_peer_route(
             peer.delivery.writes, local_node=peer.delivery.writes.node.local_node
         ),
+        None if user is None else PeerRoute(USER_PEER_PATH, user.receive, RESTART_REQUEST_LIMIT),
         None
-        if operator is None
-        else PeerRoute(OPERATOR_PEER_PATH, operator.receive, RESTART_REQUEST_LIMIT),
+        if user is None
+        else PeerRoute(USER_DIRECTORY_PATH, user.receive_directory, MAX_USER_REQUEST),
         None
-        if operator is None
-        else PeerRoute(OPERATOR_DIRECTORY_PATH, operator.receive_directory, MAX_OPERATOR_REQUEST),
+        if user is None
+        else PeerRoute(USER_ROSTER_PATH, user.receive_roster, MAX_USER_REQUEST),
         None
-        if operator is None
-        else PeerRoute(OPERATOR_ROSTER_PATH, operator.receive_roster, MAX_OPERATOR_REQUEST),
+        if user is None
+        else PeerRoute(USER_LINEAGE_PATH, user.receive_lineage, MAX_USER_REQUEST),
         None
-        if operator is None
-        else PeerRoute(OPERATOR_LINEAGE_PATH, operator.receive_lineage, MAX_OPERATOR_REQUEST),
-        None
-        if operator is None
-        else PeerRoute(OPERATOR_AGENTS_PATH, operator.receive_agents, MAX_OPERATOR_REQUEST),
+        if user is None
+        else PeerRoute(USER_AGENTS_PATH, user.receive_agents, MAX_USER_REQUEST),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
         *_deploy_peer_routes(peer, home, route_clock, deploy_context, supervisor),

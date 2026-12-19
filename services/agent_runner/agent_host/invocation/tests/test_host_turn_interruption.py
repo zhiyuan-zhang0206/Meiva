@@ -274,7 +274,7 @@ async def _seed(path: Path) -> tuple[HostLocalWrites, AgyTurnInterruption, Deliv
         inbox_id=second.inbox_id,
         operation_id=second.inbox_operation_id,
         receipt_digest=second.digest,
-        operator=f"operator:{CLUSTER}",
+        user=f"user:{CLUSTER}",
         decision="interrupt_without_replay",
         decided_at=_now(),
         isolation_sha256=_EVIDENCE,
@@ -412,7 +412,7 @@ def _assert_reopened_journal(writes: HostLocalWrites) -> None:
         ({"receipt_digest": "fe" * 32}, "latest unresolved"),
         ({"operation_id": "fe" * 32}, "latest unresolved"),
         ({"inbox_id": 1}, "latest unresolved"),
-        ({"operator": "operator:different"}, "cluster's operator"),
+        ({"user": "user:different"}, "cluster's user"),
     ],
 )
 async def test_interruption_rejects_wrong_scope(
@@ -518,7 +518,7 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
         writes,
         AGENT,
         first.inbox_id,
-        operator=f"operator:{CLUSTER}",
+        user=f"user:{CLUSTER}",
         decided_at=_now(),
         session_id=None,
     )

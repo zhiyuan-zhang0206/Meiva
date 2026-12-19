@@ -5,7 +5,7 @@ need one import the names from here. The service is a subprocess exactly as
 root launches it (`python -m services.agent_runner.pty_sessions.daemon`), pinned to the
 test's `MEIVA_HOME`, so a session survives its creating *test process's clients*
 the way it survives an agent host, and a service crash is a real SIGKILL. The
-service's `HOME` is the test home too: its login shells read no operator
+service's `HOME` is the test home too: its login shells read no user
 profile.
 """
 

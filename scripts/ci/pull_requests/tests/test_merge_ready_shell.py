@@ -90,7 +90,7 @@ def test_the_shell_returns_the_gates_exit_code(tmp_path: Path) -> None:
 
 # meiva:note
 # The retired deployed checkout under `~/.meiva/source` must not win over the `~/Meiva`
-# development checkout: an operator's stale deployed tree would otherwise judge pull requests by
+# development checkout: a user's stale deployed tree would otherwise judge pull requests by
 # old rules behind a path the doc no longer names. HOME is redirected so both candidates resolve
 # inside the test.
 def test_the_shell_ignores_the_retired_deployed_checkout(tmp_path: Path) -> None:
@@ -121,7 +121,7 @@ def test_the_shell_ignores_the_retired_deployed_checkout(tmp_path: Path) -> None
 
 # meiva:note
 # A host with no authority table must refuse, not merge for nobody and look healthy: the refusal is
-# what tells an operator the install step was skipped. HOME is redirected so the default path
+# what tells a user the install step was skipped. HOME is redirected so the default path
 # resolves inside the test, never against the machine's real grant file.
 def test_a_missing_grant_list_fails_closed_without_calling_the_gate(tmp_path: Path) -> None:
     env = _env(tmp_path, HOME=str(tmp_path / "home"))

@@ -90,12 +90,12 @@ def _valid_live_host_quote(
 
 async def valid_host_quote(
     writes: HostLocalWrites,
-    operator: OriginPrincipal,
+    user: OriginPrincipal,
     agent: UUID,
     quote: HostChatQuote,
     authorize: HostScopeCheck,
 ) -> bool:
-    _ = operator
+    _ = user
     locator = quote.source_item_id.split(":", 5)
     if len(locator) == 3 and locator[0] == _PRIOR_PREFIX and locator[1] == str(agent):
 

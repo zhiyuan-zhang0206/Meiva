@@ -263,7 +263,7 @@ check-typed-exception = true
 # or the `{owner}/{repo}` placeholder gh resolves, so S603 (untrusted subprocess input)
 # has nothing to flag.
 "scripts/ci/pull_requests/gate/merge_gate.py" = ["S603"]
-# This operator tool inserts the repository root on sys.path before importing
+# This user tool inserts the repository root on sys.path before importing
 # first-party modules, so it can run from any working directory with the
 # checkout venv. The bootstrap is a code statement ahead of those imports by
 # design; E402 records that ordering, not a stray import.
@@ -319,7 +319,7 @@ check-typed-exception = true
 "base/agents/sdk/telemetry.py" = ["TID251"]
 "meiva/sdk_surface/help.py" = ["TID251"]
 "meiva/sdk_surface/discovery.py" = ["TID251"]
-# An operator CLI: its report on stdout is the contract.
+# A user CLI: its report on stdout is the contract.
 # tests may import contextvars to exercise the propagation contracts
 "meiva/tests/test_turn_identity_meiva.py" = ["TID251"]
 "agent/graph/tests/test_turn_scoped_retry.py" = ["TID251"]

@@ -109,7 +109,7 @@ def parse_instant(value: str) -> datetime:
 
 # meiva:note
 # A schedule as stored. A script schedule runs either release code (`script_ref`,
-# `builtin:<name>`) or its own `script_text` (an imported or operator-created script).
+# `builtin:<name>`) or its own `script_text` (an imported or user-created script).
 @dataclass(frozen=True, slots=True)
 class ScheduleRow:
     id: int
@@ -364,7 +364,7 @@ def set_schedule_enabled(
 
 # meiva:note
 # Rewrite what a release owns of a built-in: its description, trigger and timeout. Enabled state
-# stays the operator's; `next_fire_at` is recomputed by the caller for an enabled row.
+# stays the user's; `next_fire_at` is recomputed by the caller for an enabled row.
 def resync_schedule(
     conn: sqlite3.Connection,
     schedule_id: int,

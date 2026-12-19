@@ -59,7 +59,7 @@ def _peer_says(writes: HostLocalWrites, content: str) -> None:
 def _legacy_harness_turn(writes: HostLocalWrites, name: str) -> int:
     key = OperationKey(f"legacy-harness:{name}")
     result = writes.accept(
-        InboundRequest(AGENT, OriginPrincipal("operator:fixture"), key, "harness_turn", name)
+        InboundRequest(AGENT, OriginPrincipal("user:fixture"), key, "harness_turn", name)
     )
     return result.receipt.inbox_id
 
@@ -156,9 +156,7 @@ async def _response(
     routes: LocalRoutes, limit: int = 2, **query: object
 ) -> tuple[int, dict[str, JsonValue]]:
     body = json.dumps({"agent": str(AGENT), "limit": limit, **query})
-    status, raw, _ = await routes.apply_operator(
-        "timeline", AGENT, body.encode(), lambda _state: None
-    )
+    status, raw, _ = await routes.apply_user("timeline", AGENT, body.encode(), lambda _state: None)
     return status, _OBJECT.validate_json(raw)
 
 

@@ -1,10 +1,10 @@
 """Profile provisioning for the shared headed Chrome (meiva-browser).
 
 The browser daemon runs Chrome against a *dedicated* profile at
-`$MEIVA_HOME/chrome-profile`, isolated from the operator's daily Chrome. On a
+`$MEIVA_HOME/chrome-profile`, isolated from the user's daily Chrome. On a
 fresh install that profile is empty, so the agent must sign in to every site
 from scratch. This module offers the alternative at first-start time: seed the
-dedicated profile by COPYING the operator's daily Chrome profile, so the agent
+dedicated profile by COPYING the user's daily Chrome profile, so the agent
 inherits every logged-in session and acts as the user without re-authenticating.
 
 Copying hands the agent the user's full logged-in identity (cookies, sessions,
@@ -243,7 +243,7 @@ def ensure_browser_profile(
 
     # meiva:note
     # Copying a live profile risks importing half-written SQLite. Require Chrome
-    # closed; loop so the operator can quit it and continue without restarting.
+    # closed; loop so the user can quit it and continue without restarting.
     while running_chrome_pid(src) is not None:
         console.say("\n  Chrome is still running — copying now could corrupt the imported data.")
         if (

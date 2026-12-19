@@ -19,18 +19,18 @@ from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
     get_when,
-    operator_cli,
-    operator_key,
     serve_fixture,
     start_host,
+    user_cli,
+    user_key,
 )
-from tests.integration.browser_http.node_operator_fixture import configure_operator_relay
+from tests.integration.browser_http.node_user_fixture import configure_user_relay
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
 _NUMBERLESS = UUID("0190a000-0000-7000-8000-0000000000a1")
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
-_LOST_KEY = operator_key("operator-relay-lost-ack")
+_LOST_KEY = user_key("user-relay-lost-ack")
 _LIVE_AGENTS = "/api/chat/live/agents"
 _LIVE_OPERATIONS = (
     "submit",
@@ -48,7 +48,7 @@ _LIVE_TARGET = _AGENT_ROUTE
 
 async def _send(client: httpx.AsyncClient, key: str, content: str) -> httpx.Response:
     return await client.post(
-        f"{_AGENT_ROUTE}/inbox", json={"operation_key": operator_key(key), "content": content}
+        f"{_AGENT_ROUTE}/inbox", json={"operation_key": user_key(key), "content": content}
     )
 
 
@@ -125,7 +125,7 @@ async def _verify_peer_denials(peer: httpx.AsyncClient) -> None:
             }
         )
 
-    path = "/host-local/operator-peer"
+    path = "/host-local/user-peer"
     body = call("air", str(AGENT), "send")
     assert (await peer.post(path, content=body)).status_code == 401
     wrong = {"Authorization": "Bearer not-the-cluster-token-not-the-cluster-token"}
@@ -137,7 +137,7 @@ async def _verify_peer_denials(peer: httpx.AsyncClient) -> None:
 
 
 async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
-    posted = await _send(client, "operator-relay-cancel", "wait")
+    posted = await _send(client, "user-relay-cancel", "wait")
     assert posted.status_code == 200
     inbox_id = _VALUES.validate_json(posted.content)["inbox_id"]
     _ = await get_when(
@@ -150,12 +150,12 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     )
     recent = await client.get(timeline, params={"order": "desc", "limit": 1})
     [latest] = timeline_rows(recent)
-    assert latest["inbox_id"] == inbox_id and latest["input_source"] == "operator"
+    assert latest["inbox_id"] == inbox_id and latest["input_source"] == "user"
     cursor = f"seq1:{latest['timeline_seq']}"
     assert _VALUES.validate_json(recent.content)["next_cursor"] == cursor
     older = await client.get(f"{_LIVE_TARGET}/timeline?order=desc&before={cursor}")
     [prior] = timeline_rows(older)
-    assert prior["input"] == "delivered once" and prior["input_source"] == "operator"
+    assert prior["input"] == "delivered once" and prior["input_source"] == "user"
     assert _VALUES.validate_json(older.content)["next_cursor"] is None
 
     stop = f"{_LIVE_TARGET}/turns/{inbox_id}/cancel"
@@ -213,7 +213,7 @@ async def _assert_explicit_replay(
     await _verify_cancel(client, timeline)
 
 
-async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
+async def test_user_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
@@ -222,7 +222,7 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     origin_port, host_port, origin_peer, host_peer, proxy_port, gateway_port = tuple(
         unused_tcp_port_factory() for _ in range(6)
     )
-    origin, host = configure_operator_relay(
+    origin, host = configure_user_relay(
         source, target, origin_port, host_port, origin_peer, host_peer, proxy_port
     )
     proxy = _FaultProxy(host_peer)
@@ -265,7 +265,7 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     with read_transaction(db, timeout_s=3) as conn:
         inputs = conn.execute(
             "SELECT content FROM host_inbox WHERE principal = ? ORDER BY id",
-            (f"operator:{CLUSTER}",),
+            (f"user:{CLUSTER}",),
         ).fetchall()
     assert inputs == [("delivered once",), ("wait",)]
 
@@ -273,7 +273,7 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
 async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    # Real `/host-local/roster` rows from host B travel through `/host-local/operator-peer-agents`:
+    # Real `/host-local/roster` rows from host B travel through `/host-local/user-peer-agents`:
     # one with the integer number 42 and one with no number (`alias: null`). `meiva agents ls`
     # on host A lists both, and `--query 42` finds the numbered one.
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
@@ -282,7 +282,7 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
     origin_port, host_port, origin_peer, host_peer, gateway_port = tuple(
         unused_tcp_port_factory() for _ in range(5)
     )
-    origin, host = configure_operator_relay(
+    origin, host = configure_user_relay(
         source,
         target,
         origin_port,
@@ -293,8 +293,8 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
         numberless=_NUMBERLESS,
     )
     gateway = f"http://127.0.0.1:{gateway_port}"
-    operator = {"url": gateway, "token_file": str(source / "gateway-token")}
-    _ = (source / "operator.json").write_text(json.dumps(operator), encoding="utf-8")
+    user = {"url": gateway, "token_file": str(source / "gateway-token")}
+    _ = (source / "user.json").write_text(json.dumps(user), encoding="utf-8")
     async with (
         httpx.AsyncClient(
             base_url=gateway, headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"}, trust_env=False
@@ -305,25 +305,25 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
         ),
     ):
         _ = await get_when(client, f"{_AGENT_ROUTE}/timeline", lambda r: r.status_code == 200)
-        code, out, error = await operator_cli(source, "ls")
+        code, out, error = await user_cli(source, "ls")
         assert (code, error) == (0, ""), out
         assert sorted(out.splitlines()[1:]) == [
             f"-\t{_NUMBERLESS}\tmini\tclaude_code\tyes\t-",
             f"42\t{AGENT}\tmini\tclaude_code\tyes\t-",
         ]
-        code, out, error = await operator_cli(source, "ls", "--query", "42")
+        code, out, error = await user_cli(source, "ls", "--query", "42")
         assert (code, error) == (0, ""), out
         assert out.splitlines()[1:] == [f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"]
 
 
 @pytest.mark.parametrize("legacy_aliases", [False, True], ids=["signed-birth", "original-alias"])
-async def test_operator_live_agents_reports_the_full_capabilities_without_grants(
+async def test_user_live_agents_reports_the_full_capabilities_without_grants(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int], legacy_aliases: bool
 ) -> None:
     home = tmp_path.resolve()
-    operator_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    user_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(
-        home, operator_port, legacy_aliases=legacy_aliases, birth=not legacy_aliases
+        home, user_port, legacy_aliases=legacy_aliases, birth=not legacy_aliases
     )
     async with (
         serve_fixture(
@@ -389,7 +389,7 @@ async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
     origin_port, host_port, origin_peer, host_peer, source_gateway, target_gateway = (
         unused_tcp_port_factory() for _ in range(6)
     )
-    origin, host = configure_operator_relay(
+    origin, host = configure_user_relay(
         source, target, origin_port, host_port, origin_peer, host_peer, host_peer
     )
     async with (
@@ -475,7 +475,7 @@ async def _assert_queued_live_head(
     local_lines: AsyncIterator[str],
     remote_lines: AsyncIterator[str],
 ) -> None:
-    queued_key = operator_key("enqueue behind active provider")
+    queued_key = user_key("enqueue behind active provider")
     queued = await client.post(
         f"{host}{_AGENT_ROUTE}/inbox",
         json={"operation_key": queued_key, "content": "second tab message"},
@@ -541,7 +541,7 @@ async def test_workspace_documents_follow_the_host_without_grants(
     origin_port, host_port, origin_peer, host_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    origin, host = configure_operator_relay(
+    origin, host = configure_user_relay(
         source,
         target,
         origin_port,
@@ -603,7 +603,7 @@ async def _assert_prior_pages(
     assert empty == {"entries": [], "next_cursor": None, "prior_messages": messages}
 
     for index in range(2):
-        sent = await _scoped_send(client, operator_key(f"new-{index}"), f"new message {index}")
+        sent = await _scoped_send(client, user_key(f"new-{index}"), f"new message {index}")
         assert sent.status_code == 200
     first = _VALUES.validate_json((await client.get(newest)).content)
     marker = first["next_cursor"]
@@ -715,7 +715,7 @@ async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) ->
     )
 
 
-async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline(
+async def test_user_prior_chat_attaches_only_at_start_of_the_scoped_timeline(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
@@ -724,7 +724,7 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
     origin_port, host_port, origin_peer, host_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    origin, host = configure_operator_relay(
+    origin, host = configure_user_relay(
         source,
         target,
         origin_port,

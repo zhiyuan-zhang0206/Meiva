@@ -568,7 +568,7 @@ def probe_daemon(
     Six healthchecks route through here (heartbeat, labeler, memory-indexer, ops,
     events-maintenance, agent-host), so a single escaping exception type silences
     six services' revival at once. The inner probe's narrow catches are kept —
-    they produce the good operator-facing ``detail`` strings — and anything they
+    they produce the good user-facing ``detail`` strings — and anything they
     miss is caught here, logged with a traceback, and reported as down.
     """
     try:

@@ -45,11 +45,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
 from .agent_label import effective_label
 from .chat_view import read_chat_view
-from .operator_wire import (
+from .user_wire import (
     ActiveSchedule,
     LiveHostModel,
     LiveOperations,
-    LiveOperatorAgent,
+    LiveUserAgent,
     WorkerObservation,
 )
 
@@ -134,7 +134,7 @@ def inactive_parent_links(
 
 
 @dataclass(frozen=True, slots=True)
-class OperatorActivity:
+class UserActivity:
     writes: HostLocalWrites
     agents: Mapping[UUID, Harness]
     aliases: LegacyAgentAliases | None
@@ -160,7 +160,7 @@ class OperatorActivity:
         *,
         include_schedules: bool,
         include_workers: bool = False,
-    ) -> LiveOperatorAgent | None:
+    ) -> LiveUserAgent | None:
         row = await asyncio.to_thread(
             self._read,
             agent,
@@ -189,7 +189,7 @@ class OperatorActivity:
             return await self._with_workers(row)
         return row
 
-    async def _with_workers(self, row: LiveOperatorAgent) -> LiveOperatorAgent:
+    async def _with_workers(self, row: LiveUserAgent) -> LiveUserAgent:
         identities = self._descendant_identities((row.agent,))
         own_identity = self.workers.get(row.agent)
         if own_identity is not None:
@@ -375,14 +375,12 @@ class OperatorActivity:
         *,
         include_schedules: bool,
         include_shells: bool = False,
-    ) -> LiveOperatorAgent | None:
+    ) -> LiveUserAgent | None:
         harness = self.agents.get(agent)
         if harness is None:
             return None
 
-        def project(
-            _agent: UUID, conn: Connection, state: AuthorityState
-        ) -> LiveOperatorAgent | None:
+        def project(_agent: UUID, conn: Connection, state: AuthorityState) -> LiveUserAgent | None:
             if not state.writable:
                 return None
             authorize(state)
@@ -422,7 +420,7 @@ class OperatorActivity:
         *,
         include_schedules: bool,
         include_shells: bool = False,
-    ) -> LiveOperatorAgent:
+    ) -> LiveUserAgent:
         alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
         node = self.writes.node.local_node
         if client_owned_home(conn):
@@ -442,7 +440,7 @@ class OperatorActivity:
         )
         schedules = _read_agent_schedules(conn) if include_schedules and alias is not None else None
         birth = None if self.birth_labels is None else self.birth_labels(agent)
-        return LiveOperatorAgent(
+        return LiveUserAgent(
             agent=agent,
             harness=harness,
             node=node,

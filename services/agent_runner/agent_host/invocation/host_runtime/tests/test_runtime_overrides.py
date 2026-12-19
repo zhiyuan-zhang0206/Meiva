@@ -358,7 +358,7 @@ async def _seed_reconcile_agy_routes(
         return writes.accept(
             InboundRequest(
                 AGENT,
-                OriginPrincipal("operator:fixture"),
+                OriginPrincipal("user:fixture"),
                 OperationKey(f"node-send-v2:{key}"),
                 "chat",
                 content,
@@ -398,7 +398,7 @@ async def _seed_reconcile_agy_routes(
         writes,
         turns,
         {AGENT: Harness.ANTIGRAVITY},
-        OriginPrincipal(f"operator:{CLUSTER}"),
+        OriginPrincipal(f"user:{CLUSTER}"),
         projection=ProjectionReader(writes, now=now),
         watch=LiveChatWatch([AGENT], "a" * 32),
         interrupt_reconciliation=adapter.reconcile_agy_turn,

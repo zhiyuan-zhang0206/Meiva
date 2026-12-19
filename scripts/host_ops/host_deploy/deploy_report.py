@@ -94,7 +94,7 @@ def render_fleet_timings(result: FleetRolloutResult) -> str:
 
 
 def _host_state(host: HostRolloutResult) -> str:
-    """Where a host stands after an incomplete update; the operator repairs it by hand."""
+    """Where a host stands after an incomplete update; the user repairs it by hand."""
     failed = f" failed_service={host.failed_service}" if host.failed_service else ""
     return (
         f"  {host.name}: {host.outcome or 'unknown'}: {host.message}\n"

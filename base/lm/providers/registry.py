@@ -27,7 +27,7 @@ from base.lm.providers.zhipu import provider as zhipu
 def build_model_catalog(*, home: Path) -> ModelCatalog:
     """Install every built-in provider into a fresh builder and build the immutable catalog.
 
-    ``home`` locates the operator's local decision registrations
+    ``home`` locates the user's local decision registrations
     (``configs/lm_typesafe/config.json``), the only provider input that is not source code.
     """
     builder = CatalogBuilder(load_archive())

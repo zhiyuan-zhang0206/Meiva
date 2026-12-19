@@ -131,7 +131,7 @@ def test_an_added_declaration_asks_for_nothing(
     path = root / "meizel.policy.toml"
     path.write_text(
         path.read_text(encoding="utf-8").replace(
-            ENTRY, ENTRY + '"app/other.py" = "runs code the operator names"\n'
+            ENTRY, ENTRY + '"app/other.py" = "runs code the user names"\n'
         ),
         encoding="utf-8",
     )

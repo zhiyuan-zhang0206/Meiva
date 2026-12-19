@@ -559,7 +559,7 @@ def _apply_attention_span(
     effective_updated_at = _opt_str(payload, "updated_at") or updated_at
     _ = conn.execute(
         """
-        INSERT OR IGNORE INTO operator_attention_spans (
+        INSERT OR IGNORE INTO user_attention_spans (
             span_id, source_host, client_id, agent_id, started_at, ended_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?)
         """,

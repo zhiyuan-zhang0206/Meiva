@@ -50,7 +50,7 @@ this file now guards. A third question remains genuinely open:
    a mismatch. Or, deliberately: point `MEIVA_LIVE_DASHSCOPE_KEY` at a key on a
    drained account and run this file; the arrears rejection arrives on the first
    call. That needs an account with no balance, which is why the assertion lives
-   in that operator's hands rather than in a test here.
+   in that user's hands rather than in a test here.
 
 ## Running it
 

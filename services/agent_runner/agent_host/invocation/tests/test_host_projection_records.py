@@ -53,7 +53,7 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
 )
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000305")
-_OPERATOR = OriginPrincipal("operator:cluster")
+_USER = OriginPrincipal("user:cluster")
 _NOW = datetime(2026, 12, 19, 12, 0, 0, tzinfo=UTC)
 _CLAUDE_SESSION = "00000000-0000-4000-9000-00000000f01d"
 _AGY_SESSION = "00000000-0000-4000-8000-00000000f010"
@@ -72,7 +72,7 @@ def _database() -> sqlite3.Connection:
 
 
 def _fact(conn: sqlite3.Connection, key: str, text: str = "question") -> tuple[int, str]:
-    request = InboundRequest(_AGENT, _OPERATOR, OperationKey(key), "chat", text)
+    request = InboundRequest(_AGENT, _USER, OperationKey(key), "chat", text)
     receipt = insert_inbound(conn, request, digest=request_digest(request))
     return receipt.inbox_id, receipt.inbox_operation_id
 

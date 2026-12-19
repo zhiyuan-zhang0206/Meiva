@@ -396,31 +396,6 @@ export interface components {
             workspace_files?: true | null;
             activity?: true | null;
         };
-        LiveOperatorAgent: {
-            agent: string;
-            harness: components["schemas"]["Harness"];
-            node: components["schemas"]["LiveNodeID"];
-            capabilities: components["schemas"]["LiveOperations"];
-            alias?: string | null;
-            label?: components["schemas"]["_DisplayText"] | null;
-            status?: ("running" | "idling") | null;
-            chat_view?: components["schemas"]["ChatViewState"] | null;
-            active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
-            host_model?: components["schemas"]["LiveHostModel"] | null;
-            context_usage?: components["schemas"]["LiveContextUsage"] | null;
-            subagents?: components["schemas"]["LiveSubagent"][] | null;
-            shells?: components["schemas"]["LiveShell"][] | null;
-            active_shells_count: number;
-            active_workers_count?: number | null;
-            parent?: components["schemas"]["LiveAgentParent"] | null;
-            kind?: ("cluster" | "external") | null;
-            last_seen_at?: string | null;
-            llm_model?: components["schemas"]["_DisplayText"] | null;
-            reasoning_effort?: components["schemas"]["_DisplayText"] | null;
-            spawned_at?: string | null;
-            worker?: components["schemas"]["LiveSubagent"] | null;
-            worker_observations?: components["schemas"]["WorkerObservation"][] | null;
-        };
         LivePriorMessage: {
             id: string;
             role: "user" | "assistant";
@@ -496,7 +471,7 @@ export interface components {
             reply: string | null;
             entry_kind?: ("turn" | "display_to_user") | null;
             kind?: string | null;
-            input_source?: ("operator" | "other") | null;
+            input_source?: ("user" | "other") | null;
             input_origin?: string | null;
             input_sender_label?: string | null;
             input_sender_alias?: string | null;
@@ -531,6 +506,31 @@ export interface components {
             server_now?: string | null;
             prior_messages?: components["schemas"]["LivePriorMessage"][] | null;
             next_before_prior_id?: string | null;
+        };
+        LiveUserAgent: {
+            agent: string;
+            harness: components["schemas"]["Harness"];
+            node: components["schemas"]["LiveNodeID"];
+            capabilities: components["schemas"]["LiveOperations"];
+            alias?: string | null;
+            label?: components["schemas"]["_DisplayText"] | null;
+            status?: ("running" | "idling") | null;
+            chat_view?: components["schemas"]["ChatViewState"] | null;
+            active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
+            host_model?: components["schemas"]["LiveHostModel"] | null;
+            context_usage?: components["schemas"]["LiveContextUsage"] | null;
+            subagents?: components["schemas"]["LiveSubagent"][] | null;
+            shells?: components["schemas"]["LiveShell"][] | null;
+            active_shells_count: number;
+            active_workers_count?: number | null;
+            parent?: components["schemas"]["LiveAgentParent"] | null;
+            kind?: ("cluster" | "external") | null;
+            last_seen_at?: string | null;
+            llm_model?: components["schemas"]["_DisplayText"] | null;
+            reasoning_effort?: components["schemas"]["_DisplayText"] | null;
+            spawned_at?: string | null;
+            worker?: components["schemas"]["LiveSubagent"] | null;
+            worker_observations?: components["schemas"]["WorkerObservation"][] | null;
         };
         LiveWorkItem: {
             item_id: string;

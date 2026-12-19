@@ -139,7 +139,7 @@ class AgentConfig(_ConfiguredRoute):
     managed_birth: ManagedBirthFacts | None = None
 
     def birth_label(self) -> str | None:
-        """The label the Agent was born or configured with; an operator label overrides it."""
+        """The label the Agent was born or configured with; a user label overrides it."""
         if self.managed_birth is not None and self.managed_birth.label:
             return self.managed_birth.label
         if self.directory_facts is not None and self.directory_facts.label:
@@ -147,7 +147,7 @@ class AgentConfig(_ConfiguredRoute):
         return None if self.meiva_harness is None else self.meiva_harness.label
 
     def birth_display_to_user(self) -> bool:
-        """Whether the Agent was born to be shown to the operator; a directory import keeps the
+        """Whether the Agent was born to be shown to the user; a directory import keeps the
         flag the legacy directory recorded (its smoke tests and probes were born hidden)."""
         if self.managed_birth is not None:
             return self.managed_birth.display_to_user

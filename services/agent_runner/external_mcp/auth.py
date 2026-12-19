@@ -162,7 +162,7 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <input type="hidden" name="code_challenge" value="{html.escape(code_challenge)}" />
 <input type="hidden" name="code_challenge_method" value="{html.escape(code_challenge_method)}" />
 <input type="hidden" name="resource" value="{html.escape(resource)}" />
-<label for="token">Meiva Operator / Gateway Token</label>
+<label for="token">Meiva User / Gateway Token</label>
 <input id="token" name="gateway_token" type="password" autocomplete="current-password" required />
 <div class="actions">
 <button class="approve" type="submit" name="decision" value="approve">Approve Access</button>
@@ -270,7 +270,7 @@ class McpAuthService:
             return None
         digest = _sha256_hex(token)
         if hmac.compare_digest(digest, self.config.gateway_token_digest):
-            return "local-operator"
+            return "local-user"
         verified = self.store.verify_token(
             token_hash=digest, token_kind=_KIND_ACCESS, now_ts=self._now_ts()
         )

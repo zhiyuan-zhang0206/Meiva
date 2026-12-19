@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
+from typing import cast
 from uuid import UUID
 
 import httpx
@@ -341,7 +342,7 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     assert hint.event_type == "inbox_hint" and hint.payload == {}
     assert not mini.hub.poll_since(None)
     mini.hub.unsubscribe_stream(stream_key, queue)
-    assert await mini.turns.run_next(AGENT) is None
+    assert await cast(HostTurnExecutor, mini.turns).run_next(AGENT) is None
     with pytest.raises(ClientOwnedError):
         _ = mini.turns.request_cancel(AGENT, 1)
     _assert_rejects_invalid_attached_payloads(mini.writes)
@@ -412,7 +413,7 @@ async def _assert_scoped_ack(
             AGENT,
             before=f"attached:{_BINDING}::0:0:0",
             limit=1,
-            operator="operator",
+            user="user",
             authorize=None,
             clock=lambda: datetime(2026, 12, 19, tzinfo=UTC),
         )
@@ -451,7 +452,7 @@ def inbound(writes: HostLocalWrites, key: str) -> int:
     return writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator"),
+            OriginPrincipal("user"),
             OperationKey(key),
             "chat",
             f"Ledger {key}",
@@ -621,7 +622,7 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
             AGENT,
             before=before,
             limit=limit,
-            operator="operator",
+            user="user",
             authorize=(lambda _state: None) if authorized else None,
             clock=bridge.clock,
             read_status=status.read_current,
@@ -745,7 +746,7 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         assert pending["isError"] is False
         ack = await client_call(mcp, "ack_inbox", {"inbox_ids": [inbox_id]}, pairing=None)
         assert _OBJ.validate_python(ack["structuredContent"])["acked"] == 1
-    assert await bridge.turns.run_next(AGENT) is None
+    assert await cast(HostTurnExecutor, bridge.turns).run_next(AGENT) is None
 
 
 async def test_paired_question_answer_hints_once(tmp_path: Path) -> None:
@@ -777,7 +778,7 @@ async def test_paired_question_answer_hints_once(tmp_path: Path) -> None:
             AGENT,
             answer,
             OperationKey("answer-once"),
-            OriginPrincipal("operator"),
+            OriginPrincipal("user"),
             lambda _state: None,
         )
         assert isinstance(result, ResolvedQuestions) and result.inserted is inserted

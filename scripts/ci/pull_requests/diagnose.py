@@ -36,7 +36,7 @@ def _object_rows(raw: object) -> list[dict[str, object]]:
 
 
 # meiva:note
-# _FAILURE_SIGNATURES is ordered and first match wins: each entry is (regex over the failing log, classification, suggested action) matched case-insensitively; with no match, a check whose name contains "lint" classifies as a deterministic lint failure and anything else as unclassified. The classification and action strings are the operator-facing diagnosis text.
+# _FAILURE_SIGNATURES is ordered and first match wins: each entry is (regex over the failing log, classification, suggested action) matched case-insensitively; with no match, a check whose name contains "lint" classifies as a deterministic lint failure and anything else as unclassified. The classification and action strings are the user-facing diagnosis text.
 # meiva:link scripts/ci/pull_requests/docs/diagnostics.md
 _FAILURE_SIGNATURES: list[tuple[str, str, str]] = [
     (

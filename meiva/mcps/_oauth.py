@@ -202,7 +202,7 @@ async def _open_browser(auth_url: str) -> None:
     """Open the authorization URL in the user's browser (their logged-in Chrome).
 
     Falls back to logging the URL when no browser can be launched — the URL is
-    still printed so a headless operator can paste it manually.
+    still printed so a headless user can paste it manually.
     """
     logger.info(f"[mcp-oauth] open authorization URL: {auth_url}")
     try:

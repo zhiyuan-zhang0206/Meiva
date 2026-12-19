@@ -188,7 +188,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
     def _turn_input(content: str) -> HarnessTurn:
         receipt = DeliveryReceipt(
             agent=_CODEX_AGENT,
-            principal=OriginPrincipal(f"operator:{writes.node.cluster_id}"),
+            principal=OriginPrincipal(f"user:{writes.node.cluster_id}"),
             operation_key=OperationKey("op-1"),
             digest="0" * 64,
             inbox_id=1,
@@ -227,8 +227,8 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
 @pytest.mark.parametrize(
     ("principal", "key", "payload", "heading"),
     [
-        (f"operator:{CLUSTER}", "human-chat", None, None),
-        (f"operator:{CLUSTER}", "answer", '{"source":"reply"}', "Reply from the human"),
+        (f"user:{CLUSTER}", "human-chat", None, None),
+        (f"user:{CLUSTER}", "answer", '{"source":"reply"}', "Reply from the human"),
         (
             f"agent:{_CODEX_AGENT}",
             "peer",
@@ -339,7 +339,7 @@ class _CompactAgy:
 def _compact_input(content: str = "/compact", key: str = "op-1") -> HarnessTurn:
     receipt = DeliveryReceipt(
         _CODEX_AGENT,
-        OriginPrincipal(f"operator:{CLUSTER}"),
+        OriginPrincipal(f"user:{CLUSTER}"),
         OperationKey(key),
         "0" * 64,
         1,
@@ -398,7 +398,7 @@ async def test_compact_turn_surfaces_a_compaction_failure(tmp_path: Path) -> Non
         )
 
 
-async def test_compaction_failure_surfaces_on_the_operator_row(tmp_path: Path) -> None:
+async def test_compaction_failure_surfaces_on_the_user_row(tmp_path: Path) -> None:
     writes = _build_node(tmp_path / "host", _CODEX_AGENT)
     cli = _CompactCli(error=HarnessCompactError("provider rejected the compaction"))
     config = _compact_config(Harness.CLAUDE_CODE, tmp_path)
@@ -436,7 +436,7 @@ async def test_compaction_failure_surfaces_on_the_operator_row(tmp_path: Path) -
         receipt = writes.accept(
             InboundRequest(
                 _CODEX_AGENT,
-                OriginPrincipal(f"operator:{CLUSTER}"),
+                OriginPrincipal(f"user:{CLUSTER}"),
                 OperationKey("compact"),
                 "chat",
                 "/compact",

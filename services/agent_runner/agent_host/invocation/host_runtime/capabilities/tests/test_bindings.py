@@ -66,12 +66,12 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindi
     OperationTable,
     mcp_tools,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.bindings import (
-    OPERATOR_BINDINGS,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,
     HostCapabilityService,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.bindings import (
+    USER_BINDINGS,
 )
 from services.agent_runner.external_mcp.protocol import McpToolContext
 
@@ -117,7 +117,7 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "shell_complete_background",
         "self_restart",
         "self_timeline",
-    ] + [operation.key for operation in OPERATOR_BINDINGS]
+    ] + [operation.key for operation in USER_BINDINGS]
     assert len(set(keys)) == len(keys)
 
 
@@ -338,15 +338,15 @@ def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
     assert caller["type"] == "string"
     assert caller["format"] == "uuid"
     assert "default" not in caller
-    assert "ask the operator" in str(caller["description"])
+    assert "ask the user" in str(caller["description"])
     assert "register_agent" not in str(caller["description"])
 
 
-def test_register_agent_description_matches_operator_provisioning(tmp_path: Path) -> None:
+def test_register_agent_description_matches_user_provisioning(tmp_path: Path) -> None:
     host = capability_host(tmp_path)
     descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
     description = str(descriptors["register_agent"]["description"])
-    assert "operator provisions" in description
+    assert "user provisions" in description
     assert "Register a new" not in description
 
 

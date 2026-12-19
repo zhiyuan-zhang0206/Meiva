@@ -69,7 +69,7 @@ def _url(request: HttpRequest) -> str:
 
 # meiva:note
 # The endpoint of a request comes from configuration, which is why the scheme is not checked
-# here: each provider's default is an https literal and an operator may point it at a relay.
+# here: each provider's default is an https literal and a user may point it at a relay.
 # The page URL of a reader request is quoted so spaces and non-ASCII query text survive; the
 # safe set keeps common URL characters to avoid double encoding.
 # meiva:note

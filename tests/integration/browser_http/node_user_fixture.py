@@ -13,7 +13,7 @@ from tests.integration.browser_http.node_fixture import (
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 
-def configure_operator_relay(
+def configure_user_relay(
     source: Path,
     target: Path,
     source_port: int,

@@ -136,7 +136,7 @@ def create_external_mcp_router(
                 "Unauthorized MCP client",
                 headers=auth.unauthorized_headers(request),
             )
-        if raw == "local-operator":
+        if raw == "local-user":
             return "gateway_token"
         return raw if raw.startswith("oauth:") else f"oauth:{raw}"
 

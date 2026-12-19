@@ -15,13 +15,13 @@ from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
     lease_fixture_ports,
-    operator_key,
     read_node_document,
     save_node_config,
     serve_fixture,
     start_host,
+    user_key,
 )
-from tests.integration.browser_http.node_operator_fixture import configure_operator_relay
+from tests.integration.browser_http.node_user_fixture import configure_user_relay
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
@@ -62,7 +62,7 @@ async def _head(lines: AsyncIterator[str]) -> None:
 async def _send(client: httpx.AsyncClient, ingress: str, prompt: str) -> None:
     response = await client.post(
         f"{ingress}{_AGENT}/inbox",
-        json={"operation_key": operator_key(prompt), "content": prompt},
+        json={"operation_key": user_key(prompt), "content": prompt},
     )
     assert response.status_code == 200, response.text
 
@@ -232,7 +232,7 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
     source_port, target_port, source_peer, target_peer, source_gateway, target_gateway = (
         lease_fixture_ports(6)
     )
-    origin, host = configure_operator_relay(
+    origin, host = configure_user_relay(
         source, target, source_port, target_port, source_peer, target_peer, target_peer
     )
     config = read_node_document(target, host)

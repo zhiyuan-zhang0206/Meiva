@@ -1,4 +1,4 @@
-"""The operator rows of the capability table: strict contracts, mounting and principal rules."""
+"""The user rows of the capability table: strict contracts, mounting and principal rules."""
 
 from __future__ import annotations
 
@@ -22,31 +22,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.calle
     AgentCaller,
     DetachedShellCaller,
     ExternalCaller,
-    OperatorCaller,
     ScheduleProcessCaller,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.bindings import (
-    OPERATOR_BINDINGS,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.capability import (
-    OperatorAccess,
-    OperatorOperations,
-    invoke_operator,
-    operator_endpoint,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
-    OperatorAgentTarget,
-    OperatorAttachmentRequest,
-    OperatorCommandsQuery,
-    OperatorEmpty,
-    OperatorLabel,
-    OperatorLiveRosterQuery,
-    OperatorTimelineRequest,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.table import (
-    OperationBinding,
-    OperationTable,
-    OperatorBinding,
+    UserCaller,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.schedule_process import (
     ScheduleProcess,
@@ -54,18 +31,41 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.sched
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests import (
     service_fixture,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.bindings import (
+    USER_BINDINGS,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.capability import (
+    UserAccess,
+    UserOperations,
+    invoke_user,
+    user_endpoint,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    UserAgentTarget,
+    UserAttachmentRequest,
+    UserCommandsQuery,
+    UserEmpty,
+    UserLabel,
+    UserLiveRosterQuery,
+    UserTimelineRequest,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.table import (
+    OperationBinding,
+    OperationTable,
+    UserBinding,
+)
 from services.agent_runner.browser_http.app import create_browser_app
 
 
-def _operator_rows():
-    return {operation.key: operation for operation in OPERATOR_BINDINGS}
+def _user_rows():
+    return {operation.key: operation for operation in USER_BINDINGS}
 
 
-def test_every_operator_action_has_one_typed_row() -> None:
+def test_every_user_action_has_one_typed_row() -> None:
     actions = {
-        operation.operator.action
+        operation.user.action
         for operation in OPERATIONS
-        if operation.operator is not None and operation.operator.action is not None
+        if operation.user is not None and operation.user.action is not None
     }
     assert {
         "timeline",
@@ -84,24 +84,24 @@ def test_every_operator_action_has_one_typed_row() -> None:
         "mark_chat_unread",
         "clear_chat_unread",
     } <= actions
-    mounted = OPERATIONS.operator_bindings()
+    mounted = OPERATIONS.user_bindings()
     assert len(mounted) == len(actions)
     known = actions | {"cancel", "reconcile", "settle", "configure"}
     for action, (operation, binding) in mounted.items():
-        assert operation.operator is binding
+        assert operation.user is binding
         assert issubclass(binding.request, BaseModel)
         assert action in known
-    assert sum(1 for operation in OPERATIONS if operation.operator) == len(OPERATOR_BINDINGS)
+    assert sum(1 for operation in OPERATIONS if operation.user) == len(USER_BINDINGS)
 
 
-def test_operator_table_rejects_duplicate_action_and_route() -> None:
-    binding = _operator_rows()["operator_timeline"].operator
+def test_user_table_rejects_duplicate_action_and_route() -> None:
+    binding = _user_rows()["user_timeline"].user
     assert binding is not None
 
     async def call(
-        _service: OperatorOperations,
-        _caller: OperatorCaller,
-        _request: OperatorEmpty,
+        _service: UserOperations,
+        _caller: UserCaller,
+        _request: UserEmpty,
         _authorize: object | None,
     ) -> tuple[int, bytes, str]:
         raise AssertionError("drifted")
@@ -109,56 +109,56 @@ def test_operator_table_rejects_duplicate_action_and_route() -> None:
     duplicate_action = OperationBinding(
         key="dup_action",
         description="dup",
-        operator=OperatorBinding(
-            request=OperatorEmpty,
+        user=UserBinding(
+            request=UserEmpty,
             call=call,
             placement="scoped",
             action="timeline",
         ),
     )
-    with pytest.raises(ValueError, match="Duplicate operator action"):
-        _ = OperationTable((_operator_rows()["operator_timeline"], duplicate_action))
+    with pytest.raises(ValueError, match="Duplicate user action"):
+        _ = OperationTable((_user_rows()["user_timeline"], duplicate_action))
 
     duplicate_path = OperationBinding(
         key="dup_path",
         description="dup",
-        operator=OperatorBinding(
-            request=OperatorEmpty,
+        user=UserBinding(
+            request=UserEmpty,
             call=call,
             placement="local",
             local_path="/timeline",
         ),
     )
-    with pytest.raises(ValueError, match="Duplicate operator route"):
-        _ = OperationTable((_operator_rows()["operator_timeline"], duplicate_path))
+    with pytest.raises(ValueError, match="Duplicate user route"):
+        _ = OperationTable((_user_rows()["user_timeline"], duplicate_path))
 
     no_path = OperationBinding(
         key="no_path",
         description="drift",
-        operator=OperatorBinding(request=OperatorEmpty, call=call, placement="local"),
+        user=UserBinding(request=UserEmpty, call=call, placement="local"),
     )
     with pytest.raises(ValueError, match="needs a host-local route path"):
         _ = OperationTable((no_path,))
 
 
-def test_operator_contracts_are_strict() -> None:
-    assert OperatorEmpty.model_validate_json(b"{}") == OperatorEmpty()
+def test_user_contracts_are_strict() -> None:
+    assert UserEmpty.model_validate_json(b"{}") == UserEmpty()
     with pytest.raises(ValidationError):
-        _ = OperatorEmpty.model_validate_json(b'{"unexpected":true}')
+        _ = UserEmpty.model_validate_json(b'{"unexpected":true}')
     with pytest.raises(ValidationError):
-        _ = OperatorAgentTarget.model_validate_json(b'{"agent":"not-a-uuid"}')
+        _ = UserAgentTarget.model_validate_json(b'{"agent":"not-a-uuid"}')
     with pytest.raises(ValidationError):
-        _ = OperatorLabel.model_validate_json(
+        _ = UserLabel.model_validate_json(
             b'{"agent":"0190a000-0000-7000-8000-000000000305","label":1}'
         )
     with pytest.raises(ValidationError):
-        _ = OperatorCommandsQuery.model_validate_json(b'{"agent":1,"extra":true}')
+        _ = UserCommandsQuery.model_validate_json(b'{"agent":1,"extra":true}')
     with pytest.raises(ValidationError):
-        _ = OperatorLiveRosterQuery.model_validate_json(b'{"focus":"0"}')
+        _ = UserLiveRosterQuery.model_validate_json(b'{"focus":"0"}')
     with pytest.raises(ValidationError):
-        _ = OperatorTimelineRequest.model_validate_json(b'{"agent":"not-a-uuid"}')
+        _ = UserTimelineRequest.model_validate_json(b'{"agent":"not-a-uuid"}')
     with pytest.raises(ValidationError):
-        _ = OperatorAttachmentRequest.model_validate_json(
+        _ = UserAttachmentRequest.model_validate_json(
             b'{"agent":"0190a000-0000-7000-8000-000000000305","mode":"send"}'
         )
     with pytest.raises(ValidationError):
@@ -188,18 +188,18 @@ def _schedule_caller() -> ScheduleProcessCaller:
     return ScheduleProcessCaller(process, process.process, lambda: None)
 
 
-async def test_operator_binding_admits_only_an_operator_principal() -> None:
+async def test_user_binding_admits_only_an_user_principal() -> None:
     called: list[bytes] = []
 
     async def local_roster() -> tuple[list[tuple[RosterAgent, dict[str, object]]], list[str]]:
         called.append(b"roster")
         return [], []
 
-    access = OperatorAccess(roster=local_roster)
-    service = operator_endpoint(access)
-    operation, binding = OPERATIONS.operator_bindings()["timeline"]
-    operation_row = _operator_rows()["operator_roster"]
-    roster_binding = operation_row.operator
+    access = UserAccess(roster=local_roster)
+    service = user_endpoint(access)
+    operation, binding = OPERATIONS.user_bindings()["timeline"]
+    operation_row = _user_rows()["user_roster"]
+    roster_binding = operation_row.user
     assert roster_binding is not None
 
     for caller in (
@@ -209,7 +209,7 @@ async def test_operator_binding_admits_only_an_operator_principal() -> None:
         ExternalCaller(None),
         ExternalCaller("0190a000-0000-7000-8000-000000000001"),
     ):
-        status, body, _ = await invoke_operator(
+        status, body, _ = await invoke_user(
             service,
             caller,
             binding.action,
@@ -219,11 +219,11 @@ async def test_operator_binding_admits_only_an_operator_principal() -> None:
             None,
         )
         assert status == 403
-        assert json.loads(body) == {"error": "operator principal required"}
+        assert json.loads(body) == {"error": "user principal required"}
     assert called == []
 
-    admitted = OperatorCaller("mini")
-    status, body, _ = await invoke_operator(
+    admitted = UserCaller("mini")
+    status, body, _ = await invoke_user(
         service,
         admitted,
         None,
@@ -238,7 +238,7 @@ async def test_operator_binding_admits_only_an_operator_principal() -> None:
     del operation, operation_row
 
 
-async def test_operator_session_transport_requires_authentication() -> None:
+async def test_user_session_transport_requires_authentication() -> None:
     calls: list[str] = []
 
     async def call_host(action: str, payload: dict[str, object]) -> Response:

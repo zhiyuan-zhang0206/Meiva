@@ -38,7 +38,7 @@ async def test_self_scoped_tools_require_caller_name_even_after_claim() -> None:
         ):
             unbound = await call_tool(client, 90, tool_name, tool_args, session_hdrs)
             assert unbound["isError"] is True
-            assert "ask the operator" in str(unbound["content"])
+            assert "ask the user" in str(unbound["content"])
 
         claimed = await call_tool(
             client,
@@ -73,7 +73,7 @@ async def test_invalid_caller_is_refused_without_changing_existing_identity() ->
             refused = await call_tool(client, 2, "set_label", payload, headers)
             assert refused["isError"] is True
             assert expected in str(refused["content"])
-            assert "ask the operator" in str(refused["content"])
+            assert "ask the user" in str(refused["content"])
         assert backend.labels[uid] == "Original"
 
 

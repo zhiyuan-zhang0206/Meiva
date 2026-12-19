@@ -346,7 +346,7 @@ async def test_attached_chat_page_isolates_failing_status_read(tmp_path: Path) -
         AGENT,
         before=None,
         limit=5,
-        operator="operator",
+        user="user",
         authorize=lambda _state: None,
         clock=lambda: datetime(2026, 12, 19, tzinfo=UTC),
         read_status=failed_status,

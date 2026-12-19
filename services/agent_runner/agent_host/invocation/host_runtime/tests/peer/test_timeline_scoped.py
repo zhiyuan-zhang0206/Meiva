@@ -70,7 +70,7 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         writes,
         turns,
         {AGENT: Harness.CLAUDE_CODE},
-        OriginPrincipal("operator:fixture"),
+        OriginPrincipal("user:fixture"),
         projection=ProjectionReader(writes, now=fixed_now),
     )
 
@@ -85,7 +85,7 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
             "before": cursor,
             "before_prior_id": "latest",
         }
-        status, raw, _ = await routes.apply_operator(
+        status, raw, _ = await routes.apply_user(
             "timeline", AGENT, json.dumps(request).encode(), lambda _state: None
         )
         assert status == 200
@@ -169,7 +169,7 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
         writes,
         turns,
         {AGENT: Harness.CLAUDE_CODE},
-        OriginPrincipal("operator:fixture"),
+        OriginPrincipal("user:fixture"),
         projection=reader,
     )
     request = json.dumps({"agent": str(AGENT), "order": "desc"}).encode()
@@ -177,9 +177,7 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
     rows = TypeAdapter(list[dict[str, JsonValue]])
 
     async def read_entry() -> dict[str, JsonValue]:
-        status, raw, _ = await routes.apply_operator(
-            "timeline", AGENT, request, lambda _state: None
-        )
+        status, raw, _ = await routes.apply_user("timeline", AGENT, request, lambda _state: None)
         assert status == 200
         (entry,) = rows.validate_python(objects.validate_json(raw)["entries"])
         return entry
@@ -230,7 +228,7 @@ async def test_timeline_wire_resolves_queued_agent_sender(
         None,
     )
     rendered = await render_timeline_entry(
-        reader, AGENT, entry, OriginPrincipal("operator:fixture"), None, sender_lookup=lookup
+        reader, AGENT, entry, OriginPrincipal("user:fixture"), None, sender_lookup=lookup
     )
     assert rendered["status"] == "received"
     assert rendered["input_origin"] == sender.value

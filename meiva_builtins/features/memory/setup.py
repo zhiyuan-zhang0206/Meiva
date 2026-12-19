@@ -36,7 +36,7 @@ from base.packages.memory_config import MemoryConfig, read_memory_config
 
 # meiva:note
 # What `meiva memory init` hands the scaffold: the Meiva home the checkouts sit under and the
-# operator's provisioning choice from the command line (`--keep-local`, or the `--remote` a new
+# user's provisioning choice from the command line (`--keep-local`, or the `--remote` a new
 # remote-backed pool pushes to; empty when not given).
 @dataclass(frozen=True)
 class MemoryInitFacts:

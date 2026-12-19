@@ -1,7 +1,7 @@
 import json
 from uuid import UUID
 
-from ..operator_routing.agent_ref import with_agent_refs
+from ..user_routing.agent_ref import with_agent_refs
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000305")
 
@@ -15,7 +15,7 @@ async def _resolve(alias: int) -> UUID | None:
 
 
 # meiva:note
-# The host resolves an agent number before any operator route runs, so a client addresses an agent
+# The host resolves an agent number before any user route runs, so a client addresses an agent
 # by the number it shows without looking it up: plain routes, `commands`, and a scoped call together
 # with the `values` it carries. A UUID and a body without a numeric agent pass through unchanged.
 async def test_agent_numbers_resolve_in_the_host() -> None:
@@ -23,7 +23,7 @@ async def test_agent_numbers_resolve_in_the_host() -> None:
         {
             ("POST", "/host-local/questions"): _echo,
             ("POST", "/host-local/commands"): _echo,
-            ("POST", "/host-local/operator-scoped"): _echo,
+            ("POST", "/host-local/user-scoped"): _echo,
         },
         _resolve,
     )
@@ -32,7 +32,7 @@ async def test_agent_numbers_resolve_in_the_host() -> None:
             status, body, _ = await routes["POST", path](json.dumps({"agent": ref}).encode())
             assert (status, json.loads(body)) == (200, {"agent": str(_AGENT)})
     scoped = {"action": "timeline", "agent": "405", "values": {"agent": "405"}}
-    _, body, _ = await routes["POST", "/host-local/operator-scoped"](json.dumps(scoped).encode())
+    _, body, _ = await routes["POST", "/host-local/user-scoped"](json.dumps(scoped).encode())
     assert json.loads(body) == {
         **scoped,
         "agent": str(_AGENT),

@@ -31,17 +31,17 @@ class ChatViewSubmission(StrictJSON):
 
 
 def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
-    """The operator's view of one Agent's chat. The operator's own hide or unhide decides
+    """The user's view of one Agent's chat. The user's own hide or unhide decides
     visibility; until there is one, an Agent born hidden (a probe, a smoke test) starts hidden."""
     choice = None
     if (
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE name = 'operator_chat_visibility' AND type = 'table'"
+            "SELECT 1 FROM sqlite_schema WHERE name = 'user_chat_visibility' AND type = 'table'"
         ).fetchone()
         is not None
     ):
         choice = object_of(
-            conn.execute("SELECT hidden FROM operator_chat_visibility WHERE singleton = 1").fetchone
+            conn.execute("SELECT hidden FROM user_chat_visibility WHERE singleton = 1").fetchone
         )
     hidden = not born_displayed if choice is None else choice == (1,)
     attention = read_state(conn)
@@ -56,31 +56,31 @@ def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
 
 def _write_visibility(conn: Connection, key: str, *, hidden: bool) -> None:
     _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS operator_chat_visibility (
+        CREATE TABLE IF NOT EXISTS user_chat_visibility (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             hidden INTEGER NOT NULL CHECK (hidden IN (0, 1))
         ) STRICT
         """)
     _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS operator_chat_visibility_receipts (
+        CREATE TABLE IF NOT EXISTS user_chat_visibility_receipts (
             operation_key TEXT PRIMARY KEY,
             hidden INTEGER NOT NULL CHECK (hidden IN (0, 1))
         ) STRICT
         """)
     result = conn.execute(
-        "INSERT INTO operator_chat_visibility_receipts (operation_key, hidden) VALUES (?, ?) "
+        "INSERT INTO user_chat_visibility_receipts (operation_key, hidden) VALUES (?, ?) "
         "ON CONFLICT(operation_key) DO NOTHING",
         (key, int(hidden)),
     )
     if result.rowcount == 1:
         _ = conn.execute(
-            "INSERT INTO operator_chat_visibility (singleton, hidden) VALUES (1, ?) "
+            "INSERT INTO user_chat_visibility (singleton, hidden) VALUES (1, ?) "
             "ON CONFLICT(singleton) DO UPDATE SET hidden = excluded.hidden",
             (int(hidden),),
         )
     elif object_of(
         conn.execute(
-            "SELECT hidden FROM operator_chat_visibility_receipts WHERE operation_key = ?", (key,)
+            "SELECT hidden FROM user_chat_visibility_receipts WHERE operation_key = ?", (key,)
         ).fetchone
     ) != (int(hidden),):
         raise OperationKeyConflictError("Operation key identifies a different visibility change")

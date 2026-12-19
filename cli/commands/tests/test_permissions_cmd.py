@@ -194,7 +194,7 @@ def test_defer_says_plainly_that_nothing_was_granted(
     assert "Nothing is granted by this" in capsys.readouterr().out
 
 
-def test_restart_helper_prints_the_operator_sentence(capsys: pytest.CaptureFixture[str]) -> None:
+def test_restart_helper_prints_the_user_sentence(capsys: pytest.CaptureFixture[str]) -> None:
     assert cmd.run(_args(permissions_cmd="restart-helper")) == 0
     assert "meiva stop" in capsys.readouterr().out
 

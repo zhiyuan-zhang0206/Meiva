@@ -81,7 +81,7 @@ def test_host_work_steps_sort_by_ordinal(tmp_path: Path) -> None:
 
 
 def _seed_steered_and_interrupted_turns(
-    conn: sqlite3.Connection, agent: UUID, operator: OriginPrincipal
+    conn: sqlite3.Connection, agent: UUID, user: OriginPrincipal
 ) -> tuple[int, int, int, int]:
     step1 = TimelineItem(item_id="s1", kind="agent_reasoning", payload="Step 1")
     step2 = TimelineItem(item_id="s2", kind="agent_code", payload="Step 2")
@@ -90,7 +90,7 @@ def _seed_steered_and_interrupted_turns(
     ensure_turn_schema(conn)
 
     def add_fact(key: str, text: str) -> int:
-        req = InboundRequest(agent, operator, OperationKey(key), "chat", text)
+        req = InboundRequest(agent, user, OperationKey(key), "chat", text)
         return insert_inbound(conn, req, digest=request_digest(req)).inbox_id
 
     f73 = read_inbound_fact(conn, agent, add_fact("k73", "Turn 73"))
@@ -129,10 +129,10 @@ def test_timeline_entries_link_steered_cohorts_and_preserve_interrupted_work(
     tmp_path: Path,
 ) -> None:
     agent = UUID("0190a000-0000-7000-8000-000000000405")
-    operator = OriginPrincipal("agent:0190a000-0000-7000-8000-000000000001")
+    user = OriginPrincipal("agent:0190a000-0000-7000-8000-000000000001")
     with closing(sqlite3.connect(tmp_path / "steered.db")) as conn:
         with conn:
-            id73, id75, id76, id77 = _seed_steered_and_interrupted_turns(conn, agent, operator)
+            id73, id75, id76, id77 = _seed_steered_and_interrupted_turns(conn, agent, user)
         with conn:
             _ = conn.execute("BEGIN")
             entries = tuple(

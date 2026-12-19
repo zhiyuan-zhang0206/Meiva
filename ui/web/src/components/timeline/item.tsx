@@ -608,7 +608,7 @@ export const ItemView = memo(function ItemView({
             <ChatMarkdown content={markdownPayload}
               onOpenFile={openReplyFile ?
                 (href, lineRange) => openReplyFile(href, lineRange, replySource) : undefined}
-              operatorImages={liveChat ? {
+              userImages={liveChat ? {
                 scope: `${current?.agent}:${current?.inspector?.node}`,
                 workspace: openReplyFile ? current?.workspace : undefined,
                 base: "", replyReference: true, sourceItemId: replySource,

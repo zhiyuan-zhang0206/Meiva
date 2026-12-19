@@ -104,7 +104,7 @@ def leased_ports() -> list[int]:
 
 
 # meiva:note
-# The directory the registry lives in. Exposed so a reader (a test, an operator with a
+# The directory the registry lives in. Exposed so a reader (a test, a user with a
 # stale port) sees the lease files instead of inferring them.
 def registry_dir() -> Path:
     return _root()

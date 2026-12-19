@@ -18,7 +18,7 @@
 # `kill_process_tree` (which does the right thing once the root is correct, since
 # Chrome's renderers/GPU/utility children really are its descendants).
 #
-# ## The identification, and why it cannot take the operator's browser
+# ## The identification, and why it cannot take the user's browser
 #
 # `is_cluster_chrome` selects a process only when ALL of these hold:
 #
@@ -31,7 +31,7 @@
 #
 # (1) is the authorizing signal and it is strictly positive. The profile path is
 # minted per cluster under a `$MEIVA_HOME` that belongs to this install alone, so no
-# Chrome that is not ours is launched with it: the operator's daily Chrome runs on
+# Chrome that is not ours is launched with it: the user's daily Chrome runs on
 # the platform-default profile and passes no `--user-data-dir` at all, and any other
 # explicitly-profiled Chrome on the box passes a different one (both shapes measured
 # side by side on the dev Mac — a daily Chrome with a flagless 60-character argv, and
@@ -51,7 +51,7 @@
 # therefore a **skip, not an error**: the token is the only thing that authorizes a
 # kill, so a process whose argv cannot be read has not been identified, and the
 # teardown carries on. The asymmetry is deliberate — a missed orphan costs the
-# operator one manual kill, and a wrong kill costs them their logged-in browser.
+# user one manual kill, and a wrong kill costs them their logged-in browser.
 #
 # ## Platform
 #

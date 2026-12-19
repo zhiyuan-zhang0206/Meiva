@@ -36,14 +36,14 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     write_projected_turn,
 )
 
-from ...capabilities.operator.contracts import QuotaTransition
+from ...capabilities.user.contracts import QuotaTransition
 from ...interactions.runtime_overrides import prepare_handoff
 from ...routes import LocalRoutes
 from ..host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
-_OPERATOR = OriginPrincipal("operator:fixture")
+_USER = OriginPrincipal("user:fixture")
 
 
 def _meiva_result() -> HostTurnResult:
@@ -92,11 +92,11 @@ async def test_meiva_live_turn_keeps_reply_in_timeline_read_turn_last_message_an
         writes,
         turns,
         {AGENT: Harness.MEIVA},
-        _OPERATOR,
+        _USER,
         projection=reader,
     )
 
-    status, raw, _ = await routes.apply_operator(
+    status, raw, _ = await routes.apply_user(
         "timeline",
         AGENT,
         _OBJECT.dump_json({"agent": str(AGENT), "order": "asc"}),
@@ -137,10 +137,10 @@ async def test_live_turn_reply_failure_marks_reply_unavailable(tmp_path: Path) -
         writes,
         turns,
         {AGENT: Harness.MEIVA},
-        _OPERATOR,
+        _USER,
         projection=reader,
     )
-    status, raw, _ = await routes.apply_operator(
+    status, raw, _ = await routes.apply_user(
         "timeline",
         AGENT,
         _OBJECT.dump_json({"agent": str(AGENT), "order": "asc"}),
@@ -177,7 +177,7 @@ async def test_running_turn_read_turn_returns_the_live_turn(tmp_path: Path) -> N
             writes,
             turns,
             {AGENT: Harness.CLAUDE_CODE},
-            _OPERATOR,
+            _USER,
             projection=reader,
         )
         status, raw, _ = await routes.read_turn(
@@ -296,10 +296,10 @@ async def test_legacy_harness_rows_use_projected_facts_after_host_turns_removal(
 ) -> None:
     writes = fixture_host(tmp_path)
     settled = writes.accept(
-        InboundRequest(AGENT, _OPERATOR, OperationKey("legacy-settled"), "harness_turn", "settled")
+        InboundRequest(AGENT, _USER, OperationKey("legacy-settled"), "harness_turn", "settled")
     ).receipt.inbox_id
     hidden = writes.accept(
-        InboundRequest(AGENT, _OPERATOR, OperationKey("legacy-hidden"), "harness_turn", "hidden")
+        InboundRequest(AGENT, _USER, OperationKey("legacy-hidden"), "harness_turn", "hidden")
     ).receipt.inbox_id
     result = ProjectedTurnResult(
         harness="claude_code", session_id="legacy-session", provider_turn_id="legacy-turn"
@@ -324,7 +324,7 @@ async def test_timeline_route_requires_the_projection_reader(tmp_path: Path) -> 
         writes,
         turns,
         {AGENT: Harness.CLAUDE_CODE},
-        _OPERATOR,
+        _USER,
     )
     with pytest.raises(RuntimeError, match="Host projection reader"):
         _ = await routes.read_timeline(_OBJECT.dump_json({"agent": str(AGENT)}))

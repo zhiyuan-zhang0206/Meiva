@@ -16,7 +16,7 @@ _PART = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
 EXTERNAL_AGENT_PREFIX = "external_agent:"
 CALLER_IDENTITY_RECOVERY: Final[str] = (
     "Reuse this conversation's agent UUID. If this is a new conversation, "
-    "ask the operator to provision its agent UUID, then retry with it as caller."
+    "ask the user to provision its agent UUID, then retry with it as caller."
 )
 CALLER_AGENT_DESCRIPTION: Final[str] = "The calling agent's UUID. " + CALLER_IDENTITY_RECOVERY
 

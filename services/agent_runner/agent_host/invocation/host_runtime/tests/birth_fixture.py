@@ -63,20 +63,20 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls i
     AgentPeerCalls,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import PeerDirectory
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
-    OperatorActivity,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
+    UserActivity,
     WorkerIdentity,
     managed_worker,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
-    OperatorRelay,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
+    UserRelay,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_roster import (
-    OPERATOR_WORKERS_PEER_PATH,
-    OperatorWorkersPeer,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_roster import (
+    USER_WORKERS_PEER_PATH,
+    UserWorkersPeer,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
-    OPERATOR_DIRECTORY_PATH,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
+    USER_DIRECTORY_PATH,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
@@ -274,11 +274,11 @@ class PeerNodeFixture:
     delivery: AgentMessageDelivery
     birth: ManagedBirthService
     turns: HostTurnExecutor
-    activity: OperatorActivity
+    activity: UserActivity
     known: set[OriginPrincipal]
     active: set[UUID]
     calls: AgentPeerCalls
-    workers_peer: OperatorWorkersPeer
+    workers_peer: UserWorkersPeer
     now_box: list[datetime]
 
 
@@ -363,7 +363,7 @@ async def _start_peer_node(
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
     known: set[OriginPrincipal] = {
-        OriginPrincipal(f"operator:{CLUSTER}"),
+        OriginPrincipal(f"user:{CLUSTER}"),
         *(OriginPrincipal(f"agent:{entry.agent}") for entry in state.config.agents),
     }
     active: set[UUID] = set()
@@ -443,7 +443,7 @@ async def _start_peer_node(
         if include_parent
         else None
     )
-    activity = OperatorActivity(writes, roster, aliases, lambda _agent: (), {}, identities)
+    activity = UserActivity(writes, roster, aliases, lambda _agent: (), {}, identities)
 
     def on_remote_child(agent: UUID, alias: int) -> None:
         birth.record_remote_alias(agent, alias)
@@ -461,14 +461,14 @@ async def _start_peer_node(
         read_attached_status=_no_attached_status,
         projection=_fixture_projection(writes, resolve, now_box),
     )
-    workers_peer = OperatorWorkersPeer(name, activity, exchange)
+    workers_peer = UserWorkersPeer(name, activity, exchange)
 
-    async def no_operator(*_args: object) -> tuple[int, bytes, str]:
-        raise AssertionError("the birth fixture serves no operator calls")
+    async def no_user(*_args: object) -> tuple[int, bytes, str]:
+        raise AssertionError("the birth fixture serves no user calls")
 
-    relay = OperatorRelay(
+    relay = UserRelay(
         writes,
-        no_operator,
+        no_user,
         lambda: tuple(active),
         None,
         lambda: now_box[0],
@@ -484,8 +484,8 @@ async def _start_peer_node(
             ("POST", AGENT_MESSAGE_PEER_PATH): agent_message_peer_route(
                 delivery, agent_call=calls.peer_handler()
             ),
-            ("POST", OPERATOR_WORKERS_PEER_PATH): workers_peer.receive,
-            ("POST", OPERATOR_DIRECTORY_PATH): relay.receive_directory,
+            ("POST", USER_WORKERS_PEER_PATH): workers_peer.receive,
+            ("POST", USER_DIRECTORY_PATH): relay.receive_directory,
         },
     )
     _ = await stack.enter_async_context(server)

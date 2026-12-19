@@ -73,7 +73,7 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
 
 interface WorkspaceFileViewProps {
   target: LiveWorkspaceFile;
-  operator: { workspace: HostWorkspace; scope: string; choose: (file: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void };
+  user: { workspace: HostWorkspace; scope: string; choose: (file: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void };
 }
 
 // meiva:note
@@ -84,15 +84,15 @@ export const FILE_REFRESH_MS = 10_000;
 // meiva:note
 // One file's reading area. The panel bar above owns the tabs and controls; the path bar its name.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function WorkspaceFileView({ target, operator }: WorkspaceFileViewProps) {
+export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
 
   const requestPath = target.path;
   const { sourceItemId, via } = target;
   const nestedVia = sourceItemId ? [...(via ?? []), requestPath] : undefined;
-  const fileKey = ["workspace-file", operator.scope, requestPath];
+  const fileKey = ["workspace-file", user.scope, requestPath];
   const query = useQuery({
     queryKey: sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId, via],
-    queryFn: ({ signal }) => operator.workspace.content(requestPath, signal, sourceItemId, via),
+    queryFn: ({ signal }) => user.workspace.content(requestPath, signal, sourceItemId, via),
     refetchInterval: (query) => (query.state.data?.binary === true ? false : FILE_REFRESH_MS),
     refetchOnMount: sourceItemId === undefined ? true : "always",
   });
@@ -132,9 +132,9 @@ export function WorkspaceFileView({ target, operator }: WorkspaceFileViewProps) 
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
   const [download, setDownload] = useState(false);
-  const preview = useHostFileUrl(operator.scope, JSON.stringify([requestPath, sourceItemId, via, data?.modified_at]),
+  const preview = useHostFileUrl(user.scope, JSON.stringify([requestPath, sourceItemId, via, data?.modified_at]),
     data && (binary || download) ?
-      (signal) => operator.workspace.file(requestPath, signal, sourceItemId, via) : undefined);
+      (signal) => user.workspace.file(requestPath, signal, sourceItemId, via) : undefined);
   const save = useHostFileSave(preview.url);
   function requestDownload() {
     save.wait();
@@ -179,8 +179,8 @@ export function WorkspaceFileView({ target, operator }: WorkspaceFileViewProps) 
           <div className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
             <ChatMarkdown
               content={data.content}
-              operatorImages={{ scope: operator.scope, workspace: operator.workspace, base: data.path, sourceItemId, via: nestedVia, replyReference: true }}
-              onOpenFile={(nextPath, nextLines) => operator.choose(nextPath, nextLines, sourceItemId, nestedVia)}
+              userImages={{ scope: user.scope, workspace: user.workspace, base: data.path, sourceItemId, via: nestedVia, replyReference: true }}
+              onOpenFile={(nextPath, nextLines) => user.choose(nextPath, nextLines, sourceItemId, nestedVia)}
             />
           </div>
         ) : isImage ? (

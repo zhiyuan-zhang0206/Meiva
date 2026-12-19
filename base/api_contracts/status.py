@@ -115,7 +115,7 @@ class MachineStatus(BaseModel):
     # (deliberate) vs offline+null as "offline" (crash) — the live probe alone
     # cannot tell them apart.
     stopped_at: datetime | None = None
-    # Operator-set staging flag (migration 20260812T000000): a staging host is
+    # User-set staging flag (migration 20260812T000000): a staging host is
     # registered + roster-visible but excluded from the rollout target set
     # (`list_agent_runners` / the fan-out). Read-only on this wire — set via
     # `meiva cluster mark-staging` / `unmark-staging`.

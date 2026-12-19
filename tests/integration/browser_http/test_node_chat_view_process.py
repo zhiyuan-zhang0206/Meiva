@@ -9,12 +9,12 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
-    operator_key,
     serve_fixture,
     start_host,
+    user_key,
 )
-from tests.integration.browser_http.node_operator_fixture import (
-    configure_operator_relay,
+from tests.integration.browser_http.node_user_fixture import (
+    configure_user_relay,
 )
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
@@ -40,13 +40,13 @@ async def _write_chat_view(
 ) -> dict[str, JsonValue]:
     result = await client.post(
         f"{_AGENT_ROUTE}/view",
-        json={"action": action, "operation_key": operator_key(key), **fields},
+        json={"action": action, "operation_key": user_key(key), **fields},
     )
     assert result.status_code == 200, result.text
     return _VALUES.validate_python(_VALUES.validate_json(result.content)["chat_view"])
 
 
-async def _operator_chat_view(client: httpx.AsyncClient) -> dict[str, JsonValue]:
+async def _user_chat_view(client: httpx.AsyncClient) -> dict[str, JsonValue]:
     response = await client.get(_LIVE_AGENTS)
     assert response.status_code == 200, response.text
     (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
@@ -66,10 +66,8 @@ async def _exercise_chat_view(
 ) -> dict[str, JsonValue]:
     hidden = await _write_chat_view(remote, "set_chat_visibility", "hide", hidden=True)
     assert hidden["hidden"] is True
-    assert (await _operator_chat_view(local))["hidden"] is True
-    assert (
-        await _scoped_send(local, operator_key("work-while-hidden"), "hello")
-    ).status_code == 200
+    assert (await _user_chat_view(local))["hidden"] is True
+    assert (await _scoped_send(local, user_key("work-while-hidden"), "hello")).status_code == 200
     timeline = await get_when(
         local,
         f"{_AGENT_ROUTE}/timeline",
@@ -78,20 +76,20 @@ async def _exercise_chat_view(
     (latest,) = _timeline(timeline)
     position = latest["publication_seq"]
     assert isinstance(position, str)
-    assert (await _operator_chat_view(remote))["unread"] is True
+    assert (await _user_chat_view(remote))["unread"] is True
     seen = await _write_chat_view(local, "advance_chat_seen", "read", up_to_seq=position)
     assert seen["seen_seq"] == position
-    assert (await _operator_chat_view(remote))["unread"] is False
+    assert (await _user_chat_view(remote))["unread"] is False
     marked = await _write_chat_view(remote, "mark_chat_unread", "manual")
     assert marked["unread"] is True
-    assert (await _operator_chat_view(local)) == marked
+    assert (await _user_chat_view(local)) == marked
     return marked
 
 
 async def _assert_chat_view_after_restart(
     local: httpx.AsyncClient, remote: httpx.AsyncClient, marked: dict[str, JsonValue]
 ) -> None:
-    assert await _operator_chat_view(remote) == marked
+    assert await _user_chat_view(remote) == marked
     restored = await _write_chat_view(local, "set_chat_visibility", "unhide", hidden=False)
     assert restored["hidden"] is False
     replay = await _write_chat_view(remote, "set_chat_visibility", "hide", hidden=True)
@@ -102,7 +100,7 @@ async def _assert_chat_view_after_restart(
         remote, "clear_chat_unread", "clear", observed_revision=revision
     )
     assert cleared["unread"] is False
-    assert (await _operator_chat_view(local)) == cleared
+    assert (await _user_chat_view(local)) == cleared
 
 
 async def test_chat_view_preferences_use_the_current_host_and_survive_restart(
@@ -114,7 +112,7 @@ async def test_chat_view_preferences_use_the_current_host_and_survive_restart(
     source_port, target_port, source_peer, target_peer, source_gateway, target_gateway = (
         unused_tcp_port_factory() for _ in range(6)
     )
-    origin, host = configure_operator_relay(
+    origin, host = configure_user_relay(
         source,
         target,
         source_port,

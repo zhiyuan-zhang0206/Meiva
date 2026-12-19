@@ -509,7 +509,7 @@ def _post_from_mirror(raw: object, path: Path) -> Post:
     # meiva:note
     # The boundary readers raise a bare `TypeError` naming the key (`text is missing, not str`),
     # which says nothing about WHICH mirror file is broken; every read below is wrapped so the
-    # failure an operator sees names the file.
+    # failure a user sees names the file.
     try:
         author = optional_object_field(raw, "author") or {}
         attachments: list[Attachment] = []

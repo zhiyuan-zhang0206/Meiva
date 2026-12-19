@@ -53,7 +53,7 @@ def test_symlinked_worktree_venv_is_refused_with_its_real_target(tmp_path: Path)
 
 def test_a_home_shorthand_checkout_is_expanded_against_home(tmp_path: Path) -> None:
     # meiva:note
-    # `~/checkout` names the operator's home: the symlink the guard reports must be the one under
+    # `~/checkout` names the user's home: the symlink the guard reports must be the one under
     # that home, so the expansion happens before anything is resolved.
     home = tmp_path / "home"
     checkout = home / "checkout"

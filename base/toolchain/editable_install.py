@@ -7,7 +7,7 @@
 # source. This module only reads the install: the exec boundary refuses to spawn a child from a
 # violating interpreter and the health probe reports the violation. The file readings are cached
 # per source root to avoid repeated disk traversals across executions. Nothing here rewrites
-# an install; the fix for a violation is a locked `uv sync` run by the operator.
+# an install; the fix for a violation is a locked `uv sync` run by the user.
 #
 # The module is the reader: it lists and reads the records and resolves their paths. What the
 # records must say, and how a violation is worded, is `editable_policy.py`, which judges the

@@ -72,7 +72,7 @@ def default_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A fake OS user whose `~/.meiva` is this test's home, and so the default home.
 
     A test that needs the default home (the `~/.meiva` of one OS user) takes this, not `unit_home`.
-    `HOME` points into the tmp dir, which also keeps `~/Library/LaunchAgents` off the operator's; yields the user's home, whose
+    `HOME` points into the tmp dir, which also keeps `~/Library/LaunchAgents` off the real user's home; yields the fake user's home, whose
     `.meiva` is the default home."""
     user_home = tmp_path / "user"
     user_home.mkdir()

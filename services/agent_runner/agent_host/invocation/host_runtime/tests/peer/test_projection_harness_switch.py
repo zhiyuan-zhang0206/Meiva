@@ -16,7 +16,7 @@ from services.agent_runner.agent_host.invocation.external.host_harness import Ho
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     StoredRuntimePin,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
@@ -199,7 +199,7 @@ async def test_harness_switch_keeps_older_projected_turn_evidence_readable(
             reader,
             AGENT,
             entry,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             None,
         )
         assert rendered["reply"] == "claude answer"

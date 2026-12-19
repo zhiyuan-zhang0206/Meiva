@@ -2,8 +2,8 @@
 # Read-only verification for registered private production files.
 #
 # The shell reads the manifest, the checked tree and the durable git sources, and hands what it
-# found to `verdicts` and `report`. `main` takes the process home from its caller, the operator
-# entry (`__main__.py`), which resolves it unconditionally; the home matters only when the operator
+# found to `verdicts` and `report`. `main` takes the process home from its caller, the user
+# entry (`__main__.py`), which resolves it unconditionally; the home matters only when the user
 # named no root.
 
 from __future__ import annotations
@@ -163,7 +163,7 @@ def _parse_args(argv: Sequence[str] | None) -> CliArgs:
 
 
 # meiva:note
-# The operator command (`python -m ops.private_files verify`) over the home its entry resolved; the
+# The user command (`python -m ops.private_files verify`) over the home its entry resolved; the
 # home matters only when no `--root` was given.
 def main(argv: Sequence[str], *, home: Path) -> int:
     args = _parse_args(argv)

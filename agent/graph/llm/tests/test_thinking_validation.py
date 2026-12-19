@@ -80,7 +80,7 @@ def test_sanitize_fills_missing_thinking_and_preserves_signature() -> None:
 def test_sanitize_logs_signature_for_diagnosis(loguru_records: LogRecords) -> None:
     """The sanitize INFO carries the signature — server-side logs can grep it to
     locate which stream drifted; the drift rate stays observable after the abort
-    is gone (INFO, not WARNING: a routine repair, not an operator alert)."""
+    is gone (INFO, not WARNING: a routine repair, not a user alert)."""
     msg = AIMessage(
         content=[
             {"type": "thinking", "signature": "sig-orphan-167", "index": 0},

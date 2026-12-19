@@ -79,7 +79,7 @@ def _accept(writes: HostLocalWrites, key: str, delivery: InboxDelivery) -> int:
     return writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator"),
+            OriginPrincipal("user"),
             OperationKey(key),
             "chat",
             f"Ledger {key}",

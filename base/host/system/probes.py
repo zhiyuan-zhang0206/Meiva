@@ -91,7 +91,7 @@ def browser_incapability(
 
     The single source of truth for the three-prong capability check (display +
     Chrome binary + npx), evaluated in that order. The returned string is
-    operator-facing -- it surfaces in ``meiva status``, the ``meiva start`` /
+    user-facing -- it surfaces in ``meiva status``, the ``meiva start`` /
     watchdog / warmup skip logs, and the RuntimeError the browser daemon raises
     at launch -- so each reason names the fix, not just the missing prong.
 

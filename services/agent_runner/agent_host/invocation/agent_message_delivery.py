@@ -119,7 +119,7 @@ def install_outbox(conn: Connection) -> None:
         ON agent_message_outbox (last_attempt, queue_id) WHERE inbox_id IS NULL
     """)
     # A message no host or external agent can take: moved here with its reason, never retried.
-    # It stays listed until an operator deletes the row.
+    # It stays listed until a user deletes the row.
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS agent_message_dead_letter (
             operation_key TEXT PRIMARY KEY,

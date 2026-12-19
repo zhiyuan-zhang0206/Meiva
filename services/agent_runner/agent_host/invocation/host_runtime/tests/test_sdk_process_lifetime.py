@@ -68,7 +68,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.calle
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
     QuotaTransition,
@@ -149,7 +149,7 @@ def _host(home: Path, *, timeout_s: float = 0) -> HostLocalWrites:
     _ = writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:00000000-0000-4000-9000-00000000f01a"),
             "chat",
             "request",
@@ -798,7 +798,7 @@ async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: 
     transition = QuotaTransition(
         from_harness=Harness.CLAUDE_CODE,
         to_harness=Harness.CODEX,
-        reason="the operator requested a harness switch",
+        reason="the user requested a harness switch",
         decided_at=_NOW,
         wake=True,
     )

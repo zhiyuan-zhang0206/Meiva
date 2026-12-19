@@ -41,7 +41,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     QuotaTransition,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
@@ -204,7 +204,7 @@ def _chat(writes: HostLocalWrites, text: str, delivery: object | None = None) ->
     return writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey(f"node-send-v2:{text}"),
             "chat",
             text,

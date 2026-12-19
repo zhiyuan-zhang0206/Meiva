@@ -648,7 +648,7 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
     settled, session_id = await restarted.reconcile_agy_turn(
         AGENT,
         first.inbox_id,
-        operator=f"operator:{CLUSTER}",
+        user=f"user:{CLUSTER}",
         decided_at=datetime(2026, 12, 16, tzinfo=UTC),
     )
     assert settled.status is HostTurnStatus.FAILED

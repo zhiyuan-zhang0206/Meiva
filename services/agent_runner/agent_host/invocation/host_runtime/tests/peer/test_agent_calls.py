@@ -80,8 +80,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls i
     NODE_CALLER,
     AgentPeerCalls,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
-    OperatorRelay,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
+    UserRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provider_settings import (
     resolve_target_machine,
@@ -562,7 +562,7 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
         assert parent_facts[0].receipt.principal.value == f"agent:{_CHILD_ONE}"
 
 
-async def test_cross_machine_operator_relay_rolls_up_remote_hidden_worker(
+async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
     tmp_path: Path,
 ) -> None:
     running, finish = asyncio.Event(), asyncio.Event()
@@ -596,7 +596,7 @@ async def test_cross_machine_operator_relay_rolls_up_remote_hidden_worker(
         async def unused(*_args: object) -> tuple[int, bytes, str]:
             raise AssertionError("Live roster must use the read-only activity path")
 
-        relay = OperatorRelay(
+        relay = UserRelay(
             mini.writes,
             unused,
             lambda: (AGENT,),

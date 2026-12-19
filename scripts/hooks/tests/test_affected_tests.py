@@ -117,7 +117,7 @@ def test_an_unknown_base_is_reported_not_swallowed(tmp_path: Path) -> None:
         merge_base(repo, "no-such-ref", {})
 
 
-def test_the_children_do_not_inherit_the_operators_meiva_environment() -> None:
+def test_the_children_do_not_inherit_the_users_meiva_environment() -> None:
     parent = {"MEIVA_HOME": "/operator/home", "HOME": "/operator", "PATH": "/bin"}
     assert child_environment(parent) == {"HOME": "/operator", "PATH": "/bin"}
 

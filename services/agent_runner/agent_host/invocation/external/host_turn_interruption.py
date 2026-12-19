@@ -44,7 +44,7 @@ class AgyTurnInterruption(BaseModel):
     inbox_id: int = Field(gt=0)
     operation_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     receipt_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
-    operator: str = Field(pattern=r"^operator:\S+$", max_length=256)
+    user: str = Field(pattern=r"^user:\S+$", max_length=256)
     decision: Literal["interrupt_without_replay"]
     decided_at: AwareDatetime
     isolation_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -79,7 +79,7 @@ def dry_run_unknown_agy_turn(
     with writes.local_turn_transaction(
         interruption.agent,
         write=False,
-        authorize=lambda _: _require_operator(interruption, writes.node.cluster_id),
+        authorize=lambda _: _require_user(interruption, writes.node.cluster_id),
     ) as (conn, state):
         current, _ = _validate_interruption(
             conn,
@@ -99,7 +99,7 @@ def interrupt_unknown_agy_turn(
     with writes.local_turn_transaction(
         interruption.agent,
         write=True,
-        authorize=lambda _: _require_operator(interruption, writes.node.cluster_id),
+        authorize=lambda _: _require_user(interruption, writes.node.cluster_id),
     ) as (conn, state):
         current, has_writer = _validate_interruption(
             conn,
@@ -127,9 +127,9 @@ def interrupt_unknown_agy_turn(
         return terminal
 
 
-def _require_operator(interruption: AgyTurnInterruption, cluster: str) -> None:
-    if interruption.operator != f"operator:{cluster}":
-        raise ValueError("Antigravity interruption requires this cluster's operator")
+def _require_user(interruption: AgyTurnInterruption, cluster: str) -> None:
+    if interruption.user != f"user:{cluster}":
+        raise ValueError("Antigravity interruption requires this cluster's user")
 
 
 def _require_writer_session_continuity(
@@ -229,7 +229,7 @@ def prepare_agy_interruption(
     agent: UUID,
     inbox_id: int,
     *,
-    operator: str,
+    user: str,
     decided_at: datetime,
     session_id: str | None,
 ) -> tuple[AgyTurnInterruption, str]:
@@ -265,7 +265,7 @@ def prepare_agy_interruption(
             inbox_id=current.inbox_id,
             operation_id=current.inbox_operation_id,
             receipt_digest=current.receipt_digest,
-            operator=operator,
+            user=user,
             decision="interrupt_without_replay",
             decided_at=decided_at,
             isolation_sha256=digest,

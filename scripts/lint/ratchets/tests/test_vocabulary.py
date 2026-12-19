@@ -1,5 +1,5 @@
 # meiva:note
-# Locks `scripts/lint/ratchets/vocabulary.py`: retired names for a cluster host only shrink.
+# Locks `scripts/lint/ratchets/vocabulary.py`: retired names may only shrink.
 # meiva:link docs/conventions/architecture/vocabulary.md
 
 from __future__ import annotations

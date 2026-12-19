@@ -78,7 +78,7 @@ class FatalProviderError(Exception):
         # True when the rejection was the context window being exceeded (the
         # classifier's `context_overflow` predicate). The one permanent
         # failure requiring an explicit compaction; preserve the classification
-        # for diagnostics and the suggested operator action.
+        # for diagnostics and the suggested user action.
         self.context_overflow = context_overflow
 
 

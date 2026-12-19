@@ -30,7 +30,7 @@ _LEAKED = "mutated-sentinel-value"
 
 
 def _write_leak_package(tmp_path: Path) -> Path:
-    """A package whose conftest leaks the operator secret for the whole session."""
+    """A package whose conftest leaks the user secret for the whole session."""
     pkg = tmp_path / "leaky_e2e"
     pkg.mkdir()
     (pkg / "__init__.py").write_text("", encoding="utf-8")
@@ -46,7 +46,7 @@ def _write_leak_package(tmp_path: Path) -> Path:
         "# persists past every package boundary — the class of leak the sentinels\n"
         "# exist to catch.\n"
         '@pytest.fixture(scope="session", autouse=True)\n'
-        "def _leak_operator_secret():\n"
+        "def _leak_user_secret():\n"
         '    os.environ["MEIVA_GATEWAY_URL"] = "mutated-sentinel-value"\n',
         encoding="utf-8",
     )

@@ -18,26 +18,26 @@ from base.agents.incarnation.host_sdk import (
     HostSDKRequest,
     HostSDKResult,
 )
-from base.api_contracts.web.operator_capability import OperatorAction
+from base.api_contracts.web.user_capability import UserAction
 
 from ..callers import (
     AgentCaller,
     ExternalCaller,
-    OperatorAuthorize,
-    OperatorCaller,
     ScheduleProcessCaller,
+    UserAuthorize,
+    UserCaller,
 )
 from ..mcp_caller import McpCallerRule, validate_mcp_caller_query
 
 type _SdkOutcome = HostSDKResult | HostSDKRefusal
 type _Grant = str | tuple[str, ...]
 type JSONAnswer = tuple[int, bytes, str]
-type OperatorPlacement = Literal["local", "current", "routed", "scoped"]
-type OperatorRequirement = Literal["relay", "delivery"]
-type OperatorCall = Callable[..., Awaitable[JSONAnswer]]
+type UserPlacement = Literal["local", "current", "routed", "scoped"]
+type UserRequirement = Literal["relay", "delivery"]
+type UserCall = Callable[..., Awaitable[JSONAnswer]]
 
-# The one route that serves the operator rows without a host-local path.
-OPERATOR_SCOPED_PATH = "/host-local/operator-scoped"
+# The one route that serves the user rows without a host-local path.
+USER_SCOPED_PATH = "/host-local/user-scoped"
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,13 +89,13 @@ class McpBinding:
 
 
 @dataclass(frozen=True, slots=True)
-class OperatorBinding:
+class UserBinding:
     request: type[BaseModel]
-    call: OperatorCall
-    placement: OperatorPlacement
-    action: OperatorAction | None = None
+    call: UserCall
+    placement: UserPlacement
+    action: UserAction | None = None
     local_path: str | None = None
-    requires: OperatorRequirement | None = None
+    requires: UserRequirement | None = None
     local_request: type[BaseModel] | None = None
 
 
@@ -105,7 +105,7 @@ class OperationBinding:
     description: str
     sdk: SdkBinding | None = None
     mcp: McpBinding | None = None
-    operator: OperatorBinding | None = None
+    user: UserBinding | None = None
     family: str = ""
 
 
@@ -116,12 +116,12 @@ class OperationTable:
     def __post_init__(self) -> None:
         keys: set[str] = set()
         requests: set[type[BaseModel]] = set()
-        operator_actions: set[str] = set()
-        operator_paths: set[str] = set()
+        user_actions: set[str] = set()
+        user_route_paths: set[str] = set()
         for operation in self.rows:
             _validate_row(operation, keys, requests)
-            if operation.operator is not None:
-                _validate_operator(operation, operator_actions, operator_paths)
+            if operation.user is not None:
+                _validate_user(operation, user_actions, user_route_paths)
 
     def __iter__(self) -> Iterator[OperationBinding]:
         return iter(self.rows)
@@ -133,10 +133,10 @@ class OperationTable:
                 bindings[operation.key] = (operation, operation.mcp)
         return bindings
 
-    def operator_bindings(self) -> dict[str, tuple[OperationBinding, OperatorBinding]]:
-        bindings: dict[str, tuple[OperationBinding, OperatorBinding]] = {}
+    def user_bindings(self) -> dict[str, tuple[OperationBinding, UserBinding]]:
+        bindings: dict[str, tuple[OperationBinding, UserBinding]] = {}
         for operation in self.rows:
-            binding = operation.operator
+            binding = operation.user
             if binding is not None and binding.action is not None:
                 bindings[binding.action] = (operation, binding)
         return bindings
@@ -150,7 +150,7 @@ def _validate_row(
     if operation.key in keys:
         raise ValueError(f"Duplicate capability operation: {operation.key}")
     keys.add(operation.key)
-    if operation.sdk is None and operation.mcp is None and operation.operator is None:
+    if operation.sdk is None and operation.mcp is None and operation.user is None:
         raise ValueError(f"Capability operation {operation.key} has no binding")
     if operation.sdk is not None:
         if operation.sdk.request in requests:
@@ -160,26 +160,26 @@ def _validate_row(
         validate_mcp_caller_query(operation.key, operation.mcp.query, operation.mcp.caller)
 
 
-def _validate_operator(
+def _validate_user(
     operation: OperationBinding,
     actions: set[str],
     paths: set[str],
 ) -> None:
-    binding = operation.operator
+    binding = operation.user
     if binding is None:
         return
     if binding.action is not None:
         if binding.action in actions:
-            raise ValueError(f"Duplicate operator action binding: {binding.action}")
+            raise ValueError(f"Duplicate user action binding: {binding.action}")
         actions.add(binding.action)
     if binding.local_path is not None:
         if binding.local_path in paths:
-            raise ValueError(f"Duplicate operator route binding: {binding.local_path}")
+            raise ValueError(f"Duplicate user route binding: {binding.local_path}")
         paths.add(binding.local_path)
     if binding.placement != "scoped" and binding.local_path is None:
-        raise ValueError(f"Operator operation {operation.key} needs a host-local route path")
+        raise ValueError(f"User operation {operation.key} needs a host-local route path")
     if binding.local_request is not None and binding.local_path is None:
-        raise ValueError(f"Operator operation {operation.key} narrows a route contract without one")
+        raise ValueError(f"User operation {operation.key} narrows a route contract without one")
 
 
 def _grant_label(grant: _Grant | Callable[..., _Grant | None] | None) -> str:
@@ -280,27 +280,27 @@ def mcp_binding[Query: BaseModel, Result: BaseModel](
     )
 
 
-def operator_binding[Request: BaseModel](
+def user_binding[Request: BaseModel](
     request: type[Request],
     *,
     call: Callable[..., Awaitable[JSONAnswer]],
-    placement: OperatorPlacement,
-    action: OperatorAction | None = None,
+    placement: UserPlacement,
+    action: UserAction | None = None,
     local_path: str | None = None,
-    requires: OperatorRequirement | None = None,
+    requires: UserRequirement | None = None,
     local_request: type[BaseModel] | None = None,
-) -> OperatorBinding:
+) -> UserBinding:
     async def dispatch(
         service: object,
-        caller: OperatorCaller,
+        caller: UserCaller,
         raw: BaseModel,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         if not isinstance(raw, request):
-            raise TypeError(f"Operator request {type(raw).__name__} is not {request.__name__}")
+            raise TypeError(f"User request {type(raw).__name__} is not {request.__name__}")
         return await call(service, caller, raw, authorize)
 
-    return OperatorBinding(
+    return UserBinding(
         request=request,
         call=dispatch,
         placement=placement,

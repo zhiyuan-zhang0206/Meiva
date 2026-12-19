@@ -107,12 +107,12 @@ LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0:0:0:0:0:0:0:1"})
 
 
 class FirewallVerdict(StrEnum):
-    """What the audit found. Only `RULES_MISSING` asks the operator for anything.
+    """What the audit found. Only `RULES_MISSING` asks the user for anything.
 
     The four quiet verdicts are not one "OK" value because they are quiet for
     different reasons, and a caller explaining an off-box reachability failure
     needs to tell them apart: `FIREWALL_OFF` *rules the firewall out* as the
-    cause and redirects the operator to the address configuration, which a bare
+    cause and redirects the user to the address configuration, which a bare
     boolean could not do.
     """
 
@@ -133,7 +133,7 @@ class FirewallAudit:
     missing: tuple[Path, ...] = ()
 
     @property
-    def needs_operator(self) -> bool:
+    def needs_user(self) -> bool:
         return self.verdict is FirewallVerdict.RULES_MISSING
 
     def repair_commands(self) -> tuple[str, ...]:
@@ -220,12 +220,12 @@ def _covered(binary: Path, rules: dict[str, bool]) -> bool:
     and the paths Meiva resolves are layers of symlink over a versioned target:
     `$(brew --prefix pgbouncer)/bin/pgbouncer` is the stable
     `/opt/homebrew/opt/pgbouncer/…` symlink onto a versioned Cellar path, and
-    `.venv/bin/python` is a symlink onto the uv interpreter. An operator (or
+    `.venv/bin/python` is a symlink onto the uv interpreter. A user (or
     this repo's own older runbook text) adds whichever form they had in hand.
 
     Accepting either is the asymmetry worth choosing deliberately. A false *alarm*
     is expensive — it prints a scary block on a host that is fine, on every
-    `meiva start`, until an operator learns to ignore this step, at which point the
+    `meiva start`, until a user learns to ignore this step, at which point the
     real occurrence is invisible too. A false *silence* costs one off-box
     reachability failure, which `meiva firewall status` diagnoses with this same
     audit. So when the evidence is ambiguous, stay quiet.
@@ -292,9 +292,9 @@ class ManifestEntry:
     Meiva-managed path is version-stamped (`Cellar/pgbouncer/1.25.1/`,
     `runtime/pg/17.11.0/`, `uv/python/cpython-3.12.12-.../`). ``machine`` filters
     the entry to one machine (the configured machine name, e.g. "my-mac");
-    None applies to every macOS host. ``purpose`` is operator-facing context for
+    None applies to every macOS host. ``purpose`` is user-facing context for
     why the binary accepts inbound traffic. The filter exists for user
-    applications an operator decided to allow inbound on a specific machine —
+    applications a user decided to allow inbound on a specific machine —
     Meiva's own stack is unfiltered.
     """
 
@@ -373,7 +373,7 @@ FIREWALL_MANIFEST: tuple[ManifestEntry, ...] = (
         ("/opt/homebrew/bin/adb",),
         "Accepts Android Debug Bridge connections",
     ),
-    # (An operator can add machine-scoped entries for their own apps; see the
+    # (A user can add machine-scoped entries for their own apps; see the
     # ManifestEntry.machine filter above.)
 )
 
@@ -384,7 +384,7 @@ def _machine_name(configured: str | None, *, host: Host) -> str:
     the ``configured`` name (``MEIVA_MACHINE_NAME``, None when unset) is the
     authoritative source. When it is unset the host is not yet a configured Meiva
     unit, so fall back to the normalized ComputerName, then the bare hostname —
-    a fresh machine can still be matched by an operator who names entries after
+    a fresh machine can still be matched by a user who names entries after
     either.
     """
     if configured:

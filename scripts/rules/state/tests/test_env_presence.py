@@ -99,7 +99,7 @@ def test_the_cli_judges_the_tracked_files_and_honours_the_policy(
 ) -> None:
     policy = (
         '[sections.env-presence]\nfiles = "reasons"\n\n'
-        '[env-presence.files]\n"lib/exempt.py" = "probes a variable an operator sets empty on purpose"\n'
+        '[env-presence.files]\n"lib/exempt.py" = "probes a variable a user sets empty on purpose"\n'
     )
     presence = 'import os\nif "X" in os.environ:\n    pass\n'
     root = _repo(

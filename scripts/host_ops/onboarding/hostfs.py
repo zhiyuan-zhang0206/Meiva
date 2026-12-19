@@ -15,7 +15,7 @@ _DEFAULTED = re.compile(r"\$\{(\w+):-([^}]*)\}")
 
 
 # meiva:note
-# This program runs on the machine being operated on, not on the operator's: a
+# This program runs on the machine being operated on, not on the user's: a
 # credential path means nothing anywhere else. The request arrives as a literal
 # appended to this source, so no secret reaches an argv (visible in `ps`) or a
 # temporary file, and one request is one process.

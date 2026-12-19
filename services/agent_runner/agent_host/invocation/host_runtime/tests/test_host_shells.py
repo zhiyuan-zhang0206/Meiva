@@ -39,11 +39,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifec
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
-    OperatorActivity,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
+    UserActivity,
     WorkerIdentity,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
     LiveOperations,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import (
@@ -159,7 +159,7 @@ def _host(home: Path, waker: _WakeRecorder) -> HostLocalWrites:
     _ = writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:0190a000-0000-4a2f-8180-4641140eeb2e"),
             "chat",
             "initial turn",
@@ -301,7 +301,7 @@ def _wire_shell_capabilities(
     )
 
 
-async def _assert_activity_shell_count(activity: OperatorActivity, expected: int) -> None:
+async def _assert_activity_shell_count(activity: UserActivity, expected: int) -> None:
     row = await activity.read(
         AGENT,
         LiveOperations(submit=True, stop=True),
@@ -324,7 +324,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
     writes = _host(home, waker)
     shells = _make_shells(writes, home, clock)
 
-    activity = OperatorActivity(
+    activity = UserActivity(
         writes,
         {AGENT: Harness.MEIVA},
         None,

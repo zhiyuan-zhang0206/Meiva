@@ -9,7 +9,7 @@
 # `base.paths.home.resolve_meiva_home` (`$MEIVA_HOME`, else `~/.meiva`, which builds no Settings);
 # the child process these tests run does the same and hands it to `pool_ops`. `pool_dir()` is
 # a write path (git commit + push to the pool), so the
-# default-home cases run under a fake HOME: nothing here can touch the operator's real `~/.meiva`.
+# default-home cases run under a fake HOME: nothing here can touch the user's real `~/.meiva`.
 #
 # Runs `pool_ops.py` in a subprocess with a from-scratch environment (like
 # `test_meiva_memory_steward_guard.py`'s `env = os.environ.copy()` pattern): the scripts run as

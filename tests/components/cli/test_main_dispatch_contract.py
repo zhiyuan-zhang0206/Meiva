@@ -24,7 +24,7 @@ def _declares_exempt_gate(node: ast.AST) -> bool:
 
 
 # meiva:note
-# The exempt gate skips the cluster's code-version minimum. Its one holder was the CLI's operator
+# The exempt gate skips the cluster's code-version minimum. Its one holder was the CLI's user
 # database factory, retired with the data plane, so no production entry may declare one now; a new
 # holder is a decision to make in review, not a line to add here.
 def test_no_production_entry_declares_exempt_admission() -> None:

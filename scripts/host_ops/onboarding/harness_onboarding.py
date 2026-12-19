@@ -318,7 +318,7 @@ def reach_agent_path(
 ) -> tuple[str, str]:
     # meiva:note
     # A user-local install is only useful where a service looks: link it into /usr/local/bin
-    # when that is writable, otherwise return the exact command an operator must run.
+    # when that is writable, otherwise return the exact command a user must run.
     # meiva:link scripts/host_ops/docs/harness-onboarding.md
     if agent_sees(host, harness.cli):
         return "", ""

@@ -104,7 +104,7 @@ def wrap_scoped_commands(
         if call.action != "commands":
             return await base(body)
         if call.values.get("agent") != str(call.agent):
-            return _json(400, {"error": "operator request targets a different Agent"})
+            return _json(400, {"error": "user request targets a different Agent"})
         if resolve_external is not None and await asyncio.to_thread(
             resolve_external, str(call.agent)
         ):

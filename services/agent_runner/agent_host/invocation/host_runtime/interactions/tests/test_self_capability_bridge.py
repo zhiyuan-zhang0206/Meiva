@@ -112,7 +112,7 @@ async def test_bridge_self_rows_refuse_disagreed_unknown_and_ordinary_callers(
             assert "own runtime" in str(ordinary["content"]), name
         refused = await _call(client, "register_agent", {"label": "must not register"})
         assert refused["isError"] is True
-        assert "operator before connecting" in str(refused["content"])
+        assert "user before connecting" in str(refused["content"])
         assert state() == before
 
 
@@ -193,7 +193,7 @@ async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path)
         )
         registered = _OBJ.validate_python(_OBJ.validate_json(response.content)["result"])
         assert registered["isError"] is True
-        assert "operator before connecting" in str(registered["content"])
+        assert "user before connecting" in str(registered["content"])
 
 
 async def test_record_free_self_rows_questions_and_steps(tmp_path: Path) -> None:

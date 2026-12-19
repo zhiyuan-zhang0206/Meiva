@@ -11,7 +11,7 @@ exports = ["analysis", "branch_protection.py", "ensure_sdk_surface_installed_con
 "where_used.py" = ["analysis"]
 
 [external]
-"module_moves.py" = "imports the old and new module names the operator passes on the command line"
+"module_moves.py" = "imports the old and new module names the user passes on the command line"
 
 [dynamic-attrs]
 "module_moves.py" = "checks that every name a module-move map references exists on the moved module; the names are the data being audited"
@@ -28,9 +28,9 @@ exports = ["analysis", "branch_protection.py", "ensure_sdk_surface_installed_con
 [purity]
 "." = "strict"
 "branch_protection.py" = { mode = "off", why = "the command line shell: it runs the read-only gh API calls the audit needs (naming the branch as a URL segment), then prints the verdict; which checks the gate must carry and how a GitHub payload differs from it are in analysis/protection.py" }
-"ensure_sdk_surface_installed_context_census.py" = { mode = "off", why = "the command line shell: it walks and parses the Python sources of the checkout the operator names and prints how each `ensure_sdk_surface_installed` call site gets its context; which sites are unbound is the whole of its decision, and its `BOUND_REASONS` table is data the reviewer reads" }
-"call_sites.py" = { mode = "off", why = "the command line shell: it walks and reads the Python sources of the checkout the operator names and prints the findings; what a spec means, which argument supplies a parameter and how a report reads are in analysis/calls.py" }
-"impact_census.py" = { mode = "off", why = "the command line shell: it builds the impact graph and the timing model of the checkout the operator names through the CI test-selection loaders, and prints the numbers; which source files every test reaches, which inputs nothing bounds and which tests pull them in are in analysis/reach.py" }
-"input_closures.py" = { mode = "off", why = "the command line shell: it lists the files of the checkout the operator names, runs the selector's read of that tree, and writes the closures or the file durations to the path it is given" }
-"module_moves.py" = { mode = "off", why = "the command line shell: it reads the tracked text of the checkout the operator names (skipping frozen history, itself, symlinked contents and binaries), imports the new module to see which names it carries, and prints the findings; which lines still name the old path and which names a caller uses are in analysis/moves.py" }
-"where_used.py" = { mode = "off", why = "the command line shell: it reads the checkout the operator names (tracked and unignored untracked text, skipping symlinks and the regenerated .test_durations), normalizes an absolute target to a checkout-relative path and prints the result; which references exist is analysis/references.py and which group each falls in, and how a report reads, is analysis/report.py" }
+"ensure_sdk_surface_installed_context_census.py" = { mode = "off", why = "the command line shell: it walks and parses the Python sources of the checkout the user names and prints how each `ensure_sdk_surface_installed` call site gets its context; which sites are unbound is the whole of its decision, and its `BOUND_REASONS` table is data the reviewer reads" }
+"call_sites.py" = { mode = "off", why = "the command line shell: it walks and reads the Python sources of the checkout the user names and prints the findings; what a spec means, which argument supplies a parameter and how a report reads are in analysis/calls.py" }
+"impact_census.py" = { mode = "off", why = "the command line shell: it builds the impact graph and the timing model of the checkout the user names through the CI test-selection loaders, and prints the numbers; which source files every test reaches, which inputs nothing bounds and which tests pull them in are in analysis/reach.py" }
+"input_closures.py" = { mode = "off", why = "the command line shell: it lists the files of the checkout the user names, runs the selector's read of that tree, and writes the closures or the file durations to the path it is given" }
+"module_moves.py" = { mode = "off", why = "the command line shell: it reads the tracked text of the checkout the user names (skipping frozen history, itself, symlinked contents and binaries), imports the new module to see which names it carries, and prints the findings; which lines still name the old path and which names a caller uses are in analysis/moves.py" }
+"where_used.py" = { mode = "off", why = "the command line shell: it reads the checkout the user names (tracked and unignored untracked text, skipping symlinks and the regenerated .test_durations), normalizes an absolute target to a checkout-relative path and prints the result; which references exist is analysis/references.py and which group each falls in, and how a report reads, is analysis/report.py" }

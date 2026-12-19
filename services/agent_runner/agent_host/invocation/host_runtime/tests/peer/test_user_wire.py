@@ -39,8 +39,8 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
-    OperatorSubmit,
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    UserSubmit,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
@@ -50,23 +50,23 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage
     HostUsageLedgerService,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import PeerDirectory
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
-    OperatorActivity,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
+    UserActivity,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
-    OperatorRelay,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
+    UserRelay,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
-    OPERATOR_AGENTS_PATH,
-    OPERATOR_DIRECTORY_PATH,
-    OPERATOR_PEER_PATH,
-    OPERATOR_ROSTER_PATH,
-    LiveOperatorAgent,
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
+    USER_AGENTS_PATH,
+    USER_DIRECTORY_PATH,
+    USER_PEER_PATH,
+    USER_ROSTER_PATH,
+    LiveUserAgent,
     PeerDirectoryRequest,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
-    local_operator_routes,
+    local_user_routes,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -118,7 +118,7 @@ def _build_remote_host_relay(
     *,
     harness: Harness = Harness.CLAUDE_CODE,
     context_usage: Callable[[UUID], ContextUsage | None] | None = None,
-) -> tuple[LocalRoutes, OperatorRelay]:
+) -> tuple[LocalRoutes, UserRelay]:
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     prices = PriceBook(load_archive(), {})
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
@@ -126,7 +126,7 @@ def _build_remote_host_relay(
             conn,
             [
                 StepItemIn(title="Collect metrics", status="done"),
-                StepItemIn(title="Waiting for operator approval to deploy", status="in_progress"),
+                StepItemIn(title="Waiting for user approval to deploy", status="in_progress"),
             ],
             goal="Collect metrics and deploy after approval",
             now=_NOW,
@@ -178,7 +178,7 @@ def _build_remote_host_relay(
         writes_b,
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: harness},
-        OriginPrincipal(f"operator:{writes_b.node.cluster_id}"),
+        OriginPrincipal(f"user:{writes_b.node.cluster_id}"),
         projection=ProjectionReader(writes_b, now=lambda: _NOW),
         aliases=LegacyAgentAliases({405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
         steps=HostSteps(writes_b, lambda: _NOW),
@@ -187,7 +187,7 @@ def _build_remote_host_relay(
             agent, hours=hours, authorize=authorize
         ),
     )
-    activity_b = OperatorActivity(
+    activity_b = UserActivity(
         writes_b,
         {_RELAY_AGENT: harness},
         None,
@@ -197,9 +197,9 @@ def _build_remote_host_relay(
         lambda _: 0,
         context_usage=context_usage,
     )
-    return routes_b, OperatorRelay(
+    return routes_b, UserRelay(
         writes_b,
-        routes_b.apply_operator,
+        routes_b.apply_user,
         lambda: (_RELAY_AGENT,),
         None,
         lambda: _NOW,
@@ -225,11 +225,11 @@ def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
         "node": "mini",
         "capabilities": {"submit": True, "stop": True},
     }
-    current = LiveOperatorAgent.model_validate_json(canonical_json(row))
+    current = LiveUserAgent.model_validate_json(canonical_json(row))
     assert "host_model" not in current.model_dump(mode="json")
 
     facts = {"model": "gpt-5.6", "reasoning_effort": None}
-    current = LiveOperatorAgent.model_validate_json(canonical_json({**row, "host_model": facts}))
+    current = LiveUserAgent.model_validate_json(canonical_json({**row, "host_model": facts}))
     assert current.model_dump(mode="json")["host_model"] == facts
     for invalid in (
         {"model": "gpt-5.6"},
@@ -237,17 +237,15 @@ def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
         {**facts, "credential": "not-display-metadata"},
     ):
         with pytest.raises(ValidationError):
-            _ = LiveOperatorAgent.model_validate_json(
-                canonical_json({**row, "host_model": invalid})
-            )
+            _ = LiveUserAgent.model_validate_json(canonical_json({**row, "host_model": invalid}))
 
 
-async def _serve_peer(relay: OperatorRelay, request: httpx.Request) -> tuple[int, bytes, str]:
+async def _serve_peer(relay: UserRelay, request: httpx.Request) -> tuple[int, bytes, str]:
     handlers = {
-        OPERATOR_PEER_PATH: relay.receive,
-        OPERATOR_DIRECTORY_PATH: relay.receive_directory,
-        OPERATOR_ROSTER_PATH: relay.receive_roster,
-        OPERATOR_AGENTS_PATH: relay.receive_agents,
+        USER_PEER_PATH: relay.receive,
+        USER_DIRECTORY_PATH: relay.receive_directory,
+        USER_ROSTER_PATH: relay.receive_roster,
+        USER_AGENTS_PATH: relay.receive_agents,
     }
     return await handlers[request.url.path](request.content)
 
@@ -266,7 +264,7 @@ async def _relay_http(
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == OPERATOR_ROSTER_PATH and legacy_live_roster is not None:
+        if request.url.path == USER_ROSTER_PATH and legacy_live_roster is not None:
             return httpx.Response(200, stream=httpx.ByteStream(legacy_live_roster))
         status, body, content_type = await _serve_peer(relay_b, request)
         return httpx.Response(
@@ -282,18 +280,18 @@ async def _relay_http(
             writes_a,
             HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
             {},
-            OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
+            OriginPrincipal(f"user:{writes_a.node.cluster_id}"),
             projection=ProjectionReader(writes_a, now=lambda: _NOW),
         )
-        activity_a = OperatorActivity(
+        activity_a = UserActivity(
             writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0, context_usage=context_usage
         )
         directory = PeerDirectory(exchange, "air", frozenset({"mini"}))
         if stale_home is not None:
             directory.homes[_RELAY_AGENT] = stale_home
-        relay_a = OperatorRelay(
+        relay_a = UserRelay(
             writes_a,
-            routes_a.apply_operator,
+            routes_a.apply_user,
             tuple,
             exchange,
             lambda: _NOW,
@@ -303,7 +301,7 @@ async def _relay_http(
             directory=directory,
         )
         token = "t" * 40
-        handlers_a = local_operator_routes(routes_a, None, relay_a)
+        handlers_a = local_user_routes(routes_a, None, relay_a)
         if routes_out is not None:
             routes_out.update(handlers_a)
         app = create_browser_app(
@@ -397,7 +395,7 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
         assert snap.goal == "Collect metrics and deploy after approval"
         assert [step.title for step in snap.steps] == [
             "Collect metrics",
-            "Waiting for operator approval to deploy",
+            "Waiting for user approval to deploy",
         ]
         assert snap.steps[1].status == "in_progress"
         assert snap.updated_at == _NOW
@@ -409,7 +407,7 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
 
 
 # meiva:note
-# The operator names only the agent: the ingress host finds the owning node in the peer directory,
+# The user names only the agent: the ingress host finds the owning node in the peer directory,
 # whether it asks the peers first or already holds the route (the CLI's `meiva agents questions`
 # and `answer`).
 @pytest.mark.parametrize(
@@ -436,7 +434,7 @@ async def test_cross_node_questions_are_relayed_to_the_owning_node(
             _JSON_OBJ.validate_json(timeline.content)["entries"]
         )
         (reply,) = entries
-        assert reply["input_source"] == "operator"
+        assert reply["input_source"] == "user"
         assert reply["input"] == 'Re: question #1 "Ship it?"\n\nAnswer: yes'
         after = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
         assert _JSON_OBJ.validate_json(after.content)["open"] == []
@@ -464,7 +462,7 @@ async def test_turn_repair_and_configure_are_relayed_to_the_owning_node(tmp_path
 
 # meiva:note
 # `meiva agents ls` reads `GET /api/agents` on one node and lists the whole cluster: each peer's
-# own roster rows arrive through `/host-local/operator-peer-agents`, each naming its node, and a
+# own roster rows arrive through `/host-local/user-peer-agents`, each naming its node, and a
 # peer that does not answer for itself is named in `incomplete_nodes`, never silently left out.
 async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path: Path) -> None:
     async with _relay_http(tmp_path, peers=frozenset({"mini", "ghost"})) as http:
@@ -516,7 +514,7 @@ async def test_peer_inventory_skips_only_the_bad_row_from_a_responding_host(
     second = {**first, "agent": "0190a000-0000-7000-8000-000000000306", "alias": 306}
 
     def respond(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == OPERATOR_AGENTS_PATH
+        assert request.url.path == USER_AGENTS_PATH
         reply = canonical_json(
             {"node": node, "agents": [first, {**first, "display_to_user": "no"}, second]}
         )
@@ -541,7 +539,7 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
     routes_b = replace(
         routes_b, writes=writes, questions=replace(routes_b.questions, writes=writes)
     )
-    handlers = local_operator_routes(routes_b, None, relay_b)
+    handlers = local_user_routes(routes_b, None, relay_b)
     body = canonical_json({"agent": str(_RELAY_AGENT)})
     status, raw, _ = await handlers["POST", "/host-local/questions"](body)
     assert status == 200
@@ -576,11 +574,11 @@ async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -
         writes_a,
         HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CLAUDE_CODE},
-        OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
+        OriginPrincipal(f"user:{writes_a.node.cluster_id}"),
         projection=ProjectionReader(writes_a, now=lambda: _NOW),
         questions=HostQuestions(writes_a, lambda: _NOW),
     )
-    handlers = local_operator_routes(routes_a, None, None)
+    handlers = local_user_routes(routes_a, None, None)
     body = canonical_json({"agent": str(_RELAY_AGENT)})
     status, raw, _ = await handlers["POST", "/host-local/questions"](body)
     assert (status, _JSON_OBJ.validate_json(raw)) == (
@@ -623,16 +621,16 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         writes_b,
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CODEX},
-        OriginPrincipal(f"operator:{writes_b.node.cluster_id}"),
+        OriginPrincipal(f"user:{writes_b.node.cluster_id}"),
         projection=ProjectionReader(writes_b, now=lambda: _NOW),
         commands=HostCommands(home=remote_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
     )
-    activity_b = OperatorActivity(
+    activity_b = UserActivity(
         writes_b, {_RELAY_AGENT: Harness.CODEX}, None, _no_schedules, {}, {}, lambda _: 0
     )
-    relay_b = OperatorRelay(
+    relay_b = UserRelay(
         writes_b,
-        routes_b.apply_operator,
+        routes_b.apply_user,
         lambda: (_RELAY_AGENT,),
         None,
         lambda: _NOW,
@@ -662,14 +660,14 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             writes_a,
             HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
             {},
-            OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
+            OriginPrincipal(f"user:{writes_a.node.cluster_id}"),
             projection=ProjectionReader(writes_a, now=lambda: _NOW),
             commands=HostCommands(home=local_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
         )
-        activity_a = OperatorActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
-        relay_a = OperatorRelay(
+        activity_a = UserActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
+        relay_a = UserRelay(
             writes_a,
-            routes_a.apply_operator,
+            routes_a.apply_user,
             tuple,
             exchange_a,
             lambda: _NOW,
@@ -679,7 +677,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             directory=PeerDirectory(exchange_a, "air", frozenset({"mini"}), retry_after_s=0),
         )
         token = "t" * 40
-        host_routes_a = local_operator_routes(routes_a, None, relay_a)
+        host_routes_a = local_user_routes(routes_a, None, relay_a)
         app = create_browser_app(
             local_route_caller(host_routes_a),
             gateway_token_digest=hashlib.sha256(token.encode("ascii")).hexdigest(),
@@ -734,7 +732,7 @@ async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> 
         roster_payload = _JSON_OBJ.validate_json(r_roster.content)
         rows = TypeAdapter(list[dict[str, object]]).validate_python(roster_payload["agents"])
         assert len(rows) == 1
-        agent = LiveOperatorAgent.model_validate_json(canonical_json(rows[0]))
+        agent = LiveUserAgent.model_validate_json(canonical_json(rows[0]))
         assert agent.capabilities.activity is True
 
 
@@ -750,16 +748,16 @@ async def test_live_roster_carries_the_agent_context_meter(tmp_path: Path) -> No
     assert rows[0]["context_usage"] == {"used_tokens": 321, "window_tokens": 1000}
 
 
-async def test_operator_compact_command_is_queued_for_an_external_agent(tmp_path: Path) -> None:
+async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Path) -> None:
     writes = _build_node(tmp_path / "node", "mini", host_node="mini")
     routes = LocalRoutes(
         writes,
         HostTurnExecutor(writes, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CODEX},
-        OriginPrincipal(f"operator:{writes.node.cluster_id}"),
+        OriginPrincipal(f"user:{writes.node.cluster_id}"),
         projection=ProjectionReader(writes, now=lambda: _NOW),
     )
-    submission = OperatorSubmit(
+    submission = UserSubmit(
         agent=_RELAY_AGENT, operation_key="compact", content="/compact", delivery=None
     )
     status, raw, _ = await routes.submit(submission.model_dump_json().encode())
@@ -786,7 +784,7 @@ async def test_attached_activity_omits_stop_and_attachment_controls(tmp_path: Pa
         )
     status, body, _ = await relay.live_roster(b"{}")
     assert status == 200
-    (row,) = TypeAdapter(list[LiveOperatorAgent]).validate_python(
+    (row,) = TypeAdapter(list[LiveUserAgent]).validate_python(
         _JSON_OBJ.validate_json(body)["agents"], strict=False
     )
     assert (row.agent, row.harness) == (_RELAY_AGENT, Harness.ANTIGRAVITY)

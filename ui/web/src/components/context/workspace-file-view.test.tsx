@@ -33,7 +33,7 @@ function show(path: string, read: () => Promise<WorkspaceFileResponse>, { lineRa
   return renderWithBrowser(
     <WorkspaceFileView
       target={{ path, lineRange }}
-      operator={{ scope: "agent:node:1", choose: vi.fn(), workspace: {
+      user={{ scope: "agent:node:1", choose: vi.fn(), workspace: {
         list: vi.fn(), content: vi.fn(read), file: vi.fn(file ?? (() => Promise.resolve(new Blob(["media"])))),
       } }}
     />,
@@ -100,7 +100,7 @@ describe("WorkspaceFileView", () => {
     const show = (scope: string, sourceItemId: string, content: typeof firstRead) => (
       <WorkspaceFileView key={scope}
         target={{ path: resource, sourceItemId, anchor: "real-heading" }}
-        operator={{ scope, workspace: { list: vi.fn(), file: vi.fn(), content }, choose: vi.fn() }} />
+        user={{ scope, workspace: { list: vi.fn(), file: vi.fn(), content }, choose: vi.fn() }} />
     );
     const view = renderWithBrowser(show("agent-a:node-a:3", "old-reply", firstRead), { wrapper: TestWrapper });
     const firstSignal = firstRead.mock.calls[0][1];

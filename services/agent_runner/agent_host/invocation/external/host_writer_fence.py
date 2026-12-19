@@ -1,7 +1,7 @@
 """Writer isolation: the provider processes that may still write an Agent's turn record.
 
 The host records every provider CLI it opens for an Agent before the turn's input is submitted.
-Before any recovery settles a turn (an operator stop, a shutdown, a provider crash, a daemon
+Before any recovery settles a turn (a user stop, a shutdown, a provider crash, a daemon
 restart), `WriterFence.isolate` reaps every recorded process that is still alive, its descendants
 included, and drops the records of the ones that are gone. A turn settles only once no recorded
 writer survives, so the next turn can resume the session without a second writer.

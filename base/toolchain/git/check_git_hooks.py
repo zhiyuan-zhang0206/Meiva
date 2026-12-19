@@ -104,7 +104,7 @@ def machine_checkouts(home: Path) -> list[Path]:
     # Conventional local checkouts: both dev clones and each home's source tree.
     #
     # Deliberately shallow — a bounded listing of ``home``, never a deep walk,
-    # which would trip macOS TCC prompts on operator machines.
+    # which would trip macOS TCC prompts on user machines.
     candidates = [home / "Meiva", home / "MyMeiva"]
     for directory in sorted(home.glob(".meiva*")):
         candidates.append(directory / "source")

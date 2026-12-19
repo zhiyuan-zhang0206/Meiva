@@ -1,4 +1,4 @@
-"""Configuration, machine identity, helper and host access owned by one operator invocation."""
+"""Configuration, machine identity, helper and host access owned by one user invocation."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ def _new_rng() -> random.Random:
 
 
 # meiva:note
-# The invoking user's session, read once where the operator's command is composed.
+# The invoking user's session, read once where the user's command is composed.
 #
 # A step that wires the user's account (the `~/.local/bin` link, the shell rc file) or
 # asks a person something reads these values, so a test hands in the session it wants.

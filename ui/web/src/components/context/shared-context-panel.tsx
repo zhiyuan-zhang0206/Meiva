@@ -38,7 +38,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
 } & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "onInspectSubagentActivity">) {
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const [browsing, setBrowsing] = useState(false);
-  const operatorScope = `${conversation.agent}:${metadata.node}`;
+  const userScope = `${conversation.agent}:${metadata.node}`;
   const currentFile = conversation.workspaceFile;
   const openWorkspace = conversation.openWorkspaceFile;
   const workspace = conversation.workspace;
@@ -56,7 +56,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const failure = docQuery.error;
   const rejected = failure instanceof ApiError && !failure.retryable;
   const document = rejected ? undefined : docQuery.data;
-  const documentKey = `${operatorScope}:${kind}`;
+  const documentKey = `${userScope}:${kind}`;
   const readingPositions = useRef(new Map<string, number>());
   const trackReadingPosition = useCallback((viewport: HTMLDivElement) => {
     viewport.scrollTop = readingPositions.current.get(documentKey) ?? 0;
@@ -96,24 +96,24 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
         )}
       />
       {!effectiveInspecting && !maximized && !showFiles && (workspace && openWorkspace ? (
-        <HostWorkspacePathBar key={JSON.stringify([operatorScope, currentFile?.path, kind])}
-          workspace={workspace} scope={operatorScope} file={currentFile}
+        <HostWorkspacePathBar key={JSON.stringify([userScope, currentFile?.path, kind])}
+          workspace={workspace} scope={userScope} file={currentFile}
           documentModifiedAt={document?.modified_at} choose={choose} />
       ) : <FixedDocumentPath documentModifiedAt={document?.modified_at} />)}
       <div className={cn(MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
         {workspace && openWorkspace && (
           <div hidden={!showTree} className={cn(showTree && FLEX, MIN_H_0)}>
-            <HostFileTree workspace={workspace} scope={operatorScope} visible={showTree} selected={currentFile?.path} choose={choose} />
+            <HostFileTree workspace={workspace} scope={userScope} visible={showTree} selected={currentFile?.path} choose={choose} />
           </div>
         )}
         {effectiveInspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} onInspectSubagentActivity={onInspectSubagentActivity} /> : (
           <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
             {currentFile && workspace && openWorkspace ? <WorkspaceFileView
-              key={JSON.stringify([operatorScope, currentFile])} target={currentFile}
-              operator={{ workspace, scope: operatorScope, choose }} />
+              key={JSON.stringify([userScope, currentFile])} target={currentFile}
+              user={{ workspace, scope: userScope, choose }} />
               : !showFiles && <ToUserDocumentView key={documentKey} document={document}
                 failure={failure} pending={docQuery.isPending || docQuery.isFetching} onViewportMount={trackReadingPosition}
-                operator={workspace && openWorkspace ? { workspace, scope: operatorScope, base: "", sourceItemId, replyReference: true } : undefined}
+                user={workspace && openWorkspace ? { workspace, scope: userScope, base: "", sourceItemId, replyReference: true } : undefined}
                 onOpenFile={(path, lines) => choose(path, lines, sourceItemId)} />}
           </div>
         )}

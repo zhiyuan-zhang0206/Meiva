@@ -158,7 +158,7 @@ export function isMarkdownMetadataOnly(content: string): boolean {
   return !hasVisibleContent;
 }
 
-export interface OperatorImages {
+export interface UserImages {
   scope: string;
   workspace?: HostWorkspace;
   base: string;
@@ -167,56 +167,56 @@ export interface OperatorImages {
   via?: readonly string[];
 }
 
-function OperatorImage({ src, alt, operator }: { src: string; alt?: string; operator: OperatorImages }) {
-  const path = hostResourcePath(operator, src);
-  const workspace = operator.workspace;
-  const preview = useHostFileUrl(operator.scope, JSON.stringify([path, operator.sourceItemId, operator.via]), path !== null && workspace
-    ? (signal) => workspace.file(path, signal, operator.sourceItemId, operator.via) : undefined);
+function UserImage({ src, alt, user }: { src: string; alt?: string; user: UserImages }) {
+  const path = hostResourcePath(user, src);
+  const workspace = user.workspace;
+  const preview = useHostFileUrl(user.scope, JSON.stringify([path, user.sourceItemId, user.via]), path !== null && workspace
+    ? (signal) => workspace.file(path, signal, user.sourceItemId, user.via) : undefined);
   return preview.url ? <MarkdownZoomableImage src={preview.url} alt={alt} /> : <span>{alt}</span>;
 }
 
-function hostResourcePath(operator: OperatorImages, reference: string): string | null {
+function hostResourcePath(user: UserImages, reference: string): string | null {
   const fileUri = /^file:\/\/(?:localhost)?(?=\/)/i;
   if (reference.startsWith("#") ||
       (/^(?:[a-z][a-z+.-]*:|\/\/)/i.test(reference) && !fileUri.test(reference))) return null;
-  if (operator.sourceItemId || !operator.base || fileUri.test(reference)) return reference;
+  if (user.sourceItemId || !user.base || fileUri.test(reference)) return reference;
   if (reference.startsWith("/") || reference.startsWith("~/")) return reference;
-  const slash = operator.base.lastIndexOf("/");
-  return encodeFile(operator.base.slice(0, slash + 1)) + reference;
+  const slash = user.base.lastIndexOf("/");
+  return encodeFile(user.base.slice(0, slash + 1)) + reference;
 }
 
 const ignoreOpenFile = () => undefined;
 
 const MarkdownRenderEnvContext = createContext<{
   onOpenFile: NonNullable<ChatMarkdownProps["onOpenFile"]>;
-  operator?: OperatorImages;
+  user?: UserImages;
 }>({ onOpenFile: ignoreOpenFile });
 
 const DEFAULT_COMPONENTS: Components = {
   img: function MarkdownImage({ node: _node, src, alt, ...props }) {
-    const { operator } = useContext(MarkdownRenderEnvContext);
-    return operator && typeof src === "string"
-      ? <OperatorImage src={src} alt={alt} operator={operator} />
+    const { user } = useContext(MarkdownRenderEnvContext);
+    return user && typeof src === "string"
+      ? <UserImage src={src} alt={alt} user={user} />
       : <MarkdownZoomableImage {...props} src={typeof src === "string" ? src : undefined} alt={alt} />;
   },
   pre: ({ node: _node, children }) => <>{children}</>,
   a: function MarkdownLink({ node: _node, href, children, ...props }) {
-    const { onOpenFile, operator } = useContext(MarkdownRenderEnvContext);
+    const { onOpenFile, user } = useContext(MarkdownRenderEnvContext);
     const external = /^https?:/i.test(href ?? "");
-    const fileMatch = href ? isFilePath(href, { replyReference: operator?.replyReference }) : null;
+    const fileMatch = href ? isFilePath(href, { replyReference: user?.replyReference }) : null;
     const isFile = Boolean(fileMatch?.isPath);
-    if (operator?.replyReference && !isFile && /^file:\/\//i.test(href ?? "")) return <span>{children}</span>;
+    if (user?.replyReference && !isFile && /^file:\/\//i.test(href ?? "")) return <span>{children}</span>;
     if (isFile && fileMatch) {
-      if (operator && !operator.workspace) return <span>{children}</span>;
+      if (user && !user.workspace) return <span>{children}</span>;
       return (
         <a
           {...props}
-          href={operator ? "#workspace-file-view" : href}
+          href={user ? "#workspace-file-view" : href}
           data-testid="file-path-link"
           onClick={(e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();
-            const path = operator && href ? hostResourcePath(operator, href) : fileMatch.path;
+            const path = user && href ? hostResourcePath(user, href) : fileMatch.path;
             if (path) onOpenFile(path, fileMatch.lineRange);
           }}
           className={cn("cursor-pointer", props.className)}
@@ -225,7 +225,7 @@ const DEFAULT_COMPONENTS: Components = {
         </a>
       );
     }
-    if (operator && href && !/^(?:https?:|mailto:|#)/i.test(href)) return <span>{children}</span>;
+    if (user && href && !/^(?:https?:|mailto:|#)/i.test(href)) return <span>{children}</span>;
     return external ? (
       <a href={href} {...props} target="_blank" rel="noopener noreferrer">
         {children}
@@ -282,7 +282,7 @@ export interface ChatMarkdownProps {
   content: string;
   components?: Components;
   resolveUrl?: UrlTransform;
-  operatorImages?: OperatorImages;
+  userImages?: UserImages;
   inline?: boolean;
   onOpenFile?: (path: string, lineRange?: string) => void;
 }
@@ -292,7 +292,7 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   content,
   components: overrides,
   resolveUrl,
-  operatorImages,
+  userImages,
   inline = false,
   onOpenFile,
 }: ChatMarkdownProps) {
@@ -300,8 +300,8 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   const mathSource = useMarkdownMath();
   const renderEnv = useMemo(() => ({
     onOpenFile: onOpenFile ?? ignoreOpenFile,
-    operator: operatorImages,
-  }), [onOpenFile, operatorImages]);
+    user: userImages,
+  }), [onOpenFile, userImages]);
 
   const needsMath = hasMathSyntax(content);
   useEffect(() => {

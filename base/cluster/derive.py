@@ -32,7 +32,7 @@ DATA_PLANE_IDENTITY = "meiva"
 
 # The provider-provisioned runner role's FIXED name and the gateway-.env key
 # carrying its password, for REMOTE-MANAGED data planes only (write generations
-# are unsupported there until an operator-declared provider admin authority
+# are unsupported there until a user-declared provider admin authority
 # exists). A local plane's runners log in as its write generation's runner
 # login instead (`base.cluster.authority`); nothing local mints this password.
 RUNNER_ROLE = "meiva_runner"

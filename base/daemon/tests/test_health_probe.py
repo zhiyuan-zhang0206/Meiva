@@ -518,7 +518,7 @@ def test_probe_daemon_passes_through_a_normal_verdict(tmp_path: Path) -> None:
 # the payload now carries but no probe may read until it has rolled out
 # fleet-wide. `probe_home` is that weaker check, shared by the gateway
 # healthcheck and (through `ServiceSpec.identity_probe`) by `meiva status` and
-# `meiva cluster health-probe`, so the watchdog and the operator cannot be told
+# `meiva cluster health-probe`, so the watchdog and the user cannot be told
 # different things about the same port.
 
 

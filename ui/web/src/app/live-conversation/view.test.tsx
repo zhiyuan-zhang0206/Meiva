@@ -32,7 +32,7 @@ function inbox(id: number): Pick<LiveInboxTurn, "timeline_key" | "timeline_seq" 
 const initial: LiveInboxTurn = {
   ...inbox(1),
   input: "A current message",
-  input_source: "operator",
+  input_source: "user",
   status: "completed",
   reply: "The complete answer",
   cancel_requested: false,
@@ -251,7 +251,7 @@ it.each([
   expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
 });
 
-it("flags the operator message that did not reach the harness and keeps sending available", async () => {
+it("flags the user message that did not reach the harness and keeps sending available", async () => {
   renderTurn({ ...initial, status: "failed", failure_reason: "not_submitted", reply: null });
   expect((await screen.findByText(initial.input)).getAttribute("data-not-submitted")).toBe("true");
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
@@ -467,7 +467,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   expect(screen.queryByText("Before switch")).toBeNull();
 });
 
-const queuedText = "A second operator message";
+const queuedText = "A second user message";
 const quote = {
   source_agent_id: agent.agent,
   source_item_id: "host-message",
@@ -783,14 +783,14 @@ it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with
   expect(timelineFetches).toBe(4);
 });
 
-it("renders at most one active Working block across steered operator and agent messages and preserves completed work blocks", async () => {
+it("renders at most one active Working block across steered user and agent messages and preserves completed work blocks", async () => {
   let entries: LiveInboxTurn[] = [
     {
       ...inbox(75),
       inbox_id_decimal: "75",
       status: "running",
-      input: "First operator request",
-      input_source: "operator",
+      input: "First user request",
+      input_source: "user",
       input_created_at: "2026-12-15T00:00:00Z",
       started_at: "2026-12-15T00:00:00Z",
       reply: null,
@@ -817,8 +817,8 @@ it("renders at most one active Working block across steered operator and agent m
       inbox_id_decimal: "76",
       foreground_inbox_id: 75,
       status: "running",
-      input: "Mid-turn operator steer",
-      input_source: "operator",
+      input: "Mid-turn user steer",
+      input_source: "user",
       input_created_at: "2026-12-15T00:00:03Z",
       started_at: "2026-12-15T00:00:03Z",
       reply: null,
@@ -843,8 +843,8 @@ it("renders at most one active Working block across steered operator and agent m
       inbox_id_decimal: "78",
       foreground_inbox_id: 75,
       status: "running",
-      input: "Latest operator steer",
-      input_source: "operator",
+      input: "Latest user steer",
+      input_source: "user",
       input_created_at: "2026-12-15T00:00:08Z",
       started_at: "2026-12-15T00:00:08Z",
       reply: null,
@@ -885,7 +885,7 @@ it("renders at most one active Working block across steered operator and agent m
 
   renderWithProviders(<SteeredSurface />, { wallNow: () => Date.parse("2026-12-15T00:00:10Z") });
   const timeline = within(screen.getByRole("region", { name: "Timeline" }));
-  await timeline.findByText("Latest operator steer");
+  await timeline.findByText("Latest user steer");
   expect(timeline.getAllByText(/^Working/)).toHaveLength(1);
   expect(timeline.getAllByText(/^Worked/)).toHaveLength(2);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop steered" }).disabled).toBe(false);
@@ -919,7 +919,7 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
         inbox_id_decimal: "80",
         status: "running",
         input: "Run long job",
-        input_source: "operator",
+        input_source: "user",
         input_created_at: "2026-12-15T00:00:00Z",
         started_at: "2026-12-15T00:00:00Z",
         reply: null,
@@ -1015,7 +1015,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
     ...inbox(1),
     inbox_id_decimal: "1",
     input: "Status check",
-    input_source: "operator",
+    input_source: "user",
     status: "completed",
     reply: "All checks nominal.",
     reply_created_at: "2026-12-15T07:59:00Z",
@@ -1246,7 +1246,7 @@ it("fetches past steered running head pages to include the cohort root on initia
       foreground_inbox_id: 51,
       status: "running",
       input: "Second steer",
-      input_source: "operator",
+      input_source: "user",
       input_created_at: "2026-12-15T00:00:03Z",
       started_at: "2026-12-15T00:00:03Z",
       reply: null,
@@ -1259,7 +1259,7 @@ it("fetches past steered running head pages to include the cohort root on initia
       foreground_inbox_id: 51,
       status: "running",
       input: "First steer",
-      input_source: "operator",
+      input_source: "user",
       input_created_at: "2026-12-15T00:00:02Z",
       started_at: "2026-12-15T00:00:02Z",
       reply: null,
@@ -1283,7 +1283,7 @@ it("fetches past steered running head pages to include the cohort root on initia
               inbox_id_decimal: "51",
               status: "running",
               input: "Cohort root request",
-              input_source: "operator",
+              input_source: "user",
               input_created_at: "2026-12-15T00:00:00Z",
               started_at: "2026-12-15T00:00:00Z",
               reply: null,
@@ -1338,7 +1338,7 @@ it("fetches older head pages on legacy hosts omitting foreground_inbox_id when h
               inbox_id_decimal: "51",
               status: "running",
               input: "Legacy cohort root",
-              input_source: "operator",
+              input_source: "user",
               input_created_at: "2026-12-15T00:00:00Z",
               started_at: "2026-12-15T00:00:00Z",
               reply: null,
@@ -1364,7 +1364,7 @@ it("fetches older head pages on legacy hosts omitting foreground_inbox_id when h
             inbox_id_decimal: "65",
             status: "running",
             input: "Legacy second steer",
-            input_source: "operator",
+            input_source: "user",
             input_created_at: "2026-12-15T00:00:03Z",
             started_at: "2026-12-15T00:00:03Z",
             reply: null,
@@ -1376,7 +1376,7 @@ it("fetches older head pages on legacy hosts omitting foreground_inbox_id when h
             inbox_id_decimal: "64",
             status: "running",
             input: "Legacy first steer",
-            input_source: "operator",
+            input_source: "user",
             input_created_at: "2026-12-15T00:00:02Z",
             started_at: "2026-12-15T00:00:02Z",
             reply: null,
@@ -1437,7 +1437,7 @@ it("stops head continuation cleanly after 8 pages", async () => {
             foreground_inbox_id: 51,
             status: "running",
             input: `Steered message ${id}`,
-            input_source: "operator",
+            input_source: "user",
             reply: null,
             cancel_requested: false,
             work_items: [],

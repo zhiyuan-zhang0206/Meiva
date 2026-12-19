@@ -16,11 +16,11 @@ not degrade to "unfixed"; it hangs the bring-up, which is strictly worse than th
 defect it was trying to repair, and on a headless host it hangs it invisibly.
 `sudo -n` either runs the fallback mutation or fails immediately, and a failure
 degrades to the historical behavior — print the exact manual commands for the
-operator. See `base.host.system.macos_firewall` for the platform compatibility contract.
+user. See `base.host.system.macos_firewall` for the platform compatibility contract.
 
 Because it reports rather than enforces, it warns and returns instead of raising:
 a missing firewall rule does not stop this host serving loopback, `meiva start`
-is how an operator recovers, and a converge step that blocked the recovery path
+is how a user recovers, and a converge step that blocked the recovery path
 over something it cannot fix would be its own outage.
 """
 

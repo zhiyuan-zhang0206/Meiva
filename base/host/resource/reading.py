@@ -29,7 +29,7 @@ BATTERY_READ_ARGV = ("/usr/bin/pmset", "-g", "batt")
 # an earlier task exception inventory: a protective bound on one best-effort local
 # read (`pmset -g batt`) so a hung command cannot stall the status probe that
 # consumes this sample. The probe's own 8s budget
-# (MEIVA_STATUS_PROBE_TIMEOUT_SECONDS) sets the ceiling; not an operator knob.
+# (MEIVA_STATUS_PROBE_TIMEOUT_SECONDS) sets the ceiling; not a user knob.
 BATTERY_READ_TIMEOUT_S = 2.0
 
 

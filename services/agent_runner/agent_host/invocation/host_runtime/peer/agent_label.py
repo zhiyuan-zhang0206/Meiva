@@ -1,5 +1,5 @@
 # meiva:note
-# An Agent's operator label lives in its own agent.db, so the host that runs the Agent is the only
+# An Agent's user label lives in its own agent.db, so the host that runs the Agent is the only
 # writer and the label moves with the Agent's database. A stored row overrides the birth label;
 # a row holding NULL is an explicit clear (the Agent shows no label). No row means the birth label.
 # Every reader takes the label from `effective_label` on the owning host: the roster, and through
@@ -32,7 +32,7 @@ def _checked(value: str) -> str:
     return text
 
 
-# The text an operator sets; the empty string clears the label.
+# The text a user sets; the empty string clears the label.
 type LabelText = Annotated[str, AfterValidator(_checked)]
 
 
@@ -44,19 +44,19 @@ class LabelOverride:
 def read_label_override(conn: Connection) -> LabelOverride | None:
     if (
         conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE name = 'operator_agent_label' AND type = 'table'"
+            "SELECT 1 FROM sqlite_schema WHERE name = 'user_agent_label' AND type = 'table'"
         ).fetchone()
         is None
     ):
         return None
-    row = object_of(conn.execute("SELECT label FROM operator_agent_label").fetchone)
+    row = object_of(conn.execute("SELECT label FROM user_agent_label").fetchone)
     if row is None:
         return None
     match row:
         case (str() | None as label,):
             return LabelOverride(label)
         case _:
-            raise ValueError("operator agent label row is malformed")
+            raise ValueError("user agent label row is malformed")
 
 
 def effective_label(conn: Connection, birth: str | None) -> str | None:
@@ -81,7 +81,7 @@ def birth_labels(
 def birth_displays(
     agents: Iterable[AgentConfig], births: Mapping[UUID, ManagedBirthFacts]
 ) -> Callable[[UUID], bool]:
-    """Whether each Agent was born to be shown to the operator (`births` grows)."""
+    """Whether each Agent was born to be shown to the user (`births` grows)."""
     configured = {entry.agent: entry for entry in agents}
 
     def displayed(agent: UUID) -> bool:
@@ -138,16 +138,16 @@ class ShownLabels:
 
 
 def write_label(conn: Connection, text: LabelText) -> str | None:
-    """Store the operator label (the empty string clears it) and return what it now shows."""
+    """Store the user label (the empty string clears it) and return what it now shows."""
     label = text or None
     _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS operator_agent_label (
+        CREATE TABLE IF NOT EXISTS user_agent_label (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             label TEXT
         ) STRICT
         """)
     _ = conn.execute(
-        "INSERT INTO operator_agent_label (singleton, label) VALUES (1, ?) "
+        "INSERT INTO user_agent_label (singleton, label) VALUES (1, ?) "
         "ON CONFLICT(singleton) DO UPDATE SET label = excluded.label",
         (label,),
     )

@@ -27,7 +27,7 @@ def inherited_process_env(overrides: Mapping[str, str] | None = None) -> dict[st
     return inherit_env(os.environ, overrides)
 
 
-# The operator's process mechanics a long-lived native daemon may keep: binary
+# The user's process mechanics a long-lived native daemon may keep: binary
 # lookup (a bare `redis-server` resolves through the child's PATH), identity,
 # temp dir, timezone and locale (`LC_*` as a prefix).
 _DAEMON_ENV_NAMES = frozenset({"PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "TZ", "LANG"})
@@ -45,7 +45,7 @@ def daemon_process_env() -> dict[str, str]:
     """The environment of a long-lived data-plane daemon (PgBouncer, Redis, and
     the Postgres postmaster through `base.cluster.dataplane.pg_tools.pg_start_env`).
 
-    Only the operator's process mechanics cross, never configuration or a
+    Only the user's process mechanics cross, never configuration or a
     credential: the boot pass may have put the gateway login, the write
     generation and its API token into this process's environment, and a daemon
     would otherwise keep them until it restarts.

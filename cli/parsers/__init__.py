@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     # order below IS the `meiva --help` listing order — keep it in sync with the command surface.
     parser = argparse.ArgumentParser(
         prog="meiva",
-        description="Meiva host operator commands: agents, schedules, extensions and logs.",
+        description="Meiva host user commands: agents, schedules, extensions and logs.",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -69,7 +69,7 @@ def parse_args(
     node_connection: LocalHostConnection | None = None,
 ) -> argparse.Namespace:
     # meiva:note
-    # Parse the operator command without dispatch or Settings construction. The entry names the
+    # Parse the user command without dispatch or Settings construction. The entry names the
     # arguments it parsed; nothing here reads `sys.argv`. Help and invalid arguments retain
     # argparse's output and SystemExit codes.
     parser = build_parser()

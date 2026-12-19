@@ -64,20 +64,20 @@ from ....external.host_projection_reads import (
     projection_sources,
     runtime_projection,
 )
-from ...capabilities.operator.contracts import (
-    OperatorConfigure,
+from ...capabilities.user.contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
     QuotaTransition,
     StoredRuntimePin,
+    UserConfigure,
 )
-from ...capabilities.operator.contracts import operator_json as json_response
+from ...capabilities.user.contracts import user_json as json_response
 from ...config import AgentConfig, HostConfig, StrictJSON
-from ...peer.operator_activity import WorkerIdentity
-from ...peer.operator_wire import LiveHostModel
+from ...peer.user_activity import WorkerIdentity
+from ...peer.user_wire import LiveHostModel
 from .handoff import compose_handoff as compose_handoff
-from .handoff import operator_pin, record_handoff, switch_handoff
 from .handoff import prepare_handoff as prepare_handoff
+from .handoff import record_handoff, switch_handoff, user_pin
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,7 +431,7 @@ class RuntimeHarnesses:
         agent: UUID,
         inbox_id: int,
         *,
-        operator: str,
+        user: str,
         decided_at: datetime,
         session_id: str | None = None,
         dry_run: bool = False,
@@ -439,7 +439,7 @@ class RuntimeHarnesses:
         return await self._adapter(agent).reconcile_agy_turn(
             agent,
             inbox_id,
-            operator=operator,
+            user=user,
             decided_at=decided_at,
             session_id=session_id,
             dry_run=dry_run,
@@ -653,7 +653,7 @@ class RuntimeHarnesses:
     async def _configure(
         self,
         agent: UUID,
-        request: OperatorConfigure,
+        request: UserConfigure,
         roster: dict[UUID, Harness],
         workers: dict[UUID, WorkerIdentity],
     ) -> LiveHostModel | None:
@@ -664,7 +664,7 @@ class RuntimeHarnesses:
         target = base.harness if override is None else override.harness or current
         if request.message is not None and target == current:
             raise ValueError("A restart letter requires a harness switch")
-        pin = operator_pin(base, override, previous, current, target, self.clock.now)
+        pin = user_pin(base, override, previous, current, target, self.clock.now)
         if is_built_in(target):
             if pin is None:
                 pin = StoredRuntimePin(harness=target, model=base.model)
@@ -756,7 +756,7 @@ class RuntimeHarnesses:
         self, raw: bytes, roster: dict[UUID, Harness], workers: dict[UUID, WorkerIdentity]
     ) -> tuple[int, bytes, str]:
         try:
-            request = OperatorConfigure.model_validate_json(raw)
+            request = UserConfigure.model_validate_json(raw)
             agent = request.agent
             if agent not in roster:
                 return json_response(404, {"error": "Agent is not active on this Host"})

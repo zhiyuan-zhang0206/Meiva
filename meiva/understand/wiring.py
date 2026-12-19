@@ -1,6 +1,6 @@
 # meiva:note
 # Build the `UnderstandDeps` of this process: its models and knobs (module constants: tunables
-# with no operator story), the model catalog, the bound agent's workspace and output site.
+# with no user story), the model catalog, the bound agent's workspace and output site.
 # `understand_deps_for` takes the process facts as values; `understand_deps` reads them once from
 # this process's SDK installation.
 

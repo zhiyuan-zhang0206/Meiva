@@ -11,7 +11,7 @@ exports = ["capabilities.py", "context_notes.py", "history_dump_hint.py", "conve
 "system_prompt.py" = ["_base_prompt.py", "_codeact.py", "capabilities.py", "conversation.py", "history_dump_hint.py", "live.py", "skill_selection.py"]
 
 [dynamic-attrs]
-"live.py" = "walks the operator-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
+"live.py" = "walks the user-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
 
 [purity]
 "__init__.py" = "strict"

@@ -33,7 +33,7 @@
 # PATH) a login shell's profile would otherwise drop; the allow/drop decision is
 # the data in the registry. The session builders live here because five callers
 # across four layers (meiva SDK shell sessions, shared
-# service respawn, cli start, ops operator shells, gateway schedule runner) need
+# service respawn, cli start, ops user shells, gateway schedule runner) need
 # identical semantics and layering forbids a lower layer importing a process
 # package. The child re-sources cluster-scope values at its own boot (gateway
 # fetch on a runner, its own .env on a gateway-capable unit), so a spawner's

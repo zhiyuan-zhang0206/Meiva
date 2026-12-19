@@ -14,7 +14,7 @@ membership is diffed against that record, and whatever appeared since is named i
 one system note using the same line shape the index uses. Drift is the trigger,
 not a timer, and the snapshot advances with the note, so one install produces one
 note regardless of who installed it: this agent's own code, another agent on the
-box, or an operator running `meiva skill install`.
+box, or a user running `meiva skill install`.
 
 A narrowed agent (`skills_to_inject_into_system_prompt` naming specific skills
 rather than `*`) is served by the same diff without a special case — membership

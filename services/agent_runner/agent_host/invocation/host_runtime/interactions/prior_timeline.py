@@ -11,7 +11,7 @@ from base.agents.incarnation.prior_messages import (
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 
-from ..capabilities.operator.contracts import OperatorTimelinePage
+from ..capabilities.user.contracts import UserTimelinePage
 
 _log = logging.getLogger(__name__)
 
@@ -33,11 +33,11 @@ def read_prior_messages(
         try:
             return read_prior_chat(conn, agent)
         except (ValueError, SQLiteError) as error:
-            _log.warning("Operator prior conversation unavailable: %s", type(error).__name__)
+            _log.warning("User prior conversation unavailable: %s", type(error).__name__)
             return []
 
 
-def verify_prior_request(query: OperatorTimelinePage, authorize: HostScopeCheck | None) -> None:
+def verify_prior_request(query: UserTimelinePage, authorize: HostScopeCheck | None) -> None:
     if query.order != "desc" or authorize is None:
         raise ValueError("prior message pages require a descending scoped timeline")
     if query.before_prior_id != "latest" and (query.before is not None or query.after is not None):
@@ -47,7 +47,7 @@ def verify_prior_request(query: OperatorTimelinePage, authorize: HostScopeCheck 
 async def prior_window_page(
     writes: HostLocalWrites,
     agent: UUID,
-    query: OperatorTimelinePage,
+    query: UserTimelinePage,
     authorize: HostScopeCheck | None,
 ) -> PriorChatPage:
     cursor = query.before_prior_id
@@ -59,7 +59,7 @@ async def prior_window_page(
 async def prior_timeline_fields(
     writes: HostLocalWrites,
     agent: UUID,
-    query: OperatorTimelinePage,
+    query: UserTimelinePage,
     next_cursor: str | None,
     authorize: HostScopeCheck | None,
 ) -> dict[str, object]:

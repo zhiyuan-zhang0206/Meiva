@@ -37,7 +37,7 @@ _ERROR = TypeAdapter(dict[str, object])
 # `status` is the host's launch/exit bookkeeping, never a liveness answer: a runner that dies inside
 # a live session records the death in `last_error` and leaves `status` alone, so `running` with an
 # error beside it is the designed shape of "the process died". The two lines are printed adjacent
-# and the status line says what it is, because 2026-11-04 an operator read `running` and a
+# and the status line says what it is, because a user once read `running` and a
 # scheduled job that had already died went unattended.
 _STATUS_NOTE = "launch/exit record, not a liveness check"
 

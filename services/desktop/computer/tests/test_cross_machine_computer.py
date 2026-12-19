@@ -585,7 +585,7 @@ def test_win_bridge_bundle_id_resolution_and_lease_handoff() -> None:
     lease_calls = [a for t, a in calls if t == "lease_manage"]
     assert lease_calls[-1].get("force") is True
 
-    remote_holder["holder"] = "external-operator"
+    remote_holder["holder"] = "external-user"
     helper.set_holder("meiva-agent-3")
     with pytest.raises(PermissionsHelperError, match="DESKTOP_LEASE_HELD"):
         _ = helper.focus_app({"bundle_id": "CharacterCreator.exe"})

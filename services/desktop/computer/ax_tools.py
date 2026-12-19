@@ -390,7 +390,7 @@ def require_helper_support(helper: DesktopHelper, capability: str, tool: str) ->
     if not helper.ping().get(capability):
         raise ComputerUseError(
             f"the running permissions helper predates {tool}: rebuild it "
-            "(an operator stops this unit, then starts it again) before using this tool"
+            "(a user stops this unit, then starts it again) before using this tool"
         )
 
 

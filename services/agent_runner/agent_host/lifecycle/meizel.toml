@@ -8,4 +8,4 @@ exports = ["boot.py", "instance.py", "stdio.py"]
 "boot.py" = "strict"
 
 [roots]
-"instance.py" = { kinds = ["pid"], why = "acquires this host's instance flock and writes the holding process's pid as an operator note" }
+"instance.py" = { kinds = ["pid"], why = "acquires this host's instance flock and writes the holding process's pid as a user note" }

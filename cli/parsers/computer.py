@@ -1,4 +1,4 @@
-"""`meiva computer` — computer-use daemon discovery and operator verbs.
+"""`meiva computer` — computer-use daemon discovery and user verbs.
 
 Builder plus its `_h_*` handlers; handlers lazy-import the implementations from
 ``cli.commands`` so parser building never loads Settings (see the ``cli.main``
@@ -55,10 +55,10 @@ def _h_computer_list(args: argparse.Namespace) -> int:
 
 
 def add_computer_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    # `meiva computer` — discovery and operator commands for computer-use targets.
+    # `meiva computer` — discovery and user commands for computer-use targets.
     computer_p = sub.add_parser(
         "computer",
-        help="computer-use target discovery and operator commands (list, release)",
+        help="computer-use target discovery and user commands (list, release)",
     )
     computer_sub = computer_p.add_subparsers(dest="computer_cmd", required=True)
 
@@ -76,7 +76,7 @@ def add_computer_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     release_p = computer_sub.add_parser(
         "release",
         help="force-release the screen from its current holder "
-        "(operator kick; the next FIFO waiter takes over)",
+        "(user kick; the next FIFO waiter takes over)",
     )
     release_p.add_argument(
         "--host",

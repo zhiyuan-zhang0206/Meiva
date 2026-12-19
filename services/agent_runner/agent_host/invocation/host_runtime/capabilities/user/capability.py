@@ -1,8 +1,8 @@
 # meiva:note
-# The operator capability family: the operator HTTP operations share the capability table's
+# The user capability family: the user HTTP operations share the capability table's
 # operation rows, strict request contracts, principal rule and authorization placement. The host
-# root supplies an `OperatorAccess` port with the existing effect owners; `OperatorOperations`
-# adds the service methods the operator binding rows dispatch. Only an `OperatorCaller` principal
+# root supplies an `UserAccess` port with the existing effect owners; `UserOperations`
+# adds the service methods the user binding rows dispatch. Only an `UserCaller` principal
 # is admitted; an agent, schedule process or external MCP caller is refused.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
@@ -31,26 +31,26 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 
 from ...peer.agent_label import effective_label, write_label
 from ...peer.chat_view import ChatViewSubmission
-from ...peer.operator_attachments import AttachmentSend
-from ..callers import OperatorAuthorize, OperatorCaller
+from ...peer.user_attachments import AttachmentSend
+from ..callers import UserAuthorize, UserCaller
 from .contracts import (
     AgentSend,
     JSONAnswer,
     LabelResult,
-    OperatorActivityQuery,
-    OperatorAgentTarget,
-    OperatorAnswerQuestions,
-    OperatorAttachmentRequest,
-    OperatorCommandsQuery,
-    OperatorEmpty,
-    OperatorHistory,
-    OperatorLabel,
-    OperatorLiveRosterQuery,
-    OperatorScopedWatch,
-    OperatorSubmit,
-    OperatorTimelinePage,
-    OperatorTimelineRequest,
-    operator_json,
+    UserActivityQuery,
+    UserAgentTarget,
+    UserAnswerQuestions,
+    UserAttachmentRequest,
+    UserCommandsQuery,
+    UserEmpty,
+    UserHistory,
+    UserLabel,
+    UserLiveRosterQuery,
+    UserScopedWatch,
+    UserSubmit,
+    UserTimelinePage,
+    UserTimelineRequest,
+    user_json,
 )
 
 type LocalRoster = tuple[list[tuple[RosterAgent, dict[str, object]]], list[str]]
@@ -58,13 +58,13 @@ type ScheduleAction = Literal["get", "start", "stop", "run_now", "delete"]
 type FilesAction = Literal["workspace_document", "workspace_files", "attachment"]
 
 
-class OperatorRosterSource(Protocol):
+class UserRosterSource(Protocol):
     async def __call__(
         self,
     ) -> tuple[list[tuple[RosterAgent, dict[str, object]]], list[str]]: ...
 
 
-class OperatorHostSchedules(Protocol):
+class UserHostSchedules(Protocol):
     async def list_schedules(self) -> JSONAnswer: ...
 
     async def apply_target(
@@ -77,8 +77,8 @@ class OperatorHostSchedules(Protocol):
 
 
 @dataclass(slots=True)
-class OperatorLabels:
-    """What an operator label write needs beside the Agent database: its birth label and the
+class UserLabels:
+    """What a user label write needs beside the Agent database: its birth label and the
     step that republishes the Agent's cluster summary after the write."""
 
     birth: Callable[[UUID], str | None] = lambda _agent: None
@@ -86,17 +86,17 @@ class OperatorLabels:
 
 
 def _missing(action: str) -> RuntimeError:
-    return RuntimeError(f"Operator operation {action} is not configured on this host")
+    return RuntimeError(f"User operation {action} is not configured on this host")
 
 
 @dataclass(slots=True)
-class OperatorAccess:
-    """The host root's effect handles for operator operations."""
+class UserAccess:
+    """The host root's effect handles for user operations."""
 
     writes: HostLocalWrites | None = None
     require_agent: Callable[[UUID], UUID] | None = None
-    labels: OperatorLabels | None = None
-    roster: OperatorRosterSource | None = None
+    labels: UserLabels | None = None
+    roster: UserRosterSource | None = None
     peer_roster: (
         Callable[
             [],
@@ -104,40 +104,34 @@ class OperatorAccess:
         ]
         | None
     ) = None
-    timeline: (
-        Callable[[OperatorTimelinePage, OperatorAuthorize | None], Awaitable[JSONAnswer]] | None
-    ) = None
-    watch_timeline: (
-        Callable[[OperatorScopedWatch, OperatorAuthorize], Awaitable[JSONAnswer]] | None
-    ) = None
-    send_message: (
-        Callable[[OperatorSubmit, OperatorAuthorize | None], Awaitable[JSONAnswer]] | None
-    ) = None
-    activity: (
-        Callable[[OperatorActivityQuery, OperatorAuthorize | None], Awaitable[JSONAnswer]] | None
-    ) = None
-    history: Callable[[OperatorHistory], Awaitable[JSONAnswer]] | None = None
+    timeline: Callable[[UserTimelinePage, UserAuthorize | None], Awaitable[JSONAnswer]] | None = (
+        None
+    )
+    watch_timeline: Callable[[UserScopedWatch, UserAuthorize], Awaitable[JSONAnswer]] | None = None
+    send_message: Callable[[UserSubmit, UserAuthorize | None], Awaitable[JSONAnswer]] | None = None
+    activity: Callable[[UserActivityQuery, UserAuthorize | None], Awaitable[JSONAnswer]] | None = (
+        None
+    )
+    history: Callable[[UserHistory], Awaitable[JSONAnswer]] | None = None
     questions: (
         Callable[
-            [str, OperatorAgentTarget | OperatorAnswerQuestions, UUID, OperatorAuthorize],
+            [str, UserAgentTarget | UserAnswerQuestions, UUID, UserAuthorize],
             Awaitable[JSONAnswer],
         ]
         | None
     ) = None
-    steps: (
-        Callable[[OperatorAgentTarget, UUID, OperatorAuthorize], Awaitable[JSONAnswer]] | None
-    ) = None
-    commands: Callable[[OperatorCommandsQuery, UUID | None], Awaitable[JSONAnswer]] | None = None
-    files: (
-        Callable[[FilesAction, BaseModel, UUID, OperatorAuthorize], Awaitable[JSONAnswer]] | None
-    ) = None
+    steps: Callable[[UserAgentTarget, UUID, UserAuthorize], Awaitable[JSONAnswer]] | None = None
+    commands: Callable[[UserCommandsQuery, UUID | None], Awaitable[JSONAnswer]] | None = None
+    files: Callable[[FilesAction, BaseModel, UUID, UserAuthorize], Awaitable[JSONAnswer]] | None = (
+        None
+    )
     write_view: (
-        Callable[[str, ChatViewSubmission, UUID, OperatorAuthorize], Awaitable[JSONAnswer]] | None
+        Callable[[str, ChatViewSubmission, UUID, UserAuthorize], Awaitable[JSONAnswer]] | None
     ) = None
     local_send: Callable[[AgentSend], Awaitable[JSONAnswer]] | None = None
-    live_roster: Callable[[OperatorLiveRosterQuery], Awaitable[JSONAnswer]] | None = None
+    live_roster: Callable[[UserLiveRosterQuery], Awaitable[JSONAnswer]] | None = None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
-    host_schedules: OperatorHostSchedules | None = None
+    host_schedules: UserHostSchedules | None = None
     status: Callable[[], Awaitable[JSONAnswer]] | None = None
     balances: Callable[[], Awaitable[JSONAnswer]] | None = None
     usage: Callable[[HostUsageRequest], Awaitable[JSONAnswer]] | None = None
@@ -159,13 +153,13 @@ def _merge_roster(
     return agents
 
 
-class OperatorCapability:
-    def __init__(self, access: OperatorAccess) -> None:
+class UserCapability:
+    def __init__(self, access: UserAccess) -> None:
         self._access = access
 
-    def _require_authorize(self, authorize: OperatorAuthorize | None) -> OperatorAuthorize:
+    def _require_authorize(self, authorize: UserAuthorize | None) -> UserAuthorize:
         if authorize is None:
-            raise PermissionError("An operator operation on an Agent requires its host scope")
+            raise PermissionError("A user operation on an Agent requires its host scope")
         return authorize
 
     def _require_agent(self, agent: UUID) -> UUID:
@@ -181,7 +175,7 @@ class OperatorCapability:
         return writes
 
     async def roster(
-        self, caller: OperatorCaller, _request: OperatorEmpty, authorize: OperatorAuthorize | None
+        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
     ) -> JSONAnswer:
         del caller, authorize
         read = self._access.roster
@@ -197,17 +191,17 @@ class OperatorCapability:
             payload["archived_agents"] = archived
         if failed:
             payload["incomplete_nodes"] = sorted(failed)
-        return operator_json(200, payload)
+        return user_json(200, payload)
 
     async def timeline(
         self,
-        caller: OperatorCaller,
-        request: OperatorTimelineRequest,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserTimelineRequest,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         inner = request.root
-        if isinstance(inner, OperatorScopedWatch):
+        if isinstance(inner, UserScopedWatch):
             watch = self._access.watch_timeline
             if watch is None:
                 raise _missing("timeline watch")
@@ -219,9 +213,9 @@ class OperatorCapability:
 
     async def send_message(
         self,
-        caller: OperatorCaller,
-        request: OperatorSubmit,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserSubmit,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         send = self._access.send_message
@@ -231,9 +225,9 @@ class OperatorCapability:
 
     async def activity(
         self,
-        caller: OperatorCaller,
-        request: OperatorActivityQuery,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserActivityQuery,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         activity = self._access.activity
@@ -242,7 +236,7 @@ class OperatorCapability:
         return await activity(request, authorize)
 
     async def history(
-        self, caller: OperatorCaller, request: OperatorHistory, authorize: OperatorAuthorize | None
+        self, caller: UserCaller, request: UserHistory, authorize: UserAuthorize | None
     ) -> JSONAnswer:
         del caller, authorize
         history = self._access.history
@@ -252,9 +246,9 @@ class OperatorCapability:
 
     async def questions(
         self,
-        caller: OperatorCaller,
-        request: OperatorAgentTarget,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserAgentTarget,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         questions = self._access.questions
@@ -266,9 +260,9 @@ class OperatorCapability:
 
     async def answer_questions(
         self,
-        caller: OperatorCaller,
-        request: OperatorAnswerQuestions,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserAnswerQuestions,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         questions = self._access.questions
@@ -280,9 +274,9 @@ class OperatorCapability:
 
     async def steps(
         self,
-        caller: OperatorCaller,
-        request: OperatorAgentTarget,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserAgentTarget,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         steps = self._access.steps
@@ -292,13 +286,13 @@ class OperatorCapability:
 
     async def label(
         self,
-        caller: OperatorCaller,
-        request: OperatorLabel,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserLabel,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         writes = self._writes()
-        labels = self._access.labels or OperatorLabels()
+        labels = self._access.labels or UserLabels()
         agent = self._require_agent(request.agent)
         authorize = self._require_authorize(authorize)
 
@@ -311,19 +305,19 @@ class OperatorCapability:
         await asyncio.to_thread(labels.published, agent)
         logger.info(
             "[{label}] {body}",
-            label="operator",
+            label="user",
             event="label_change",
-            body=f"Agent {agent} label set by the operator",
+            body=f"Agent {agent} label set by the user",
             agent_id=str(agent),
-            source="operator",
+            source="user",
         )
-        return operator_json(200, LabelResult(agent=agent, label=label).model_dump(mode="json"))
+        return user_json(200, LabelResult(agent=agent, label=label).model_dump(mode="json"))
 
     async def commands(
         self,
-        caller: OperatorCaller,
-        request: OperatorCommandsQuery,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserCommandsQuery,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller, authorize
         commands = self._access.commands
@@ -334,60 +328,60 @@ class OperatorCapability:
     async def files(
         self,
         action: FilesAction,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: BaseModel,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         files = self._access.files
         if files is None:
             raise _missing(action)
-        agent = operator_request_agent(request)
+        agent = user_request_agent(request)
         if agent is None:
-            raise ValueError(f"operator {action} names no Agent")
+            raise ValueError(f"user {action} names no Agent")
         return await files(action, request, agent, self._require_authorize(authorize))
 
     async def workspace_document(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: BaseModel,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         return await self.files("workspace_document", caller, request, authorize)
 
     async def workspace_files(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: BaseModel,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         return await self.files("workspace_files", caller, request, authorize)
 
     async def attachment(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: BaseModel,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         return await self.files("attachment", caller, request, authorize)
 
     async def write_view(
         self,
         action: str,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: ChatViewSubmission,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
         write = self._access.write_view
         if write is None:
             raise _missing(action)
         if request.command.action != action:
-            raise ValueError("operator view change differs from its scoped action")
+            raise ValueError("user view change differs from its scoped action")
         return await write(action, request, request.agent, self._require_authorize(authorize))
 
     async def local_send(
-        self, caller: OperatorCaller, request: AgentSend, authorize: OperatorAuthorize | None
+        self, caller: UserCaller, request: AgentSend, authorize: UserAuthorize | None
     ) -> JSONAnswer:
         del caller, authorize
         send = self._access.local_send
@@ -397,21 +391,21 @@ class OperatorCapability:
 
     async def live_roster(
         self,
-        caller: OperatorCaller,
-        request: OperatorLiveRosterQuery,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserLiveRosterQuery,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller, authorize
         live = self._access.live_roster
         if live is None:
-            raise _missing("operator-live-agents")
+            raise _missing("user-live-agents")
         return await live(request)
 
     async def attention_focus(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: AttentionFocusIn,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller, authorize
         focus = self._access.attention_focus
@@ -420,7 +414,7 @@ class OperatorCapability:
         return await focus(request)
 
     async def host_schedule_list(
-        self, caller: OperatorCaller, _request: OperatorEmpty, authorize: OperatorAuthorize | None
+        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
     ) -> JSONAnswer:
         del caller, authorize
         schedules = self._access.host_schedules
@@ -431,9 +425,9 @@ class OperatorCapability:
     async def host_schedule_target(
         self,
         action: ScheduleAction,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: HostScheduleTarget,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller, authorize
         schedules = self._access.host_schedules
@@ -443,9 +437,9 @@ class OperatorCapability:
 
     async def host_schedule_runs(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: HostScheduleRunsQuery,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller, authorize
         schedules = self._access.host_schedules
@@ -455,9 +449,9 @@ class OperatorCapability:
 
     async def host_schedule_logs(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: HostScheduleLogsQuery,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller, authorize
         schedules = self._access.host_schedules
@@ -466,7 +460,7 @@ class OperatorCapability:
         return await schedules.read_logs(request)
 
     async def status(
-        self, caller: OperatorCaller, _request: OperatorEmpty, authorize: OperatorAuthorize | None
+        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
     ) -> JSONAnswer:
         del caller, authorize
         status = self._access.status
@@ -475,7 +469,7 @@ class OperatorCapability:
         return await status()
 
     async def balances(
-        self, caller: OperatorCaller, _request: OperatorEmpty, authorize: OperatorAuthorize | None
+        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
     ) -> JSONAnswer:
         del caller, authorize
         balances = self._access.balances
@@ -485,9 +479,9 @@ class OperatorCapability:
 
     async def usage(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: HostUsageRequest,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller, authorize
         usage = self._access.usage
@@ -496,241 +490,241 @@ class OperatorCapability:
         return await usage(request)
 
 
-class OperatorOperations:
-    _operator: OperatorCapability
+class UserOperations:
+    _user: UserCapability
 
-    async def operator_roster(
-        self, caller: OperatorCaller, request: OperatorEmpty, authorize: OperatorAuthorize | None
+    async def user_roster(
+        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
     ) -> JSONAnswer:
-        return await self._operator.roster(caller, request, authorize)
+        return await self._user.roster(caller, request, authorize)
 
-    async def operator_timeline(
+    async def user_timeline(
         self,
-        caller: OperatorCaller,
-        request: OperatorTimelineRequest,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserTimelineRequest,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.timeline(caller, request, authorize)
+        return await self._user.timeline(caller, request, authorize)
 
-    async def operator_send_message(
+    async def user_send_message(
         self,
-        caller: OperatorCaller,
-        request: OperatorSubmit,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserSubmit,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.send_message(caller, request, authorize)
+        return await self._user.send_message(caller, request, authorize)
 
-    async def operator_activity(
+    async def user_activity(
         self,
-        caller: OperatorCaller,
-        request: OperatorActivityQuery,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserActivityQuery,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.activity(caller, request, authorize)
+        return await self._user.activity(caller, request, authorize)
 
-    async def operator_history(
+    async def user_history(
         self,
-        caller: OperatorCaller,
-        request: OperatorHistory,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserHistory,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.history(caller, request, authorize)
+        return await self._user.history(caller, request, authorize)
 
-    async def operator_questions(
+    async def user_questions(
         self,
-        caller: OperatorCaller,
-        request: OperatorAgentTarget,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserAgentTarget,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.questions(caller, request, authorize)
+        return await self._user.questions(caller, request, authorize)
 
-    async def operator_answer_questions(
+    async def user_answer_questions(
         self,
-        caller: OperatorCaller,
-        request: OperatorAnswerQuestions,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserAnswerQuestions,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.answer_questions(caller, request, authorize)
+        return await self._user.answer_questions(caller, request, authorize)
 
-    async def operator_steps(
+    async def user_steps(
         self,
-        caller: OperatorCaller,
-        request: OperatorAgentTarget,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserAgentTarget,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.steps(caller, request, authorize)
+        return await self._user.steps(caller, request, authorize)
 
-    async def operator_label(
+    async def user_label(
         self,
-        caller: OperatorCaller,
-        request: OperatorLabel,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserLabel,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.label(caller, request, authorize)
+        return await self._user.label(caller, request, authorize)
 
-    async def operator_commands(
+    async def user_slash_commands(
         self,
-        caller: OperatorCaller,
-        request: OperatorCommandsQuery,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserCommandsQuery,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.commands(caller, request, authorize)
+        return await self._user.commands(caller, request, authorize)
 
-    async def operator_workspace_document(
+    async def user_workspace_document(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: BaseModel,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.workspace_document(caller, request, authorize)
+        return await self._user.workspace_document(caller, request, authorize)
 
-    async def operator_workspace_files(
+    async def user_workspace_files(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: BaseModel,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.workspace_files(caller, request, authorize)
+        return await self._user.workspace_files(caller, request, authorize)
 
-    async def operator_attachment(
+    async def user_attachment(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: BaseModel,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.attachment(caller, request, authorize)
+        return await self._user.attachment(caller, request, authorize)
 
-    async def operator_write_view(
+    async def user_write_view(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: ChatViewSubmission,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         action = request.command.action
-        return await self._operator.write_view(action, caller, request, authorize)
+        return await self._user.write_view(action, caller, request, authorize)
 
-    async def operator_local_send(
+    async def user_local_send(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: AgentSend,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.local_send(caller, request, authorize)
+        return await self._user.local_send(caller, request, authorize)
 
-    async def operator_live_roster(
+    async def user_live_roster(
         self,
-        caller: OperatorCaller,
-        request: OperatorLiveRosterQuery,
-        authorize: OperatorAuthorize | None,
+        caller: UserCaller,
+        request: UserLiveRosterQuery,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.live_roster(caller, request, authorize)
+        return await self._user.live_roster(caller, request, authorize)
 
-    async def operator_attention_focus(
+    async def user_attention_focus(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: AttentionFocusIn,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.attention_focus(caller, request, authorize)
+        return await self._user.attention_focus(caller, request, authorize)
 
-    async def operator_host_schedule_list(
-        self, caller: OperatorCaller, request: OperatorEmpty, authorize: OperatorAuthorize | None
+    async def user_host_schedule_list(
+        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
     ) -> JSONAnswer:
-        return await self._operator.host_schedule_list(caller, request, authorize)
+        return await self._user.host_schedule_list(caller, request, authorize)
 
-    async def operator_host_schedule_target(
+    async def user_host_schedule_target(
         self,
         action: ScheduleAction,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: HostScheduleTarget,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.host_schedule_target(action, caller, request, authorize)
+        return await self._user.host_schedule_target(action, caller, request, authorize)
 
-    async def operator_host_schedule_runs(
+    async def user_host_schedule_runs(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: HostScheduleRunsQuery,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.host_schedule_runs(caller, request, authorize)
+        return await self._user.host_schedule_runs(caller, request, authorize)
 
-    async def operator_host_schedule_logs(
+    async def user_host_schedule_logs(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: HostScheduleLogsQuery,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.host_schedule_logs(caller, request, authorize)
+        return await self._user.host_schedule_logs(caller, request, authorize)
 
-    async def operator_status(
-        self, caller: OperatorCaller, request: OperatorEmpty, authorize: OperatorAuthorize | None
+    async def user_status(
+        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
     ) -> JSONAnswer:
-        return await self._operator.status(caller, request, authorize)
+        return await self._user.status(caller, request, authorize)
 
-    async def operator_balances(
-        self, caller: OperatorCaller, request: OperatorEmpty, authorize: OperatorAuthorize | None
+    async def user_balances(
+        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
     ) -> JSONAnswer:
-        return await self._operator.balances(caller, request, authorize)
+        return await self._user.balances(caller, request, authorize)
 
-    async def operator_usage(
+    async def user_usage(
         self,
-        caller: OperatorCaller,
+        caller: UserCaller,
         request: HostUsageRequest,
-        authorize: OperatorAuthorize | None,
+        authorize: UserAuthorize | None,
     ) -> JSONAnswer:
-        return await self._operator.usage(caller, request, authorize)
+        return await self._user.usage(caller, request, authorize)
 
 
-def operator_endpoint(access: OperatorAccess) -> OperatorOperations:
-    endpoint = OperatorOperations()
-    endpoint._operator = OperatorCapability(access)
+def user_endpoint(access: UserAccess) -> UserOperations:
+    endpoint = UserOperations()
+    endpoint._user = UserCapability(access)
     return endpoint
 
 
-def operator_refusal(caller: object) -> JSONAnswer | None:
-    if isinstance(caller, OperatorCaller):
+def user_refusal(caller: object) -> JSONAnswer | None:
+    if isinstance(caller, UserCaller):
         return None
-    return operator_json(403, {"error": "operator principal required"})
+    return user_json(403, {"error": "user principal required"})
 
 
-async def invoke_operator(
-    service: OperatorOperations,
+async def invoke_user(
+    service: UserOperations,
     caller: object,
     binding_action: str | None,
     binding_request: type[BaseModel],
     binding_call: Callable[
-        [OperatorOperations, OperatorCaller, BaseModel, OperatorAuthorize | None],
+        [UserOperations, UserCaller, BaseModel, UserAuthorize | None],
         Awaitable[JSONAnswer],
     ],
     raw: bytes,
-    authorize: OperatorAuthorize | None,
+    authorize: UserAuthorize | None,
     *,
     expected_agent: UUID | None = None,
 ) -> JSONAnswer:
-    refused = operator_refusal(caller)
+    refused = user_refusal(caller)
     if refused is not None:
         return refused
-    if not isinstance(caller, OperatorCaller):
-        raise TypeError("An admitted operator operation requires an operator caller")
+    if not isinstance(caller, UserCaller):
+        raise TypeError("An admitted user operation requires a user caller")
     request = binding_request.model_validate_json(raw)
-    target = operator_request_agent(request)
+    target = user_request_agent(request)
     if expected_agent is not None and (target is None or target != expected_agent):
-        raise ValueError(f"operator {binding_action or 'request'} targets a different Agent")
+        raise ValueError(f"user {binding_action or 'request'} targets a different Agent")
     return await binding_call(service, caller, request, authorize)
 
 
-def operator_request_agent(request: BaseModel) -> UUID | None:
+def user_request_agent(request: BaseModel) -> UUID | None:
     inner: BaseModel = request
-    if isinstance(request, (OperatorTimelineRequest, OperatorAttachmentRequest)):
+    if isinstance(request, (UserTimelineRequest, UserAttachmentRequest)):
         inner = request.root
     if isinstance(
         inner,
         (
-            OperatorAgentTarget,
-            OperatorSubmit,
-            OperatorHistory,
-            OperatorTimelinePage,
+            UserAgentTarget,
+            UserSubmit,
+            UserHistory,
+            UserTimelinePage,
             AgentSend,
             ChatViewSubmission,
             HostWorkspaceRead,
@@ -740,13 +734,13 @@ def operator_request_agent(request: BaseModel) -> UUID | None:
         ),
     ):
         return inner.agent
-    if isinstance(inner, OperatorCommandsQuery):
+    if isinstance(inner, UserCommandsQuery):
         return inner.agent
     return None
 
 
-def operator_payload(request: BaseModel) -> bytes:
+def user_payload(request: BaseModel) -> bytes:
     inner: BaseModel = request
-    if isinstance(request, (OperatorTimelineRequest, OperatorAttachmentRequest)):
+    if isinstance(request, (UserTimelineRequest, UserAttachmentRequest)):
         inner = request.root
     return inner.model_dump_json(exclude_unset=True).encode()

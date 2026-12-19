@@ -12,7 +12,7 @@ def inspection_refusal(error: Exception) -> ExecCrashed:
     return ExecCrashed(
         output=(
             f"exec editable-install guard could not inspect the interpreter: {error}\n\n"
-            "Do not retry this execute_code call. Report the error to the operator."
+            "Do not retry this execute_code call. Report the error to the user."
         ),
         exc=error,
     )
@@ -23,7 +23,7 @@ def violation_refusal(violations: tuple[str, ...]) -> ExecCrashed | None:
         return None
     output = (
         "exec editable install is invalid and no child was started. "
-        "Do not retry this execute_code call. Ask the operator to repair this checkout's "
+        "Do not retry this execute_code call. Ask the user to repair this checkout's "
         "editable install with the locked dependency sync "
         "(`python cli/python_install.py --locked --inexact`) and inspect the source "
         "records before starting new work.\n\n"

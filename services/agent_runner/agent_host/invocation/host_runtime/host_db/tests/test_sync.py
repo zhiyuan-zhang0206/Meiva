@@ -96,7 +96,7 @@ def _seed_host_a(db_a: Path) -> None:
         )
         _ = conn_a.execute(
             """
-            INSERT INTO operator_attention_spans (
+            INSERT INTO user_attention_spans (
                 span_id, source_host, client_id, agent_id, started_at, ended_at, updated_at
             ) VALUES ('span-a1', 'host-a', 'browser-a', 10,
                       '2026-12-15T01:10:00Z', '2026-12-15T01:15:00Z', '2026-12-15T01:15:00Z')
@@ -185,7 +185,7 @@ def _seed_host_b(db_b: Path) -> None:
         )
         _ = conn_b.execute(
             """
-            INSERT INTO operator_attention_spans (
+            INSERT INTO user_attention_spans (
                 span_id, source_host, client_id, agent_id, started_at, ended_at, updated_at
             ) VALUES ('span-b1', 'host-b', 'browser-b', 20,
                       '2026-12-15T01:16:00Z', '2026-12-15T01:21:00Z', '2026-12-15T01:21:00Z')
@@ -234,10 +234,10 @@ def _assert_converged(db_a: Path, db_b: Path) -> None:
         )
 
         spans_a = conn_a.execute(
-            "SELECT span_id FROM operator_attention_spans ORDER BY span_id"
+            "SELECT span_id FROM user_attention_spans ORDER BY span_id"
         ).fetchall()
         spans_b = conn_b.execute(
-            "SELECT span_id FROM operator_attention_spans ORDER BY span_id"
+            "SELECT span_id FROM user_attention_spans ORDER BY span_id"
         ).fetchall()
         assert spans_a == spans_b == [("span-a1",), ("span-b1",)]
 

@@ -51,7 +51,7 @@ on:
         required: false
         default: ''
       reason:
-        description: Operator note recorded in the release certificate
+        description: User note recorded in the release certificate
         required: false
         default: ''
 

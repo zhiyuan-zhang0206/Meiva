@@ -67,7 +67,7 @@ def _host(home: Path) -> HostLocalWrites:
     _ = writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("operator:fixture"),
+            OriginPrincipal("user:fixture"),
             OperationKey("node-send-v2:0190a000-0000-4a2f-8180-4641140eeb2e"),
             "chat",
             "request",

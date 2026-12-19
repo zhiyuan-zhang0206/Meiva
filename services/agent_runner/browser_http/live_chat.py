@@ -9,7 +9,7 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import ValidationError
 
 from base.api_contracts.live_chat import LiveWatchPage
-from base.api_contracts.web.operator_capability import HostLocalAction
+from base.api_contracts.web.user_capability import HostLocalAction
 
 # An SSE comment lets deployed clients ignore the control frame.
 _UPDATING = ": updating\n\n"
@@ -28,7 +28,7 @@ async def stream_live_chat(
 ) -> StreamingResponse:
     async def read(cursor: str | None) -> LiveWatchPage:
         reply = await call_host(
-            "operator-scoped",
+            "user-scoped",
             {
                 "action": "timeline",
                 "agent": str(agent),

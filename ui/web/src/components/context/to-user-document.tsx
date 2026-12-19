@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef } from "react";
 
-import type { OperatorImages } from "@/components/content/chat-markdown/markdown-renderer";
+import type { UserImages } from "@/components/content/chat-markdown/markdown-renderer";
 import { ChatMarkdown } from "@/components/content/markdown";
 import { InlineError } from "@/components/ui/inline-error";
 import { Spinner } from "@/components/ui/spinner";
@@ -43,8 +43,8 @@ function refusalOf(error: unknown): RefusalText {
 // another file of the workspace opens that file as a tab (Markdown included), so every file is a
 // browser history entry and the document itself is the one place Home leads to.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function ToUserDocumentView({ document, failure, pending, bodyHidden = false, onViewportMount, operator, onOpenFile }: {
-  operator?: OperatorImages;
+export function ToUserDocumentView({ document, failure, pending, bodyHidden = false, onViewportMount, user, onOpenFile }: {
+  user?: UserImages;
   onOpenFile?: (path: string, lineRange?: string) => void;
   document: LiveWorkspaceDocument | undefined;
   failure: unknown;
@@ -80,7 +80,7 @@ export function ToUserDocumentView({ document, failure, pending, bodyHidden = fa
               </DocumentEmpty>
             ) : (
               <div data-testid="document-content" className="px-5 py-3.5 text-[13px] leading-[21px] text-foreground/90 dark:text-[#dfdcd6] [&>.chat-md>:first-child]:mt-0">
-                <ChatMarkdown content={content} operatorImages={operator} onOpenFile={onOpenFile} resolveUrl={operator ? undefined : fixedDocumentLink} components={operator ? undefined : {
+                <ChatMarkdown content={content} userImages={user} onOpenFile={onOpenFile} resolveUrl={user ? undefined : fixedDocumentLink} components={user ? undefined : {
                   img: ({ alt }) => alt ? <span>{alt}</span> : null,
                   a: ({ href, children }) => !href || href === "about:blank"
                     ? <span>{children}</span>

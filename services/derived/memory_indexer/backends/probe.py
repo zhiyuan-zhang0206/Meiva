@@ -11,7 +11,7 @@ retry loop. Two outcomes matter:
 - `fatal=False` — the backend is not reachable right now, but might be
   booting (`meiva start` spawns the storage services just before the
   indexer). The message is logged as a warning and appended to the retry
-  loop's terminal error, so the operator still gets the actionable fix
+  loop's terminal error, so the user still gets the actionable fix
   ("what is missing / how to fix / which backend to switch to") when the
   retries exhaust.
 

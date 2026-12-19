@@ -33,10 +33,10 @@ from base.api_contracts.live_chat import (
     ChatViewWrite,
     LiveHostModel,
     LiveOperations,
-    LiveOperatorAgent,
     LiveRosterAgent,
     LiveShell,
     LiveSubagent,
+    LiveUserAgent,
     WorkerObservation,
 )
 from base.api_contracts.question import QuestionAnswer
@@ -154,7 +154,7 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     LiveHostStatus,
     LiveHostUsage,
     LiveOperations,
-    LiveOperatorAgent,
+    LiveUserAgent,
     LiveRosterAgent,
     LiveTimelinePage,
     LiveShell,

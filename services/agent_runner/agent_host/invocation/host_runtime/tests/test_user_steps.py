@@ -1,4 +1,4 @@
-"""Operator routes: strict contracts, scope/placement refusals and mounted schedule rows."""
+"""User routes: strict contracts, scope/placement refusals and mounted schedule rows."""
 
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.capability import (
-    OperatorAccess,
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.capability import (
+    UserAccess,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from services.agent_runner.agent_host.invocation.host_runtime.routes import LocalRoutes
@@ -143,9 +143,9 @@ def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
         writes,
         HostTurnExecutor(writes, run_turn, lambda: _T0),
         {},
-        OriginPrincipal("operator:fixture"),
+        OriginPrincipal("user:fixture"),
         projection=ProjectionReader(writes, now=lambda: _T0),
-        operator_access=OperatorAccess(host_schedules=service),
+        user_access=UserAccess(host_schedules=service),
     ).build(None)
     return routes, service
 
@@ -175,7 +175,7 @@ def _routes(writes: HostLocalWrites, steps: HostSteps | None) -> LocalRoutes:
         writes,
         HostTurnExecutor(writes, no_turn, lambda: _T0),
         {_AGENT: Harness.CLAUDE_CODE},
-        OriginPrincipal(f"operator:{CLUSTER}"),
+        OriginPrincipal(f"user:{CLUSTER}"),
         projection=ProjectionReader(writes, now=lambda: _T0),
         steps=steps,
     )
@@ -186,7 +186,7 @@ async def _read_steps(routes: LocalRoutes, agent: UUID = _AGENT) -> tuple[int, b
     return await handler(json.dumps({"agent": str(agent)}).encode())
 
 
-async def test_operator_steps_route_reads_the_steps_snapshot(tmp_path: Path) -> None:
+async def test_user_steps_route_reads_the_steps_snapshot(tmp_path: Path) -> None:
     writes = _writes(tmp_path.resolve())
     steps = HostSteps(writes, lambda: _T0)
     routes = _routes(writes, steps)
@@ -205,11 +205,11 @@ async def test_operator_steps_route_reads_the_steps_snapshot(tmp_path: Path) -> 
     assert AgentStepsSnapshot.model_validate_json(raw) == snap
 
 
-async def test_operator_steps_route_refuses_other_agent_and_missing_store(tmp_path: Path) -> None:
+async def test_user_steps_route_refuses_other_agent_and_missing_store(tmp_path: Path) -> None:
     writes = _writes(tmp_path.resolve())
     steps = HostSteps(writes, lambda: _T0)
     routes = _routes(writes, steps)
-    status, _, _ = await routes.apply_operator(
+    status, _, _ = await routes.apply_user(
         "steps",
         _AGENT,
         json.dumps({"agent": str(_OTHER)}).encode(),
@@ -227,7 +227,7 @@ async def _schedule_post(
     return status, json.loads(raw)
 
 
-async def test_schedule_routes_mount_every_operator_row(
+async def test_schedule_routes_mount_every_user_row(
     schedule_routes: tuple[_RouteMap, HostSchedulesService],
 ) -> None:
     routes, _service = schedule_routes

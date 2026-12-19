@@ -17,15 +17,15 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import pr
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
-    operator_key,
     read_node_document,
     save_node_config,
     serve_fixture,
     start_host,
+    user_key,
 )
 
-from .node_operator_fixture import configure_operator_relay
-from .test_node_operator_relay_process import (
+from .node_user_fixture import configure_user_relay
+from .test_node_user_relay_process import (
     seed_prior_chat,
     timeline_rows,
 )
@@ -57,7 +57,7 @@ async def _relay_fixture(
     source.mkdir()
     target.mkdir()
     ingress, local, relay, peer, gateway = (port() for _ in range(5))
-    origin, host = configure_operator_relay(source, target, ingress, local, relay, peer, peer)
+    origin, host = configure_user_relay(source, target, ingress, local, relay, peer, peer)
     config = _OBJECT.validate_json(host.read_bytes())
     config["enable_sdk"] = True
     save_node_config(target, host, config)
@@ -92,7 +92,7 @@ async def _send(
     return await client.post(
         f"{_TARGET}/inbox",
         json={
-            "operation_key": operator_key(key),
+            "operation_key": user_key(key),
             "content": content,
             **({"quote": quote} if quote else {}),
         },
@@ -120,14 +120,14 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
         wrong = await client.post(
             route,
             json={
-                "operation_key": operator_key("stale set"),
+                "operation_key": user_key("stale set"),
                 "answers": {"expected_ids": ids[:1], "results": [{"id": ids[0]}]},
             },
         )
         assert wrong.status_code == 409 and wrong.json()["code"] == "questions_changed"
         assert [row["id"] for row in _open(wrong)] == ids
         sent = {
-            "operation_key": operator_key("answer once"),
+            "operation_key": user_key("answer once"),
             "answers": {
                 "expected_ids": ids,
                 "results": [

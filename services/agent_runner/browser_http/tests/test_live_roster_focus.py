@@ -43,7 +43,7 @@ async def _roster(query: str) -> tuple[int, list[tuple[str, dict[str, object]]]]
 async def test_the_live_roster_forwards_only_a_well_formed_focus(
     query: str, payload: dict[str, object]
 ) -> None:
-    assert await _roster(query) == (200, [("operator-live-agents", payload)])
+    assert await _roster(query) == (200, [("user-live-agents", payload)])
 
 
 @pytest.mark.parametrize("query", ["?focus=0", "?focus=x", "?focus=01234"])

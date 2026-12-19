@@ -2,7 +2,7 @@
 
 The converge step (`firewall.ensure_firewall_allowlist`) converges the
 allowlist automatically on every source `meiva start`. These verbs give an
-operator the same machinery on demand, without a full converge:
+user the same machinery on demand, without a full converge:
 
 - `meiva firewall status` — read-only: verdict, manifest coverage, stale rules,
   and whether the older-macOS sudo fallback grant is installed.

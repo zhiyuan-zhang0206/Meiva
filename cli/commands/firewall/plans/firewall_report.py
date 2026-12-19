@@ -1,5 +1,5 @@
 # meiva:note
-# What the firewall step and the `meiva firewall` verbs tell the operator.
+# What the firewall step and the `meiva firewall` verbs tell the user.
 #
 # Pure text over the paths and counts the shells collected: the converge step's summary lines, the
 # verb's per-rule lines, the exact manual commands for binaries no direct mutation could allow,

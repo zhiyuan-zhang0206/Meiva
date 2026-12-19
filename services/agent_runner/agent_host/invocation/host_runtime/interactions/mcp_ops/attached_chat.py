@@ -71,7 +71,7 @@ def _signature(path: Path, upper: int) -> str:
     return sha256(f"{stat.st_dev}:{stat.st_ino}:".encode() + anchor).hexdigest()[:32]
 
 
-def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str, *, seq: int) -> Group:
+def _inbox_group(conn: Connection, fact: HostInboundFact, user: str, *, seq: int) -> Group:
     idx = fact.receipt.inbox_id
     stamp = _stamp(read_inbound_received_times(conn, (idx,)).get(idx))
     acked = (
@@ -90,7 +90,7 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str, *, seq:
         "status": "completed" if acked else "received",
         "input": fact.content,
         "reply": None,
-        "input_source": "operator" if origin in (operator, "operator") else "other",
+        "input_source": "user" if origin in (user, "user") else "other",
         "input_origin": origin,
         "kind": fact.kind,
         "delivery": fact.delivery.value,
@@ -99,7 +99,7 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str, *, seq:
         entry["input_created_at"] = stamp.isoformat()
     entry.update(
         input_metadata_fields(
-            fact, user_chat=entry["input_source"] == "operator" and fact.kind == "chat"
+            fact, user_chat=entry["input_source"] == "user" and fact.kind == "chat"
         )
     )
     return Group((entry,), stamp, seq - 1)
@@ -203,7 +203,7 @@ def _mmh_page(
     agent: UUID,
     through: int,
     limit: int,
-    operator: str,
+    user: str,
 ) -> Iterator[Group]:
     if through <= 0:
         return
@@ -224,7 +224,7 @@ def _mmh_page(
                 fact = read_inbound_fact(conn, agent, inbox_id)
                 if fact is None:
                     raise ValueError("Attached timeline inbox row disappeared")
-                yield _inbox_group(conn, fact, operator, seq=seq)
+                yield _inbox_group(conn, fact, user, seq=seq)
             case (int() as seq, "publication", None, int() as publication_id):
                 yield _publication_group(conn, publication_id, seq=seq)
             case _:
@@ -264,10 +264,10 @@ def _page(
     position: AttachedCursor,
     *,
     limit: int,
-    operator: str,
+    user: str,
     native_group: Callable[[ClientBinding, int], Group] = _native_group,
 ) -> dict[str, object]:
-    streams = {"mmh": _mmh_page(conn, agent, position.mmh_seq, limit + 1, operator)}
+    streams = {"mmh": _mmh_page(conn, agent, position.mmh_seq, limit + 1, user)}
     heads = {name: row for name, it in streams.items() if (row := next(it, None)) is not None}
     assembly: PageAssembly[dict[str, object], AttachedCursor] = PageAssembly(512 * 1024)
     native = position.native
@@ -310,7 +310,7 @@ async def attached_chat_page(
     *,
     before: str | None,
     limit: int,
-    operator: str,
+    user: str,
     authorize: HostScopeCheck | None,
     clock: Callable[[], datetime],
     read_status: ReadRunStatus | None = None,
@@ -344,7 +344,7 @@ async def attached_chat_page(
                 binding,
                 position,
                 limit=limit,
-                operator=operator,
+                user=user,
             )
 
             return page, binding.binding_id if binding is not None else None

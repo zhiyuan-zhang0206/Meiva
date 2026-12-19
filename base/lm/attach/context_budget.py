@@ -7,7 +7,7 @@ and the fraction and ceiling resolve through the per-model config layering
 (``resolve_setting``: code shared default 0.4 / 0.3 / no-ceiling < the model's
 registry tuning default < an explicit ``MEIVA_AUTO_COMPACT_FRACTION`` /
 ``MEIVA_COMPACT_REMINDER_FRACTION`` / ``MEIVA_AUTO_COMPACT_CEILING_TOKENS`` env value
-< the per-agent overlay). No per-model threshold table for operators to maintain:
+< the per-agent overlay). No per-model threshold table for users to maintain:
 a model added to the registry gets correct thresholds for free, and one env value
 still pins the whole cluster when the user says so.
 

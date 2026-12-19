@@ -1,5 +1,5 @@
 # meiva:note
-# Every operator route takes an agent by UUID or by its number (alias): a JSON body whose `agent`
+# Every user route takes an agent by UUID or by its number (alias): a JSON body whose `agent`
 # is a number, including a scoped call and the `values` it carries, reaches the route with the
 # UUID. The host resolves the number itself, so a client never looks the agent up before it acts.
 # A number no agent on this host holds is a 404; hidden workers resolve like any other agent. A body
@@ -13,7 +13,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
 
-from ...capabilities.operator.contracts import JSONAnswer, operator_json
+from ...capabilities.user.contracts import JSONAnswer, user_json
 from ...host_db import AmbiguousAgentAliasError
 
 type ResolveAlias = Callable[[int], Awaitable[UUID | None]]
@@ -40,9 +40,9 @@ def by_agent_ref(resolve: ResolveAlias, route: RouteHandler) -> RouteHandler:
         try:
             agent = await resolve(alias)
         except AmbiguousAgentAliasError as exc:
-            return operator_json(409, {"code": "ambiguous_alias", "error": str(exc)})
+            return user_json(409, {"code": "ambiguous_alias", "error": str(exc)})
         if agent is None:
-            return operator_json(404, {"error": "no agent holds this number"})
+            return user_json(404, {"error": "no agent holds this number"})
         resolved = dict[str, object](values)
         resolved["agent"] = str(agent)
         scoped = values.get("values")

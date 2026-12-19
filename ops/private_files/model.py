@@ -51,7 +51,7 @@ class Outcome:
 
 
 # meiva:note
-# The parsed command line. `root` is None when the operator named none, which means the home's
+# The parsed command line. `root` is None when the user named none, which means the home's
 # source checkout.
 @dataclass(frozen=True)
 class CliArgs:

@@ -1,10 +1,10 @@
 # meiva:note
-# `meiva computer`: operator and agent discovery/control commands for computer-use targets.
+# `meiva computer`: user and agent discovery/control commands for computer-use targets.
 #
 # - `meiva computer list [--json]`: discovery of `local` and external SSH hosts from
 #   `$MEIVA_HOME/remote_hosts.toml` (`ssh://<alias>`), including lightweight health and
 #   lease-holder probing with zero secret disclosure.
-# - `meiva computer release [--host <target>]`: operator force-release of the screen lease on
+# - `meiva computer release [--host <target>]`: user force-release of the screen lease on
 #   local or a named remote host.
 
 from __future__ import annotations

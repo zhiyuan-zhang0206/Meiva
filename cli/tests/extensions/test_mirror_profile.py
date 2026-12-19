@@ -1,6 +1,6 @@
-"""The mirror profiles an operator exports into the shell.
+"""The mirror profiles a user exports into the shell.
 
-An operator exports `scripts/mirrors/NAME.env` into the shell that acquires dependencies; the
+A user exports `scripts/mirrors/NAME.env` into the shell that acquires dependencies; the
 installer also reads a unit's `mirror.env` explicitly (`cli/python_install.py`). These tests pin
 the `cn` profile's package-manager variables.
 """

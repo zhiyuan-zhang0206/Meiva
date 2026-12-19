@@ -251,7 +251,7 @@ def test_a_post_read_back_from_the_mirror_is_the_post_that_was_written(tmp_path:
 
 # meiva:note
 # A mirror file whose shape is wrong fails naming the file: `sync` walks a whole window of them, so
-# "message_id is missing" alone would leave an operator hunting for the broken mirror.
+# "message_id is missing" alone would leave a user hunting for the broken mirror.
 def test_a_malformed_mirror_file_fails_naming_the_file(tmp_path: Path) -> None:
     path = tmp_path / "post.json"
     with pytest.raises(imap.GmailError, match=r"post\.json"):

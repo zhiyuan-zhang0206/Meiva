@@ -2,7 +2,7 @@
 # uv — the package manager every Meiva unit and the verification image use. Installed
 # from a pinned GitHub release asset (fixed version + sha256, single source
 # with base/host/tool_pins.py) instead of the astral installer's rolling latest,
-# so a fresh box gets the same operator-approved version CI and brew-pinned
+# so a fresh box gets the same user-approved version CI and brew-pinned
 # hosts run. Idempotent: skips the fetch only when that exact `uv` version is on PATH.
 #
 # This installs ONLY the uv binary. Interpreter provisioning + dependency sync

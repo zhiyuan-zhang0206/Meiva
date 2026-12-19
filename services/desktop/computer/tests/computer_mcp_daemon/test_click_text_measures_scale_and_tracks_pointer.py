@@ -336,7 +336,7 @@ async def test_release_control_by_non_holder_fails(
     assert "not the screen holder" in resp["error"]
 
 
-async def test_operator_force_release_without_identity(
+async def test_user_force_release_without_identity(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
     monkeypatch: pytest.MonkeyPatch,

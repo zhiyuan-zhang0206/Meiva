@@ -36,9 +36,9 @@ _OPEN = {
 
 
 # meiva:note
-# The CLI sends the agent as the operator typed it (here number 42): no alias lookup, no roster
+# The CLI sends the agent as the user typed it (here number 42): no alias lookup, no roster
 # read, no query. Finding the agent's host is the host's job
-# (`interactions/operator_routing/current_placement.py`).
+# (`interactions/user_routing/current_placement.py`).
 def _client(posted: list[dict[str, object]], *, post_status: int = 200) -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.url.params == httpx.QueryParams(), "the CLI pins no placement"
@@ -140,7 +140,7 @@ def test_skip_all_skips_every_open_question() -> None:
 
 # meiva:note
 # The gateway settles an agent's questions only as a whole set, so a partial answer is refused
-# before anything is posted rather than half-settling what the operator saw.
+# before anything is posted rather than half-settling what the user saw.
 def test_an_answer_that_misses_an_open_question_posts_nothing() -> None:
     posted: list[dict[str, object]] = []
     with pytest.raises(ValueError, match="every open question"):
@@ -163,7 +163,7 @@ def test_a_new_submission_prints_its_retry_key_before_posting(
     posted: list[dict[str, object]] = []
     assert answer_questions(_client(posted), _answer(skip_all=True, key=None)) == 0
     err = capsys.readouterr().err
-    # A new answer is operator chat, so its key carries the Node operator prefix the host admits.
+    # A new answer is user chat, so its key carries the Node user prefix the host admits.
     key = node_operation_key(_NEW_OPERATION)
     assert posted[0]["operation_key"] == key
     assert f"--operation-key {key}" in err

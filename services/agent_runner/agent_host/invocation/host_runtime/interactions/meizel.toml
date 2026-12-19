@@ -1,4 +1,4 @@
-exports = ["activity.py", "external_mcp_bridge.py", "file_routes.py", "host_shells.py", "mcp_ops", "operator_routing", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides", "sdk_contracts.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+exports = ["activity.py", "external_mcp_bridge.py", "file_routes.py", "host_shells.py", "mcp_ops", "user_routing", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides", "sdk_contracts.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 
 [uses]
 "activity.py" = ["runtime_overrides", "usage_ledger.py"]
@@ -7,8 +7,8 @@ exports = ["activity.py", "external_mcp_bridge.py", "file_routes.py", "host_shel
 
 "runtime_overrides" = ["questions.py"]
 "mcp_ops" = ["timeline_turn.py"]
-"operator_routing" = ["file_routes.py", "questions.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
-"tests" = ["mcp_ops", "activity.py", "operator_routing", "external_mcp_bridge.py", "linked_reply.py", "quote_admission.py", "questions.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+"user_routing" = ["file_routes.py", "questions.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+"tests" = ["mcp_ops", "activity.py", "user_routing", "external_mcp_bridge.py", "linked_reply.py", "quote_admission.py", "questions.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 
 [purity]
 "__init__.py" = "strict"

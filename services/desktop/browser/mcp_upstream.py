@@ -4,7 +4,7 @@ The daemon owns the Unix-socket multiplexer and the per-connection protocol;
 this module owns the one upstream session behind it: creating it (raced
 against the stop event and the connect timeout), every teardown await
 bounded so a wedged child or SDK cleanup can never hold the daemon past the
-operator's stop budget (2026-09-09 #2043), and the stop-aware sleep
+user's stop budget, and the stop-aware sleep
 (`await_stop_or_timeout`) every loop in this family waits on.
 """
 
@@ -69,7 +69,7 @@ async def bounded(awaitable: Awaitable[object], what: str) -> None:
 
     A cleanup step that wedges (a stack close waiting on a stuck child, a
     server close racing a half-dead loop) must not hold the daemon past the
-    operator's stop budget. On overrun the step is cancelled, the incomplete
+    user's stop budget. On overrun the step is cancelled, the incomplete
     close is logged as such, and shutdown continues.
     """
     try:

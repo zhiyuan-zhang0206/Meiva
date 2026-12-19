@@ -7,7 +7,7 @@ import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
 // meiva:note
 // Matches space-y-3 between timeline groups; details use the shared work-row gap.
 const GAP = 12;
-// KEEP (an earlier task exception inventory): an earlier task fixes one viewport of buffer on each side as window geometry, not an operator limit.
+// KEEP: one viewport of buffer on each side is window geometry, not a user limit.
 const BUFFER_VIEWPORTS = 1;
 // KEEP: 24 is roughly three 8-row screens before geometry exists; it caps initial DOM mounts, not a user window.
 const BOOTSTRAP_WINDOW_ROWS = 24;

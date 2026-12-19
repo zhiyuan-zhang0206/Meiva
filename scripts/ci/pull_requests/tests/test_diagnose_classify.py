@@ -11,7 +11,7 @@ from scripts.ci.pull_requests.diagnose import classify_check, diagnose_pr, print
 # meiva:note
 # These three strings are the ones a real run printed: the held-lock line, the
 # cache verdict that used to read as a test failure, and a genuine test assertion. The
-# classification is operator-facing, so what it says has to match what happened — a runner
+# classification is user-facing, so what it says has to match what happened — a runner
 # whose mirror is down must never read like a red test.
 # meiva:link scripts/ci/pull_requests/docs/diagnostics.md
 

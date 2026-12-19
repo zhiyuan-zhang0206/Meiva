@@ -70,7 +70,7 @@ def referenced_names(module: str, text: str) -> set[str]:
 
 
 # meiva:note
-# The `OLD=NEW` pair an operator names on the command line: two dotted module names, both
+# The `OLD=NEW` pair a user names on the command line: two dotted module names, both
 # non-empty, each segment an identifier.
 def module_pair(value: str) -> tuple[str, str]:
     parts = value.split("=")

@@ -520,7 +520,7 @@ class HostTurnExecutor:
         ):
             _require_claim_receipt(conn, agent, turn)
             if read_turn(conn, turn.inbox_id) != turn:
-                raise HostTurnNotFoundError("operator input history no longer has this turn")
+                raise HostTurnNotFoundError("user input history no longer has this turn")
 
     async def replay_timeline_work(
         self, agent: UUID, turn: HostTurnRecord, *, authorize: HostScopeCheck

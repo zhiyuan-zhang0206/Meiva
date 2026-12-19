@@ -74,7 +74,7 @@ class SessionBackend(abc.ABC):
         interrupt and waits up to ``timeout`` seconds for a clean exit before
         force-killing.
 
-        ``expected`` marks an operator-initiated transition (rollout/update/
+        ``expected`` marks a user-initiated transition (rollout/update/
         stop): backends that escalate a kill (the native backend's SIGKILL chain) log the
         escalation at INFO instead of WARNING/ERROR there — the caller surfaces
         the outcome itself.

@@ -6,10 +6,10 @@
 # agent's open set, requires every one to be answered or skipped once, and posts the set it just
 # read. A changed set is the gateway's 409: nothing is settled and the open ids are printed.
 #
-# Both verbs address the agent by the UUID or number the operator typed. The host resolves the
-# number and finds where the agent lives (this node, another node through its operator relay, or
+# Both verbs address the agent by the UUID or number the user typed. The host resolves the
+# number and finds where the agent lives (this node, another node through its user relay, or
 # the External MCP bridge); the CLI reads no roster.
-# meiva:link cli/docs/operator-surfaces/operator-surfaces.md
+# meiva:link cli/docs/user-surfaces/user-surfaces.md
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from base.agents.questions.model import OpenQuestionsFeed, PendingQuestion, Ques
 from base.api_contracts.ask import AnswerQuestions, QuestionResult
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.question import parse_question, question_instructions
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     QuestionAnswerReceipt,
 )
 
@@ -47,9 +47,9 @@ class AnswerOptions:
 
 
 def node_operation_key(identifier: UUID) -> str:
-    """The key of a new operator chat operation (a send or a question answer) the host admits."""
+    """The key of a new user chat operation (a send or a question answer) the host admits."""
     if identifier.version != 4:
-        raise ValueError("a Node operator operation id must be a random (version 4) UUID")
+        raise ValueError("a Node user operation id must be a random (version 4) UUID")
     return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
 

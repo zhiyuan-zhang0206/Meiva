@@ -1,5 +1,5 @@
 # meiva:note
-# Retired names for a cluster host, and for the meiva harness, may only shrink.
+# Retired names for a cluster host, the meiva harness and the human operator may only shrink.
 #
 # Run: `.venv/bin/python scripts/lint/ratchets/vocabulary.py [--write-baseline]`; also the
 # `lint-vocabulary` pre-commit hook. A cluster machine is a host, `node` means Node.js, and
@@ -98,6 +98,8 @@ TERMS = (
     "native_checkpoint",
     "native_driver",
     "native_agent",
+    # The human owner and the browser/CLI surfaces acting for them, called operator.
+    "operator",
 )
 
 # meiva:note
@@ -111,6 +113,7 @@ OTHER_SENSES: dict[str, tuple[str, ...]] = {
     "call_node": ("scripts/audit/", "scripts/rules/"),
     "source_node": ("scripts/model_registry/",),
     "native_turn": ("base/lm/harness/",),
+    "operator": ("scripts/lint/diagnostics/",),
 }
 
 # meiva:note
@@ -120,7 +123,7 @@ _GENERIC = re.compile(
     r"machine[_ -](?:readable|generated|authored)|state[_ -]machine|platform\.machine"
 )
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_CANDIDATE = re.compile(r"node|machine|native", re.IGNORECASE)
+_CANDIDATE = re.compile(r"node|machine|native|operator", re.IGNORECASE)
 _BY_LENGTH = sorted(TERMS, key=lambda term: (-term.count("_"), -len(term), term))
 _GROUPS = {f"t{index}": term for index, term in enumerate(_BY_LENGTH)}
 _PATTERN = re.compile(

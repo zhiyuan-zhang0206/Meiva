@@ -147,7 +147,7 @@ def test_our_chrome_that_lost_the_bind_does_not_vouch() -> None:
 
 
 def test_our_chrome_with_a_dead_endpoint_names_its_pids() -> None:
-    """The operator-facing half of the win 2026-08-11 shape: the detail must say
+    """The user-facing half of the win 2026-08-11 shape: the detail must say
     our Chrome is RUNNING (pids) but lost the port, not read like "no Chrome
     exists" — the two point at entirely different remedies."""
     verdict = _decide(cdp=None, chromes=[42], listening={42: False})
@@ -253,7 +253,7 @@ def test_the_listener_is_ours_even_when_the_walk_missed_it() -> None:
 
 def test_the_holder_who_is_not_ours_names_its_pid() -> None:
     """A positively foreign listener gets named in the detail — the pid is the
-    actionable half for an operator hunting the occupant."""
+    actionable half for a user hunting the occupant."""
     verdict = _decide(
         cdp=None,
         chromes=[],

@@ -1,4 +1,4 @@
-"""Read the operator's local decision registrations from their config image."""
+"""Read the user's local decision registrations from their config image."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ _PLUGIN_NAME = "lm_typesafe"
 
 # meiva:note
 # The image path is the one the plugin config store has always used for this provider
-# (`<home>/configs/<name>/config.json`), so an operator's existing
+# (`<home>/configs/<name>/config.json`), so a user's existing
 # `configs/lm_typesafe/config.json` keeps registering local decision models. A missing image is
 # the default (no local service); an unreadable or invalid one raises.
 def read_local_decision_config(*, home: Path) -> LocalDecisionConfig:

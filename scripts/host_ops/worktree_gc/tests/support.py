@@ -1,6 +1,6 @@
 # meiva:note
 # One place that builds a `Settings` over a temporary directory, so a test names only the path it
-# is about and every other path lands under `tmp_path` instead of the operator's home.
+# is about and every other path lands under `tmp_path` instead of the user's home.
 
 from __future__ import annotations
 

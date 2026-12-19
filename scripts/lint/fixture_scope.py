@@ -19,7 +19,7 @@
 # That is not hypothetical. `tests/e2e/conftest.py:e2e_process_env` reassigns
 # `MEIVA_HOME`, `MEIVA_GATEWAY_URL` and eight more, restores them in a `finally`, and was
 # declared `scope="session"`. `tests/harness/test_home_isolation.py` — the file whose whole job
-# is to notice the operator's real home leaking into the test process — sorts after
+# is to notice the user's real home leaking into the test process — sorts after
 # `tests/e2e/` and failed two of its four assertions on every serial run, on `main`,
 # for as long as the keyword said `session`. It stayed invisible because CI's backend
 # job passes `--ignore=tests/e2e` (the two files never share a process there) and

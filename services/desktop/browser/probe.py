@@ -502,7 +502,7 @@ def _probe_browser(port: int, profile: Path) -> DaemonProbe:
       `PORT_TAKEN`, terminal. The occupant is another unit's browser or a Chrome
       on someone else's profile, and `services/desktop/browser/daemon.py` refuses to
       launch while the port is served — so relaunching is not remediation, it is
-      a launchd crash loop every 5s. An operator has to free the port.
+      a launchd crash loop every 5s. A user has to free the port.
     - **both hold** → `ALIVE`, with the pid in the detail.
     """
     answer = cdp_unreachable(port)

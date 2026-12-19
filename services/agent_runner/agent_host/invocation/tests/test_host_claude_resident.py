@@ -683,7 +683,7 @@ async def _ignore_step(_step: object) -> None:
     return None
 
 
-async def test_operator_compact_runs_on_an_idle_external_agent(tmp_path: Path) -> None:
+async def test_user_compact_runs_on_an_idle_external_agent(tmp_path: Path) -> None:
     host = _host(tmp_path)
     async with asyncio.timeout(10), host.adapter.resident_scope():
         host.accept("first")
@@ -701,7 +701,7 @@ async def test_operator_compact_runs_on_an_idle_external_agent(tmp_path: Path) -
         assert following.result.session_id == first.result.session_id
 
 
-async def test_operator_compact_waits_for_a_running_turn_like_a_queue_row(tmp_path: Path) -> None:
+async def test_user_compact_waits_for_a_running_turn_like_a_queue_row(tmp_path: Path) -> None:
     host = _host(tmp_path)
     async with asyncio.timeout(20), host.adapter.resident_scope():
         host.accept("fixture work step")
@@ -711,11 +711,11 @@ async def test_operator_compact_waits_for_a_running_turn_like_a_queue_row(tmp_pa
             for path in _record_dir(host.config).rglob("*.jsonl")
         ):
             await asyncio.sleep(0.02)
-        operator = OriginPrincipal(f"operator:{host.writes.node.cluster_id}")
+        user = OriginPrincipal(f"user:{host.writes.node.cluster_id}")
         compact = host.writes.accept(
             InboundRequest(
                 AGENT,
-                operator,
+                user,
                 OperationKey("compact"),
                 "chat",
                 "/compact",
@@ -733,7 +733,7 @@ async def test_operator_compact_waits_for_a_running_turn_like_a_queue_row(tmp_pa
         assert compacted.result.provider_turn_id == "compact"
 
 
-async def test_operator_compact_defers_until_the_cli_s_own_turn_ends(tmp_path: Path) -> None:
+async def test_user_compact_defers_until_the_cli_s_own_turn_ends(tmp_path: Path) -> None:
     host = _host(tmp_path)
     async with asyncio.timeout(30), host.adapter.resident_scope():
         host.accept("fixture held background task")

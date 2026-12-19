@@ -44,8 +44,8 @@ from base.agents.incarnation.host_sdk import (
 
 from .bindings import OPERATIONS
 from .callers import AgentCaller, DetachedShellCaller, ScheduleProcessCaller
-from .operator.table import AgentSdkBinding, OperationBinding, SdkBinding, ShellCompletionSdkBinding
 from .service import HostCapabilityService
+from .user.table import AgentSdkBinding, OperationBinding, SdkBinding, ShellCompletionSdkBinding
 
 type SdkCaller = AgentCaller | ScheduleProcessCaller | DetachedShellCaller
 

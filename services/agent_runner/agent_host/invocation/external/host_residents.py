@@ -410,7 +410,7 @@ class HostResidents:
 
     # meiva:note
     # The graceful stop of a CLI (decision 2026-12-18, rule 5). A running turn is interrupted in band
-    # first: a cancelled turn sends the interrupt itself (`interrupt_provider_turn`), and an operator
+    # first: a cancelled turn sends the interrupt itself (`interrupt_provider_turn`), and a user
     # interrupt that timed out already tried. The close then ends stdin, and the SDK terminates the
     # CLI only if it has not exited after its grace. What the stop ended goes into one System Note:
     # the cancelled turn's settlement writes it (`stopped_work`), any other stop writes it here.
