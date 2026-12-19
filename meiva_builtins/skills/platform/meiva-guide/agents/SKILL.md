@@ -46,7 +46,7 @@ Agent-to-agent and external-to-agent communication:
   `list_agents(query=...)` to find agents by label, alias, or UUID. Its rows show
   the same three fields for every peer.
 - **From a shell (human operator or external coding agent):** use the host's
-  `meiva` CLI (`meiva agents ls`, `meiva agents timeline <agent_id> [--limit N] [--after-id ID]`,
+  `meiva` CLI (`meiva agents ls`, `meiva agents timeline <agent_id> [--limit N] [--after CURSOR]`,
   and `meiva agents send <agent_id> "<content>" --new-operation`).
   - `send` carries operator chat only: `--source` accepts only `user` (the default).
   - A new send needs `--new-operation`, which prints its retry key; after a lost

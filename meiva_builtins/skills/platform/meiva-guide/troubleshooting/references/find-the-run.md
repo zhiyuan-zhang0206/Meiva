@@ -9,8 +9,8 @@ Come here when you need the messages themselves, or an agent's own history.
 meiva agents timeline <agent_id> --limit 50
 ```
 
-This reads one page of the agent's recent conversation. Pass the returned `next_after_id` as
-`--after-id` to read the next page. Content availability depends on the machine holding the
+This reads one page of the agent's recent conversation. Pass the returned `next_cursor` as
+`--after` to read the next page. Content availability depends on the machine holding the
 agent's record.
 
 ## Where the data lives

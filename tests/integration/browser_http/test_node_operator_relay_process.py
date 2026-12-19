@@ -151,11 +151,12 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     recent = await client.get(timeline, params={"order": "desc", "limit": 1})
     [latest] = timeline_rows(recent)
     assert latest["inbox_id"] == inbox_id and latest["input_source"] == "operator"
-    assert _VALUES.validate_json(recent.content)["next_before_id"] == inbox_id
-    older = await client.get(f"{_LIVE_TARGET}/timeline?order=desc&before_id={inbox_id}")
+    cursor = f"seq1:{inbox_id}:0:0"
+    assert _VALUES.validate_json(recent.content)["next_cursor"] == cursor
+    older = await client.get(f"{_LIVE_TARGET}/timeline?order=desc&before={cursor}")
     [prior] = timeline_rows(older)
     assert prior["input"] == "delivered once" and prior["input_source"] == "operator"
-    assert _VALUES.validate_json(older.content)["next_before_id"] is None
+    assert _VALUES.validate_json(older.content)["next_cursor"] is None
 
     stop = f"{_LIVE_TARGET}/turns/{inbox_id}/cancel"
     cancelled = await client.post(stop)
@@ -599,20 +600,20 @@ async def _assert_prior_pages(
 ) -> None:
     newest = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1"
     empty = _VALUES.validate_json((await client.get(newest)).content)
-    assert empty == {"entries": [], "next_before_id": None, "prior_messages": messages}
+    assert empty == {"entries": [], "next_cursor": None, "prior_messages": messages}
 
     for index in range(2):
         sent = await _scoped_send(client, operator_key(f"new-{index}"), f"new message {index}")
         assert sent.status_code == 200
     first = _VALUES.validate_json((await client.get(newest)).content)
-    marker = first["next_before_id"]
+    marker = first["next_cursor"]
     assert marker is not None and "prior_messages" not in first
-    oldest = _VALUES.validate_json((await client.get(f"{newest}&before_id={marker}")).content)
-    assert oldest["next_before_id"] is None and oldest["prior_messages"] == messages
-    asc = f"{_AGENT_ROUTE}/timeline?order=asc&after_id=0&limit=1"
+    oldest = _VALUES.validate_json((await client.get(f"{newest}&before={marker}")).content)
+    assert oldest["next_cursor"] is None and oldest["prior_messages"] == messages
+    asc = f"{_AGENT_ROUTE}/timeline?order=asc&limit=1"
     assert _VALUES.validate_json((await client.get(asc)).content)["prior_messages"] == messages
 
-    await _assert_prior_custody(client, database, f"{newest}&before_id={marker}", oldest)
+    await _assert_prior_custody(client, database, f"{newest}&before={marker}", oldest)
 
 
 async def _assert_prior_custody(
@@ -625,7 +626,7 @@ async def _assert_prior_custody(
             (str(AGENT),),
         )
     too_large = _VALUES.validate_json((await client.get(route)).content)
-    assert "prior_messages" not in too_large and too_large["next_before_id"] is None
+    assert "prior_messages" not in too_large and too_large["next_cursor"] is None
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET agent = ?, content = substr(content, 1, 512) "
@@ -633,7 +634,7 @@ async def _assert_prior_custody(
             (str(OTHER_AGENT), str(AGENT)),
         )
     outside_scope = _VALUES.validate_json((await client.get(route)).content)
-    assert "prior_messages" not in outside_scope and outside_scope["next_before_id"] is None
+    assert "prior_messages" not in outside_scope and outside_scope["next_cursor"] is None
     assert (
         _ROWS.validate_python(outside_scope["entries"])[0]["inbox_id"]
         == _ROWS.validate_python(oldest["entries"])[0]["inbox_id"]
@@ -645,7 +646,7 @@ async def _assert_prior_custody(
             (str(AGENT), str(OTHER_AGENT)),
         )
     invalid = _VALUES.validate_json((await client.get(route)).content)
-    assert "prior_messages" not in invalid and invalid["next_before_id"] is None
+    assert "prior_messages" not in invalid and invalid["next_cursor"] is None
 
 
 def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
@@ -676,13 +677,14 @@ async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) ->
         )
     route = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1"
     first = _VALUES.validate_json((await client.get(f"{route}&before_prior_id=latest")).content)
-    assert "prior_messages" not in first and first["next_before_id"] is not None
-    oldest = await client.get(f"{route}&before_id={first['next_before_id']}&before_prior_id=latest")
+    assert "prior_messages" not in first and first["next_cursor"] is not None
+    marker = first["next_cursor"]
+    oldest = await client.get(f"{route}&before={marker}&before_prior_id=latest")
     page = _VALUES.validate_json(oldest.content)
     initial = page["next_before_prior_id"]
-    assert isinstance(initial, str) and page["next_before_id"] is None
+    assert isinstance(initial, str) and page["next_cursor"] is None
     assert "prior_messages" not in _VALUES.validate_json(
-        (await client.get(f"{route}&before_id={first['next_before_id']}")).content
+        (await client.get(f"{route}&before={marker}")).content
     )
     seen: list[JsonValue] = []
     while True:
@@ -697,9 +699,11 @@ async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) ->
         page = _VALUES.validate_json(
             (await client.get(f"{route}&before_prior_id={cursor}")).content
         )
-        assert page["entries"] == [] and page["next_before_id"] is None
+        assert page["entries"] == [] and page["next_cursor"] is None
     assert seen == [f"{index:064x}" for index in range(10050, 0, -1)]
-    assert (await client.get(f"{route}&before_id=1&before_prior_id={initial}")).status_code == 400
+    assert (
+        await client.get(f"{route}&before=seq1:1:0:0&before_prior_id={initial}")
+    ).status_code == 400
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET id = printf('%064x', 10051) "
@@ -755,7 +759,7 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
     ):
         newest = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1"
         empty = await get_when(client, newest, lambda r: r.status_code == 200)
-        assert _VALUES.validate_json(empty.content) == {"entries": [], "next_before_id": None}
+        assert _VALUES.validate_json(empty.content) == {"entries": [], "next_cursor": None}
         seed_prior_chat(database, messages)
         assert (
             await client.get(newest, headers={"Authorization": "Bearer forbidden"})

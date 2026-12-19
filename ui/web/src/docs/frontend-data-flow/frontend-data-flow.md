@@ -29,6 +29,15 @@ A stream idle for 45s is closed. Lost connections reconnect with capped backoff
 (1s doubled to 20s) and refresh the head on reopen; 401/403/404/405/409 do not
 reconnect.
 
+## Chat timeline pages
+
+The selected conversation reads `/api/agents/{agent}/timeline` newest first. Every row carries
+its own `timeline_key` (`inbox:<id>`, `cli:<after>:<publication>`, or an attached row's
+`inbox:`/`publication:`/`native:` key) and the page returns one opaque `next_cursor`; the client
+sends it back as `before` for older managed or attached rows. Prior-message history keeps its
+separate `before_prior_id` / `next_before_prior_id` cursor.
+
+
 ## Attachments
 
 The composer stages each chosen file on the conversation's host as soon as it is

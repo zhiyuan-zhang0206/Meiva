@@ -351,7 +351,7 @@ The Node gateway uses this token on its internal requests.
 | `/host-local/cancel` | `agent`, decimal string `inbox_id` | The target turn's status and durable `cancel_requested` flag |
 | `/host-local/reconcile` | `agent`, numeric `inbox_id`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
 | `/host-local/settle` | `agent`, numeric `inbox_id`, explicit `dry_run` boolean | The turn settled `failed / interrupted`; queued input is released |
-| `/host-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
+| `/host-local/timeline` | `agent`, optional `order`, `before` or `after` opaque cursor, and `limit` | Received input, its operator or other source class, status, verified reply and CLI turns as top-level keyed rows, with one `next_cursor` |
 | `/host-local/label` | `agent`, `label` (`""` clears it) | The label the Agent now shows, stored by the host that runs it |
 
 The roster is a best-effort discovery view. Agents without a readable local
@@ -376,10 +376,13 @@ answers within the roster deadline. `/host-local/operator-live-agents` takes
 a hidden worker, and the focus travels to peers on the roster request.
 
 The scoped live Chat timeline with `before_prior_id=latest` caps each page at
-about 512 KiB of rendered live entries and returns the usual `next_before_id`
-cursor when more live entries remain. A turn larger than this target occupies
-its own page with its work items intact. Earlier imported messages become
-available when the last live page is reached.
+about 512 KiB of rendered live entries and merges inbox rows with top-level
+CLI turns by their `timeline_key` ordering tuple. It returns one opaque
+`next_cursor` (`seq1:<anchor>:<rank>:<publication>` for managed rows, or
+`attached:<binding>:<signature>:<upper>:<native>:<inbox>:<publication>` for an
+attached home) when another row remains or the byte budget cut the page. A turn
+larger than this target occupies its own page with its work items intact.
+Earlier imported messages become available when the last live page is reached.
 
 For an offline import, place its reviewed reconciled receipt at
 \`state/agents/<agent>/migration-receipt.json\` within the Node home. Use a private
@@ -398,9 +401,11 @@ body is unavailable retain their IDs. Opening history leaves the seen cursor
 and inbox untouched. A locally owned Agent configured with \`activate: false\`
 can serve history with its receipt and cannot accept new operator messages.
 
-The Node UI reads the claimed turn's `inbox_id_decimal` from the timeline. The default ascending view uses `after_id` and
-`next_after_id`. The original Chat opens the latest page using `order=desc`
-and continues with the exclusive `before_id` and `next_before_id` cursors.
+The Node UI reads the claimed turn's `inbox_id_decimal` from the timeline. The default ascending view uses the opaque `after` cursor and
+`next_cursor`. The original Chat opens the latest page using `order=desc`
+and continues with the opaque `before` cursor and `next_cursor`. Each row
+carries its own `timeline_key`: `inbox:<id>` for an inbox row and
+`cli:<after_inbox_id>:<publication_id>` for a top-level CLI turn.
 An input carries the operator source class only when its saved principal matches
 this cluster's operator authority. The operator can stop that one running turn. The host records the
 request before signaling the live execution and checks the Agent scope and

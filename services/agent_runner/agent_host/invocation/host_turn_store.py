@@ -4,9 +4,16 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from sqlite3 import Connection
+from uuid import UUID
 
+from base.agents.history.live_cursor import TimelineKey
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
+from base.agents.inbox.sqlite_store import (
+    HostInboundFact,
+    read_inbound_fact,
+    read_inbound_received_times,
+)
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     read_turn_timings,
@@ -14,6 +21,7 @@ from services.agent_runner.agent_host.invocation.host_turn_facts import (
     with_failure_detail,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_HANDOFF_DELIVERED_KIND,
     LEGACY_HARNESS_TURN_KIND,
     QUOTA_RETRY_KIND,
     QUOTA_RETRY_PREFIX,
@@ -647,6 +655,91 @@ def _without_unclaimed_legacy(
     return tuple(
         pair for pair in claimed if pair[0] is not None or pair[1].kind != LEGACY_HARNESS_TURN_KIND
     )
+
+
+_TIMELINE_INBOX_IDS = (
+    """
+    SELECT input.id FROM host_inbox AS input
+    WHERE input.id > ? AND input.id <= ?
+      AND input.kind <> ?
+      AND input.kind <> ?
+    ORDER BY input.id ASC LIMIT ?
+    """,
+    """
+    SELECT input.id FROM host_inbox AS input
+    WHERE input.id > ? AND input.id <= ?
+      AND input.kind <> ?
+      AND input.kind <> ?
+    ORDER BY input.id DESC LIMIT ?
+    """,
+)
+_TIMELINE_INBOX_IDS_WITH_TURNS = (
+    """
+    SELECT input.id FROM host_inbox AS input
+    WHERE input.id > ? AND input.id <= ?
+      AND input.kind <> ?
+      AND (input.kind <> ? OR EXISTS (
+          SELECT 1 FROM host_turns AS turns WHERE turns.inbox_id = input.id
+      ))
+    ORDER BY input.id ASC LIMIT ?
+    """,
+    """
+    SELECT input.id FROM host_inbox AS input
+    WHERE input.id > ? AND input.id <= ?
+      AND input.kind <> ?
+      AND (input.kind <> ? OR EXISTS (
+          SELECT 1 FROM host_turns AS turns WHERE turns.inbox_id = input.id
+      ))
+    ORDER BY input.id DESC LIMIT ?
+    """,
+)
+
+
+def _timeline_inbox_query(conn: Connection, *, descending: bool) -> str:
+    queries = _TIMELINE_INBOX_IDS_WITH_TURNS if has_turn_schema(conn) else _TIMELINE_INBOX_IDS
+    return queries[1 if descending else 0]
+
+
+def read_timeline_facts(
+    conn: Connection,
+    agent: UUID,
+    *,
+    cursor: TimelineKey | None,
+    descending: bool,
+    limit: int,
+) -> tuple[HostInboundFact, ...]:
+    """At most `limit` visible inbox facts on one side of `cursor` in timeline order.
+
+    Hidden legacy `harness_turn` rows are filtered in SQL before the limit is applied, so they
+    never consume a page slot.
+    """
+    if type(limit) is not int or not 0 < limit <= MAX_SEQ:
+        raise ValueError("invalid timeline facts page")
+    if cursor is None:
+        lower, upper = 0, MAX_SEQ
+    elif descending:
+        lower = 0
+        upper = cursor.anchor - 1 if cursor.is_inbox else cursor.anchor
+    else:
+        lower, upper = cursor.anchor, MAX_SEQ
+    query = _timeline_inbox_query(conn, descending=descending)
+    rows = object_sequence(
+        conn.execute(
+            query,
+            (lower, upper, HARNESS_HANDOFF_DELIVERED_KIND, LEGACY_HARNESS_TURN_KIND, limit),
+        ).fetchall()
+    )
+    facts: list[HostInboundFact] = []
+    for row in rows:
+        match row:
+            case (int() as inbox_id,):
+                fact = read_inbound_fact(conn, agent, inbox_id)
+                if fact is None:
+                    raise ValueError("Timeline inbox candidate disappeared in its snapshot")
+                facts.append(fact)
+            case _:
+                raise ValueError("Malformed timeline inbox candidate")
+    return tuple(facts)
 
 
 def timeline_entries(

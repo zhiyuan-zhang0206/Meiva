@@ -3,7 +3,7 @@ import {
   validateLiveCliTurn, validateLivePriorMessage, validateLiveTimelineEntry, validateLiveTimelinePage, type Validator,
 } from "./wire-validators-generated.cjs";
 
-import type { AgentUuid, LivePriorMessageWire, LiveTimelineEntryWire, LiveWorkItemWire, LiveConversationLink, LiveRosterAgentWire, LiveWorkspaceDocument } from "@/lib/contracts/types";
+import type { AgentUuid, LiveCliTurnWire, LivePriorMessageWire, LiveTimelineEntryWire, LiveWorkItemWire, LiveConversationLink, LiveRosterAgentWire, LiveWorkspaceDocument } from "@/lib/contracts/types";
 
 import { isChatAttachment, type ChatAttachment } from "./inbox-wire";
 import { positiveInt64, record } from "./wire-values";
@@ -19,6 +19,7 @@ const STATUS = ["received", "running", "completed", "failed", "reconciliation_re
 type TurnStatus = (typeof STATUS)[number];
 
 type WireEntry = LiveTimelineEntryWire;
+type WireCliTurn = LiveCliTurnWire;
 
 type WireWorkItem = LiveWorkItemWire;
 
@@ -26,20 +27,24 @@ type WireWorkItem = LiveWorkItemWire;
 export type LiveWorkItem = Omit<WireWorkItem, "show_timestamp" | "user_facing"> &
   Partial<Pick<WireWorkItem, "show_timestamp" | "user_facing">>;
 
-/** A timeline entry: an inbox row as served, or a CLI turn laid out right after the row it follows. */
-export type LiveTurn = Omit<WireEntry, "entry_kind" | "cli_turns" | "inbox_id_decimal" | "work_items"> & {
+export type LiveInboxTurn = Omit<WireEntry, "inbox_id_decimal" | "work_items"> & {
   readonly inbox_id_decimal?: string;
-  readonly entry_kind?: WireEntry["entry_kind"] | "cli_turn";
   readonly work_items?: readonly LiveWorkItem[] | null;
 };
+
+export type LiveCliTurn = Omit<WireCliTurn, "result"> & {
+  readonly result?: WireCliTurn["result"];
+};
+
+/** A timeline entry: an inbox row or a CLI turn, each with its own `timeline_key`. */
+export type LiveTurn = LiveInboxTurn | LiveCliTurn;
 
 export type PriorChatMessage = LivePriorMessageWire;
 
 export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
   readonly server_now?: string;
-  readonly next_before_id: number | null;
-  readonly next_attached?: string;
+  readonly next_cursor: string | null;
   readonly attached_run_status?: "running" | "idle" | "unavailable";
   readonly prior_messages?: readonly PriorChatMessage[];
   readonly next_before_prior_id?: string | null;
@@ -147,7 +152,7 @@ export function readLiveRosterResult(value: unknown, report: Report): {
   return { agents, incompleteNodes: new Set(value.incomplete_nodes) };
 }
 
-function readPriorMessages(value: readonly unknown[], cursor: number | null): readonly PriorChatMessage[] {
+function readPriorMessages(value: readonly unknown[], cursor: string | null): readonly PriorChatMessage[] {
   const messages: PriorChatMessage[] = [];
   for (const message of value) {
     if (cursor !== null || !validateLivePriorMessage(message)) throw new Error("Invalid prior Chat messages.");
@@ -177,38 +182,49 @@ function problem(validate: Validator<unknown>): string {
 }
 
 function rowLabel(value: unknown): string {
-  return record(value) && integer(value.inbox_id, 0) ? `inbox row ${value.inbox_id}` : "a row without an inbox id";
+  if (record(value) && integer(value.inbox_id, 0)) return `inbox row ${value.inbox_id}`;
+  return record(value) && typeof value.timeline_key === "string"
+    ? value.timeline_key : "a row without a timeline key";
 }
 
-/** The CLI turns following `row` (0: before every row) as entries, newest first like the page. */
-function cliEntries(turns: readonly unknown[] | null | undefined, row: number, report: Report): LiveTurn[] {
-  const entries: LiveTurn[] = [];
-  for (const turn of turns ?? []) {
-    if (!validateLiveCliTurn(turn)) {
-      report(`malformed CLI turn after inbox row ${row}: ${problem(validateLiveCliTurn)}`);
-      continue;
-    }
-    const { result: _result, publication_id: _id, ...fields } = turn;
-    entries.push({ ...fields, entry_kind: "cli_turn", inbox_id: row, inbox_id_decimal: String(row), status: "completed", input: "", input_source: "other", input_origin: "cli" });
+function readTimelineCursor(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string" ||
+      !(value.startsWith("seq1:") || value.startsWith("attached:"))) {
+    throw new Error("Invalid live Chat timeline cursor.");
   }
-  return entries.reverse();
+  return value;
 }
 
 // meiva:note
 // A page is checked as an envelope and then row by row, each against the validator generated from
-// the host's own model (`base/agents/history/live_timeline.py`). A row that fails, or one out of
-// order, is reported and left out, so one bad row never blanks the conversation. Rows are keyed and
-// ordered by inbox id, newest first; the cursor is the inbox id of the page's last row. A CLI turn
-// has no inbox row: it rides on the row it follows (`cli_turns`) or, before every row, on the page
-// that reaches the start (`leading_cli_turns`), and is laid out as a display-only entry.
-export function readLiveTimeline(value: unknown, before: number | null, report: Report): LiveTimelinePage {
+// the host's own model (`base/agents/history/live_timeline.py`). A row that fails, or repeats an
+// already accepted key, is reported and left out, so one bad row never blanks the conversation.
+// Rows are keyed and ordered by their own `timeline_key`, and one opaque `next_cursor` continues.
+export function readLiveTimeline(value: unknown, before: string | null, report: Report): LiveTimelinePage {
   if (!validateLiveTimelinePage(value)) {
     throw new Error(`Invalid live Chat timeline: ${problem(validateLiveTimelinePage)}.`);
   }
   const entries: LiveTurn[] = [];
-  let last = before;
-  let accepted: number | null = null;
+  const seen = new Set<string>();
   for (const row of value.entries) {
+    if (record(row) && row.entry_kind === "cli_turn") {
+      if (!validateLiveCliTurn(row)) {
+        report(`malformed CLI turn: ${problem(validateLiveCliTurn)}`);
+        continue;
+      }
+      if (row.publication_id_decimal !== String(row.publication_id)) {
+        report(`CLI turn ${row.timeline_key} lost precision`);
+        continue;
+      }
+      if (seen.has(row.timeline_key)) {
+        report(`CLI turn ${row.timeline_key} repeated`);
+        continue;
+      }
+      seen.add(row.timeline_key);
+      entries.push(row);
+      continue;
+    }
     if (!validateLiveTimelineEntry(row)) {
       report(`malformed ${rowLabel(row)}: ${problem(validateLiveTimelineEntry)}`);
       continue;
@@ -217,22 +233,16 @@ export function readLiveTimeline(value: unknown, before: number | null, report: 
       report(`${rowLabel(row)} lost precision`);
       continue;
     }
-    if (!row.attached_id && last !== null && row.inbox_id >= last) {
-      report(`${rowLabel(row)} out of order`);
+    if (seen.has(row.timeline_key)) {
+      report(`${rowLabel(row)} repeated`);
       continue;
     }
-    if (!row.attached_id) last = accepted = row.inbox_id;
-    const { cli_turns: following, ...fields } = row;
-    entries.push(...cliEntries(following, row.inbox_id, report), fields);
+    seen.add(row.timeline_key);
+    entries.push(row);
   }
-  const cursor = value.next_before_id;
-  if (cursor !== null && (value.entries.length === 0 ||
-      (before !== null && cursor >= before) || (accepted !== null && cursor > accepted))) {
+  const cursor = readTimelineCursor(value.next_cursor);
+  if (cursor !== null && (value.entries.length === 0 || (before !== null && cursor === before))) {
     throw new Error("Invalid live Chat timeline cursor.");
-  }
-  if (value.leading_cli_turns != null) {
-    if (cursor === null) entries.push(...cliEntries(value.leading_cli_turns, 0, report));
-    else report("leading CLI turns on a page that does not reach the start");
   }
   const earlier = readPriorCursor(value.next_before_prior_id);
   const prior = value.prior_messages == null ? undefined : readPriorMessages(value.prior_messages, cursor);
@@ -242,8 +252,7 @@ export function readLiveTimeline(value: unknown, before: number | null, report: 
   return {
     entries,
     ...(value.server_now == null ? {} : { server_now: value.server_now }),
-    next_before_id: cursor,
-    ...(value.next_attached == null ? {} : { next_attached: value.next_attached }),
+    next_cursor: cursor,
     ...(value.attached_run_status == null ? {} : { attached_run_status: value.attached_run_status }),
     ...(prior === undefined ? {} : { prior_messages: prior }),
     ...(earlier === undefined ? {} : { next_before_prior_id: earlier }),
@@ -254,7 +263,7 @@ export function readEarlierChatTimeline(
   value: unknown, before: string, report: (problem: string) => void,
 ): LiveTimelinePage {
   const page = readLiveTimeline(value, null, report);
-  if (page.entries.length !== 0 || page.next_before_id !== null ||
+  if (page.entries.length !== 0 || page.next_cursor !== null ||
       page.prior_messages === undefined || page.next_before_prior_id === undefined ||
       page.next_before_prior_id === before) {
     throw new Error("Invalid earlier Chat page.");

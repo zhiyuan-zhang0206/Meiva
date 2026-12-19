@@ -9,9 +9,9 @@
   that does not answer within the roster deadline is named on stderr as `incomplete: <node>`.
   Malformed rows are reported on stderr and the valid rows still appear.
   It prints every match unless `--limit N` is given; a truncated listing says on stderr how many
-  agents it left out. `timeline ID [--limit N] [--after-id ID]` reads
-  the agent's recent conversation as JSON; `--after-id` is the exclusive inbox cursor from a prior
-  page. `send ID TEXT` delivers operator chat (`--source user`, the only provenance the gateway
+  agents it left out. `timeline ID [--limit N] [--after CURSOR]` reads
+  the agent's recent conversation as JSON; `--after` is the opaque cursor from the response's
+  `next_cursor`. `send ID TEXT` delivers operator chat (`--source user`, the only provenance the gateway
   takes) and wakes an idle agent. A new send needs `--new-operation`, which prints its retry key
   before submission; after a lost response, repeat the send with `--client-message-id KEY` to
   recover the original delivery instead of sending twice.
@@ -79,8 +79,8 @@ meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" 
 - `ls` lists active agents on this host and prints both identities where
   configured. Use `--query` to match a displayed column or `--limit` to cap rows.
 - `timeline` accepts a configured numeric alias or a UUIDv7. It prints the
-  Node timeline JSON page, ordered by inbox ID. Use its `next_after_id` as
-  `--after-id` for the next page. The page size is 1 to 64 entries.
+  Node timeline JSON page, ordered by each row's timeline key. Use its
+  `next_cursor` as `--after` for the next page. The page size is 1 to 64 entries.
 - `send` accepts the same targets and publishes operator chat with `--source user`.
   Choose and keep a `--client-message-id` before sending. After an ambiguous
   result, repeat the same message and key; the JSON receipt reports the

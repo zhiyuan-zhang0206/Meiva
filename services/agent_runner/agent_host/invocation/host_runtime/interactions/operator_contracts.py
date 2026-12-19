@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from base.agents.history.live_cursor import LiveCursor
 from base.agents.inbox.host_write import DeliveryReceipt
 from base.agents.incarnation.host_sdk import RestartLetter
 from base.agents.messages.quote import HostChatQuote
@@ -13,7 +14,7 @@ from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.live_chat import LiveWatch
-from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
+from base.api_contracts.runtime_event import ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.lm.effort import EFFORT_VOCAB
 
@@ -132,12 +133,12 @@ class OperatorSettleTurn(OperatorReadTurn):
 
 class OperatorTimelineTail(StrictJSON):
     agent: UUID
-    after_id: Annotated[int, Field(ge=0, le=MAX_SEQ)] = 0
+    after: LiveCursor | None = None
     limit: Annotated[int, Field(ge=1, le=64)] = 32
 
 
 class OperatorTimelinePage(OperatorTimelineTail):
-    before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
+    before: LiveCursor | None = None
     order: Literal["asc", "desc"] = "asc"
     before_prior_id: Annotated[str, Field(max_length=256)] | None = None
 

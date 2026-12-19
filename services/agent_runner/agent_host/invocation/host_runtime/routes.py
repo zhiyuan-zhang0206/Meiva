@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from base.agents.history.live_cursor import TimelineCursor
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import (
     DeliveryResult,
@@ -100,9 +101,11 @@ from .interactions.quote_admission import valid_host_quote
 from .interactions.steps import HostSteps, apply_operator_steps
 from .interactions.timeline_turn import (
     SenderLookup,
+    TimelineRequestPlan,
+    plan_timeline_request,
+    read_timeline_candidates,
     render_timeline_entries,
     render_turn,
-    with_cli_turns,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
 from .peer.agent_label import LabelledAgent, birth_displays, labelled_agent
@@ -585,7 +588,7 @@ class LocalRoutes:
             agent=agent,
             limit=request.limit,
             order="desc",
-            before_id=request.before_id,
+            before=request.before,
             before_prior_id=request.before_prior_id or "latest",
         )
         status, response, _ = await self._query_timeline(query, authorize=require_active)
@@ -593,82 +596,84 @@ class LocalRoutes:
             raise ValueError("Timeline page is unavailable")
         return LiveTimelinePage.model_validate_json(response)
 
+    async def _attached_timeline_page(
+        self,
+        agent: UUID,
+        query: OperatorTimelinePage,
+        plan: TimelineRequestPlan,
+        authorize: HostScopeCheck | None,
+    ) -> JSONAnswer | None:
+        try:
+            attached = await attached_chat_page(
+                self.writes,
+                agent,
+                before=plan.live_cursor if plan.attached_cursor else None,
+                limit=query.limit,
+                operator=self.local_principal.value,
+                authorize=authorize,
+                clock=self.turns.now,
+                read_status=self.attached_run_status,
+            )
+        except AttachedCursorStaleError:
+            return _json(409, {"code": "attached_cursor_stale", "error": "Attached Chat changed"})
+        return None if attached is None else _json(200, attached)
+
     async def _query_timeline(
         self, query: OperatorTimelinePage, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
-        cursor = query.before_prior_id
-        if query.order == "desc" and (cursor in (None, "latest") or cursor.startswith("attached:")):
-            try:
-                attached = await attached_chat_page(
-                    self.writes,
-                    agent,
-                    after=cursor if cursor and cursor.startswith("attached:") else None,
-                    limit=query.limit,
-                    operator=self.local_principal.value,
-                    authorize=authorize,
-                    clock=self.turns.now,
-                    read_status=self.attached_run_status,
-                )
-            except AttachedCursorStaleError:
-                return _json(
-                    409, {"code": "attached_cursor_stale", "error": "Attached Chat changed"}
-                )
+        plan = plan_timeline_request(query)
+        if plan.prior_window:
+            verify_prior_request(query, authorize)
+            prior = await prior_window_page(self.writes, agent, query, authorize)
+            return _json(200, {"entries": [], "next_cursor": None, **prior})
+        if plan.managed_cursor and await asyncio.to_thread(self.writes.client_owned, agent):
+            raise ValueError("timeline cursor belongs to another home")
+        if plan.needs_attached:
+            attached = await self._attached_timeline_page(agent, query, plan, authorize)
             if attached is not None:
-                return _json(200, attached)
+                return attached
         if query.before_prior_id is not None:
             verify_prior_request(query, authorize)
-            if query.before_prior_id != "latest":
-                prior = await prior_window_page(self.writes, agent, query, authorize)
-                return _json(200, {"entries": [], "next_before_id": None, **prior})
         return await self._live_timeline(agent, query, authorize)
 
     async def _live_timeline(
         self, agent: UUID, query: OperatorTimelinePage, authorize: HostScopeCheck | None
     ) -> JSONAnswer:
         descending = query.order == "desc"
-        if (descending and "after_id" in query.model_fields_set) or (
-            not descending and query.before_id is not None
-        ):
-            raise ValueError("timeline cursor must match its order")
-        page = await asyncio.to_thread(
-            self.turns.read_page,
-            agent,
-            after_id=query.after_id,
-            before_id=query.before_id,
-            descending=descending,
-            limit=query.limit + 1,
-            authorize=authorize,
-            replay_work=authorize is not None,
-        )
-        more, cursor = len(page) > query.limit, query.before_id if descending else query.after_id
-        placement = await asyncio.to_thread(
-            with_cli_turns,
+        cursor_text = query.before if descending else query.after
+        cursor = None if cursor_text is None else TimelineCursor.decode(cursor_text).key
+        entries, cli_turns = await asyncio.to_thread(
+            read_timeline_candidates,
             self.turns,
             agent,
-            page[: query.limit],
             cursor=cursor,
-            beyond=page[-1].fact.receipt.inbox_id if more else None,
             descending=descending,
+            limit=query.limit,
             authorize=authorize,
+            replay_work=authorize is not None,
         )
         rendered = await render_timeline_entries(
             self.turns,
             agent,
-            placement,
+            entries,
+            cli_turns,
             self.local_principal,
             authorize,
             sender_lookup=self.sender_lookup,
+            descending=descending,
+            limit=query.limit,
             bounded=authorize is not None and descending and query.before_prior_id == "latest",
-            more=more,
         )
-        next_id = rendered.next_id
-        cursor = "next_before_id" if descending else "next_after_id"
-        prior = await prior_timeline_fields(self.writes, agent, query, next_id, authorize)
-        payload: dict[str, object] = {"entries": rendered.entries, cursor: next_id, **prior}
-        if rendered.leading_cli_turns:
-            payload["leading_cli_turns"] = rendered.leading_cli_turns
-        if query.before_prior_id == "latest" and query.before_id is None:
+        prior = await prior_timeline_fields(
+            self.writes, agent, query, rendered.next_cursor, authorize
+        )
+        payload: dict[str, object] = {
+            "entries": rendered.entries,
+            "next_cursor": rendered.next_cursor,
+            **prior,
+        }
+        if query.before_prior_id == "latest" and query.before is None:
             payload["server_now"] = self.turns.now().astimezone(UTC).isoformat()
         return _json(200, payload)
 

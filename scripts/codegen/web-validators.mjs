@@ -21,8 +21,8 @@ export const VALIDATORS = {
   validateAgentStepsSnapshot: { schema: 'AgentStepsSnapshot', rows: [] },
   validateLiveRosterAgent: { schema: 'LiveRosterAgent', rows: [] },
   validateLiveHostModel: { schema: 'LiveHostModel', rows: [] },
-  validateLiveTimelinePage: { schema: 'LiveTimelinePage', rows: ['entries', 'leading_cli_turns', 'prior_messages'] },
-  validateLiveTimelineEntry: { schema: 'LiveTimelineEntry', rows: ['cli_turns'] },
+  validateLiveTimelinePage: { schema: 'LiveTimelinePage', rows: ['entries', 'prior_messages'] },
+  validateLiveTimelineEntry: { schema: 'LiveTimelineEntry', rows: [] },
   validateLiveCliTurn: { schema: 'LiveCliTurn', rows: [] },
   validateLivePriorMessage: { schema: 'LivePriorMessage', rows: [] },
 };

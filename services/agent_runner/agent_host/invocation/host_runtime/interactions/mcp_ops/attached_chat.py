@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.agents.history.live_cursor import AttachedCursor
 from base.agents.history.live_timeline import PageAssembly
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.harness import record_file
@@ -57,24 +58,26 @@ class Position:
     publication: int
 
     def encode(self) -> str:
-        return f"attached:{self.binding}:{self.signature}:{self.upper:x}:{self.native:x}:{self.inbox:x}:{self.publication:x}"
+        return AttachedCursor(
+            self.binding,
+            self.signature,
+            self.upper,
+            self.native,
+            self.inbox,
+            self.publication,
+        ).encode()
 
     @classmethod
     def decode(cls, value: str) -> "Position":
-        try:
-            tag, binding, signature, *fields = value.split(":")
-            upper, native, inbox, publication = (int(raw, 16) for raw in fields)
-            valid = (
-                tag == "attached"
-                and 0 <= native <= upper
-                and min(inbox, publication) >= 0
-                and (upper == 0 or bool(signature))
-            )
-        except ValueError as error:
-            raise AttachedCursorStaleError("Invalid attached Chat cursor") from error
-        if not valid:
-            raise AttachedCursorStaleError("Invalid attached Chat cursor")
-        return cls(binding, signature, upper, native, inbox, publication)
+        cursor = AttachedCursor.decode(value)
+        return cls(
+            cursor.binding,
+            cursor.signature,
+            cursor.upper,
+            cursor.native,
+            cursor.inbox,
+            cursor.publication,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +118,7 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str) -> Grou
     entry: dict[str, object] = {
         "inbox_id": idx,
         "inbox_id_decimal": str(idx),
-        "attached_id": f"inbox:{idx}",
+        "timeline_key": f"inbox:{idx}",
         "status": "completed" if acked else "received",
         "input": fact.content,
         "reply": None,
@@ -145,7 +148,7 @@ def _publications(conn: Connection, before: int, limit: int) -> list[Group]:
         entry: dict[str, object] = {
             "inbox_id": pub.id,
             "inbox_id_decimal": str(pub.id),
-            "attached_id": f"publication:{pub.id}",
+            "timeline_key": f"publication:{pub.id}",
             "status": "completed",
             "input": "",
             "reply": pub.content,
@@ -187,7 +190,7 @@ def _native_group(binding: ClientBinding, before: int) -> Group:
     entry: dict[str, object] = {
         "inbox_id": idx,
         "inbox_id_decimal": str(idx),
-        "attached_id": f"native:{binding.binding_id}:{opening.item.item_id}",
+        "timeline_key": f"native:{binding.binding_id}:{opening.item.item_id}",
         "entry_kind": "display_to_user",
         "input": "",
         "reply": None,
@@ -285,8 +288,7 @@ def _page(
     more = bool(heads or native)
     return {
         "entries": assembly.entries,
-        "next_before_id": None,
-        **({"next_attached": position.encode()} if more else {}),
+        "next_cursor": position.encode() if more else None,
     }
 
 
@@ -294,7 +296,7 @@ async def attached_chat_page(
     writes: HostLocalWrites,
     agent: UUID,
     *,
-    after: str | None,
+    before: str | None,
     limit: int,
     operator: str,
     authorize: HostScopeCheck | None,
@@ -305,12 +307,14 @@ async def attached_chat_page(
         with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (conn, _):
             binding = read_client_binding(conn)
             if binding is None and not record_free_home(conn):
-                if after is not None:
+                if before is not None:
                     raise AttachedCursorStaleError("Attached Chat binding changed")
                 return None
             native = binding is not None and authorize is not None and binding.record_path.is_file()
             position = (
-                _initial(conn, binding, native=native) if after is None else Position.decode(after)
+                _initial(conn, binding, native=native)
+                if before is None
+                else Position.decode(before)
             )
             binding_id = binding.binding_id if binding else "record-free"
             if position.binding != binding_id or (
@@ -337,7 +341,7 @@ async def attached_chat_page(
     if result is None:
         return None
     page, binding_id = result
-    if after is None:
+    if before is None:
         page["server_now"] = clock().astimezone(UTC).isoformat()
         if authorize is not None and binding_id is not None:
             try:

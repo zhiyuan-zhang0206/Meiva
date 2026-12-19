@@ -269,8 +269,8 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
     )
 
     async def timeline(agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
-        assert agent == AGENT and request.before_id is None
-        return LiveTimelinePage(entries=(), next_before_id=None)
+        assert agent == AGENT and request.before is None
+        return LiveTimelinePage(entries=(), next_cursor=None)
 
     executor = HostTurnExecutor(writes, _unexpected_turn, lambda: _NOW)
     async with AsyncExitStack() as lifetime:
