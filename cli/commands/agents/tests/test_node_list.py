@@ -96,19 +96,17 @@ def test_timeline_forwards_an_opaque_after_cursor(
 
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append(request.url)
-        return httpx.Response(200, json={"entries": [], "next_cursor": "seq1:2:0:0"})
+        return httpx.Response(200, json={"entries": [], "next_cursor": "seq1:2"})
 
     client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
     print_timeline(
         client,
-        TimelineOptions(agent_id=7, after="seq1:2:1:9", limit=3),
+        TimelineOptions(agent_id=7, after="seq1:9", limit=3),
     )
-    assert seen == [
-        httpx.URL("http://127.0.0.1:1/api/agents/7/timeline?after=seq1%3A2%3A1%3A9&limit=3")
-    ]
+    assert seen == [httpx.URL("http://127.0.0.1:1/api/agents/7/timeline?after=seq1%3A9&limit=3")]
     assert json.loads(capsys.readouterr().out) == {
         "entries": [],
-        "next_cursor": "seq1:2:0:0",
+        "next_cursor": "seq1:2",
     }
 
 

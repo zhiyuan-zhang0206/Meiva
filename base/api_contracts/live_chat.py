@@ -176,7 +176,7 @@ class ChatViewState(BaseModel):
 
     hidden: bool
     unread: bool
-    seen_id: Seq
+    seen_seq: Seq
     manual_unread_revision: ConfirmedSeq | None
 
 
@@ -202,7 +202,7 @@ class SetChatVisibility(_ChatViewWrite):
 
 class AdvanceChatSeen(_ChatViewWrite):
     action: Literal["advance_chat_seen"]
-    up_to_id: ConfirmedSeq
+    up_to_seq: ConfirmedSeq
 
 
 class MarkChatUnread(_ChatViewWrite):

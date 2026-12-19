@@ -14,7 +14,7 @@ const live: LiveChatAgent = {
   node: "node-x", harness: "claude_code", capabilities: { submit: true, stop: true },
 };
 const turn: LiveInboxTurn = {
-  timeline_key: "inbox:37", inbox_id: 37, inbox_id_decimal: "37",
+  timeline_key: "inbox:37", timeline_seq: "37", inbox_id: 37, inbox_id_decimal: "37",
   status: "running", input: "Fixture", reply: null, cancel_requested: false,
 };
 const signalled = new AbortController().signal;
@@ -266,11 +266,11 @@ describe("live Chat transport", () => {
         }));
       }
       if (path === `${base}/turns/37/cancel`) return Promise.resolve(Response.json({ ...turn, agent: live.agent, cancel_requested: true }));
-      return Promise.resolve(Response.json({ entries: [turn], next_cursor: "seq1:37:0:0" }));
+      return Promise.resolve(Response.json({ entries: [turn], next_cursor: "seq1:37" }));
     });
     const [row] = await client.roster(signalled);
-    expect(await client.timeline(row.agent, null, signalled)).toEqual({ entries: [turn], next_cursor: "seq1:37:0:0" });
-    await expect(client.timeline(row.agent, "seq1:37:0:0", signalled)).rejects.toThrow("timeline cursor");
+    expect(await client.timeline(row.agent, null, signalled)).toEqual({ entries: [turn], next_cursor: "seq1:37" });
+    await expect(client.timeline(row.agent, "seq1:37", signalled)).rejects.toThrow("timeline cursor");
     await client.prepareSubmit(row)("node-send-v2:once", "Hello");
     expect(await client.stop(row, turn)).toEqual({ status: "running", cancel_requested: true });
     expect(fetch.mock.calls.map(([path, request]) => [
@@ -278,7 +278,7 @@ describe("live Chat transport", () => {
     ])).toEqual([
       [rosterPath, "GET", undefined, "same-origin", nodeBrowserOrigin()],
       [`${base}/timeline?order=desc&limit=32`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
-      [`${base}/timeline?order=desc&limit=32&before=seq1%3A37%3A0%3A0`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
+      [`${base}/timeline?order=desc&limit=32&before=seq1%3A37`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
       [`${base}/inbox`, "POST", '{"operation_key":"node-send-v2:once","content":"Hello"}', "same-origin", nodeBrowserOrigin()],
       [`${base}/turns/37/cancel`, "POST", '{}', "same-origin", nodeBrowserOrigin()],
     ]);
@@ -367,7 +367,7 @@ describe("live Chat transport", () => {
     await client.roster(signalled);
     expect(await client.timeline(live.agent, null, signalled)).toEqual({ entries: [], next_cursor: null, prior_messages: prior });
     expect(readLiveTimeline({ entries: [turn], next_cursor: null, prior_messages: prior }, null, ignore).prior_messages).toEqual(prior);
-    expect(() => readLiveTimeline({ entries: [turn], next_cursor: "seq1:37:0:0", prior_messages: prior }, null, ignore)).toThrow("Invalid prior Chat");
+    expect(() => readLiveTimeline({ entries: [turn], next_cursor: "seq1:37", prior_messages: prior }, null, ignore)).toThrow("Invalid prior Chat");
     for (const bad of [
       [prior[1], prior[0]],
       [prior[0], prior[0]],
@@ -385,7 +385,7 @@ describe("live Chat transport", () => {
     expect(readEarlierChatTimeline(page, "older:1", ignore)).toEqual(page);
     expect(() => readEarlierChatTimeline(page, "older:2", ignore)).toThrow("Invalid earlier Chat page");
     expect(() => readEarlierChatTimeline({ ...page, entries: [turn] }, "older:1", ignore)).toThrow("Invalid earlier Chat page");
-    expect(() => readLiveTimeline({ ...page, entries: [turn], next_cursor: "seq1:37:0:0" }, null, ignore)).toThrow();
+    expect(() => readLiveTimeline({ ...page, entries: [turn], next_cursor: "seq1:37" }, null, ignore)).toThrow();
     expect(() => readEarlierChatTimeline({ ...page, next_before_prior_id: "latest" }, "older:1", ignore)).toThrow("Invalid earlier Chat cursor");
   });
 
@@ -591,7 +591,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     harness: "external_mcp",
     status: "online",
     last_seen_at: "2026-12-15T08:00:00Z",
-    chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
     capabilities: {
       submit: true,
       stop: false,
@@ -603,6 +603,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   };
   const displayEntry: LiveTurn = {
     timeline_key: "inbox:50",
+    timeline_seq: "50",
     inbox_id: 50,
     inbox_id_decimal: "50",
     status: "completed",
@@ -611,6 +612,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     reply: "Rollout is ready.",
     reply_created_at: "2026-12-15T08:01:00Z",
     publication_id_decimal: "12",
+    publication_seq: "12",
     entry_kind: "display_to_user",
     display_id: 12,
     suggestions: ["Approve rollout", "Hold"],
@@ -623,7 +625,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
       return Promise.resolve(Response.json({
         agent: external.agent,
         operation_key: "view-op-1",
-        chat_view: { hidden: false, unread: false, seen_id: "12", manual_unread_revision: null },
+        chat_view: { hidden: false, unread: false, seen_seq: "12", manual_unread_revision: null },
       }));
     }
     return Promise.resolve(new Response(null, { status: 404 }));
@@ -633,17 +635,17 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   expect(row).toEqual(external);
   const page = await client.timeline(row.agent, null, signalled);
   expect(page.entries).toEqual([displayEntry]);
-  const updatedView = await client.changeChatView(row, { action: "advance_chat_seen", up_to_id: "12" }, "view-op-1");
+  const updatedView = await client.changeChatView(row, { action: "advance_chat_seen", up_to_seq: "12" }, "view-op-1");
   expect(updatedView).toEqual({
     hidden: false,
     unread: false,
-    seen_id: "12",
+    seen_seq: "12",
     manual_unread_revision: null,
   });
   expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/view`);
   expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
     action: "advance_chat_seen",
-    up_to_id: "12",
+    up_to_seq: "12",
     operation_key: "view-op-1",
   }));
 

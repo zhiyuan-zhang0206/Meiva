@@ -36,10 +36,10 @@ export function useLiveReadState(
     }
     active.entered = true;
     if (row.capabilities.advance_chat_seen && observedPublication !== null &&
-        BigInt(observedPublication) > BigInt(row.chat_view.seen_id) &&
+        BigInt(observedPublication) > BigInt(row.chat_view.seen_seq) &&
         BigInt(observedPublication) > BigInt(active.cursor)) {
       active.cursor = observedPublication;
-      void update(row.agent, { action: "advance_chat_seen", up_to_id: observedPublication }).catch(() => {
+      void update(row.agent, { action: "advance_chat_seen", up_to_seq: observedPublication }).catch(() => {
         if (active.cursor === observedPublication) active.cursor = "0";
       });
     }

@@ -11,7 +11,7 @@ const row: LiveChatAgent = {
   harness: "claude_code",
   alias: "42",
   capabilities: { submit: false, stop: false, advance_chat_seen: true, clear_chat_unread: true },
-  chat_view: { hidden: false, unread: true, seen_id: "9", manual_unread_revision: "4" },
+  chat_view: { hidden: false, unread: true, seen_seq: "9", manual_unread_revision: "4" },
 };
 
 it("writes visible replies at the tail and clears only the marker observed on entry", async () => {
@@ -28,19 +28,19 @@ it("writes visible replies at the tail and clears only the marker observed on en
     action: "clear_chat_unread", observed_revision: "4",
   });
   expect(write).toHaveBeenNthCalledWith(2, row.agent, {
-    action: "advance_chat_seen", up_to_id: "11",
+    action: "advance_chat_seen", up_to_seq: "11",
   });
 
   act(() => result.current(false));
   rerender({
-    agent: { ...row, chat_view: { hidden: false, unread: true, seen_id: "11", manual_unread_revision: "5" } },
+    agent: { ...row, chat_view: { hidden: false, unread: true, seen_seq: "11", manual_unread_revision: "5" } },
     latest: "12",
   });
   expect(write).toHaveBeenCalledTimes(2);
 
   act(() => result.current(true));
   await waitFor(() => expect(write).toHaveBeenCalledTimes(3));
-  expect(write).toHaveBeenLastCalledWith(row.agent, { action: "advance_chat_seen", up_to_id: "12" });
+  expect(write).toHaveBeenLastCalledWith(row.agent, { action: "advance_chat_seen", up_to_seq: "12" });
 });
 
 it("preserves a marker set in the open conversation before its tail is visible", async () => {
@@ -51,13 +51,13 @@ it("preserves a marker set in the open conversation before its tail is visible",
   );
   rerender({
     ...row,
-    chat_view: { hidden: false, unread: true, seen_id: "9", manual_unread_revision: "5" },
+    chat_view: { hidden: false, unread: true, seen_seq: "9", manual_unread_revision: "5" },
   });
   expect(write).not.toHaveBeenCalled();
 
   act(() => result.current(true));
   await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-  expect(write).toHaveBeenLastCalledWith(row.agent, { action: "advance_chat_seen", up_to_id: "11" });
+  expect(write).toHaveBeenLastCalledWith(row.agent, { action: "advance_chat_seen", up_to_seq: "11" });
 });
 
 it("clears unread on external agents via unified chat_view and when switching conversations", async () => {
@@ -68,7 +68,7 @@ it("clears unread on external agents via unified chat_view and when switching co
     kind: "external",
     status: "online",
     alias: "9001",
-    chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
     capabilities: {
       submit: true,
       stop: false,
@@ -82,7 +82,7 @@ it("clears unread on external agents via unified chat_view and when switching co
     ...externalA,
     agent: "0190a000-0000-7000-8000-000000009017",
     alias: "17",
-    chat_view: { hidden: false, unread: true, seen_id: "2", manual_unread_revision: null },
+    chat_view: { hidden: false, unread: true, seen_seq: "2", manual_unread_revision: null },
   };
   const write = vi.fn().mockResolvedValue(undefined);
   const { result, rerender } = renderHook(
@@ -94,7 +94,7 @@ it("clears unread on external agents via unified chat_view and when switching co
 
   act(() => result.current(true));
   await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith(externalA.agent, {
-    action: "advance_chat_seen", up_to_id: "15",
+    action: "advance_chat_seen", up_to_seq: "15",
   }));
 
   act(() => result.current(false));
@@ -102,6 +102,6 @@ it("clears unread on external agents via unified chat_view and when switching co
   act(() => result.current(true));
   await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
   expect(write).toHaveBeenLastCalledWith(externalB.agent, {
-    action: "advance_chat_seen", up_to_id: "3",
+    action: "advance_chat_seen", up_to_seq: "3",
   });
 });

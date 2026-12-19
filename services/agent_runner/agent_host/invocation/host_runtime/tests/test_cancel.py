@@ -9,7 +9,6 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.history.live_cursor import TimelineKey
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -51,7 +50,6 @@ from .host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
 def _timeline_entries(
     turns: HostTurnExecutor,
     *,
-    after_id: int = 0,
     limit: int,
     replay_work: bool = False,
 ):
@@ -59,7 +57,7 @@ def _timeline_entries(
         facts = read_timeline_facts(
             conn,
             AGENT,
-            cursor=TimelineKey.inbox(after_id) if after_id else None,
+            cursor=None,
             descending=False,
             limit=limit,
         )

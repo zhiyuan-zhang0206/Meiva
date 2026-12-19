@@ -5,10 +5,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from base.agents.to_user.delivery.sqlite_store import (
+    append_inline_publication,
     append_publication_reference,
     ensure_publication_schema,
     has_publication_reference,
     latest_publication_id,
+)
+from base.agents.to_user.delivery.timeline_row import (
+    latest_publication_seq,
+    publication_timeline_seq,
 )
 
 _AT = datetime(2026, 12, 18, tzinfo=UTC)
@@ -64,3 +69,29 @@ def test_a_record_reference_follows_the_existing_publications_and_replays() -> N
     assert conn.execute(
         "SELECT content, suggestions FROM agent_publications WHERE id = 472"
     ).fetchone() == ("Original public reply 472", '["Continue"]')
+
+
+def test_each_publication_allocates_one_stored_sequence_and_replay_reuses_it() -> None:
+    conn = _conn()
+    reply = append_publication_reference(
+        conn,
+        "reply:1",
+        b"k" * 32,
+        mode="prefix",
+        created_at=_AT,  # pyright: ignore[reportArgumentType]
+    )
+    inline = append_inline_publication(
+        conn, "display:1", "Visible update", created_at=_AT, suggestions=("Continue",)
+    )
+    replay = append_publication_reference(
+        conn,
+        "reply:1",
+        b"k" * 32,
+        mode="prefix",
+        created_at=_AT,  # pyright: ignore[reportArgumentType]
+    )
+    assert publication_timeline_seq(conn, reply.id) == 1
+    assert publication_timeline_seq(conn, inline.id) == 2
+    assert publication_timeline_seq(conn, replay.id) == 1
+    assert latest_publication_seq(conn) == 2
+    assert conn.execute("SELECT count(*) FROM agent_timeline_row").fetchone() == (2,)

@@ -183,17 +183,20 @@ it only as a `queued_command` attachment.
   projected timeline then deletes, so `harness_turn` goes in the same change as the timeline.
 - Step 5 replaced the projection with one immutable `host_cli_turns` row per closed, input-less
   CLI turn (decided 2026-12-18). The row never passes the inbox, so it cannot move the admission
-  cursor; it is placed on the timeline after the inbox id of the latest host turn when it was
-  recorded. Unread, the last message and the read bound follow the `agent_publications`
-  sequence. Old `harness_turn` rows stay in `host_inbox` and are hidden from the timeline.
-  A CLI turn is a top-level timeline row with its own stable key
-  `cli:<after_inbox_id>:<publication_id>` and ordering tuple
-  `(after_inbox_id, 1, publication_id)`; an inbox row is `inbox:<inbox_id>` with
-  `(inbox_id, 0, 0)`. One opaque `next_cursor` continues the merged page in either direction
-  through request `before` (descending) or `after` (ascending): a managed cursor encodes
-  `seq1:<anchor>:<rank>:<publication>`, while an attached home keeps its
-  `attached:<binding>:<signature>:<upper>:<native>:<inbox>:<publication>` cursor (2026-12-18,
-  single-seq timeline slice 1). The earlier nested placement and inbox-id-only cursor are gone.
+  cursor; each agent stores one monotonic `agent_timeline_row` sequence in the writer's
+  transaction for every inbox row, publication event and publication-bearing CLI turn. A CLI turn
+  is placed by its write-time sequence, so it follows any row already written, including a
+  pending inbox row; `after_inbox_id` remains the latest host turn's inbox id for usage
+  attribution and observer return values. Old `harness_turn` rows stay in `host_inbox` and are
+  hidden from the timeline. A CLI turn is a top-level row with stable key
+  `cli:<after_inbox_id>:<publication_id>`, an inbox row is `inbox:<inbox_id>`, and managed rows
+  carry `timeline_seq` (with `publication_seq` for reply-bearing rows). One opaque `next_cursor`
+  continues the page in either direction through `before`/`after`: managed cursors encode
+  `seq1:<seq>`, while an attached home keeps
+  `attached:<binding>:<signature>:<upper>:<native>:<mmh_seq>` with one MMH sequence stream
+  beside the native record. Unread, the last message, the read bound and history seen flags use
+  the same sequence; `publication_id` remains the publication identity for quotes, history and
+  links. The earlier ordering tuple, publication-id read state and nested placement are gone.
 - Step 8 records a turn Antigravity runs by itself the same way (`host_cli_turns`). An unproved
   turn is logged and blocks nothing; the `host_agy_background` tables, their unconfirmed count and
   its interrupt refusal, and the unused `harness_turn_stall_seconds` setting are gone.

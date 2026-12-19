@@ -118,8 +118,9 @@ so the work above keeps running and its reports arrive in the same process:
   (`settlement/cli_turns.py`), keyed by the session and the CLI's `promptId`, so a repeated report
   is a duplicate, not a second turn. It never passes the inbox or admission. A turn with a visible
   answer appends a publication (`cli_turn_result` in `external/host_record.py`): the answer lights
-  unread, counts as the agent's last message and shows on the timeline right after the inbox row
-  that was the latest host turn when it was recorded. Its model calls, read from the same proof
+  unread, counts as the agent's last message and shows on the timeline at its write-time stored
+  sequence, after every row already written including a pending inbox row. Its model calls, read
+  from the same proof
   (`cli_turn_usage`), go into `host_llm_usage_ledger` in the same write, so a recorded turn never
   lacks its usage. A notification the CLI did not answer publishes nothing.
 - **Inputs.** A foreground input for the same agent generation, session and CLI shape is written to

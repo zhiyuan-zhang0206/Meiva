@@ -19,6 +19,7 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
+from base.agents.to_user.delivery.timeline_row import record_inbox_timeline_row
 from base.api_contracts.status import LiveHostUsage
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -51,6 +52,7 @@ class _Result(TypedDict):
 
 class _Entry(TypedDict):
     timeline_key: str
+    timeline_seq: str
     inbox_id: int
     cancel_requested: NotRequired[bool]
     input: str
@@ -59,6 +61,7 @@ class _Entry(TypedDict):
     result: _Result | None
     reply: str | None
     publication_id: NotRequired[int | None]
+    publication_seq: NotRequired[str | None]
     input_created_at: NotRequired[str]
     reply_created_at: NotRequired[str]
 
@@ -97,6 +100,7 @@ def _seed_existing_operator_receipt(home: Path) -> None:
             "VALUES (?, ?, ?, 1, ?)",
             (principal.value, key.value, request_digest(request), operation),
         )
+        _ = record_inbox_timeline_row(conn, 1)
 
 
 async def test_node_operator_keyspace_preserves_receipts(
@@ -278,7 +282,7 @@ async def _replay_and_continue(
     )
     assert changed.status_code == 409
     page = await web.get(f"{_AGENT_ROUTE}/timeline", params={"limit": 1})
-    first_cursor = f"seq1:{first_turn['inbox_id']}:0:0"
+    first_cursor = f"seq1:{first_turn['timeline_seq']}"
     assert _PAGE.validate_json(page.content) == {
         "entries": [first_turn],
         "next_cursor": first_cursor,
@@ -295,7 +299,7 @@ async def _replay_and_continue(
 async def _newest_first(client: httpx.AsyncClient, first: _Entry, second: _Entry) -> None:
     url = f"{_AGENT_ROUTE}/timeline"
     recent = await client.get(url, params={"order": "desc", "limit": 1})
-    second_cursor = f"seq1:{second['inbox_id']}:0:0"
+    second_cursor = f"seq1:{second['timeline_seq']}"
     assert _BEFORE_PAGE.validate_json(recent.content) == {
         "entries": [second],
         "next_cursor": second_cursor,
@@ -303,8 +307,8 @@ async def _newest_first(client: httpx.AsyncClient, first: _Entry, second: _Entry
     older = await client.get(url, params={"order": "desc", "limit": 1, "before": second_cursor})
     assert _BEFORE_PAGE.validate_json(older.content) == {"entries": [first], "next_cursor": None}
     for params in (
-        {"order": "desc", "after": f"seq1:{first['inbox_id']}:0:0"},
-        {"order": "asc", "before": f"seq1:{second['inbox_id']}:0:0"},
+        {"order": "desc", "after": f"seq1:{first['timeline_seq']}"},
+        {"order": "asc", "before": f"seq1:{second['timeline_seq']}"},
         {"order": "desc", "before": "not-a-cursor"},
     ):
         assert (await client.get(url, params=params)).status_code == 400
@@ -473,7 +477,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
                 "timeline",
                 str(AGENT),
                 "--after",
-                f"seq1:{first['inbox_id']}:0:0",
+                f"seq1:{first['timeline_seq']}",
             )
             assert (code, error) == (0, "")
             assert _PAGE.validate_json(out) == {"entries": [], "next_cursor": None}

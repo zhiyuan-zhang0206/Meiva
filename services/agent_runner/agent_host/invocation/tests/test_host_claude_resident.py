@@ -17,10 +17,10 @@ import pytest
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.host.boundary.untyped import object_sequence
 from base.lm.harness import HarnessInput
 from base.lm.harness.session import BackgroundKind
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -47,7 +47,7 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
-    read_cli_turns_page,
+    read_cli_turn,
 )
 
 _STOPPED = "Background work that was still running stopped"
@@ -124,7 +124,22 @@ class _Host:
 
     def cli_turns(self) -> tuple[CliTurn, ...]:
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            return read_cli_turns_page(conn, cursor=None, descending=False, limit=MAX_SEQ)
+            rows = object_sequence(
+                conn.execute(
+                    "SELECT publication_id, seq FROM agent_timeline_row "
+                    "WHERE kind = 'cli_turn' ORDER BY seq"
+                ).fetchall()
+            )
+            turns: list[CliTurn] = []
+            for row in rows:
+                match row:
+                    case (int() as publication_id, int() as seq):
+                        turn = read_cli_turn(conn, publication_id, timeline_seq=seq)
+                        if turn is not None:
+                            turns.append(turn)
+                    case _:
+                        raise ValueError("Malformed CLI turn timeline row")
+            return tuple(turns)
 
     async def cli_turn(self, count: int = 1) -> CliTurn:
         """Waits until the timeline holds `count` turns the CLI ran by itself; the newest of them."""

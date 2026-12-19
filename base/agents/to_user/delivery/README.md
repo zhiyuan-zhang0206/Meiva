@@ -11,7 +11,12 @@ it opens no connection and checks no authority.
   body or a runtime reference.
 - `inline.py` resolves explicitly displayed text for the current MCP timeline, unread sequence,
   and last-message lookup. Stored display text retains its original form.
-- `latest_publication_id` is the real `MAX(id)`: the AdvanceSeen bound and the host chat view's
-  unread mark (a publication past the seen position), whichever turn or background reply wrote it.
+- `timeline_row.py` owns `agent_timeline_row`, one stored per-agent sequence allocated with every
+  inbox row, publication and CLI turn. Each publication gets a row in the same transaction
+  (`publication`, `reply`, or `cli_turn`); replays keep their original sequence.
+- `latest_publication_id` is the real `MAX(id)` for publication identity and id exhaustion.
+  `latest_publication_seq` is the newest publication event's stored sequence: the AdvanceSeen
+  bound and the host chat view's unread mark (a publication past the seen sequence), whichever
+  turn or background reply wrote it. Read state stores `seen_seq`, not a publication id.
 - An append raises `PublicationIdExhaustedError` before any write when `latest_publication_id`
   reaches `MAX_PUBLICATION_ID`.

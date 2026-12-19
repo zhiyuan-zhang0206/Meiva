@@ -6,6 +6,11 @@ from typing import Final, Literal
 
 from pydantic import TypeAdapter
 
+from base.agents.to_user.delivery.timeline_row import (
+    PublicationTimelineKind,
+    install_timeline_row_schema,
+    record_publication_timeline_row,
+)
 from base.api_contracts.user_delivery import PublishMessage
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -61,6 +66,7 @@ class StoredPublication:
 
 def ensure_publication_schema(conn: sqlite3.Connection) -> None:
     _ = conn.execute(_SCHEMA)
+    install_timeline_row_schema(conn)
 
 
 def latest_publication_id(conn: sqlite3.Connection) -> int:
@@ -99,12 +105,14 @@ def append_publication_reference(
     *,
     mode: PublicationMode,
     created_at: datetime,
+    timeline_kind: Literal["reply", "cli_turn"] = "reply",
 ) -> StoredPublication:
     if len(runtime_source_key) != _KEY_BYTES:
         raise ValueError("Expected a canonical automatic reply reference")
     return _append(
         conn,
         StoredPublication(0, business_key, mode, created_at, runtime_source_key=runtime_source_key),
+        timeline_kind=timeline_kind,
     )
 
 
@@ -126,11 +134,16 @@ def append_inline_publication(
             content=content,
             suggestions=suggestions,
         ),
+        timeline_kind="publication",
     )
 
 
 def publication_by_key(conn: sqlite3.Connection, key: str) -> StoredPublication | None:
     return _fetch(conn, "WHERE source_key = ?", key)
+
+
+def publication_by_id(conn: sqlite3.Connection, publication_id: int) -> StoredPublication | None:
+    return _fetch(conn, "WHERE id = ?", publication_id)
 
 
 def inline_publications_before(
@@ -195,7 +208,12 @@ def _fetch(conn: sqlite3.Connection, where: str, key: object) -> StoredPublicati
     return None if fetched is None else _stored(fetched)
 
 
-def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublication:
+def _append(
+    conn: sqlite3.Connection,
+    wanted: StoredPublication,
+    *,
+    timeline_kind: PublicationTimelineKind,
+) -> StoredPublication:
     wanted = normalized_publication(wanted)
     stored = _fetch(conn, "WHERE source_key = ?", wanted.source_key)
     if stored is None:
@@ -207,6 +225,7 @@ def _append(conn: sqlite3.Connection, wanted: StoredPublication) -> StoredPublic
         stored = _fetch(conn, "WHERE source_key = ?", wanted.source_key)
         if stored is None:
             raise LookupError("publication vanished inside its own transaction")
+        _ = record_publication_timeline_row(conn, stored.id, timeline_kind)
         return stored
     if replace(stored, id=0, created_at=_EPOCH) != replace(wanted, id=0, created_at=_EPOCH):
         raise PublicationKeyConflictError(stored.id)

@@ -14,6 +14,7 @@ from loguru import logger
 
 from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
+from base.agents.to_user.delivery.timeline_row import publication_timeline_seq
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.lm.harness import HarnessQuotaExhaustedError
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -508,9 +509,14 @@ class HostTurnExecutor:
             ):
                 record = latest_turn_with_reply(conn) if has_turn_schema(conn) else None
                 cli = latest_cli_turn(conn)
-                if cli is not None and cli.publication_id > (
-                    (record and record.publication_id) or 0
-                ):
+                record_seq = (
+                    None
+                    if record is None or record.publication_id is None
+                    else publication_timeline_seq(conn, record.publication_id)
+                )
+                if record is not None and record.publication_id is not None and record_seq is None:
+                    raise ValueError("Host turn reply has no stored timeline sequence")
+                if cli is not None and cli.timeline_seq > (record_seq or 0):
                     return cli.result, None
                 if record is not None:
                     _require_claim_receipt(conn, agent, record)

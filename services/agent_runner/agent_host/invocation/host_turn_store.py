@@ -4,24 +4,26 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from sqlite3 import Connection
-from uuid import UUID
 
-from base.agents.history.live_cursor import TimelineKey
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
-    read_inbound_fact,
     read_inbound_received_times,
 )
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
+from services.agent_runner.agent_host.invocation.host_turn_facts import (
+    read_timeline_facts as read_timeline_facts,
+)
+from services.agent_runner.agent_host.invocation.host_turn_facts import (
+    read_timeline_rows as read_timeline_rows,
+)
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     read_turn_timings,
     record_failure_detail,
+    timeline_sequences,
     with_failure_detail,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_HANDOFF_DELIVERED_KIND,
     LEGACY_HARNESS_TURN_KIND,
     QUOTA_RETRY_KIND,
     QUOTA_RETRY_PREFIX,
@@ -233,7 +235,13 @@ def latest_turn(conn: Connection) -> HostTurnRecord | None:
 
 
 def latest_turn_with_reply(conn: Connection) -> HostTurnRecord | None:
-    return _read(conn, "WHERE publication_id IS NOT NULL ORDER BY publication_id DESC LIMIT 1")
+    return _read(
+        conn,
+        "WHERE publication_id IS NOT NULL ORDER BY ("
+        "SELECT seq FROM agent_timeline_row "
+        "WHERE publication_id = host_turns.publication_id"
+        ") DESC LIMIT 1",
+    )
 
 
 def latest_completed_for_harness(conn: Connection, harness: str) -> HostTurnRecord | None:
@@ -582,6 +590,8 @@ class HostTimelineEntry:
     reply_created_at: str | None = None
     timing: tuple[str, str | None] | None = None
     foreground_inbox_id: int | None = None
+    timeline_seq: int = 0
+    publication_seq: int | None = None
 
 
 def read_steered_foregrounds(conn: Connection, inbox_ids: Sequence[int]) -> dict[int, int]:
@@ -657,91 +667,6 @@ def _without_unclaimed_legacy(
     )
 
 
-_TIMELINE_INBOX_IDS = (
-    """
-    SELECT input.id FROM host_inbox AS input
-    WHERE input.id > ? AND input.id <= ?
-      AND input.kind <> ?
-      AND input.kind <> ?
-    ORDER BY input.id ASC LIMIT ?
-    """,
-    """
-    SELECT input.id FROM host_inbox AS input
-    WHERE input.id > ? AND input.id <= ?
-      AND input.kind <> ?
-      AND input.kind <> ?
-    ORDER BY input.id DESC LIMIT ?
-    """,
-)
-_TIMELINE_INBOX_IDS_WITH_TURNS = (
-    """
-    SELECT input.id FROM host_inbox AS input
-    WHERE input.id > ? AND input.id <= ?
-      AND input.kind <> ?
-      AND (input.kind <> ? OR EXISTS (
-          SELECT 1 FROM host_turns AS turns WHERE turns.inbox_id = input.id
-      ))
-    ORDER BY input.id ASC LIMIT ?
-    """,
-    """
-    SELECT input.id FROM host_inbox AS input
-    WHERE input.id > ? AND input.id <= ?
-      AND input.kind <> ?
-      AND (input.kind <> ? OR EXISTS (
-          SELECT 1 FROM host_turns AS turns WHERE turns.inbox_id = input.id
-      ))
-    ORDER BY input.id DESC LIMIT ?
-    """,
-)
-
-
-def _timeline_inbox_query(conn: Connection, *, descending: bool) -> str:
-    queries = _TIMELINE_INBOX_IDS_WITH_TURNS if has_turn_schema(conn) else _TIMELINE_INBOX_IDS
-    return queries[1 if descending else 0]
-
-
-def read_timeline_facts(
-    conn: Connection,
-    agent: UUID,
-    *,
-    cursor: TimelineKey | None,
-    descending: bool,
-    limit: int,
-) -> tuple[HostInboundFact, ...]:
-    """At most `limit` visible inbox facts on one side of `cursor` in timeline order.
-
-    Hidden legacy `harness_turn` rows are filtered in SQL before the limit is applied, so they
-    never consume a page slot.
-    """
-    if type(limit) is not int or not 0 < limit <= MAX_SEQ:
-        raise ValueError("invalid timeline facts page")
-    if cursor is None:
-        lower, upper = 0, MAX_SEQ
-    elif descending:
-        lower = 0
-        upper = cursor.anchor - 1 if cursor.is_inbox else cursor.anchor
-    else:
-        lower, upper = cursor.anchor, MAX_SEQ
-    query = _timeline_inbox_query(conn, descending=descending)
-    rows = object_sequence(
-        conn.execute(
-            query,
-            (lower, upper, HARNESS_HANDOFF_DELIVERED_KIND, LEGACY_HARNESS_TURN_KIND, limit),
-        ).fetchall()
-    )
-    facts: list[HostInboundFact] = []
-    for row in rows:
-        match row:
-            case (int() as inbox_id,):
-                fact = read_inbound_fact(conn, agent, inbox_id)
-                if fact is None:
-                    raise ValueError("Timeline inbox candidate disappeared in its snapshot")
-                facts.append(fact)
-            case _:
-                raise ValueError("Malformed timeline inbox candidate")
-    return tuple(facts)
-
-
 def timeline_entries(
     conn: Connection,
     facts: Sequence[HostInboundFact],
@@ -759,23 +684,75 @@ def timeline_entries(
     steps = read_work_steps(conn, tuple(dict.fromkeys((*owned_ids, *orphan_carriers))))
     received = read_inbound_received_times(conn, tuple(fact.receipt.inbox_id for fact in facts))
     timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
+    inbox_sequences = timeline_sequences(
+        conn,
+        "inbox_id",
+        tuple(fact.receipt.inbox_id for _, fact in claimed),
+    )
+    publication_sequences = timeline_sequences(
+        conn,
+        "publication_id",
+        tuple(
+            turn.publication_id
+            for turn, _ in claimed
+            if turn is not None and turn.publication_id is not None
+        ),
+    )
     entries: list[HostTimelineEntry] = []
     for turn, fact in claimed:
-        inbox_id = fact.receipt.inbox_id
-        fg_id = None if turn is None else steered.get(inbox_id)
-        work = _entry_work_steps(inbox_id, fg_id, steps, orphan_carriers)
-        published = None if turn is None else reply_publication_timestamp(conn, turn)
-        replay = may_replay_work and turn is not None and turn.result is not None
         entries.append(
-            HostTimelineEntry(
+            _host_timeline_entry(
+                conn,
                 turn,
                 fact,
-                work,
-                replay,
-                received.get(inbox_id),
-                published,
-                timings.get(inbox_id),
-                fg_id,
+                steered=steered,
+                steps=steps,
+                orphan_carriers=orphan_carriers,
+                received_at=received.get(fact.receipt.inbox_id),
+                timing=timings.get(fact.receipt.inbox_id),
+                may_replay_work=may_replay_work,
+                inbox_sequences=inbox_sequences,
+                publication_sequences=publication_sequences,
             )
         )
     return tuple(entries)
+
+
+def _host_timeline_entry(
+    conn: Connection,
+    turn: HostTurnRecord | None,
+    fact: HostInboundFact,
+    *,
+    steered: dict[int, int],
+    steps: dict[int, tuple[TimelineItem, ...]],
+    orphan_carriers: dict[int, int],
+    received_at: str | None,
+    timing: tuple[str, str | None] | None,
+    may_replay_work: bool,
+    inbox_sequences: dict[int, int],
+    publication_sequences: dict[int, int],
+) -> HostTimelineEntry:
+    inbox_id = fact.receipt.inbox_id
+    timeline_seq = inbox_sequences.get(inbox_id)
+    if timeline_seq is None:
+        raise ValueError("Timeline inbox row has no stored sequence")
+    publication_id = None if turn is None else turn.publication_id
+    publication_seq = None if publication_id is None else publication_sequences.get(publication_id)
+    if publication_id is not None and publication_seq is None:
+        raise ValueError("Timeline reply publication has no stored sequence")
+    fg_id = None if turn is None else steered.get(inbox_id)
+    work = _entry_work_steps(inbox_id, fg_id, steps, orphan_carriers)
+    published = None if turn is None else reply_publication_timestamp(conn, turn)
+    replay = may_replay_work and turn is not None and turn.result is not None
+    return HostTimelineEntry(
+        turn,
+        fact,
+        work,
+        replay,
+        received_at,
+        published,
+        timing,
+        fg_id,
+        timeline_seq,
+        publication_seq,
+    )
