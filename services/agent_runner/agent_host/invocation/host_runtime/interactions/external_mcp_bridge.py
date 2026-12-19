@@ -119,6 +119,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     memory_root: Path | None = None
     memory_search_uri: str | None = None
     memory_semantic: SemanticMemory | None = None
+    send_schedule_message: Callable[[UUID, str, str], None] | None = None
     notify: Callable[[UUID], None] | None = None
     capabilities: HostCapabilityService = field(init=False)
     labels: ShownLabels = field(init=False)
@@ -141,6 +142,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             directory_labels=DirectoryLabels(
                 self.labels.read, lambda: configured_agent_maps(self.configured_agents)[0]
             ),
+            send_schedule_message=self.send_schedule_message,
         )
 
     def now_iso(self) -> str:
@@ -553,6 +555,7 @@ def build_external_mcp_router(
     memory_root: Path | None = None,
     memory_search_uri: str | None = None,
     memory_semantic: SemanticMemory | None = None,
+    send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     hub: EventHub | None = None,
     client_inbox: ClientInbox | None = None,
     attached_status: AttachedRunStatusReader,
@@ -586,6 +589,7 @@ def build_external_mcp_router(
         memory_search_uri=memory_search_uri,
         memory_semantic=memory_semantic,
         attached_run_status=attached_status,
+        send_schedule_message=send_schedule_message,
     )
     cfg = AuthConfig(
         gateway_token_digest=gateway_token_digest,

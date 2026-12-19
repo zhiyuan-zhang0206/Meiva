@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass, field
-from datetime import datetime
-from itertools import count
+from dataclasses import dataclass
 from pathlib import Path
-from threading import Lock
 from uuid import UUID
 
 from base.native_process.ownership import OwnedProcess
@@ -32,18 +28,3 @@ class LaunchSession:
     agent: UUID
     workspace: Path
     disabled: tuple[str, ...]
-
-
-# meiva:note
-# The SDK registration of one schedule script run: the process the engine started and the slot
-# it runs for. It is valid only while the engine still lists the run as running.
-@dataclass(frozen=True, slots=True)
-class ScheduleProcess:
-    process: OwnedProcess
-    schedule_id: int
-    nominal: datetime
-    ordinals: Iterator[int] = field(default_factory=lambda: count(1))
-    calls: dict[tuple[int, str, int | float, int], tuple[UUID, str | None]] = field(
-        default_factory=dict
-    )
-    lock: Lock = field(default_factory=Lock)

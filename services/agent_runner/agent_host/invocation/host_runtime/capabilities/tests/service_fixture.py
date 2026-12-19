@@ -102,7 +102,9 @@ class CapabilityHost:
     sink: RecordedSink
 
 
-def capability_host(tmp_path: Path, *, memory: MemoryAccess | None = None) -> CapabilityHost:
+def capability_host(
+    tmp_path: Path, *, memory: MemoryAccess | None = None, with_sender: bool = True
+) -> CapabilityHost:
     db = ensure_host_db(tmp_path / "state")
     agents = RecordedAgents()
     engine = recorded_schedule_engine(db, tmp_path, lambda: NOW)
@@ -127,5 +129,6 @@ def capability_host(tmp_path: Path, *, memory: MemoryAccess | None = None) -> Ca
         },
         local_agents={ROOT, CHILD},
         directory_labels=DirectoryLabels(dict.fromkeys, dict),
+        send_schedule_message=sink.from_node if with_sender else None,
     )
     return CapabilityHost(service, agents, db, engine, sink)

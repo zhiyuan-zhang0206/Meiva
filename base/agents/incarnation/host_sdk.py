@@ -28,9 +28,13 @@ from base.agents.incarnation.host_capability_wire import (
     MemoryHit,
     MemorySearchRead,
     ReadBornChain,
+    ReservedScheduleCall,
+    ReserveScheduleCall,
+    ScheduleCallOrdinal,
     ScheduleReadFields,
     ScheduleWritten,
     SearchMemory,
+    SendFromSchedule,
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import (
@@ -276,21 +280,6 @@ type HostShellResult = (
 )
 
 
-type ScheduleCallOrdinal = Annotated[int, Field(gt=0, le=2**63 - 1)]
-
-
-class ReserveScheduleCall(_Wire):
-    action: Literal["schedule_reserve"] = "schedule_reserve"
-    target: LegacyAgentAlias
-
-
-class SendFromSchedule(_Wire):
-    action: Literal["schedule_send"] = "schedule_send"
-    target: LegacyAgentAlias
-    ordinal: ScheduleCallOrdinal
-    content: str
-
-
 class ReadAgentDirectory(_Wire):
     action: Literal["read_agents"] = "read_agents"
     display_to_user: bool | None = None
@@ -384,11 +373,6 @@ class SendAccepted(_Wire):
     result: Literal["accepted"] = "accepted"
 
 
-class ReservedScheduleCall(_Wire):
-    result: Literal["schedule_reserved"] = "schedule_reserved"
-    ordinal: ScheduleCallOrdinal
-
-
 class HostSDKRefusal(_Wire):
     result: Literal["refused"] = "refused"
     reason: Literal[
@@ -410,8 +394,6 @@ class HostSDKRefusal(_Wire):
 type HostSDKRequest = (
     IdentifyCaller
     | SendToAgent
-    | ReserveScheduleCall
-    | SendFromSchedule
     | HostSDKRead
     | SpawnAgent
     | RestartSelf
@@ -426,7 +408,6 @@ type HostSDKRequest = (
 type HostSDKResult = (
     CallerIdentity
     | SendAccepted
-    | ReservedScheduleCall
     | AgentDirectoryRead
     | ScheduleDirectoryRead
     | SpawnAccepted
