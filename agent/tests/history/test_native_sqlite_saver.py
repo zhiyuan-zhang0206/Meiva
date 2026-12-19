@@ -22,14 +22,15 @@ from langgraph.checkpoint.base import (
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
+from agent.runtime.native.checkpoint_messages import bind_checkpoint_incarnation
 from agent.runtime.native.seal import with_final_checkpoint_writes
 from agent.runtime.native.sqlite_checkpoint import (
     InvalidNativeCheckpointError,
+    as_messages,
     ensure_native_checkpoint_schema,
     read_native_checkpoint,
 )
 from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
-from base.agents.history.delta_read_compat import as_messages, bind_checkpoint_incarnation
 from base.agents.messages.guard import guarded_delta_reducer
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER

@@ -5,7 +5,7 @@ from __future__ import annotations
 from langchain_core.runnables import RunnableConfig
 
 from agent.checkpoint import CHECKPOINT_INTERVAL_KEY
-from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
+from agent.runtime.native.checkpoint_messages import bind_checkpoint_incarnation
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
 # LangGraph recursion_limit defaults to 25 — far too low for this graph even

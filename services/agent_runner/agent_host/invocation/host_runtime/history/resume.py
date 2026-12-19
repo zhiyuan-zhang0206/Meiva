@@ -37,7 +37,6 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
 
 from ..config import AgentConfig, NodeConfig, require_external_directory
 from ..provider_settings import resolved_external_handoff
-from .evidence import verified_native_import_checkpoint
 
 
 class ResumeEvidenceError(ValueError): ...
@@ -50,21 +49,8 @@ def verify_startup_session(
     *,
     home: Path,
     user_home: Path,
-    agent_directory: Path,
-    euid: int | None,
 ) -> None:
     try:
-        if entry.native is not None and entry.migration_receipt_sha256 is not None:
-            _verify_native_import_session(
-                connection,
-                entry,
-                config,
-                home=home,
-                user_home=user_home,
-                agent_directory=agent_directory,
-                euid=euid,
-            )
-            return
         if connection is not None:
             if entry.native is not None:
                 _require_local_native_checkpoints(connection)
@@ -76,10 +62,6 @@ def verify_startup_session(
 
 
 def _require_local_native_checkpoints(conn: Connection) -> None:
-    if conn.execute("""
-        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'legacy_offline_scope'
-    """).fetchone():
-        raise ResumeEvidenceError("unbound Native execution requires a separate live database")
     if (
         not conn.execute("""
         SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'native_checkpoints'
@@ -90,41 +72,6 @@ def _require_local_native_checkpoints(conn: Connection) -> None:
     latest = (latest_completed(conn) or latest_turn(conn)) if has_turn_schema(conn) else None
     if latest is None or not has_native_admission(conn, latest.inbox_id):
         raise ResumeEvidenceError("Native checkpoints lack a local host admission")
-
-
-def _verify_native_import_session(
-    connection: Connection | None,
-    entry: AgentConfig,
-    config: NodeConfig,
-    *,
-    home: Path,
-    user_home: Path,
-    agent_directory: Path,
-    euid: int | None,
-) -> None:
-    from services.agent_runner.agent_host.invocation.host_native import native_import_head_digest
-
-    native, pin = entry.native, entry.migration_receipt_sha256
-    if connection is None or native is None or pin is None or euid is None:
-        raise ResumeEvidenceError("Native import requires its committed host snapshot")
-    if _has_legacy_external_session(connection):
-        raise ResumeEvidenceError("Native import conflicts with an external resume binding")
-    checkpoint, expected = verified_native_import_checkpoint(
-        connection,
-        agent_directory,
-        entry.agent,
-        pin,
-        this_host=config.node,
-        thread_id=native.thread_id,
-        euid=euid,
-    )
-    previous = _previous_session(connection)
-    if previous is not None:
-        _verify_completed(
-            previous, entry, config, home=home, user_home=user_home, connection=connection
-        )
-    elif native_import_head_digest(connection, native.thread_id, checkpoint) != expected:
-        raise ResumeEvidenceError("Native checkpoint differs from its migration receipt")
 
 
 def _verify_existing_session(

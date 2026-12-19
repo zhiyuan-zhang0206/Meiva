@@ -59,7 +59,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 from .config import ManagedBirthFacts, NodeConfig
-from .history import HistoryEvidenceUnavailableError, read_history, read_verified_directory_facts
+from .history import HistoryUnavailableError, read_history
 from .interactions.file_routes import OperatorFiles
 from .interactions.mcp_ops.attached_chat import (
     AttachedCursorStaleError,
@@ -140,7 +140,7 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
         {"code": "prior_cursor_stale", "error": "prior message cursor is stale"},
     ),
     (PriorChatPageUnavailableError, 503, {"error": "prior message page is unavailable"}),
-    (HistoryEvidenceUnavailableError, 503, {"error": "migration history evidence is unavailable"}),
+    (HistoryUnavailableError, 503, {"error": "agent history is unavailable"}),
     (HostTurnNotFoundError, 404, {"error": "turn has not been claimed"}),
     (AttachmentConflictError, 409, {"error": "attachment operation identifies different content"}),
     (OperationKeyConflictError, 409, {"error": "operation key identifies another message"}),
@@ -167,10 +167,7 @@ class LocalRoutes:
     turns: HostTurnExecutor
     agents: Mapping[UUID, Harness]
     local_principal: OriginPrincipal
-    history_receipts: Mapping[UUID, str]
-    euid: int
-    history_reference_receipts: Mapping[UUID, str]
-    blocked_history_receipts: Mapping[UUID, str]
+    inactive_agents: frozenset[UUID] = frozenset()
     aliases: LegacyAgentAliases | None = None
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
         default_factory=dict[UUID, ManagedBirthFacts]
@@ -537,7 +534,7 @@ class LocalRoutes:
         def snapshot() -> LocalRoster:
             agents: list[dict[str, object]] = []
             archived: list[str] = []
-            candidates = sorted(self.agents.keys() | self.history_receipts.keys())
+            candidates = sorted(self.agents.keys() | self.inactive_agents)
             for agent, label in self.writes.read_roster_snapshots(
                 candidates, labelled_agent(self.labels.birth), cache=self._roster
             ):
@@ -678,19 +675,14 @@ class LocalRoutes:
     async def read_history(self, body: bytes) -> JSONAnswer:
         query = OperatorHistory.model_validate_json(body)
         agent = parse_agent_uuid(query.agent)
-        if agent not in self.history_receipts:
+        if agent not in self.inactive_agents:
             _ = self.require_agent(agent)
         rows = await asyncio.to_thread(
             read_history,
             self.writes,
-            self.history_receipts,
             agent,
             after_id=int(query.after_id),
             limit=query.limit + 1,
-            euid=self.euid,
-            reference_digest=self.history_reference_receipts.get(agent),
-            blocked_history_digest=self.blocked_history_receipts.get(agent),
-            legacy_alias=None if self.aliases is None else self.aliases.by_agent.get(agent),
         )
         entries = rows[: query.limit]
         next_id = entries[-1]["publication_id"] if len(rows) > query.limit else None
@@ -730,11 +722,8 @@ async def _no_runtime(_raw: bytes) -> JSONAnswer:
 
 def operator_worker_identities(
     config: NodeConfig,
-    writes: HostLocalWrites,
     aliases: LegacyAgentAliases | None,
     roster: Mapping[UUID, Harness],
-    *,
-    euid: int,
 ) -> dict[UUID, WorkerIdentity]:
     workers: dict[UUID, WorkerIdentity] = {}
     for entry in config.agents:
@@ -743,24 +732,8 @@ def operator_worker_identities(
         worker: WorkerIdentity | None = None
         if entry.managed_birth is not None:
             worker = managed_worker(entry.managed_birth, entry.model)
-        elif aliases is not None:
-            facts = entry.directory_facts
-            alias = aliases.by_agent.get(entry.agent)
-            src_sha, rcpt_sha = entry.directory_source_sha256, entry.migration_receipt_sha256
-            if facts is None and alias is not None and src_sha is not None and rcpt_sha is not None:
-                with writes.local_history_snapshot(entry.agent) as (conn, directory):
-                    facts = read_verified_directory_facts(
-                        conn,
-                        directory,
-                        entry.agent,
-                        rcpt_sha,
-                        src_sha,
-                        this_host=writes.node.local_node,
-                        alias=alias,
-                        euid=euid,
-                    )
-            if facts is not None:
-                worker = directory_worker(entry, facts, aliases)
+        elif entry.directory_facts is not None and aliases is not None:
+            worker = directory_worker(entry, entry.directory_facts, aliases)
         if worker is not None:
             workers[entry.agent] = worker
     return workers

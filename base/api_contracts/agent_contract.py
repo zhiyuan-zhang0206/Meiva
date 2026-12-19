@@ -551,9 +551,3 @@ Level = Literal["debug", "info", "warning", "error", "critical"]
 # Deferred publication of a settled turn's fatal failure diagnostics.
 class TurnFailureReport(Protocol):
     def __call__(self) -> Awaitable[None]: ...
-
-
-# meiva:note
-# Scoped checkpoint reader factory bound to one admitted turn's recovery scope.
-class ReconstructionScope[SaverT](Protocol):
-    def reader(self) -> SaverT: ...

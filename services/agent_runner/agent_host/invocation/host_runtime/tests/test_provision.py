@@ -52,7 +52,7 @@ def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None
     assert provision(writes, config, home=home, user_home=home).aliases is None
 
 
-@pytest.mark.parametrize("state", ["local", "wrong_alias", "mixed_archive", "orphan_checkpoint"])
+@pytest.mark.parametrize("state", ["local", "wrong_alias", "orphan_checkpoint"])
 def test_native_original_identity_requires_its_alias_and_local_checkpoint_custody(
     tmp_path: Path, state: str
 ) -> None:
@@ -79,9 +79,7 @@ def test_native_original_identity_requires_its_alias_and_local_checkpoint_custod
         legacy_aliases=[LegacyAliasEntry(alias=alias, agent=AGENT)],
     )
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _state):
-        if state == "mixed_archive":
-            _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT)")
-        elif state == "orphan_checkpoint":
+        if state == "orphan_checkpoint":
             _ = conn.execute("CREATE TABLE native_checkpoints (thread_id TEXT)")
             _ = conn.execute("INSERT INTO native_checkpoints VALUES ('42')")
     result = provision(writes, config, home=home, user_home=home)

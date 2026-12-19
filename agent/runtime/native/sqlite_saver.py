@@ -16,6 +16,10 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.constants import START
 
+from agent.runtime.native.checkpoint_messages import (
+    bind_checkpoint_incarnation,
+    checkpoint_incarnation,
+)
 from agent.runtime.native.seal import (
     FinalWrites,
     final_checkpoint_writes,
@@ -30,10 +34,6 @@ from agent.runtime.native.sqlite_checkpoint import (
 )
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
-from base.agents.history.delta_read_compat import (
-    bind_checkpoint_incarnation,
-    checkpoint_incarnation,
-)
 from base.native_process.runtime_incarnation import (
     NATIVE_CHECKPOINT_CHANNEL,
     CheckpointSeal,

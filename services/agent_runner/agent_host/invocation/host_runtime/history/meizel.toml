@@ -1,6 +1,4 @@
 exports = ["__init__.py", "resume.py"]
 
 [uses]
-"__init__.py" = ["evidence.py"]
-"evidence.py" = ["references.py"]
-"resume.py" = ["evidence.py"]
+"__init__.py" = ["publications.py"]

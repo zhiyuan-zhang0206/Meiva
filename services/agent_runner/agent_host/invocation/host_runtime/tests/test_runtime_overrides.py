@@ -387,10 +387,6 @@ async def _seed_reconcile_agy_routes(
         turns,
         {AGENT: Harness.ANTIGRAVITY},
         OriginPrincipal(f"operator:{CLUSTER}"),
-        {},
-        0,
-        {},
-        {},
         watch=LiveChatWatch([AGENT], "a" * 32),
         interrupt_reconciliation=adapter.reconcile_agy_turn,
     )

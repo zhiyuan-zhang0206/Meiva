@@ -166,10 +166,6 @@ def _build_remote_host_relay(
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: harness},
         OriginPrincipal(f"operator:{writes_b.node.cluster_id}"),
-        {},
-        0,
-        {},
-        {},
         aliases=LegacyAgentAliases({405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
         steps=HostSteps(writes_b, lambda: _NOW),
         questions=_asked(writes_b),
@@ -265,10 +261,6 @@ async def _relay_http(
             HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
             {},
             OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
-            {},
-            0,
-            {},
-            {},
         )
         activity_a = OperatorActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
         directory = PeerDirectory(exchange, "air", frozenset({"mini"}))
@@ -560,10 +552,6 @@ async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -
         HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
-        {},
-        0,
-        {},
-        {},
         questions=HostQuestions(writes_a, lambda: _NOW),
     )
     handlers = local_operator_routes(routes_a, None, None)
@@ -592,10 +580,6 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CODEX},
         OriginPrincipal(f"operator:{writes_b.node.cluster_id}"),
-        {},
-        0,
-        {},
-        {},
         commands=HostCommands(home=remote_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
     )
     activity_b = OperatorActivity(
@@ -634,10 +618,6 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
             {},
             OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
-            {},
-            0,
-            {},
-            {},
             commands=HostCommands(home=local_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
         )
         activity_a = OperatorActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)

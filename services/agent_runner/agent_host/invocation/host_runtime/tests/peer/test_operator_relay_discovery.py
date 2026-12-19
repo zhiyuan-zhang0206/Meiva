@@ -85,10 +85,6 @@ def _routes(writes: HostLocalWrites, harnesses: dict[UUID, Harness]) -> LocalRou
         HostTurnExecutor(writes, _no_execute, lambda: _NOW),
         harnesses,
         OriginPrincipal(f"operator:{writes.node.cluster_id}"),
-        {},
-        0,
-        {},
-        {},
         steps=HostSteps(writes, lambda: _NOW),
     )
 

@@ -1,5 +1,4 @@
 import asyncio
-import json
 from sqlite3 import Connection
 from typing import Literal, NamedTuple
 from uuid import UUID
@@ -10,7 +9,6 @@ from base.agents.incarnation.prior_messages import read_prior_chat_role
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.delivery.sqlite_store import has_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
@@ -21,8 +19,6 @@ _LIVE_PREFIX = "host-live"
 # A `host-live:` locator keeps a fixed `0` where the retired placement generation stood (see
 # `linked_reply`), so quotes already stored in messages stay valid.
 _SCOPE = "0"
-_USER_HISTORY_KINDS = frozenset({"input", "inbound_chat"})
-_NON_QUOTABLE_HISTORY_KINDS = frozenset({"turn_opened", "turn_ended", "compact", "attachment"})
 
 
 def _table_exists(conn: Connection, name: str) -> bool:
@@ -68,60 +64,12 @@ def _side_role(side: str) -> Literal["user", "assistant"]:
     return "user" if side == "0" else "assistant"
 
 
-def _legacy_event_role(conn: Connection, source_id: str) -> Literal["user", "assistant"] | None:
-    event_row = object_of(
-        conn.execute(
-            """
-            SELECT source_json FROM legacy_offline_facts
-            WHERE source_table = 'agent_runtime_events'
-              AND json_extract(source_json, '$.source_key') = ?
-            LIMIT 1
-            """,
-            (source_id,),
-        ).fetchone
-    )
-    match event_row:
-        case (str() as raw_json,):
-            parsed = object_of(json.loads, raw_json)
-        case _:
-            return None
-    if not is_object_dict(parsed):
-        return None
-    kind = parsed.get("kind")
-    if not isinstance(kind, str) or kind in _NON_QUOTABLE_HISTORY_KINDS:
-        return None
-    return "user" if kind in _USER_HISTORY_KINDS else "assistant"
-
-
-def _valid_legacy_quote(conn: Connection, quote: HostChatQuote) -> bool:
-    expected_role = _legacy_event_role(conn, quote.source_item_id)
-    if expected_role is not None:
-        return quote.role == expected_role
-    return (
-        quote.role == "assistant"
-        and object_of(
-            conn.execute(
-                """
-                SELECT 1 FROM legacy_offline_facts
-                WHERE source_table = 'agent_publications'
-                  AND json_extract(source_json, '$.source_key') = ?
-                LIMIT 1
-                """,
-                (quote.source_item_id,),
-            ).fetchone
-        )
-        is not None
-    )
-
-
 def _valid_imported_history_quote(conn: Connection, quote: HostChatQuote) -> bool:
-    if (
+    return (
         quote.role == "assistant"
         and _table_exists(conn, "agent_publications")
         and has_publication_reference(conn, quote.source_item_id)
-    ):
-        return True
-    return _table_exists(conn, "legacy_offline_facts") and _valid_legacy_quote(conn, quote)
+    )
 
 
 def _valid_live_host_quote(

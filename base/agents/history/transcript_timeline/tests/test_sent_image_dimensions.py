@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from base.agents.history.transcript_timeline.sent import SentRow, row_item
+from base.agents.history.transcript_timeline.tests.support import SentRow, row_item
 from base.agents.messages.image_dimensions import ImageDimensions
 
 
