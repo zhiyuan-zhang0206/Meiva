@@ -36,7 +36,7 @@ from langchain_core.messages import AnyMessage, HumanMessage
 
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import DEFAULT_HARNESS
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.decide.types import (
@@ -101,7 +101,7 @@ def render_note(
     *,
     inputs: TimestampPolicy,
     created_at: datetime,
-    profile: InputProfile = INPUT_PROFILES[Harness.MEIVA],
+    profile: InputProfile = INPUT_PROFILES[DEFAULT_HARNESS],
 ) -> HumanMessage:
     """The system-styled note naming `candidates`, one index line each."""
     return system_note_message(
@@ -181,7 +181,7 @@ async def recall_skills(
     created_at: datetime,
     peer_turn: bool = False,
     query: str | None = None,
-    profile: InputProfile = INPUT_PROFILES[Harness.MEIVA],
+    profile: InputProfile = INPUT_PROFILES[DEFAULT_HARNESS],
 ) -> SkillRecall | None:
     """Score `candidates` against the recent conversation and render the best matches as a
     note to inject, or `None` when there is nothing to offer.

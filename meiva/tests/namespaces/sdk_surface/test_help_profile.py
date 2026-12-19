@@ -133,14 +133,16 @@ def test_external_harness_profile_hides_attach_and_compact_in_self(
     model_catalog: Any,
 ) -> None:
     import meiva
-    from base.api_contracts.agent_contract import Harness
-    from meiva.sdk_surface.pure.render.hidden import HARNESS_HIDDEN_SELF_MEMBERS
+    from base.api_contracts.agent_contract import Harness, harness_capabilities
+    from meiva.sdk_surface.pure.render.hidden import hidden_self_members
 
     first_model = sorted(model_catalog.models)[0]
     profile = ModelHelpProfile.for_model(
         first_model, catalog=model_catalog, harness=Harness.CLAUDE_CODE
     )
-    assert profile.hidden_members >= HARNESS_HIDDEN_SELF_MEMBERS
+    expected_hidden = hidden_self_members(harness_capabilities(Harness.CLAUDE_CODE))
+    assert expected_hidden == frozenset({"meiva.self.attach", "meiva.self.compact"})
+    assert profile.hidden_members >= expected_hidden
 
     self_help = _render_text(meiva.self, profile=profile)
     assert "def terminate(" not in self_help

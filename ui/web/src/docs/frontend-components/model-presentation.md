@@ -14,6 +14,10 @@ model ID. Effort is shown as `High`, `Extra High`, or the other readable level
 names (`reasoningEffortLabel`); the wire value stays `high`, `xhigh`, and so on.
 
 Harness names follow the same rule: the wire value is snake_case and
-`harnessLabel` (`ui/web/src/lib/harness/harness.ts`) shows the CLI's own name.
+`harnessLabel` (`ui/web/src/lib/harness/harness.ts`) shows the CLI's own name. The
+wire value set (`HARNESSES`) is generated into
+`lib/contracts/constants-generated.ts` from the backend `Harness` enum
+(`scripts/codegen/dump_frontend_constants.py`, kept fresh by the
+`constants-codegen-fresh` hook).
 
 Parent: [Frontend Components](frontend-components.md).

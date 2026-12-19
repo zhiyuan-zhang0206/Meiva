@@ -1,5 +1,6 @@
 // Display labels for the harness, model and reasoning effort an agent runs on.
 
+import { HARNESSES } from "./constants-generated";
 import type { components } from "./types-generated";
 
 // meiva:note
@@ -8,12 +9,7 @@ import type { components } from "./types-generated";
 
 export type Harness = components["schemas"]["Harness"];
 
-export const HARNESSES: readonly Harness[] = [
-  "meiva",
-  "claude_code",
-  "codex",
-  "antigravity",
-];
+export { HARNESSES };
 
 // Display label for a provider key: this map only prettifies the label for
 // providers we know about. An unrecognized provider still renders, just

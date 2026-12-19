@@ -3,7 +3,12 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import (
+    DEFAULT_HARNESS,
+    Harness,
+    HarnessAdapterKind,
+    harness_adapter_facts,
+)
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 
 from ...host_local import HostLocalWrites
@@ -17,6 +22,12 @@ from ..sdk.host_sdk import HostSDKServer
 from .host_process import HostProcess, MeivaHarnessTurn
 
 
+def _is_built_in(harness: Harness | None) -> bool:
+    return (
+        harness is not None and harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN
+    )
+
+
 def host_turns(
     writes: HostLocalWrites,
     process: HostProcess,
@@ -28,14 +39,12 @@ def host_turns(
     usage: HostUsageServices,
 ) -> tuple[HostTurnExecutor, dict[UUID, Harness], QuiesceGate]:
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
-    configured_native = {
-        agent for agent in active if harness.active_harness(agent) == Harness.MEIVA
-    }
+    configured_native = {agent for agent in active if _is_built_in(harness.active_harness(agent))}
     if not active <= harness.settings.keys() | configured_native:
         raise RuntimeError("An active agent is missing its configured runtime")
 
     def native_graph(agent: UUID) -> MeivaHarnessTurn | None:
-        if harness.active_harness(agent) != Harness.MEIVA:
+        if not _is_built_in(harness.active_harness(agent)):
             return None
         fallback = process.native_fallbacks
         return (None if fallback is None else fallback.graphs.get(agent)) or native.get(agent)
@@ -52,7 +61,7 @@ def host_turns(
         )
         graph = native_graph(request.inbound.receipt.agent)
         if graph is None:
-            if harness.active_harness(request.inbound.receipt.agent) == Harness.MEIVA:
+            if _is_built_in(harness.active_harness(request.inbound.receipt.agent)):
                 raise HostTurnNotSubmittedError("The configured Meiva fallback is unavailable")
             if watch is None:
                 return await harness.run_turn(request)
@@ -81,7 +90,7 @@ def host_turns(
         )
 
     async def read_reply(agent: UUID, result: HostTurnResult) -> str:
-        if result.harness == Harness.MEIVA.value:
+        if harness_adapter_facts(result.harness).kind is HarnessAdapterKind.BUILT_IN:
             from services.agent_runner.agent_host.invocation.host_native import (
                 read_native_host_reply,
             )
@@ -124,5 +133,5 @@ def host_turns(
         for agent, entry in harness.settings.items()
     }
     for agent in active - provider_roster.keys():
-        provider_roster[agent] = Harness.MEIVA
+        provider_roster[agent] = DEFAULT_HARNESS
     return turns, provider_roster, quiesce

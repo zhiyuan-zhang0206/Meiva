@@ -14,7 +14,12 @@ if TYPE_CHECKING:
     # `[type-checking.files]`.
     from langchain_core.language_models import BaseChatModel
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import (
+    DEFAULT_HARNESS,
+    Harness,
+    HarnessAdapterKind,
+    harness_adapter_facts,
+)
 from base.host.env.agent_slices import ModelOverrides, agent_setting
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import ProviderBinding
@@ -58,7 +63,7 @@ async def boot_agent_scope(
     keys: ProviderKeys,
     llm_override: str,
     home: Path,
-    harness: Harness = Harness.MEIVA,
+    harness: Harness = DEFAULT_HARNESS,
 ) -> tuple[BaseChatModel | None, ProviderBinding | None]:
     workspace = workspace_dir(agent_id, home=home)
 
@@ -72,7 +77,7 @@ async def boot_agent_scope(
 
     await notify_desktop_permissions_at_startup(home, ask=ask)
 
-    if harness is not Harness.MEIVA:
+    if harness_adapter_facts(harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
         return None, None
 
     from base.lm.factory import build_chat_model_bound

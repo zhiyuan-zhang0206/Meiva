@@ -15,6 +15,19 @@ enum, the column and its CHECK together, while retiring a harness follows
 expand-contract (`kimi_code` remains in the DB CHECK in phase 1 so historical
 rows are not rewritten or rejected on upgrade).
 
+## Typed harness facts
+
+`base/api_contracts/agent_contract.py` is the one declaration of per-harness
+facts. `HarnessAdapterFacts` (`HARNESS_ADAPTER_FACTS`) names the adapter kind
+(`built_in` or `external_cli`), launchability, whether the timeline is read
+from the CLI record, and whether a fork requires the source machine.
+`HarnessCapabilities` (`HARNESS_CAPABILITIES`) declares the feature grid every
+caller reads for gates and help visibility (`can_fork`, `can_compact`,
+`can_attach`, `can_restart_while_running`, `has_context_meter`);
+`UNKNOWN_HARNESS_CAPABILITIES` answers a caller whose harness name this build
+does not know. `HARNESS_BILLING` owns billing. Code selects behavior through
+these typed facts rather than comparing harness names.
+
 ## How a harness bills
 
 `HarnessBilling` (`api` / `subscription`) sits beside the enum; `HARNESS_BILLING`
@@ -117,7 +130,8 @@ one only onto its own machine, because the CLI session it clones is a local file
 [forking an external harness agent](../../../lm/harness/docs/fork.md)). Naming another harness on a
 fork, forking an external source onto another machine, or forking an `antigravity` source raises
 `ForkHarnessMismatch` (`fork_harness_mismatch`, HTTP 400) in prechecks and the birth transaction,
-rolling the birth back. A source with no launcher raises `HarnessNotLaunchable`.
+rolling the birth back; the adapter fact `fork_requires_source_host` states that locality rule.
+A source with no launcher raises `HarnessNotLaunchable`.
 
 ## No launcher, no birth
 

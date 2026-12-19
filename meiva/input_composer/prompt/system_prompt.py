@@ -11,6 +11,7 @@ from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 
+from ..profile import INPUT_PROFILES, UserToneVariant
 from ._base_prompt import (
     capture_meiva_overview as capture_meiva_overview,
 )
@@ -98,7 +99,12 @@ _GEMINI_FILE_LINKS = (
 
 
 def user_tone_section(inputs: SectionInputs) -> str:
-    if inputs.harness not in (None, Harness.ANTIGRAVITY):
+    variant = (
+        UserToneVariant.STANDARD
+        if inputs.harness is None
+        else INPUT_PROFILES[inputs.harness].user_tone
+    )
+    if variant is None:
         return ""
     if not _resolved("prompt_user_tone_enabled", inputs):
         return ""
@@ -106,7 +112,7 @@ def user_tone_section(inputs: SectionInputs) -> str:
     if spec is None or spec.provider != "gemini":
         return ""
     body = _STRONG_USER_TONE
-    if inputs.harness is Harness.ANTIGRAVITY:
+    if variant is UserToneVariant.GEMINI:
         body = f"{body}\n\n{_GEMINI_EVIDENCE_CALIBRATION}\n\n{_GEMINI_FILE_LINKS}"
     return f"# Communicating with the user\n\n{body}"
 

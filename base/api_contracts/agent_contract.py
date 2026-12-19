@@ -62,7 +62,10 @@ class Harness(StrEnum):
 # reads from its CLI record; one owner answers for the gateway and runner read operations.
 # meiva:link docs/decisions/agents/graph/2026-11-13-timeline-read-from-the-record.md
 def reads_timeline_from_record(harness: str) -> bool:
-    return harness in (Harness.CLAUDE_CODE.value, Harness.CODEX.value, Harness.ANTIGRAVITY.value)
+    try:
+        return harness_adapter_facts(harness).reads_timeline_from_record
+    except ValueError:
+        return False
 
 
 # meiva:note
@@ -127,24 +130,6 @@ def parse_spawner_agent_id(spawner: str | None) -> int | None:
     return int(id_str) if id_str.isdigit() and int(id_str) > 0 else None
 
 
-# meiva:note
-# A harness enters this set when a launcher that can start a session on it
-# exists. Until then the runner refuses to wake a row born on it: recording an
-# intent the platform cannot honour would make the stored value a claim about a
-# runtime loop that is not actually running. Every external harness is here
-# because the graph routes its turns to `harness_turn`, whose bridge opens an
-# adapter session; removing a value retires its launcher and leaves rows born on
-# it inert, which is the rollback.
-# meiva:link base/agents/docs/harness/harness.md
-LAUNCHABLE_HARNESSES: frozenset[Harness] = frozenset(
-    (
-        Harness.MEIVA,
-        Harness.CLAUDE_CODE,
-        Harness.CODEX,
-        Harness.ANTIGRAVITY,
-    )
-)
-
 DEFAULT_HARNESS = Harness.MEIVA
 
 
@@ -161,6 +146,75 @@ def coerce_harness(value: object) -> Harness:
             raise ValueError(f"unknown harness {value!r}; legal values: {legal}") from None
     legal = ", ".join(harness.value for harness in Harness)
     raise ValueError(f"unknown harness {value!r}; legal values: {legal}")
+
+
+# meiva:note
+# Which adapter implements a harness: the built-in in-process runtime or an external CLI.
+# Adapter selection and launch, record and fork-locality facts live here so callers never
+# compare a harness name to decide how that harness runs.
+# meiva:link base/agents/docs/harness/harness.md
+class HarnessAdapterKind(StrEnum):
+    BUILT_IN = "built_in"
+    EXTERNAL_CLI = "external_cli"
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessAdapterFacts:
+    kind: HarnessAdapterKind
+    launchable: bool
+    reads_timeline_from_record: bool
+    fork_requires_source_host: bool
+
+
+HARNESS_ADAPTER_FACTS: dict[Harness, HarnessAdapterFacts] = {
+    Harness.MEIVA: HarnessAdapterFacts(
+        kind=HarnessAdapterKind.BUILT_IN,
+        launchable=True,
+        reads_timeline_from_record=False,
+        fork_requires_source_host=False,
+    ),
+    Harness.CLAUDE_CODE: HarnessAdapterFacts(
+        kind=HarnessAdapterKind.EXTERNAL_CLI,
+        launchable=True,
+        reads_timeline_from_record=True,
+        fork_requires_source_host=True,
+    ),
+    Harness.CODEX: HarnessAdapterFacts(
+        kind=HarnessAdapterKind.EXTERNAL_CLI,
+        launchable=True,
+        reads_timeline_from_record=True,
+        fork_requires_source_host=True,
+    ),
+    Harness.ANTIGRAVITY: HarnessAdapterFacts(
+        kind=HarnessAdapterKind.EXTERNAL_CLI,
+        launchable=True,
+        reads_timeline_from_record=True,
+        fork_requires_source_host=True,
+    ),
+}
+if set(HARNESS_ADAPTER_FACTS) != set(Harness):
+    raise RuntimeError(
+        "harnesses without adapter facts: "
+        f"{sorted(item.value for item in set(Harness) - set(HARNESS_ADAPTER_FACTS))}"
+    )
+
+
+def harness_adapter_facts(harness: Harness | str | None) -> HarnessAdapterFacts:
+    return HARNESS_ADAPTER_FACTS[coerce_harness(harness)]
+
+
+# meiva:note
+# A harness enters this set when a launcher that can start a session on it
+# exists. Until then the runner refuses to wake a row born on it: recording an
+# intent the platform cannot honour would make the stored value a claim about a
+# runtime loop that is not actually running. Every external harness is here
+# because the graph routes its turns to `harness_turn`, whose bridge opens an
+# adapter session; removing a value retires its launcher and leaves rows born on
+# it inert, which is the rollback.
+# meiva:link base/agents/docs/harness/harness.md
+LAUNCHABLE_HARNESSES: frozenset[Harness] = frozenset(
+    harness for harness, facts in HARNESS_ADAPTER_FACTS.items() if facts.launchable
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +265,19 @@ if set(HARNESS_CAPABILITIES) != set(Harness):
 
 def harness_capabilities(harness: Harness | str | None) -> HarnessCapabilities:
     return HARNESS_CAPABILITIES[coerce_harness(harness)]
+
+
+# meiva:note
+# The capability answer for a caller whose reported harness name this build does not know:
+# an external loop that owns none of the native-only features. Kept beside the exhaustive
+# table so a new capability field is answered in one place.
+UNKNOWN_HARNESS_CAPABILITIES = HarnessCapabilities(
+    can_fork=False,
+    can_compact=False,
+    can_attach=False,
+    can_restart_while_running=False,
+    has_context_meter=False,
+)
 
 
 # meiva:note

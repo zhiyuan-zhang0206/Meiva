@@ -3,7 +3,11 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import (
+    Harness,
+    HarnessAdapterKind,
+    harness_adapter_facts,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
@@ -58,7 +62,7 @@ def credential_revision(
     environ: Mapping[str, str],
     cli_login: tuple[str, ...] = (),
 ) -> str | None:
-    if harness is Harness.MEIVA:
+    if harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN:
         return None
     token = environ.get(OAUTH_TOKEN_ENV) if harness is Harness.CLAUDE_CODE else None
     if token:
