@@ -26,9 +26,7 @@ from .subscription_balances import LocalSubscriptionBalances
 
 _log = logging.getLogger(__name__)
 
-HOST_STATUS_PATH = "/host-local/status"
 HOST_STATUS_PEER_PATH = "/host-local/status-peer"
-HOST_BALANCES_PATH = "/host-local/balances"
 HOST_BALANCES_PEER_PATH = "/host-local/balances-peer"
 HOST_STATUS_PACKET_LIMIT = 2_048
 _BALANCES_REPLY_MAX = 32_768
@@ -116,9 +114,7 @@ class HostStatusService:
         default_factory=_PeerBalanceCache, init=False, repr=False, compare=False
     )
 
-    async def read(self, raw: bytes) -> _Answer:
-        if raw != b"{}":
-            return 400, b'{"error":"host status takes no parameters"}', "application/json"
+    async def read(self) -> _Answer:
         try:
             peers = await self._collect()
         except (ValueError, NotCurrentHostError, SQLiteError):
@@ -169,9 +165,7 @@ class HostStatusService:
                 _ = await asyncio.wait_for(stop.wait(), timeout=min(remaining, 0.5))
         return False
 
-    async def read_balances(self, raw: bytes) -> _Answer:
-        if raw != b"{}":
-            return 400, b'{"error":"subscription balances take no parameters"}', "application/json"
+    async def read_balances(self) -> _Answer:
         try:
             names = self._peer_names()
             local = await asyncio.to_thread(self.local_balances)

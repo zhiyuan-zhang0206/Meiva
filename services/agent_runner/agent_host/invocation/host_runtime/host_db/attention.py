@@ -180,11 +180,7 @@ class HostAttentionService:
                 span_id=span_id,
             )
 
-    async def record_focus(self, raw: bytes) -> tuple[int, bytes, str]:
-        try:
-            request = AttentionFocusIn.model_validate_json(raw)
-        except ValueError:
-            return 400, b'{"error":"invalid attention focus payload"}', "application/json"
+    async def record_focus(self, request: AttentionFocusIn) -> tuple[int, bytes, str]:
         try:
             await asyncio.to_thread(self._store_focus, request)
         except (OSError, SQLiteError, ValueError, WriteConnectionRejectedError):

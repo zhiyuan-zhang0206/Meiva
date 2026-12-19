@@ -17,8 +17,11 @@ from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.status import HostUsageRequest
+from base.api_contracts.web.attention import AttentionFocusIn
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.daemon.health import RouteHandler
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
@@ -29,6 +32,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.capability import (
+    OperatorAccess,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
     OperatorSubmit,
@@ -298,6 +304,12 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
     assert inbox_host[0] == 200
     assert json.loads(inbox_host[1])["inserted"] is True
 
+    watch = await route_map["POST", "/host-local/timeline"](
+        json.dumps({"agent": str(AGENT), "watch": {"cursor": None}}).encode()
+    )
+    assert watch[0] == 400
+    assert json.loads(watch[1]) == {"error": "invalid request payload"}
+
 
 async def test_operator_submit_accepts_queue_delivery_and_rejects_unknown(tmp_path: Path) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
@@ -359,22 +371,92 @@ async def test_operator_submit_accepts_queue_delivery_and_rejects_unknown(tmp_pa
     assert default_fact is not None and default_fact.delivery is InboxDelivery.STEER
 
 
-async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: Path) -> None:
-    now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+def _mounted_status_routes(
+    tmp_path: Path, now: datetime
+) -> tuple[dict[tuple[str, str], RouteHandler], list[HostUsageRequest]]:
     status_svc = HostStatusService(
         node="mini",
         known_hosts=frozenset({"mini", "air"}),
         clock=lambda: now,
         peer=None,
     )
-    status_paths = {
+    operator = OriginPrincipal(f"operator:{CLUSTER}")
+    writes = _compat_writes(tmp_path)
+    usage_calls: list[HostUsageRequest] = []
+
+    async def usage(request: HostUsageRequest) -> tuple[int, bytes, str]:
+        usage_calls.append(request)
+        return 200, b'{"usage":true}', "application/json"
+
+    async def focus(_request: AttentionFocusIn) -> tuple[int, bytes, str]:
+        return 202, b'{"accepted":true}', "application/json"
+
+    async def run_turn(_request: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("not executed")
+
+    turns = HostTurnExecutor(writes, run_turn, lambda: now)
+    access = OperatorAccess(
+        status=status_svc.read,
+        balances=status_svc.read_balances,
+        usage=usage,
+    )
+    route_map = LocalRoutes(
+        writes,
+        turns,
+        {AGENT: Harness.CLAUDE_CODE},
+        operator,
+        operator_access=access,
+        attention_focus=focus,
+    ).build(None)
+    return route_map, usage_calls
+
+
+_STATUS_PATHS = ("/status", "/balances", "/usage", "/attention-focus")
+
+
+def _assert_operator_paths(route_map: dict[tuple[str, str], RouteHandler]) -> None:
+    paths = {
         operation.operator.local_path
         for operation in OPERATIONS
         if operation.operator is not None and operation.operator.local_path is not None
     }
-    assert {"/status", "/balances"} <= status_paths
-    assert (await status_svc.read(b"{}"))[0] == 200
-    assert (await status_svc.read_balances(b"{}"))[0] == 200
+    assert set(_STATUS_PATHS) <= paths
+    for path in _STATUS_PATHS:
+        assert ("POST", f"/host-local{path}") in route_map
+
+
+async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    route_map, usage_calls = _mounted_status_routes(tmp_path, now)
+    _assert_operator_paths(route_map)
+
+    assert (await route_map["POST", "/host-local/status"](b"{}"))[0] == 200
+    assert (await route_map["POST", "/host-local/balances"](b"{}"))[0] == 200
+    assert (await route_map["POST", "/host-local/usage"](b'{"hours":24}'))[0] == 200
+    assert (
+        await route_map["POST", "/host-local/attention-focus"](
+            b'{"client_id":"tab-a","agent_id":null}'
+        )
+    )[0] == 202
+
+    assert (await route_map["POST", "/host-local/status"](b" { } "))[0] == 200
+    assert (await route_map["POST", "/host-local/balances"](b" { } "))[0] == 200
+    assert usage_calls == [HostUsageRequest(hours=24)]
+
+
+async def test_status_routes_refuse_malformed_bodies(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    route_map, usage_calls = _mounted_status_routes(tmp_path, now)
+    for path, body in (
+        ("/status", b'{"x":1}'),
+        ("/balances", b"{"),
+        ("/usage", b'{"hours":2}'),
+        ("/attention-focus", b'{"client_id":"","agent_id":0}'),
+    ):
+        status, raw, _ = await route_map["POST", f"/host-local{path}"](body)
+        assert status == 400, path
+        assert json.loads(raw) == {"error": "invalid request payload"}, path
+    assert usage_calls == []
 
 
 async def test_peer_listener_serves_host_local_routes_only(

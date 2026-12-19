@@ -6,12 +6,11 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.web.commands import CommandItem
 from base.host.env.agent_slices import agent_default_reader
@@ -21,12 +20,6 @@ from meiva import skills as meiva_skills
 
 type JSONAnswer = tuple[int, bytes, str]
 type SkillLoader = Callable[[Path, Mapping[str, str]], Sequence[Skill]]
-type CommandsForward = Callable[[Literal["commands"], UUID, bytes], Awaitable[JSONAnswer | None]]
-
-
-class _CommandsQuery(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=False)
-    agent: UUID | None = None
 
 
 class _ScopedCommandsEnvelope(BaseModel):
@@ -94,50 +87,6 @@ async def _local_response(commands: HostCommands | None) -> JSONAnswer:
     if commands is None:
         return _json(200, {"commands": []})
     return await asyncio.to_thread(commands.response)
-
-
-async def read_host_commands(
-    commands: HostCommands | None,
-    agents: Mapping[UUID, Harness],
-    require_agent: Callable[[UUID], UUID],
-    body: bytes,
-    *,
-    resolve_external: Callable[[str], object | None] | None = None,
-    operator: CommandsForward | None = None,
-) -> JSONAnswer:
-    query = _CommandsQuery.model_validate_json(body)
-    if query.agent is None:
-        return await _local_response(commands)
-    agent = parse_agent_uuid(query.agent)
-    if resolve_external is not None and await asyncio.to_thread(resolve_external, str(agent)):
-        return await _local_response(commands)
-    if operator is not None:
-        result = await operator("commands", agent, body)
-        if result is not None:
-            if result[0] == 503 and commands is not None:
-                return await asyncio.to_thread(commands.agent_response, harness=agents.get(agent))
-            return result
-    _ = require_agent(agent)
-    if commands is None:
-        return _json(200, {"commands": []})
-    return await asyncio.to_thread(commands.agent_response, harness=agents[agent])
-
-
-async def apply_operator_commands(
-    commands: HostCommands | None,
-    agents: Mapping[UUID, Harness],
-    require_agent: Callable[[UUID], UUID],
-    *,
-    agent: UUID,
-    body: bytes,
-) -> JSONAnswer:
-    query = _CommandsQuery.model_validate_json(body)
-    if query.agent != agent:
-        raise ValueError("operator commands targets a different Agent")
-    _ = require_agent(agent)
-    if commands is None:
-        return _json(200, {"commands": []})
-    return await asyncio.to_thread(commands.agent_response, harness=agents[agent])
 
 
 def wrap_scoped_commands(

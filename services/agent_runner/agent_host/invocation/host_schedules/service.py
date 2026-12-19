@@ -120,7 +120,7 @@ class HostSchedulesService:
         )
 
     async def list_schedules(self) -> RouteAnswer:
-        return await self.read_list(b"{}")
+        return await self.read_list()
 
     async def apply_target(
         self, action: HostScheduleAction, target: HostScheduleTarget
@@ -146,9 +146,7 @@ class HostSchedulesService:
     def _peer_names(self) -> list[str]:
         return sorted(host for host in self.known_hosts if host != self.node)
 
-    async def read_list(self, raw: bytes) -> RouteAnswer:
-        if raw != b"{}":
-            return json_reply(400, {"error": "host schedules list takes no parameters"})
+    async def read_list(self) -> RouteAnswer:
         try:
             names = self._peer_names()
         except (ValueError, NotCurrentHostError, SQLiteError):

@@ -11,7 +11,6 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Literal
 from uuid import UUID
 
 from base.cluster.authority.peer_contract.authority import AuthorityState
@@ -66,7 +65,6 @@ class DetachedShellCaller:
 @dataclass(frozen=True, slots=True)
 class OperatorCaller:
     node: str
-    transport: Literal["local", "session", "peer"] = "local"
 
 
 type OperatorAuthorize = Callable[[AuthorityState], None]

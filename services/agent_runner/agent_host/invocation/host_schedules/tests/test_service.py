@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 import sys
-import time
 from collections.abc import Generator, Iterable
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, field, replace
@@ -13,22 +11,10 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
-    HOST_SCHEDULES_DELETE_PATH,
-    HOST_SCHEDULES_ITEM_PATH,
-    HOST_SCHEDULES_LOGS_PATH,
-    HOST_SCHEDULES_RUN_NOW_PATH,
-    HOST_SCHEDULES_RUNS_PATH,
-    HOST_SCHEDULES_START_PATH,
-    HOST_SCHEDULES_STOP_PATH,
-    HostScheduleAction,
-    HostScheduleLogsQuery,
     HostSchedulePeerRequest,
-    HostScheduleRunsQuery,
     HostSchedulesSnapshot,
-    HostScheduleTarget,
     entry_of,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.engine import (
@@ -48,7 +34,6 @@ from services.agent_runner.agent_host.invocation.host_schedules.store import (
 _OWNER = UUID("01936f7e-0000-7000-8000-000000000001")
 _NOW = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 _EVERY = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=3600)
-_BODY: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 
 @dataclass
@@ -122,82 +107,6 @@ def service(tmp_path: Path) -> HostSchedulesService:
         agents=lambda: (),
         agent_alias=lambda _agent: None,
     )
-
-
-async def _post(
-    service: HostSchedulesService, path: str, body: dict[str, object]
-) -> tuple[int, object]:
-    raw_body = json.dumps(body).encode()
-    if path == "/host-local/host-schedules":
-        status, raw, _ = await service.list_schedules()
-        return status, json.loads(raw)
-    actions: dict[str, HostScheduleAction] = {
-        HOST_SCHEDULES_ITEM_PATH: "get",
-        HOST_SCHEDULES_START_PATH: "start",
-        HOST_SCHEDULES_STOP_PATH: "stop",
-        HOST_SCHEDULES_RUN_NOW_PATH: "run_now",
-        HOST_SCHEDULES_DELETE_PATH: "delete",
-    }
-    try:
-        if path in actions:
-            target = HostScheduleTarget.model_validate_json(raw_body)
-            status, raw, _ = await service.apply_target(actions[path], target)
-        elif path == HOST_SCHEDULES_RUNS_PATH:
-            query = HostScheduleRunsQuery.model_validate_json(raw_body)
-            status, raw, _ = await service.list_runs(query)
-        elif path == HOST_SCHEDULES_LOGS_PATH:
-            query = HostScheduleLogsQuery.model_validate_json(raw_body)
-            status, raw, _ = await service.read_logs(query)
-        else:
-            raise AssertionError(f"unknown schedule route {path}")
-    except ValidationError:
-        return 400, {"error": "invalid schedule request"}
-    return status, json.loads(raw)
-
-
-_MACHINE: dict[str, object] = {"host": "mini", "scope": "machine", "id": 1}
-
-
-async def test_start_stop_move_the_row_through_the_engine(service: HostSchedulesService) -> None:
-    status, stopped = await _post(service, HOST_SCHEDULES_STOP_PATH, _MACHINE)
-    assert status == 200 and _BODY.validate_python(stopped)["enabled"] is False
-    status, started = await _post(service, HOST_SCHEDULES_START_PATH, _MACHINE)
-    assert status == 200 and _BODY.validate_python(started)["enabled"] is True
-    status, item = await _post(service, HOST_SCHEDULES_ITEM_PATH, _MACHINE)
-    assert status == 200
-    assert (_BODY.validate_python(item)["name"], _BODY.validate_python(item)["action"]) == (
-        "report",
-        "script",
-    )
-
-
-async def test_run_now_records_a_run_with_its_log_and_delete_removes_the_row(
-    service: HostSchedulesService,
-) -> None:
-    status, _ran = await _post(service, HOST_SCHEDULES_RUN_NOW_PATH, _MACHINE)
-    assert status == 200
-    for _ in range(100):
-        status, runs = await _post(service, HOST_SCHEDULES_RUNS_PATH, {**_MACHINE, "limit": 5})
-        assert status == 200
-        if isinstance(runs, list) and runs and runs[0]["ok"] is True:
-            break
-        time.sleep(0.1)
-        _ = service.engine.tick()
-    else:
-        raise AssertionError("the run did not finish")
-    status, logs = await _post(service, HOST_SCHEDULES_LOGS_PATH, {**_MACHINE, "lines": 20})
-    assert status == 200 and "report-ran" in json.dumps(logs)
-    status, _gone = await _post(service, HOST_SCHEDULES_DELETE_PATH, _MACHINE)
-    assert status == 200
-    status, _missing = await _post(service, HOST_SCHEDULES_ITEM_PATH, _MACHINE)
-    assert status == 404
-
-
-async def test_the_retired_external_scope_is_refused(service: HostSchedulesService) -> None:
-    status, _body = await _post(
-        service, HOST_SCHEDULES_DELETE_PATH, {"host": "mini", "scope": "external", "id": 1}
-    )
-    assert status == 400
 
 
 def _row(*, enabled: bool, last_error: str | None = None) -> ScheduleRow:

@@ -212,9 +212,6 @@ class OperatorAttachmentRequest(RootModel[AttachmentSubmission]):
     """One attachment request: a staged part, a read/discard request or a chat send."""
 
 
-type RoutedOperatorRequest = (
-    OperatorSubmit | OperatorCancelTurn | OperatorTimelinePage | OperatorActivityQuery
-)
 type JSONAnswer = tuple[int, bytes, str]
 
 

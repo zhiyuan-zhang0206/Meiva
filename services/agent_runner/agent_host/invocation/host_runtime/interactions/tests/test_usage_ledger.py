@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
+from base.api_contracts.web.attention import AttentionFocusIn
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
@@ -684,19 +685,22 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
     )
     activity.initialize()
 
-    status, _, _ = await activity.record_focus(b'{"client_id":"tab-a","agent_id":405}')
+    status, _, _ = await activity.record_focus(
+        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":405}')
+    )
     assert status == 202
     now += timedelta(seconds=20)
     activity.record_user_send(405, now - timedelta(seconds=5), operation_key="op-send-1")
     activity.record_user_send(405, now - timedelta(seconds=5), operation_key="op-send-1")
-    status, _, _ = await activity.record_focus(b'{"client_id":"tab-a","agent_id":406}')
+    status, _, _ = await activity.record_focus(
+        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":406}')
+    )
     assert status == 202
     now += timedelta(minutes=2)
-    status, _, _ = await activity.record_focus(b'{"client_id":"tab-a","agent_id":null}')
+    status, _, _ = await activity.record_focus(
+        AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":null}')
+    )
     assert status == 202
-
-    bad_status, _, _ = await activity.record_focus(b'{"client_id":"","agent_id":0}')
-    assert bad_status == 400
 
     snap = activity.snapshot(1, running=0)
     assert snap.attention is not None

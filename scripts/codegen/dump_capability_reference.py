@@ -85,7 +85,7 @@ def _caller_principal(operation: OperationBinding) -> str:
     if operation.mcp is not None:
         callers.append(f"external MCP caller (`caller`: {operation.mcp.caller})")
     if operation.operator is not None:
-        callers.append(operation.operator.principal)
+        callers.append("operator")
     return "; ".join(callers)
 
 

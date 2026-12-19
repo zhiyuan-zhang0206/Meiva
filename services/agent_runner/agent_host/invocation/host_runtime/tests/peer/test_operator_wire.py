@@ -583,6 +583,24 @@ async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -
     )
 
 
+_COMMAND_ROWS = TypeAdapter(list[dict[str, object]])
+
+
+def _names_of_rows(rows: list[dict[str, object]]) -> set[str]:
+    return {str(row["name"]) for row in rows}
+
+
+def _command_names(response: tuple[int, bytes, str]) -> set[str]:
+    status, raw, _ = response
+    assert status == 200
+    payload = _JSON_OBJ.validate_json(raw)
+    return _names_of_rows(_COMMAND_ROWS.validate_python(payload["commands"]))
+
+
+def _command_names_body(raw: bytes) -> set[str]:
+    return _names_of_rows(_COMMAND_ROWS.validate_json(raw))
+
+
 async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Path) -> None:
     local_home = tmp_path / "home-air"
     remote_home = tmp_path / "home-mini"
@@ -653,8 +671,9 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             directory=PeerDirectory(exchange_a, "air", frozenset({"mini"}), retry_after_s=0),
         )
         token = "t" * 40
+        host_routes_a = local_operator_routes(routes_a, None, relay_a)
         app = create_browser_app(
-            local_route_caller(local_operator_routes(routes_a, None, relay_a)),
+            local_route_caller(host_routes_a),
             gateway_token_digest=hashlib.sha256(token.encode("ascii")).hexdigest(),
             monotonic=lambda: 100.0,
             wall_clock=_NOW.timestamp,
@@ -667,27 +686,37 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
                 headers={"Authorization": f"Bearer {token}"},
             )
         )
-        rows = TypeAdapter(list[dict[str, object]])
-
         unscoped = await http.get("/api/commands")
         assert unscoped.status_code == 200
-        assert {"compact", "local-only"} <= {
-            str(r["name"]) for r in rows.validate_json(unscoped.content)
-        }
+        assert {"compact", "local-only"} <= _command_names_body(unscoped.content)
 
         relayed = await http.get(f"/api/agents/{_RELAY_AGENT}/commands")
         assert relayed.status_code == 200
-        relayed_names = {str(r["name"]) for r in rows.validate_json(relayed.content)}
+        relayed_names = _command_names_body(relayed.content)
         assert "remote-only" in relayed_names
         assert "local-only" not in relayed_names
         assert "compact" in relayed_names
+        direct_relayed_names = _command_names(
+            await host_routes_a["POST", "/host-local/commands"](
+                canonical_json({"agent": str(_RELAY_AGENT)})
+            )
+        )
+        assert "remote-only" in direct_relayed_names
+        assert "local-only" not in direct_relayed_names
 
         reachable[0] = False
         fallback = await http.get(f"/api/agents/{_RELAY_AGENT}/commands")
         assert fallback.status_code == 200
-        fallback_names = {str(r["name"]) for r in rows.validate_json(fallback.content)}
+        fallback_names = _command_names_body(fallback.content)
         assert "local-only" in fallback_names
         assert "compact" in fallback_names
+        direct_fallback_names = _command_names(
+            await host_routes_a["POST", "/host-local/commands"](
+                canonical_json({"agent": str(_RELAY_AGENT)})
+            )
+        )
+        assert "local-only" in direct_fallback_names
+        assert "compact" in direct_fallback_names
 
 
 async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> None:

@@ -209,11 +209,9 @@ def _wire_operator_access(
     turns: HostTurnExecutor,
 ) -> None:
     operator_access.host_schedules = sched_service
-    operator_access.status = lambda: live_status.read(b"{}")
-    operator_access.balances = lambda: live_status.read_balances(b"{}")
-    operator_access.usage = lambda request: usage.activity.read(
-        request.model_dump_json().encode(), turns.running_count
-    )
+    operator_access.status = live_status.read
+    operator_access.balances = live_status.read_balances
+    operator_access.usage = lambda request: usage.activity.read(request, turns.running_count)
 
 
 async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
@@ -609,9 +607,7 @@ async def _run_live_services(
             runtime=runtime_route(harness, provider_roster, worker_identities),
             attached_run_status=attached_status.read_current,
             operator_access=mcp_bridge.operator,
-            attention_focus=lambda request: usage.activity.record_focus(
-                request.model_dump_json().encode()
-            ),
+            attention_focus=usage.activity.record_focus,
         )
         lifecycle.timeline = local_routes.read_self_timeline
         operator_activity = OperatorActivity(

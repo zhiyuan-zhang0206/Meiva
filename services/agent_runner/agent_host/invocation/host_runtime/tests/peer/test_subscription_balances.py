@@ -305,7 +305,7 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
         while "air" not in status._peer_cache.entries and time.monotonic() < deadline:
             await asyncio.sleep(0.01)
 
-        code, body, _ = await status.read_balances(b"{}")
+        code, body, _ = await status.read_balances()
         assert code == 200
         assert not release_hang.is_set()
         first = LiveSubscriptionBalances.model_validate_json(body)
@@ -318,7 +318,7 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
         release_hang.set()
         stop.set()
 
-    code2, body2, _ = await status.read_balances(b"{}")
+    code2, body2, _ = await status.read_balances()
     assert code2 == 200
     second = LiveSubscriptionBalances.model_validate_json(body2)
     assert [(e.provider, e.node) for e in second.entries] == [
@@ -682,7 +682,7 @@ async def test_read_balances_merges_three_models_across_any_host() -> None:
         deadline = time.monotonic() + 1.0
         while "air" not in status._peer_cache.entries and time.monotonic() < deadline:
             await asyncio.sleep(0.01)
-        code, body, _ = await status.read_balances(b"{}")
+        code, body, _ = await status.read_balances()
         stop.set()
     assert code == 200
     merged = LiveSubscriptionBalances.model_validate_json(body)

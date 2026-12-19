@@ -39,14 +39,6 @@ from base.api_contracts.web.schedules import ScheduleRunView, schedule_key
 from .plan import RunState
 from .store import RunRow, ScheduleRow
 
-HOST_SCHEDULES_LIST_PATH = "/host-local/host-schedules"
-HOST_SCHEDULES_ITEM_PATH = "/host-local/host-schedules/item"
-HOST_SCHEDULES_START_PATH = "/host-local/host-schedules/start"
-HOST_SCHEDULES_STOP_PATH = "/host-local/host-schedules/stop"
-HOST_SCHEDULES_RUN_NOW_PATH = "/host-local/host-schedules/run-now"
-HOST_SCHEDULES_DELETE_PATH = "/host-local/host-schedules/delete"
-HOST_SCHEDULES_RUNS_PATH = "/host-local/host-schedules/runs"
-HOST_SCHEDULES_LOGS_PATH = "/host-local/host-schedules/logs"
 HOST_SCHEDULES_PEER_PATH = "/host-local/host-schedules-peer"
 
 JSON_MEDIA = "application/json"

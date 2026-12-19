@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from hashlib import sha256
 
 import httpx
@@ -13,13 +14,16 @@ from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.web.attention import AttentionFocusIn
+from base.native_process.ownership import OwnedProcess
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
     AgentCaller,
+    DetachedShellCaller,
     ExternalCaller,
     OperatorCaller,
+    ScheduleProcessCaller,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.bindings import (
     OPERATOR_BINDINGS,
@@ -43,6 +47,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.opera
     OperationBinding,
     OperationTable,
     OperatorBinding,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.schedule_process import (
+    ScheduleProcess,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests import (
     service_fixture,
@@ -82,7 +89,6 @@ def test_every_operator_action_has_one_typed_row() -> None:
     known = actions | {"cancel", "reconcile", "settle", "configure"}
     for action, (operation, binding) in mounted.items():
         assert operation.operator is binding
-        assert binding.principal == "operator"
         assert issubclass(binding.request, BaseModel)
         assert action in known
     assert sum(1 for operation in OPERATIONS if operation.operator) == len(OPERATOR_BINDINGS)
@@ -173,6 +179,15 @@ def _agent_caller() -> AgentCaller:
     )
 
 
+def _schedule_caller() -> ScheduleProcessCaller:
+    process = ScheduleProcess(
+        OwnedProcess(pid=4242, birth=1.0, starttime=7),
+        3,
+        datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+    )
+    return ScheduleProcessCaller(process, process.process, lambda: None)
+
+
 async def test_operator_binding_admits_only_an_operator_principal() -> None:
     called: list[bytes] = []
 
@@ -189,6 +204,8 @@ async def test_operator_binding_admits_only_an_operator_principal() -> None:
 
     for caller in (
         _agent_caller(),
+        _schedule_caller(),
+        DetachedShellCaller(None, None),
         ExternalCaller(None),
         ExternalCaller("0190a000-0000-7000-8000-000000000001"),
     ):
@@ -198,13 +215,14 @@ async def test_operator_binding_admits_only_an_operator_principal() -> None:
             binding.action,
             binding.request,
             binding.call,
-            b"{}",
+            b'{"agent":"not-a-uuid"}',
             None,
         )
         assert status == 403
         assert json.loads(body) == {"error": "operator principal required"}
+    assert called == []
 
-    admitted = OperatorCaller("mini", transport="session")
+    admitted = OperatorCaller("mini")
     status, body, _ = await invoke_operator(
         service,
         admitted,

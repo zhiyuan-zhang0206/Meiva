@@ -33,6 +33,7 @@ from .contracts import (
     OperatorLabel,
     OperatorLiveRosterQuery,
     OperatorSubmit,
+    OperatorTimelinePage,
     OperatorTimelineRequest,
     OperatorWorkspaceDocument,
 )
@@ -87,7 +88,7 @@ OPERATOR_TIMELINE = OperationBinding(
         placement="routed",
         action="timeline",
         local_path="/timeline",
-        agent_addressed=True,
+        local_request=OperatorTimelinePage,
     ),
 )
 OPERATOR_SEND_MESSAGE = OperationBinding(
@@ -100,7 +101,6 @@ OPERATOR_SEND_MESSAGE = OperationBinding(
         placement="routed",
         action="send",
         local_path="/inbox",
-        agent_addressed=True,
     ),
 )
 OPERATOR_ACTIVITY = OperationBinding(
@@ -113,7 +113,6 @@ OPERATOR_ACTIVITY = OperationBinding(
         placement="routed",
         action="activity",
         local_path="/activity",
-        agent_addressed=True,
     ),
 )
 OPERATOR_HISTORY = OperationBinding(
@@ -125,7 +124,6 @@ OPERATOR_HISTORY = OperationBinding(
         call=OperatorOperations.operator_history,
         placement="local",
         local_path="/history",
-        agent_addressed=True,
     ),
 )
 OPERATOR_QUESTIONS = OperationBinding(
@@ -138,7 +136,6 @@ OPERATOR_QUESTIONS = OperationBinding(
         placement="current",
         action="questions",
         local_path="/questions",
-        agent_addressed=True,
     ),
 )
 OPERATOR_ANSWER_QUESTIONS = OperationBinding(
@@ -151,7 +148,6 @@ OPERATOR_ANSWER_QUESTIONS = OperationBinding(
         placement="current",
         action="answer_questions",
         local_path="/answer_questions",
-        agent_addressed=True,
     ),
 )
 OPERATOR_STEPS = OperationBinding(
@@ -164,7 +160,6 @@ OPERATOR_STEPS = OperationBinding(
         placement="current",
         action="steps",
         local_path="/steps",
-        agent_addressed=True,
     ),
 )
 OPERATOR_LABEL = OperationBinding(
@@ -177,7 +172,6 @@ OPERATOR_LABEL = OperationBinding(
         placement="current",
         action="label",
         local_path="/label",
-        agent_addressed=True,
     ),
 )
 OPERATOR_WORKSPACE_DOCUMENT = OperationBinding(
@@ -189,7 +183,6 @@ OPERATOR_WORKSPACE_DOCUMENT = OperationBinding(
         call=OperatorOperations.operator_workspace_document,
         placement="scoped",
         action="workspace_document",
-        agent_addressed=True,
     ),
 )
 OPERATOR_WORKSPACE_FILES = OperationBinding(
@@ -201,7 +194,6 @@ OPERATOR_WORKSPACE_FILES = OperationBinding(
         call=OperatorOperations.operator_workspace_files,
         placement="scoped",
         action="workspace_files",
-        agent_addressed=True,
     ),
 )
 OPERATOR_ATTACHMENT = OperationBinding(
@@ -213,7 +205,6 @@ OPERATOR_ATTACHMENT = OperationBinding(
         call=OperatorOperations.operator_attachment,
         placement="scoped",
         action="attachment",
-        agent_addressed=True,
     ),
 )
 OPERATOR_COMMANDS = OperationBinding(
@@ -223,10 +214,9 @@ OPERATOR_COMMANDS = OperationBinding(
     operator=operator_binding(
         OperatorCommandsQuery,
         call=OperatorOperations.operator_commands,
-        placement="local",
+        placement="routed",
         action="commands",
         local_path="/commands",
-        agent_addressed=True,
     ),
 )
 OPERATOR_SET_CHAT_VISIBILITY = OperationBinding(
@@ -238,7 +228,6 @@ OPERATOR_SET_CHAT_VISIBILITY = OperationBinding(
         call=_chat_view_call("set_chat_visibility"),
         placement="scoped",
         action="set_chat_visibility",
-        agent_addressed=True,
     ),
 )
 OPERATOR_ADVANCE_CHAT_SEEN = OperationBinding(
@@ -250,7 +239,6 @@ OPERATOR_ADVANCE_CHAT_SEEN = OperationBinding(
         call=_chat_view_call("advance_chat_seen"),
         placement="scoped",
         action="advance_chat_seen",
-        agent_addressed=True,
     ),
 )
 OPERATOR_MARK_CHAT_UNREAD = OperationBinding(
@@ -262,7 +250,6 @@ OPERATOR_MARK_CHAT_UNREAD = OperationBinding(
         call=_chat_view_call("mark_chat_unread"),
         placement="scoped",
         action="mark_chat_unread",
-        agent_addressed=True,
     ),
 )
 OPERATOR_CLEAR_CHAT_UNREAD = OperationBinding(
@@ -274,7 +261,6 @@ OPERATOR_CLEAR_CHAT_UNREAD = OperationBinding(
         call=_chat_view_call("clear_chat_unread"),
         placement="scoped",
         action="clear_chat_unread",
-        agent_addressed=True,
     ),
 )
 OPERATOR_LOCAL_SEND = OperationBinding(
@@ -286,7 +272,6 @@ OPERATOR_LOCAL_SEND = OperationBinding(
         call=OperatorOperations.operator_local_send,
         placement="local",
         local_path="/send",
-        agent_addressed=True,
         requires="delivery",
     ),
 )

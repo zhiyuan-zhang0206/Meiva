@@ -208,10 +208,8 @@ class LocalRoutes(OperatorRouteActions):
     def __post_init__(self) -> None:
         access = self.operator_access
         access.writes = self.writes
-        access.local_principal = self.local_principal
         access.require_agent = self.require_agent
         access.labels = self.labels
-        access.on_timeline_changed = self._timeline_changed
         access.roster = self.read_roster
         access.timeline = self._operator_timeline
         access.watch_timeline = self._operator_watch_timeline
@@ -297,6 +295,8 @@ class LocalRoutes(OperatorRouteActions):
         caller = OperatorCaller(self.writes.node.local_node)
 
         async def route(body: bytes) -> JSONAnswer:
+            if binding.local_request is not None:
+                _ = binding.local_request.model_validate_json(body)
             return await invoke_operator(
                 endpoint,
                 caller,
@@ -319,18 +319,24 @@ class LocalRoutes(OperatorRouteActions):
         action = binding.action
         if operator is None or action is None:
             return local
+        request_model = binding.local_request or binding.request
 
         async def call(body: bytes) -> JSONAnswer:
-            request = binding.request.model_validate_json(body)
+            request = request_model.model_validate_json(body)
             target = operator_request_agent(request)
-            if target is None:
+            if target is not None:
+                result = await operator(action, target, operator_payload(request))
+                if result is not None:
+                    if action == "send":
+                        notify_inserted_user_send(self.on_user_send, target, result)
+                    if action == "commands" and result[0] == 503 and self.commands is not None:
+                        return await asyncio.to_thread(
+                            self.commands.agent_response, harness=self.agents.get(target)
+                        )
+                    return result
+            elif action != "commands":
                 raise ValueError(f"operator {action} names no Agent")
-            result = await operator(action, target, operator_payload(request))
-            if result is None:
-                return await local(body)
-            if action == "send":
-                notify_inserted_user_send(self.on_user_send, target, result)
-            return result
+            return await local(body)
 
         return call
 

@@ -1,14 +1,6 @@
 from .builtins import Builtin, BuiltinsReconciled, reconcile_builtins
 from .contracts import (
-    HOST_SCHEDULES_DELETE_PATH,
-    HOST_SCHEDULES_ITEM_PATH,
-    HOST_SCHEDULES_LIST_PATH,
-    HOST_SCHEDULES_LOGS_PATH,
     HOST_SCHEDULES_PEER_PATH,
-    HOST_SCHEDULES_RUN_NOW_PATH,
-    HOST_SCHEDULES_RUNS_PATH,
-    HOST_SCHEDULES_START_PATH,
-    HOST_SCHEDULES_STOP_PATH,
     HostScheduleAction,
     HostScheduleEntry,
     HostScheduleLogsQuery,
@@ -31,15 +23,7 @@ from .service import HostSchedulesService
 from .store import NewSchedule, ScheduleRow
 
 __all__ = [
-    "HOST_SCHEDULES_DELETE_PATH",
-    "HOST_SCHEDULES_ITEM_PATH",
-    "HOST_SCHEDULES_LIST_PATH",
-    "HOST_SCHEDULES_LOGS_PATH",
     "HOST_SCHEDULES_PEER_PATH",
-    "HOST_SCHEDULES_RUNS_PATH",
-    "HOST_SCHEDULES_RUN_NOW_PATH",
-    "HOST_SCHEDULES_START_PATH",
-    "HOST_SCHEDULES_STOP_PATH",
     "Builtin",
     "BuiltinsReconciled",
     "HostScheduleAction",

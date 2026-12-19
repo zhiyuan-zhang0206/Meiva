@@ -20,7 +20,6 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.api_contracts.web.operator_capability import OperatorAction
 
-from ...peer.operator_wire import MAX_OPERATOR_REQUEST
 from ..callers import (
     AgentCaller,
     ExternalCaller,
@@ -96,10 +95,8 @@ class OperatorBinding:
     placement: OperatorPlacement
     action: OperatorAction | None = None
     local_path: str | None = None
-    agent_addressed: bool = False
     requires: OperatorRequirement | None = None
-    request_limit: int = MAX_OPERATOR_REQUEST
-    principal: Literal["operator"] = "operator"
+    local_request: type[BaseModel] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +178,8 @@ def _validate_operator(
         paths.add(binding.local_path)
     if binding.placement != "scoped" and binding.local_path is None:
         raise ValueError(f"Operator operation {operation.key} needs a host-local route path")
+    if binding.local_request is not None and binding.local_path is None:
+        raise ValueError(f"Operator operation {operation.key} narrows a route contract without one")
 
 
 def _grant_label(grant: _Grant | Callable[..., _Grant | None] | None) -> str:
@@ -288,9 +287,8 @@ def operator_binding[Request: BaseModel](
     placement: OperatorPlacement,
     action: OperatorAction | None = None,
     local_path: str | None = None,
-    agent_addressed: bool = False,
     requires: OperatorRequirement | None = None,
-    request_limit: int = MAX_OPERATOR_REQUEST,
+    local_request: type[BaseModel] | None = None,
 ) -> OperatorBinding:
     async def dispatch(
         service: object,
@@ -308,7 +306,6 @@ def operator_binding[Request: BaseModel](
         placement=placement,
         action=action,
         local_path=local_path,
-        agent_addressed=agent_addressed,
         requires=requires,
-        request_limit=request_limit,
+        local_request=local_request,
     )

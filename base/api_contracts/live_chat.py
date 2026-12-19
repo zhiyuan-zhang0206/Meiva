@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from operator import not_
-from typing import Annotated, Literal, Self, get_args
+from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -188,10 +188,6 @@ class ChatViewState(BaseModel):
 ChatViewAction = Literal[
     "set_chat_visibility", "advance_chat_seen", "mark_chat_unread", "clear_chat_unread"
 ]
-
-
-def is_chat_view_action(action: str) -> bool:
-    return action in get_args(ChatViewAction)
 
 
 class _ChatViewWrite(BaseModel):

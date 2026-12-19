@@ -17,7 +17,6 @@ from uuid import UUID
 from loguru import logger
 from pydantic import BaseModel
 
-from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.to_user.host_workspace import HostWorkspaceRead
 from base.agents.upload_delivery.host_attachments import AttachmentPart, AttachmentRequest
 from base.api_contracts.agent_roster import RosterAgent
@@ -94,10 +93,8 @@ class OperatorAccess:
     """The host root's effect handles for operator operations."""
 
     writes: HostLocalWrites | None = None
-    local_principal: OriginPrincipal | None = None
     require_agent: Callable[[UUID], UUID] | None = None
     labels: OperatorLabels | None = None
-    on_timeline_changed: Callable[[UUID], None] | None = None
     roster: OperatorRosterSource | None = None
     peer_roster: (
         Callable[

@@ -16,6 +16,7 @@ from base.api_contracts.status import (
     LiveHostUsage,
     SubscriptionBalance,
 )
+from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.statistics import StatsTokens
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.db.sqlite.write import WriteConnectionRejectedError, read_transaction, write_transaction
@@ -52,8 +53,6 @@ from ..host_db import (
 from .runtime_overrides import RuntimeHarnesses
 from .usage_ledger import HostUsageLedgerService
 
-HOST_ACTIVITY_PATH = "/host-local/usage"
-HOST_ATTENTION_FOCUS_PATH = "/host-local/attention-focus"
 _TIMEOUT_S = 0.25
 _RETENTION = timedelta(days=30)
 _SCHEMA = """
@@ -254,8 +253,8 @@ class LocalHostActivity:
         if self._available:
             self._attention.record_user_send(agent_id, at, operation_key=operation_key)
 
-    async def record_focus(self, raw: bytes) -> tuple[int, bytes, str]:
-        return await self._attention.record_focus(raw)
+    async def record_focus(self, request: AttentionFocusIn) -> tuple[int, bytes, str]:
+        return await self._attention.record_focus(request)
 
     def _read_cluster_slice(
         self,
@@ -391,11 +390,7 @@ class LocalHostActivity:
             attention=attention,
         )
 
-    async def read(self, raw: bytes, running: int) -> tuple[int, bytes, str]:
-        try:
-            request = HostUsageRequest.model_validate_json(raw)
-        except ValueError:
-            return 400, b'{"error":"invalid Host usage window"}', "application/json"
+    async def read(self, request: HostUsageRequest, running: int) -> tuple[int, bytes, str]:
         try:
             snapshot = await asyncio.to_thread(self.snapshot, request.hours, running)
         except (OSError, SQLiteError, ValueError, WriteConnectionRejectedError):
