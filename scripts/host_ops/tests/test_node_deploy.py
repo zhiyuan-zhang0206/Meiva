@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import plistlib
 import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -21,6 +20,26 @@ from scripts.host_ops.host_deploy.node_entry import build_entry_env, resolve_ent
 from services.agent_runner.host_deploy import ActivateSpec, DeployResult
 
 _NODE_JSON = '{"node":"mini"}'
+
+
+def _host_json(home: Path, *, label: str = "io.meiva.host.mini") -> str:
+    return json.dumps(
+        {
+            "node": "mini",
+            "cluster": "c",
+            "port": 18281,
+            "local_token_file": str(home / "host-local.token"),
+            "deploy": {
+                "python_bin": "/usr/local/bin/python",
+                "uv_bin": "/usr/local/bin/uv",
+                "host_label": label,
+                "host": {
+                    "browser_session_db": str(home / "state" / "node-browser-sessions.sqlite3")
+                },
+            },
+        }
+    )
+
 
 _OBJ = TypeAdapter(dict[str, object])
 
@@ -60,41 +79,6 @@ def _seed_sqlite_databases(home: Path) -> None:
         _ = conn.execute("INSERT INTO host_turns VALUES (1, 'running')")
 
 
-def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
-    home = tmp_path / "host"
-    user_home = tmp_path / "user"
-    user_home.mkdir()
-    config = home / "host.json"
-    home.mkdir()
-    _ = config.write_text("{}", encoding="utf-8")
-    deployer = NodeDeployer(
-        home=home,
-        config_path=config,
-        user_home=user_home,
-        port=18281,
-        supervisor=FakeProcessSupervisor(),
-    )
-    entry_script = Path(__file__).resolve().parents[1] / "host_deploy" / "node_entry.py"
-
-    raw_plist = deployer.render_plist(
-        entry_script=entry_script,
-        meiva_home=user_home / ".meiva",
-        extra_env={"MEIVA_TEST_EXTRA": "http://127.0.0.1:4319"},
-        extra_args=("--browser-port", "8280"),
-    )
-    parsed = _OBJ.validate_python(plistlib.loads(raw_plist))
-    assert parsed["Label"] == "com.meiva.agent-host"
-    assert (parsed["KeepAlive"], parsed["RunAtLoad"], parsed["ThrottleInterval"]) == (True, True, 5)
-    env_vars = parsed["EnvironmentVariables"]
-    prog_args = parsed["ProgramArguments"]
-    assert isinstance(env_vars, dict) and isinstance(prog_args, list)
-    assert env_vars["HOME"] == str(user_home.resolve())
-    assert env_vars["MEIVA_HOME"] == str((user_home / ".meiva").resolve())
-    assert env_vars["MEIVA_TEST_EXTRA"] == "http://127.0.0.1:4319"
-    assert prog_args[-2:] == ["--browser-port", "8280"]
-    assert str(entry_script.resolve()) in prog_args
-
-
 def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     home = tmp_path / "host"
     config = home / "host.json"
@@ -115,8 +99,14 @@ def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     assert resolved_src == src.resolve()
     assert cmd[1:4] == ["-m", "services.agent_runner.agent_host.invocation.host_runtime", "--home"]
     assert cmd[-2:] == ["--browser-port", "8280"]
-    env = build_entry_env({"PATH": "/usr/bin"}, source_root=resolved_src, home=home)
+    env = build_entry_env(
+        {"PATH": "/usr/bin", "MEIVA_HOME": str(tmp_path / "meiva")},
+        source_root=resolved_src,
+        home=home,
+    )
     assert env["PYTHONPATH"] == str(resolved_src)
+    assert env["MEIVA_NODE_HOME"] == str(home.resolve())
+    assert env["MEIVA_HOME"] == str(tmp_path / "meiva")
 
 
 def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
@@ -125,7 +115,7 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     user_home.mkdir()
     home.mkdir()
     config = home / "host.json"
-    _ = config.write_text(_NODE_JSON, encoding="utf-8")
+    _ = config.write_text(_host_json(home), encoding="utf-8")
     src = _make_source(tmp_path, "repo")
     calls: list[list[str]] = []
 
@@ -178,7 +168,7 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     user_home.mkdir()
     home.mkdir()
     config = home / "host.json"
-    _ = config.write_text(_NODE_JSON, encoding="utf-8")
+    _ = config.write_text(_host_json(home), encoding="utf-8")
     _seed_sqlite_databases(home)
     agent_db = home / "state" / "agents" / "0190a000-0000-7000-8000-000000000001" / "agent.db"
 
@@ -265,7 +255,7 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
     user_home.mkdir()
     home.mkdir()
     config = home / "host.json"
-    _ = config.write_text(_NODE_JSON, encoding="utf-8")
+    _ = config.write_text(_host_json(home), encoding="utf-8")
 
     src1 = _make_source(tmp_path, "repo-v1")
     src2 = _make_source(tmp_path, "repo-v2")
@@ -309,15 +299,18 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
     assert (home / "current").resolve() == (home / "releases" / "v2").resolve()
 
 
-@pytest.mark.parametrize("prepared_plists", [False, True])
-def test_activate_bootstraps_an_unloaded_host(tmp_path: Path, prepared_plists: bool) -> None:
+def test_activate_bootstraps_an_unloaded_host(tmp_path: Path) -> None:
     home = tmp_path / "host"
+    home.mkdir()
     user_home = tmp_path / "user"
     installed = user_home / "Library" / "LaunchAgents" / "io.meiva.host.mini.plist"
     installed.parent.mkdir(parents=True)
     installed.touch()
     supervisor = FakeProcessSupervisor()
     service = ServiceRef("io.meiva.host.mini", 501)
+    _ = (home / "host.json").write_text(
+        _host_json(home, label="io.meiva.host.mini"), encoding="utf-8"
+    )
 
     def run(
         args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
@@ -340,13 +333,11 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path, prepared_plists: b
     _ = deployer.stage(_make_source(tmp_path, "repo-v1"), release_id=v1.name)
     _ = deployer.stage(_make_source(tmp_path, "repo-v2"), release_id=v2.name)
     plists = [home / "state" / "deploy-runs" / f"{release.name}.host.plist" for release in (v2, v1)]
-    if prepared_plists:
-        for plist in plists:
-            plist.touch()
     (home / "current").symlink_to(v1)
 
     assert deployer.activate(v2.name, force=True).status == "active"
-    new_plist = plists[0] if prepared_plists else installed
+    assert all(plist.is_file() for plist in plists)
+    new_plist = plists[0]
     restarts = [call for call in supervisor.calls if call.action == "restart"]
     assert len(restarts) == 1
     assert restarts[0].service == service and restarts[0].unit_path == new_plist
@@ -399,7 +390,7 @@ def test_drain_scopes_to_active_configured_agents(tmp_path: Path) -> None:
         _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
         _ = conn.execute("INSERT INTO host_turns VALUES (1, 'running')")
     config = home / "host.json"
-    _ = config.write_text(_NODE_JSON, encoding="utf-8")
+    _ = config.write_text(_host_json(home), encoding="utf-8")
     src = _make_source(tmp_path, "repo-scoped")
 
     def noop_run(
@@ -431,7 +422,7 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
     user_home.mkdir()
     home.mkdir()
     config = home / "host.json"
-    _ = config.write_text(_NODE_JSON, encoding="utf-8")
+    _ = config.write_text(_host_json(home), encoding="utf-8")
 
     src1 = _make_source(tmp_path, "repo-v1")
     src2 = _make_source(tmp_path, "repo-v2")
@@ -477,7 +468,7 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
     user_home.mkdir()
     home.mkdir()
     config = home / "host.json"
-    _ = config.write_text(_NODE_JSON, encoding="utf-8")
+    _ = config.write_text(_host_json(home), encoding="utf-8")
 
     def noop_run(
         _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
@@ -545,6 +536,7 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
         "host_label": "io.meiva.host.mini",
         "web_label": "io.meiva.web.mini",
         "web_port": 8291,
+        "host": {"browser_session_db": str(home / "state" / "sessions.sqlite3")},
     }
     _ = config.write_text(json.dumps(doc))
     deployer = NodeDeployer(

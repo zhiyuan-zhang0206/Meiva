@@ -27,7 +27,8 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import read_transaction
 from base.host.credentials import NO_CREDENTIALS, HostCredentials
-from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence

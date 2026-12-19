@@ -20,7 +20,7 @@ from base.host.system.process_supervisor import ProcessStatus, ServiceRef, Servi
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from services.agent_runner.browser_http.app import create_browser_app
-from services.agent_runner.host_deploy.config import LocalDeployConfig
+from services.agent_runner.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
     HostLayout,
@@ -36,9 +36,7 @@ from services.agent_runner.host_deploy.peer_routes import (
 )
 from services.agent_runner.host_deploy.plist import (
     deploy_plist_label,
-    host_plist_label,
     render_deploy_plist,
-    render_host_plist,
 )
 from services.agent_runner.host_deploy.updater import (
     load_activate_spec,
@@ -282,6 +280,7 @@ def _setup_activate_fixture(
         browser_port=8280,
         web_port=8290,
         keep_releases=2,
+        host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
     )
     svc = PeerDeployService(
         host_home=home,
@@ -433,6 +432,17 @@ def _seed_transient_update(
         health_timeout_s=0.3,
         web_health_timeout_s=0.3,
         force=True,
+        deploy=LocalDeployConfig(
+            python_bin=Path("/opt/toolchain/bin/python"),
+            uv_bin=Path("/opt/uv"),
+            node_bin=Path("/opt/node"),
+            pnpm_bin=Path("/opt/pnpm"),
+            host_label="io.meiva.host.mini",
+            web_label="io.meiva.web.mini",
+            browser_port=8280,
+            web_port=8290,
+            host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
+        ),
     )
     return layout, home, user_home, agents_dir, plist_path, spec
 
@@ -530,24 +540,11 @@ async def test_browser_http_healthz_reports_commit_sha() -> None:
         assert resp.json() == {"ok": True, "sha": _COMMIT_V2}
 
 
-def test_plist_validation_preserves_venv_symlink_and_allows_toolchain_and_cutover_home(
-    tmp_path: Path,
-) -> None:
-    toolchain_py = (
-        tmp_path
-        / ".codex"
-        / "staging"
-        / "metaharness"
-        / "3b252f078c"
-        / "toolchain"
-        / "python"
-        / "bin"
-        / "python3.12"
-    )
+def test_deploy_plist_preserves_venv_symlink(tmp_path: Path) -> None:
+    toolchain_py = tmp_path / "toolchain" / "bin" / "python3.12"
     toolchain_py.parent.mkdir(parents=True)
     _ = toolchain_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     toolchain_py.chmod(0o755)
-
     host_home = tmp_path / "host"
     rel_dir = host_home / "releases" / "rel-1234"
     src_dir = rel_dir / "source"
@@ -556,12 +553,9 @@ def test_plist_validation_preserves_venv_symlink_and_allows_toolchain_and_cutove
     venv_py.parent.mkdir(parents=True)
     venv_py.symlink_to(toolchain_py)
     (rel_dir / ".venv").symlink_to(Path("source") / ".venv")
-
     spec_path = host_home / "state" / "deploy-runs" / "rel-1234.spec.json"
     spec_path.parent.mkdir(parents=True)
     _ = spec_path.write_text("{}", encoding="utf-8")
-
-    # Venv symlink is preserved (not resolved to base toolchain) so pyvenv.cfg remains active.
     plist_bytes = render_deploy_plist(
         host_home=host_home,
         user_home=tmp_path,
@@ -579,86 +573,7 @@ def test_plist_validation_preserves_venv_symlink_and_allows_toolchain_and_cutove
         "--spec",
         str(spec_path.resolve()),
     ]
-
-    # Direct toolchain fallback python + toolchain PATH are allowed.
-    fallback_bytes = render_deploy_plist(
-        host_home=host_home,
-        user_home=tmp_path,
-        python_bin=toolchain_py,
-        source_root=src_dir,
-        spec_path=spec_path,
-        release_id="rel-1234",
-        label=deploy_plist_label("main-mini", "rel-1234"),
-        extra_path=f"{toolchain_py.parent}:/opt/homebrew/bin:/usr/bin:/bin",
-    )
-    assert toolchain_py.name in str(_OBJ.validate_python(plistlib.loads(fallback_bytes)))
-
-    # Cutover host_home (e.g. office-air/office-mini) is allowed as the configured root,
-    # while paths outside host_home referencing another cutover or legacy source tree are rejected.
-    cutover_home = tmp_path / ".meiva-cutover-office-air-501" / "node-home"
-    cutover_src = cutover_home / "releases" / "rel-1234" / "source"
-    cutover_src.mkdir(parents=True)
-    cutover_spec = cutover_home / "state" / "deploy-runs" / "rel-1234.spec.json"
-    cutover_spec.parent.mkdir(parents=True)
-    _ = cutover_spec.write_text("{}", encoding="utf-8")
-    cutover_bytes = render_deploy_plist(
-        host_home=cutover_home,
-        user_home=tmp_path,
-        python_bin=toolchain_py,
-        source_root=cutover_src,
-        spec_path=cutover_spec,
-        release_id="rel-1234",
-        label=deploy_plist_label("office-air", "rel-1234"),
-    )
-    assert cutover_home.name in str(_OBJ.validate_python(plistlib.loads(cutover_bytes)))
-
-    for bad_source in (
-        tmp_path / ".codex" / "staging" / "metaharness" / "source",
-        tmp_path / ".codex" / "staging" / "metaharness" / "source-deltas" / "d1",
-        tmp_path / ".codex" / "staging" / "metaharness" / "cumulative-roll" / "r1",
-        tmp_path / ".meiva-cutover-other" / "node-home" / "source",
-    ):
-        with pytest.raises(ValueError, match="legacy staging paths"):
-            _ = render_deploy_plist(
-                host_home=cutover_home,
-                user_home=tmp_path,
-                python_bin=toolchain_py,
-                source_root=bad_source,
-                spec_path=cutover_spec,
-                release_id="rel-1234",
-                label=deploy_plist_label("office-air", "rel-1234"),
-            )
-
-    with pytest.raises(ValueError, match="legacy staging paths"):
-        _ = render_deploy_plist(
-            host_home=host_home,
-            user_home=tmp_path,
-            python_bin=toolchain_py,
-            source_root=src_dir,
-            spec_path=spec_path,
-            release_id="rel-1234",
-            label=deploy_plist_label("main-mini", "rel-1234"),
-            extra_path=f"{toolchain_py.parent}:{tmp_path / '.codex/staging/metaharness/source'}",
-        )
-
-    # render_host_plist allows toolchain python_bin, while still rejecting cutover host_home.
-    _ = render_host_plist(
-        host_home=host_home,
-        config_path=host_home / "host.json",
-        user_home=tmp_path,
-        entry_script=host_home / "bin" / "node_entry.py",
-        python_bin=toolchain_py,
-        label=host_plist_label("main-mini"),
-    )
-    with pytest.raises(ValueError, match="legacy staging paths"):
-        _ = render_host_plist(
-            host_home=cutover_home,
-            config_path=cutover_home / "host.json",
-            user_home=tmp_path,
-            entry_script=cutover_home / "bin" / "node_entry.py",
-            python_bin=toolchain_py,
-            label=host_plist_label("office-air"),
-        )
+    assert (parsed["KeepAlive"], parsed["RunAtLoad"]) == (False, True)
 
 
 async def test_deploy_activate_succeeds_with_toolchain_symlinked_venv(

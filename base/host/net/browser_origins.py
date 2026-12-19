@@ -18,6 +18,7 @@ __all__ = [
     "browser_origin_of",
     "is_browser_origin_url",
     "parse_browser_origins",
+    "parse_node_browser_origin",
     "primary_browser_origin",
     "split_browser_origins",
 ]
@@ -106,8 +107,35 @@ def _canonical_origin(entry: str) -> str:
 
 
 # meiva:note
-# The canonical origins of the configured entries, in the order written. An invalid entry or a
-# repeated origin raises `ValueError` (the process refuses to start on it); nothing is repaired.
+# One Agent Host browser origin: a canonical HTTPS origin or a loopback HTTP origin, the two
+# forms the host browser listener accepts (`services.agent_runner.browser_http.session`).
+# Returns the origin and whether it is secure (HTTPS).
+def parse_node_browser_origin(value: str) -> tuple[str, bool]:
+    parsed = urlsplit(value)
+    host = parsed.hostname
+    if host is None or parsed.username is not None or parsed.password is not None:
+        raise ValueError("Node browser origins require a hostname without user information")
+    secure = parsed.scheme == "https"
+    if not secure and (parsed.scheme != "http" or not _is_loopback(host)):
+        raise ValueError("Node browser origins require HTTPS except for loopback")
+    port = parsed.port
+    host = f"[{host}]" if ":" in host else host
+    default = 443 if secure else 80
+    authority = host if port in (None, default) else f"{host}:{port}"
+    if value != f"{parsed.scheme}://{authority}" or any(ch.isspace() for ch in value):
+        raise ValueError("Node browser origins must be canonical origins without a path")
+    return value, secure
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def parse_browser_origins(entries: Sequence[str]) -> tuple[str, ...]:
     origins = tuple(_canonical_origin(entry) for entry in entries)
     if len(set(origins)) != len(origins):

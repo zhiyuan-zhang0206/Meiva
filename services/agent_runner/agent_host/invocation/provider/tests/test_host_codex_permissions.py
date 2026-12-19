@@ -10,9 +10,9 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import (
     ProcessHomes,
-    ProcessKind,
     closed_cli_environment,
     process_environment,
 )

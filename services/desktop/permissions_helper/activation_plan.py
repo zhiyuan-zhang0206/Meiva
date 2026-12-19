@@ -11,7 +11,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, TypeGuard
+
+from base.host.env.process_lifecycle import ProcessKind, unit_lifecycle
+from base.host.env.processes import ProcessHomes, process_environment
 
 __all__ = [
     "HELPER_PING_ATTEMPTS",
@@ -82,19 +86,36 @@ def ping_verdict(reply: Mapping[str, object] | None) -> PingVerdict:
 
 
 # meiva:note
-# The LaunchAgent plist of this home's helper job.
+# The LaunchAgent plist of this home's helper job: lifecycle keys and the closed environment come
+# from the process owner; the launch facts name the socket and run directory.
 def helper_plist(
-    *, label: str, executable: str, log: str, socket: str, run_dir: str
+    *,
+    label: str,
+    executable: str,
+    log: str,
+    socket: str,
+    run_dir: str,
+    user_home: Path,
 ) -> dict[str, object]:
-    return {
-        "Label": label,
-        "ProgramArguments": [executable],
-        "EnvironmentVariables": {
+    homes = ProcessHomes(
+        user_home,
+        user_home / ".meiva" / "host",
+        user_home / ".meiva",
+    )
+    environment = process_environment(
+        ProcessKind.PERMISSIONS_HELPER,
+        environ={},
+        homes=homes,
+        launch_facts={
             "MEIVA_PERMISSIONS_HELPER_SOCKET": socket,
             "MEIVA_PERMISSIONS_HELPER_RUN_DIR": run_dir,
         },
-        "RunAtLoad": True,
-        "KeepAlive": {"SuccessfulExit": False},
+    )
+    return {
+        "Label": label,
+        "ProgramArguments": [executable],
+        "EnvironmentVariables": environment,
+        **unit_lifecycle(ProcessKind.PERMISSIONS_HELPER),
         "StandardOutPath": log,
         "StandardErrorPath": log,
     }

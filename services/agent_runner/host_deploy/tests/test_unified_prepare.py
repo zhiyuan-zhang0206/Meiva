@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from base.native_process.loaded_commit import ReleaseRecord
-from services.agent_runner.host_deploy.config import LocalDeployConfig
+from services.agent_runner.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import HostLayout
 from services.agent_runner.host_deploy.fs_ops import atomic_symlink, read_deploy_status
 from services.agent_runner.host_deploy.git_store import StagedBundles
@@ -168,6 +168,7 @@ async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: P
         pnpm_bin=Path("/fake/bin/pnpm"),
         host_label="h",
         web_label="w",
+        host=HostUnitConfig(browser_session_db=tmp_path / "sessions.sqlite3"),
     )
     kinds: list[BundleKind] = []
 

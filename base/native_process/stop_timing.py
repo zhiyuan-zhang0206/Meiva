@@ -43,7 +43,7 @@ INTERRUPT_POLL_S = 2.0
 # meiva:note
 # Legacy host stop ceiling (50 s) retained beside the stop clocks; no code in the
 # current tree reads it. The host plist rendered by `host_deploy` uses
-# `SERVICE_LIFECYCLE`'s 30 s `ExitTimeOut`.
+# `unit_lifecycle`'s service shape 30 s `ExitTimeOut`.
 HOST_STOP_CEILING_S = 50.0
 
 # meiva:note

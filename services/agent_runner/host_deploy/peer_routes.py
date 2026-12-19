@@ -76,6 +76,7 @@ class PeerDeployService:
     xpc_service_name: str | None = None
     fallback_python: Path | None = None
     fallback_source_root: Path = field(default_factory=lambda: Path(__file__).resolve().parents[3])
+    memory_search_uri: str | None = None
 
     def _require_deploy_config(self) -> LocalDeployConfig:
         if self.deploy_config is None:
@@ -318,6 +319,8 @@ class PeerDeployService:
             credentials_file=read_configured_credentials_file(
                 self.config_path.resolve(), home=layout.host_home
             ),
+            deploy=cfg,
+            memory_search_uri=self.memory_search_uri,
         )
         write_activate_spec(spec_path, spec)
         plist_bytes = render_deploy_plist(
@@ -329,6 +332,8 @@ class PeerDeployService:
             release_id=release_id,
             label=deploy_label,
             extra_path=cfg.extra_path,
+            env=cfg.env,
+            meiva_home=cfg.meiva_home_for(user_home=self.user_home.resolve()),
         )
         scheduled = DeployResult(
             release_id=release_id,

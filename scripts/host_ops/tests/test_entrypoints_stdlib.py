@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -178,3 +179,117 @@ def test_web_entry_release_reader_matches_the_shared_record_cases(tmp_path: Path
         _ = marker.write_text(case.text, encoding="utf-8")
         with pytest.raises((TypeError, ValueError)):
             _ = web_entry.release_commit(marker)
+
+
+def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_home(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "host"
+    release = home / "releases" / "r1"
+    module = release / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
+    module.mkdir(parents=True)
+    (module / "__init__.py").write_text("", encoding="utf-8")
+    (home / "releases").mkdir(parents=True, exist_ok=True)
+    python = release / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    output = tmp_path / "node-entry.out"
+    _ = python.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$MEIVA_NODE_HOME" "$MEIVA_HOME" "$PYTHONPATH" "$*" > "{output}"\n',
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+    (home / "current").symlink_to(release)
+    config = home / "host.json"
+    _ = config.write_text("{}", encoding="utf-8")
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", str(_NODE_ENTRY), "--home", str(home), "--config", str(config)],
+        env={
+            "HOME": str(tmp_path),
+            "PATH": "/usr/bin:/bin",
+            "MEIVA_NODE_HOME": "/wrong/host",
+            "MEIVA_HOME": str(tmp_path / "meiva"),
+        },
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    lines = output.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == str(home.resolve())
+    assert lines[1] == str(tmp_path / "meiva")
+    assert lines[2] == str(release.resolve())
+    assert lines[3].startswith("-m services.agent_runner.agent_host.invocation.host_runtime")
+
+
+def test_web_entry_keeps_the_recipe_environment_and_adds_the_release_fact(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "host"
+    release = home / "releases" / "r1"
+    web = release / "ui" / "web"
+    (web / ".next").mkdir(parents=True)
+    (web / ".next" / "BUILD_ID").write_text("b1", encoding="utf-8")
+    next_cli = web / "node_modules" / "next" / "dist" / "bin" / "next"
+    next_cli.parent.mkdir(parents=True)
+    next_cli.write_text("", encoding="utf-8")
+    _ = (release / ".meiva-release.json").write_text(
+        json.dumps(
+            {
+                "schema": "meiva-source-release/v1",
+                "commit": "a" * 40,
+                "code_version": 1,
+                "committed_at": "2026-01-01T00:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    (home / "current").symlink_to(release)
+    node = tmp_path / "node"
+    output = tmp_path / "web-entry.out"
+    _ = node.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$NODE_ENV" "$NEXT_TELEMETRY_DISABLED" "$MEIVA_NODE_GATEWAY_URL" '
+        f'"$MEIVA_WEB_RELEASE" "$MEIVA_HOME" > "{output}"\n',
+        encoding="utf-8",
+    )
+    node.chmod(0o755)
+    done = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-I",
+            str(_WEB_ENTRY),
+            "--home",
+            str(home),
+            "--port",
+            "8290",
+            "--gateway-port",
+            "8280",
+            "--host",
+            "127.0.0.1",
+            "--node-bin",
+            str(node),
+        ],
+        env={
+            "HOME": str(tmp_path),
+            "PATH": "/usr/bin:/bin",
+            "NODE_ENV": "production",
+            "NEXT_TELEMETRY_DISABLED": "1",
+            "MEIVA_NODE_GATEWAY_URL": "http://127.0.0.1:8280",
+            "MEIVA_HOME": str(tmp_path / "meiva"),
+        },
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    lines = output.read_text(encoding="utf-8").splitlines()
+    assert lines == [
+        "production",
+        "1",
+        "http://127.0.0.1:8280",
+        "rel-" + "a" * 40,
+        str(tmp_path / "meiva"),
+    ]

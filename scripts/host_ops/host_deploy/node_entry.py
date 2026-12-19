@@ -55,13 +55,18 @@ def resolve_entry_target(
 def build_entry_env(
     base_env: Mapping[str, str], *, source_root: Path, home: Path
 ) -> dict[str, str]:
+    """The plist recipe owns the environment; this adds only the release's import path.
+
+    `MEIVA_NODE_HOME` names the host home the entry resolved; `MEIVA_HOME` is the distinct
+    Meiva data root and is never overloaded with the host home here.
+    """
     env = dict(base_env)
     prior_pp = env.get("PYTHONPATH", "")
     parts = [str(source_root)]
     if prior_pp:
         parts.append(prior_pp)
     env["PYTHONPATH"] = os.pathsep.join(parts)
-    _ = env.setdefault("MEIVA_HOME", str(home.resolve()))
+    env["MEIVA_NODE_HOME"] = str(home.resolve())
     return env
 
 

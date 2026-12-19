@@ -31,7 +31,7 @@ def fingerprint_for_revision(revision: str | None) -> str:
     # Identify a user-pinned artifact and this exact retrieval protocol.
     if revision is None or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) is None:
         raise ValueError(
-            "MEIVA_EMBEDDINGGEMMA_REVISION must pin a lowercase 40-hex checkpoint commit "
+            "the embedding revision must pin a lowercase 40-hex checkpoint commit "
             "or 64-hex artifact SHA256"
         )
     protocol = (
@@ -66,9 +66,9 @@ class EmbeddingGemmaConfig:
             or url.fragment
             or not url.path.endswith("/v1/embeddings")
         ):
-            raise ValueError("MEIVA_EMBEDDINGGEMMA_ENDPOINT must be an HTTP(S) /v1/embeddings URL")
+            raise ValueError("the embedding endpoint must be an HTTP(S) /v1/embeddings URL")
         if not self.model.strip() or self.model != self.model.strip():
-            raise ValueError("MEIVA_EMBEDDINGGEMMA_MODEL must name the server's pinned model")
+            raise ValueError("the embedding model must name the server's pinned model")
         fingerprint_for_revision(self.revision)
 
 

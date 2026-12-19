@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TypeGuard
@@ -68,20 +68,6 @@ def resolve_web_target(
     return resolved_node, cmd, web_root, build_id
 
 
-def build_web_env(
-    base_env: Mapping[str, str],
-    *,
-    gateway_port: int = 8280,
-) -> dict[str, str]:
-    if not (1 <= gateway_port <= 65535):
-        raise ValueError(f"Invalid gateway port: {gateway_port}")
-    env = dict(base_env)
-    env["NODE_ENV"] = "production"
-    env["NEXT_TELEMETRY_DISABLED"] = "1"
-    env["MEIVA_NODE_GATEWAY_URL"] = f"http://127.0.0.1:{gateway_port}"
-    return env
-
-
 def _is_release_dict(value: object) -> TypeGuard[dict[str, object]]:
     # `json.loads` always keys JSON objects by strings; the TypeGuard narrows its decoded dict.
     return isinstance(value, dict)
@@ -127,7 +113,7 @@ class _WebEntryArgs(argparse.Namespace):
     node_bin: Path | None
 
 
-def main(argv: Sequence[str]) -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Dynamic launchd entrypoint resolving <home>/web/current symlink."
     )
@@ -136,8 +122,12 @@ def main(argv: Sequence[str]) -> None:
     _ = parser.add_argument("--gateway-port", type=int, default=8280)
     _ = parser.add_argument("--host", default="127.0.0.1")
     _ = parser.add_argument("--node-bin", type=Path, default=None)
+    return parser
+
+
+def main(argv: Sequence[str]) -> None:
     args = _WebEntryArgs()
-    _namespace, remaining = parser.parse_known_args(list(argv), namespace=args)
+    _namespace, remaining = build_parser().parse_known_args(list(argv), namespace=args)
     if remaining and remaining[0] == "--":
         remaining = remaining[1:]
     node_executable, cmd, web_root, _build_id = resolve_web_target(
@@ -147,7 +137,9 @@ def main(argv: Sequence[str]) -> None:
         node_bin=args.node_bin,
         extra_args=remaining,
     )
-    env = build_web_env(os.environ, gateway_port=args.gateway_port)
+    # The plist recipe owns the web environment; the release marker is the one owner of the
+    # optional MEIVA_WEB_RELEASE launch fact the proxy reports.
+    env = dict(os.environ)
     marker = web_root.parent.parent / ".meiva-release.json"
     if marker.is_file():
         env["MEIVA_WEB_RELEASE"] = f"rel-{release_commit(marker)}"

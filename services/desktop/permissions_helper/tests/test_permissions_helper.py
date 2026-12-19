@@ -661,20 +661,14 @@ def install_env(
         plist_path.parent.mkdir(parents=True, exist_ok=True)
         plist_path.write_bytes(
             plistlib.dumps(
-                {
-                    "Label": launchd_job.helper_job_label(home),
-                    "ProgramArguments": [str(exe)],
-                    "EnvironmentVariables": {
-                        "MEIVA_PERMISSIONS_HELPER_SOCKET": str(socket_path),
-                        "MEIVA_PERMISSIONS_HELPER_RUN_DIR": str(
-                            lifecycle.base.paths.permissions_helper_run_dir(home)
-                        ),
-                    },
-                    "RunAtLoad": True,
-                    "KeepAlive": {"SuccessfulExit": False},
-                    "StandardOutPath": str(log),
-                    "StandardErrorPath": str(log),
-                }
+                lifecycle.activation_plan.helper_plist(
+                    label=launchd_job.helper_job_label(home),
+                    executable=str(exe),
+                    log=str(log),
+                    socket=str(socket_path),
+                    run_dir=str(lifecycle.base.paths.permissions_helper_run_dir(home)),
+                    user_home=facts.user_home,
+                )
             )
         )
     return app, run_calls, probe_calls, env

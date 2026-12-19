@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -34,9 +33,6 @@ _RAW_JSON = TypeAdapter(object)
 
 DEFAULT_MEMORY_SEARCH_URI = "http://127.0.0.1:19531"
 _PASSAGE_CHARS = 1200
-ENDPOINT_ENV = "MEIVA_EMBEDDINGGEMMA_ENDPOINT"
-MODEL_ENV = "MEIVA_EMBEDDINGGEMMA_MODEL"
-REVISION_ENV = "MEIVA_EMBEDDINGGEMMA_REVISION"
 API_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
 
 
@@ -71,15 +67,23 @@ class _Hits(BaseModel):
 
 
 # meiva:note
-# The embedding server locator the host launch spec carries, or None when any value is unset.
-# The host reads these values once at boot and passes them to `semantic_memory` explicitly.
-def embedding_locator(environ: Mapping[str, str]) -> EmbeddingLocator | None:
-    endpoint = environ.get(ENDPOINT_ENV, "").strip()
-    model = environ.get(MODEL_ENV, "").strip()
-    revision = environ.get(REVISION_ENV, "").strip()
-    if not (endpoint and model and revision):
+# The embedding server locator the host's argv carries, or None when none of its flags is set.
+# The host parses the three flags at boot and passes the value to `semantic_memory` explicitly;
+# a partial triple fails fast instead of silently disabling semantic recall.
+def embedding_locator(
+    *, endpoint: str | None, model: str | None, revision: str | None
+) -> EmbeddingLocator | None:
+    resolved_endpoint = None if endpoint is None or not endpoint.strip() else endpoint.strip()
+    resolved_model = None if model is None or not model.strip() else model.strip()
+    resolved_revision = None if revision is None or not revision.strip() else revision.strip()
+    if resolved_endpoint is None and resolved_model is None and resolved_revision is None:
         return None
-    return EmbeddingLocator(endpoint, model, revision)
+    if resolved_endpoint is None or resolved_model is None or resolved_revision is None:
+        raise ValueError(
+            "host embedding locator flags must name --embedding-endpoint, --embedding-model "
+            "and --embedding-revision together"
+        )
+    return EmbeddingLocator(resolved_endpoint, resolved_model, resolved_revision)
 
 
 # meiva:note

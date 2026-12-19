@@ -14,11 +14,8 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.credentials import CREDENTIAL_NAMES
 from base.host.env.harness_binaries import resolve_harness_binary
-from base.host.env.processes import (
-    ProcessKind,
-    closed_cli_environment,
-    with_launch_facts,
-)
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import closed_cli_environment, with_launch_facts
 from base.lm.harness import (
     BridgeEvent,
     CompactWhileRunningError,

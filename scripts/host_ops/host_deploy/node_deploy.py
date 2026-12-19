@@ -152,6 +152,8 @@ def activate_prepared_release(
             if host.credentials_file is None
             else str((deployer.home / host.credentials_file).resolve())
         ),
+        deploy=cfg,
+        memory_search_uri=host.memory_search_uri,
     )
     if update is not None:
         return update(spec)

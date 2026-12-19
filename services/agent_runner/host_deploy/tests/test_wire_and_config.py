@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
-from services.agent_runner.host_deploy.config import LocalDeployConfig
+from services.agent_runner.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from services.agent_runner.host_deploy.node_deploy import (
     LEGACY_LOCAL_TOKEN_FILE_NAME,
     finalize_local_token_file,
@@ -36,6 +36,7 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
                 "pnpm_bin": "/opt/homebrew/bin/pnpm",
                 "host_label": "io.meiva.host.mini",
                 "web_label": "io.meiva.web.mini",
+                "host": {"browser_session_db": "/Users/mini/.meiva/host/state/sessions.sqlite3"},
                 "uv_cache_dir": "/Users/mini/.cache/uv",
                 "pnpm_store_path": "/Users/mini/.local/share/pnpm/store",
             }
@@ -51,6 +52,9 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
                     "python_bin": "/opt/homebrew/bin/python3.12",
                     "uv_bin": "/opt/homebrew/bin/uv",
                     "host_label": "io.meiva.host.mini",
+                    "host": {
+                        "browser_session_db": "/Users/mini/.meiva/host/state/sessions.sqlite3"
+                    },
                     "controller_nodes": ["air"],
                 }
             )
@@ -61,6 +65,9 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
             python_bin=Path("relative/python"),
             uv_bin=Path("/opt/homebrew/bin/uv"),
             host_label="io.meiva.host.mini",
+            host=HostUnitConfig(
+                browser_session_db=Path("/Users/mini/.meiva/host/state/sessions.sqlite3")
+            ),
         )
 
     with pytest.raises(ValueError, match="node_bin and pnpm_bin"):
@@ -69,6 +76,9 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
             uv_bin=Path("/opt/homebrew/bin/uv"),
             host_label="io.meiva.host.mini",
             web_label="io.meiva.web.mini",
+            host=HostUnitConfig(
+                browser_session_db=Path("/Users/mini/.meiva/host/state/sessions.sqlite3")
+            ),
         )
 
 
@@ -236,3 +246,54 @@ def test_token_file_finalize_removes_the_old_file_only_after_migrate(tmp_path: P
     assert not legacy.exists()
     assert target.read_bytes() == _TOKEN_BYTES
     assert finalize_local_token_file(tmp_path, config).legacy_removed is False
+
+
+def test_deploy_config_proxy_is_typed_closed_and_host_origins_validate() -> None:
+    from base.host.env.processes import NETWORK_PROXY_KEYS
+
+    proxy = dict.fromkeys(sorted(NETWORK_PROXY_KEYS), "http://proxy.invalid:8080")
+    parsed = LocalDeployConfig.model_validate_json(
+        json.dumps(
+            {
+                "python_bin": "/opt/python",
+                "uv_bin": "/opt/uv",
+                "host_label": "io.meiva.host.mini",
+                "host": {
+                    "browser_origins": ["https://mini.example"],
+                    "browser_session_db": "/opt/host/state/sessions.sqlite3",
+                },
+                "env": proxy,
+            }
+        )
+    )
+    assert parsed.env == proxy
+    for bad_env, match in (
+        ({"OPENAI_API_KEY": "x"}, "credential name"),
+        ({"SOME_KNOB": "x"}, "network proxy keys"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            _ = LocalDeployConfig.model_validate_json(
+                json.dumps(
+                    {
+                        "python_bin": "/opt/python",
+                        "uv_bin": "/opt/uv",
+                        "host_label": "io.meiva.host.mini",
+                        "host": {"browser_session_db": "/opt/host/state/sessions.sqlite3"},
+                        "env": bad_env,
+                    }
+                )
+            )
+    with pytest.raises(ValueError, match="must not repeat"):
+        _ = LocalDeployConfig.model_validate_json(
+            json.dumps(
+                {
+                    "python_bin": "/opt/python",
+                    "uv_bin": "/opt/uv",
+                    "host_label": "io.meiva.host.mini",
+                    "host": {
+                        "browser_origins": ["https://mini.example", "https://mini.example"],
+                        "browser_session_db": "/opt/host/state/sessions.sqlite3",
+                    },
+                }
+            )
+        )

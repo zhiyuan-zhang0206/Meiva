@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from base.host.env.credential_contract import CREDENTIAL_NAMES
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import (
     AGENT_AUTH_ENV,
     BASE_OS_KEYS,
@@ -17,9 +18,7 @@ from base.host.env.processes import (
     AgentAuthEnv,
     PathMode,
     ProcessHomes,
-    ProcessKind,
     ProcessRecipe,
-    SidecarKind,
     closed_cli_environment,
     external_cli_base_environment,
     probe_environment,

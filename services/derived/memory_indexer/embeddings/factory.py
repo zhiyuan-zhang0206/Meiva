@@ -157,8 +157,7 @@ def embeddinggemma_config(
     if endpoint is None or model is None or revision is None:
         raise ValueError(
             "embeddinggemma requires its endpoint, model locator and revision from the launch "
-            "spec: MEIVA_EMBEDDINGGEMMA_ENDPOINT, MEIVA_EMBEDDINGGEMMA_MODEL and "
-            "MEIVA_EMBEDDINGGEMMA_REVISION (or --embedding-url, --embedding-model and "
-            "--embedding-revision on the memory-indexer sidecar)"
+            "spec: --embedding-url, --embedding-model and --embedding-revision on the "
+            "memory-indexer sidecar (from host.json deploy.embedding)"
         )
     return embeddinggemma.EmbeddingGemmaConfig(endpoint, model, revision, api_key)

@@ -3,18 +3,19 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from typing import Final
+from urllib.parse import urlsplit
 
 import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.credentials import relative_credentials_path
+from base.host.credentials import NO_CREDENTIALS, relative_credentials_path
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef
 
@@ -43,7 +44,7 @@ from .fs_ops import (
     write_bytes_atomic,
     write_deploy_status,
 )
-from .plist import render_host_plist
+from .plist import make_unit_context, render_unit_content
 
 _log = logging.getLogger(__name__)
 DEFAULT_HOST_LABEL: Final[str] = "com.meiva.agent-host"
@@ -250,32 +251,6 @@ class CoreHostDeployer:
     def _write_status(self, result: DeployResult) -> None:
         write_deploy_status(self._status_path(result.release_id), result, now=self.clock())
 
-    def render_plist(
-        self,
-        *,
-        entry_script: Path,
-        python_bin: Path | None = None,
-        meiva_home: Path | None = None,
-        extra_path: str = DEFAULT_EXTRA_PATH,
-        extra_env: Mapping[str, str] | None = None,
-        extra_args: Sequence[str] = (),
-    ) -> bytes:
-        interpreter = self.python_executable if python_bin is None else python_bin
-        if interpreter is None:
-            raise ValueError("python_bin is required")
-        return render_host_plist(
-            host_home=self.home,
-            config_path=self.config_path,
-            user_home=self.user_home,
-            entry_script=entry_script,
-            python_bin=interpreter,
-            label=self.label,
-            meiva_home=meiva_home,
-            extra_path=extra_path,
-            extra_env=extra_env,
-            extra_args=extra_args,
-        )
-
     def stage(
         self,
         source: Path,
@@ -321,6 +296,23 @@ class CoreHostDeployer:
                 path_env=self.path_env,
                 run_subprocess=self.run_subprocess,
             )
+            inputs = read_deploy_host_inputs(self.config_path, home=self.home)
+            context = make_unit_context(
+                host_home=self.home,
+                user_home=self.user_home,
+                config_path=self.config_path,
+                node=inputs.node,
+                deploy=inputs.deploy,
+                agents_dir=self.user_home.resolve() / "Library" / "LaunchAgents",
+                credentials_file=inputs.credentials_file,
+                credentials=NO_CREDENTIALS,
+                memory_search_uri=inputs.memory_search_uri,
+            )
+            write_bytes_atomic(
+                host_plist_path(HostLayout(self.home), chosen_id),
+                render_unit_content("host", context),
+                mode=0o600,
+            )
         except Exception:
             shutil.rmtree(release_dir, ignore_errors=True)
             raise
@@ -346,8 +338,11 @@ class CoreHostDeployer:
         plist = self.user_home / "Library" / "LaunchAgents" / f"{self.label}.plist"
         if release is not None:
             prepared = host_plist_path(HostLayout(self.home), release.name)
-            if prepared.is_file():
-                plist = prepared
+            if not prepared.is_file():
+                raise FileNotFoundError(
+                    f"No prepared host plist for release {release.name}: {prepared}"
+                )
+            plist = prepared
         if restart_running:
             self.supervisor.restart(
                 service,
@@ -551,29 +546,37 @@ def default_http_post(
     return 200, parsed if is_object_dict(parsed) else {}
 
 
-def read_configured_token_file(config_path: Path) -> str | None:
-    """The host config's `local_token_file`, or the home's conventional token file."""
+def _configured_document(config_path: Path) -> dict[str, object] | None:
     if not config_path.is_file():
         return None
     try:
-        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        parsed = object_of(json.loads, config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot read host config {config_path}: {exc}") from None
+    if not is_object_dict(parsed):
+        raise ValueError(f"{config_path} is not a JSON object")
+    return parsed
+
+
+def read_configured_token_file(config_path: Path) -> str | None:
+    """The host config's `local_token_file`, or the home's conventional token file."""
+    doc = _configured_document(config_path)
+    if doc is None:
         return None
-    configured = doc.get("local_token_file") if is_object_dict(doc) else None
+    configured = doc.get("local_token_file")
     if isinstance(configured, str) and configured:
         return configured
+    if configured is not None:
+        raise ValueError(f"{config_path} local_token_file must be a non-empty path string")
     return str(default_local_token_file(config_path.parent))
 
 
 def read_configured_credentials_file(config_path: Path, *, home: Path) -> str | None:
     """The absolute credentials file named by `host.json` `credentials_file`, or None."""
-    if not config_path.is_file():
+    doc = _configured_document(config_path)
+    if doc is None:
         return None
-    try:
-        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    configured = doc.get("credentials_file") if is_object_dict(doc) else None
+    configured = doc.get("credentials_file")
     if configured is None:
         return None
     if not isinstance(configured, str) or not configured:
@@ -583,28 +586,66 @@ def read_configured_credentials_file(config_path: Path, *, home: Path) -> str | 
 
 def read_configured_deploy(config_path: Path) -> LocalDeployConfig | None:
     """The validated deploy section of a host config, or None when it names none."""
-    if not config_path.is_file():
+    doc = _configured_document(config_path)
+    if doc is None:
         return None
-    try:
-        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    deploy = doc.get("deploy") if is_object_dict(doc) else None
+    deploy = doc.get("deploy")
     if deploy is None:
         return None
-    return LocalDeployConfig.model_validate(deploy)
+    if not is_object_dict(deploy):
+        raise ValueError(f"{config_path} deploy must be a JSON object")
+    return LocalDeployConfig.model_validate_json(json.dumps(deploy))
 
 
 def read_configured_node(config_path: Path) -> str | None:
     """The node name in a host config, or None when the file does not name one."""
-    if not config_path.is_file():
+    doc = _configured_document(config_path)
+    if doc is None:
         return None
-    try:
-        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    node = doc.get("node")
+    if node is None:
         return None
-    node = doc.get("node") if is_object_dict(doc) else None
-    return node if isinstance(node, str) and node else None
+    if not isinstance(node, str) or not node:
+        raise ValueError(f"{config_path} node must be a non-empty string")
+    return node
+
+
+@dataclass(frozen=True, slots=True)
+class DeployHostInputs:
+    """The typed host values the deploy tooling reads from `host.json`."""
+
+    node: str
+    deploy: LocalDeployConfig
+    credentials_file: Path | None
+    memory_search_uri: str | None
+
+
+def read_deploy_host_inputs(config_path: Path, *, home: Path) -> DeployHostInputs:
+    """Read and validate the deploy owner inputs from one host.json; malformed input fails."""
+    doc = _configured_document(config_path)
+    if doc is None:
+        raise ValueError(f"Host config does not exist: {config_path}")
+    node = read_configured_node(config_path)
+    if node is None:
+        raise ValueError(f"{config_path} has no node name")
+    deploy = read_configured_deploy(config_path)
+    if deploy is None:
+        raise ValueError(f"{config_path} has no deploy section")
+    credentials = read_configured_credentials_file(config_path, home=home)
+    memory_search_uri = doc.get("memory_search_uri")
+    if memory_search_uri is not None:
+        if not isinstance(memory_search_uri, str) or not memory_search_uri.strip():
+            raise ValueError(f"{config_path} memory_search_uri must be a non-empty URL string")
+        memory_search_uri = memory_search_uri.strip().rstrip("/")
+        parsed = urlsplit(memory_search_uri)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(f"{config_path} memory_search_uri must be an http(s) URL")
+    return DeployHostInputs(
+        node=node,
+        deploy=deploy,
+        credentials_file=None if credentials is None else Path(credentials),
+        memory_search_uri=memory_search_uri,
+    )
 
 
 # domain-owner-ok: the pre-rename token file name, read only by the cutover that renames it

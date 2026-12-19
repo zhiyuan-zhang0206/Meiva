@@ -20,9 +20,9 @@ from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.write import verify_sqlite_version
 from base.host.credentials import HostCredentials, read_host_credentials
 from base.host.env.agent_env import HOST_NAME_ENV
+from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import (
     ProcessHomes,
-    ProcessKind,
     external_cli_base_environment,
     process_environment,
 )
@@ -34,6 +34,7 @@ from base.log.sinks import RotationPolicy, add_flat_json_sink
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.os_platform import DAEMON_FD_LIMIT, Platform, raise_fd_limit
 from base.paths import logs_dir
+from base.paths.home import home_from_env
 from base.paths.home import user_home as resolve_user_home
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
@@ -85,6 +86,9 @@ class _HostArguments(argparse.Namespace):
     browser_tls_key_file: Path | None
     external_mcp_issuer_url: str | None
     external_mcp_allow_fake_ip_webhooks: bool
+    embedding_endpoint: str | None
+    embedding_model: str | None
+    embedding_revision: str | None
 
 
 def apply_external_runtime_overrides(
@@ -269,6 +273,9 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
         action="store_true",
         help="Allow DNS-resolved 198.18.0.0/15 TUN fake-IP targets for external MCP webhooks",
     )
+    _ = parser.add_argument("--embedding-endpoint", default=None)
+    _ = parser.add_argument("--embedding-model", default=None)
+    _ = parser.add_argument("--embedding-revision", default=None)
     return parser
 
 
@@ -346,7 +353,8 @@ def main() -> None:
             ),
         )
         timezone_name = zone_name(system_timezone)
-        homes = ProcessHomes(user_home, home, home)
+        meiva_home = home_from_env(launch_environ, user_home=user_home)
+        homes = ProcessHomes(user_home, home, meiva_home)
         external_environment = external_cli_base_environment(
             environ=launch_environ,
             homes=homes,
@@ -398,7 +406,11 @@ def main() -> None:
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
             credentials=credentials,
-            embedding_locator=embedding_locator(launch_environ),
+            embedding_locator=embedding_locator(
+                endpoint=args.embedding_endpoint,
+                model=args.embedding_model,
+                revision=args.embedding_revision,
+            ),
             meiva_harness_fallbacks=MeivaHarnessFallbacks(
                 partial(
                     _build_meiva_fallback,

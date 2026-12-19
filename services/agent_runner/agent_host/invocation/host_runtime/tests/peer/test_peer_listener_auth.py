@@ -78,6 +78,7 @@ from services.agent_runner.host_deploy import (
     DEPLOY_STATUS_PATH,
     DeployActionRequest,
     DeployPrepareRequest,
+    HostUnitConfig,
     LocalDeployConfig,
     PeerDeployService,
     ReleaseAnnouncement,
@@ -531,6 +532,7 @@ async def test_node_config_deploy_and_peer_listener_routes(
                     "pnpm_bin": "/opt/homebrew/bin/pnpm",
                     "host_label": "io.meiva.host.mini",
                     "web_label": "io.meiva.web.mini",
+                    "host": {"browser_session_db": str(tmp_path / "sessions.sqlite3")},
                 },
             }
         )
@@ -593,6 +595,7 @@ async def test_deploy_routes_require_the_cluster_bearer_token(
         python_bin=tmp_path / "python",
         uv_bin=tmp_path / "uv",
         host_label="io.meiva.host.mini",
+        host=HostUnitConfig(browser_session_db=tmp_path / "sessions.sqlite3"),
     )
     svc = PeerDeployService(
         host_home=tmp_path,

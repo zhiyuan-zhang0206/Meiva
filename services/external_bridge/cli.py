@@ -11,6 +11,8 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict
 
+from base.host.env.process_lifecycle import ProcessKind, unit_lifecycle
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.cron.mechanics import write_launchd_plist
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
@@ -20,6 +22,7 @@ from base.lm.harness.antigravity.rpc import (
     wait_for_antigravity_server,
 )
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from base.paths.home import home_from_env
 from base.paths.host_home import host_home
 from services.agent_runner.host_deploy.contracts import validate_node_name
 from services.agent_runner.host_deploy.plist import BRIDGE_PLIST_PREFIX, render_unit_plist
@@ -103,9 +106,7 @@ def _resolve_transcript_path(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
     return transcript_paths(args.session_id, home=ctx.home_dir)[0]
 
 
-def make_token_provider(
-    token_file: Path | None, token: str | None, environ: Mapping[str, str]
-) -> Callable[[], str]:
+def make_token_provider(token_file: Path | None, token: str | None) -> Callable[[], str]:
     if token_file is not None:
 
         def _from_file() -> str:
@@ -117,10 +118,10 @@ def make_token_provider(
         _ = _from_file()
         return _from_file
 
-    literal = (token or environ.get("MEIVA_MCP_TOKEN") or "").strip()
+    literal = (token or "").strip()
     if literal:
         return lambda: literal
-    raise ValueError("One of --token-file, --token, or MEIVA_MCP_TOKEN is required")
+    raise ValueError("One of --token-file or --token is required")
 
 
 def _discover_cascade(cascade: str, home: Path) -> AntigravityServer:
@@ -176,7 +177,7 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
         delivery = _CascadeConnection(args.session_id, http, server)
         mcp = McpStreamableClient(
             args.mcp_url,
-            make_token_provider(args.token_file, args.token, ctx.environ),
+            make_token_provider(args.token_file, args.token),
             http,
             agent_uuid=args.agent_uuid,
             binding_id=args.binding_id,
@@ -232,14 +233,21 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str
         program.extend(("--transcript-path", str(args.transcript_path.resolve())))
     logs = state / "logs"
     plist = ctx.home_dir / "Library" / "LaunchAgents" / f"{label}.plist"
+    meiva_home = home_from_env(ctx.environ, user_home=ctx.home_dir)
+    environment = process_environment(
+        ProcessKind.EXTERNAL_BRIDGE,
+        environ=ctx.environ,
+        homes=ProcessHomes(ctx.home_dir.resolve(), home, meiva_home.resolve()),
+        launch_facts={},
+    )
     rendered = render_unit_plist(
         label=label,
         program_arguments=program,
         working_directory=home,
         stdout_path=logs / f"{label}.stdout.log",
         stderr_path=logs / f"{label}.stderr.log",
-        environment={"HOME": str(ctx.home_dir), "PYTHONUNBUFFERED": "1"},
-        allowed_roots=(home,),
+        environment=environment,
+        lifecycle=unit_lifecycle(ProcessKind.EXTERNAL_BRIDGE),
     )
     logs.mkdir(parents=True, exist_ok=True)
     write_launchd_plist(plist, rendered)

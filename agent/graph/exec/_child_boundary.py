@@ -14,7 +14,8 @@ from pathlib import Path
 
 from agent.execution.parent_facts import ParentFacts as ParentFacts
 from agent.execution.protocol import ResultPayload
-from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 
 from ._result import (
     ExecChildError,

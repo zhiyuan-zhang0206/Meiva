@@ -3,17 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import plistlib
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from subprocess import TimeoutExpired
 
-from pydantic import TypeAdapter
-
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.options import options
-from base.host.boundary.untyped import object_of
 from base.host.host_bootstrap import DEFAULT_HOST_PORT
 from cli.database.runtime import CommandRuntime
 from services.agent_runner.host_deploy import (
@@ -24,24 +17,7 @@ from services.agent_runner.host_deploy import (
     running_host_local_endpoint,
     select_deployment,
 )
-
-_ARGS = TypeAdapter(list[str])
-
-
-@dataclass(frozen=True)
-class _BrowserOptions:
-    browser_port: int
-
-
-def _browser_port(plist: Path) -> int:
-    doc = object_of(plistlib.loads, plist.read_bytes())
-    if not is_object_dict(doc):
-        raise ValueError(f"{plist} is not a LaunchAgent plist")
-    args = _ARGS.validate_python(doc.get("ProgramArguments"), strict=True)
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
-    _ = parser.add_argument("--browser-port", type=int, default=DEFAULT_BROWSER_PORT)
-    parsed, _ = parser.parse_known_args(args)
-    return options(parsed, _BrowserOptions).browser_port
+from services.agent_runner.host_deploy.node_deploy import read_configured_deploy
 
 
 def cmd_host_lifecycle(runtime: CommandRuntime, *, start: bool) -> int:
@@ -66,13 +42,16 @@ def cmd_host_lifecycle(runtime: CommandRuntime, *, start: bool) -> int:
         home = runtime.host_home
         config_path = resolve_host_config_path(home)
         label = host_plist_label(runtime.machine.name())
-        plist = user_home / "Library" / "LaunchAgents" / f"{label}.plist"
+        deploy = read_configured_deploy(config_path)
+        browser_port = (
+            (deploy.browser_port if deploy is not None else DEFAULT_BROWSER_PORT) if start else None
+        )
         deployer = CoreHostDeployer(
             home=home,
             config_path=config_path,
             user_home=user_home,
             port=running_host_local_endpoint(config_path)[0] if start else DEFAULT_HOST_PORT,
-            browser_port=_browser_port(plist) if start else None,
+            browser_port=browser_port,
             clock=runtime.clock.now,
             monotonic=runtime.timers.monotonic,
             sleep=runtime.timers.sleep,

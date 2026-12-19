@@ -134,16 +134,17 @@ def _deploy_peer_routes(
         return ()
     if supervisor is None:
         raise ValueError("deploy peer routes require a ProcessSupervisor")
-    node_cfg, cfg_path, u_home, u_uid = deploy_context
+    host_config, cfg_path, u_home, u_uid = deploy_context
     deploy_svc = PeerDeployService(
         host_home=home,
         config_path=resolve_host_config_path(home) if cfg_path is None else cfg_path,
         user_home=u_home,
-        local_node=node_cfg.node,
-        port=node_cfg.port,
+        local_node=host_config.node,
+        port=host_config.port,
         uid=u_uid,
-        deploy_config=node_cfg.deploy,
+        deploy_config=host_config.deploy,
         supervisor=supervisor,
+        memory_search_uri=host_config.memory_search_uri,
         clock=route_clock,
         endpoints=dict(peer.endpoints or {}),
         resolve_endpoint=partial(resolve_peer_endpoint, peer.config),

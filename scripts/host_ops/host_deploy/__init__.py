@@ -10,11 +10,7 @@ from .fleet import (
 )
 from .node_deploy import NodeDeployer, build_default_deployer
 from .plist import (
-    find_legacy_staging_paths,
     host_plist_label,
-    render_host_plist,
-    render_web_plist,
-    validate_clean_plist,
     web_plist_label,
 )
 
@@ -28,11 +24,7 @@ __all__ = [
     "PruneResult",
     "build_default_deployer",
     "deploy_fleet",
-    "find_legacy_staging_paths",
     "host_plist_label",
     "load_fleet_config",
-    "render_host_plist",
-    "render_web_plist",
-    "validate_clean_plist",
     "web_plist_label",
 ]

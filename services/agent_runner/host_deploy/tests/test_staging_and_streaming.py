@@ -15,7 +15,7 @@ from pydantic import TypeAdapter
 
 from base.daemon.http_transport import start_daemon_http
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
-from services.agent_runner.host_deploy.config import LocalDeployConfig
+from services.agent_runner.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import HostLayout
 from services.agent_runner.host_deploy.fs_ops import (
     atomic_symlink,
@@ -149,6 +149,7 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
             python_bin=tmp_path / "python",
             uv_bin=tmp_path / "uv",
             host_label="io.meiva.host.air",
+            host=HostUnitConfig(browser_session_db=ctrl_home / "state" / "sessions.sqlite3"),
         ),
         supervisor=FakeProcessSupervisor(),
         clock=lambda: now,

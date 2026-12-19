@@ -1,37 +1,41 @@
 from __future__ import annotations
 
-# The unit-spec table (`UNIT_SPECS`) is the one renderer for host, web and sidecar launch specs;
-# every spec is validated against its required flags before a plist or `UnitSpec` is built.
+# The unit-spec table (`UNIT_SPECS`) is the one renderer for host, web and sidecar launch specs.
+# Every unit's complete argv and closed environment come from the typed deploy owner
+# (`LocalDeployConfig`) and `base/host/env/processes.py`; lifecycle keys come from
+# `base/host/env/process_lifecycle.py` (`unit_lifecycle`).
 import argparse
-import os
 import plistlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+from urllib.parse import urlsplit
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.credentials import NO_CREDENTIALS, HostCredentials
+from base.host.env.agent_env import GATEWAY_URL_ENV, HOST_NAME_ENV
+from base.host.env.port_table import FIXED_PORTS
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind, unit_lifecycle
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.process_supervisor import ServiceRef, UnitSpec
+from base.paths.home import home_from_env
 
-from .config import DEFAULT_EXTRA_PATH
+from .config import (
+    DEFAULT_EXTRA_PATH,
+    EmbeddingDeployConfig,
+    EmbeddingGemmaSidecarConfig,
+    LocalDeployConfig,
+    MemoryIndexerSidecarConfig,
+    MemorySearchSidecarConfig,
+    SidecarDeployConfig,
+)
 from .contracts import validate_node_name, validate_release_id
 
 _HOST_ENTRY_SCRIPT: Final[str] = "node_entry.py"
-LEGACY_STAGING_MARKERS: tuple[str, ...] = (".codex/staging", ".meiva-cutover-")
 DEPLOY_PLIST_PREFIX: str = "io.meiva.deploy."
 BRIDGE_PLIST_PREFIX: Final[str] = "io.meiva.bridge."
-_DISALLOWED_STAGING_SEGMENTS: frozenset[str] = frozenset(
-    {
-        "cumulative-roll",
-        "live-cutover",
-        "node-home",
-        "releases",
-        "source",
-        "source-deltas",
-        "web",
-    }
-)
 
 
 def host_plist_label(node_name: str) -> str:
@@ -129,105 +133,14 @@ def deploy_plist_label(node_name: str, release_id: str) -> str:
     return f"{DEPLOY_PLIST_PREFIX}{validate_node_name(node_name)}.{validate_release_id(release_id)}"
 
 
-def _iter_plist_strings(value: object) -> list[str]:
-    if isinstance(value, str):
-        return [value]
-    if is_object_list(value):
-        items: list[str] = []
-        for entry in value:
-            items.extend(_iter_plist_strings(entry))
-        return items
-    if is_object_dict(value):
-        items = []
-        for key, entry in value.items():
-            if isinstance(key, str):
-                items.append(key)
-            items.extend(_iter_plist_strings(entry))
-        return items
-    return []
-
-
 def _normalize_executable_path(executable: Path) -> Path:
     """Resolve parent directories while preserving the executable symlink (e.g. .venv/bin/python)."""
     return executable.parent.resolve() / executable.name
 
 
-def _is_allowed_toolchain_path(candidate: str) -> bool:
-    if ".meiva-cutover-" in candidate:
-        return False
-    parts = Path(os.path.normpath(candidate)).parts
-    for idx in range(len(parts) - 1):
-        if parts[idx] == ".codex" and parts[idx + 1] == "staging":
-            tail = parts[idx + 2 :]
-            return (
-                "toolchain" in tail
-                and ".codex" not in tail
-                and not any(seg in _DISALLOWED_STAGING_SEGMENTS for seg in tail)
-            )
-    return False
-
-
-def _is_within_allowed_roots(candidate: str, allowed_roots: Sequence[Path]) -> bool:
-    if not allowed_roots or ".codex/staging" in candidate:
-        return False
-    norm_path = Path(os.path.normpath(candidate))
-    if not norm_path.is_absolute():
-        return False
-    if any(seg in {"source-deltas", "cumulative-roll"} for seg in norm_path.parts):
-        return False
-    resolved_candidate = _normalize_executable_path(norm_path)
-    return any(resolved_candidate.is_relative_to(root.resolve()) for root in allowed_roots)
-
-
-def _is_clean_staging_candidate(candidate: str, *, allowed_roots: Sequence[Path]) -> bool:
-    if not any(marker in candidate for marker in LEGACY_STAGING_MARKERS):
-        return True
-    if _is_allowed_toolchain_path(candidate):
-        return True
-    return _is_within_allowed_roots(candidate, allowed_roots)
-
-
-def find_legacy_staging_paths(
-    plist_bytes: bytes, *, allowed_roots: Sequence[Path] = ()
-) -> list[str]:
-    parsed = object_of(plistlib.loads, plist_bytes)
-    hits: list[str] = []
-    for text in _iter_plist_strings(parsed):
-        if not any(marker in text for marker in LEGACY_STAGING_MARKERS):
-            continue
-        entries = text.split(os.pathsep) if os.pathsep in text else [text]
-        if any(
-            not _is_clean_staging_candidate(entry, allowed_roots=allowed_roots) for entry in entries
-        ):
-            hits.append(text)
-    return hits
-
-
-def validate_clean_plist(plist_bytes: bytes, *, allowed_roots: Sequence[Path] = ()) -> None:
-    hits = find_legacy_staging_paths(plist_bytes, allowed_roots=allowed_roots)
-    if hits:
-        raise ValueError(
-            "LaunchAgent plist contains legacy staging paths: " + ", ".join(sorted(set(hits)))
-        )
-
-
-# A long-running unit: launchd starts it at load, restarts it when it exits (no faster than every
-# 5 seconds) and gives it 30 seconds to stop.
-SERVICE_LIFECYCLE: Final[Mapping[str, object]] = {
-    "KeepAlive": True,
-    "RunAtLoad": True,
-    "ThrottleInterval": 5,
-    "ExitTimeOut": 30,
-}
-
-
-def dump_plist(
-    payload: Mapping[str, object], *, allowed_roots: Sequence[Path] = (), sort_keys: bool = False
-) -> bytes:
-    """XML plist bytes of `payload`; raises ValueError when they name a legacy staging path."""
-    rendered = plistlib.dumps(dict(payload), fmt=plistlib.FMT_XML, sort_keys=sort_keys)
-    validate_clean_plist(rendered, allowed_roots=allowed_roots)
-    return rendered
+def dump_plist(payload: Mapping[str, object], *, sort_keys: bool = False) -> bytes:
+    """XML plist bytes of `payload`."""
+    return plistlib.dumps(dict(payload), fmt=plistlib.FMT_XML, sort_keys=sort_keys)
 
 
 def render_unit_plist(
@@ -238,14 +151,12 @@ def render_unit_plist(
     stdout_path: Path,
     stderr_path: Path,
     environment: Mapping[str, str],
-    lifecycle: Mapping[str, object] = SERVICE_LIFECYCLE,
-    allowed_roots: Sequence[Path] = (),
-    sort_keys: bool = False,
+    lifecycle: Mapping[str, object],
 ) -> bytes:
     """The one LaunchAgent plist renderer: every Meiva unit is this shape.
 
     Keys come in the order `Label`, `ProgramArguments`, the `lifecycle` keys, `WorkingDirectory`,
-    `StandardOutPath`, `StandardErrorPath`, `EnvironmentVariables`, unless `sort_keys` orders them.
+    `StandardOutPath`, `StandardErrorPath`, `EnvironmentVariables`.
     """
     return dump_plist(
         {
@@ -256,193 +167,73 @@ def render_unit_plist(
             "StandardOutPath": str(stdout_path),
             "StandardErrorPath": str(stderr_path),
             "EnvironmentVariables": dict(environment),
-        },
-        allowed_roots=allowed_roots,
-        sort_keys=sort_keys,
-    )
-
-
-def render_host_plist(
-    *,
-    host_home: Path,
-    config_path: Path,
-    user_home: Path,
-    entry_script: Path,
-    python_bin: Path,
-    label: str,
-    meiva_home: Path | None = None,
-    extra_path: str = DEFAULT_EXTRA_PATH,
-    extra_env: Mapping[str, str] | None = None,
-    extra_args: Sequence[str] = (),
-) -> bytes:
-    resolved_home = host_home.resolve()
-    logs_dir = resolved_home / "logs"
-    env_vars: dict[str, str] = {
-        "HOME": str(user_home.resolve()),
-        "PATH": extra_path,
-        "MEIVA_HOME": str((resolved_home if meiva_home is None else meiva_home).resolve()),
-    }
-    if extra_env:
-        env_vars.update(extra_env)
-    return render_unit_plist(
-        label=label,
-        program_arguments=[
-            str(python_bin.resolve()),
-            str(entry_script.resolve()),
-            "--home",
-            str(resolved_home),
-            "--config",
-            str(config_path.resolve()),
-            *extra_args,
-        ],
-        working_directory=resolved_home,
-        stdout_path=logs_dir / "agent-host.out.log",
-        stderr_path=logs_dir / "agent-host.err.log",
-        environment=env_vars,
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class DerivedHostPlist:
-    """An installed host plist rendered again by this release; `dropped` are the carried
-    arguments this release's host command line does not accept."""
-
-    rendered: bytes
-    dropped: tuple[str, ...]
-
-
-def derive_host_plist(
-    program_arguments: Sequence[str],
-    *,
-    parser: argparse.ArgumentParser,
-    environment: Mapping[str, str],
-    host_home: Path,
-    user_home: Path,
-    python_bin: Path,
-    label: str,
-    extra_path: str = DEFAULT_EXTRA_PATH,
-) -> DerivedHostPlist:
-    """Render an installed host plist again with this release's renderer and host `parser`.
-
-    The installed arguments must have the `render_host_plist` form
-    `<python> <dir>/<host entry script> --home <host_home> --config <config> <flag>...`. The config path,
-    `environment` and the flags `parser` accepts are kept; the flags it does not know are dropped.
-    `parser` must be built with `exit_on_error=False`. Raises ValueError for any other form or a
-    value `parser` rejects.
-    """
-    args = list(program_arguments)
-    entry = Path(args[1]).name if len(args) >= 6 else None
-    if entry != _HOST_ENTRY_SCRIPT or args[2:5:2] != ["--home", "--config"]:
-        raise ValueError(f"host plist arguments are not a host entry form: {args[:6]}")
-    if Path(args[3]) != host_home:
-        raise ValueError(f"host plist --home {args[3]} is not the host home {host_home}")
-    prefix, carried = args[2:6], args[6:]
-    try:
-        known, unknown = parser.parse_known_args([*prefix, *carried])
-        kept = _without(carried, unknown)
-        again, rest = parser.parse_known_args([*prefix, *kept])
-    except argparse.ArgumentError as error:
-        raise ValueError(f"the host command line rejects an installed argument: {error}") from None
-    if rest or again != known:
-        raise ValueError(f"cannot separate the host arguments {unknown} from the accepted ones")
-    rendered = render_host_plist(
-        host_home=host_home,
-        config_path=Path(args[5]),
-        user_home=user_home,
-        entry_script=host_home / "bin" / _HOST_ENTRY_SCRIPT,
-        python_bin=python_bin,
-        label=label,
-        extra_path=extra_path,
-        extra_env=environment,
-        extra_args=kept,
-    )
-    return DerivedHostPlist(rendered, tuple(unknown))
-
-
-def _without(tokens: Sequence[str], removed: Sequence[str]) -> list[str]:
-    """`tokens` less `removed`, an in-order subsequence of them."""
-    pending = list(removed)
-    kept: list[str] = []
-    for token in tokens:
-        if pending and token == pending[0]:
-            _ = pending.pop(0)
-        else:
-            kept.append(token)
-    return kept
-
-
-def render_web_plist(
-    *,
-    host_home: Path,
-    user_home: Path,
-    entry_script: Path,
-    python_bin: Path,
-    label: str,
-    web_port: int = 8290,
-    gateway_port: int = 8280,
-    bind_host: str = "127.0.0.1",
-    node_bin: Path | None = None,
-    extra_path: str = DEFAULT_EXTRA_PATH,
-    extra_env: Mapping[str, str] | None = None,
-    extra_args: Sequence[str] = (),
-) -> bytes:
-    if not (1 <= web_port <= 65535):
-        raise ValueError(f"Invalid web_port: {web_port}")
-    if not (1 <= gateway_port <= 65535):
-        raise ValueError(f"Invalid gateway_port: {gateway_port}")
-    resolved_home = host_home.resolve()
-    logs_dir = resolved_home / "logs"
-    env_vars = _web_environment(
-        user_home=user_home, extra_path=extra_path, gateway_port=gateway_port
-    )
-    if extra_env:
-        env_vars.update(extra_env)
-    prog_args = [
-        str(python_bin.resolve()),
-        str(entry_script.resolve()),
-        "--home",
-        str(resolved_home),
-        "--port",
-        str(web_port),
-        "--gateway-port",
-        str(gateway_port),
-        "--host",
-        bind_host,
-    ]
-    if node_bin is not None:
-        prog_args.extend(["--node-bin", str(node_bin.resolve())])
-    prog_args.extend(extra_args)
-    return render_unit_plist(
-        label=label,
-        program_arguments=prog_args,
-        working_directory=resolved_home,
-        stdout_path=logs_dir / "web.out.log",
-        stderr_path=logs_dir / "web.err.log",
-        environment=env_vars,
+        }
     )
 
 
 @dataclass(frozen=True, slots=True)
 class UnitSpecContext:
-    """The host facts one unit-spec render reads; the unit-spec table owns the per-kind shape."""
+    """The host facts one unit-spec render reads; the typed deploy config is the launch owner."""
 
     host_home: Path
     user_home: Path
+    meiva_home: Path
     config_path: Path
     node: str
-    host_label: str
-    python_bin: Path
+    deploy: LocalDeployConfig
     agents_dir: Path
     web_label: str | None = None
-    web_port: int | None = None
-    browser_port: int | None = None
-    node_bin: Path | None = None
-    extra_path: str = DEFAULT_EXTRA_PATH
     credentials_file: Path | None = None
-    meiva_home: Path | None = None
-    host_plist: bytes | None = None
-    host_extra_args: tuple[str, ...] = ()
-    host_extra_env: tuple[tuple[str, str], ...] = ()
+    credentials: HostCredentials = NO_CREDENTIALS
+    memory_search_uri: str | None = None
+
+
+def make_unit_context(
+    *,
+    host_home: Path,
+    user_home: Path,
+    config_path: Path,
+    node: str,
+    deploy: LocalDeployConfig,
+    agents_dir: Path,
+    credentials_file: Path | None = None,
+    credentials: HostCredentials = NO_CREDENTIALS,
+    memory_search_uri: str | None = None,
+) -> UnitSpecContext:
+    """Build the one render context from validated host values and the typed deploy owner."""
+    resolved_user = user_home.resolve()
+    resolved_host = host_home.resolve()
+    meiva_home = deploy.meiva_home_for(user_home=resolved_user).resolve()
+    web_label = deploy.web_label
+    if (
+        web_label is None
+        and node.strip()
+        and (agents_dir / f"{web_plist_label(node)}.plist").is_file()
+    ):
+        web_label = web_plist_label(node)
+    return UnitSpecContext(
+        host_home=resolved_host,
+        user_home=resolved_user,
+        meiva_home=meiva_home,
+        config_path=config_path.resolve(),
+        node=node,
+        deploy=deploy,
+        agents_dir=agents_dir,
+        web_label=web_label,
+        credentials_file=None if credentials_file is None else credentials_file.resolve(),
+        credentials=credentials,
+        memory_search_uri=memory_search_uri,
+    )
+
+
+def selected_unit_kinds(context: UnitSpecContext) -> tuple[str, ...]:
+    """The units one host runs: host, effective web and every installed managed sidecar."""
+    kinds = ["host"]
+    if context.web_label is not None:
+        kinds.append("web")
+    if context.node.strip():
+        kinds.extend(installed_sidecar_kinds(context.agents_dir, context.node))
+    return tuple(kinds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,27 +250,92 @@ class UnitLaunch:
 
 @dataclass(frozen=True, slots=True)
 class UnitSpecRecipe:
-    """One row of the unit-spec table: how the kind is launched and which flags are invariant."""
+    """One row of the unit-spec table: how the kind is launched."""
 
     kind: str
     module: str | None
     launch: Callable[[UnitSpecContext], UnitLaunch]
-    required_value_flags: tuple[str, ...] = ()
-    required_switches: tuple[str, ...] = ()
 
 
-_MACHINE_SIDECARS: Final[frozenset[str]] = frozenset({"browser", "computer-mcp"})
-_CREDENTIAL_SIDECARS: Final[frozenset[str]] = frozenset({"embeddinggemma", "memory-indexer"})
+def _homes(context: UnitSpecContext) -> ProcessHomes:
+    return ProcessHomes(context.user_home, context.host_home, context.meiva_home)
 
 
-def _sidecar_node(context: UnitSpecContext, kind: str) -> str:
+def _deploy_environ(context: UnitSpecContext, *, path: str | None = None) -> dict[str, str]:
+    environment = dict(context.deploy.env)
+    environment["PATH"] = context.deploy.extra_path if path is None else path
+    return environment
+
+
+def _process_env(
+    context: UnitSpecContext,
+    kind: ProcessKind,
+    *,
+    sidecar: SidecarKind | None = None,
+    launch_facts: Mapping[str, str] | None = None,
+    path: str | None = None,
+) -> dict[str, str]:
+    return process_environment(
+        kind,
+        environ=_deploy_environ(context, path=path),
+        homes=_homes(context),
+        launch_facts=launch_facts or {},
+        sidecar=sidecar,
+    )
+
+
+def _node(context: UnitSpecContext, *, what: str) -> str:
     node = context.node.strip()
     if not node:
-        raise ValueError(f"{kind} sidecar spec requires host.json node for --machine-name")
+        raise ValueError(f"{what} requires host.json node")
     return validate_node_name(node)
 
 
-def _sidecar_credentials(context: UnitSpecContext, kind: str) -> list[str]:
+def _sidecar_config(context: UnitSpecContext, kind: str) -> SidecarDeployConfig:
+    sidecars = context.deploy.sidecars
+    configs: dict[str, SidecarDeployConfig | None] = {
+        "browser": sidecars.browser,
+        "computer-mcp": sidecars.computer_mcp,
+        "pty-sessions": sidecars.pty_sessions,
+        "embeddinggemma": sidecars.embeddinggemma,
+        "memory-indexer": sidecars.memory_indexer,
+        "memory-search": sidecars.memory_search,
+    }
+    config = configs[kind]
+    if config is None:
+        raise ValueError(f"{kind} sidecar spec requires deploy.sidecars.{kind}")
+    return config
+
+
+def _interpreter(context: UnitSpecContext, config: SidecarDeployConfig | None = None) -> str:
+    executable = context.deploy.python_bin
+    if config is not None and config.python_bin is not None:
+        executable = config.python_bin
+    return str(_normalize_executable_path(executable))
+
+
+def _embedding(context: UnitSpecContext, *, what: str) -> EmbeddingDeployConfig:
+    embedding = context.deploy.embedding
+    if embedding is None:
+        raise ValueError(f"{what} requires deploy.embedding")
+    return embedding
+
+
+def _memory_search_uri(context: UnitSpecContext) -> str:
+    return context.memory_search_uri or f"http://127.0.0.1:{FIXED_PORTS['memory_search']}"
+
+
+def _memory_search_port(context: UnitSpecContext) -> int:
+    uri = _memory_search_uri(context)
+    parsed = urlsplit(uri)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"memory_search_uri must be an http(s) URL: {uri!r}")
+    if parsed.port is None:
+        raise ValueError(f"memory_search_uri must name an explicit port: {uri!r}")
+    return parsed.port
+
+
+def _credential_args(context: UnitSpecContext, kind: str, *, key_env: str) -> list[str]:
     path = context.credentials_file
     if path is None:
         raise ValueError(
@@ -489,212 +345,272 @@ def _sidecar_credentials(context: UnitSpecContext, kind: str) -> list[str]:
         raise ValueError(
             f"{kind} sidecar spec requires an absolute --credentials-file path: {path}"
         )
-    return ["--credentials-file", str(path), "--require-api-key"]
+    args = ["--credentials-file", str(path)]
+    if context.credentials.get(key_env) is not None:
+        args.append("--require-api-key")
+    return args
 
 
-def _sidecar_args(kind: str, context: UnitSpecContext) -> list[str]:
-    if kind in _MACHINE_SIDECARS:
-        return ["--machine-name", _sidecar_node(context, kind)]
-    if kind in _CREDENTIAL_SIDECARS:
-        return _sidecar_credentials(context, kind)
-    return []
+def _embeddinggemma_args(
+    context: UnitSpecContext, config: EmbeddingGemmaSidecarConfig
+) -> list[str]:
+    embedding = _embedding(context, what="embeddinggemma sidecar")
+    args = [
+        "--model-path",
+        config.model_path,
+        "--device",
+        config.device,
+        "--revision",
+        embedding.revision,
+        "--model",
+        embedding.model,
+        "--cache-dir",
+        str(config.cache_dir.resolve()),
+        "--max-input-length",
+        str(config.max_input_length),
+        "--bind-host",
+        config.bind_host,
+        "--port",
+        str(config.port),
+    ]
+    if config.litert_path is not None:
+        args += ["--litert-path", config.litert_path]
+    args += _credential_args(context, "embeddinggemma", key_env="MEIVA_EMBEDDINGGEMMA_API_KEY")
+    return args
+
+
+def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarConfig) -> list[str]:
+    args = [
+        "--home",
+        str(context.meiva_home),
+        "--memory-dir",
+        str(config.memory_dir.resolve()),
+        "--health-port",
+        str(config.health_port),
+        "--search-uri",
+        _memory_search_uri(context),
+        "--search-backend",
+        config.search_backend,
+        "--embedding-backend",
+        config.embedding_backend,
+    ]
+    if config.embedding_backend == "embeddinggemma":
+        embedding = _embedding(context, what="memory-indexer embeddinggemma backend")
+        args += [
+            "--embedding-url",
+            embedding.endpoint,
+            "--embedding-model",
+            embedding.model,
+            "--embedding-revision",
+            embedding.revision,
+        ]
+    args += ["--embed-timeout", str(config.embed_timeout)]
+    key_env = (
+        "MEIVA_EMBEDDINGGEMMA_API_KEY"
+        if config.embedding_backend == "embeddinggemma"
+        else "GEMINI_API_KEY"
+    )
+    args += _credential_args(context, "memory-indexer", key_env=key_env)
+    return args
+
+
+def _memory_search_args(context: UnitSpecContext, config: MemorySearchSidecarConfig) -> list[str]:
+    args = [
+        "--home",
+        str(context.meiva_home),
+        "--data-dir",
+        str(config.data_dir.resolve()),
+        "--port",
+        str(_memory_search_port(context)),
+        "--embedding-backend",
+        config.embedding_backend,
+    ]
+    if config.embedding_backend == "embeddinggemma":
+        embedding = _embedding(context, what="memory-search embeddinggemma backend")
+        args += ["--embedding-revision", embedding.revision]
+    return args
+
+
+def _sidecar_args(context: UnitSpecContext, kind: str) -> list[str]:
+    config = _sidecar_config(context, kind)
+    node = _node(context, what=f"{kind} sidecar spec")
+    if kind in {"browser", "computer-mcp"}:
+        return ["--home", str(context.meiva_home), "--machine-name", node]
+    if kind == "pty-sessions":
+        return ["--home", str(context.meiva_home)]
+    if kind == "embeddinggemma":
+        if not isinstance(config, EmbeddingGemmaSidecarConfig):
+            raise TypeError("embeddinggemma sidecar requires its typed deploy config")
+        return _embeddinggemma_args(context, config)
+    if kind == "memory-indexer":
+        if not isinstance(config, MemoryIndexerSidecarConfig):
+            raise TypeError("memory-indexer sidecar requires its typed deploy config")
+        return _memory_indexer_args(context, config)
+    if kind == "memory-search":
+        if not isinstance(config, MemorySearchSidecarConfig):
+            raise TypeError("memory-search sidecar requires its typed deploy config")
+        return _memory_search_args(context, config)
+    raise ValueError(f"Unknown sidecar kind: {kind}")
 
 
 def _sidecar_launch(context: UnitSpecContext, kind: str, module: str) -> UnitLaunch:
-    resolved_home = context.host_home.resolve()
+    config = _sidecar_config(context, kind)
+    resolved_home = context.host_home
     logs_dir = resolved_home / "logs"
-    args = _sidecar_args(kind, context)
+    label = sidecar_plist_label(_node(context, what=f"{kind} sidecar spec"), kind)
     return UnitLaunch(
-        label=sidecar_plist_label(context.node, kind),
+        label=label,
         program_arguments=(
-            str(context.python_bin.resolve()),
+            _interpreter(context, config),
             str((resolved_home / "bin" / _HOST_ENTRY_SCRIPT).resolve()),
             "--home",
             str(resolved_home),
             "--module",
             module,
             "--",
-            *args,
+            *_sidecar_args(context, kind),
         ),
         working_directory=resolved_home,
         stdout_path=logs_dir / f"sidecar-{kind}.out.log",
         stderr_path=logs_dir / f"sidecar-{kind}.err.log",
-        environment={
-            "HOME": str(context.user_home.resolve()),
-            "PATH": context.extra_path,
-            "MEIVA_HOME": str(resolved_home),
-        },
+        environment=_process_env(context, ProcessKind.SIDECAR, sidecar=SidecarKind(kind)),
     )
 
 
 def _host_launch(context: UnitSpecContext) -> UnitLaunch:
-    resolved_home = context.host_home.resolve()
+    deploy = context.deploy
+    resolved_home = context.host_home
     logs_dir = resolved_home / "logs"
-    env_vars: dict[str, str] = {
-        "HOME": str(context.user_home.resolve()),
-        "PATH": context.extra_path,
-        "MEIVA_HOME": str(
-            (resolved_home if context.meiva_home is None else context.meiva_home).resolve()
-        ),
-    }
-    env_vars.update(context.host_extra_env)
+    node = _node(context, what="host unit spec")
+    args = [
+        _interpreter(context),
+        str((resolved_home / "bin" / _HOST_ENTRY_SCRIPT).resolve()),
+        "--home",
+        str(resolved_home),
+        "--config",
+        str(context.config_path),
+        "--browser-port",
+        str(deploy.browser_port),
+        "--browser-session-db",
+        str(deploy.host.browser_session_db.resolve()),
+    ]
+    for origin in deploy.host.browser_origins:
+        args += ["--browser-origin", origin]
+    if deploy.host.browser_tls_cert_file is not None:
+        args += ["--browser-tls-cert-file", str(deploy.host.browser_tls_cert_file.resolve())]
+    if deploy.host.browser_tls_key_file is not None:
+        args += ["--browser-tls-key-file", str(deploy.host.browser_tls_key_file.resolve())]
+    if deploy.embedding is not None:
+        args += [
+            "--embedding-endpoint",
+            deploy.embedding.endpoint,
+            "--embedding-model",
+            deploy.embedding.model,
+            "--embedding-revision",
+            deploy.embedding.revision,
+        ]
     return UnitLaunch(
-        label=context.host_label,
-        program_arguments=(
-            str(context.python_bin.resolve()),
-            str((resolved_home / "bin" / _HOST_ENTRY_SCRIPT).resolve()),
-            "--home",
-            str(resolved_home),
-            "--config",
-            str(context.config_path.resolve()),
-            *context.host_extra_args,
-        ),
+        label=deploy.host_label,
+        program_arguments=tuple(args),
         working_directory=resolved_home,
         stdout_path=logs_dir / "agent-host.out.log",
         stderr_path=logs_dir / "agent-host.err.log",
-        environment=env_vars,
+        environment=_process_env(context, ProcessKind.HOST, launch_facts={HOST_NAME_ENV: node}),
     )
 
 
-def _web_environment(*, user_home: Path, extra_path: str, gateway_port: int) -> dict[str, str]:
-    return {
-        "HOME": str(user_home.resolve()),
-        "PATH": extra_path,
-        "NODE_ENV": "production",
-        "NEXT_TELEMETRY_DISABLED": "1",
-        "MEIVA_NODE_GATEWAY_URL": f"http://127.0.0.1:{gateway_port}",
-    }
-
-
 def _web_launch(context: UnitSpecContext) -> UnitLaunch:
-    if context.web_label is None or context.web_port is None:
+    deploy = context.deploy
+    if context.web_label is None:
         raise ValueError("web unit spec requires a web label and web port")
-    gateway_port = 8280 if context.browser_port is None else context.browser_port
-    if not (1 <= context.web_port <= 65535) or not (1 <= gateway_port <= 65535):
-        raise ValueError(f"Invalid web ports: web={context.web_port}, gateway={gateway_port}")
-    resolved_home = context.host_home.resolve()
+    if not (1 <= deploy.web_port <= 65535) or not (1 <= deploy.browser_port <= 65535):
+        raise ValueError(f"Invalid web ports: web={deploy.web_port}, gateway={deploy.browser_port}")
+    resolved_home = context.host_home
     logs_dir = resolved_home / "logs"
-    prog_args = [
-        str(context.python_bin.resolve()),
+    args = [
+        _interpreter(context),
         str((resolved_home / "bin" / "web_entry.py").resolve()),
         "--home",
         str(resolved_home),
         "--port",
-        str(context.web_port),
+        str(deploy.web_port),
         "--gateway-port",
-        str(gateway_port),
+        str(deploy.browser_port),
         "--host",
         "127.0.0.1",
     ]
-    if context.node_bin is not None:
-        prog_args.extend(["--node-bin", str(context.node_bin.resolve())])
+    if deploy.node_bin is not None:
+        args += ["--node-bin", str(deploy.node_bin.resolve())]
     return UnitLaunch(
         label=context.web_label,
-        program_arguments=tuple(prog_args),
+        program_arguments=tuple(args),
         working_directory=resolved_home,
         stdout_path=logs_dir / "web.out.log",
         stderr_path=logs_dir / "web.err.log",
-        environment=_web_environment(
-            user_home=context.user_home,
-            extra_path=context.extra_path,
-            gateway_port=gateway_port,
+        environment=_process_env(
+            context,
+            ProcessKind.WEB,
+            launch_facts={GATEWAY_URL_ENV: f"http://127.0.0.1:{deploy.browser_port}"},
         ),
     )
 
 
 def _sidecar_recipe(kind: str) -> UnitSpecRecipe:
     module = SIDECAR_MODULES[kind]
-    value_flags = ("--machine-name",) if kind in _MACHINE_SIDECARS else ()
-    if kind in _CREDENTIAL_SIDECARS:
-        value_flags = ("--credentials-file",)
-    switches = ("--require-api-key",) if kind in _CREDENTIAL_SIDECARS else ()
     return UnitSpecRecipe(
         kind=kind,
         module=module,
         launch=lambda context: _sidecar_launch(context, kind, module),
-        required_value_flags=value_flags,
-        required_switches=switches,
     )
 
 
 UNIT_SPECS: Final[dict[str, UnitSpecRecipe]] = {
-    "host": UnitSpecRecipe(
-        "host",
-        None,
-        _host_launch,
-        required_value_flags=("--home", "--config"),
-    ),
-    "web": UnitSpecRecipe(
-        "web",
-        None,
-        _web_launch,
-        required_value_flags=("--home", "--port", "--gateway-port", "--host"),
-    ),
+    "host": UnitSpecRecipe("host", None, _host_launch),
+    "web": UnitSpecRecipe("web", None, _web_launch),
     **{kind: _sidecar_recipe(kind) for kind in SIDECAR_MODULES},
 }
 
 
-def _flag_values(argv: Sequence[str], flag: str) -> list[str]:
-    values: list[str] = []
-    index = 0
-    while index < len(argv):
-        token = argv[index]
-        if token == flag and index + 1 < len(argv):
-            values.append(argv[index + 1])
-            index += 2
-            continue
-        if token.startswith(f"{flag}="):
-            values.append(token.partition("=")[2])
-        index += 1
-    return values
+def unit_interpreter(context: UnitSpecContext, kind: str) -> Path:
+    """The one interpreter path one rendered unit kind runs."""
+    if kind in {"host", "web"}:
+        return _normalize_executable_path(context.deploy.python_bin)
+    if kind in SIDECAR_MODULES:
+        config = _sidecar_config(context, kind)
+        return _normalize_executable_path(config.python_bin or context.deploy.python_bin)
+    raise ValueError(f"Unknown unit kind: {kind}")
 
 
-def _validate_unit_arguments(
-    kind: str, recipe: UnitSpecRecipe, argv: Sequence[str], context: UnitSpecContext
-) -> None:
-    for flag in recipe.required_value_flags:
-        values = _flag_values(argv, flag)
-        if not values or any(not value.strip() for value in values):
-            raise ValueError(f"{kind} unit spec requires {flag} <value>")
-        value = values[-1].strip()
-        if flag == "--machine-name":
-            if value.startswith("-") or value != context.node.strip():
-                raise ValueError(
-                    f"{kind} unit spec requires --machine-name <node> naming this host: "
-                    f"expected {context.node.strip()!r}, got {value!r}"
-                )
-        elif flag == "--credentials-file" and not Path(value).is_absolute():
-            raise ValueError(
-                f"{kind} unit spec requires an absolute --credentials-file path: {value}"
-            )
-    for flag in recipe.required_switches:
-        if flag not in argv and not any(token.startswith(f"{flag}=") for token in argv):
-            raise ValueError(f"{kind} unit spec requires {flag}")
+def _lifecycle_kind(kind: str) -> tuple[ProcessKind, SidecarKind | None]:
+    if kind == "host":
+        return ProcessKind.HOST, None
+    if kind == "web":
+        return ProcessKind.WEB, None
+    if kind in SIDECAR_MODULES:
+        return ProcessKind.SIDECAR, SidecarKind(kind)
+    raise ValueError(f"Unknown unit kind: {kind}")
 
 
 def _unit_label(kind: str, context: UnitSpecContext) -> str:
     if kind == "host":
-        return context.host_label
+        return context.deploy.host_label
     if kind == "web":
         if context.web_label is None:
             raise ValueError("web unit spec requires a web label")
         return context.web_label
     if kind in SIDECAR_MODULES:
-        _ = _sidecar_node(context, kind)
-        return sidecar_plist_label(context.node, kind)
+        return sidecar_plist_label(_node(context, what=f"{kind} sidecar spec"), kind)
     raise ValueError(f"Unknown unit kind: {kind}")
 
 
 def render_unit_content(kind: str, context: UnitSpecContext) -> bytes:
-    """Render one unit kind's plist bytes, refusing a spec missing its required flags."""
+    """Render one unit kind's plist bytes from the typed deploy owner and process table."""
     try:
         recipe = UNIT_SPECS[kind]
     except KeyError:
         raise ValueError(f"Unknown unit kind: {kind}") from None
-    if kind == "host" and context.host_plist is not None:
-        return context.host_plist
     launch = recipe.launch(context)
-    _validate_unit_arguments(kind, recipe, launch.program_arguments, context)
+    process_kind, sidecar = _lifecycle_kind(kind)
     return render_unit_plist(
         label=launch.label,
         program_arguments=launch.program_arguments,
@@ -702,6 +618,7 @@ def render_unit_content(kind: str, context: UnitSpecContext) -> bytes:
         stdout_path=launch.stdout_path,
         stderr_path=launch.stderr_path,
         environment=launch.environment,
+        lifecycle=unit_lifecycle(process_kind, sidecar=sidecar),
     )
 
 
@@ -717,26 +634,6 @@ def render_unit_spec(kind: str, context: UnitSpecContext, *, uid: int) -> UnitSp
     )
 
 
-def render_unit_specs_for_host(
-    context: UnitSpecContext, *, uid: int, kinds: Sequence[str] | None = None
-) -> tuple[UnitSpec, ...]:
-    """The unit specs for a host: host, configured web and every installed managed sidecar."""
-    selected = (
-        list(kinds)
-        if kinds is not None
-        else [
-            "host",
-            *(["web"] if context.web_label is not None else []),
-            *(
-                installed_sidecar_kinds(context.agents_dir, context.node)
-                if context.node.strip()
-                else ()
-            ),
-        ]
-    )
-    return tuple(render_unit_spec(kind, context, uid=uid) for kind in selected)
-
-
 def render_deploy_plist(
     *,
     host_home: Path,
@@ -747,15 +644,23 @@ def render_deploy_plist(
     release_id: str,
     label: str,
     extra_path: str = DEFAULT_EXTRA_PATH,
+    env: Mapping[str, str] | None = None,
+    meiva_home: Path | None = None,
 ) -> bytes:
     resolved_home = host_home.resolve()
+    resolved_user = user_home.resolve()
+    resolved_meiva = (
+        home_from_env({}, user_home=resolved_user).resolve()
+        if meiva_home is None
+        else meiva_home.resolve()
+    )
     logs_dir = resolved_home / "logs"
-    env_vars: dict[str, str] = {
-        "HOME": str(user_home.resolve()),
-        "PATH": extra_path,
-        "MEIVA_HOME": str(resolved_home),
-        "PYTHONPATH": str(source_root.resolve()),
-    }
+    environment = process_environment(
+        ProcessKind.DEPLOY,
+        environ={**(env or {}), "PATH": extra_path},
+        homes=ProcessHomes(resolved_user, resolved_home, resolved_meiva),
+        launch_facts={"PYTHONPATH": str(source_root.resolve())},
+    )
     return render_unit_plist(
         label=label,
         program_arguments=[
@@ -768,7 +673,6 @@ def render_deploy_plist(
         working_directory=resolved_home,
         stdout_path=logs_dir / f"deploy-{validate_release_id(release_id)}.out.log",
         stderr_path=logs_dir / f"deploy-{validate_release_id(release_id)}.err.log",
-        environment=env_vars,
-        lifecycle={"KeepAlive": False, "RunAtLoad": True},
-        allowed_roots=(resolved_home,),
+        environment=environment,
+        lifecycle=unit_lifecycle(ProcessKind.DEPLOY),
     )

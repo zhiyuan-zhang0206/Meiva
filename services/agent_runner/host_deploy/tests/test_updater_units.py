@@ -9,17 +9,18 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
+from pydantic import TypeAdapter
 
 from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
+from services.agent_runner.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
     DeployResult,
     HostLayout,
 )
 from services.agent_runner.host_deploy.fs_ops import atomic_symlink
-from services.agent_runner.host_deploy.node_deploy import host_plist_path
 from services.agent_runner.host_deploy.plist import deploy_plist_label
 from services.agent_runner.host_deploy.updater import (
     load_activate_spec,
@@ -28,6 +29,7 @@ from services.agent_runner.host_deploy.updater import (
 )
 
 _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
+_OBJ = TypeAdapter(dict[str, object])
 _OLD, _NEW = "1" * 40, "2" * 40
 _HOST = "io.meiva.host.mini"
 _BRIDGES = ("io.meiva.bridge.antigravity.18", "io.meiva.bridge.antigravity.27")
@@ -144,9 +146,16 @@ def _activate(
     _ = (layout.bin_dir / "node_entry.py").write_text("# installed\n", encoding="utf-8")
     _ = (agents / f"{_HOST}.plist").write_bytes(b"<old plist/>")
     layout.deploy_runs_dir.mkdir(parents=True)
-    _ = host_plist_path(layout, "rel-new").write_bytes(b"<derived plist/>")
     config = home / "host.json"
     _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+    deploy = LocalDeployConfig(
+        python_bin=Path("/opt/toolchain/bin/python"),
+        uv_bin=Path("/opt/uv"),
+        host_label=_HOST,
+        browser_port=8280,
+        web_port=8290,
+        host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
+    )
     label = deploy_plist_label("mini", "rel-new")
     spec = ActivateSpec(
         release_id="rel-new",
@@ -166,6 +175,7 @@ def _activate(
         plist_path=str(agents / f"{label}.plist"),
         health_timeout_s=0.5,
         force=True,
+        deploy=deploy,
     )
     if bridge_startup is not None:
         for bridge in _BRIDGES:
@@ -249,7 +259,8 @@ def test_activation_installs_the_derived_host_plist_and_entrypoints_and_reloads_
     # The host is reloaded from its plist file, never restarted by a signal with cached arguments.
     assert _reloads(supervisor, _HOST) == [plist]
     assert not [call for call in supervisor.calls if call.action == "restart"]
-    assert plist.read_bytes() == b"<derived plist/>"
+    rendered = _OBJ.validate_python(plistlib.loads(plist.read_bytes()))
+    assert rendered["Label"] == _HOST
     assert (layout.bin_dir / "node_entry.py").read_text(encoding="utf-8") == "# rel-new\n"
     assert (layout.bin_dir / "web_entry.py").is_file()
 
@@ -261,7 +272,8 @@ def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:
     # Nothing is restored: the pointers, the plist and the entrypoints keep the new release.
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-old").resolve()
-    assert plist.read_bytes() == b"<derived plist/>"
+    rendered = _OBJ.validate_python(plistlib.loads(plist.read_bytes()))
+    assert rendered["Label"] == _HOST
     assert (layout.bin_dir / "node_entry.py").read_text(encoding="utf-8") == "# rel-new\n"
     assert len(_reloads(supervisor, _HOST)) == 1
     assert (layout.releases_dir / "rel-old").is_dir()

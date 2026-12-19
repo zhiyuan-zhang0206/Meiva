@@ -56,7 +56,7 @@ def verify_sha256(path: str, expected: str) -> str:
     if actual != expected:
         raise RuntimeError(
             f"model SHA256 mismatch for {path}: file is {actual}, "
-            f"MEIVA_EMBEDDINGGEMMA_REVISION pins {expected}"
+            f"the embedding revision pins {expected}"
         )
     return actual
 

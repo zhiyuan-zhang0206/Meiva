@@ -67,7 +67,7 @@ def test_an_unmanaged_deployment_is_unchanged_and_still_needs_both_values() -> N
     )
     assert config.endpoint == "http://127.0.0.1:9379/v1/embeddings"
     assert config.model == "/home/user/litert-probe/model.litertlm,cpu"
-    with pytest.raises(ValueError, match="MEIVA_EMBEDDINGGEMMA_ENDPOINT"):
+    with pytest.raises(ValueError, match="requires its endpoint"):
         _indexer(endpoint="http://127.0.0.1:9379/v1/embeddings")
 
 

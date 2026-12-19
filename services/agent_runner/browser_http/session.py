@@ -6,7 +6,6 @@ from hashlib import sha256
 from ipaddress import ip_address
 from pathlib import Path
 from threading import Lock
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -14,6 +13,7 @@ from fastapi.responses import JSONResponse
 from base.api_contracts.web.routes import AUTH_CHECK, AUTH_LOGIN, AUTH_LOGOUT
 from base.db.sqlite.write import write_transaction
 from base.host.net.auth import verify_bearer_digest
+from base.host.net.browser_origins import parse_node_browser_origin
 
 # Browser session and bearer admission is the user transport's principal gate: an
 # authenticated user session reaches the host-local capability user bindings, while an
@@ -46,22 +46,10 @@ class _BrowserOrigin:
 
     @classmethod
     def parse(cls, value: str) -> "_BrowserOrigin":
-        parsed = urlsplit(value)
-        host = parsed.hostname
-        if host is None or parsed.username is not None or parsed.password is not None:
-            raise ValueError("Node browser origins require a hostname without user information")
-        secure = parsed.scheme == "https"
-        if not secure and (parsed.scheme != "http" or not _loopback(host)):
-            raise ValueError("Node browser origins require HTTPS except for loopback")
-        port = parsed.port
-        host = f"[{host}]" if ":" in host else host
-        default = 443 if secure else 80
-        authority = host if port in (None, default) else f"{host}:{port}"
-        if value != f"{parsed.scheme}://{authority}" or any(ch.isspace() for ch in value):
-            raise ValueError("Node browser origins must be canonical origins without a path")
-        digest = sha256(value.encode()).hexdigest()[:16]
+        parsed_value, secure = parse_node_browser_origin(value)
+        digest = sha256(parsed_value.encode()).hexdigest()[:16]
         prefix = "__Secure-" if secure else ""
-        return cls(value, f"{prefix}meiva-node-session-{digest}", secure)
+        return cls(parsed_value, f"{prefix}meiva-node-session-{digest}", secure)
 
 
 def _unauthenticated() -> HTTPException:

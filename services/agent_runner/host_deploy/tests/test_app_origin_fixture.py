@@ -7,23 +7,36 @@ import json
 from pathlib import Path
 
 from base.host.net.browser_origins import browser_origin_of
-from services.agent_runner.host_deploy.config import DEFAULT_BROWSER_PORT, LocalDeployConfig
+from services.agent_runner.host_deploy.config import (
+    DEFAULT_BROWSER_PORT,
+    HostUnitConfig,
+    LocalDeployConfig,
+)
 
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "app_origins.json"
 _BROWSER_ORIGIN = "https://meiva.example.com"
 
 
-def _deploy_default_port() -> int:
-    deploy = LocalDeployConfig(
+def _deploy_fixture() -> LocalDeployConfig:
+    return LocalDeployConfig(
         python_bin=Path("/opt/deploy/python3"),
         uv_bin=Path("/opt/deploy/uv"),
         host_label="io.meiva.host.fixture",
+        host=HostUnitConfig(
+            browser_origins=(_PUBLIC_ORIGIN,),
+            browser_session_db=Path("/opt/deploy/state/browser-sessions.sqlite3"),
+        ),
     )
+
+
+def _deploy_default_port() -> int:
+    deploy = _deploy_fixture()
     assert deploy.browser_port == DEFAULT_BROWSER_PORT
     return deploy.browser_port
 
 
 def build_fixture() -> dict[str, object]:
+    deploy = _deploy_fixture()
     port = _deploy_default_port()
     cases: list[dict[str, object]] = [
         {
@@ -85,13 +98,14 @@ def build_fixture() -> dict[str, object]:
             continue
         expected = str(case["expected"])
         assert browser_origin_of(expected) == expected.removesuffix("/"), expected
-    default_entry_url = f"http://127.0.0.1:{port}"
+    public_origin = deploy.host.browser_origins[0]
+    default_entry_url = f"http://127.0.0.1:{deploy.browser_port}"
     assert browser_origin_of(default_entry_url) == default_entry_url.removesuffix("/")
-    assert browser_origin_of(_PUBLIC_ORIGIN) == _PUBLIC_ORIGIN
+    assert browser_origin_of(public_origin) == public_origin
     return {
         "default_browser_port": port,
         "default_entry_url": default_entry_url,
-        "public_origin": _PUBLIC_ORIGIN,
+        "public_origin": public_origin,
         "normalize_cases": cases,
     }
 

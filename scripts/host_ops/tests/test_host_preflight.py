@@ -1,156 +1,284 @@
-"""Prepare's `host preflight` derives the host plist using the staged release."""
+"""Prepare's `host preflight` renders every unit from the typed deploy owner and validates it."""
 
 from __future__ import annotations
 
 import json
+import os
 import plistlib
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import TypeAdapter
 
-from scripts.host_ops.host_deploy.plist import plan_installed_host, run_host_preflight
+from scripts.host_ops.host_deploy.plist import run_host_preflight
 from services.agent_runner.host_deploy import LocalDeployConfig
+from services.agent_runner.host_deploy.plist import render_unit_content
 
 _HOST = "io.meiva.host.mini"
 _OBJ = TypeAdapter(dict[str, object])
 _STR = TypeAdapter(dict[str, str])
 
 
-def _deploy() -> LocalDeployConfig:
-    return LocalDeployConfig(
-        python_bin=Path("/opt/deploy/python3"),
-        uv_bin=Path("/opt/uv/bin/uv"),
-        host_label=_HOST,
-        extra_path="/deploy/bin:/usr/bin",
-    )
+def _deploy(tmp_path: Path, *, embedding: bool = False) -> LocalDeployConfig:
+    sidecars: dict[str, Any] = {}
+    embedding_block: dict[str, Any] = {}
+    if embedding:
+        embedding_block = {
+            "endpoint": "http://127.0.0.1:9379/v1/embeddings",
+            "model": "/models/pinned.litertlm,gpu",
+            "revision": "0" * 64,
+        }
+        sidecars = {
+            "embeddinggemma": {
+                "model_path": "/opt/model.litertlm",
+                "device": "gpu",
+                "cache_dir": str(tmp_path / "cache"),
+                "max_input_length": 8192,
+                "bind_host": "127.0.0.1",
+                "port": 9379,
+            },
+            "memory-indexer": {
+                "embedding_backend": "embeddinggemma",
+                "memory_dir": str(tmp_path / "memory"),
+                "health_port": 19530,
+            },
+            "memory-search": {
+                "embedding_backend": "embeddinggemma",
+                "data_dir": str(tmp_path / "memory-search"),
+            },
+        }
+    document: dict[str, Any] = {
+        "python_bin": str(Path(sys.executable)),
+        "uv_bin": str(Path(sys.executable)),
+        "node_bin": str(Path(sys.executable)),
+        "pnpm_bin": str(Path(sys.executable)),
+        "host_label": _HOST,
+        "extra_path": "/deploy/bin:/usr/bin",
+        "host": {"browser_session_db": str(tmp_path / "sessions.sqlite3")},
+    }
+    if embedding:
+        document["embedding"] = embedding_block
+        document["sidecars"] = sidecars
+    return LocalDeployConfig.model_validate_json(json.dumps(document))
 
 
-def test_the_derived_host_plist_keeps_the_installed_unit_but_not_the_oauth_token(
-    tmp_path: Path,
-) -> None:
-    """The token comes from the host credentials file, so the derived plist must not carry it."""
-    home, user_home = tmp_path / "host", tmp_path / "user"
-    plist_path = f"{user_home}/Library/LaunchAgents/{_HOST}.plist"
-    args = [
-        "/opt/toolchain/bin/interpreter",
-        f"{home}/bin/node_entry.py",
-        "--home",
-        str(home),
-        "--config",
-        f"{home}/host.json",
-        "--browser-port",
-        "8280",
-        "--live-chat-labels-file",
-        "gone.json",
-    ]
-    env = {"PATH": "/installed/bin:/usr/bin", "CLAUDE_CODE_OAUTH_TOKEN": "t", "KEEP": "1"}
-    raw = plistlib.dumps({"Label": _HOST, "ProgramArguments": args, "EnvironmentVariables": env})
-    plan = plan_installed_host(
-        home,
-        user_home,
-        _deploy(),
-        read=lambda path: raw if path == plist_path else None,
-    )
-    assert plan.error is None and plan.rendered is not None
-    assert plan.dropped == ("--live-chat-labels-file", "gone.json")
-    derived = _OBJ.validate_python(plistlib.loads(plan.rendered))
-    derived_args = TypeAdapter(list[str]).validate_python(derived["ProgramArguments"])
-    assert derived_args == args[:8]
-    derived_env = _STR.validate_python(derived["EnvironmentVariables"])
-    assert derived_env["PATH"] == env["PATH"] and derived_env["KEEP"] == "1"
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in derived_env
-    missing = plan_installed_host(home, user_home, _deploy(), read=lambda _p: None)
-    assert missing.error is not None and "no host plist" in missing.error
-
-
-def test_host_preflight_validates_the_closed_node_bootstrap(tmp_path: Path) -> None:
-    config = tmp_path / "host.json"
-    bootstrap = {
+def _write_config(
+    home: Path,
+    deploy: LocalDeployConfig,
+    *,
+    credentials_file: str | None = "credentials",
+) -> Path:
+    config = home / "host.json"
+    document: dict[str, Any] = {
         "node": "mini",
         "cluster": "c",
         "port": 8280,
-        "local_token_file": str(tmp_path / "local-token"),
-        "deploy": _deploy().model_dump(mode="json"),
+        "local_token_file": str(home / "local-token"),
+        "deploy": deploy.model_dump(mode="json"),
     }
-    _ = config.write_text(json.dumps(bootstrap), encoding="utf-8")
-    plist = plistlib.dumps(
-        {
-            "Label": _HOST,
-            "ProgramArguments": [
-                "/opt/toolchain/bin/interpreter",
-                str(tmp_path / "bin" / "node_entry.py"),
-                "--home",
-                str(tmp_path),
-                "--config",
-                str(config),
-            ],
-        }
-    )
-    out = tmp_path / "staged.plist"
-    _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
-    assert _OBJ.validate_python(plistlib.loads(out.read_bytes()))["Label"] == _HOST
-
-    _ = config.write_text(json.dumps({**bootstrap, "agents": []}), encoding="utf-8")
-    with pytest.raises(ValueError, match="'agents' is not a node bootstrap field"):
-        _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
-    invalid_port = json.dumps({**bootstrap, "port": 70000})
-    _ = config.write_text(invalid_port, encoding="utf-8")
-    with pytest.raises(ValueError, match="port"):
-        _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
+    if credentials_file is not None:
+        document["credentials_file"] = credentials_file
+    _ = config.write_text(json.dumps(document), encoding="utf-8")
+    return config
 
 
-def test_host_preflight_renders_a_browser_spec_and_enforces_required_sidecar_inputs(
-    tmp_path: Path,
-) -> None:
-    home = (tmp_path / "host").resolve()
-    user_home = tmp_path / "user"
-    agents = user_home / "Library" / "LaunchAgents"
-    agents.mkdir(parents=True)
+def _credentials(home: Path, *, text: str = "GEMINI_API_KEY=k\n") -> None:
+    path = home / "credentials"
+    _ = path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
+
+
+def test_host_preflight_renders_the_host_plist_from_the_typed_deploy_owner(tmp_path: Path) -> None:
+    home, user_home = tmp_path / "host", tmp_path / "user"
     home.mkdir()
-    config = home / "host.json"
-    _ = config.write_text(
+    _write_config(home, _deploy(tmp_path), credentials_file=None)
+    out = tmp_path / "staged.plist"
+    report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+    assert report["units"] == ["host"]
+    parsed = _OBJ.validate_python(plistlib.loads(out.read_bytes()))
+    assert parsed["Label"] == _HOST
+    assert (parsed["KeepAlive"], parsed["RunAtLoad"], parsed["ThrottleInterval"]) == (
+        True,
+        True,
+        5,
+    )
+    args = TypeAdapter(list[str]).validate_python(parsed["ProgramArguments"])
+    assert args[:6] == [
+        str(Path(sys.executable).parent.resolve() / Path(sys.executable).name),
+        str((home / "bin" / "node_entry.py").resolve()),
+        "--home",
+        str(home.resolve()),
+        "--config",
+        str((home / "host.json").resolve()),
+    ]
+    assert args[args.index("--browser-port") + 1] == "8280"
+    assert args[args.index("--browser-session-db") + 1] == str(
+        (tmp_path / "sessions.sqlite3").resolve()
+    )
+    env = _STR.validate_python(parsed["EnvironmentVariables"])
+    assert env["HOME"] == str(user_home.resolve())
+    assert env["MEIVA_NODE_HOME"] == str(home.resolve())
+    assert env["MEIVA_HOME"] == str((user_home / ".meiva").resolve())
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+
+    _ = _write_config(home, _deploy(tmp_path)).write_text(
         json.dumps(
             {
                 "node": "mini",
                 "cluster": "c",
                 "port": 8280,
                 "local_token_file": str(home / "local-token"),
-                "deploy": _deploy().model_dump(mode="json"),
+                "deploy": _deploy(tmp_path).model_dump(mode="json"),
+                "agents": [],
             }
         ),
         encoding="utf-8",
     )
-    _ = (agents / f"{_HOST}.plist").write_bytes(
-        plistlib.dumps(
-            {
-                "Label": _HOST,
-                "ProgramArguments": [
-                    "/opt/toolchain/bin/interpreter",
-                    str(home / "bin" / "node_entry.py"),
-                    "--home",
-                    str(home),
-                    "--config",
-                    str(config),
-                ],
-            }
+    with pytest.raises(ValueError, match="'agents' is not a node bootstrap field"):
+        _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+
+
+def test_host_preflight_requires_credentials_file_and_renders_conditional_switch(
+    tmp_path: Path,
+) -> None:
+    home, user_home = tmp_path / "host", tmp_path / "user"
+    agents = user_home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    home.mkdir()
+    _write_config(home, _deploy(tmp_path, embedding=True))
+    for kind in ("embeddinggemma", "memory-indexer", "memory-search"):
+        _ = (agents / f"io.meiva.host.mini.sidecar.{kind}.plist").write_text(
+            "<plist/>", encoding="utf-8"
         )
-    )
-    browser_plist = agents / "io.meiva.host.mini.sidecar.browser.plist"
-    _ = browser_plist.write_bytes(
-        plistlib.dumps(
-            {
-                "Label": browser_plist.stem,
-                "ProgramArguments": [
-                    "/usr/bin/browser-unit",
-                ],
-            }
-        )
-    )
     out = tmp_path / "staged.plist"
-    _ = run_host_preflight(home, out, user_home=user_home)
-    assert out.is_file()
-    memory_plist = agents / "io.meiva.host.mini.sidecar.memory-indexer.plist"
-    _ = memory_plist.write_bytes(plistlib.dumps({"Label": memory_plist.stem}))
-    with pytest.raises(ValueError, match="credentials_file"):
-        _ = run_host_preflight(home, tmp_path / "staged-2.plist", user_home=user_home)
+    with pytest.raises(ValueError, match=r"credentials file named by host\.json does not exist"):
+        _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+
+    _credentials(home, text="MEIVA_EMBEDDINGGEMMA_API_KEY=secret\n")
+    report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+    assert report["units"] == ["host", "embeddinggemma", "memory-indexer", "memory-search"]
+
+    _credentials(home, text="GEMINI_API_KEY=secret\n")
+    _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+
+
+def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path: Path) -> None:
+    home, user_home = tmp_path / "host", tmp_path / "user"
+    agents = user_home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    home.mkdir()
+    _credentials(home)
+    _write_config(home, _deploy(tmp_path))
+    _ = (agents / "io.meiva.host.mini.sidecar.embeddinggemma.plist").write_text(
+        "<plist/>", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match=r"deploy\.sidecars\.embeddinggemma"):
+        _ = run_host_preflight(
+            home, tmp_path / "staged.plist", user_home=user_home, uid=os.geteuid()
+        )
+
+    missing = tmp_path / "missing-python"
+    document = _deploy(tmp_path).model_dump(mode="json")
+    document["python_bin"] = str(missing)
+    _ = (home / "host.json").write_text(
+        json.dumps(
+            {
+                "node": "mini",
+                "cluster": "c",
+                "port": 8280,
+                "local_token_file": str(home / "local-token"),
+                "credentials_file": "credentials",
+                "deploy": document,
+            }
+        ),
+        encoding="utf-8",
+    )
+    _ = (agents / "io.meiva.host.mini.sidecar.embeddinggemma.plist").unlink()
+    with pytest.raises(ValueError, match="not an executable file"):
+        _ = run_host_preflight(
+            home, tmp_path / "staged.plist", user_home=user_home, uid=os.geteuid()
+        )
+
+
+def _program_arguments_for_test(raw: bytes) -> list[str]:
+    return TypeAdapter(list[str]).validate_python(
+        _OBJ.validate_python(plistlib.loads(raw))["ProgramArguments"]
+    )
+
+
+def _module_arguments_for_test(raw: bytes) -> list[str]:
+    args = _program_arguments_for_test(raw)
+    return args[args.index("--") + 1 :]
+
+
+def _render_context(tmp_path: Path):
+    from base.host.credentials import HostCredentials
+    from services.agent_runner.host_deploy.plist import make_unit_context
+
+    home = tmp_path / "host"
+    home.mkdir(parents=True, exist_ok=True)
+    credentials = home / "credentials"
+    _ = credentials.write_text(
+        "MEIVA_EMBEDDINGGEMMA_API_KEY=fixture-secret\nGEMINI_API_KEY=fixture-secret\n",
+        encoding="utf-8",
+    )
+    credentials.chmod(0o600)
+    return make_unit_context(
+        host_home=home,
+        user_home=tmp_path / "user",
+        config_path=home / "host.json",
+        node="mini",
+        deploy=_deploy(tmp_path, embedding=True).model_copy(
+            update={"web_label": "io.meiva.web.mini"}
+        ),
+        agents_dir=tmp_path / "agents",
+        credentials_file=credentials,
+        credentials=HostCredentials(
+            {"MEIVA_EMBEDDINGGEMMA_API_KEY": "fixture-secret", "GEMINI_API_KEY": "fixture-secret"}
+        ),
+        memory_search_uri="http://127.0.0.1:19531",
+    )
+
+
+def test_every_rendered_unit_argv_parses_with_its_real_daemon_parser(tmp_path: Path) -> None:
+    import argparse
+    import os
+
+    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
+    from services.agent_runner.pty_sessions.daemon import parse_args as parse_pty_args
+    from services.derived.embeddinggemma.config import parse_args as parse_gemma_args
+    from services.derived.memory_indexer.cli import parse_explicit_launch
+    from services.derived.memory_search.cli import parse_explicit_config
+    from services.desktop.browser.daemon import parse_args as parse_browser_args
+    from services.desktop.computer.mcp_daemon import parse_args as parse_computer_args
+
+    context = _render_context(tmp_path)
+    host_args = _program_arguments_for_test(render_unit_content("host", context))
+    _ = build_arg_parser(exit_on_error=False).parse_args(host_args[2:])
+    web_args = _program_arguments_for_test(render_unit_content("web", context))
+    from scripts.host_ops.host_deploy.web_entry import build_parser as build_web_parser
+
+    _ = build_web_parser().parse_args(web_args[2:])
+    _ = parse_browser_args(_module_arguments_for_test(render_unit_content("browser", context)))
+    _ = parse_computer_args(
+        _module_arguments_for_test(render_unit_content("computer-mcp", context))
+    )
+    _ = parse_pty_args(_module_arguments_for_test(render_unit_content("pty-sessions", context)))
+    gemma = _module_arguments_for_test(render_unit_content("embeddinggemma", context))
+    parsed_gemma = parse_gemma_args(gemma)
+    assert parsed_gemma.require_api_key is True
+    indexer = _module_arguments_for_test(render_unit_content("memory-indexer", context))
+    parsed_indexer = parse_explicit_launch(
+        indexer, default_home=context.meiva_home, uid=os.geteuid()
+    )
+    assert parsed_indexer.inputs.embeddinggemma_config is not None
+    search = _module_arguments_for_test(render_unit_content("memory-search", context))
+    parsed_search = parse_explicit_config(search, default_home=context.meiva_home)
+    assert parsed_search.embedding_revision == "0" * 64
+
+    with pytest.raises((SystemExit, argparse.ArgumentError, ValueError)):
+        _ = parse_browser_args([])
+    with pytest.raises((SystemExit, argparse.ArgumentError, ValueError)):
+        _ = parse_explicit_config(["--port", "0"], default_home=context.meiva_home)

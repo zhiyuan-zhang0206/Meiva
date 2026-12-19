@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
+import pytest
 from pydantic import BaseModel
 
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.memory import (
@@ -27,13 +28,11 @@ _MODEL = "gemma"
 _ENDPOINT = "http://127.0.0.1:9/v1/embeddings"
 
 
-def _env(**extra: str) -> dict[str, str]:
-    return {
-        "MEIVA_EMBEDDINGGEMMA_ENDPOINT": _ENDPOINT,
-        "MEIVA_EMBEDDINGGEMMA_MODEL": _MODEL,
-        "MEIVA_EMBEDDINGGEMMA_REVISION": _REVISION,
-        **extra,
-    }
+def _locator(**overrides: str | None):
+    values = {"endpoint": _ENDPOINT, "model": _MODEL, "revision": _REVISION, **overrides}
+    return embedding_locator(
+        endpoint=values["endpoint"], model=values["model"], revision=values["revision"]
+    )
 
 
 def _notes(tmp_path: Path) -> Path:
@@ -80,18 +79,14 @@ def _semantic(transport: httpx.MockTransport) -> SemanticMemory:
 
 def test_no_embedding_configuration_disables_semantic_recall() -> None:
     assert semantic_memory(None, locator=None) is None
-    assert embedding_locator({}) is None
-    assert embedding_locator({"MEIVA_EMBEDDINGGEMMA_ENDPOINT": _ENDPOINT}) is None
-    assert (
-        semantic_memory(
-            None, locator=embedding_locator(_env(MEIVA_EMBEDDINGGEMMA_REVISION="short"))
-        )
-        is None
-    )
+    assert embedding_locator(endpoint=None, model=None, revision=None) is None
+    with pytest.raises(ValueError, match="together"):
+        _ = embedding_locator(endpoint=_ENDPOINT, model=None, revision=None)
+    assert semantic_memory(None, locator=_locator(revision="short")) is None
 
 
 def test_service_address_prefers_config_then_the_local_default() -> None:
-    locator = embedding_locator(_env())
+    locator = _locator()
     assert semantic_memory("http://h:1", locator=locator) == semantic_memory(
         "http://h:1", locator=locator
     )
@@ -104,7 +99,6 @@ def test_service_address_prefers_config_then_the_local_default() -> None:
 def test_host_launch_environment_locator_and_host_json_uri_enable_semantic_recall(
     tmp_path: Path,
 ) -> None:
-    launch_env = _env(MEIVA_EMBEDDINGGEMMA_API_KEY="secret-fixture")
     host = HostConfig(
         node="mini",
         cluster="cluster",
@@ -115,7 +109,7 @@ def test_host_launch_environment_locator_and_host_json_uri_enable_semantic_recal
     )
     memory = semantic_memory(
         host.memory_search_uri,
-        locator=embedding_locator(launch_env),
+        locator=_locator(),
         api_key="secret-fixture",
     )
     assert memory == SemanticMemory(

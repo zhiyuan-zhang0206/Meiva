@@ -15,7 +15,12 @@ from pydantic import TypeAdapter
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import AntigravityServer, wait_for_antigravity_server
 from services.agent_runner.host_deploy.plist import discover_bridge_labels
-from services.external_bridge.cli import BridgeCliContext, build_parser, run_cli
+from services.external_bridge.cli import (
+    BridgeCliContext,
+    build_parser,
+    make_token_provider,
+    run_cli,
+)
 
 _OBJ = TypeAdapter(dict[str, object])
 _CASCADE = "fixture-cascade"
@@ -246,17 +251,58 @@ def test_installed_bridge_unit_uses_the_release_entrypoint_and_paired_args(tmp_p
     ]
     assert program[7:] == bridge_args
     assert object_of(getattr, build_parser().parse_args(program[7:]), "agent_uuid") == agent
-    assert payload["KeepAlive"] is True and payload["RunAtLoad"] is True
+    assert (payload["KeepAlive"], payload["RunAtLoad"], payload["ThrottleInterval"]) == (
+        True,
+        True,
+        5,
+    )
+    environment = TypeAdapter(dict[str, str]).validate_python(payload["EnvironmentVariables"])
+    assert environment["HOME"] == str(tmp_path.resolve())
+    assert environment["MEIVA_NODE_HOME"] == str(home.resolve())
+    assert environment["MEIVA_HOME"] == str((tmp_path / ".meiva").resolve())
+    assert environment["PYTHONUNBUFFERED"] == "1"
+    assert "PATH" in environment
     assert discover_bridge_labels(agents_dir, home, default_home=home) == (label,)
     assert (state / "logs").is_dir()
 
+
+def test_installed_bridge_unit_uses_host_home_from_env(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    entry = home / "bin" / "node_entry.py"
+    entry.parent.mkdir(parents=True)
+    entry.touch()
+    python = Path("/opt/meiva/toolchain/bin/python3")
+    agent = "0190a000-0000-7000-8000-000000000001"
+    bearer, pairing, state = (tmp_path / name for name in ("bearer", "pairing", "sender"))
+    bridge_args = [
+        "--mcp-url",
+        "https://mcp.example.test/mcp",
+        "--token-file",
+        str(bearer),
+        "--agent-uuid",
+        agent,
+        "--binding-id",
+        _BINDING,
+        "--pairing-file",
+        str(pairing),
+        "--session-id",
+        _CASCADE,
+        "--state-dir",
+        str(state),
+    ]
     env_options = BridgeCliContext(
         environ={"MEIVA_NODE_HOME": str(home)},
         home_dir=tmp_path,
         python_executable=python,
     )
     assert run_cli([*bridge_args, "--install-launchd", "19"], ctx=env_options) == 0
-    env_plist = agents_dir / "io.meiva.bridge.antigravity.19.plist"
+    env_plist = tmp_path / "Library" / "LaunchAgents" / "io.meiva.bridge.antigravity.19.plist"
     env_payload = _OBJ.validate_python(object_of(plistlib.loads, env_plist.read_bytes()))
     env_program = TypeAdapter(list[str]).validate_python(env_payload["ProgramArguments"])
     assert env_program[:5] == [str(python), str(entry), "--home", str(home.resolve()), "--module"]
+
+
+def test_bridge_auth_requires_an_explicit_token_and_ignores_the_environment() -> None:
+    with pytest.raises(ValueError, match="--token-file or --token"):
+        _ = make_token_provider(None, None)
+    assert make_token_provider(None, "literal")() == "literal"

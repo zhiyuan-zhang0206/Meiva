@@ -192,6 +192,7 @@ def _build(
         if deploy_cfg.node_bin is None or deploy_cfg.pnpm_bin is None:
             raise ValueError("web deployment requires node_bin and pnpm_bin in deploy config")
         pnpm_bin, node_bin = deploy_cfg.pnpm_bin, deploy_cfg.node_bin
+        meiva_home = deploy_cfg.meiva_home_for(user_home=user_home.resolve())
         with recorder.stage("pnpm_install") as meta:
             hit = ensure_shared_node_modules(
                 layout.host_home,
@@ -202,6 +203,7 @@ def _build(
                 pnpm_store_path=deploy_cfg.pnpm_store_path,
                 extra_path=deploy_cfg.extra_path,
                 user_home=user_home,
+                meiva_home=meiva_home,
                 gateway_port=deploy_cfg.browser_port,
             )
             meta["cache_hit"] = hit
@@ -217,6 +219,7 @@ def _build(
                 node_bin=node_bin,
                 extra_path=deploy_cfg.extra_path,
                 user_home=user_home,
+                meiva_home=meiva_home,
                 gateway_port=deploy_cfg.browser_port,
                 single_origin=deploy_cfg.single_origin,
             )

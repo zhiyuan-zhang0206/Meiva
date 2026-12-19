@@ -10,6 +10,8 @@ from typing import Protocol
 
 from base.host.host_bootstrap import host_config_path
 
+from .config import LocalDeployConfig
+
 _NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -152,6 +154,8 @@ class ActivateSpec:
     extra_path: str | None = None
     node_bin: str | None = None
     credentials_file: str | None = None
+    deploy: LocalDeployConfig | None = None
+    memory_search_uri: str | None = None
 
 
 def validate_node_name(node_name: str) -> str:

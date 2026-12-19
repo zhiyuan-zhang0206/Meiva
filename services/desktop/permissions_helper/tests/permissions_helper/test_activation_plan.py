@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+from pydantic import TypeAdapter
 
 from services.desktop.permissions_helper import activation_plan as plan
 
@@ -70,14 +73,17 @@ def test_the_plist_pins_the_binary_the_socket_and_a_restart_on_failure() -> None
         log="/logs/permissions-helper.log",
         socket="/run/permissions-helper.1.sock",
         run_dir="/run/permissions-helper",
+        user_home=Path("/Users/fixture"),
     )
 
     assert result["Label"] == "com.meiva.permissions-helper.x"
     assert result["ProgramArguments"] == ["/h/Contents/MacOS/MeivaPermissionsHelper"]
-    assert result["EnvironmentVariables"] == {
-        "MEIVA_PERMISSIONS_HELPER_SOCKET": "/run/permissions-helper.1.sock",
-        "MEIVA_PERMISSIONS_HELPER_RUN_DIR": "/run/permissions-helper",
-    }
+    environment = TypeAdapter(dict[str, str]).validate_python(result["EnvironmentVariables"])
+    assert environment["MEIVA_PERMISSIONS_HELPER_SOCKET"] == "/run/permissions-helper.1.sock"
+    assert environment["MEIVA_PERMISSIONS_HELPER_RUN_DIR"] == "/run/permissions-helper"
+    assert environment["HOME"] == "/Users/fixture"
+    assert environment["MEIVA_NODE_HOME"] == "/Users/fixture/.meiva/host"
+    assert environment["MEIVA_HOME"] == "/Users/fixture/.meiva"
     assert result["KeepAlive"] == {"SuccessfulExit": False}
     assert (
         result["StandardOutPath"] == result["StandardErrorPath"] == "/logs/permissions-helper.log"

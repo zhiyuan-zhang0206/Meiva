@@ -21,6 +21,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
+from base.host.env import process_lifecycle as _process_lifecycle
 from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
@@ -47,9 +48,7 @@ from base.host.env.process_lifecycle import (
     Group,
     HostDeath,
     Lifecycle,
-    ProcessKind,
     RestartOwner,
-    SidecarKind,
     SpawnPlan,
     StdioTarget,
     StopPlan,
@@ -85,10 +84,8 @@ __all__ = [
     "HostDeath",
     "Lifecycle",
     "ProcessHomes",
-    "ProcessKind",
     "ProcessRecipe",
     "RestartOwner",
-    "SidecarKind",
     "SpawnPlan",
     "StdioTarget",
     "StopPlan",
@@ -345,9 +342,9 @@ _BASE_RECIPE = ProcessRecipe(
     meiva_home_env=MEIVA_HOME_ENV,
 )
 
-PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
+PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] = MappingProxyType(
     {
-        ProcessKind.HOST: ProcessRecipe(
+        _process_lifecycle.ProcessKind.HOST: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
             launch_facts=(LaunchFact(HOST_NAME_ENV),),
@@ -355,16 +352,16 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             credential_source=CredentialSourceKind.HOST_FILE,
         ),
-        ProcessKind.DEPLOY: ProcessRecipe(
+        _process_lifecycle.ProcessKind.DEPLOY: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
             launch_facts=(LaunchFact("PYTHONPATH", _PATH_LIST_FACT),),
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
-        ProcessKind.DEPLOY_CHILD: _DEPLOY_CHILD_RECIPE,
-        ProcessKind.DEPLOY_DETACHED: _DEPLOY_CHILD_RECIPE,
-        ProcessKind.MEIVA_HARNESS: ProcessRecipe(
+        _process_lifecycle.ProcessKind.DEPLOY_CHILD: _DEPLOY_CHILD_RECIPE,
+        _process_lifecycle.ProcessKind.DEPLOY_DETACHED: _DEPLOY_CHILD_RECIPE,
+        _process_lifecycle.ProcessKind.MEIVA_HARNESS: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
             launch_facts=(
@@ -376,7 +373,7 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             credential_source=CredentialSourceKind.HOST_FILE,
         ),
-        ProcessKind.EXEC_CHILD: ProcessRecipe(
+        _process_lifecycle.ProcessKind.EXEC_CHILD: ProcessRecipe(
             os_keys=_BASE | frozenset({"VIRTUAL_ENV"}),
             path_mode=PathMode.UNCHANGED,
             launch_facts=(
@@ -390,7 +387,7 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             credential_source=CredentialSourceKind.HOST_FILE,
         ),
-        ProcessKind.SDK_PROCESS: ProcessRecipe(
+        _process_lifecycle.ProcessKind.SDK_PROCESS: ProcessRecipe(
             os_keys=_EXTERNAL,
             path_mode=PathMode.UNCHANGED,
             launch_facts=_TOOL_FACTS,
@@ -398,7 +395,7 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             credential_source=CredentialSourceKind.HOST_FILE,
         ),
-        ProcessKind.EXTERNAL_CLI: ProcessRecipe(
+        _process_lifecycle.ProcessKind.EXTERNAL_CLI: ProcessRecipe(
             os_keys=_EXTERNAL,
             path_mode=PathMode.HARNESS_CHILD,
             launch_facts=(*_TOOL_FACTS, *_AGY_RUNTIME_FACTS),
@@ -406,9 +403,9 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             agent_auth_env=AGENT_AUTH_ENV,
         ),
-        ProcessKind.EXTERNAL_PROBE: _EXTERNAL_PROBE_RECIPE,
-        ProcessKind.SCHEDULE_JOB: _EXTERNAL_PROBE_RECIPE,
-        ProcessKind.SCHEDULE: ProcessRecipe(
+        _process_lifecycle.ProcessKind.EXTERNAL_PROBE: _EXTERNAL_PROBE_RECIPE,
+        _process_lifecycle.ProcessKind.SCHEDULE_JOB: _EXTERNAL_PROBE_RECIPE,
+        _process_lifecycle.ProcessKind.SCHEDULE: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
             launch_facts=(
@@ -423,7 +420,7 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             credential_source=CredentialSourceKind.HOST_FILE,
         ),
-        ProcessKind.AGENT_SHELL: ProcessRecipe(
+        _process_lifecycle.ProcessKind.AGENT_SHELL: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.HARNESS_CHILD,
             launch_facts=(
@@ -440,7 +437,7 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             credential_source=CredentialSourceKind.HOST_FILE,
         ),
-        ProcessKind.WEB: ProcessRecipe(
+        _process_lifecycle.ProcessKind.WEB: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNIT,
             launch_facts=(
@@ -451,13 +448,13 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             fixed_env=(("NODE_ENV", "production"), ("NEXT_TELEMETRY_DISABLED", "1")),
         ),
-        ProcessKind.SIDECAR: ProcessRecipe(
+        _process_lifecycle.ProcessKind.SIDECAR: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNIT,
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
-        ProcessKind.PERMISSIONS_HELPER: ProcessRecipe(
+        _process_lifecycle.ProcessKind.PERMISSIONS_HELPER: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNIT,
             launch_facts=(
@@ -467,34 +464,34 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
-        ProcessKind.MCP_DAEMON: ProcessRecipe(
+        _process_lifecycle.ProcessKind.MCP_DAEMON: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
             credential_source=CredentialSourceKind.HOST_FILE,
         ),
-        ProcessKind.MCP_WRAPPER: ProcessRecipe(
+        _process_lifecycle.ProcessKind.MCP_WRAPPER: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
             launch_facts=_TOOL_FACTS,
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
-        ProcessKind.HELPER_CHILD: _BASE_RECIPE,
-        ProcessKind.MCP_CHILD: _BASE_RECIPE,
-        ProcessKind.EXTERNAL_BRIDGE: ProcessRecipe(
+        _process_lifecycle.ProcessKind.HELPER_CHILD: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.MCP_CHILD: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.EXTERNAL_BRIDGE: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNIT,
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
             fixed_env=(("PYTHONUNBUFFERED", "1"),),
         ),
-        ProcessKind.TOOL: _BASE_RECIPE,
-        ProcessKind.CHROME: _BASE_RECIPE,
-        ProcessKind.BROWSER_COMPANION: _BASE_RECIPE,
-        ProcessKind.SSH_TUNNEL: _BASE_RECIPE,
-        ProcessKind.DESKTOP: ProcessRecipe(
+        _process_lifecycle.ProcessKind.TOOL: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.CHROME: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.BROWSER_COMPANION: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.SSH_TUNNEL: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.DESKTOP: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
             host_home_env=HOST_HOME_ENV,
@@ -503,12 +500,14 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
     }
 )
 
-_SIDECAR_CREDENTIALS: Final[Mapping[SidecarKind, CredentialSourceKind]] = MappingProxyType(
-    {
-        SidecarKind.EMBEDDINGGEMMA: CredentialSourceKind.ARGV_PATH,
-        SidecarKind.MEMORY_INDEXER: CredentialSourceKind.ARGV_PATH,
-        SidecarKind.MEMORY_SEARCH: CredentialSourceKind.ARGV_PATH,
-    }
+_SIDECAR_CREDENTIALS: Final[Mapping[_process_lifecycle.SidecarKind, CredentialSourceKind]] = (
+    MappingProxyType(
+        {
+            _process_lifecycle.SidecarKind.EMBEDDINGGEMMA: CredentialSourceKind.ARGV_PATH,
+            _process_lifecycle.SidecarKind.MEMORY_INDEXER: CredentialSourceKind.ARGV_PATH,
+            _process_lifecycle.SidecarKind.MEMORY_SEARCH: CredentialSourceKind.ARGV_PATH,
+        }
+    )
 )
 
 
@@ -562,28 +561,28 @@ def _external_harness_rule(harness: object) -> AgentAuthEnv:
 
 
 def _recipe_for(
-    kind: ProcessKind | str, *, harness: object, sidecar: object
+    kind: _process_lifecycle.ProcessKind | str, *, harness: object, sidecar: object
 ) -> tuple[ProcessRecipe, AgentAuthEnv | None]:
-    if isinstance(kind, ProcessKind):
+    if isinstance(kind, _process_lifecycle.ProcessKind):
         resolved = kind
     else:
         try:
-            resolved = ProcessKind(kind)
+            resolved = _process_lifecycle.ProcessKind(kind)
         except ValueError:
             raise ValueError(f"unknown process kind: {kind!r}") from None
     recipe = PROCESS_RECIPES[resolved]
     external = resolved in (
-        ProcessKind.EXTERNAL_CLI,
-        ProcessKind.EXTERNAL_PROBE,
-        ProcessKind.SCHEDULE_JOB,
+        _process_lifecycle.ProcessKind.EXTERNAL_CLI,
+        _process_lifecycle.ProcessKind.EXTERNAL_PROBE,
+        _process_lifecycle.ProcessKind.SCHEDULE_JOB,
     )
     rule = _resolve_harness(harness, required=external)
     if not external and harness is not None:
         raise ValueError(
             f"harness applies only to external CLI/probe recipes, not {resolved.value}"
         )
-    if resolved is ProcessKind.SIDECAR:
-        if not isinstance(sidecar, SidecarKind):
+    if resolved is _process_lifecycle.ProcessKind.SIDECAR:
+        if not isinstance(sidecar, _process_lifecycle.SidecarKind):
             raise ValueError(f"sidecar recipe requires a known sidecar kind, got {sidecar!r}")
         overrides = _SIDECAR_CREDENTIALS.get(sidecar)
         if overrides is not None:
@@ -603,7 +602,10 @@ def _recipe_for(
 
 
 def _path_value(
-    kind: ProcessKind, mode: PathMode, environ: Mapping[str, str], user_home: Path
+    kind: _process_lifecycle.ProcessKind,
+    mode: PathMode,
+    environ: Mapping[str, str],
+    user_home: Path,
 ) -> str | None:
     inherited = environ.get("PATH")
     if mode is PathMode.UNCHANGED:
@@ -622,13 +624,13 @@ def _path_value(
 
 
 def process_environment(
-    kind: ProcessKind,
+    kind: _process_lifecycle.ProcessKind,
     *,
     environ: Mapping[str, str],
     homes: ProcessHomes,
     launch_facts: Mapping[str, str] | None = None,
     harness: str | None = None,
-    sidecar: SidecarKind | None = None,
+    sidecar: _process_lifecycle.SidecarKind | None = None,
 ) -> dict[str, str]:
     """Build the closed environment for one process kind.
 
@@ -648,7 +650,7 @@ def process_environment(
 
 
 def _validated_launch_facts(
-    kind: ProcessKind,
+    kind: _process_lifecycle.ProcessKind,
     recipe: ProcessRecipe,
     launch_facts: Mapping[str, str] | None,
 ) -> dict[str, str]:
@@ -664,7 +666,7 @@ def _validated_launch_facts(
 
 
 def _environment_base(
-    kind: ProcessKind,
+    kind: _process_lifecycle.ProcessKind,
     recipe: ProcessRecipe,
     environ: Mapping[str, str],
     homes: ProcessHomes,
@@ -691,7 +693,7 @@ def _environment_base(
 
 
 def _assemble(
-    kind: ProcessKind,
+    kind: _process_lifecycle.ProcessKind,
     recipe: ProcessRecipe,
     *,
     environ: Mapping[str, str],
@@ -719,9 +721,9 @@ def external_cli_base_environment(
     `agent_auth_env` table is part of the recipe. This helper exists so a host can hold one shared
     OS/home view for all external CLIs and probes while the auth closure stays per harness.
     """
-    recipe = PROCESS_RECIPES[ProcessKind.EXTERNAL_CLI]
+    recipe = PROCESS_RECIPES[_process_lifecycle.ProcessKind.EXTERNAL_CLI]
     return _assemble(
-        ProcessKind.EXTERNAL_CLI,
+        _process_lifecycle.ProcessKind.EXTERNAL_CLI,
         recipe,
         environ=environ,
         homes=homes,
@@ -730,12 +732,12 @@ def external_cli_base_environment(
 
 
 def with_launch_facts(
-    kind: ProcessKind,
+    kind: _process_lifecycle.ProcessKind,
     environment: Mapping[str, str],
     launch_facts: Mapping[str, str],
     *,
     harness: str | None = None,
-    sidecar: SidecarKind | None = None,
+    sidecar: _process_lifecycle.SidecarKind | None = None,
 ) -> dict[str, str]:
     """Add already-declared launch facts to a table-built environment.
 
@@ -798,7 +800,7 @@ def probe_environment(
 ) -> dict[str, str]:
     """Build and close one external probe's environment from the launcher's environment."""
     recipe = process_environment(
-        ProcessKind.EXTERNAL_PROBE,
+        _process_lifecycle.ProcessKind.EXTERNAL_PROBE,
         environ=environ,
         homes=homes,
         launch_facts={},

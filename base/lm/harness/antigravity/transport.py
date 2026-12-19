@@ -12,7 +12,8 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.harness_binaries import resolve_harness_binary
-from base.host.env.processes import ProcessKind, with_launch_facts
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import with_launch_facts
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,

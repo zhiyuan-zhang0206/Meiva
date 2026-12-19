@@ -28,16 +28,6 @@ from .node_deploy import NodeDeployer, activate_prepared_release, build_default_
 from .plist import run_host_preflight
 
 
-def _parse_env_items(items: Sequence[str]) -> dict[str, str]:
-    parsed: dict[str, str] = {}
-    for item in items:
-        key, sep, value = item.partition("=")
-        if not sep or not key:
-            raise ValueError(f"Expected KEY=VALUE for --env, got: {item!r}")
-        parsed[key] = value
-    return parsed
-
-
 def _emit_deploy_result(res: DeployResult) -> None:
     _ = sys.stdout.write(json.dumps(asdict(res), indent=2) + "\n")
 
@@ -62,19 +52,6 @@ def _register_host_commands(
 ) -> None:
     host_parser = subparsers.add_parser("host", help="Stage or activate agent-host.")
     host_sub = host_parser.add_subparsers(dest="subcommand", required=True)
-
-    render = host_sub.add_parser("render-plist")
-    _add_host_flags(render, default_home)
-    _ = render.add_argument(
-        "--entry-script", type=Path, default=Path(__file__).with_name("node_entry.py")
-    )
-    _ = render.add_argument("--python-bin", type=Path, default=None)
-    _ = render.add_argument("--meiva-home", type=Path, default=None)
-    _ = render.add_argument(
-        "--extra-path", default="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-    )
-    _ = render.add_argument("--env", dest="env_items", action="append", default=[])
-    _ = render.add_argument("--extra-arg", dest="extra_args", action="append", default=[])
 
     stage = host_sub.add_parser("stage")
     _add_host_flags(stage, default_home)
@@ -182,13 +159,6 @@ class _CliArgs(argparse.Namespace):
     browser_port: int | None
     label: str | None
     node_name: str | None
-    entry_script: Path
-    python_bin: Path | None
-    node_bin: Path | None
-    meiva_home: Path | None
-    extra_path: str
-    env_items: list[str]
-    extra_args: list[str]
     source: Path
     release: str | None
     sha: str | None
@@ -228,7 +198,7 @@ def _run_host_command(args: _CliArgs, user_home: Path, argv: Sequence[str]) -> i
         return _run_token_file_command(args)
     if args.subcommand == "preflight":
         try:
-            report = run_host_preflight(args.home, args.out, user_home=user_home)
+            report = run_host_preflight(args.home, args.out, user_home=user_home, uid=os.geteuid())
         except (ValueError, RuntimeError) as exc:
             # Prepare reports the last line as its failure.
             _ = sys.stderr.write(f"{exc}\n")
@@ -244,18 +214,6 @@ def _run_host_command(args: _CliArgs, user_home: Path, argv: Sequence[str]) -> i
         label=args.label,
         node_name=args.node_name,
     )
-    if args.subcommand == "render-plist":
-        _ = sys.stdout.buffer.write(
-            deployer.render_plist(
-                entry_script=args.entry_script,
-                python_bin=args.python_bin,
-                meiva_home=args.meiva_home,
-                extra_path=args.extra_path,
-                extra_env=_parse_env_items(args.env_items),
-                extra_args=args.extra_args,
-            )
-        )
-        return 0
     if args.subcommand == "prune":
         _emit_prune_result(deployer.prune(keep=args.keep, dry_run=not args.apply))
         return 0

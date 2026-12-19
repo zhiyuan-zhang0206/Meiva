@@ -107,6 +107,7 @@ def test_host_json_token_and_deploy_browser_port_are_used(tmp_path: Path) -> Non
                     "uv_bin": "/usr/local/bin/uv",
                     "host_label": "com.meiva.agent-host",
                     "browser_port": 9123,
+                    "host": {"browser_session_db": str(host_home / "state" / "sessions.sqlite3")},
                 },
             }
         ),

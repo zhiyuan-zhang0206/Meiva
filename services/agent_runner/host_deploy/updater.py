@@ -12,10 +12,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, Literal, overload
+from typing import Literal, overload
 
 from pydantic import TypeAdapter, ValidationError
 
+from base.host.credentials import NO_CREDENTIALS, read_credentials_file
 from base.host.net.peer_exchange import (
     HostQuiesceReply,
     HostQuiesceRequest,
@@ -66,10 +67,6 @@ from .node_deploy import (
     HttpPost,
     count_running_turns,
     default_http_post,
-    host_plist_path,
-    read_configured_credentials_file,
-    read_configured_deploy,
-    read_configured_node,
     read_local_token,
 )
 from .plist import (
@@ -78,7 +75,9 @@ from .plist import (
     UnitSpecContext,
     discover_bridge_labels,
     discover_installed_services,
+    make_unit_context,
     render_unit_spec,
+    selected_unit_kinds,
 )
 from .release_build import ImmutableOciRelease
 
@@ -92,7 +91,6 @@ _RELOAD_EXIT_TIMEOUT_S = 60.0
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
-_FALLBACK_PYTHON_BIN: Final[Path] = Path("/usr/bin/python3")
 
 
 @overload
@@ -225,57 +223,43 @@ class _Activation:
         installed.update((label, label) for label in bridges)
         return installed
 
-    def derived_host_plist(self) -> bytes | None:
-        """The host plist prepare derived with this release (`host preflight`), when there is one."""
-        path = host_plist_path(self.layout, self.spec.release_id)
-        return path.read_bytes() if path.is_file() else None
-
     def _replace(self, path: Path, data: bytes, *, mode: int) -> None:
         if path.is_file() and path.read_bytes() == data:
             return
         write_bytes_atomic(path, data, mode=mode)
 
-    def _unit_context(self, host_plist: bytes | None, installed: dict[str, str]) -> UnitSpecContext:
+    def _unit_context(self, installed: dict[str, str]) -> UnitSpecContext:
+        del installed
         spec = self.spec
+        deploy = spec.deploy
+        if deploy is None:
+            raise ValueError("activation spec has no typed deploy configuration")
         home = Path(spec.host_home).resolve()
         config_path = Path(spec.config_path).resolve()
-        deploy = read_configured_deploy(config_path)
-        node = spec.node_name or read_configured_node(config_path) or ""
-        python_value = spec.python_bin or (str(deploy.python_bin) if deploy is not None else None)
-        extra_path = spec.extra_path or (
-            deploy.extra_path if deploy is not None else DEFAULT_EXTRA_PATH
-        )
-        node_bin_value = spec.node_bin or (
-            str(deploy.node_bin) if deploy is not None and deploy.node_bin is not None else None
-        )
-        credentials_value = spec.credentials_file or read_configured_credentials_file(
-            config_path, home=home
-        )
-        return UnitSpecContext(
+        user_home = Path(spec.user_home).resolve()
+        node = spec.node_name.strip()
+        if not node:
+            raise ValueError("activation spec has no node name")
+        credentials = NO_CREDENTIALS
+        credentials_file: Path | None = None
+        if spec.credentials_file is not None:
+            credentials_file = Path(spec.credentials_file).resolve()
+            credentials = read_credentials_file(credentials_file, uid=spec.uid)
+        return make_unit_context(
             host_home=home,
-            user_home=Path(spec.user_home).resolve(),
+            user_home=user_home,
             config_path=config_path,
             node=node,
-            host_label=spec.host_label,
-            python_bin=Path(python_value) if python_value else _FALLBACK_PYTHON_BIN,
+            deploy=deploy,
             agents_dir=self.agents_dir(),
-            web_label=installed.get("web", spec.web_label),
-            web_port=spec.web_port,
-            browser_port=spec.browser_port,
-            node_bin=Path(node_bin_value) if node_bin_value else None,
-            extra_path=extra_path,
-            credentials_file=Path(credentials_value) if credentials_value else None,
-            host_plist=host_plist,
+            credentials_file=credentials_file,
+            credentials=credentials,
+            memory_search_uri=spec.memory_search_uri,
         )
 
-    def _rendered_units(
-        self, installed: dict[str, str], host_plist: bytes | None
-    ) -> tuple[UnitSpec, ...]:
-        context = self._unit_context(host_plist, installed)
-        kinds = ["host"]
-        if "web" in installed:
-            kinds.append("web")
-        kinds.extend(kind for kind in SIDECAR_MODULES if kind in installed)
+    def _rendered_units(self, installed: dict[str, str]) -> tuple[UnitSpec, ...]:
+        context = self._unit_context(installed)
+        kinds = selected_unit_kinds(context)
         return tuple(render_unit_spec(kind, context, uid=self.spec.uid) for kind in kinds)
 
     def install_units(self, release_dir: Path, units: Sequence[UnitSpec]) -> None:
@@ -513,10 +497,9 @@ class _Activation:
             raise FileNotFoundError(f"Staged release not found: {release_dir}")
         prior = read_symlink_target(layout.current_link)
         installed = self.installed()
-        host_plist = self.derived_host_plist()
-        if host_plist is not None:
+        if "host" in installed:
             self.host_plist = self.agents_dir() / f"{spec.host_label}.plist"
-        units = self._rendered_units(installed, host_plist)
+        units = self._rendered_units(installed)
         extra = self.plan_diff(prior)
         self.stop_admitting()
         if prior is not None and prior != release_dir:
@@ -648,7 +631,9 @@ def load_activate_spec(spec_path: Path) -> ActivateSpec:
 
 
 def write_activate_spec(spec_path: Path, spec: ActivateSpec) -> None:
-    write_text_atomic(spec_path, json.dumps(asdict(spec), indent=2) + "\n", mode=0o600)
+    _ = write_text_atomic(
+        spec_path, _ACTIVATE_SPEC_ADAPTER.dump_json(spec).decode("utf-8") + "\n", mode=0o600
+    )
 
 
 class _UpdaterArgs(argparse.Namespace):

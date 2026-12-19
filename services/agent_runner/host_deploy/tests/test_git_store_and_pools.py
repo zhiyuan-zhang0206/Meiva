@@ -8,13 +8,23 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from base.host.credentials import NO_CREDENTIALS, HostCredentials
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import git_store, shared_pools
+from services.agent_runner.host_deploy.config import (
+    EmbeddingDeployConfig,
+    HostUnitConfig,
+    LocalDeployConfig,
+    SidecarsConfig,
+)
 from services.agent_runner.host_deploy.plist import (
     SIDECAR_MODULES,
     UnitSpecContext,
+    deploy_plist_label,
     discover_bridge_labels,
     discover_installed_services,
+    make_unit_context,
+    render_deploy_plist,
     render_unit_content,
     render_unit_spec,
     sidecar_plist_label,
@@ -164,11 +174,31 @@ def test_pools_hit_miss_server_file_rewrite_and_gc(tmp_path: Path) -> None:
     calls: list[str] = []
     run = _fake_pnpm(calls)
     r1 = _web_release(tmp_path / "rel", "r1", "v1")
-    assert shared_pools.ensure_shared_node_modules(host, r1, pnpm_bin="pnpm", run=run) is False
-    assert shared_pools.ensure_web_build(host, r1, pnpm_bin="pnpm", run=run) is False
+    assert (
+        shared_pools.ensure_shared_node_modules(
+            host, r1, pnpm_bin="pnpm", run=run, user_home=tmp_path / "user"
+        )
+        is False
+    )
+    assert (
+        shared_pools.ensure_web_build(
+            host, r1, pnpm_bin="pnpm", run=run, user_home=tmp_path / "user"
+        )
+        is False
+    )
     r2 = _web_release(tmp_path / "rel", "r2", "v1")
-    assert shared_pools.ensure_shared_node_modules(host, r2, pnpm_bin="pnpm", run=run) is True
-    assert shared_pools.ensure_web_build(host, r2, pnpm_bin="pnpm", run=run) is True
+    assert (
+        shared_pools.ensure_shared_node_modules(
+            host, r2, pnpm_bin="pnpm", run=run, user_home=tmp_path / "user"
+        )
+        is True
+    )
+    assert (
+        shared_pools.ensure_web_build(
+            host, r2, pnpm_bin="pnpm", run=run, user_home=tmp_path / "user"
+        )
+        is True
+    )
     assert calls.count("install") == 1 and calls.count("build") == 1
     server = json.loads((r2 / "ui/web/.next/required-server-files.json").read_text())
     expected = str((r2 / "ui" / "web").resolve())
@@ -176,7 +206,12 @@ def test_pools_hit_miss_server_file_rewrite_and_gc(tmp_path: Path) -> None:
     assert (r2 / "ui/web/node_modules").resolve() == (r1 / "ui/web/node_modules").resolve()
     assert (r2 / "ui/web/node_modules").resolve().name == "node_modules"
     r3 = _web_release(tmp_path / "rel", "r3", "v2")
-    assert shared_pools.ensure_web_build(host, r3, pnpm_bin="pnpm", run=run) is False
+    assert (
+        shared_pools.ensure_web_build(
+            host, r3, pnpm_bin="pnpm", run=run, user_home=tmp_path / "user"
+        )
+        is False
+    )
     assert len(list((host / "shared/web-builds").iterdir())) == 2
     removed = shared_pools.prune_shared_pools(host, [r1, r3])
     assert len(removed) == 0
@@ -208,19 +243,81 @@ def test_installed_service_discovery(tmp_path: Path) -> None:
     assert found == {"host": "io.meiva.host.n1", "browser": label}
 
 
-def _unit_context(tmp_path: Path, *, node: str = "n1", credentials: bool = True) -> UnitSpecContext:
-    return UnitSpecContext(
+def _deploy(tmp_path: Path, *, web_label: str | None = "io.meiva.web.n1") -> LocalDeployConfig:
+    return LocalDeployConfig(
+        python_bin=Path("/opt/toolchain/bin/python3"),
+        uv_bin=Path("/opt/uv"),
+        host_label="io.meiva.host.n1",
+        web_label=web_label,
+        node_bin=Path("/opt/node") if web_label is not None else None,
+        pnpm_bin=Path("/opt/pnpm") if web_label is not None else None,
+        browser_port=8280,
+        web_port=8290,
+        host=HostUnitConfig(
+            browser_session_db=tmp_path / "host" / "state" / "sessions.sqlite3",
+            browser_origins=("http://127.0.0.1:8280",),
+        ),
+        env={"HTTPS_PROXY": "http://proxy.invalid:8080"},
+        embedding=EmbeddingDeployConfig(
+            endpoint="http://127.0.0.1:9379/v1/embeddings",
+            model="/models/pinned.litertlm,gpu",
+            revision="0" * 64,
+        ),
+        sidecars=SidecarsConfig.model_validate_json(
+            json.dumps(
+                {
+                    "embeddinggemma": {
+                        "model_path": "/opt/model.litertlm",
+                        "device": "gpu",
+                        "cache_dir": str(tmp_path / "cache"),
+                        "max_input_length": 8192,
+                        "bind_host": "127.0.0.1",
+                        "port": 9379,
+                    },
+                    "memory-indexer": {
+                        "embedding_backend": "embeddinggemma",
+                        "memory_dir": str(tmp_path / "memory"),
+                        "health_port": 19530,
+                    },
+                    "memory-search": {
+                        "embedding_backend": "embeddinggemma",
+                        "data_dir": str(tmp_path / "memory-search"),
+                    },
+                }
+            )
+        ),
+    )
+
+
+def _unit_context(
+    tmp_path: Path,
+    *,
+    node: str = "n1",
+    credentials: bool = True,
+    keys: tuple[str, ...] = ("MEIVA_EMBEDDINGGEMMA_API_KEY", "GEMINI_API_KEY"),
+    web_label: str | None = "io.meiva.web.n1",
+    deploy: LocalDeployConfig | None = None,
+) -> UnitSpecContext:
+    credentials_file: Path | None = None
+    if credentials:
+        credentials_file = (tmp_path / "host" / "credentials").resolve()
+        credentials_file.parent.mkdir(parents=True, exist_ok=True)
+        _ = credentials_file.write_text(
+            "".join(f"{key}=fixture-secret\n" for key in keys), encoding="utf-8"
+        )
+        credentials_file.chmod(0o600)
+    return make_unit_context(
         host_home=tmp_path / "host",
         user_home=tmp_path / "user",
         config_path=tmp_path / "host" / "host.json",
         node=node,
-        host_label="io.meiva.host.n1",
-        python_bin=Path("/opt/toolchain/bin/python3"),
+        deploy=_deploy(tmp_path, web_label=web_label) if deploy is None else deploy,
         agents_dir=tmp_path / "agents",
-        web_label="io.meiva.web.n1",
-        web_port=8290,
-        browser_port=8280,
-        credentials_file=(tmp_path / "host" / "credentials").resolve() if credentials else None,
+        credentials_file=credentials_file,
+        credentials=HostCredentials(dict.fromkeys(keys, "fixture-secret"))
+        if credentials
+        else NO_CREDENTIALS,
+        memory_search_uri="http://127.0.0.1:19531",
     )
 
 
@@ -229,31 +326,82 @@ def _plist_arguments(raw: bytes) -> list[str]:
     return TypeAdapter(list[str]).validate_python(doc["ProgramArguments"])
 
 
+def _plist_env(raw: bytes) -> dict[str, str]:
+    doc = TypeAdapter(dict[str, object]).validate_python(plistlib.loads(raw))
+    return TypeAdapter(dict[str, str]).validate_python(doc["EnvironmentVariables"])
+
+
+def _module_args(raw: bytes) -> list[str]:
+    args = _plist_arguments(raw)
+    return args[args.index("--") + 1 :]
+
+
 @pytest.mark.parametrize("kind", ["browser", "computer-mcp"])
 def test_machine_sidecar_specs_always_carry_machine_name(tmp_path: Path, kind: str) -> None:
-    args = _plist_arguments(render_unit_content(kind, _unit_context(tmp_path)))
+    args = _module_args(render_unit_content(kind, _unit_context(tmp_path)))
     assert args[-2:] == ["--machine-name", "n1"]
-    with pytest.raises(ValueError, match="--machine-name"):
+    assert args[:2] == ["--home", str((tmp_path / "user" / ".meiva").resolve())]
+    with pytest.raises(ValueError, match="node"):
         _ = render_unit_content(kind, _unit_context(tmp_path, node="  "))
 
 
 @pytest.mark.parametrize("kind", ["embeddinggemma", "memory-indexer"])
-def test_credential_sidecar_specs_require_credentials_file_and_require_api_key(
+def test_credential_sidecar_specs_require_credentials_file_and_render_key_switch_from_file(
     tmp_path: Path, kind: str
 ) -> None:
     context = _unit_context(tmp_path)
     assert context.credentials_file is not None
-    args = _plist_arguments(render_unit_content(kind, context))
-    assert args[-3:] == ["--credentials-file", str(context.credentials_file), "--require-api-key"]
+    args = _module_args(render_unit_content(kind, context))
+    assert args[args.index("--credentials-file") + 1] == str(context.credentials_file)
+    assert "--require-api-key" in args
+    without_key = _unit_context(tmp_path, keys=())
+    no_key_args = _module_args(render_unit_content(kind, without_key))
+    assert "--credentials-file" in no_key_args and "--require-api-key" not in no_key_args
     with pytest.raises(ValueError, match="credentials_file"):
         _ = render_unit_content(kind, _unit_context(tmp_path, credentials=False))
+
+
+def test_memory_indexer_gemini_backend_does_not_require_embeddinggemma_key(tmp_path: Path) -> None:
+    base = _unit_context(tmp_path, keys=("GEMINI_API_KEY",))
+    indexer = base.deploy.sidecars.memory_indexer
+    assert indexer is not None
+    deploy = base.deploy.model_copy(
+        update={
+            "sidecars": base.deploy.sidecars.model_copy(
+                update={
+                    "memory_indexer": indexer.model_copy(update={"embedding_backend": "gemini"})
+                }
+            )
+        }
+    )
+    context = UnitSpecContext(
+        host_home=base.host_home,
+        user_home=base.user_home,
+        meiva_home=base.meiva_home,
+        config_path=base.config_path,
+        node=base.node,
+        deploy=deploy,
+        agents_dir=base.agents_dir,
+        web_label=base.web_label,
+        credentials_file=base.credentials_file,
+        credentials=base.credentials,
+        memory_search_uri=base.memory_search_uri,
+    )
+    assert "--require-api-key" in _module_args(render_unit_content("memory-indexer", context))
 
 
 def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: Path) -> None:
     context = _unit_context(tmp_path)
     for kind in SIDECAR_MODULES:
-        args = _plist_arguments(render_unit_content(kind, context))
+        raw = render_unit_content(kind, context)
+        args = _plist_arguments(raw)
         assert SIDECAR_MODULES[kind] in args
+        env = _plist_env(raw)
+        assert env["HOME"] == str((tmp_path / "user").resolve())
+        assert env["MEIVA_NODE_HOME"] == str((tmp_path / "host").resolve())
+        assert env["MEIVA_HOME"] == str((tmp_path / "user" / ".meiva").resolve())
+        assert env["HTTPS_PROXY"] == "http://proxy.invalid:8080"
+        assert "fixture-secret" not in env.values()
     spec = render_unit_spec("browser", context, uid=501)
     assert spec.service.label == sidecar_plist_label("n1", "browser")
     assert spec.path == context.agents_dir / f"{spec.service.label}.plist"
@@ -263,22 +411,22 @@ def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: 
 def test_host_and_web_specs_use_the_same_table_and_invariants(tmp_path: Path) -> None:
     context = _unit_context(tmp_path)
     host_args = _plist_arguments(render_unit_content("host", context))
-    assert {"--home", "--config"} <= set(host_args)
+    assert {
+        "--home",
+        "--config",
+        "--browser-port",
+        "--browser-origin",
+        "--embedding-endpoint",
+    } <= set(host_args)
+    assert (
+        host_args[host_args.index("--embedding-endpoint") + 1]
+        == "http://127.0.0.1:9379/v1/embeddings"
+    )
     web_args = _plist_arguments(render_unit_content("web", context))
-    assert {"--home", "--port", "--gateway-port", "--host"} <= set(web_args)
+    assert {"--home", "--port", "--gateway-port", "--host", "--node-bin"} <= set(web_args)
+    no_web = _unit_context(tmp_path, web_label=None)
     with pytest.raises(ValueError, match="web"):
-        _ = render_unit_content(
-            "web",
-            UnitSpecContext(
-                host_home=context.host_home,
-                user_home=context.user_home,
-                config_path=context.config_path,
-                node=context.node,
-                host_label=context.host_label,
-                python_bin=context.python_bin,
-                agents_dir=context.agents_dir,
-            ),
-        )
+        _ = render_unit_content("web", no_web)
 
 
 def test_discovery_ignores_old_hand_written_browser_arguments(tmp_path: Path) -> None:
@@ -326,6 +474,74 @@ def test_bridge_discovery_is_scoped_to_the_plist_launcher_and_home(tmp_path: Pat
     )
 
 
+def _proxy_environment() -> dict[str, str]:
+    from base.host.env.processes import NETWORK_PROXY_KEYS
+
+    return dict.fromkeys(sorted(NETWORK_PROXY_KEYS), "http://proxy.invalid:8080")
+
+
+def _deployment_with_proxy(tmp_path: Path) -> LocalDeployConfig:
+    return _deploy(tmp_path).model_copy(
+        update={
+            "env": _proxy_environment(),
+            "meiva_home": (tmp_path / "meiva-home").resolve(),
+        }
+    )
+
+
+def test_host_renderer_separates_homes_and_applies_deploy_proxy(tmp_path: Path) -> None:
+    deployment = _deployment_with_proxy(tmp_path)
+    raw_host = render_unit_content("host", _unit_context(tmp_path, deploy=deployment))
+    env = _plist_env(raw_host)
+    assert all(env[key] == value for key, value in _proxy_environment().items())
+    assert env["MEIVA_NODE_HOME"] == str((tmp_path / "host").resolve())
+    assert env["MEIVA_HOME"] == str((tmp_path / "meiva-home").resolve())
+    assert env["MEIVA_NODE_HOME"] != env["MEIVA_HOME"]
+    assert "fixture-secret" not in env.values()
+    host_args = _plist_arguments(raw_host)
+    assert host_args[host_args.index("--home") + 1] == str((tmp_path / "host").resolve())
+    sidecar_args = _module_args(
+        render_unit_content("browser", _unit_context(tmp_path, deploy=deployment))
+    )
+    assert sidecar_args[:2] == ["--home", str((tmp_path / "meiva-home").resolve())]
+
+
+def test_every_unit_renderer_applies_deploy_proxy_keys(tmp_path: Path) -> None:
+    deployment = _deployment_with_proxy(tmp_path)
+    for kind in (
+        "host",
+        "web",
+        "browser",
+        "computer-mcp",
+        "embeddinggemma",
+        "memory-indexer",
+        "memory-search",
+    ):
+        rendered_env = _plist_env(
+            render_unit_content(kind, _unit_context(tmp_path, deploy=deployment))
+        )
+        assert all(rendered_env[key] == value for key, value in _proxy_environment().items())
+
+
+def test_deploy_plist_uses_process_environment_and_proxy(tmp_path: Path) -> None:
+    deploy_plist = render_deploy_plist(
+        host_home=tmp_path / "host",
+        user_home=tmp_path / "user",
+        python_bin=Path("/opt/toolchain/bin/python"),
+        source_root=tmp_path / "release",
+        spec_path=tmp_path / "spec.json",
+        release_id="rel-1",
+        label=deploy_plist_label("n1", "rel-1"),
+        env=_proxy_environment(),
+        meiva_home=(tmp_path / "meiva-home").resolve(),
+    )
+    deploy_env = _plist_env(deploy_plist)
+    assert all(deploy_env[key] == value for key, value in _proxy_environment().items())
+    assert deploy_env["MEIVA_NODE_HOME"] == str((tmp_path / "host").resolve())
+    assert deploy_env["MEIVA_HOME"] == str((tmp_path / "meiva-home").resolve())
+    assert deploy_env["PYTHONPATH"] == str((tmp_path / "release").resolve())
+
+
 def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path: Path) -> None:
     host = tmp_path / "host"
     release = _web_release(tmp_path / "rel", "r1", "a")
@@ -346,7 +562,17 @@ def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path
         (cwd / "node_modules").mkdir()
         return 0, ""
 
-    assert shared_pools.ensure_shared_node_modules(host, release, pnpm_bin="pnpm", run=run) is False
+    assert (
+        shared_pools.ensure_shared_node_modules(
+            host, release, pnpm_bin="pnpm", run=run, user_home=tmp_path / "user"
+        )
+        is False
+    )
     assert seen == [True]
     (web / "scripts" / "patches" / "m.patch").write_text("v2")
-    assert shared_pools.ensure_shared_node_modules(host, release, pnpm_bin="pnpm", run=run) is False
+    assert (
+        shared_pools.ensure_shared_node_modules(
+            host, release, pnpm_bin="pnpm", run=run, user_home=tmp_path / "user"
+        )
+        is False
+    )

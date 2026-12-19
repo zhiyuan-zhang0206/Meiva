@@ -17,6 +17,9 @@ from typing import Final
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.agent_env import GATEWAY_URL_ENV
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 
 from .contracts import SubprocessRunner
 from .deploy_inputs import tree_digest
@@ -120,18 +123,31 @@ def web_env(
     pnpm_bin: Path | str,
     node_bin: Path | None,
     extra_path: str | None,
-    user_home: Path | None,
+    user_home: Path,
+    host_home: Path | None = None,
+    meiva_home: Path | None = None,
     gateway_port: int,
     single_origin: bool = False,
 ) -> dict[str, str]:
+    """The web build environment from the Web process recipe; build-only knobs are added after."""
     pnpm_dir = Path(pnpm_bin).parent if Path(pnpm_bin).is_absolute() else None
-    env = _launchd_env(
-        user_home, extra_path, node_bin.parent if node_bin is not None else None, pnpm_dir
-    )
-    env.update(
-        NODE_ENV="production",
-        NEXT_TELEMETRY_DISABLED="1",
-        MEIVA_NODE_GATEWAY_URL=f"http://127.0.0.1:{gateway_port}",
+    candidates = [
+        *(
+            str(path)
+            for path in (node_bin.parent if node_bin is not None else None, pnpm_dir)
+            if path
+        ),
+        extra_path or os.environ.get("PATH", ""),
+    ]
+    path = ":".join(dict.fromkeys(part for part in candidates if part))
+    resolved_user = user_home.resolve()
+    resolved_host = resolved_user / ".meiva" / "host" if host_home is None else host_home.resolve()
+    resolved_meiva = resolved_user / ".meiva" if meiva_home is None else meiva_home.resolve()
+    env = process_environment(
+        ProcessKind.WEB,
+        environ={"PATH": path},
+        homes=ProcessHomes(resolved_user, resolved_host, resolved_meiva),
+        launch_facts={GATEWAY_URL_ENV: f"http://127.0.0.1:{gateway_port}"},
     )
     if single_origin:
         # An empty gateway port makes every page call its own origin, whatever host reaches it.
@@ -148,7 +164,8 @@ def ensure_shared_node_modules(
     node_bin: Path | None = None,
     pnpm_store_path: Path | None = None,
     extra_path: str | None = None,
-    user_home: Path | None = None,
+    user_home: Path,
+    meiva_home: Path | None = None,
     gateway_port: int = 8280,
 ) -> bool:
     web = release_dir / "ui" / "web"
@@ -183,6 +200,8 @@ def ensure_shared_node_modules(
             node_bin=node_bin,
             extra_path=extra_path,
             user_home=user_home,
+            host_home=host_home,
+            meiva_home=meiva_home,
             gateway_port=gateway_port,
         )
         rc, output = run(cmd, env, cwd=staging)
@@ -236,7 +255,8 @@ def ensure_web_build(
     node_bin: Path | None = None,
     pnpm_store_path: Path | None = None,  # noqa: ARG001 - accepted for call-site symmetry
     extra_path: str | None = None,
-    user_home: Path | None = None,
+    user_home: Path,
+    meiva_home: Path | None = None,
     gateway_port: int = 8280,
     single_origin: bool = False,
 ) -> bool:
@@ -254,6 +274,8 @@ def ensure_web_build(
             node_bin=node_bin,
             extra_path=extra_path,
             user_home=user_home,
+            host_home=host_home,
+            meiva_home=meiva_home,
             gateway_port=gateway_port,
             single_origin=single_origin,
         )

@@ -31,9 +31,9 @@ _MEIVA_HOME = Path("/home/user/.meiva")
 def _closed(
     parent: dict[str, str] | None = None, *, facts: dict[str, str] | None = None
 ) -> dict[str, str]:
+    from base.host.env.process_lifecycle import ProcessKind
     from base.host.env.processes import (
         ProcessHomes,
-        ProcessKind,
         closed_cli_environment,
         process_environment,
     )

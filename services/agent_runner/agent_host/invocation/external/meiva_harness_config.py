@@ -9,7 +9,8 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from base.host.env.processes import ProcessKind, with_launch_facts
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import with_launch_facts
 from services.meiva_harness.launch_spec import HarnessLaunchSpec
 
 

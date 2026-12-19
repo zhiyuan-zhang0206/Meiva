@@ -397,6 +397,7 @@ def install_and_load(
         log=str(log),
         socket=str(sock),
         run_dir=str(permissions_helper_run_dir(home)),
+        user_home=facts.user_home,
     )
     path = helper_job_plist_path(home, facts=facts)
     if repair := repair_job_plist_mode(path, uid=facts.uid):

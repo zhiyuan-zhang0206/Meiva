@@ -102,7 +102,8 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
 
 
 def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: Path) -> None:
-    from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
+    from base.host.env.process_lifecycle import ProcessKind
+    from base.host.env.processes import ProcessHomes, process_environment
 
     home = tmp_path / "node-home"
     user = tmp_path / "user"
@@ -147,7 +148,8 @@ def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: 
 def test_meiva_harness_environment_is_closed_and_carries_proxy_and_homes(
     tmp_path: Path,
 ) -> None:
-    from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
+    from base.host.env.process_lifecycle import ProcessKind
+    from base.host.env.processes import ProcessHomes, process_environment
 
     home = tmp_path / "host-home"
     user = tmp_path / "user"
@@ -209,7 +211,8 @@ def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
 
 def test_meiva_harness_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
     from base.clock.system_zone import zone_name as child_timezone_name
-    from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
+    from base.host.env.process_lifecycle import ProcessKind
+    from base.host.env.processes import ProcessHomes, process_environment
 
     env = process_environment(
         ProcessKind.MEIVA_HARNESS,

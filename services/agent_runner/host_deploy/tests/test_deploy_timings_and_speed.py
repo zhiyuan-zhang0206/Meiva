@@ -17,6 +17,7 @@ from base.host.system.process_supervisor import ProcessStatus, ServiceRef, Servi
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD
 from services.agent_runner.host_deploy import deploy_prune, deploy_timings
+from services.agent_runner.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
     DeployResult,
@@ -248,6 +249,17 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
     )
     cfg = home / "host.json"
     _ = cfg.write_text(_NODE_JSON, encoding="utf-8")
+    deploy = LocalDeployConfig(
+        python_bin=Path("/opt/toolchain/bin/python"),
+        uv_bin=Path("/opt/uv"),
+        node_bin=Path("/opt/node"),
+        pnpm_bin=Path("/opt/pnpm"),
+        host_label="io.meiva.host.mini",
+        web_label="io.meiva.web.mini",
+        browser_port=8280,
+        web_port=8290,
+        host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
+    )
     return ActivateSpec(
         release_id="rel-new",
         commit_sha="n" * 40,
@@ -268,6 +280,7 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
         force=force,
         health_timeout_s=0.5,
         web_health_timeout_s=0.5,
+        deploy=deploy,
     )
 
 
@@ -541,7 +554,7 @@ def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert res.status == "failed" and doc is not None and doc["ok"] is False
-    assert "credentials_file" in res.message
+    assert "memory-indexer sidecar spec requires" in res.message
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
     assert doc["restarted_services"] == [] and doc["failed_service"] is None

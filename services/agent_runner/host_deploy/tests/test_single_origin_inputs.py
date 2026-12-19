@@ -1,15 +1,21 @@
+from pathlib import Path
+
 from services.agent_runner.host_deploy.shared_pools import web_env
 
 
 def test_single_origin_web_build_is_same_origin_and_default_build_is_unchanged() -> None:
     plain = web_env(
-        pnpm_bin="pnpm", node_bin=None, extra_path=None, user_home=None, gateway_port=8280
+        pnpm_bin="pnpm",
+        node_bin=None,
+        extra_path=None,
+        user_home=Path("/Users/fixture"),
+        gateway_port=8280,
     )
     single = web_env(
         pnpm_bin="pnpm",
         node_bin=None,
         extra_path=None,
-        user_home=None,
+        user_home=Path("/Users/fixture"),
         gateway_port=18280,
         single_origin=True,
     )
