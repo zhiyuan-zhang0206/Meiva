@@ -1,3 +1,14 @@
 # Memory Indexer Backend Provisioning
 
-- **Backend status**: pgvector is **v2 / fallback-only** (2026-08-29 decision; numpy stays the default — switching is one env var + restart). Its provisioning landed 2026-08-30 in the legacy cluster lifecycle CLI: converge injected the pinned pgvector 0.8.7 files (mac Homebrew bottle / Linux PGDG deb, sha256-pinned, fail-fast) into the vendored runtime Postgres (`~/.meiva/runtime/pg/17.11.0`, the tree that CLI's start ran), and start pre-created the extension with the bootstrap-superuser connection — pgvector's `vector.control` (0.8.7) has no `trusted = true`, so no NOSUPERUSER role can install it. The gateway's source start then created the `memory_embeddings` table through `prepare_table` (or dropped and recreated a table with another width or column set) acting as the schema owner (a remote-managed plane: through its provider URL), when `MEIVA_MEMORY_SEARCH_BACKEND=pgvector`. That CLI was retired, and nothing in the current tree calls `prepare_table`. Every runtime `connect()` only validates the table and refuses a missing or stale one, so after an embedding-width change the indexer refuses to connect until the table is prepared again. The CI smoke job `backend-pgvector-smoke` gates injection → CREATE EXTENSION → query on Linux. Remaining fail-closed surfaces: brew/apt/remote Postgres without the pgvector package — the preflight keeps naming the fix there; numpy is the default backend
+The memory search backend in this tree is `numpy`, served by the
+`memory-search` launchd sidecar (`services/derived/memory_search/daemon.py`).
+`MEIVA_MEMORY_SEARCH_BACKEND` selects the backend from
+`services/derived/memory_indexer/backends/factory.py`; an unknown name fails
+fast, and `services/derived/memory_indexer/backends/probe.py` checks the
+selected service's `GET /meta` before the indexer's connect retry loop.
+
+The NumPy store keeps its matrix in `services/derived/memory_search` and
+persists it to `$MEIVA_HOME/memory-search/vectors.npz`. A vector width other
+than the configured provider's dimension is detected at connect/boot: the store
+starts empty and the next patrol refills it. The sidecar must be running before
+the indexer or the gateway search endpoint can use it.

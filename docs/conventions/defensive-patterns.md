@@ -72,13 +72,13 @@ performing recovery on its behalf. Before converging an OS job, PROVE process
 ownership against the scheduler's own view — the job's live pid inside this
 process's ancestry — never against the inherited environment: only the job's
 direct child reads `XPC_SERVICE_NAME`, every exec'd descendant reads `"0"`, and
-a guard keyed on that value silently misses exactly where converges run
+a guard keyed on that value silently misses exactly where recovery passes run
 ([`docs/postmortems/0008`](../postmortems/0008-the-inherited-scheduler-identity-can-lie.md)).
 The label comparison may stay as the direct child's fast path (a match
 defers; only the direct child has ever matched), never as the proof for
 descendant callers, which read `"0"` and must prove ownership against the
 live process tree. On proven ownership, leave the durable spec untouched and
-defer replacement to an external converge so the pending change remains
+defer replacement to an external reconciler so the pending change remains
 detectable.
 Evidence: [`docs/postmortems/0005`](../postmortems/0005-a-supervisor-cannot-replace-itself.md).
 
@@ -349,8 +349,8 @@ unusable, so nobody restarts it. A process-liveness probe must scope its claim
 to liveness — the daemon keepalive checks do, via identity-verified `/healthz`
 plus a `Liveness` beat that certifies the work loop is still ticking, not that
 the subsystem's work succeeds. The audit found one violation (a bare
-TCP connect, since replaced by a real RPC); the roster carries a
-"what it certifies" column per check (`services/supervision/healthchecks/docs/check-roster/check-roster.md`).
+TCP connect, since replaced by a real RPC); each probe states the fact it
+certifies beside its definition.
 
 ### A guard that shares a mechanism with the failure cannot catch it
 
@@ -475,7 +475,7 @@ A stamp hashed from the lockfile proves the lockfile has not changed since the
 last install — it cannot see what a foreign tool did to node_modules afterwards.
 pnpm ignores `package-lock.json` entirely: it re-resolves ranges (^1.2.10 →
 1.2.18), installs, and leaves both lockfile and stamp byte-identical, so every
-converge pass trusts a tree the lockfile never described. The prod bundle then
+deployment pass trusts a tree the lockfile never described. The prod bundle then
 ships whatever the drifted dependency's new build emits — here, a
 `@__PURE__`-annotated polling loop that the minifier legitimately eliminated,
 freezing the scrollbar (task #2654, docs/postmortems/0007).

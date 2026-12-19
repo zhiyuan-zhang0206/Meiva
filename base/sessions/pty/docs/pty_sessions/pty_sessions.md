@@ -5,9 +5,10 @@
 [Liveness](../liveness.md) excludes matching but unreaped zombie PIDs.
 
 Every agent interactive shell and background job runs in the machine's `pty-sessions`
-service (`services/agent_runner/pty_sessions/`), an ordinary roster process (both the
-gateway and the agent-runner capability, no database, gated out only where
-there are no Unix sockets). It holds each session's pty master and an in-memory
+service (`services/agent_runner/pty_sessions/`), the launchd sidecar
+`io.meiva.host.<node>.sidecar.pty-sessions` where its plist is installed (the plist
+is installed outside this repo; `host_deploy` discovers and reloads the installed
+unit). It has no database. It holds each session's pty master and an in-memory
 session table; `base/sessions/backend.PtySessionBackend` is its client, and the
 SDK keeps its named-session surface (`meiva.shell.sessions`, background jobs,
 schedules) unchanged. Decision:
@@ -48,13 +49,14 @@ Service side, in `services/agent_runner/pty_sessions/`: `service.py` (the sessio
 request handlers, the event loop), `session.py` (one session: the `pty.fork()`
 login shell, its screen, ring and transcript, its kill), `ledger.py` (the crash
 ledger and its sweep), `daemon.py` (the entry point and instance lock),
-`shutdown_budget.py` (the stop window root derives from).
+`shutdown_budget.py` (the stop waits passed to `PtyService.serve`).
 
 The service closes the known session and job identities with one shared grace
-wait after hangup/termination, then one shared kill wait for survivors. Its
-20-second shutdown ceiling is a configured budget; the roster test
-`test_pty_sessions_wiring.py` verifies that root receives that ceiling and that
-it exceeds the two declared waits. It does not measure total shutdown latency.
+wait after hangup/termination, then one shared kill wait for survivors. `daemon.py`
+passes `shutdown_budget.SHUTDOWN_HANGUP_WAIT_S` (2 s) and
+`shutdown_budget.SHUTDOWN_KILL_S` (3 s) to `PtyService.serve`; the module also
+declares `SHUTDOWN_CEILING_S` (20 s), which no current code reads. It does not
+measure total shutdown latency.
 
 ## Requests
 
@@ -116,8 +118,8 @@ untouched for operator inspection.
 - `$MEIVA_HOME/run/pty-sessions.json` — the ledger.
 - `$MEIVA_HOME/run/pty-close-notices.json` — legacy crash notices, retained for inspection
 - `$MEIVA_HOME/logs/<name>.out.log` — the session's byte transcript, capped, which
-  the converge-owned daily logs job copytruncates through `meiva logs rotate` and
-  `meiva logs retention` prunes (its named-PTY rule covers `<name>.out.log`).
+  `meiva logs rotate` copytruncates and `meiva logs retention` prunes (its
+  named-PTY rule covers `<name>.out.log`).
 - `$MEIVA_HOME/pty-allocation-freeze.json` and `pty-allocation.lock` — the
   allocation freeze.
 
@@ -138,7 +140,7 @@ allocation lock.
   service raises its soft descriptor limit toward `DAEMON_FD_LIMIT` (10240) at start, as
   the Agent Host does; a refused raise fails the start.
 - One process holds every master: a fault in it ends every session instead of
-  one, and a wedged service reads as DOWN to the root's health round.
+  one; launchd `KeepAlive` restarts the sidecar when the process exits.
 - [PTY allocation generation boundary](../generation-boundary.md) defines the desired-state implications of
   a freeze and the fail-closed corrupt-marker repair contract.
 - A session carries the generation under which it was admitted. A desired-state

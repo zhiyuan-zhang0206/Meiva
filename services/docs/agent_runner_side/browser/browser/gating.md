@@ -3,8 +3,9 @@
 ## Browser
 
 `browser` runs where its launchd unit is installed and requires `browser_incapability()`
-(display, Chrome, and npx) to pass. The converge browser step calls the same `browser_incapability()`
-with the configured `MEIVA_CHROME_BINARY` from its read config.
+(display, Chrome, and npx) to pass;
+`services/desktop/browser/daemon.py:assert_browser_capable` raises the same
+`browser_incapability()` reason at daemon launch.
 
 On macOS, these static prongs are necessary but not sufficient at daemon launch.
 `services/desktop/browser/macos_readiness.py` additionally waits for the current service

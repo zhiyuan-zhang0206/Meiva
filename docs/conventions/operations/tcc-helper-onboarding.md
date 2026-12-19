@@ -21,7 +21,7 @@ missing grant in the middle of a task.
 - **One catalog.** `base/host/permissions_helper/grants/catalog.py` describes every
   authorization Meiva can need: which process holds it, what it unlocks, whether
   a dialog can still grant it, which System Settings pane holds it, and how to
-  confirm it. The CLI, the converge step and the gateway endpoint all read it; no
+  confirm it. The CLI and the host permission gate all read it; no
   other file spells a TCC service or a "why" line.
 - **One probe.** `base/host/permissions_helper/grants/probe.py` reads the matrix through a
   helper-spawned child (`children/preflight.py`). `--check` and the gate call the
@@ -37,15 +37,14 @@ missing grant in the middle of a task.
   person can still answer and then re-probes; `meiva permissions defer` records
   "later"; `meiva permissions restart-helper` prints how to recreate the helper
   under custody so a fresh Screen Recording grant is re-read -- it runs no process
-  control of its own. Its sentence still names the stop and start of the retired
-  cluster lifecycle CLI, which no longer exist.
+  control of its own; its sentence names `meiva stop` and `meiva start`.
 
 Rules the implementation keeps:
 
 - **A state always comes from a fresh probe.** The record under
   `$MEIVA_HOME/permissions_onboarding.json` is the last observation plus the
   user's "later" flag; it is written from a probe and never read as evidence.
-- **Every start asks, once.** The converge step probes, then requests every row
+- **One pass asks, once.** `meiva permissions onboard` probes, then requests every row
   the system reports `not_determined`: Screen Recording and Accessibility through
   the helper's own `request_grants` wire method, folders and Automation targets
   through their children. The helper identity gets one dialog per grant; macOS
@@ -144,7 +143,7 @@ included: its prompt writes no `PROMPTING` line, so verify it by screenshot
 The helper raises each desktop dialog at most once per process. An operator therefore
 sees at most one Accessibility dialog and one Screen Recording dialog before the grant
 is answered, no matter how many AX-gated or capture operations run, and every later
-attempt -- `meiva permissions status`, a converge, a failed click -- reads the system
+attempt -- `meiva permissions status`, an onboard pass, a failed click -- reads the system
 state and reports the missing grant instead of asking again. Two conditions still show
 a dialog: the grant has never been answered and a *new* helper has been started since
 (stopping and starting this unit again re-arms the one ask), or the operator asked for it

@@ -19,11 +19,10 @@ daemon silently persists nothing for an add whose bundle identifier already has
 a rule (every uv interpreter shares identifier `-`), so every add is verified
 by re-reading `--listapps` and only confirmed rules are reported; failed
 mutations are retried with bounded, non-interactive `sudo -n`; if that also
-fails, converge reports the exact manual command (or points at the popup, for
-identifier-colliding families) and continues rather than blocking unattended
-startup.
-`cli/commands/converge/firewall.py` uses the reconciler proactively, and
-`meiva firewall status` / `sync` run the same audit on demand — see
+fails, the reconciler reports the exact manual command (or points at the popup,
+for identifier-colliding families) instead of blocking unattended startup.
+`meiva firewall status` / `sync` run the audit and reconciler on demand from
+`cli/commands/firewall/firewall.py` — see
 [CLI Command Modules](../../../cli/commands/docs/commands.md).
 
 

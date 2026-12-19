@@ -216,7 +216,8 @@ the harness decides. Inputs not in the context when a turn was interrupted are d
 new turn.
 
 Process generation: each frame carries the generation of the process that produced it, and the session record
-keeps it (a required field; converge gives older records generation 0), so it grows across respawns, sessions
+keeps it (a required field; the session-record migration gives older records
+generation 0), so it grows across respawns, sessions
 and host restarts. `Foreground` reads the bridge's generation when it starts and drops, before anything reads
 it, a frame of an earlier generation (event `harness_event_stale`): turn names restart with each session and a
 re-delivered input keeps its key, so a late frame of the old process must not end the new process's turn or

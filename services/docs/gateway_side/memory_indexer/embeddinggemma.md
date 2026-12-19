@@ -4,7 +4,8 @@
 provider. `gemini` remains the default. The gateway and indexer use HTTP only;
 neither imports a model runtime or downloads weights. The inference server is either an
 external, operator-run service (the explicit `MEIVA_EMBEDDINGGEMMA_ENDPOINT` form) or the
-[managed service](#managed-hosting) that `meiva-root` runs on one machine of the cluster.
+[managed service](#managed-hosting) that the `embeddinggemma` launchd sidecar runs on one
+machine of the cluster.
 
 ## Configuration and artifact identity
 
@@ -32,41 +33,47 @@ The semantic fingerprint hashes the revision, retrieval prefixes, 768-dimensiona
 output and normalization protocol. Endpoint and server-side locator changes do not
 change the space when the pinned artifact and protocol stay the same. A changed
 artifact, including quantization, needs a new revision and derived index.
-Metadata readers (store startup, health and pgvector provisioning) receive this
+Metadata readers (store startup and health) receive this
 revision without constructing a provider that can make network or billing calls.
 
 ## Managed hosting
 
-`meiva-root` can run the inference server itself, so it is a roster unit with a
-readiness probe and is restarted like any other unit. It is **off by default**: with
-`MEIVA_EMBEDDINGGEMMA_HOST` empty no machine runs it and nothing else in this document changes.
+The `embeddinggemma` sidecar can run the inference server itself; its plist is
+installed outside this repo, and `host_deploy` discovers and reloads the installed
+sidecar like any other sidecar. The server daemon takes every setting as a launch
+flag (`services.derived.embeddinggemma.config.parse_args`) and does not read
+`MEIVA_EMBEDDINGGEMMA_HOST`. With `MEIVA_EMBEDDINGGEMMA_HOST` empty no placement
+endpoint is derived; clients need an explicit endpoint and model.
 
 ### Placement: one setting names the host
 
 `MEIVA_EMBEDDINGGEMMA_HOST` (cluster-pinned) is the reachable address of the hosting machine,
-written exactly as that machine's `MEIVA_MACHINE_HOST`. This is the same fact the cluster
-already uses to say where a machine can be dialled, so placement needs no registry lookup in
-configuration code:
+written exactly as that machine's `MEIVA_MACHINE_HOST`.
+`services/derived/embeddinggemma/placement.py` uses it as the placement host for
+client endpoint derivation; there is no registry lookup in configuration code:
 
-- **Which machine runs the service.** The roster's `embeddinggemma` unit is gated to the one
-  machine whose own `MEIVA_MACHINE_HOST` equals the placement host (gateway, runner or both).
-  Every other machine reports `EmbeddingGemma is hosted on <host>, not on this machine`. A
-  hosting machine whose revision is not a 64-hex SHA256, or whose other settings are invalid
-  (empty bind address, non-positive input length, port out of range, blank paths), is refused
-  with that reason instead of crash-looping or failing the root's start. Values are
-  judged only on the hosting machine; a loopback alias (`localhost`, `127.0.0.1`, `::1`) is
-  the same address as any other.
-- **Where clients dial.** When `MEIVA_EMBEDDINGGEMMA_ENDPOINT` is unset, the gateway and the
-  memory indexer derive `http://<host>:<MEIVA_EMBEDDINGGEMMA_PORT>/v1/embeddings`; on the hosting
-  machine itself the host becomes `127.0.0.1`. An explicit endpoint always wins (an external
-  server keeps working, and the managed unit can run beside it). The converse matters when
-  the host moves: moving `MEIVA_EMBEDDINGGEMMA_HOST` to another machine does not move a client
-  that still carries an explicit `MEIVA_EMBEDDINGGEMMA_ENDPOINT`, so clear the old explicit
-  endpoint in the same change.
-- **Model locator.** When `MEIVA_EMBEDDINGGEMMA_MODEL` is unset, server and clients use the
-  device-independent locator `embeddinggemma-2`. A deployment that already sets a locator,
-  including the legacy `<path>,cpu` / `<path>,gpu` form, keeps it: the managed server accepts
-  exactly the locator it is told and treats it as an opaque label.
+- **Which machine runs the service.** The sidecar runs on whichever machine has its
+  plist installed; no code in this repo starts it or gates it on
+  `MEIVA_EMBEDDINGGEMMA_HOST`. A loopback alias (`localhost`, `127.0.0.1`, `::1`) is
+  the same address as any other for endpoint derivation (`hosted_here`). The daemon
+  validates its own launch flags at start: a revision that is not a 64-hex SHA256,
+  an empty path, an unknown device, a non-positive input length or a port out of
+  range ends the launch with the validation error.
+- **Where clients dial.** `factory.embeddinggemma_config` calls
+  `placement.client_target` with its placement arguments: a non-empty placement
+  host and no explicit endpoint derive
+  `http://<host>:<MEIVA_EMBEDDINGGEMMA_PORT>/v1/embeddings` (default port `9379`);
+  when the host is this machine's own address, the host becomes `127.0.0.1`. An
+  explicit endpoint always wins. The current `memory_indexer.cli:parse_explicit_launch`
+  call passes explicit `--embedding-url`/`--embedding-model`/`--embedding-revision`
+  values and no placement host, and the host's semantic memory reads
+  `MEIVA_EMBEDDINGGEMMA_ENDPOINT`/`_MODEL`/`_REVISION` from its environment; set
+  those explicitly for those clients.
+- **Model locator.** With placement values and `MEIVA_EMBEDDINGGEMMA_MODEL` unset,
+  `placement.client_target` supplies the device-independent locator
+  `embeddinggemma-2`. The server receives its locator as `--model` and accepts
+  exactly the locator it is told, including the legacy `<path>,cpu` /
+  `<path>,gpu` form, as an opaque label.
 
 ### Settings
 
@@ -83,20 +90,22 @@ configuration code:
 | `MEIVA_EMBEDDINGGEMMA_MAX_INPUT_LENGTH` | host | `8192` | Maximum tokens per input; longer input is rejected |
 | `MEIVA_EMBEDDINGGEMMA_REVISION` | cluster | none | The pinned artifact; for the managed server it must be the 64-hex SHA256 of the model file |
 
-Cluster-scope values travel to every machine in the bootstrap packet; host-scope values are
-read from the hosting machine's own configuration, so they differ per machine and are inert on
-the others.
+The server daemon reads its configuration from launch flags (`--model-path`,
+`--device`, `--revision`, `--model`, `--cache-dir`, `--max-input-length`,
+`--bind-host`, `--port`, optional `--litert-path`, `--require-api-key`), not these
+environment names. The table records the corresponding fields declared in
+`base/config/domains/services/runtime.py`.
 
 ### Switching `cpu` and `gpu`
 
-Set `MEIVA_EMBEDDINGGEMMA_DEVICE` on the hosting machine and restart `meiva-root` there. Only
-the `--device` argument of the unit changes. The served artifact, the model locator, the
-endpoint and the embedding-space fingerprint (which hashes the revision and the retrieval
-protocol, never the device, host or locator) are unchanged, so the gateway, the indexer and
-memory-search need no change and no index is rebuilt; a different fingerprint would be an HTTP
-409 and a forced reindex. The tests pin this: the fingerprint is identical for legacy `,cpu`,
-legacy `,gpu`, managed `cpu`, managed `gpu` and a moved host. The probe reads the device from
-`/healthz`, so a process left from the other device reads as down.
+Change the `--device` flag in the installed unit and restart the `embeddinggemma`
+sidecar there. The served artifact, the model locator, the endpoint and the
+embedding-space fingerprint (which hashes the revision and the retrieval protocol,
+never the device, host or locator) are unchanged, so the gateway, the indexer and
+memory-search need no change and no index is rebuilt; a different fingerprint
+would be an HTTP 409 and a forced reindex. The tests pin this: the fingerprint is
+identical for legacy `,cpu`, legacy `,gpu`, managed `cpu`, managed `gpu` and a
+moved host. `/healthz` reports the running `device`.
 
 The two devices run the same artifact but not bit-identical arithmetic: on the reference machine
 (RTX 4060 Laptop, WebGPU) GPU vectors differ from CPU vectors by a cosine of about 0.998.
@@ -129,21 +138,21 @@ the package.
 - At startup the server hashes the model file and refuses to serve unless it equals the
   revision, then opens the engine on the chosen device and computes one warm-up embedding
   before it listens. `SIGTERM` runs a graceful shutdown that closes the engine.
-- It has no authentication of its own except an optional bearer token. When
-  `MEIVA_EMBEDDINGGEMMA_API_KEY` is configured the roster launches the server with
-  `--require-api-key` and the server reads the key itself, from its process environment or else
-  from `$MEIVA_HOME/.env` on the hosting machine. The key never appears in the unit's command
-  line or in the root manifests, which carry no sensitive values. A cluster-pinned key reaches a
-  gateway host's `.env` as a matter of course; on a runner host (which fetches cluster values
-  at process start instead of keeping them in its `.env`) put the same line in that machine's
-  `.env`, otherwise the unit refuses to start and says so. Prefer
-  `MEIVA_EMBEDDINGGEMMA_BIND_HOST` on a private address, or `127.0.0.1` when every client is
-  on the hosting machine.
-- The supervisor gives the process `SHUTDOWN_CEILING_S` (30 s) to stop. Uvicorn
-  spends up to `DRAIN_S` (25 s) draining HTTP handlers. Lifespan teardown then
-  waits up to 5 s for the inference worker to finish its active native call
-  and close the engine. The supervisor can force-stop the process when the
-  30 s window expires.
+- It has no authentication of its own except an optional bearer token.
+  `daemon.load_api_key` reads `MEIVA_EMBEDDINGGEMMA_API_KEY` from the process
+  environment or else `$MEIVA_HOME/.env`; when a key is present, `/v1/embeddings`
+  requires it as a Bearer token. When the unit passes `--require-api-key`,
+  `create_app` refuses to start if no key is found. No code in this repo renders
+  the sidecar's argv, so the installed unit supplies `--require-api-key`; the key
+  itself never appears in the command line or logs. Prefer
+  `MEIVA_EMBEDDINGGEMMA_BIND_HOST` on a private address, or `127.0.0.1` when every
+  client is on the hosting machine.
+- Uvicorn drains HTTP handlers for up to `DRAIN_S` (25 s) on SIGTERM. Lifespan
+  teardown then waits at most `SHUTDOWN_CEILING_S - DRAIN_S` (5 s) for the
+  inference worker's active native call and `engine.close()`; after that deadline
+  the close is reported late and the process continues shutdown.
+  `SHUTDOWN_CEILING_S` is 30 s. If the process has not exited, launchd acts per
+  the installed unit's `ExitTimeOut`.
 
 A macOS hosting machine with the application firewall on prompts for, or blocks, inbound
 connections to the interpreter that serves the port; allow it (or bind to loopback when every
@@ -153,15 +162,17 @@ client is local) before relying on a remote host there.
 
 1. Put the model file at `MEIVA_EMBEDDINGGEMMA_MODEL_PATH` (or point the setting at it) and keep
    `MEIVA_EMBEDDINGGEMMA_REVISION` at its SHA256. Install or locate `litert_lm` as above.
-2. On the hosting machine set `MEIVA_EMBEDDINGGEMMA_HOST` to its `MEIVA_MACHINE_HOST`, and
-   `MEIVA_EMBEDDINGGEMMA_DEVICE`, `MEIVA_EMBEDDINGGEMMA_PYTHON` / `_LITERT_PATH` as needed.
-   Leave the existing `MEIVA_EMBEDDINGGEMMA_ENDPOINT` and `MEIVA_EMBEDDINGGEMMA_MODEL` as they
-   are, or unset them to adopt the derived values; either way the fingerprint is unchanged.
-3. Stop the old unit, then restart `meiva-root` on the hosting machine. (Both bind the same
-   port, so the old unit must stop first; the managed unit's probe also rejects an old server
-   that reports a `backend` instead of a `device`.)
-4. The `embeddinggemma` unit passes its readiness probe on the hosting machine; memory search
-   keeps its index.
+2. On the hosting machine, run `services.derived.embeddinggemma.daemon` with the launch
+   flags naming the model path, device, revision, model locator, cache directory,
+   max input length, bind host and port (and `--litert-path` when needed). Set
+   `MEIVA_EMBEDDINGGEMMA_HOST` to its `MEIVA_MACHINE_HOST` for clients that use
+   placement; clients with explicit endpoint/model values keep them, and either way
+   the fingerprint is unchanged.
+3. Stop the old unit, then restart the `embeddinggemma` sidecar on the hosting machine.
+   (Both bind the same port, so the old unit must stop first; the server's `/healthz`
+   reports `device`.)
+4. The `embeddinggemma` server answers `GET /healthz` after startup; memory search keeps
+   its index.
 
 ## Raw-input HTTP contract
 
@@ -233,10 +244,7 @@ memory-search together; a partially updated deployment can be unavailable rather
 than comparing or labelling vectors from different spaces.
 
 At startup, a NumPy cache containing another fingerprint is ignored, even if its
-width matches. The normal patrol rebuilds the derived cache. pgvector searches
-filter by the configured `embedder`, so old-space rows cannot become candidates
-while reconciliation is still in progress. A dimension change retains the
-existing pgvector provisioning requirement.
+width matches. The normal patrol rebuilds the derived cache.
 
 This provider adds no personal-memory indexing, changes no chunking policy, and
 retains the existing decision-model rerank step. Local embeddings alone do not

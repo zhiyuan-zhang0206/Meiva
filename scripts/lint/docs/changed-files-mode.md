@@ -15,12 +15,11 @@ The required CI `backend-structure` job runs the following compliance checks via
 | Hook | Repository target |
 | --- | --- |
 | `lint-fixture-scope` | Every supported `tests/` directory, including e2e fixtures |
-| `lint-meiva-root-scope` | `services/supervision/meiva_root/` |
 | `lint-python-lock` | `uv.lock` |
 | `lint-package-lock` | `ui/web/pnpm-lock.yaml` and `ui/web/pnpm-workspace.yaml` |
 
-The classify-independent `repo-language` job also directly runs the root-scope
-and both lock checks. Their unit tests exercise positive, negative and
+The classify-independent `repo-language` job also directly runs both lock
+checks. Their unit tests exercise positive, negative and
 temporary-repository contracts; repository compliance belongs to these CI
 gates rather than duplicate assertions over the shipped tree in pytest.
 

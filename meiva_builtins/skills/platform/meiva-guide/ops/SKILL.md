@@ -14,8 +14,9 @@ Hold this mental model once and the commands stop looking arbitrary.
 
 - The **agent host** (`services/agent_runner/agent_host/`) is what runs in
   production on a machine: it runs that machine's agents, keeps each agent's
-  state in its own SQLite `agent.db`, and serves `/api/*` on `:8280` (peer RPC on
-  `:18280`, healthz on `:18281`, signed peer deploy on `:18282`, web UI on `:8290`).
+  state in its own SQLite `agent.db`, and serves `/api/*` and the web console on
+  `:8280` (healthz on `:18281`, peer RPC and signed peer deploy on `:18282`;
+  the loopback Next.js server listens on `:8290`).
   It is configured by `host.json`; all state is SQLite.
 - The **host home** (default `~/.meiva/host`) is the deployer's layout:
   `releases/`, the `current` and `previous` release links, `host.json` (the host

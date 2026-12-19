@@ -1,24 +1,18 @@
-# Gateway-Side Services
+# Gateway-side memory services
 
-## What is it
-Groupings of background services running on machines whose capabilities set includes `gateway` (single machine with `gateway,agent-runner` or pure gateway). The gateway capability owns data-plane-adjacent daemons: the HTTP gateway itself, frontend, cluster liveness and notice delivery, memory/vector stack, all selected into the host root manifest.
+This directory indexes the memory and embedding services that were historically
+grouped with the gateway capability. The capability flags are legacy labels in
+the machine identity; the services are launchd-managed sidecars on hosts where
+their plists are installed, and the Agent Host serves the HTTP API and browser
+origin on every host. `host_deploy` discovers the installed sidecar units
+(`services/agent_runner/host_deploy/plist.py`).
 
-`services/docs/gateway_side/` is a **capability grouping, not a directory of code** — there is no `services/gateway_side/` package. Each daemon's code lives in a domain group under `services/<group>/<name>/` (groups: `wake`, `derived`, `entrypoints`, `backup`, ...); which side it runs on is a `ServiceSpec.capabilities` attribute, which cuts across the filesystem and cannot be expressed by co-location. This node and its children are the index layer for that attribute, the same way the domain roots under `docs/` are the index layer for the whole graph. Do not "fix" it by moving the capability split into the code tree — that deletes the only place the capability split is represented in the hierarchy.
+| Sidecar kind | Responsibility | File |
+|---|---|---|
+| `memory-indexer` | memory pool vector index | [Memory Indexer](memory_indexer/memory-indexer.md) |
+| `memory-search` | NumPy exact-search HTTP service | [Memory Search](memory_search/memory-search.md) |
+| `embeddinggemma` | local text-embedding HTTP server | [EmbeddingGemma](memory_indexer/embeddinggemma.md) |
 
-## Service List
-Source of truth = services in `build_services()` of `services/supervision/roster/composition.py` whose `ServiceSpec.capabilities` include `gateway` (the `GATEWAY` / `BOTH` groups) — this table is the **merged roster**'s gateway-side view.
-
-| Service | Responsibility | File |
-|---------|----------------|------|
-| memory-indexer | memory pool vector index | [Memory Indexer](memory_indexer/memory_indexer.md) |
-
-## Also Owned by Gateway Capability, Documented Elsewhere
-The following services also run on the gateway capability (core `GATEWAY` entries), but their concept docs live in their own subtrees and are not repeated here:
-
-- **browser_http** — consolidated browser HTTP/SSE surface hosted by `services/agent_runner/browser_http/`
-- **frontend** — Next.js frontend (`ui/web/` subtree)
-- **gate** — the public fleet UI entry, an ordinary gateway `ServiceSpec` owned by root. It uses the `frontend` entry-port slot and proxies the Next.js app on the separate `app` slot. Root readiness checks `GET /__meiva/healthz` and the captured listener lineage; status shows Gate in the ordinary service table. Gate stops with its selected application tree during planned downtime. See Gate authentication and maintenance projection.
-
-## Key Dependencies
-- Root deployment wiring — root probes and supervises the selected service manifest.
-- [Background Services Overview](../services.md) — upper-level index of grouping and capability distribution
+The Agent Host's browser-origin API and web proxy live in
+`services/agent_runner/browser_http/`; the Next.js web unit is `ui/web`. See
+[Background services](../services.md).

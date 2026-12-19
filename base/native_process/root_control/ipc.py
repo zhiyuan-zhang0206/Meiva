@@ -1,9 +1,8 @@
 """The K1 control-plane wire protocol (one JSON object per line).
 
-The root supervisor speaks this protocol over a Unix socket. The two ends of this module are transport-only:
-`services.supervision.meiva_root.server` binds the socket, `base.native_process.root_control.client` dials
-it, and both validate shapes fail-fast so a drifting peer is rejected at the
-boundary instead of being carried into the supervisor.
+The retired root supervisor spoke this protocol over a Unix socket; the
+protocol and its fail-fast validation remain for the local control-plane client
+and its tests.
 
 Wire shape — one UTF-8 line per message, newline-terminated:
 

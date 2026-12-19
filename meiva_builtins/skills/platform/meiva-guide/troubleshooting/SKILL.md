@@ -49,8 +49,8 @@ Go to the machine the agent lives on.
   `2026-11-23_08-00-04` holds 11-23 08:00 to 11-24 08:00 local time).
 - Lines carry the **machine's local time** with an offset (`+08:00`). Convert before comparing
   windows, and widen a window across a rotation boundary.
-- Exec subprocess output: `$MEIVA_HOME/logs/agent-<id>.log`. Services under a root:
-  `$MEIVA_HOME/run/meiva-root/logs/<unit>/`.
+- Exec subprocess output: `$MEIVA_HOME/logs/agent-<id>.log`. Launchd stdout and
+  stderr for the host, web server and sidecars live under `<host home>/logs/`.
 - `meiva logs rotate` and `meiva logs retention` maintain these files
   (`cli/commands/observability/docs/log-maintenance.md`).
 

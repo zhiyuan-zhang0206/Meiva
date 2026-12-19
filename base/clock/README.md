@@ -76,9 +76,10 @@ Timers. ManualTimers is a sequential test double, not a concurrent scheduler: it
 waits immediately advance shared virtual time. It does not establish correctness
 for real blocking I/O or cross-task deadline races.
 
-`base/deploy/timing.py` defines another class named `Clock`: the registry that gives
-each timing constant its place in the clock lattice. It has nothing to do with this
-module.
+`scripts/rules/owners/clock_lattice.py` owns the timing-vocabulary placement rule
+for the stop-clock family (`base/native_process/stop_timing.py`); its policy and
+family modules live in `meizel.policy.toml`. It has nothing to do with this
+module's `Clock`.
 
 ## Identifiers
 

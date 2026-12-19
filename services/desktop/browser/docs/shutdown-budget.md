@@ -3,16 +3,17 @@
 `shutdown_budget.py` stays importable without the MCP SDK. In `mcp_daemon.run`,
 upstream-stack cleanup and listener cleanup run sequentially, each bounded by
 `SHUTDOWN_STEP_TIMEOUT_S`. Adding another sequential step requires updating
-`SHUTDOWN_STEPS`; `SHUTDOWN_CEILING_S` is their combined budget. The roster
-supplies this ceiling and the root manifest adds its stop margin.
+`SHUTDOWN_STEPS`; `SHUTDOWN_CEILING_S` is their combined budget, and the
+launchd unit's `ExitTimeOut` (30 seconds) bounds the process stop. The sibling
+`browser` unit uses the same ceiling when stopping its in-unit MCP companion
+(`services/desktop/browser/mcp_companion.py`).
 
-`tests/components/services/test_meiva_root_glue_manifests.py::test_browser_mcp_window_covers_every_bounded_shutdown_step`
-checks the declared ceiling-to-root-window relationship. It does not count the
-cleanup calls itself; changes to that sequence still need semantic review.
+Reviewing a change to the cleanup sequence is semantic; no test counts the
+cleanup calls themselves.
 
 ## Daemon test premises
 
-`tests/test_browser_mcp_daemon_stop.py` runs the real daemon with a fake `npx`
+`services/desktop/browser/tests/test_browser_mcp_daemon_stop.py` runs the real daemon with a fake `npx`
 upstream and a listening socket standing in for independently retained Chrome.
 A successful `list_tools` round trip establishes the upstream connection before
 normal-stop assertions. It does not exercise a real Chrome session.

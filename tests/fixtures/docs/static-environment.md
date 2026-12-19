@@ -16,11 +16,10 @@ dependency closure:
   `database`, `redis_url`, `event_bus`, `postgres_access`, `redis_access`,
   `gateway_data_plane`, etc.), carries a host/serial marker (`requires_host`,
   `flaky`, `native_permissions_helper`), performs an unresolvable dynamic fixture
-  or module load, or transitively imports native Postgres/Redis/PgBouncer
-  provisioning or host-binary tooling (`base/deploy/tests/containers.py`,
-  `base/deploy/tests/pgbouncer.py`, `base/cluster/dataplane/pg_tools.py`,
-  `base/cluster/dataplane/pg_foreground.py`, or the CI runtime smoke runners) is
-  classified `native`.
+  or module load, or transitively imports a module listed under `[test-graph]
+  native-modules` in `meizel.policy.toml` or a CI runtime smoke runner is
+  classified `native`. The fixture, marker and module lists live in that policy
+  table.
 - Every remaining collectable backend test file is classified `static` —
   including all `meizel` compiler contracts, pure unit suites across `agent`,
   `base`, `cli`, `gateway`, `meiva`, `meiva_builtins`, `ops`, `schedules`,

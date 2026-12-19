@@ -14,7 +14,7 @@ no registry or feature mechanism; the wiring is the parser.
 `cli/commands/__init__.py` is an empty package door: no import work and no
 re-exports, so `import cli.commands` loads nothing else, Settings included.
 Each command module is its own door; parser adapters lazy-import
-`cmd_*` from the module that defines it, and test seams patch there. Six
+`cmd_*` from the module that defines it, and test seams patch there. The
 subpackages hold the domains, each an independent package door:
 
 - `agents/` — lifecycle control, questions, timelines, external-agent
@@ -26,8 +26,9 @@ subpackages hold the domains, each an independent package door:
 - `management/` — schedules
 - `extensions/` — skills, MCP servers, memory
 - `observability/` — local log rotation and retention (`logs.py`)
-- `converge/` — the step contract (`spec.py`), the rendered-file guard
-  (`rendered_file.py`) and the firewall wiring behind `meiva firewall status` /
+- `host_render/` — the rendered-file guard (`rendered_file.py`) and the host
+  preparation context (`spec.py`).
+- `firewall/` — the firewall wiring behind `meiva firewall status` /
   `meiva firewall sync` (`firewall.py`, `firewall_command.py`, `plans/firewall_report.py`).
 
 The lifecycle, cluster and data-plane command packages of the legacy
@@ -36,8 +37,7 @@ PostgreSQL/Redis cluster lifecycle CLI were retired.
 `cli.commands.probe` owns service evidence, health-port occupancy checks and
 readiness reports, with an explicit `__all__` contract. It probes and prints; the wording of
 a service row and of the unready summaries is `probe_report.py` (strict: values in, text
-out). Its declaration predicate stays local; tiering and source drift stay with their
-`base.deploy` owners.
+out).
 
 ## Notes
 

@@ -18,7 +18,9 @@ triggers, and filters system, agent-owned, and completed rows. Declarative outpu
 read from the schedule's `latest.log`; compatibility daemon rows retain their
 session-backed controls and log source.
 
-**Role assignment**: gateway side (pure agent-runner does not run it)—Next.js server is a `frontend` session from `build_services` (not in `_AGENT_RUNNER_ONLY_SESSIONS`).
+**Role**: served by the loopback web unit (`io.meiva.web.<node>`) started by
+the release's `web_entry.py`; its plist is installed outside this repo, and
+`host_deploy` builds the frontend and reloads the installed unit.
 
 ## Browser security boundary
 
@@ -33,21 +35,23 @@ the frontend and configured gateway origins only. Production permits
 `'unsafe-inline'` only through CSP3's `style-src-attr`, because dynamic layout
 attributes require it; `script-src` remains nonce-only with no unsafe directive.
 
-`NEXT_PUBLIC_API_BASE` supplies an explicit gateway origin. Without it, converge
-supplies `NEXT_PUBLIC_GATEWAY_PORT` and the proxy combines that port with the
-browser-facing host. The gate preserves the browser's `Host` and any
-`X-Forwarded-Host` / `X-Forwarded-Proto` while proxying to Next.js. A TLS
-terminator must overwrite both forwarding headers with the public origin before
-the gate; direct/private-network access instead uses the preserved `Host`.
+`NEXT_PUBLIC_API_BASE` supplies an explicit gateway origin. Without it,
+`host_deploy` supplies `MEIVA_NODE_GATEWAY_URL` (clearing
+`NEXT_PUBLIC_GATEWAY_PORT` for a single-origin build), and the proxy combines
+that port with the browser-facing host. The Agent Host browser port preserves
+the browser's `Host` and any `X-Forwarded-Host` / `X-Forwarded-Proto` while
+proxying to Next.js. A TLS terminator must overwrite both forwarding headers
+with the public origin before the Agent Host browser port;
+direct/private-network access instead uses the preserved `Host`.
 Use lowercase `http` or `https` for `X-Forwarded-Proto`; the frontend normalizes
 other casing before deriving the CSP origin.
-The gate also relays the CSP and the static browser-security headers on the
-response, which is the public browser boundary.
+The Agent Host browser port also relays the CSP and the static
+browser-security headers on the response, which is the public browser boundary.
 
 ## Native shell (explicitly non-core)
 
 `ui/app/` is a thin Tauri 2 native host shell for macOS and Android. It loads
-this frontend from the gate and adds only platform behavior (window/tray,
+this frontend from the Agent Host browser origin and adds only platform behavior (window/tray,
 desktop auto-login/updater, Android onboarding, Keystore auto-login, and
 event-driven local notifications) across the typed `window.__MEIVA_APP__` bridge
 (`src/components/app/bridge.ts`). The web console remains the universal body and

@@ -8,7 +8,7 @@ Index of Meiva's package and domain documentation. Each package documents its de
 |---|---|
 | [Agent](../agent/docs/agent.md) | Agent runtime — LangGraph execution graph, state channels, messages, process lifecycle, and infrastructure such as DB / cache / MCP daemon |
 | [Meiva](../meiva/docs/meiva.md) | SDK surface — `meiva.*` single namespace: files / shell / agents / task / memory / skills / mcps / web / self / ui / watcher |
-| [CLI](../cli/docs/cli.md) | CLI — cluster lifecycle: start / stop / restart / update / converge, multi-machine deployment orchestration |
+| [CLI](../cli/docs/cli.md) | CLI — operator commands for hosts, agents, schedules, MCP, memory and skills |
 | [User interfaces](../ui/README.md) | User interfaces — shared Next.js web console (`ui/web`) and cross-platform Tauri native host shell (`ui/app` for macOS and Android) |
 | [Built-ins](../meiva_builtins/docs/meiva_builtins.md) | Built-ins — built-in features, skills and MCP integrations |
 | [Base Library](../base/docs/base.md) | Base library — lm provider abstraction, agents-contract wire protocol, migrations, logging, configuration |
