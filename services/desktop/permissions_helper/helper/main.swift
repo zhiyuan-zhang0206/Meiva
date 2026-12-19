@@ -78,6 +78,9 @@ private let maxFileReadBytes: Int64 = 32 * 1024 * 1024
 struct Child {
     let pid: pid_t
     let birth: ProcessBirth
+    /// True only for children this helper spawned directly. An adopted child is
+    /// not our `waitpid` child, so it must never be passed to `waitpid`.
+    let direct: Bool
 }
 
 /// The kernel's process start time, the second half of a child's identity.
@@ -144,30 +147,48 @@ enum ChildTable {
         socketPath + ".children.json"
     }
 
-    static func load(_ path: String) throws -> [String: Child]? {
+    private static func abandon(_ path: String, _ reason: String) -> [String: Child] {
+        FileHandle.standardError.write(
+            Data("MeivaPermissionsHelper: \(reason); starting with an empty child table\n".utf8)
+        )
+        let corruptPath = path + ".corrupt"
+        if rename(path, corruptPath) != 0 {
+            let renameError = errno
+            FileHandle.standardError.write(
+                Data("MeivaPermissionsHelper: cannot rename invalid child table to \(corruptPath): \(String(cString: strerror(renameError)))\n".utf8)
+            )
+        }
+        return [:]
+    }
+
+    /// Read the child table. A missing table means no adoption. An unreadable,
+    /// malformed or invalid table is moved to `<path>.corrupt` and ignored so a
+    /// corrupt file never stops the helper from starting and serving.
+    static func load(_ path: String) -> [String: Child]? {
         guard FileManager.default.fileExists(atPath: path) else { return nil }
         let data: Data
         do {
             data = try Data(contentsOf: URL(fileURLWithPath: path))
         } catch {
-            throw OpError.bad("cannot read helper child table: \(error)")
+            return abandon(path, "cannot read helper child table: \(error)")
         }
         let records: [String: ChildRecord]
         do {
             records = try JSONDecoder().decode([String: ChildRecord].self, from: data)
         } catch {
-            throw OpError.bad("helper child table is invalid: \(error)")
+            return abandon(path, "helper child table is invalid: \(error)")
         }
         var adopted: [String: Child] = [:]
         for (name, record) in records {
             guard !name.isEmpty, record.pid > 0, record.pid <= Int(Int32.max),
                   record.startSec > 0, record.startUsec >= 0, record.startUsec < 1_000_000
             else {
-                throw OpError.bad("helper child table entry is invalid: \(name)")
+                return abandon(path, "helper child table entry is invalid: \(name)")
             }
             let child = Child(
                 pid: pid_t(record.pid),
-                birth: ProcessBirth(startSec: record.startSec, startUsec: record.startUsec)
+                birth: ProcessBirth(startSec: record.startSec, startUsec: record.startUsec),
+                direct: false
             )
             if childIsAlive(child) {
                 adopted[name] = child
@@ -177,7 +198,12 @@ enum ChildTable {
     }
 }
 
-func persistChildTableLocked() {
+private func errorText(_ error: Error) -> String {
+    if case OpError.bad(let message) = error { return message }
+    return "\(error)"
+}
+
+func persistChildTableLocked() throws {
     guard let path = childTableFile else { return }
     var records: [String: ChildRecord] = [:]
     for (name, child) in children {
@@ -191,7 +217,11 @@ func persistChildTableLocked() {
     do {
         let data = try JSONEncoder().encode(records)
         let fd = open(tempPath, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw OpError.bad("cannot write helper child table") }
+        guard fd >= 0 else {
+            throw OpError.bad(
+                "helper child table persist failed: cannot write \(tempPath): \(String(cString: strerror(errno)))"
+            )
+        }
         defer { close(fd) }
         let wrote: Bool = data.withUnsafeBytes { raw in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return true }
@@ -204,15 +234,37 @@ func persistChildTableLocked() {
             return true
         }
         guard wrote, fsync(fd) == 0 else {
-            throw OpError.bad("helper child table was not durably written")
+            throw OpError.bad("helper child table persist failed: table was not durably written")
         }
         guard rename(tempPath, path) == 0 else {
-            throw OpError.bad("cannot replace helper child table")
+            throw OpError.bad(
+                "helper child table persist failed: cannot replace \(path): \(String(cString: strerror(errno)))"
+            )
         }
     } catch {
         unlink(tempPath)
+        throw error
+    }
+}
+
+func persistChildTableOrThrow(_ context: String) throws {
+    do {
+        try persistChildTableLocked()
+    } catch {
+        let reason = errorText(error)
         FileHandle.standardError.write(
-            Data("MeivaPermissionsHelper: child table persist failed: \(error)\n".utf8)
+            Data("MeivaPermissionsHelper: \(context): \(reason)\n".utf8)
+        )
+        throw OpError.bad(reason)
+    }
+}
+
+func persistChildTableChangeOrLog(_ context: String) {
+    do {
+        try persistChildTableLocked()
+    } catch {
+        FileHandle.standardError.write(
+            Data("MeivaPermissionsHelper: \(context): \(errorText(error))\n".utf8)
         )
     }
 }
@@ -226,9 +278,9 @@ func reapableDirectChildLocked(_ pid: pid_t) -> Bool {
 func liveChildLocked(_ name: String) -> Child? {
     guard let child = children[name] else { return nil }
     if childIsAlive(child) { return child }
-    if reapableDirectChildLocked(child.pid) {
+    if !child.direct || reapableDirectChildLocked(child.pid) {
         children.removeValue(forKey: name)
-        persistChildTableLocked()
+        persistChildTableChangeOrLog("child removal was not persisted")
     }
     return nil
 }
@@ -238,12 +290,13 @@ func pruneDeadChildrenLocked() -> Bool {
     var changed = false
     for (name, child) in Array(children) {
         guard !childIsAlive(child) else { continue }
-        if reapableDirectChildLocked(child.pid) {
-            children.removeValue(forKey: name)
-            changed = true
-        }
+        if child.direct && !reapableDirectChildLocked(child.pid) { continue }
+        children.removeValue(forKey: name)
+        changed = true
     }
-    if changed { persistChildTableLocked() }
+    if changed {
+        persistChildTableChangeOrLog("dead child removal was not persisted")
+    }
     return changed
 }
 
@@ -251,8 +304,16 @@ func reapExitedChildren() {
     withChildOwnership {
         // Do not reap Foundation-owned Process children (e.g. screen capture).
         // Each owner consumes only the direct children it actually published.
+        // Adopted entries are not our direct children and drop on liveness only.
         var changed = false
         for (name, child) in Array(children) {
+            if !child.direct {
+                if !childIsAlive(child) {
+                    children.removeValue(forKey: name)
+                    changed = true
+                }
+                continue
+            }
             var status: Int32 = 0
             let result = waitpid(child.pid, &status, WNOHANG)
             if result == child.pid || (result == -1 && errno == ECHILD && !childIsAlive(child)) {
@@ -260,7 +321,9 @@ func reapExitedChildren() {
                 changed = true
             }
         }
-        if changed { persistChildTableLocked() }
+        if changed {
+            persistChildTableChangeOrLog("exited child removal was not persisted")
+        }
     }
 }
 
@@ -352,6 +415,7 @@ func spawnProcess(_ req: [String: Any]) throws -> [String: Any] {
     return try withChildOwnership {
         guard !helperStopping else { throw OpError.bad("helper retirement has closed admission") }
         if let child = liveChildLocked(name) {
+            try persistChildTableOrThrow("reused child \(child.pid) for \(name) is not durable")
             return [
                 "pid": child.pid, "reused": true,
                 "create_time": birthEpochSeconds(child.birth),
@@ -364,8 +428,8 @@ func spawnProcess(_ req: [String: Any]) throws -> [String: Any] {
         guard let birth = processBirth(spawnedPID) else {
             throw OpError.bad("cannot read start time of spawned child \(spawnedPID)")
         }
-        children[name] = Child(pid: spawnedPID, birth: birth)
-        persistChildTableLocked()
+        children[name] = Child(pid: spawnedPID, birth: birth, direct: true)
+        try persistChildTableOrThrow("spawned child \(spawnedPID) for \(name) is not durable")
         return ["pid": spawnedPID, "reused": false, "create_time": birthEpochSeconds(birth)]
     }
 }
@@ -508,6 +572,9 @@ func signalSession(_ req: [String: Any]) throws -> [String: Any] {
         return try withChildOwnership {
             guard let child = liveChildLocked(name) else {
                 throw OpError.bad("unknown session: \(name)")
+            }
+            guard processBirth(child.pid) == child.birth else {
+                throw OpError.bad("session exited or its pid was reused: \(name)")
             }
             return ["sent": kill(child.pid, signalValue) == 0]
         }
@@ -3042,18 +3109,13 @@ func serve() {
         exit(0)
     }
     let tablePath = ChildTable.path(forSocket: path)
-    do {
-        let loaded = try ChildTable.load(tablePath)
-        withChildOwnership {
-            childTableFile = tablePath
-            if let loaded {
-                children = loaded
-                persistChildTableLocked()
-            }
+    let loaded = ChildTable.load(tablePath)
+    withChildOwnership {
+        childTableFile = tablePath
+        if let loaded {
+            children = loaded
+            persistChildTableChangeOrLog("startup adoption table write was not persisted")
         }
-    } catch {
-        FileHandle.standardError.write(Data("MeivaPermissionsHelper: \(error)\n".utf8))
-        exit(1)
     }
     registerPermissions()
     unlink(path)

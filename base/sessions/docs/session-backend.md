@@ -84,7 +84,10 @@ start time instead of spawning a duplicate, and `session_has`, `session_list`,
 `signal` and `helper_shutdown` read the same live table. A recycled PID is
 discarded and never signalled. `helperproc.HelperProcSessionBackend` stores the
 helper-reported create time in its `SessionRecord` and checks liveness through an
-injected process-table reader with the same exact PID + start-time identity.
+injected process-table reader with the same exact PID + start-time identity. A
+corrupt or invalid helper table is moved to `<socket>.children.json.corrupt` and
+ignored instead of stopping the helper, and `spawn` reports success only after
+the table is durably persisted.
 
 ### PTY allocation
 
