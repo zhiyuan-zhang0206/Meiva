@@ -27,7 +27,7 @@ def test_another_users_home_in_the_source_is_refused(
 
     args = build_parser().parse_args([*verb.split(), "~someone/src"])
     args.runtime = replace(
-        command_runtime, session=replace(command_runtime.session, user_home=Path("/home/operator"))
+        command_runtime, session=replace(command_runtime.session, user_home=Path("/home/user"))
     )
 
     assert args.func(args) == 1

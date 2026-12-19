@@ -118,8 +118,8 @@ def test_an_unknown_base_is_reported_not_swallowed(tmp_path: Path) -> None:
 
 
 def test_the_children_do_not_inherit_the_users_meiva_environment() -> None:
-    parent = {"MEIVA_HOME": "/operator/home", "HOME": "/operator", "PATH": "/bin"}
-    assert child_environment(parent) == {"HOME": "/operator", "PATH": "/bin"}
+    parent = {"MEIVA_HOME": "/user/home", "HOME": "/user", "PATH": "/bin"}
+    assert child_environment(parent) == {"HOME": "/user", "PATH": "/bin"}
 
 
 def test_pytest_is_started_with_bounded_workers_and_no_cache_directory() -> None:
@@ -163,7 +163,7 @@ def test_a_selection_runs_pytest_once_and_passes(
         "2",
         "--timeout",
         "90",
-        environment={"PATH": os.environ["PATH"], "MEIVA_HOME": "/operator/home"},
+        environment={"PATH": os.environ["PATH"], "MEIVA_HOME": "/user/home"},
     )
     assert code == EXIT_PASS
     assert probe.selected_with is not None

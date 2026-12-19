@@ -1,5 +1,5 @@
 # meiva:note
-# Retired names for a cluster host, the meiva harness and the human operator may only shrink.
+# Retired names for a cluster host, the meiva harness and the human owner may only shrink.
 #
 # Run: `.venv/bin/python scripts/lint/ratchets/vocabulary.py [--write-baseline]`; also the
 # `lint-vocabulary` pre-commit hook. A cluster machine is a host, `node` means Node.js, and

@@ -43,8 +43,8 @@ def _stub_python(tmp_path: Path, exit_code: int) -> Path:
 
 
 def test_the_children_do_not_inherit_the_users_meiva_environment() -> None:
-    parent = {"MEIVA_HOME": "/operator/home", "HOME": "/operator", "PATH": "/bin"}
-    assert child_environment(parent) == {"HOME": "/operator", "PATH": "/bin"}
+    parent = {"MEIVA_HOME": "/user/home", "HOME": "/user", "PATH": "/bin"}
+    assert child_environment(parent) == {"HOME": "/user", "PATH": "/bin"}
 
 
 def test_a_clean_index_has_no_scan_problem(tmp_path: Path) -> None:

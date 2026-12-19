@@ -27,9 +27,9 @@ def test_session_forward_carries_the_ambient_passthroughs() -> None:
 def test_child_env_carries_the_login_identity() -> None:
     from base.host.env.registry import child_env
 
-    env = child_env({"USER": "operator", "LOGNAME": "operator"})
-    assert env["USER"] == "operator"
-    assert env["LOGNAME"] == "operator"
+    env = child_env({"USER": "user", "LOGNAME": "user"})
+    assert env["USER"] == "user"
+    assert env["LOGNAME"] == "user"
 
 
 def test_child_env_carries_the_machine_network_proxy_configuration() -> None:
