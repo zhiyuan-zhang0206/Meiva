@@ -7,18 +7,14 @@ and the reads behind them in
 
 **Activity** carries the cost, calls, tokens and cache-hit cells in its own node: [Activity section](../activity.md). A cold failure gets the full error message (`InlineError`) in the body; background refresh failures stay silent while cached snapshots are retained. Current Chat omits the section entirely when the agent does not advertise `capabilities.activity` (for example external MCP agents with no host usage ledger).
 
-**Context** is the selected agent's context-window occupancy: a wide gauge
-(`ContextMeter`, fixed at its comfortable `w-32` track width outside the
-full-width Inspector slot, ticks at the soft and hard thresholds) with the
-header badge showing occupancy as a percentage, then one row of two
-side-by-side cells — used / window, and soft / hard limit in tokens (user ruling
-2026-10-18: one row, not two stacked blocks). Clicking the gauge opens the
-shared floating breakdown above it. It reads the timeline store's token slice
-for the selected agent, so the panel never disagrees with the timeline about
-whose window it is showing. The section
-renders nothing before the first LLM call (all zeros). Context occupancy lives
-exclusively in the Inspector — the composer
-carries no context meter (user ruling 2026-11-01).
+**Context** is the selected Agent's context-window occupancy from the live
+snapshot's `context_usage` (`used_tokens`, `window_tokens`) for every harness:
+a wide gauge (`ContextMeter`, fixed at its comfortable `w-32` track width
+outside the full-width Inspector slot) with the header badge showing occupancy
+as a percentage, then one used / window cell. The section renders nothing
+before a reading arrives or while used tokens are zero. It is not gated by
+`has_context_meter`. Context occupancy lives exclusively in the Inspector — the
+composer carries no context meter (user ruling 2026-11-01).
 
 **Sub-Agents.** The selected conversation's visible descendants use the
 [sidebar tree](../../agent-sidebar.md), including its hidden-agent setting and

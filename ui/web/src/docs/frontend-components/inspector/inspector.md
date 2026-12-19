@@ -13,11 +13,12 @@ except the Activity section, which has its own node
 Liveness, configuration, context, and activity appear in that order.
 Sub-Agents uses the [sidebar's live conversation row and hover card](../agent-sidebar.md).
 
-The Context section is shown only for a Meiva harness, as reported by the shared
-roster or the already-selected detail cache when the agent is outside the roster.
-This subscription makes no additional detail request. Its token totals and thresholds describe the native model window and
-cannot represent an external CLI session. Unknown harness metadata also keeps
-this section hidden.
+The Context section renders the selected Agent's latest `context_usage` from
+the shared roster snapshot — used tokens and the model window — for all four
+harnesses. It is not gated on a harness capability boolean; it hides only when
+the snapshot carries no reading or the reading has zero used tokens. External
+harnesses supply the reading from their CLI session's `ContextUsage`, and the
+Meiva harness from its latest checkpoint and configured model window.
 
 **One spinner per pending read, no premature section headers or metric card skeletons.** Persistent
 metric sections (`Liveness` and `Activity`) stay mounted at their ordered keys

@@ -2458,6 +2458,33 @@
         "title": "LiveCliTurn",
         "type": "object"
       },
+      "LiveContextUsage": {
+        "additionalProperties": false,
+        "properties": {
+          "used_tokens": {
+            "minimum": 0,
+            "title": "Used Tokens",
+            "type": "integer"
+          },
+          "window_tokens": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window Tokens"
+          }
+        },
+        "required": [
+          "used_tokens"
+        ],
+        "title": "LiveContextUsage",
+        "type": "object"
+      },
       "LiveHostModel": {
         "additionalProperties": false,
         "properties": {
@@ -2865,6 +2892,16 @@
               }
             ]
           },
+          "context_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveContextUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "subagents": {
             "anyOf": [
               {
@@ -3135,6 +3172,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/LiveHostModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "context_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveContextUsage"
               },
               {
                 "type": "null"

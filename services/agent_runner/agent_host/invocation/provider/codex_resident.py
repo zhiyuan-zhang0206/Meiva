@@ -6,7 +6,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 
-from base.lm.harness import BridgeEvent, HarnessInput, SessionFailed, TurnOrigin, TurnStarted
+from base.lm.harness import (
+    BridgeEvent,
+    CompactWhileRunningError,
+    ContextUsage,
+    HarnessCompactError,
+    HarnessInput,
+    SessionFailed,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.delivery import InputPreparation
@@ -58,10 +67,12 @@ class HostCodexResident:
         identity: object,
         provider_home: Path,
         ended: Callable[[HostCodexResident], None],
+        on_context_usage: Callable[[ContextUsage], None] | None = None,
     ) -> None:
         self._session, self.session_id = session, session_id
         self.identity = identity
         self._home, self._on_end = provider_home, ended
+        self._on_context_usage = on_context_usage
         # A thread with a rollout: every later turn's proof starts from a floor captured before it.
         self._recorded = session_id is not None
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
@@ -144,6 +155,8 @@ class HostCodexResident:
     async def _serve(self) -> None:
         try:
             async for event in self._session.events():
+                if isinstance(event, ContextUsage) and self._on_context_usage is not None:
+                    self._on_context_usage(event)
                 await self._window.observe(event, self._session.steer)
                 if self._wanted is not None:
                     self._wanted.put_nowait(event)
@@ -166,6 +179,34 @@ class HostCodexResident:
             if dead:
                 logger.warning("Codex resident app-server for thread {} ended", self.session_id)
                 self._on_end(self)
+
+    async def compact(self) -> str:
+        session_id = self.session_id
+        if self.ended or session_id is None:
+            raise HarnessCompactError("resident Codex session is unavailable")
+        while True:
+            try:
+                await self._compact_session()
+                return session_id
+            except CompactWhileRunningError as error:
+                if self.ended:
+                    raise HarnessCompactError("resident Codex session is unavailable") from error
+                self._changed.clear()
+                try:
+                    await self._compact_session()
+                    return session_id
+                except CompactWhileRunningError:
+                    _ = await self._changed.wait()
+
+    async def _compact_session(self) -> None:
+        try:
+            await self._session.compact()
+        except CompactWhileRunningError:
+            raise
+        except HarnessCompactError:
+            raise
+        except Exception as error:
+            raise HarnessCompactError(f"{type(error).__name__}: {error}") from error
 
     async def turn(
         self,

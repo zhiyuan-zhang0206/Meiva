@@ -48,6 +48,29 @@ writer), the record decides each unconfirmed steered input
 delivered again in inbox order, and an unreadable record leaves it to settle
 with its turn.
 
+## Operator `/compact` and the context meter
+
+The operator's exact `/compact` composer command on an external agent is not
+expanded into a provider prompt. It is committed as a queued chat row, so while
+a turn runs it waits like any other queued input instead of steering. When the
+row is claimed, the host calls the resident provider session's `compact()`
+operation (the same adapter operation the session contract exposes), records a
+completed row with no provider reply, and keeps the session for the next turn.
+If the resident is running a turn of its own, the host defers the compaction
+until that turn ends and then runs it.
+An unavailable resident, provider rejection or CLI exit surfaces on that row as
+`FAILED(NOT_SUBMITTED)` with the compaction error as its failure detail. The
+native Meiva harness keeps its `meiva.self.compact(summary)` path; an external
+`meiva.self.compact(summary)` call is refused with a message pointing at
+`/compact`.
+
+Every external session's last `ContextUsage` reading is recorded per Agent by
+its resident and carried in the live roster snapshot's `context_usage`
+(`used_tokens`, `window_tokens`). The built-in Meiva harness records the latest
+checkpoint message's input-token occupancy and its configured model window in
+the same field, and the Inspector renders used/window from that snapshot for
+all four harnesses.
+
 ## Claude Code
 
 `HostHarnessConfig.provider_home` is the Claude provider home (the default

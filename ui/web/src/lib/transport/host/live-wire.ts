@@ -113,6 +113,7 @@ function liveAgent(row: LiveRosterAgentWire, hostModel: unknown): LiveChatAgent 
     status: row.status ?? undefined,
     parent: row.parent ?? undefined,
     spawned_at: row.spawned_at ?? undefined,
+    context_usage: row.context_usage ?? undefined,
     llm_model: settings?.model ?? row.llm_model ?? undefined,
     reasoning_effort: settings ? settings.reasoning_effort ?? undefined : row.reasoning_effort ?? undefined,
     active_schedules: row.active_schedules ?? undefined,

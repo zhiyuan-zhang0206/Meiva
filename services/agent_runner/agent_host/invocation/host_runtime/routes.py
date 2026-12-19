@@ -32,7 +32,7 @@ from base.agents.to_user.host_links import LinkedFilePolicy
 from base.agents.upload_delivery.host_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
-from base.api_contracts.inbox_delivery import delivery_argument
+from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
 from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -43,6 +43,9 @@ from services.agent_runner.agent_host.invocation.external.host_commands import (
     apply_operator_commands,
     read_host_commands,
     wrap_scoped_commands,
+)
+from services.agent_runner.agent_host.invocation.external.host_compact import (
+    is_compact_composer_command,
 )
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
@@ -452,6 +455,14 @@ class LocalRoutes:
     ) -> JSONAnswer:
         agent = self.require_agent(message.agent)
         operation_key = OperationKey(message.operation_key)
+        delivery = message.delivery
+        harness = self.agents.get(agent)
+        if (
+            harness is not None
+            and harness is not Harness.MEIVA
+            and is_compact_composer_command(message.content)
+        ):
+            delivery = InboxDelivery.QUEUE
         if (quote := message.quote) is not None:
             if authorize is None:
                 return _json(400, {"error": "A quote requires the current conversation scope"})
@@ -462,7 +473,7 @@ class LocalRoutes:
                 "chat",
                 message.content,
                 host_chat_payload(message.quote),
-                **delivery_argument(message.delivery),
+                **delivery_argument(delivery),
             )
             receipt = await asyncio.to_thread(
                 self.writes.peer_inbound_receipt,
@@ -491,7 +502,7 @@ class LocalRoutes:
                 "chat",
                 message.content,
                 host_chat_payload(message.quote),
-                **delivery_argument(message.delivery),
+                **delivery_argument(delivery),
             )
             result = (
                 self.writes.accept(request)

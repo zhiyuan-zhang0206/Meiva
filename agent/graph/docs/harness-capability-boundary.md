@@ -7,9 +7,15 @@ external harness CLI owns its own. `HarnessCapabilities` in
 `base/api_contracts/agent_contract.py` is the one declaration of what an adapter
 supports; admission, slash-command exposure and SDK help all read the same facts.
 
-- `can_compact` and `can_attach` are true for `meiva` and false for the external
-  CLIs. `meiva.self.compact` and `meiva.self.attach` are refused at call time and
-  hidden from `meiva.help()` by the same capability facts.
+- `can_attach` is true for `meiva` and false for the external CLIs;
+  `meiva.self.attach` is refused at call time and hidden from `meiva.help()` by
+  the capability fact. `can_compact` is still declared the same way, but only
+  `meiva.self.compact` (native-only, with an external refusal pointing at
+  `/compact`) and its help visibility read it. The composer `/compact` command
+  is offered to every harness: native expands its prompt, external runs the
+  resident session's compaction as a queued row. The context meter reads the
+  live snapshot's `context_usage` for every harness rather than a capability
+  boolean; those leftover capability booleans are removed in a follow-up.
 - `can_fork` is true for every harness (`meiva`, `claude_code`, `codex` and
   `antigravity`; [how](../../../base/lm/harness/docs/fork.md)). A fork keeps its
   source's harness, and an external CLI source's clone must run on its own

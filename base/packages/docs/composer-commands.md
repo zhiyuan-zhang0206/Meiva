@@ -66,6 +66,9 @@ as the source of truth.
 
 Both human and peer-agent chat pass through this expansion. The envelope owns
 sender attribution, so the expansion must not inject a human-specific actor.
+The host intercepts the exact operator `/compact` command for an external
+harness before expansion and runs the resident session's compaction; a chain
+that merely contains `/compact` still expands as prompt text.
 
 ## Explicit discovery inputs
 

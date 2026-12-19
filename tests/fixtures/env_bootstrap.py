@@ -146,9 +146,6 @@ os.environ["MEIVA_HOME"] = str(TEST_MEIVA_HOME)
 _CI_VENDORED_RUNTIME_ROOT = os.environ.get("CI_VENDORED_RUNTIME_ROOT")
 if _CI_VENDORED_RUNTIME_ROOT:
     (TEST_MEIVA_HOME / "runtime").symlink_to(_CI_VENDORED_RUNTIME_ROOT, target_is_directory=True)
-# meiva:link tests/docs/test-fixtures/history-dump-isolation.md
-os.environ["MEIVA_COMPACT_HISTORY_DUMP"] = "false"
-
 # meiva:note
 # The suite is profile-less, like CI.
 #
@@ -289,8 +286,6 @@ from base.host.env import port_lease
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.registry import health_port_env_aliases
 from base.native_process.os_platform import raise_fd_limit
-
-os.environ["MEIVA_EXEC_TIMEOUT_SECONDS"] = "60.0"
 
 
 # meiva:note

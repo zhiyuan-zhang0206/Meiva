@@ -10,11 +10,8 @@ from functools import partial
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from langchain_core.messages import HumanMessage
-
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import NotCurrentHostError
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
 from base.agents.to_user.steps.host_store import read_agent_steps
@@ -29,14 +26,14 @@ from base.agents.upload_delivery.host_attachments import (
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.lm.attach.files import image_dimensions_from_bytes
-from base.lm.harness import HarnessInput, HarnessQuotaExhaustedError, ImageBlock
+from base.lm.harness import ContextUsage, HarnessInput, HarnessQuotaExhaustedError, ImageBlock
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
 from base.lm.harness.session import BackgroundItem
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
-from meiva.input_composer.compose import inbox_text, note, text_input
+from meiva.input_composer.compose import inbox_text
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -48,13 +45,9 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     CHAT_INBOUND_KINDS,
     HARNESS_HANDOFF_KIND,
-    ExternalHarnessHandoff,
-    HostAgyStopWithoutProjectionError,
     HostTurnContractError,
     HostTurnInput,
-    HostTurnInterruptedError,
     HostTurnNotSubmittedError,
-    HostTurnOutcomeUnknownError,
     HostTurnRecord,
     HostTurnResult,
     QuotaWarningNote,
@@ -79,7 +72,10 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     read_codex_input_timestamp,
     read_codex_reply_with_work,
 )
-from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
+from services.agent_runner.agent_host.invocation.provider.context_window import (
+    ContextUsageStore,
+    WindowRequest,
+)
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
@@ -96,9 +92,11 @@ from .host_agy_residents import HostAgyResidents
 from .host_agy_writer import HostAgyWriter
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
+from .host_compact import compact_turn, is_compact_composer_command, is_compact_result
 from .host_record import (
     check_identity,
     read_external_reply_blocks,
+    require_completed,
     verified_result,
 )
 from .host_residents import CliTurnObserver, HostResidents
@@ -110,32 +108,16 @@ from .host_turn_interruption import (
     prepare_agy_interruption,
 )
 from .host_writer_fence import WriterFence
-from .input_context import compose_external_context, render_external_window
+from .input_context import (
+    compose_external_context,
+    external_handoff_context,
+    host_input,
+    render_external_window,
+)
 from .reply import public_reply, public_reply_blocks
 from .resident_policy import ResidentPolicy
 
 # meiva:link base/lm/harness/docs/host-turn.md
-
-
-def _require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
-    """Raise the typed host-turn failure for any provider outcome but a verifiable completion."""
-    if result.status == "quota_exhausted" and result.quota is not None:
-        raise result.quota
-    if result.status == "auth_failed":
-        logger.warning("Provider authentication failed; the turn failed as not submitted")
-    if result.status in ("not_submitted", "auth_failed", "resume_mismatch"):
-        raise HostTurnNotSubmittedError(result.detail or "Provider startup failed")
-    if result.status == "interrupted":
-        raise HostTurnInterruptedError(result.detail or "The provider ended the turn on request")
-    if result.status == "unsealed_stop":
-        detail = "Antigravity stopped without a verifiable native projection"
-        if resume is not None and result.session_id == resume:
-            raise HostAgyStopWithoutProjectionError(detail)
-        raise HostTurnOutcomeUnknownError(detail)
-    if result.status != "completed":
-        raise HostTurnOutcomeUnknownError(result.detail or "Provider outcome is unknown")
-    if result.session_id is None:
-        raise HostTurnContractError("Provider completed a turn without a session identity")
 
 
 class HostHarnessAdapter:
@@ -151,6 +133,7 @@ class HostHarnessAdapter:
         resident_policy: ResidentPolicy | None = None,
         observe_cli_turn: CliTurnObserver | None = None,
         timestamps: TimestampSource | None = None,
+        context_usage: ContextUsageStore | None = None,
     ) -> None:
         self._configs = dict(configs)
         self._writes = writes
@@ -161,12 +144,22 @@ class HostHarnessAdapter:
         self._load_skills = load_skills
         self._prompted_skills: dict[UUID, tuple[str, frozenset[str]]] = {}
         self._fence = WriterFence(writes) if fence is None else fence
+        self._context_usage = context_usage or ContextUsageStore()
         self._cli = HostResidents(
-            writes, clock, policy=resident_policy, record_writer=self._fence.record
+            writes,
+            clock,
+            policy=resident_policy,
+            record_writer=self._fence.record,
+            context_usage=self._context_usage,
         )
         self._cli.on_cli_turn = observe_cli_turn
         self._agy = HostAgyResidents(
-            writes, clock, self._writer, self._fence.record, policy=resident_policy
+            writes,
+            clock,
+            self._writer,
+            self._fence.record,
+            policy=resident_policy,
+            context_usage=self._context_usage,
         )
         self._agy.on_cli_turn = observe_cli_turn
 
@@ -201,6 +194,8 @@ class HostHarnessAdapter:
                 "The confirmed provider session belongs to a different harness"
             )
         if previous.harness == config.harness.value:
+            if is_compact_result(previous):
+                return previous.session_id, None, ()
             blocks = await asyncio.to_thread(
                 read_external_reply_blocks, provider_home, config.workspace, previous
             )
@@ -221,7 +216,7 @@ class HostHarnessAdapter:
             raise HostTurnNotSubmittedError(
                 "The source provider seal cannot be verified"
             ) from error
-        return None, None if request.opening_notes else _external_handoff_context(handoff), ()
+        return None, None if request.opening_notes else external_handoff_context(handoff), ()
 
     async def run_turn(
         self,
@@ -232,6 +227,8 @@ class HostHarnessAdapter:
     ) -> HostTurnResult:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]
+        if inbound.kind == "chat" and is_compact_composer_command(inbound_content(inbound)):
+            return await compact_turn(self._cli, self._agy, request, config, draft=draft)
         resume, handoff_context, history = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
@@ -248,7 +245,7 @@ class HostHarnessAdapter:
         result = await self._invoke(
             request, config, prompt, resume, draft=draft, work=work, prompted=prompted
         )
-        _require_completed(result, resume)
+        require_completed(result, resume)
         try:
             verified = await self._verified_turns(config, result, request)
             self._prompted_skills[inbound.receipt.agent] = (
@@ -284,7 +281,7 @@ class HostHarnessAdapter:
         verified = await asyncio.to_thread(verified_result, config, result, input_key)
         if steering := request.steering:
             for outcome in (result, *result.following):
-                _require_completed(outcome, None)
+                require_completed(outcome, None)
                 keys = outcome.input_keys or (input_key,)
                 proof = (
                     verified
@@ -360,7 +357,7 @@ class HostHarnessAdapter:
             steps = await asyncio.to_thread(self._read_steps, inbound.receipt.agent)
             if rendered := steps_context_text(steps):
                 steps_context = f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
-        return _host_input(
+        return host_input(
             inbound.receipt.inbox_operation_id,
             "" if inbound.kind == HARNESS_HANDOFF_KIND else content,
             policy=policy,
@@ -411,6 +408,9 @@ class HostHarnessAdapter:
                 return None
             try:
                 candidate = set(prompted)
+                if is_compact_composer_command(inbound_content(entry.inbound)):
+                    steering.reject(entry.inbound.receipt.inbox_operation_id)
+                    return None
                 prompt = await self._prepare_input(
                     replace(entry, sender_lookup=request.sender_lookup), config, prompted=candidate
                 )
@@ -566,6 +566,13 @@ class HostHarnessAdapter:
         """Ask the agent's resident CLI to end its turn in band; False leaves the turn to cancel."""
         return self._cli.interrupt(agent) or self._agy.interrupt(agent)
 
+    def context_usage(self, agent: UUID) -> ContextUsage | None:
+        return self._context_usage.get(agent)
+
+    @property
+    def context_usage_store(self) -> ContextUsageStore:
+        return self._context_usage
+
     def stopped_work(self, agent: UUID) -> tuple[str, ...]:
         """The background work a stop ended under the agent's turn, taken once for its note."""
         return self._cli.stopped_work(agent) or self._agy.stopped_work(agent)
@@ -708,7 +715,7 @@ class HostHarnessAdapter:
 
     def read_input_timestamp(self, agent: UUID, result: HostTurnResult, key: str) -> str | None:
         config = self._configs.get(agent)
-        if config is None:
+        if config is None or is_compact_result(result):
             return None
         provider_home = config.record_provider_home(result.harness)
         if provider_home is None:
@@ -731,7 +738,11 @@ class HostHarnessAdapter:
         self, agent: UUID, result: HostTurnResult, inbox_operation_id: str
     ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
         config = self._configs.get(agent)
-        if config is None or result.reply_ref not in (None, result.evidence_ref):
+        if (
+            config is None
+            or is_compact_result(result)
+            or result.reply_ref not in (None, result.evidence_ref)
+        ):
             return None
         provider_home = config.record_provider_home(result.harness)
         if provider_home is None:
@@ -765,27 +776,3 @@ class HostHarnessAdapter:
             inbox_operation_id,
             public_text=public_text,
         )
-
-
-def _host_input(
-    key: str,
-    content: str,
-    *,
-    images: tuple[ImageBlock, ...],
-    policy: TimestampPolicy,
-    now: datetime,
-    notes: list[HumanMessage],
-    opening: tuple[HumanMessage, ...],
-    handoff_context: str | None = None,
-    steps_context: str | None = None,
-) -> HarnessInput:
-    if handoff_context is not None:
-        notes.append(note(handoff_context, NoteTag.HARNESS_SWITCH, now=now, inputs=policy))
-    if steps_context is not None:
-        notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy))
-    return HarnessInput.of(key, text_input((*opening, *notes), content), images)
-
-
-def _external_handoff_context(handoff: ExternalHarnessHandoff) -> str:
-    who = "the same Agent" if handoff.alias is None else f"Agent #{handoff.alias}"
-    return f"Continue as {who} in a new provider session. Use the existing workspace and memory for any background needed by the new request below. Earlier turns are already recorded. Do not repeat them."

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Protocol, Self, TypedDict
@@ -209,15 +209,13 @@ class CommandCatalog:
     def expand_for_external(
         self,
         content: str,
-        *,
-        exclude: Collection[str] = ("compact",),
     ) -> str:
         if not content.startswith("/") or not self.environment.enabled():
             return content
         skills = self.skills()
         commands = discover_commands(skills, environment=self.environment)
         skill_paths = {match_key(identifier(sk)): Path(sk["path"]) for sk in skills}
-        return expand_external_command(content, commands, skill_paths=skill_paths, exclude=exclude)
+        return expand_external_command(content, commands, skill_paths=skill_paths)
 
 
 # meiva:link base/packages/docs/composer-commands.md
@@ -258,15 +256,10 @@ def expand_external_command(
     commands: Sequence[Command],
     *,
     skill_paths: Mapping[str, Path] = {},
-    exclude: Collection[str] = (),
 ) -> str:
     if not content.startswith("/"):
         return content
-    excluded = {match_key(name) for name in exclude}
-    filtered = (
-        [c for c in commands if match_key(c["name"]) not in excluded] if excluded else commands
-    )
-    chain = split_commands(content, filtered)
+    chain = split_commands(content, commands)
     if chain is None:
         return content
     return "\n\n".join(_expand_one_external(inv, skill_paths) for inv in chain)

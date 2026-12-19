@@ -7,6 +7,9 @@ from pathlib import Path
 
 from base.lm.harness import (
     BridgeEvent,
+    CompactWhileRunningError,
+    ContextUsage,
+    HarnessCompactError,
     HarnessInput,
     InputInContext,
     SessionFailed,
@@ -85,12 +88,14 @@ class HostClaudeResident:
         workspace: Path,
         report: ReportCliTurn,
         ended: Callable[[HostClaudeResident], None],
+        on_context_usage: Callable[[ContextUsage], None] | None = None,
     ) -> None:
         self._session, self.session_id = session, session_id
         self.identity = identity
         self._fresh = fresh
         self._home, self._workspace = provider_home, workspace
         self._report, self._on_end = report, ended
+        self._on_context_usage = on_context_usage
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
         self._own_turns: dict[str, ClaudeRecordFloor | None] = {}
         self._idle_floor: ClaudeRecordFloor | None = None
@@ -184,6 +189,8 @@ class HostClaudeResident:
     async def _serve(self) -> None:
         try:
             async for event in self._session.events():
+                if isinstance(event, ContextUsage) and self._on_context_usage is not None:
+                    self._on_context_usage(event)
                 await self._route(event)
                 self._changed.set()
                 if isinstance(event, SessionFailed) and event.stream_end is not None:
@@ -200,6 +207,33 @@ class HostClaudeResident:
             if dead:
                 logger.warning("Claude resident CLI for session {} ended", self.session_id)
                 self._on_end(self)
+
+    async def compact(self) -> str:
+        if self.ended:
+            raise HarnessCompactError("resident Claude session is unavailable")
+        while True:
+            try:
+                await self._compact_session()
+                return self.session_id
+            except CompactWhileRunningError as error:
+                if self.ended:
+                    raise HarnessCompactError("resident Claude session is unavailable") from error
+                self._changed.clear()
+                try:
+                    await self._compact_session()
+                    return self.session_id
+                except CompactWhileRunningError:
+                    _ = await self._changed.wait()
+
+    async def _compact_session(self) -> None:
+        try:
+            await self._session.compact()
+        except CompactWhileRunningError:
+            raise
+        except HarnessCompactError:
+            raise
+        except Exception as error:
+            raise HarnessCompactError(f"{type(error).__name__}: {error}") from error
 
     async def _route(self, event: BridgeEvent) -> None:
         await self._window.observe(event, self._session.steer)
@@ -383,6 +417,7 @@ def claude_resident(
     live_reply: bool,
     report: ReportCliTurn,
     ended: Callable[[HostClaudeResident], None],
+    on_context_usage: Callable[[ContextUsage], None] | None = None,
 ) -> HostClaudeResident | HostHarnessOutcome:
     """A CLI for `resume`, or for the fresh session `input_key` names; an outcome refuses it."""
     expected = resume or key_uuid(f"host-session:{input_key}")
@@ -402,4 +437,5 @@ def claude_resident(
         workspace=config.workspace,
         report=report,
         ended=ended,
+        on_context_usage=on_context_usage,
     )

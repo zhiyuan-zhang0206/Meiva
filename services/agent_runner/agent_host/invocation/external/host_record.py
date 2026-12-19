@@ -8,7 +8,12 @@ from base.lm.pricing import PriceBook
 from base.log import logger
 from meiva.input_composer.reply_visibility import invalid_reply_text
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostAgyStopWithoutProjectionError,
     HostProviderStatus,
+    HostTurnContractError,
+    HostTurnInterruptedError,
+    HostTurnNotSubmittedError,
+    HostTurnOutcomeUnknownError,
     HostTurnResult,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
@@ -46,6 +51,27 @@ from services.agent_runner.agent_host.invocation.provider.usage_record import (
 from .reply import public_reply_blocks
 
 # meiva:link base/lm/harness/docs/host-turn.md
+
+
+def require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
+    """Raise the typed host-turn failure for any provider outcome but a verifiable completion."""
+    if result.status == "quota_exhausted" and result.quota is not None:
+        raise result.quota
+    if result.status == "auth_failed":
+        logger.warning("Provider authentication failed; the turn failed as not submitted")
+    if result.status in ("not_submitted", "auth_failed", "resume_mismatch"):
+        raise HostTurnNotSubmittedError(result.detail or "Provider startup failed")
+    if result.status == "interrupted":
+        raise HostTurnInterruptedError(result.detail or "The provider ended the turn on request")
+    if result.status == "unsealed_stop":
+        detail = "Antigravity stopped without a verifiable native projection"
+        if resume is not None and result.session_id == resume:
+            raise HostAgyStopWithoutProjectionError(detail)
+        raise HostTurnOutcomeUnknownError(detail)
+    if result.status != "completed":
+        raise HostTurnOutcomeUnknownError(result.detail or "Provider outcome is unknown")
+    if result.session_id is None:
+        raise HostTurnContractError("Provider completed a turn without a session identity")
 
 
 def verified_result(
