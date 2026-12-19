@@ -269,6 +269,21 @@ export function MessageCard({
   return <div className="relative rounded-md">{children}</div>;
 }
 
+export function QueuedBadge({ className }: { readonly className?: string }) {
+  return (
+    <span
+      data-testid="queued-message"
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground",
+        className,
+      )}
+    >
+      <Clock aria-hidden="true" className="size-3" />
+      Queued
+    </span>
+  );
+}
+
 function cardTitle(config: CardConfig): string {
   return config.title ?? "";
 }
@@ -319,6 +334,7 @@ export const CardHeader = memo(function CardHeader({
               <span className={DISCLOSURE_TITLE_CLS}>{cardTitle(config)}</span>
             </>
           )}
+          {item.queued ? <QueuedBadge /> : null}
           <DisclosureChevron expanded={expanded} />
         </span>
       </button>

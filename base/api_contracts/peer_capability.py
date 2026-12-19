@@ -65,7 +65,8 @@ class SendMessageQuery(_Strict):
         description=(
             "Every message is appended to the target's pending queue in arrival order. `steer` "
             "(the default) also asks a running turn to flush all pending messages together at its "
-            "next tool-call boundary; `queue` only enqueues for the next steer or turn end."
+            "next tool-call boundary; `queue` only enqueues for the next steer or turn end. An "
+            "idle target starts one turn with its pending queue either way."
         ),
     )
 

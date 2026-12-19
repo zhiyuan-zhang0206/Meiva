@@ -13,6 +13,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.host.atomic_io import fsync_parent, write_text_atomic
 from base.lm.harness.antigravity.rpc import AgyPreSubmitError
 
@@ -32,7 +33,7 @@ class _InboxItem(BaseModel):
     id: int = Field(gt=0)
     operation_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     content: str = Field(min_length=1)
-    delivery: Literal["steer", "queue"]
+    delivery: StrictInboxDelivery
 
 
 class SendSlot(BaseModel):

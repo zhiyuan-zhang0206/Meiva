@@ -19,6 +19,7 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
+    request_digest,
 )
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
@@ -290,6 +291,39 @@ async def test_reusing_an_outbox_key_with_another_delivery_conflicts(tmp_path: P
     )
     with pytest.raises(OperationKeyConflictError):
         _ = source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=InboxDelivery.STEER)
+    omitted = OperationKey("omitted-delivery")
+    assert source.enqueue(OTHER_AGENT, AGENT, omitted, "hello").receipt is None
+    with pytest.raises(OperationKeyConflictError):
+        _ = source.enqueue(OTHER_AGENT, AGENT, omitted, "hello", delivery=InboxDelivery.QUEUE)
+
+
+@pytest.mark.parametrize(
+    ("stored", "retry"),
+    [(None, InboxDelivery.STEER), (InboxDelivery.STEER, None)],
+)
+async def test_omitted_and_explicit_steer_retry_the_same_outbox_entry(
+    tmp_path: Path, stored: InboxDelivery | None, retry: InboxDelivery | None
+) -> None:
+    source, target, _ = _pair(tmp_path)
+    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=stored).receipt is None
+    source = _restart(source)
+    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=retry).receipt is None
+    with read_transaction(_database(source, OTHER_AGENT), timeout_s=2) as conn:
+        raw = object_of(
+            conn.execute(
+                "SELECT delivery FROM agent_message_outbox WHERE operation_key = ?",
+                (_KEY.value,),
+            ).fetchone
+        )
+    assert raw == (None if stored is None else stored.value,)
+
+    async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
+        return target.receive(packet)
+
+    assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
+    (fact,) = _facts(target)
+    assert (fact.content, fact.delivery) == ("hello", InboxDelivery.STEER)
+    assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=retry).receipt == fact.receipt
 
 
 def test_ordinary_commit_hints_once_and_managed_wake_still_handles_replay(tmp_path: Path) -> None:
@@ -466,6 +500,63 @@ async def test_a_target_no_host_reports_is_dead_lettered_once_every_peer_answere
     assert reason is not None and "no host in the cluster hosts this agent" in reason
     # Terminal: the outbox no longer retries it.
     assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
+
+
+async def test_dead_lettering_a_reused_operation_key_refreshes_every_field(tmp_path: Path) -> None:
+    source, _, _ = _pair(tmp_path)
+    key = OperationKey("dead-reused")
+    assert (
+        source.enqueue(
+            OTHER_AGENT, _GONE, key, "first", kind="message", delivery=InboxDelivery.QUEUE
+        ).receipt
+        is None
+    )
+    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
+    assert (
+        source.enqueue(
+            OTHER_AGENT, _GONE, key, "second", kind="chat", delivery=InboxDelivery.STEER
+        ).receipt
+        is None
+    )
+    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
+    expected_digest = request_digest(
+        InboundRequest(
+            _GONE,
+            OriginPrincipal(f"agent:{OTHER_AGENT}"),
+            key,
+            "chat",
+            "second",
+            delivery=InboxDelivery.STEER,
+        )
+    )
+    with read_transaction(_database(source, OTHER_AGENT), timeout_s=2) as conn:
+        row = object_of(
+            conn.execute(
+                "SELECT target, kind, content, payload_json, delivery, digest, reason "
+                "FROM agent_message_dead_letter WHERE operation_key = ?",
+                (key.value,),
+            ).fetchone
+        )
+    match row:
+        case (
+            str() as target,
+            str() as kind,
+            str() as content,
+            None,
+            str() as delivery,
+            str() as digest,
+            str() as reason,
+        ):
+            assert (target, kind, content, delivery, digest) == (
+                str(_GONE),
+                "chat",
+                "second",
+                "steer",
+                expected_digest,
+            )
+            assert "no host in the cluster hosts this agent" in reason
+        case _:
+            raise AssertionError(row)
 
 
 def _inbound(key: str) -> bytes:

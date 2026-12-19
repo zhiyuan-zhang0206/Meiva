@@ -22,7 +22,11 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
+from base.api_contracts.inbox_delivery import (
+    InboxDelivery,
+    delivery_argument,
+    effective_inbox_delivery,
+)
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -167,7 +171,7 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
             )
         case _:
             raise ValueError("invalid persisted agent message receipt")
-    if stored != digest or stored_delivery != delivery:
+    if stored != digest or effective_inbox_delivery(stored_delivery) is not request.delivery:
         raise OperationKeyConflictError(
             "operation key already identifies a different agent message"
         )
@@ -267,7 +271,14 @@ def dead_letter(conn: Connection, message: AgentMessage, reason: str) -> bool:
             (operation_key, target, kind, content, payload_json, delivery, digest, reason)
         SELECT operation_key, target, kind, content, payload_json, delivery, digest, ?
         FROM agent_message_outbox WHERE operation_key = ? AND inbox_id IS NULL
-        ON CONFLICT(operation_key) DO UPDATE SET reason = excluded.reason
+        ON CONFLICT(operation_key) DO UPDATE SET
+            target = excluded.target,
+            kind = excluded.kind,
+            content = excluded.content,
+            payload_json = excluded.payload_json,
+            delivery = excluded.delivery,
+            digest = excluded.digest,
+            reason = excluded.reason
         """,
         (reason, key),
     )
@@ -384,7 +395,6 @@ class AgentMessageDelivery:
         content: str,
         *,
         kind: str = "chat",
-        delivery: InboxDelivery | None = None,
     ) -> QueuedAgentMessage:
         """Queue a node schedule's message in the node outbox, for a local or remote Agent."""
         message = AgentMessage(
@@ -395,7 +405,6 @@ class AgentMessageDelivery:
             content,
             None,
             self._principal(NODE_OUTBOX),
-            delivery,
         )
         return self._enqueue(message, None)
 

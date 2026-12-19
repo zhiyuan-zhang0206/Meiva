@@ -366,6 +366,7 @@ export function TimelineGroupList({
                 onToggle={toggleTurn}
                 turnActive={isLiveTurn}
                 hostTurn={group.hostActive !== null}
+                queued={group.members.some(({ item }) => item.queued)}
                 activeTurnStartedAtMs={isLiveTurn && group.hostActive === null ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
                 displayRank={anchor.rank}

@@ -40,7 +40,8 @@ MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
                     "enum": ["steer", "queue"],
                     "description": (
                         "A steer row asks the client to process all pending rows in arrival "
-                        "order at its next tool boundary; queue rows wait for its turn's end."
+                        "order at its next tool boundary; queue rows wait for its turn's end. "
+                        "An idle agent starts one turn with its pending queue."
                     ),
                 },
             },

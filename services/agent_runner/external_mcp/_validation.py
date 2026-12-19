@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
+from base.api_contracts.inbox_delivery import parse_inbox_delivery
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 MCP_INBOX_EVENT_NAME: Final[str] = "inbox.message_received"
@@ -226,9 +227,11 @@ def _encode_envelope(
     )
     raw_created_at = payload.get("created_at")
     created_at = raw_created_at if isinstance(raw_created_at, str) and raw_created_at else timestamp
-    delivery = payload.get("delivery")
-    if delivery not in ("steer", "queue"):
-        raise ValueError("Inbox webhook payload requires a valid delivery choice")
+    raw_delivery = payload.get("delivery")
+    try:
+        delivery = parse_inbox_delivery(raw_delivery).value
+    except ValueError:
+        raise ValueError("Inbox webhook payload requires a valid delivery choice") from None
     envelope: dict[str, object] = {
         "eventId": event_id,
         "name": MCP_INBOX_EVENT_NAME,

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.inbox_delivery import DEFAULT_INBOX_DELIVERY, InboxDelivery
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [
@@ -88,7 +88,7 @@ class InboundRequest:
     kind: str
     content: str
     payload_json: str | None = None
-    delivery: InboxDelivery = InboxDelivery.STEER
+    delivery: InboxDelivery = DEFAULT_INBOX_DELIVERY
 
     def __post_init__(self) -> None:
         _ = parse_agent_uuid(self.agent)

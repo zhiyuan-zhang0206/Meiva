@@ -18,6 +18,7 @@ from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -181,12 +182,13 @@ class AttachedInbox:
                 conn.execute(
                     """
                     SELECT 1 FROM host_inbox AS inbox
-                    WHERE inbox.delivery = 'queue' AND NOT EXISTS (
+                    WHERE inbox.delivery = ? AND NOT EXISTS (
                         SELECT 1 FROM host_client_inbox_ack AS ack
                         WHERE ack.inbox_id = inbox.id
                     )
                     LIMIT 1
-                    """
+                    """,
+                    (InboxDelivery.QUEUE.value,),
                 ).fetchone()
                 is not None
             )
@@ -287,9 +289,9 @@ class AttachedInbox:
         if not facts and not withheld:
             return []
         agent = UUID(scope.agent_uuid)
-        if await self._queue_held(agent, scope.binding_id):
-            facts = [fact for fact in facts if fact.receipt.inbox_id <= cutoff]
-            if withheld:
+        if withheld:
+            if await self._queue_held(agent, scope.binding_id):
+                facts = [fact for fact in facts if fact.receipt.inbox_id <= cutoff]
                 self.held.add(agent)
             else:
                 self.held.discard(agent)
@@ -413,7 +415,8 @@ def _validate(fact: HostInboundFact) -> None:
 def _steer_cutoff(conn: Connection) -> int:
     row = object_of(
         conn.execute(
-            "SELECT COALESCE(MAX(id), 0) FROM host_inbox WHERE delivery = 'steer'"
+            "SELECT COALESCE(MAX(id), 0) FROM host_inbox WHERE delivery = ?",
+            (InboxDelivery.STEER.value,),
         ).fetchone
     )
     match row:
@@ -428,13 +431,13 @@ def _has_withheld_queue(conn: Connection, cutoff: int) -> bool:
         conn.execute(
             """
             SELECT 1 FROM host_inbox AS inbox
-            WHERE inbox.delivery = 'queue' AND inbox.id > ?
+            WHERE inbox.delivery = ? AND inbox.id > ?
               AND NOT EXISTS (
                 SELECT 1 FROM host_client_inbox_ack AS ack WHERE ack.inbox_id = inbox.id
               )
             LIMIT 1
             """,
-            (cutoff,),
+            (InboxDelivery.QUEUE.value, cutoff),
         ).fetchone()
         is not None
     )

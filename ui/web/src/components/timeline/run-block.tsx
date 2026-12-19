@@ -31,6 +31,7 @@ import {
 } from "@/lib/layout/layout";
 import { WorkingRing } from "@/components/ui/working-ring";
 
+import { QueuedBadge } from "./card";
 import { CallBadge, DisclosureChevron, DISCLOSURE_TITLE_CLS } from "./view/card-summary/card-summary";
 import { useNow } from "./model/reasoning-clock";
 import { formatTurnSummary, turnSummaryEqual, type TurnSummary } from "./model/runs";
@@ -47,6 +48,7 @@ interface TurnBlockProps {
   onToggle: (id: string, currentlyExpanded: boolean, button: HTMLButtonElement) => void;
   turnActive?: boolean;
   hostTurn?: boolean;
+  queued?: boolean;
   liveWindow?: boolean;
   children?: ReactNode;
   displayRank?: number;
@@ -75,6 +77,7 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.onToggle === next.onToggle &&
     prev.turnActive === next.turnActive &&
     prev.hostTurn === next.hostTurn &&
+    prev.queued === next.queued &&
     prev.activeTurnStartedAtMs === next.activeTurnStartedAtMs &&
     prev.liveWindow === next.liveWindow &&
     prev.children === next.children &&
@@ -94,6 +97,7 @@ export const TurnBlock = memo(function TurnBlock({
   hasDetails = true,
   hasHostNote = false,
   hostTurn = false,
+  queued = false,
   expanded,
   onToggle,
   turnActive,
@@ -203,6 +207,7 @@ export const TurnBlock = memo(function TurnBlock({
       <span className={cn(DISCLOSURE_TITLE_CLS, "whitespace-nowrap tabular-nums")}>
         {workedLabel}
       </span>
+      {queued && !expanded ? <QueuedBadge /> : null}
       {hasDetails ? <DisclosureChevron expanded={expanded} /> : null}
     </>
   );

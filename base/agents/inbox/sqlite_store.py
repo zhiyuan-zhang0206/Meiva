@@ -51,10 +51,19 @@ CREATE TABLE IF NOT EXISTS host_inbox_receipts (
 ) STRICT, WITHOUT ROWID
 """
 
+_INBOX_INDEXES = (
+    """
+    CREATE INDEX IF NOT EXISTS idx_host_inbox_delivery_id
+    ON host_inbox (delivery, id)
+    """,
+)
+
 
 def install_inbox_schema(conn: Connection) -> None:
     _ = conn.execute(_INBOX_SCHEMA)
     _ = conn.execute(_RECEIPT_SCHEMA)
+    for statement in _INBOX_INDEXES:
+        _ = conn.execute(statement)
     install_timeline_row_schema(conn)
 
 

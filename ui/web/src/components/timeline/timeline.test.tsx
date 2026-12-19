@@ -45,6 +45,21 @@ describe("TimelineView accessibility", () => {
     expect(screen.getByTestId("queued-message").textContent).toContain("Queued");
   });
 
+  it("marks a waiting queued peer message in its collapsed turn and open card", () => {
+    render(<TimelineView items={[
+      makeItem({
+        item_id: "queued-peer",
+        kind: "inbound_chat",
+        source: "agent:0190a000-0000-7000-8000-00000000f00f",
+        payload: "Wait for the running turn",
+        queued: true,
+      }),
+    ]} />);
+    expect(screen.getByTestId("queued-message").textContent).toContain("Queued");
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    expect(screen.getByTestId("queued-message").textContent).toContain("Queued");
+  });
+
   it("is a polite log and announces turn boundaries without streaming chunks", () => {
     const { rerender } = render(<TimelineView items={[]} />);
     const log = screen.getByRole("log");

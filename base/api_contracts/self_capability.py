@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .ask import AskBatch, AskQuestion
 from .caller_identity import CallerAgent
+from .inbox_delivery import StrictInboxDelivery
 from .question import (
     ChoiceQuestion,
     NonBlank,
@@ -75,7 +76,7 @@ class HostInboxMessage(_Strict):
     content: str
     created_at: str | None
     operation_key: str
-    delivery: InboxDeliveryKind
+    delivery: StrictInboxDelivery
     quote: dict[str, object] | None
 
 
@@ -85,10 +86,9 @@ class ClientInboxMessage(_Strict):
     id: int
     operation_id: str
     content: str
-    delivery: InboxDeliveryKind
+    delivery: StrictInboxDelivery
 
 
-type InboxDeliveryKind = Literal["steer", "queue"]
 type InboxMessageRow = HostInboxMessage | ClientInboxMessage
 
 

@@ -217,6 +217,27 @@ async def test_attached_inbox_holds_queue_after_a_steer_until_its_run_is_idle(
         hub.unsubscribe_stream(stream, hints)
 
 
+async def test_attached_inbox_pull_skips_status_read_when_nothing_is_withheld(
+    tmp_path: Path,
+) -> None:
+    writes = _writes(tmp_path.resolve())
+    now = datetime(2026, 12, 19, tzinfo=UTC)
+    reads = 0
+
+    async def provider(_cascade: str) -> AttachedRunStatus:
+        nonlocal reads
+        reads += 1
+        return "running"
+
+    hub = EventHub(clock=lambda: now, mint_secret=lambda: "fixture-secret")
+    inbox = AttachedInbox(writes, {AGENT}, hub, AttachedRunStatusReader(writes, provider))
+    scope = ClientScope(str(AGENT), _BINDING, _PAIRING)
+    steered = _accept(writes, "steer while running", InboxDelivery.STEER)
+    pulled = await inbox.pull(scope, _CASCADE, after_id=0, limit=50)
+    assert [(item["id"], item["delivery"]) for item in pulled] == [(steered, "steer")]
+    assert reads == 0
+
+
 def test_record_free_inbox_renders_delivery_immediately(tmp_path: Path) -> None:
     writes = _record_free_writes(tmp_path.resolve())
     queued = _accept(writes, "queued", InboxDelivery.QUEUE)
