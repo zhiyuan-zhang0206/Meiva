@@ -9,8 +9,8 @@
 # (`code_version`), native admission and resource ownership scopes
 # (`turn_identity`, `runtime_incarnation`), one bounded POSIX command's process
 # group (`posix_command`), one exec child's process group (`exec_domain`), child-process environment primitives (`child_env`), strict
-# process-observation value types (`evidence`), and the root supervisor's local
-# control contract (`root_control`) and the stop-clock family (`stop_timing`). Moving the commit,
+# process-observation value types (`evidence`), the local Unix peer identity
+# helper (`unix_peer`) and the stop-clock family (`stop_timing`). Moving the commit,
 # platform and identity primitives here — rather than leaving them beside the sessions that use
 # them — lets every native session host share them without import cycles. `log` sits below this
 # package: it stamps the loaded commit through its structural `LoadedImage`, never importing

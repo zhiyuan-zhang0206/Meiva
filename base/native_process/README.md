@@ -1,6 +1,7 @@
 # Native process primitives
 
-`base/native_process/` owns native process identity, observation, signaling and root control.
+`base/native_process/` owns native process identity, observation, signaling and local Unix
+socket peer identity.
 Its component nodes describe the current contracts and implementation.
 
 `runtime_incarnation.RuntimeIncarnation` is the immutable original admission.
@@ -73,10 +74,6 @@ reserved, so a reaped leader means the number may belong to someone else and not
 order and sends none, refuses chosen targets, answers group and session reads from a table, and can
 forward to the system implementation for a test that signals a real child. Observing who is in a
 group stays with `ownership`.
-
-## Documented components
-
-- [Root control contract — protocol and Unix-socket client](root_control/docs/root_control.md) — Root control contract — protocol and Unix-socket client.
 
 ## Captured code as an entry-owned value
 

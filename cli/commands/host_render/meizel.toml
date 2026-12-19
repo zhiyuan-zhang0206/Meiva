@@ -1,7 +1,4 @@
-exports = ["rendered_file.py", "spec.py", "tests"]
-
-[uses]
-"tests" = ["rendered_file.py"]
+exports = ["rendered_file.py", "spec.py"]
 
 [purity]
 "__init__.py" = "strict"

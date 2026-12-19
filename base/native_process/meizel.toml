@@ -1,4 +1,4 @@
-exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "kernel_identity.py", "loaded_commit.py", "os_platform.py", "ownership.py", "process_control.py", "reparent", "root_control", "runtime_incarnation.py", "stop_timing.py", "tests", "turn_identity.py"]
+exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "kernel_identity.py", "loaded_commit.py", "os_platform.py", "ownership.py", "process_control.py", "reparent", "runtime_incarnation.py", "stop_timing.py", "tests", "turn_identity.py", "unix_peer.py"]
 
 [uses]
 "code_version.py" = ["loaded_commit.py"]
@@ -8,7 +8,7 @@ exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "
 "os_platform.py" = ["untyped.py"]
 "ownership.py" = ["kernel_identity.py", "os_platform.py", "pidfd.py", "untyped.py"]
 "pidfd.py" = ["os_platform.py", "untyped.py"]
-"root_control" = ["kernel_identity.py", "os_platform.py", "ownership.py", "untyped.py"]
+"unix_peer.py" = ["os_platform.py"]
 "tests" = ["child_env.py", "code_version.py", "evidence.py", "kernel_identity.py", "loaded_commit.py", "os_platform.py", "ownership.py", "pidfd.py", "process_control.py", "runtime_incarnation.py", "turn_identity.py"]
 "turn_identity.py" = ["runtime_incarnation.py", "stop_timing.py"]
 

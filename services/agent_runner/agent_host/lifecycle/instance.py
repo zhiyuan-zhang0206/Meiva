@@ -3,16 +3,45 @@ import sys
 from pathlib import Path
 
 from base.log import logger
-from base.native_process.root_control.instance_lock import (
-    AlreadyRunningError,
-    acquire_instance_lock,
-    release_instance_lock,
-)
-from base.paths import run_dir
+from base.paths import agent_host_lock_path, run_dir
 
-_INSTANCE_LOCK = "agent_host.lock"
+__all__ = ["AlreadyRunningError", "HeldInstanceLock", "take_instance_lock"]
 
-__all__ = ["HeldInstanceLock", "take_instance_lock"]
+
+# meiva:note
+# Another live process already holds this host's instance lock.
+class AlreadyRunningError(RuntimeError): ...
+
+
+def _acquire_instance_lock(run_dir: Path, name: str) -> int:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = run_dir / name
+    import fcntl
+
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        os.close(fd)
+        raise AlreadyRunningError(
+            f"another process already holds the instance lock {lock_path}"
+        ) from exc
+    # The pid is a note for people reading the lock file; the fd's flock is what decides
+    # ownership. O_CLOEXEC keeps it from being inherited by an exec child.
+    os.ftruncate(fd, 0)
+    os.write(fd, f"{os.getpid()}\n".encode())
+    logger.info("instance lock acquired at {}", lock_path)
+    return fd
+
+
+def _release_instance_lock(fd: int) -> None:
+    import fcntl
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError as exc:
+        logger.debug("instance lock release failed: {}", exc)
+    os.close(fd)
 
 
 class HeldInstanceLock:
@@ -21,7 +50,9 @@ class HeldInstanceLock:
         runtime = run_dir(self._home)
         if runtime.resolve() != runtime:
             raise ValueError("agent-host run directory must belong to the canonical home")
-        self._fd: int | None = acquire_instance_lock(runtime, _INSTANCE_LOCK)
+        self._fd: int | None = _acquire_instance_lock(
+            runtime, agent_host_lock_path(self._home).name
+        )
         self._host_mounted = False
 
     @property
@@ -33,7 +64,7 @@ class HeldInstanceLock:
             raise RuntimeError("host-local mount requires a held instance lock")
         if self._host_mounted:
             raise RuntimeError("host-local writer already mounted")
-        lock_path = run_dir(self._home) / _INSTANCE_LOCK
+        lock_path = agent_host_lock_path(self._home)
         held = os.fstat(self._fd)
         current = lock_path.stat(follow_symlinks=False)
         if not os.path.samestat(held, current):
@@ -45,7 +76,7 @@ class HeldInstanceLock:
         fd = self._fd
         if fd is not None:
             self._fd = None
-            release_instance_lock(fd)
+            _release_instance_lock(fd)
 
 
 # meiva:note

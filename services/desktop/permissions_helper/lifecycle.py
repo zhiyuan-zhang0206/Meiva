@@ -18,7 +18,7 @@ from base.host.boundary.untyped import object_of
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.cron.mechanics import LAUNCHD_PLIST_MODE, write_launchd_plist
 from base.log import logger
-from base.paths import logs_dir, permissions_helper_socket
+from base.paths import logs_dir, permissions_helper_run_dir, permissions_helper_socket
 from services.desktop.permissions_helper import activation_plan, hardened_runtime, signing_identity
 from services.desktop.permissions_helper.build_state import (
     BUILD_STATE_NAME,
@@ -246,7 +246,7 @@ def _require_retired(exe: Path, env: BuildEnv) -> None:
 # meiva:note
 # Whether this rebuild replaces an existing stale artifact, refusing when it must not.
 #
-# An isolated destination's artifact is immutable. The installed one is replaced only once `meiva stop` retired this home's helper -- it is meiva-root's parent -- and that is proved before the compile, so a host still running it is turned away before anything is built or written.
+# An isolated destination's artifact is immutable. The installed one is replaced only once `meiva stop` retired this home's helper and that is proved before the compile, so a host still running it is turned away before anything is built or written.
 def _replaces_installed(exe: Path, destination: Path | None, *, env: BuildEnv) -> bool:
     if not exe.exists():
         return False
@@ -396,7 +396,7 @@ def install_and_load(
         executable=str(app_executable(app)),
         log=str(log),
         socket=str(sock),
-        run_dir_path=str(base.paths.root_run_dir(home) / "seed.json"),
+        run_dir=str(permissions_helper_run_dir(home)),
     )
     path = helper_job_plist_path(home, facts=facts)
     if repair := repair_job_plist_mode(path, uid=facts.uid):
@@ -412,7 +412,7 @@ def install_and_load(
     if plan.refusal is not None:
         raise PermissionsHelperBuildError(plan.refusal)
     if plan.bootstrap:
-        base.paths.root_run_dir(home).mkdir(mode=0o700, parents=True, exist_ok=True)
+        permissions_helper_run_dir(home).mkdir(mode=0o700, parents=True, exist_ok=True)
         clear_helper_stop_intent(home, uid=facts.uid)
         write_launchd_plist(path, new_bytes)
         run_tool(["launchctl", "bootstrap", facts.domain, str(path)], run=build.run)
@@ -456,15 +456,11 @@ def helper_answers_ping(
 
 def _require_usable_socket_paths(*, home: Path, helper_port: int) -> None:
     """Refuse impossible macOS IPC names before signing or registering jobs."""
-    paths = (
-        permissions_helper_socket(home, helper_port),
-        base.paths.root_run_dir(home) / "meiva-root.sock",
-    )
-    for path in paths:
-        if activation_plan.socket_path_too_long(os.fsencode(path)):
-            raise PermissionsHelperBuildError(
-                f"macOS IPC path exceeds 103 bytes: {path}; choose a shorter cluster home"
-            )
+    path = permissions_helper_socket(home, helper_port)
+    if activation_plan.socket_path_too_long(os.fsencode(path)):
+        raise PermissionsHelperBuildError(
+            f"macOS IPC path exceeds 103 bytes: {path}; choose a shorter cluster home"
+        )
 
 
 # meiva:note

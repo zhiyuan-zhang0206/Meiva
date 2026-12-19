@@ -167,13 +167,13 @@ Antigravity requires `agy` 1.5.14 or later, matching the adapter's startup versi
 
 ## Linux OOM isolation
 
-On Linux, `agent_host.daemon` runs inside one memory-capped systemd user scope
+On Linux, the Agent Host runs inside one memory-capped systemd user scope
 (`MEIVA_AGENT_HOST_MEMORY_MAX_MB`, `Delegate=no`, `OOMPolicy=continue`). Spawning a nested
 `systemd-run --user --scope` from inside that scope would place the child in a sibling scope under
 `app.slice`, escaping the aggregate host memory cap. Instead, each external harness adapter
 (`AcpTransport`, `StdioAppServer`, `ClaudeSession`) raises its spawned process tree's
 `/proc/<pid>/oom_score_adj` right after launch via `apply_process_oom_score_adj` (avoiding
-`preexec_fn` in the multithreaded daemon): `agent_host.daemon` stays at `0`, user-visible harness
+`preexec_fn` in the multithreaded daemon): the Agent Host stays at `0`, user-visible harness
 sessions default to `MEIVA_HARNESS_OOM_SCORE_ADJ` (`500`), and hidden background workers default
 to `MEIVA_HARNESS_HIDDEN_OOM_SCORE_ADJ` (`800`, matching native `MEIVA_EXEC_OOM_SCORE_ADJ`). All
 descendants forked by the CLI inherit the score atomically on Linux; hosts without procfs (macOS)

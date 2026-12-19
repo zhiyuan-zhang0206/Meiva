@@ -9,6 +9,7 @@ from pathlib import Path
 
 from base.clock import Clock, ClockConfig, Timers
 from base.clock.tests.manual_timers import ManualTimers
+from base.paths import permissions_helper_run_dir
 from services.desktop.permissions_helper.launchd_job import BoundedRunner, LaunchdFacts
 from services.desktop.permissions_helper.lifecycle import BuildEnv, HelperSources, InstallEnv
 
@@ -91,7 +92,7 @@ def stopped_helper_plist(
             "KeepAlive": {"SuccessfulExit": False},
             "EnvironmentVariables": {
                 "MEIVA_PERMISSIONS_HELPER_SOCKET": str(home / "run/permissions-helper.23456.sock"),
-                "MEIVA_PERMISSIONS_HELPER_ROOT_SEED": str(home / "run/meiva-root/seed.json"),
+                "MEIVA_PERMISSIONS_HELPER_RUN_DIR": str(permissions_helper_run_dir(home)),
             },
         }
     )

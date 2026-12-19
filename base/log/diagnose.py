@@ -8,7 +8,7 @@
 # before any of our code runs, and every process that never calls `prepare_process_logging()` keeps
 # it: the MCP daemon that opens its own sink, the pty session server, and any script
 # that imports the SDK. That handler writes to whatever stderr is, which for a supervised unit is
-# `<home>/run/*/logs/<unit>/output.log`.
+# the launchd job's stderr file.
 #
 # `base.log.redaction` masks a value by the name of the structured field that carries it. `diagnose`
 # renders values under names nothing can interpret -- a password held in a variable called `x`

@@ -40,6 +40,7 @@ from base.host.system.cron.mechanics import LAUNCHD_PLIST_MODE
 from base.host.system.hostport import Host
 from base.log import logger
 from base.native_process.ownership import OwnedProcess, capture_tree, leader_owns_pids
+from base.paths import permissions_helper_run_dir
 
 HELPER_BUNDLE_ID = "com.meiva.permissions-helper"
 """Fixed across clusters so one TCC grant covers all (the grant keys on this)."""
@@ -153,7 +154,7 @@ def repair_job_plist_mode(path: Path, *, uid: int) -> str | None:
 
 def helper_stop_intent(home: Path, *, uid: int) -> bool:
     """Read native shutdown intent; corrupt or foreign inputs are never absence."""
-    path = home / "run" / "meiva-root" / "helper-stopped"
+    path = permissions_helper_run_dir(home) / "helper-stopped"
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -172,7 +173,7 @@ def clear_helper_stop_intent(home: Path, *, uid: int) -> None:
     """Explicit start only, after positive native job absence."""
     if not helper_stop_intent(home, uid=uid):
         return
-    path = home / "run" / "meiva-root" / "helper-stopped"
+    path = permissions_helper_run_dir(home) / "helper-stopped"
     path.unlink()
     fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -269,8 +270,8 @@ def retirement_plist(path: Path, home: Path, socket_path: Path, *, uid: int) -> 
         raw["Label"] != helper_job_label(home)
         or raw.get("KeepAlive") != {"SuccessfulExit": False}
         or environment.get("MEIVA_PERMISSIONS_HELPER_SOCKET") != str(socket_path)
-        or environment.get("MEIVA_PERMISSIONS_HELPER_ROOT_SEED")
-        != str(home / "run" / "meiva-root" / "seed.json")
+        or environment.get("MEIVA_PERMISSIONS_HELPER_RUN_DIR")
+        != str(permissions_helper_run_dir(home))
         or len(argv) != 1
         or not isinstance(argv[0], str)
     ):
@@ -330,12 +331,7 @@ def unregister_helper(
         raise ValueError("helper retirement requires a canonical home and registered port")
     if repair := repair_job_plist_mode(helper_job_plist_path(home, facts=facts), uid=facts.uid):
         logger.info(repair)
-    from base.native_process.root_control.instance_lock import (
-        acquire_instance_lock,
-        release_instance_lock,
-    )
-
-    run_dir = home / "run" / "meiva-root"
+    run_dir = permissions_helper_run_dir(home)
     run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     deadline = timers.monotonic() + timeout_s
     original = (
@@ -352,22 +348,18 @@ def unregister_helper(
             timers=timers,
         )
     )
-    lock_fd = acquire_instance_lock(run_dir)
-    try:
-        _unregister_stopped_helper(
-            home,
-            helper_port,
-            deadline,
-            force=force,
-            expected=original,
-            connect=connect,
-            facts=facts,
-            caller_pid=caller_pid,
-            run=run,
-            timers=timers,
-        )
-    finally:
-        release_instance_lock(lock_fd)
+    _unregister_stopped_helper(
+        home,
+        helper_port,
+        deadline,
+        force=force,
+        expected=original,
+        connect=connect,
+        facts=facts,
+        caller_pid=caller_pid,
+        run=run,
+        timers=timers,
+    )
 
 
 def _request_helper_shutdown(
@@ -394,8 +386,9 @@ def _request_helper_shutdown(
     owner = retirement_owner(state, socket_path, executable, connect=connect, caller_pid=caller_pid)
     if path.is_symlink() or path.read_bytes() != original:
         raise RuntimeError("helper definition changed before shutdown")
-    reply = connect(socket_path).shutdown_helper(home / "run" / "meiva-root")
-    if reply != {"stopping": True, "pid": owner.pid, "run_dir": str(home / "run" / "meiva-root")}:
+    run_dir = permissions_helper_run_dir(home)
+    reply = connect(socket_path).shutdown_helper(run_dir)
+    if reply != {"stopping": True, "pid": owner.pid, "run_dir": str(run_dir)}:
         raise RuntimeError("helper shutdown did not acknowledge exact-home native custody")
     wait_retirement_owner(owner, deadline, timers=timers)
     while (latest := retirement_query(target, deadline, run=run, timers=timers)) is not None:

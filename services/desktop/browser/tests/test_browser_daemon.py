@@ -350,7 +350,7 @@ def test_watch_chrome_exits_zero_on_sigterm_without_killing_browser(tmp_path: Pa
 
 # meiva:note
 # When the child exits on its own and no cluster Chrome remains on the profile, watch_chrome
-# exits non-zero so meiva-root respawns the browser unit.
+# exits non-zero so launchd respawns the browser sidecar.
 def test_watch_chrome_exits_nonzero_when_browser_disappears(tmp_path: Path) -> None:
     child_script = tmp_path / "exit_zero.py"
     child_script.write_text(

@@ -62,7 +62,7 @@ func exitWithoutReaping(_ pid: pid_t) throws {
 
 func runCustodyTests() throws {
     let directory = CommandLine.arguments[1]
-    setenv("MEIVA_PERMISSIONS_HELPER_ROOT_SEED", directory + "/seed.json", 1)
+    setenv("MEIVA_PERMISSIONS_HELPER_RUN_DIR", directory, 1)
     if fixtureMode == "crash-after-intent" {
         _ = try requestHelperShutdown(runDir: directory)
         _exit(73)

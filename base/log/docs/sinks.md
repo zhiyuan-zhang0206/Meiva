@@ -51,7 +51,7 @@ subprocesses share.
     moment. loguru creates its own default stderr handler at `import loguru`, and
     a process that never calls `prepare_process_logging` — the MCP
     daemon with its own sink, the pty session server, the exec child — keeps
-    it; its output went to `<home>/run/*/logs/<unit>/output.log`. Every process
+    it; its output goes to the launchd job's stderr file. Every process
     this repository starts opens a sink or runs the prelude, so this seam covers
     them all; a process that logs without opening a sink is outside the guard,
     exactly as it is outside redaction. A call at import would reach it and is

@@ -180,8 +180,8 @@ def watch_step(
 # meiva:note
 # Keep the supervised unit alive while this cluster's Chrome runs. Exits 0 on SIGTERM/SIGINT
 # without signalling Chrome so `meiva stop --keep-browser`, `meiva restart --keep-browser` and
-# `meiva-root` replacements leave the browser open; exits non-zero when Chrome exits so
-# `meiva-root` respawns the unit. The in-unit browser-mcp child runs for the same lifetime:
+# daemon replacements leave the browser open; exits non-zero when Chrome exits so
+# launchd respawns the sidecar. The in-unit browser-mcp child runs for the same lifetime:
 # it is started with this loop, stopped before returning, and its death exits the unit non-zero.
 def watch_chrome(
     profile: Path,

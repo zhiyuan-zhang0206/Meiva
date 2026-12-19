@@ -29,7 +29,6 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from base.agents.context.browser_identity import BROWSER_CALLER_ENV
 from base.clock import SYSTEM_TIMERS
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
@@ -51,6 +50,7 @@ from services.desktop.browser.routing.mcp_socket_bridge import (
 
 from .routing.boot import browser_routes
 from .routing.session import BrowserRoutes, RoutedBrowserSession
+from .routing.ssh_browser import SshBrowser
 
 # meiva:note
 # The daemon explicitly rejected the request before forwarding it upstream.
@@ -117,7 +117,6 @@ async def _serve(
     timeout_reader: Callable[[], float],
     routes: BrowserRoutes,
     agent_id: int | None,
-    caller: str | None = None,
 ) -> None:
     link = ReconnectingSocketLink(socket_path=socket_path, timeout_reader=timeout_reader)
 
@@ -125,9 +124,10 @@ async def _serve(
         _ = payload.pop("agent_id", None)
         return await link.request(payload)
 
-    session = RoutedBrowserSession(routes, local_request=local_request)
+    session = RoutedBrowserSession(
+        routes, local_request=local_request, ssh_browser_factory=SshBrowser
+    )
     session.client_agent_id = agent_id
-    session.browser_caller = caller
     await session.start()
 
     async def _list_tools(
@@ -203,7 +203,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     raw_id = os.environ.get(AGENT_ID_ENV)
     agent_id = int(raw_id) if raw_id else None
-    caller = os.environ.get(BROWSER_CALLER_ENV)
     direct_sock = direct_socket_path(args)
     if direct_sock is not None:
         home = (
@@ -221,7 +220,6 @@ def main(argv: Sequence[str] | None = None) -> None:
                 timeout_reader=lambda: CONNECT_TIMEOUT_S,
                 routes=_local_only_routes(direct_sock, home=home, timeout_s=CONNECT_TIMEOUT_S),
                 agent_id=agent_id,
-                caller=caller,
             )
         )
         return
@@ -234,7 +232,6 @@ def main(argv: Sequence[str] | None = None) -> None:
                 home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=dict(os.environ))
             ),
             agent_id=agent_id,
-            caller=caller,
         )
     )
 

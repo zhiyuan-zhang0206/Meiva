@@ -175,7 +175,7 @@ def read_process(pid: int) -> ProcessObservation:
 # meiva:note
 # How live process `pid` reads relative to its expected chain parent.
 #
-# The root supervisor's self-check probes each managed child with this:
+# A health probe or self-check inspects a managed child with this:
 # ``attached`` — a genuinely live (zombie != live, the reaper's own rule)
 # direct child of `parent_pid`; ``detached`` — live but parented elsewhere
 # (reparented out of the chain, or the pid was recycled); ``missing`` — no
