@@ -40,8 +40,8 @@ def _object_rows(raw: object) -> list[dict[str, object]]:
 # meiva:link scripts/ci/pull_requests/docs/diagnostics.md
 _FAILURE_SIGNATURES: list[tuple[str, str, str]] = [
     (
-        r"over the 800-line hard ceiling",
-        "lint hard limit (file over 800 lines)",
+        r"over the \d+-line hard ceiling",
+        "lint hard limit (file over the line ceiling)",
         "split the file into focused modules, fix, resubmit",
     ),
     (

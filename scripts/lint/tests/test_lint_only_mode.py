@@ -269,7 +269,7 @@ def test_code_structure_turns_changed_files_into_explicit_targets(
 ) -> None:
     (tmp_path / "base").mkdir()
     (tmp_path / "base/a.py").write_text("x = 1\n")
-    (tmp_path / "base/b.py").write_text("x = 1\n" * 801)
+    (tmp_path / "base/b.py").write_text("x = 1\n" * 1001)
     directory = tmp_path / "scripts/structure/baseline"
     directory.mkdir(parents=True)
     (directory / "README.md").write_text("Structure baseline shards.\n")
@@ -297,7 +297,7 @@ def test_code_structure_turns_changed_files_into_explicit_targets(
         code_structure.main, parse_ast=ast.parse, repo_root=tmp_path, baseline_base="HEAD"
     )
     assert main([]) == 1
-    assert "base/b.py:801:" in capsys.readouterr().out
+    assert "base/b.py:1001:" in capsys.readouterr().out
     assert main(["--only", "base/b.py"]) == 1
     assert main(["--only", "base/a.py"]) == 0
     assert main(["--only", "base/a.py", "scripts/structure/baseline/README.md"]) == 1

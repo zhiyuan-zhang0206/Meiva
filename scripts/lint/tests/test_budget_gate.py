@@ -1,6 +1,6 @@
 # meiva:note
 # The two structure budgets as the gate reports them: what counts as a directory entry for the
-# 20-entry cap, and which files the band below the 800-line ceiling may name.
+# 20-entry cap, and which files the band below the file ceiling may name.
 
 from __future__ import annotations
 
@@ -486,7 +486,14 @@ def test_explicit_deep_target_checks_all_ancestors_without_an_unrelated_sibling(
 # retains its exit status and violation alongside the report.
 @pytest.mark.parametrize(
     ("lines", "touched", "code", "warns"),
-    [(791, True, 0, True), (800, True, 0, True), (799, False, 0, False), (801, True, 1, True)],
+    [
+        (899, True, 0, False),
+        (900, True, 0, True),
+        (991, True, 0, True),
+        (1000, True, 0, True),
+        (999, False, 0, False),
+        (1001, True, 1, True),
+    ],
 )
 def test_the_file_band_names_only_a_changed_file(
     tmp_path: pathlib.Path,
@@ -515,8 +522,8 @@ def test_the_file_band_names_a_file_the_change_has_not_committed(
     (tmp_path / "base" / "edit.py").write_text("x = 1\n" * 700, encoding="utf-8")
     _git(tmp_path, "add", "base/edit.py")
     _git(tmp_path, "commit", "--quiet", "-m", "below the band")
-    (tmp_path / "base" / "edit.py").write_text("x = 1\n" * 795, encoding="utf-8")
+    (tmp_path / "base" / "edit.py").write_text("x = 1\n" * 995, encoding="utf-8")
 
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
 
-    assert "| python-lines | base/edit.py | 795 | 800 | 5 | **yes** |" in (capsys.readouterr().out)
+    assert "| python-lines | base/edit.py | 995 | 1000 | 5 | **yes** |" in (capsys.readouterr().out)

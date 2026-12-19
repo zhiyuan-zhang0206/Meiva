@@ -135,9 +135,9 @@ def test_tests_package_with_init_keeps_its_own_cap(
 def test_test_files_keep_the_line_ceiling(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _module(tmp_path / "base/pkg/tests/test_big.py", "x = 1\n" * 801)
+    _module(tmp_path / "base/pkg/tests/test_big.py", "x = 1\n" * 1001)
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert "base/pkg/tests/test_big.py:801: file is 801 lines" in capsys.readouterr().out
+    assert "base/pkg/tests/test_big.py:1001: file is 1001 lines" in capsys.readouterr().out
 
 
 # ── AST rules ───────────────────────────────────────────────────────────────
@@ -216,7 +216,7 @@ def test_test_module_move_still_enforces_file_and_function_budgets(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     old, new = "tests/components/agent/test_big.py", "agent/graph/tests/test_big.py"
-    body = "def f(x):\n" + "    if x: pass\n" * 15 + "    return x\n" + "y = 1\n" * 800
+    body = "def f(x):\n" + "    if x: pass\n" * 15 + "    return x\n" + "y = 1\n" * 1000
     _module(tmp_path / old, body)
     _git(tmp_path, "init", "--quiet")
     _git(tmp_path, "add", "-A")
@@ -226,7 +226,7 @@ def test_test_module_move_still_enforces_file_and_function_budgets(
 
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
-    assert f"{new}:817:" in output
+    assert f"{new}:1017:" in output
     assert f"{new}::f: complexity 16" in output
 
     (tmp_path / new).write_text("def f(x):\n    return x\n", encoding="utf-8")

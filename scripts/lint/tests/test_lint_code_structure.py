@@ -104,7 +104,7 @@ def _isolated_repo(tmp_path: pathlib.Path) -> None:
     _git(tmp_path, "commit", "--quiet", "-m", "Empty baseline")
 
 
-@pytest.mark.parametrize("lines", [600, 601, 700, 800, 801])
+@pytest.mark.parametrize("lines", [600, 601, 700, 999, 1000, 1001])
 @pytest.mark.parametrize("scope", ["base", "tests", "scripts"])
 def test_line_budget_boundary(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], scope: str, lines: int
@@ -112,12 +112,12 @@ def test_line_budget_boundary(
     _write(tmp_path, f"{scope}/example.py", lines)
 
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == (
-        1 if lines > 800 else 0
+        1 if lines > 1000 else 0
     )
 
     output = capsys.readouterr().out
-    if lines > 800:
-        assert f"{scope}/example.py:801:" in output
+    if lines > 1000:
+        assert f"{scope}/example.py:{lines}:" in output
         assert "cohesive subpackage" in output
         assert "hard ceiling" in output
     else:
@@ -173,13 +173,13 @@ def test_file_budgets_do_not_traverse_hidden_cache_migrations_or_links(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     directory = _entries(tmp_path, "tests/package", 20)
-    _write(directory, ".hidden.py", 801)
+    _write(directory, ".hidden.py", 1001)
     for name in (".hidden", "__pycache__", "migrations"):
         excluded = _entries(directory, name, 21)
-        _write(excluded, "oversized.py", 801)
-        _write(excluded, "nested/oversized.py", 801)
+        _write(excluded, "oversized.py", 1001)
+        _write(excluded, "nested/oversized.py", 1001)
     external = _entries(tmp_path, "docs/linked", 21)
-    external_file = _write(external, "oversized.py", 801)
+    external_file = _write(external, "oversized.py", 1001)
     (directory / "linked.py").symlink_to(external_file)
     (directory / "linked_dir").symlink_to(external, target_is_directory=True)
     (directory / "dangling.py").symlink_to(directory / "missing.py")
@@ -194,7 +194,7 @@ def test_explicit_hidden_cache_migrations_targets_check_directory_but_not_file_s
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], name: str, target_file: bool
 ) -> None:
     directory = _entries(tmp_path, f"tests/{name}", 21)
-    path = _write(directory, "oversized.py", 801)
+    path = _write(directory, "oversized.py", 1001)
     _git(tmp_path, "add", "-f", "--", str(directory))
     assert (
         lcs.main(
@@ -207,7 +207,7 @@ def test_explicit_hidden_cache_migrations_targets_check_directory_but_not_file_s
     )
     output = capsys.readouterr().out
     assert f"tests/{name}: directory has 22 direct entries" in output
-    assert "file is 801 lines" not in output
+    assert "file is 1001 lines" not in output
 
 
 @pytest.mark.parametrize("scope", ["docs", "ui"])
@@ -215,12 +215,12 @@ def test_docs_and_frontend_check_directories_without_widening_python_rules(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], scope: str
 ) -> None:
     directory = _entries(tmp_path, scope, 21)
-    _write(directory, "oversized.py", 801)
+    _write(directory, "oversized.py", 1001)
     _git(tmp_path, "add", scope)
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
     output = capsys.readouterr().out
     assert f"{scope}: directory has 22 direct entries" in output
-    assert "file is 801 lines" not in output
+    assert "file is 1001 lines" not in output
 
 
 def test_comparison_revision_without_baseline_directory_fails_the_guard(
@@ -230,7 +230,7 @@ def test_comparison_revision_without_baseline_directory_fails_the_guard(
     _write(tmp_path, "README.md", 1)
     _git(tmp_path, "add", "README.md")
     _git(tmp_path, "commit", "--quiet", "-m", "No baseline directory")
-    _write(tmp_path, "tests/oversized.py", 801)
+    _write(tmp_path, "tests/oversized.py", 1001)
     _baseline(tmp_path)
 
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
@@ -317,13 +317,13 @@ def test_explicit_roots_do_not_share_checkout_state(
     _git(other, "init", "--quiet")
     _git(other, "add", "-A")
     _git(other, "commit", "--quiet", "-m", "Other checkout")
-    _write(tmp_path, "tests/big.py", 801)
+    _write(tmp_path, "tests/big.py", 1001)
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert "tests/big.py:801:" in capsys.readouterr().out
+    assert "tests/big.py:1001:" in capsys.readouterr().out
     assert lcs.main([], repo_root=other, baseline_base="HEAD", parse_ast=ast.parse) == 0
     assert capsys.readouterr().out == ""
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert "tests/big.py:801:" in capsys.readouterr().out
+    assert "tests/big.py:1001:" in capsys.readouterr().out
 
 
 def test_directory_with_unreadable_member_is_skipped(
@@ -345,7 +345,7 @@ def test_directory_with_unreadable_member_is_skipped(
         lcs.main([str(package)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
     )
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
-    _write(package, "big.py", 901)
+    _write(package, "big.py", 1001)
     assert (
         lcs.main([str(package)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
     )
@@ -371,15 +371,15 @@ def test_explicit_docs_target_checks_directories_and_baseline_guard(
     _git(tmp_path, "add", baseline_shards.SHARD_DIR)
     _git(tmp_path, "commit", "--quiet", "--allow-empty", "-m", "Freeze baseline")
     directory = _entries(tmp_path, "docs", 21)
-    path = _write(directory, "oversized.py", 801)
+    path = _write(directory, "oversized.py", 1001)
     args = [str(directory if target_is_directory else path)]
     _git(tmp_path, "add", "docs")
     assert lcs.main(args, repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
     captured = capsys.readouterr()
     assert "docs: directory has 22 direct entries" in captured.out
-    assert "file is 801 lines" not in captured.out
+    assert "file is 1001 lines" not in captured.out
 
-    _baseline(tmp_path, files={"tests/unrelated.py": 801})
+    _baseline(tmp_path, files={"tests/unrelated.py": 1001})
     assert lcs.main(args, repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
     assert "unknown section 'files'" in capsys.readouterr().err
 
@@ -389,7 +389,7 @@ def test_explicit_file_checks_parent_count_without_scanning_siblings(
 ) -> None:
     directory = _entries(tmp_path, "tests/package", 19)
     target = _write(directory, "selected.py", 1)
-    _write(directory, "entry_0.py", 801)
+    _write(directory, "entry_0.py", 1001)
     _git(tmp_path, "add", "tests/package")
     assert (
         lcs.main([str(target)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
@@ -413,8 +413,8 @@ def test_explicit_directory_checks_itself_and_descendants_only(
 ) -> None:
     selected = _entries(tmp_path, "tests/selected", 20)
     _entries(tmp_path, "tests/unrelated", 21)
-    _write(tmp_path, "tests/unrelated/oversized.py", 801)
-    _write(selected, "nested/oversized.py", 801)
+    _write(tmp_path, "tests/unrelated/oversized.py", 1001)
+    _write(selected, "nested/oversized.py", 1001)
     _git(tmp_path, "add", "tests/selected", "tests/unrelated")
 
     assert (
@@ -423,19 +423,19 @@ def test_explicit_directory_checks_itself_and_descendants_only(
     )
     output = capsys.readouterr().out
     assert "tests/selected: directory has 21 direct entries" in output
-    assert "tests/selected/nested/oversized.py:801:" in output
+    assert "tests/selected/nested/oversized.py:1001:" in output
     assert "unrelated" not in output
 
 
 def test_explicit_repository_root_reaches_budget_scope(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _write(tmp_path, "scripts/oversized.py", 801)
+    _write(tmp_path, "scripts/oversized.py", 1001)
     assert (
         lcs.main([str(tmp_path)], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse)
         == 1
     )
-    assert "scripts/oversized.py:801:" in capsys.readouterr().out
+    assert "scripts/oversized.py:1001:" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -512,7 +512,7 @@ def test_retired_role_reader_has_no_former_file_allowance(
 def test_explicit_alias_preserves_resolved_ast_scope(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], destination_scope: str
 ) -> None:
-    destination = _write(tmp_path, f"{destination_scope}/original.py", 801)
+    destination = _write(tmp_path, f"{destination_scope}/original.py", 1001)
     manifest = _write(tmp_path, "meizel.toml", 0)
     manifest.write_text('[roles]\napplication = ["base"]\n', encoding="utf-8")
     _write(tmp_path, "base/__init__.py", 0)
@@ -530,7 +530,7 @@ def test_explicit_alias_preserves_resolved_ast_scope(
     output = capsys.readouterr().out
     assert "hard ceiling" not in output
     if destination_scope == "base":
-        assert "base/original.py:803:" in output
+        assert "base/original.py:1003:" in output
         assert "TYPE_CHECKING" in output
     else:
         assert output == ""

@@ -359,7 +359,7 @@ export default tseslint.config(
   },
 
   // ── Per-file line budget (outlier cleanup) ──
-  // This lint rule retains the 800-line hard ceiling. Blank/comment lines are skipped at
+  // This lint rule retains the 1000-line hard ceiling. Blank/comment lines are skipped at
   // the hard tier so a comment-dense file is not penalized. Test files are
   // exempt (fixtures carry volume; a 1200 cap lands with the test-outlier
   // sweep).
@@ -367,7 +367,7 @@ export default tseslint.config(
     files: ["src/**/*.{ts,tsx}"],
     ignores: ["**/*.test.{ts,tsx}", "src/lib/contracts/types-generated.ts"],
     rules: {
-      "max-lines": ["error", { max: 800, skipBlankLines: true, skipComments: true }],
+      "max-lines": ["error", { max: 1000, skipBlankLines: true, skipComments: true }],
     },
   },
 

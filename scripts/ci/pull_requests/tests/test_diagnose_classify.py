@@ -47,6 +47,18 @@ def test_a_real_test_failure_is_not_classified_as_infrastructure() -> None:
     assert not classification.startswith("infrastructure:")
 
 
+def test_the_file_line_ceiling_failure_is_classified_for_any_ceiling_number() -> None:
+    for ceiling in (800, 1000, 1234):
+        classification, action = classify_check(
+            "backend structure",
+            f"app/big.py:1001: file is 1001 lines, over the {ceiling}-line hard ceiling — "
+            "the file budget leaves room for cohesive logic behind a small interface",
+        )
+
+        assert classification == "lint hard limit (file over the line ceiling)"
+        assert "split the file" in action
+
+
 def _diagnosis_host(view: object, pulls: object) -> Host:
     runner = FakeCommands()
     runner.on(

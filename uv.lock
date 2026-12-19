@@ -1504,7 +1504,7 @@ dev = [
     { name = "basedpyright", specifier = ">=1.40.2" },
     { name = "beautifulsoup4", specifier = ">=4.12.3" },
     { name = "lxml", specifier = ">=6.0" },
-    { name = "meizel", git = "https://github.com/zhiyuan-zhang0206/meizel?rev=80a977f48e9c74843918e77e5a4bc64041a6f4a7" },
+    { name = "meizel", git = "https://github.com/zhiyuan-zhang0206/meizel?rev=dff67a8b3253258eccb0707b83e4b3d5c7597d4b" },
     { name = "mutmut", specifier = ">=3.5.0" },
     { name = "pre-commit", specifier = ">=4.5.1" },
     { name = "pytest", specifier = ">=9.0.3" },
@@ -1522,7 +1522,7 @@ dev = [
 [[package]]
 name = "meizel"
 version = "0.13.2"
-source = { git = "https://github.com/zhiyuan-zhang0206/meizel?rev=80a977f48e9c74843918e77e5a4bc64041a6f4a7#80a977f48e9c74843918e77e5a4bc64041a6f4a7" }
+source = { git = "https://github.com/zhiyuan-zhang0206/meizel?rev=dff67a8b3253258eccb0707b83e4b3d5c7597d4b#dff67a8b3253258eccb0707b83e4b3d5c7597d4b" }
 
 [[package]]
 name = "mutmut"

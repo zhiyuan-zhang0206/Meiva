@@ -143,7 +143,7 @@ def _gate(root: Path, lint: str, only: list[str]) -> tuple[int, str]:
 
 
 def _assert_production_rejections(output: str, filename: str) -> None:
-    for expected in (filename, "TYPE_CHECKING", "Task", "800", "complex"):
+    for expected in (filename, "TYPE_CHECKING", "Task", "1000", "complex"):
         assert expected in output, output
 
 
@@ -162,7 +162,7 @@ def test_standalone_default_and_only_gates_keep_production_rules(
         "async def work():\n    asyncio.create_task(work())\n    subprocess.run(['true'])\n"
         "def complex(x):\n"
         + "".join(f"    if x == {index}:\n        return {index}\n" for index in range(15))
-        + "\n" * 801
+        + "\n" * 1001
     )
     (root / target).write_text(bad)
     status, output = _gate(root, "structure", selected)
