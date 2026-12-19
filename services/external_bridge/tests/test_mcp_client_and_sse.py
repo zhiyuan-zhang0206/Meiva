@@ -91,7 +91,11 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
                     "id": rpc_id,
                     "result": {
                         "content": [{"type": "text", "text": "{}"}],
-                        "structuredContent": {"steps": arg_dict["steps"], "max_visible_items": 6},
+                        "structuredContent": {
+                            "goal": arg_dict["goal"],
+                            "steps": arg_dict["steps"],
+                            "max_visible_items": 6,
+                        },
                         "isError": False,
                     },
                 },
@@ -129,8 +133,11 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         assert init_res["protocolVersion"] == "2025-03-26"
         inbox = await client.get_inbox(limit=5)
         assert inbox == [{"id": 7, "content": "ping"}]
-        steps_res = await client.set_steps([{"title": "Phase 1", "status": "in_progress"}])
+        steps_res = await client.set_steps(
+            [{"title": "Phase 1", "status": "in_progress"}], goal="Ship phase 1"
+        )
         assert steps_res == {
+            "goal": "Ship phase 1",
             "steps": [{"title": "Phase 1", "status": "in_progress"}],
             "max_visible_items": 6,
         }
@@ -146,6 +153,11 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         "set_steps",
         "ack_inbox",
     ]
+    assert calls[2][1] == {
+        "caller": "ext-uuid-1",
+        "goal": "Ship phase 1",
+        "steps": [{"title": "Phase 1", "status": "in_progress"}],
+    }
 
 
 async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:
@@ -203,6 +215,46 @@ async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:
             assert args == {"label": "Worker Alpha"}
         else:
             assert hdr == args["caller"] == "ext-uuid-1"
+
+
+async def test_mcp_client_clearing_steps_omits_goal() -> None:
+    calls: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
+        params = body.get("params")
+        assert is_object_dict(params)
+        args = params.get("arguments")
+        assert is_object_dict(args)
+        calls.append(dict(args))
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {
+                    "content": [{"type": "text", "text": "{}"}],
+                    "structuredContent": {
+                        "goal": None,
+                        "steps": [],
+                        "max_visible_items": 6,
+                    },
+                    "isError": False,
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_BEARER,
+            http_client=http,
+            agent_uuid="ext-uuid-1",
+        )
+        result = await client.set_steps([], goal=None)
+
+    assert calls == [{"caller": "ext-uuid-1", "steps": []}]
+    assert result == {"goal": None, "steps": [], "max_visible_items": 6}
 
 
 async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:

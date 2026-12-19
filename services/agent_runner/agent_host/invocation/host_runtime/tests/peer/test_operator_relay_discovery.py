@@ -150,7 +150,12 @@ class _Cluster:
         record_local(self.host.node.host_db, self.host.node.local_node, agent)
         self.harnesses[agent] = Harness.CLAUDE_CODE
         with self.host.local_turn_transaction(agent, write=True) as (conn, _):
-            _ = write_agent_steps(conn, [StepItemIn(title="Spawned", status="done")], now=_NOW)
+            _ = write_agent_steps(
+                conn,
+                [StepItemIn(title="Spawned", status="done")],
+                goal="Spawn and verify the agent",
+                now=_NOW,
+            )
         self.hosted.append(agent)
 
 

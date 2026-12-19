@@ -2,7 +2,7 @@
 
 ## What it is
 
-`meiva.ui` lets agents ask users questions and show progress steps. Each
+`meiva.ui` lets agents ask users questions and show steps. Each
 operation resolves the caller through the SDK context entry before sending a
 write. In a bridge-launched external shell, the first UI call attaches the
 shell's registered identity just as an agents or tasks call does; a failed
@@ -41,12 +41,14 @@ authorization. Each ask sends a system notification, withdrawn when the
 question is answered or closed. Rewriting `to_user.md` cannot overwrite pending
 questions; it remains an editable overview.
 
-## Progress steps
+## Steps
 
-`set_steps(steps)` replaces the pinned progress checklist and returns its updated
-snapshot. Pass an empty list to clear it. Each item has a concise `title` and a
-`status` of `pending`, `in_progress`, `done`, or `skipped`. Describe a wait in the
-title, for example "Waiting for CI to finish".
+`set_steps(steps, goal)` replaces the pinned steps checklist and returns its updated
+snapshot. A non-empty list requires a concise, non-empty `goal` sentence stating what
+the steps accomplish; the UI shows the goal as the panel header. Pass an empty list
+with no goal to clear it. Each item has a concise `title` and a `status` of
+`pending`, `in_progress`, `done`, or `skipped`. Describe a wait in the title, for
+example "Waiting for CI to finish".
 
 ## Delivery modes
 

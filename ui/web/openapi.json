@@ -578,7 +578,55 @@
       },
       "AgentStepsSnapshot": {
         "additionalProperties": false,
+        "allOf": [
+          {
+            "else": {
+              "properties": {
+                "goal": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "goal"
+              ]
+            },
+            "if": {
+              "properties": {
+                "steps": {
+                  "minItems": 1,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "steps"
+              ]
+            },
+            "then": {
+              "properties": {
+                "goal": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "goal"
+              ]
+            }
+          }
+        ],
         "properties": {
+          "goal": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
           "steps": {
             "items": {
               "$ref": "#/components/schemas/StepItem"
@@ -607,6 +655,7 @@
           }
         },
         "required": [
+          "goal",
           "steps",
           "updated_at",
           "max_visible_items"

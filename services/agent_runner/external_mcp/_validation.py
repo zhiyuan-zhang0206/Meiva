@@ -170,15 +170,15 @@ def validate_ask_questions(raw_questions: object) -> list[dict[str, object]]:
     return [_validate_single_ask_question(raw, index) for index, raw in enumerate(raw_questions)]
 
 
-def validate_set_steps(args: Mapping[str, object]) -> list[dict[str, object]]:
-    unknown = set(args) - {"steps"}
+def validate_set_steps(args: Mapping[str, object]) -> tuple[str | None, list[dict[str, object]]]:
+    unknown = set(args) - {"goal", "steps"}
     if unknown:
         raise ValueError(f"Unknown set_steps argument keys: {sorted(unknown)}")
     raw_steps = args.get("steps")
     if not isinstance(raw_steps, list):
         raise TypeError("steps must be a list of step objects")
-    req = SetStepsRequest.model_validate({"steps": raw_steps})
-    return [item.model_dump(mode="json") for item in req.steps]
+    req = SetStepsRequest.model_validate({"goal": args.get("goal"), "steps": raw_steps})
+    return req.goal, [item.model_dump(mode="json") for item in req.steps]
 
 
 class McpEventParams:

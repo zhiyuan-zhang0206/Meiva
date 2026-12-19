@@ -1,7 +1,6 @@
 "use client";
 
 import { CheckCircle2, ChevronUp, Circle, MinusCircle } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -31,11 +30,11 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
   snapshot: AgentStepsSnapshot | undefined;
   maxWidthCss?: string;
 }) {
-  const t = useTranslations("toUser");
   const [expanded, setExpanded] = useState(true);
   const contentId = useId();
   const activeRowRef = useRef<HTMLLIElement>(null);
   const steps = snapshot?.steps ?? [];
+  const goal = snapshot?.goal ?? null;
   const maxVisible = snapshot?.max_visible_items ?? DEFAULT_MAX_VISIBLE_ITEMS;
   const activeIndex = steps.findIndex((step) => step.status === "in_progress");
 
@@ -46,7 +45,7 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
     }
   }, [expanded, activeIndex, steps.length, maxVisible, snapshot?.updated_at]);
 
-  if (steps.length === 0) return null;
+  if (steps.length === 0 || goal === null) return null;
 
   const scrollable = steps.length > maxVisible;
   const maxHeightCss = `${maxVisible * ROW_HEIGHT_REM}rem`;
@@ -87,7 +86,7 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
     <section
       data-testid="agent-steps"
       data-steps-panel={expanded ? "open" : "closed"}
-      aria-label={t("stepsLabel")}
+      aria-label={goal}
       className="pointer-events-auto mx-auto w-full px-4 pb-2"
       style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}
     >
@@ -95,7 +94,7 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
         <button
           type="button"
           data-testid="agent-steps-toggle"
-          aria-label={t("stepsLabel")}
+          aria-label={goal}
           aria-controls={contentId}
           aria-expanded={expanded}
           onClick={() => setExpanded((open) => !open)}
@@ -104,7 +103,7 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
             FLEX,
           )}
         >
-          <span className={cn("truncate", FLEX_1, MIN_W_0)}>{t("stepsLabel")}</span>
+          <span className={cn("truncate", FLEX_1, MIN_W_0)}>{goal}</span>
           <ChevronUp aria-hidden className={cn("size-4 shrink-0", expanded && "rotate-180")} />
         </button>
         <div id={contentId} hidden={!expanded} className="border-t border-border/40">

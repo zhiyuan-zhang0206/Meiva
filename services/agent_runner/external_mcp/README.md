@@ -21,7 +21,7 @@ External MCP tools keep human-facing output, structured questions, and peer orch
 |---|---|---|
 | `display_to_user` | **Human user** (Meiva UI) | Publishes status updates, progress, results, and final answers to the user. Persisted durably in SQLite and rendered in Meiva UI with unread notification state. Optional `suggestions` provide quick-reply candidates in the UI composer. |
 | `ask`, `close_question`, `list_open_questions` | **Human user** (Meiva UI) | Creates structured persistent questions (`text`, `single_select`, `multi_select`) rendered as interactive question cards in Meiva UI. When the user submits answers, they arrive in the agent's inbox (`get_inbox`) as MMH system notes headed `Reply from the human:`, with the question IDs and answers in the body. |
-| `set_steps` | **Human user** (Meiva UI) | Replaces (or clears with `[]`) the pinned user-facing progress checklist (`AgentStepsSnapshot`) displayed above the Meiva UI composer. |
+| `set_steps` | **Human user** (Meiva UI) | Replaces (or clears with `[]`) the pinned user-facing steps checklist (`AgentStepsSnapshot`) displayed above the Meiva UI composer. A non-empty list requires a concise `goal` sentence stating what the steps accomplish; the UI shows the goal as the panel header. |
 | `send_message` | **Agents only** (cluster or external peers) | Agent-to-Agent orchestration only. **Never** use `send_message` when replying to the human user. |
 
 Note: `post_reply` has been superseded by `display_to_user` and is not exposed in the tool catalog.
@@ -67,8 +67,9 @@ so unknown fields and wrong types fail at the boundary.
   - Lists currently unresolved questions for the calling agent.
 - `close_question(caller, question_id)`
   - Withdraws an open question that is no longer needed.
-- `set_steps(caller, steps)`
-  - Replaces (or clears with `[]`) the calling external agent's pinned user-facing progress checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, up to 30 items).
+- `set_steps(caller, goal, steps)`
+  - Replaces (or clears with `[]`) the calling external agent's pinned user-facing steps checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, up to 30 items).
+  - A non-empty list requires `goal` (1..200 chars, a concise natural-language sentence stating what the steps accomplish), which the UI shows as the panel header; clearing with `steps=[]` takes no goal.
   - Each item requires `title` (1..200 chars) and `status` (`"pending"`, `"in_progress"`, `"done"`, `"skipped"`). Describe waits in the title.
   - Update at stage transitions, replans, completion, or external waits.
 

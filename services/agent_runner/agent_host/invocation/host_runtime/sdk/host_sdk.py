@@ -343,7 +343,9 @@ class HostSDKServer:
             if self._steps is None or not sdk_allowed(launch.disabled, "ui.set_steps"):
                 return HostSDKRefusal(reason="unauthorized")
             auth = self._claim_authorizer(launch, peer, "Steps require their live SDK caller")
-            return StepsUpdatedResult(snapshot=self._steps.set(agent, request.steps, auth))
+            return StepsUpdatedResult(
+                snapshot=self._steps.set(agent, request.steps, auth, goal=request.goal)
+            )
         if isinstance(request, IdentifyCaller):
             if not _can_identify(launch.disabled):
                 return HostSDKRefusal(reason="unauthorized")

@@ -17,7 +17,7 @@ from base.api_contracts.agent_roster import (
     AgentDirectoryQuery,
     AgentDirectoryRow,
 )
-from base.api_contracts.user_delivery import parse_steps_items
+from base.api_contracts.user_delivery import parse_set_steps
 from base.host.boundary.json_values import is_object_list
 from services.agent_runner.external_mcp import (
     AuthConfig,
@@ -311,15 +311,19 @@ class MemoryBackend:
         agent_uuid: str,
         steps: Sequence[Mapping[str, object]],
         *,
+        goal: str | None = None,
         client: ClientScope | None = None,
     ) -> dict[str, object]:
         del client
         rec = self._require_agent(agent_uuid)
-        parsed = parse_steps_items(list(steps))
+        request = parse_set_steps(goal, list(steps))
         now = self.hub.clock().astimezone(UTC)
-        previous = self.steps_by_agent.get(agent_uuid, EMPTY_STEPS)
-        merged = merge_step_timestamps(previous.steps, parsed, now=now)
-        updated = AgentSteps(steps=merged, updated_at=now)
+        if not request.steps:
+            updated = EMPTY_STEPS
+        else:
+            previous = self.steps_by_agent.get(agent_uuid, EMPTY_STEPS)
+            merged = merge_step_timestamps(previous.steps, request.steps, now=now)
+            updated = AgentSteps(goal=request.goal, steps=merged, updated_at=now)
         self.steps_by_agent[agent_uuid] = updated
         snapshot = updated.to_snapshot()
         return {

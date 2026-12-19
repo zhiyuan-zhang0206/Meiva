@@ -165,9 +165,11 @@ require your own UUID.
     questions (`text`, `single_select`, `multi_select`) in Meiva UI; answers
     reach hosted harnesses and standalone MCP clients in an MMH system note
     headed `Reply from the human:`. MCP clients read it through `get_inbox`.
-  - `set_steps`: replaces (or clears with `[]`) the pinned user-facing progress
+  - `set_steps`: replaces (or clears with `[]`) the pinned user-facing steps
     checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, at most
-    30 items; each has a `title` and a `status` of `pending`, `in_progress`,
+    30 items; a non-empty list requires a concise `goal` sentence stating what
+    the steps accomplish, which the UI shows as the panel header; clearing takes
+    no goal; each item has a `title` and a `status` of `pending`, `in_progress`,
     `done`, or `skipped`). Describe waits in the title. The `report_work_steps` tool uploads L2
     execution work-block trace items.
   - `send_message`: agent-to-agent orchestration only (cluster or external

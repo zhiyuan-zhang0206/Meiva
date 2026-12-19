@@ -13,7 +13,6 @@
   "missing": "This link is no longer available.",
   "unreadable": "This file can't be shown here.",
   "filesSharedContext": "Shared context",
-  "stepsLabel": "Progress steps",
   "workspaceFiles": "Files",
   "downloadFile": "Download file",
   "filesClose": "Close {name}",

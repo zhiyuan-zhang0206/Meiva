@@ -315,8 +315,13 @@ class McpStreamableClient:
             args["operation_key"] = operation_key
         return await self._call_as_self("ask", args)
 
-    async def set_steps(self, steps: Sequence[Mapping[str, object]]) -> dict[str, object]:
-        return await self._call_as_self("set_steps", {"steps": [dict(s) for s in steps]})
+    async def set_steps(
+        self, steps: Sequence[Mapping[str, object]], *, goal: str | None = None
+    ) -> dict[str, object]:
+        args: dict[str, object] = {"steps": [dict(s) for s in steps]}
+        if goal is not None:
+            args["goal"] = goal
+        return await self._call_as_self("set_steps", args)
 
     async def iter_sse_events(
         self,
