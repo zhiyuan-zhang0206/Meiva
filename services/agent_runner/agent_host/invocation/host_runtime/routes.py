@@ -87,7 +87,7 @@ from .capabilities.operator.contracts import (
     operator_json,
     operator_receipt,
 )
-from .capabilities.operator.table import OperatorBinding
+from .capabilities.operator.table import OPERATOR_SCOPED_PATH, OperatorBinding
 from .config import ManagedBirthFacts, NodeConfig
 from .history import HistoryUnavailableError
 from .interactions.mcp_ops.attached_chat import (
@@ -727,7 +727,7 @@ def local_operator_routes(
     routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: OperatorRelay | None
 ) -> RouteMap:
     built = routes.build(delivery, relay=relay)
-    scoped = {("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
+    scoped = {("POST", OPERATOR_SCOPED_PATH): routes.scoped_handler(relay)}
     return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
 
 

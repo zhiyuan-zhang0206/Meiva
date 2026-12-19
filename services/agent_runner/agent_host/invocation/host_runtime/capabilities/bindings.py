@@ -11,21 +11,33 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from base.agents.incarnation.host_capability_wire import (
+    BornChainRead,
     CreateSchedule,
     ManageSchedule,
+    MemorySearchRead,
     ReadBornChain,
+    ReservedScheduleCall,
     ReserveScheduleCall,
+    ScheduleWritten,
     SearchMemory,
     SendFromSchedule,
 )
 from base.agents.incarnation.host_sdk import (
+    AgentDirectoryRead,
+    AgentInterruptResult,
+    AgentLastMessageRead,
+    AgentStatusRead,
     AllocateShellSession,
     AskUser,
+    BackgroundShellCompleted,
+    CallerIdentity,
     CloseUserQuestion,
     CompleteBackgroundShell,
     IdentifyCaller,
     InterruptAgent,
     ListShellSessions,
+    QuestionClosed,
+    QuestionsAsked,
     ReadAgentDirectory,
     ReadAgentLastMessage,
     ReadAgentStatus,
@@ -34,10 +46,20 @@ from base.agents.incarnation.host_sdk import (
     ReadSelfTimeline,
     ReleaseShellSession,
     RenewShellSession,
+    RestartQueued,
     RestartSelf,
+    ScheduleDirectoryRead,
+    SelfTimelineRead,
+    SendAccepted,
     SendToAgent,
     SetSteps,
+    ShellSessionAllocated,
+    ShellSessionReleased,
+    ShellSessionRenewed,
+    ShellSessionsListed,
+    SpawnAccepted,
     SpawnAgent,
+    StepsUpdatedResult,
 )
 from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
 from base.api_contracts.memory_search import (
@@ -177,12 +199,14 @@ type SdkCaller = AgentCaller | ScheduleProcessCaller | DetachedShellCaller
 
 AGENT_DIRECTORY = OperationBinding(
     key="list_agents",
+    family="peer",
     description=(
         "List agents by UUID, alias, and label with optional filtering and cursor pagination. "
         "Returns {agents, next_cursor, total}."
     ),
     sdk=sdk_binding(
         ReadAgentDirectory,
+        result=AgentDirectoryRead,
         grant="agents.list_agents",
         call=directory_sdk,
         recheck_active=True,
@@ -194,6 +218,7 @@ AGENT_DIRECTORY = OperationBinding(
 
 GET_STATUS = OperationBinding(
     key="get_status",
+    family="peer",
     description=(
         "Read status of an agent by numeric alias or UUID string; status is "
         "running, idling, or unavailable when it cannot be observed. "
@@ -201,6 +226,7 @@ GET_STATUS = OperationBinding(
     ),
     sdk=sdk_binding(
         ReadAgentStatus,
+        result=AgentStatusRead,
         grant="agents.get_status",
         call=get_status_sdk,
         recheck_active=True,
@@ -211,12 +237,14 @@ GET_STATUS = OperationBinding(
 
 GET_LAST_MESSAGE = OperationBinding(
     key="get_last_message",
+    family="peer",
     description=(
         "Read the latest reply/message from an agent by numeric alias or UUID string. "
         "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
     ),
     sdk=sdk_binding(
         ReadAgentLastMessage,
+        result=AgentLastMessageRead,
         grant="agents.get_last_message",
         call=get_last_message_sdk,
         recheck_active=True,
@@ -227,6 +255,7 @@ GET_LAST_MESSAGE = OperationBinding(
 
 HOST_INVENTORY = OperationBinding(
     key="list_machines",
+    family="peer",
     description=(
         "List registered hosts available in the cluster for choosing spawn_agent placement and "
         "inspecting cluster health."
@@ -236,6 +265,7 @@ HOST_INVENTORY = OperationBinding(
 
 SEND_MESSAGE = OperationBinding(
     key="send_message",
+    family="peer",
     description=(
         "Send an agent-to-agent message to any agent by numeric alias or UUID string. "
         "Every send is appended to the target's pending queue in arrival order. Optional delivery "
@@ -247,6 +277,7 @@ SEND_MESSAGE = OperationBinding(
     ),
     sdk=sdk_binding(
         SendToAgent,
+        result=SendAccepted,
         grant="agents.send_message",
         call=send_message_sdk,
         grant_before_service=True,
@@ -256,12 +287,14 @@ SEND_MESSAGE = OperationBinding(
 
 SPAWN_AGENT = OperationBinding(
     key="spawn_agent",
+    family="peer",
     description=(
         "Spawn a new worker agent (or fork from an existing agent) across any configured "
         "harness (meiva, claude_code, codex, antigravity)."
     ),
     sdk=sdk_binding(
         SpawnAgent,
+        result=SpawnAccepted,
         grant="agents.spawn",
         call=spawn_agent_sdk,
         grant_before_service=True,
@@ -271,6 +304,7 @@ SPAWN_AGENT = OperationBinding(
 
 INTERRUPT_AGENT = OperationBinding(
     key="interrupt_agent",
+    family="peer",
     description=(
         "Interrupt the current running turn of an agent by numeric alias or UUID string, "
         "optionally delivering a message. If the turn cannot be interrupted, the message is queued. "
@@ -278,6 +312,7 @@ INTERRUPT_AGENT = OperationBinding(
     ),
     sdk=sdk_binding(
         InterruptAgent,
+        result=AgentInterruptResult,
         grant="agents.interrupt",
         call=interrupt_agent_sdk,
         grant_before_service=True,
@@ -287,6 +322,7 @@ INTERRUPT_AGENT = OperationBinding(
 
 CREATE_SCHEDULE = OperationBinding(
     key="create_schedule",
+    family="schedules",
     description=(
         "Create a schedule on this host with trigger_kind ('at', 'cron', or 'every') "
         "that delivers a message to any agent of the cluster. target_agent accepts numeric "
@@ -295,7 +331,9 @@ CREATE_SCHEDULE = OperationBinding(
     ),
     sdk=sdk_binding(
         CreateSchedule,
+        result=ScheduleWritten,
         grant=lambda request: f"schedules.{request.trigger_kind}",
+        grant_label="schedules.<trigger_kind>",
         call=create_schedule_sdk,
     ),
     mcp=mcp_binding(
@@ -305,10 +343,13 @@ CREATE_SCHEDULE = OperationBinding(
 
 MANAGE_SCHEDULE = OperationBinding(
     key="manage_schedule",
+    family="schedules",
     description="Manage a schedule lifecycle: enable, disable, cancel, or run_now.",
     sdk=sdk_binding(
         ManageSchedule,
+        result=ScheduleWritten,
         grant=lambda request: f"schedules.{request.operation}",
+        grant_label="schedules.<operation>",
         call=manage_schedule_sdk,
     ),
     mcp=mcp_binding(ManageScheduleQuery, CapabilityScheduleActionRow, manage_schedule_mcp),
@@ -316,9 +357,11 @@ MANAGE_SCHEDULE = OperationBinding(
 
 LIST_SCHEDULES = OperationBinding(
     key="list_schedules",
+    family="schedules",
     description=("List this host's schedules, including completed, cancelled, and disabled rows."),
     sdk=sdk_binding(
         ReadScheduleDirectory,
+        result=ScheduleDirectoryRead,
         grant="schedules.list",
         call=list_schedules_sdk,
     ),
@@ -327,9 +370,11 @@ LIST_SCHEDULES = OperationBinding(
 
 GET_SCHEDULE = OperationBinding(
     key="get_schedule",
+    family="schedules",
     description="Get details of a single schedule by ID.",
     sdk=sdk_binding(
         ReadScheduleDetails,
+        result=ScheduleDirectoryRead,
         grant="schedules.get",
         call=get_schedule_sdk,
     ),
@@ -338,9 +383,11 @@ GET_SCHEDULE = OperationBinding(
 
 MEMORY_SEARCH = OperationBinding(
     key="memory_search",
+    family="memory",
     description="Semantic search over the shared cluster memory vault.",
     sdk=sdk_binding(
         SearchMemory,
+        result=MemorySearchRead,
         grant="memory.search",
         call=search_memory_sdk,
     ),
@@ -349,15 +396,18 @@ MEMORY_SEARCH = OperationBinding(
 
 MEMORY_READ = OperationBinding(
     key="memory_read",
+    family="memory",
     description="Read a note or file inside the shared cluster memory vault by relative path.",
     mcp=mcp_binding(MemoryReadQuery, MemoryReadResult, read_memory_mcp),
 )
 
 BORN_CHAIN = OperationBinding(
     key="born_chain",
+    family="lineage",
     description="Read the immutable birth chain above the calling agent, nearest first.",
     sdk=sdk_binding(
         ReadBornChain,
+        result=BornChainRead,
         grant=None,
         call=born_chain_sdk,
     ),
@@ -365,10 +415,13 @@ BORN_CHAIN = OperationBinding(
 
 IDENTITY = OperationBinding(
     key="identity",
+    family="self",
     description="Read the calling agent's verified UUID, workspace and legacy alias.",
     sdk=sdk_binding(
         IdentifyCaller,
+        result=CallerIdentity,
         grant=("self.AGENT_ID", "self.AGENT_UUID"),
+        grant_label="self.AGENT_ID, self.AGENT_UUID",
         local_call=identity_sdk,
         grant_before_service=True,
         service_required=False,
@@ -377,6 +430,7 @@ IDENTITY = OperationBinding(
 
 REGISTER_AGENT = OperationBinding(
     key="register_agent",
+    family="self",
     description=(
         "Register a new Meiva agent for this conversation and return its UUID, alias, and label. "
         "Returning conversations reuse their UUID."
@@ -386,6 +440,7 @@ REGISTER_AGENT = OperationBinding(
 
 SET_LABEL = OperationBinding(
     key="set_label",
+    family="self",
     description=(
         "Update the calling external agent's own role label in the cluster directory. "
         "Pass an empty string to clear the label."
@@ -395,6 +450,7 @@ SET_LABEL = OperationBinding(
 
 GET_INBOX = OperationBinding(
     key="get_inbox",
+    family="self",
     description=(
         "Read the caller's inbox. Message content is human chat or an MMH system note "
         "whose first line identifies the input and sender."
@@ -404,12 +460,14 @@ GET_INBOX = OperationBinding(
 
 ACK_INBOX = OperationBinding(
     key="ack_inbox",
+    family="self",
     description="Acknowledge processed external inbox message IDs for the calling agent.",
     mcp=mcp_binding(AckInboxQuery, InboxAckResult, ack_inbox_mcp, caller="required"),
 )
 
 DISPLAY_TO_USER = OperationBinding(
     key="display_to_user",
+    family="self",
     description=(
         "Durable presentation from the calling external agent to the human user inside the Meiva UI "
         "(tracked in DB with unread state). Strictly independent of send_message (which is "
@@ -425,6 +483,7 @@ DISPLAY_TO_USER = OperationBinding(
 
 ASK = OperationBinding(
     key="ask",
+    family="self",
     description=(
         "Ask the human user one or more persistent structured questions inside the Meiva UI "
         "(text, single_select, or multi_select) without ending your turn. Questions remain open "
@@ -432,6 +491,7 @@ ASK = OperationBinding(
     ),
     sdk=sdk_binding(
         AskUser,
+        result=QuestionsAsked,
         grant="ui.ask",
         call=ask_user_sdk,
         grant_before_service=True,
@@ -441,9 +501,11 @@ ASK = OperationBinding(
 
 CLOSE_QUESTION = OperationBinding(
     key="close_question",
+    family="self",
     description="Withdraw an open unanswered question previously asked via ask.",
     sdk=sdk_binding(
         CloseUserQuestion,
+        result=QuestionClosed,
         grant="ui.close_question",
         call=close_user_question_sdk,
         grant_before_service=True,
@@ -453,6 +515,7 @@ CLOSE_QUESTION = OperationBinding(
 
 LIST_OPEN_QUESTIONS = OperationBinding(
     key="list_open_questions",
+    family="self",
     description="Inspect currently unanswered open questions for the calling external agent.",
     mcp=mcp_binding(
         ListOpenQuestionsQuery, OpenQuestionsResult, list_open_questions_mcp, caller="required"
@@ -461,6 +524,7 @@ LIST_OPEN_QUESTIONS = OperationBinding(
 
 SET_STEPS = OperationBinding(
     key="set_steps",
+    family="self",
     description=(
         "Replace (or clear with []) the calling agent's pinned user-facing steps checklist "
         "shown above the Meiva UI composer. Pass a concise goal sentence stating what the "
@@ -470,6 +534,7 @@ SET_STEPS = OperationBinding(
     ),
     sdk=sdk_binding(
         SetSteps,
+        result=StepsUpdatedResult,
         grant="ui.set_steps",
         call=set_steps_sdk,
         grant_before_service=True,
@@ -479,23 +544,27 @@ SET_STEPS = OperationBinding(
 
 SCHEDULE_RESERVE = OperationBinding(
     key="schedule_reserve",
+    family="schedule-process",
     description=(
         "Reserve the next call ordinal of a running schedule process for a numeric Agent alias."
     ),
     sdk=schedule_sdk_binding(
         ReserveScheduleCall,
+        result=ReservedScheduleCall,
         call=reserve_schedule_sdk,
     ),
 )
 
 SCHEDULE_SEND = OperationBinding(
     key="schedule_send",
+    family="schedule-process",
     description=(
         "Send a message from a running schedule process to a numeric Agent alias using the call "
         "ordinal it reserved; a repeated ordinal and content delivers once."
     ),
     sdk=schedule_sdk_binding(
         SendFromSchedule,
+        result=SendAccepted,
         call=send_from_schedule_sdk,
         recheck_active=True,
     ),
@@ -503,9 +572,11 @@ SCHEDULE_SEND = OperationBinding(
 
 SHELL_ALLOCATE = OperationBinding(
     key="shell_allocate",
+    family="shell",
     description="Allocate a persistent shell session owned by the calling agent.",
     sdk=sdk_binding(
         AllocateShellSession,
+        result=ShellSessionAllocated,
         grant=None,
         call=allocate_shell_sdk,
         grant_before_service=True,
@@ -514,9 +585,11 @@ SHELL_ALLOCATE = OperationBinding(
 
 SHELL_RENEW = OperationBinding(
     key="shell_renew",
+    family="shell",
     description="Extend the expiry of the calling agent's active shell session.",
     sdk=sdk_binding(
         RenewShellSession,
+        result=ShellSessionRenewed,
         grant=None,
         call=renew_shell_sdk,
         grant_before_service=True,
@@ -525,9 +598,11 @@ SHELL_RENEW = OperationBinding(
 
 SHELL_RELEASE = OperationBinding(
     key="shell_release",
+    family="shell",
     description="Release one of the calling agent's shell sessions.",
     sdk=sdk_binding(
         ReleaseShellSession,
+        result=ShellSessionReleased,
         grant=None,
         call=release_shell_sdk,
         grant_before_service=True,
@@ -536,9 +611,11 @@ SHELL_RELEASE = OperationBinding(
 
 SHELL_LIST = OperationBinding(
     key="shell_list",
+    family="shell",
     description="List the calling agent's active shell sessions and their PTY socket.",
     sdk=sdk_binding(
         ListShellSessions,
+        result=ShellSessionsListed,
         grant=None,
         call=list_shells_sdk,
         grant_before_service=True,
@@ -547,18 +624,23 @@ SHELL_LIST = OperationBinding(
 
 SHELL_COMPLETE_BACKGROUND = OperationBinding(
     key="shell_complete_background",
+    family="shell",
     description=(
         "Complete a background shell session and deliver its completion notice; a detached "
         "caller proves its own agent and completion token."
     ),
-    sdk=ShellCompletionSdkBinding(CompleteBackgroundShell, complete_background_shell_sdk),
+    sdk=ShellCompletionSdkBinding(
+        CompleteBackgroundShell, complete_background_shell_sdk, result=BackgroundShellCompleted
+    ),
 )
 
 SELF_RESTART = OperationBinding(
     key="self_restart",
+    family="lifecycle",
     description="Queue a harness switch for the calling agent at the end of its turn.",
     sdk=sdk_binding(
         RestartSelf,
+        result=RestartQueued,
         grant="self.restart",
         call=restart_self_sdk,
         grant_before_service=True,
@@ -567,9 +649,11 @@ SELF_RESTART = OperationBinding(
 
 SELF_TIMELINE = OperationBinding(
     key="self_timeline",
+    family="lifecycle",
     description="Read the calling agent's live timeline page, newest first.",
     sdk=sdk_binding(
         ReadSelfTimeline,
+        result=SelfTimelineRead,
         grant="self.timeline",
         call=self_timeline_sdk,
         recheck_active=True,

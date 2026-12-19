@@ -371,6 +371,7 @@ def test_codegen_invokes_exactly_the_configured_hooks() -> None:
     assert {
         "types-codegen-fresh",
         "constants-codegen-fresh",
+        "capability-reference-fresh",
     } == CODEGEN
     commands = [shlex.split(line) for line in FRESHNESS["run"].splitlines()]
     assert len(commands) == len(CODEGEN)

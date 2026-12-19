@@ -68,6 +68,7 @@ def _chat_view_call(
 
 OPERATOR_ROSTER = OperationBinding(
     key="operator_roster",
+    family="operator",
     description="List the cluster's operator roster rows, including archived and incomplete nodes.",
     operator=operator_binding(
         OperatorEmpty,
@@ -78,6 +79,7 @@ OPERATOR_ROSTER = OperationBinding(
 )
 OPERATOR_TIMELINE = OperationBinding(
     key="operator_timeline",
+    family="operator",
     description="Read an Agent's Chat timeline page at its current placement.",
     operator=operator_binding(
         OperatorTimelineRequest,
@@ -90,6 +92,7 @@ OPERATOR_TIMELINE = OperationBinding(
 )
 OPERATOR_SEND_MESSAGE = OperationBinding(
     key="operator_send_message",
+    family="operator",
     description="Submit an operator chat message to an Agent at its current placement.",
     operator=operator_binding(
         OperatorSubmit,
@@ -102,6 +105,7 @@ OPERATOR_SEND_MESSAGE = OperationBinding(
 )
 OPERATOR_ACTIVITY = OperationBinding(
     key="operator_activity",
+    family="operator",
     description="Read one Agent's activity and usage summary at its current placement.",
     operator=operator_binding(
         OperatorActivityQuery,
@@ -114,6 +118,7 @@ OPERATOR_ACTIVITY = OperationBinding(
 )
 OPERATOR_HISTORY = OperationBinding(
     key="operator_history",
+    family="operator",
     description="Read one Agent's imported publication history.",
     operator=operator_binding(
         OperatorHistory,
@@ -125,6 +130,7 @@ OPERATOR_HISTORY = OperationBinding(
 )
 OPERATOR_QUESTIONS = OperationBinding(
     key="operator_questions",
+    family="operator",
     description="Read an Agent's open user questions at its current placement.",
     operator=operator_binding(
         OperatorAgentTarget,
@@ -137,6 +143,7 @@ OPERATOR_QUESTIONS = OperationBinding(
 )
 OPERATOR_ANSWER_QUESTIONS = OperationBinding(
     key="operator_answer_questions",
+    family="operator",
     description="Answer or skip an Agent's open user questions at its current placement.",
     operator=operator_binding(
         OperatorAnswerQuestions,
@@ -149,6 +156,7 @@ OPERATOR_ANSWER_QUESTIONS = OperationBinding(
 )
 OPERATOR_STEPS = OperationBinding(
     key="operator_steps",
+    family="operator",
     description="Read one Agent's visible steps checklist at its current placement.",
     operator=operator_binding(
         OperatorAgentTarget,
@@ -161,6 +169,7 @@ OPERATOR_STEPS = OperationBinding(
 )
 OPERATOR_LABEL = OperationBinding(
     key="operator_label",
+    family="operator",
     description="Set or clear one Agent's operator label at its current placement.",
     operator=operator_binding(
         OperatorLabel,
@@ -173,6 +182,7 @@ OPERATOR_LABEL = OperationBinding(
 )
 OPERATOR_WORKSPACE_DOCUMENT = OperationBinding(
     key="operator_workspace_document",
+    family="operator",
     description="Read an Agent's rendered workspace document.",
     operator=operator_binding(
         OperatorWorkspaceDocument,
@@ -184,6 +194,7 @@ OPERATOR_WORKSPACE_DOCUMENT = OperationBinding(
 )
 OPERATOR_WORKSPACE_FILES = OperationBinding(
     key="operator_workspace_files",
+    family="operator",
     description="List or read files inside an Agent's workspace.",
     operator=operator_binding(
         HostWorkspaceRead,
@@ -195,6 +206,7 @@ OPERATOR_WORKSPACE_FILES = OperationBinding(
 )
 OPERATOR_ATTACHMENT = OperationBinding(
     key="operator_attachment",
+    family="operator",
     description="Stage, read, discard or chat-send one Agent attachment.",
     operator=operator_binding(
         OperatorAttachmentRequest,
@@ -206,6 +218,7 @@ OPERATOR_ATTACHMENT = OperationBinding(
 )
 OPERATOR_COMMANDS = OperationBinding(
     key="operator_commands",
+    family="operator",
     description="List the slash commands one Agent or the host accepts.",
     operator=operator_binding(
         OperatorCommandsQuery,
@@ -218,6 +231,7 @@ OPERATOR_COMMANDS = OperationBinding(
 )
 OPERATOR_SET_CHAT_VISIBILITY = OperationBinding(
     key="operator_set_chat_visibility",
+    family="operator",
     description="Hide or show one Agent in the operator Chat list.",
     operator=operator_binding(
         ChatViewSubmission,
@@ -229,6 +243,7 @@ OPERATOR_SET_CHAT_VISIBILITY = OperationBinding(
 )
 OPERATOR_ADVANCE_CHAT_SEEN = OperationBinding(
     key="operator_advance_chat_seen",
+    family="operator",
     description="Advance one Agent's Chat seen position.",
     operator=operator_binding(
         ChatViewSubmission,
@@ -240,6 +255,7 @@ OPERATOR_ADVANCE_CHAT_SEEN = OperationBinding(
 )
 OPERATOR_MARK_CHAT_UNREAD = OperationBinding(
     key="operator_mark_chat_unread",
+    family="operator",
     description="Mark one Agent's Chat as manually unread.",
     operator=operator_binding(
         ChatViewSubmission,
@@ -251,6 +267,7 @@ OPERATOR_MARK_CHAT_UNREAD = OperationBinding(
 )
 OPERATOR_CLEAR_CHAT_UNREAD = OperationBinding(
     key="operator_clear_chat_unread",
+    family="operator",
     description="Clear one Agent's manual unread mark.",
     operator=operator_binding(
         ChatViewSubmission,
@@ -262,6 +279,7 @@ OPERATOR_CLEAR_CHAT_UNREAD = OperationBinding(
 )
 OPERATOR_LOCAL_SEND = OperationBinding(
     key="operator_local_send",
+    family="operator",
     description="Enqueue a local agent-to-agent chat message from one Agent to another.",
     operator=operator_binding(
         AgentSend,
@@ -274,6 +292,7 @@ OPERATOR_LOCAL_SEND = OperationBinding(
 )
 OPERATOR_LIVE_ROSTER = OperationBinding(
     key="operator_live_roster",
+    family="operator",
     description="List the live operator Chat roster with optional focus on one Agent.",
     operator=operator_binding(
         OperatorLiveRosterQuery,
@@ -285,6 +304,7 @@ OPERATOR_LIVE_ROSTER = OperationBinding(
 )
 OPERATOR_ATTENTION_FOCUS = OperationBinding(
     key="operator_attention_focus",
+    family="operator",
     description="Record which Agent the operator's browser tab is showing.",
     operator=operator_binding(
         AttentionFocusIn,
@@ -314,6 +334,7 @@ def _schedule_target_call(
 
 OPERATOR_SCHEDULES_LIST = OperationBinding(
     key="operator_schedules_list",
+    family="operator",
     description="List the cluster's host and Agent schedules.",
     operator=operator_binding(
         OperatorEmpty,
@@ -324,6 +345,7 @@ OPERATOR_SCHEDULES_LIST = OperationBinding(
 )
 OPERATOR_SCHEDULE_ITEM = OperationBinding(
     key="operator_schedule_item",
+    family="operator",
     description="Read one schedule by host, scope, agent scope and id.",
     operator=operator_binding(
         HostScheduleTarget,
@@ -334,6 +356,7 @@ OPERATOR_SCHEDULE_ITEM = OperationBinding(
 )
 OPERATOR_SCHEDULE_START = OperationBinding(
     key="operator_schedule_start",
+    family="operator",
     description="Enable one schedule at its host.",
     operator=operator_binding(
         HostScheduleTarget,
@@ -344,6 +367,7 @@ OPERATOR_SCHEDULE_START = OperationBinding(
 )
 OPERATOR_SCHEDULE_STOP = OperationBinding(
     key="operator_schedule_stop",
+    family="operator",
     description="Disable one schedule at its host.",
     operator=operator_binding(
         HostScheduleTarget,
@@ -354,6 +378,7 @@ OPERATOR_SCHEDULE_STOP = OperationBinding(
 )
 OPERATOR_SCHEDULE_RUN_NOW = OperationBinding(
     key="operator_schedule_run_now",
+    family="operator",
     description="Run one schedule once now without moving its next fire.",
     operator=operator_binding(
         HostScheduleTarget,
@@ -364,6 +389,7 @@ OPERATOR_SCHEDULE_RUN_NOW = OperationBinding(
 )
 OPERATOR_SCHEDULE_DELETE = OperationBinding(
     key="operator_schedule_delete",
+    family="operator",
     description="Delete one schedule at its host.",
     operator=operator_binding(
         HostScheduleTarget,
@@ -374,6 +400,7 @@ OPERATOR_SCHEDULE_DELETE = OperationBinding(
 )
 OPERATOR_SCHEDULE_RUNS = OperationBinding(
     key="operator_schedule_runs",
+    family="operator",
     description="List the recent script runs of one schedule.",
     operator=operator_binding(
         HostScheduleRunsQuery,
@@ -384,6 +411,7 @@ OPERATOR_SCHEDULE_RUNS = OperationBinding(
 )
 OPERATOR_SCHEDULE_LOGS = OperationBinding(
     key="operator_schedule_logs",
+    family="operator",
     description="Read the log tail of one schedule's script run.",
     operator=operator_binding(
         HostScheduleLogsQuery,
@@ -394,6 +422,7 @@ OPERATOR_SCHEDULE_LOGS = OperationBinding(
 )
 OPERATOR_STATUS = OperationBinding(
     key="operator_status",
+    family="operator",
     description="Read the live host status snapshot.",
     operator=operator_binding(
         OperatorEmpty,
@@ -404,6 +433,7 @@ OPERATOR_STATUS = OperationBinding(
 )
 OPERATOR_BALANCES = OperationBinding(
     key="operator_balances",
+    family="operator",
     description="Read the cluster subscription balance snapshot.",
     operator=operator_binding(
         OperatorEmpty,
@@ -414,6 +444,7 @@ OPERATOR_BALANCES = OperationBinding(
 )
 OPERATOR_USAGE = OperationBinding(
     key="operator_usage",
+    family="operator",
     description="Read the host usage window summary.",
     operator=operator_binding(
         HostUsageRequest,

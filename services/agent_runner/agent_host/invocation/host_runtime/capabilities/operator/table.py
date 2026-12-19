@@ -37,12 +37,17 @@ type OperatorPlacement = Literal["local", "current", "routed", "scoped"]
 type OperatorRequirement = Literal["relay", "delivery"]
 type OperatorCall = Callable[..., Awaitable[JSONAnswer]]
 
+# The one route that serves the operator rows without a host-local path.
+OPERATOR_SCOPED_PATH = "/host-local/operator-scoped"
+
 
 @dataclass(frozen=True, slots=True)
 class AgentSdkBinding:
     request: type[BaseModel]
     grant: Callable[[HostSDKRequest], _Grant | None]
     call: Callable[..., Awaitable[_SdkOutcome]]
+    result: type[BaseModel] | None = None
+    grant_label: str = ""
     recheck_active: bool = False
     grant_before_service: bool = False
     service_required: bool = True
@@ -54,6 +59,7 @@ class AgentSdkBinding:
 class ShellCompletionSdkBinding:
     request: type[CompleteBackgroundShell]
     call: Callable[..., Awaitable[_SdkOutcome]]
+    result: type[BaseModel] | None = None
     principal: Literal["agent_or_detached_shell"] = "agent_or_detached_shell"
 
     def grant(self, request: HostSDKRequest) -> None:
@@ -66,6 +72,7 @@ class ScheduleSdkBinding:
     request: type[BaseModel]
     grant: Callable[[HostSDKRequest], None]
     call: Callable[..., Awaitable[_SdkOutcome]]
+    result: type[BaseModel] | None = None
     recheck_active: bool = False
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
     principal: Literal["schedule_process"] = "schedule_process"
@@ -102,6 +109,7 @@ class OperationBinding:
     sdk: SdkBinding | None = None
     mcp: McpBinding | None = None
     operator: OperatorBinding | None = None
+    family: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,12 +183,22 @@ def _validate_operator(
         raise ValueError(f"Operator operation {operation.key} needs a host-local route path")
 
 
+def _grant_label(grant: _Grant | Callable[..., _Grant | None] | None) -> str:
+    if grant is None:
+        return "none"
+    if isinstance(grant, str):
+        return grant
+    return "request-dependent"
+
+
 def sdk_binding[Request: BaseModel](
     request: type[Request],
     *,
     grant: _Grant | Callable[[Request], _Grant | None] | None,
     call: Callable[..., Awaitable[_SdkOutcome]] | None = None,
     local_call: Callable[[AgentCaller, Request], Awaitable[_SdkOutcome]] | None = None,
+    result: type[BaseModel] | None = None,
+    grant_label: str | None = None,
     recheck_active: bool = False,
     grant_before_service: bool = False,
     service_required: bool = True,
@@ -207,6 +225,8 @@ def sdk_binding[Request: BaseModel](
         request=request,
         grant=grant_for,
         call=dispatch,
+        result=result,
+        grant_label=_grant_label(grant) if grant_label is None else grant_label,
         recheck_active=recheck_active,
         grant_before_service=grant_before_service,
         service_required=service_required,
@@ -218,6 +238,7 @@ def schedule_sdk_binding[Request: BaseModel](
     request: type[Request],
     *,
     call: Callable[..., Awaitable[_SdkOutcome]],
+    result: type[BaseModel] | None = None,
     recheck_active: bool = False,
 ) -> ScheduleSdkBinding:
     def grant_for(raw: HostSDKRequest) -> None:
@@ -235,6 +256,7 @@ def schedule_sdk_binding[Request: BaseModel](
         request=request,
         grant=grant_for,
         call=dispatch,
+        result=result,
         recheck_active=recheck_active,
     )
 
