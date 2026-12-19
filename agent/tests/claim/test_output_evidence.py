@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -9,10 +8,6 @@ from pathlib import Path
 import pytest
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.reconciliation.output_evidence import (
-    AgySegmentReceipt,
-    inspect_antigravity,
-)
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import inspect_claude
 from base.lm.harness.codex.transcript.output_evidence import inspect_codex
@@ -38,27 +33,6 @@ def _write(path: Path, rows: Sequence[Mapping[str, object]]) -> tuple[bytes, ...
     encoded = tuple(json.dumps(row).encode() + b"\n" for row in rows)
     _ = path.write_bytes(b"".join(encoded))
     return encoded
-
-
-def _receipt(key: str, offset: int, rows: Sequence[bytes]) -> AgySegmentReceipt:
-    data = b"".join(rows)
-    return AgySegmentReceipt(
-        _attempt(key), offset, offset + len(data), hashlib.sha256(data).hexdigest(), f"ack:{key}"
-    )
-
-
-def test_antigravity_native_step_gap_cannot_confirm_tool(tmp_path: Path) -> None:
-    fixture = Path("base/lm/harness/antigravity/tests/fixtures/streaming/tool_call/record.jsonl")
-    rows = [json_object(line)["row"] for line in fixture.read_bytes().splitlines()]
-    path = tmp_path / "transcript_full.jsonl"
-    gapped: list[Mapping[str, object]] = []
-    for index, row in enumerate(rows):
-        assert is_object_dict(row)
-        gapped.append({**row, "step_index": index + bool(index)})
-    receipt = _receipt("A", 0, _write(path, gapped))
-    result = inspect_antigravity(path, receipt.attempt, max_bytes=BUDGET, receipt=receipt)
-    assert result.delivery == "unknown"
-    assert result.output == Indeterminate("ambiguous")
 
 
 def _claude(kind: str, uuid: str, parent: str | None, **fields: object) -> dict[str, object]:
@@ -199,10 +173,9 @@ def test_claude_reasoning_block_at_eof_requires_a_closed_cut(tmp_path: Path) -> 
     assert inspect_claude(path, _attempt("A"), max_bytes=BUDGET).output == Indeterminate("unsealed")
 
 
-@pytest.mark.parametrize("harness", ["antigravity", "claude_code", "codex"])
+@pytest.mark.parametrize("harness", ["claude_code", "codex"])
 def test_provider_read_failures_cannot_prove_absence(tmp_path: Path, harness: str) -> None:
     readers = {
-        "antigravity": inspect_antigravity,
         "claude_code": inspect_claude,
         "codex": inspect_codex,
     }

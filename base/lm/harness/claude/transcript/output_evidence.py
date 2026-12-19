@@ -114,7 +114,7 @@ def inspect_claude_rows(
     uuid = anchor.ref.uuid
     attribution = VerifiedInputBinding("provider_key", attempt.input_key, f"claude:{uuid}")
     if anchor.joined:
-        joined = ReconciledInput(attempt, "in_context", Indeterminate("ambiguous"), attribution)
+        joined = ReconciledInput(attempt, "in_context", Indeterminate("ambiguous"))
         return ClaudeTurnRecord(joined, anchor.ref, None, None, end)
     try:
         segment = _segment(
@@ -127,7 +127,7 @@ def inspect_claude_rows(
         unreadable = ReconciledInput(attempt, "unknown", Indeterminate("unreadable"))
         return ClaudeTurnRecord(unreadable, None, None, None, end)
     if isinstance(segment, Indeterminate):
-        undecided = ReconciledInput(attempt, "in_context", segment, attribution)
+        undecided = ReconciledInput(attempt, "in_context", segment)
         return ClaudeTurnRecord(undecided, anchor.ref, None, None, end)
     proof = SegmentProof(attempt.binding, uuid, uuid, attribution)
     reconciled = in_segment(attempt, proof, segment.output, segment.seal)

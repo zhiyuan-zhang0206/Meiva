@@ -11,7 +11,6 @@ from base.lm.harness.antigravity.tests.support import Harness, release_timer, st
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import (
     AssistantText,
-    HarnessCause,
     InputInContext,
     SessionClosed,
     SessionFailed,
@@ -278,7 +277,9 @@ async def test_idle_expiry_recycles_before_dispatch_and_fences_the_old_timer(
         await harness.stop()
 
 
-async def test_live_timer_notice_survives_steer_and_keeps_separate_usage(tmp_path: Path) -> None:
+async def test_overlapping_live_timer_notice_settles_foreground_uncertain(
+    tmp_path: Path,
+) -> None:
     harness = await start(
         tmp_path, extra_args=("--test-overlap", "--test-early-hub", "--test-timer-before-steer")
     )
@@ -295,21 +296,10 @@ async def test_live_timer_notice_survives_steer_and_keeps_separate_usage(tmp_pat
         done = await harness.wait_for(
             lambda e: isinstance(e, TurnCompleted) and e.turn_id == tool.turn_id
         )
-        begun = await harness.wait_for(
-            lambda e: isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS
+        assert done.text == "" and done.usage_uncertain
+        assert not any(
+            isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS for e in harness.events
         )
-        native = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == begun.turn_id
-        )
-        assert done.text == "STEER_DONE" and done.usage == Usage(80, 6, 0, 60)
-        assert begun.cause is HarnessCause.SCHEDULED_WAKE and begun.turn_id != done.turn_id
-        assert native.text == "BACKGROUND" and native.usage == Usage(267, 3, 0, 30)
-        assert [
-            e
-            for e in harness.events
-            if isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS
-        ] == [begun]
-        assert not harness.session.background_work().items
     finally:
         await harness.stop()
 

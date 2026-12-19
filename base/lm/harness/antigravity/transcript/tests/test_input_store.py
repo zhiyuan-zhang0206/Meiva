@@ -33,8 +33,6 @@ from base.lm.harness.antigravity.transcript.input_store import (
 from base.lm.harness.delivery import ImageBlock, TextBlock
 from base.lm.harness.events import InputLost, InputRejected
 from base.lm.harness.session.transcript.record_file import RecordFile
-from base.log.tests.log_records import LogRecords
-from base.log.tests.log_records import loguru_records as loguru_records
 
 
 def request(text: str, footer: str = "") -> dict[str, object]:
@@ -88,13 +86,11 @@ def test_an_earlier_binding_is_kept_and_its_sent_entry_is_not_consumed_again() -
     assert resolve_inputs(enumerate(rows), ledger) == {0: "a", 1: "b"}
 
 
-def test_ambiguous_legacy_binding_leaves_rows_unclaimed_and_warns(
-    loguru_records: LogRecords,
-) -> None:
+def test_a_bound_entry_resolves_at_its_exact_offset() -> None:
     rows = [request("again"), request("again")]
     entries = (sent("a", "again"), sent("b", "again"))
-    assert resolved(rows, *entries, bound={0: "a"}) == {}
-    assert loguru_records.extras(event="antigravity_input_binding_unproven")
+    assert resolved(rows, *entries, bound={0: "a"}) == {0: "a", 1: "b"}
+    assert resolved(rows, *entries, bound={1: "a"}) == {0: "b", 1: "a"}
 
 
 def test_a_row_with_a_legacy_marker_is_never_taken_by_a_new_input() -> None:

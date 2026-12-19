@@ -11,7 +11,6 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import partial
 from http.client import HTTPException, HTTPResponse
-from itertools import islice
 from pathlib import Path
 from typing import Final, Protocol
 
@@ -485,49 +484,6 @@ async def read_descendant_snapshot(
         "GetAllCascadeTrajectories", {}, server=server, timeout=timeout, client=client
     )
     return await asyncio.to_thread(_parse_descendant_snapshot_bytes, raw, parent)
-
-
-async def probe_descendant(
-    server: AntigravityServer,
-    child: str,
-    timeout: float,
-    *,
-    client: httpx.AsyncClient | None = None,
-) -> bool:
-    try:
-        snap = await read_trajectory(server, child, timeout=timeout, client=client)
-    except (OSError, RuntimeError, ValueError):
-        return False
-    return snap.is_live()
-
-
-async def first_live_descendant(
-    server: AntigravityServer,
-    candidates: tuple[str, ...],
-    *,
-    concurrency: int,
-    timeout: float,
-    current: Callable[[], bool],
-    client: httpx.AsyncClient | None = None,
-) -> str | None:
-    children = iter(candidates)
-    async with asyncio.TaskGroup() as probes:
-
-        async def probe(child: str) -> str | None:
-            return child if await probe_descendant(server, child, timeout, client=client) else None
-
-        pending = {probes.create_task(probe(child)) for child in islice(children, concurrency)}
-        while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            live = next((child for task in done if (child := task.result()) is not None), None)
-            if live is not None or not current():
-                for task in pending:
-                    _ = task.cancel()
-                return live
-            pending.update(
-                probes.create_task(probe(child)) for child in islice(children, len(done))
-            )
-    return None
 
 
 _log = logging.getLogger(__name__)

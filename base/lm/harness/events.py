@@ -260,7 +260,6 @@ class StreamEndReason(StrEnum):
 @dataclass(frozen=True, slots=True)
 class StreamEnd:
     reason: StreamEndReason
-    parked_turn_id: str | None = None
     generation: int = 0
     exit_code: int | None = None
 

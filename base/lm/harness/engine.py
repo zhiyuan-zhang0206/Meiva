@@ -56,13 +56,3 @@ def completed_turn(event: TurnCompleted, streamed: str) -> HarnessTurn:
         session_id=event.session_id,
         generation=event.generation,
     )
-
-
-@dataclass(frozen=True, slots=True)
-class ForegroundStallProof:
-    session_id: str
-    generation: int
-    turn_id: str
-    accepted_input_watermark: int
-    observed_monotonic: float
-    expires_monotonic: float

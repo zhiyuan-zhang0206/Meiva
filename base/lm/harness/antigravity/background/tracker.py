@@ -25,7 +25,6 @@ class BackgroundTracker:
         state: BackgroundState,
         *,
         clock: SessionClock,
-        invalidate_wait: Callable[[], None],
         child_label: Callable[[str], str | None],
         spawn: TaskSpawner | None = None,
         fetch_descendants: DescendantFetcher | None = None,
@@ -33,7 +32,6 @@ class BackgroundTracker:
     ) -> None:
         self._state = state
         self._clock = clock
-        self._invalidate_wait = invalidate_wait
         self._child_label = child_label
         self._spawn = spawn
         self._fetch_descendants = fetch_descendants
@@ -50,9 +48,7 @@ class BackgroundTracker:
     def _mono(self) -> float:
         return self._clock.monotonic()
 
-    def _updated(self, *, invalidate_wait: bool = False) -> None:
-        if invalidate_wait:
-            self._invalidate_wait()
+    def _updated(self) -> None:
         self._changed.set()
 
     def clear_wait(self) -> None:
@@ -84,24 +80,17 @@ class BackgroundTracker:
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
         return self._state.schedules.silence_floor_monotonic(turn_ids)
 
-    def confirmed_wait_until(self, turn_id: str) -> float | None:
-        return self._state.schedules.confirmed_wait_until(
-            turn_id, now=self._now(), monotonic_now=self._mono()
-        )
-
     def release_silence_floor(self, turn_id: str) -> None:
         self._state = self._state.with_schedules(
             self._state.schedules.release_silence_floor(turn_id)
         )
 
     def on_assistant_text(self, turn_id: str) -> None:
-        self._invalidate_wait()
         self._state = self._state.with_schedules(
             self._state.schedules.on_assistant_text(turn_id, monotonic_now=self._mono())
         )
 
     def on_input(self, turn_id: str, *, prior_timers: frozenset[str]) -> None:
-        self._invalidate_wait()
         self._state = self._state.with_schedules(
             self._state.schedules.on_input(
                 turn_id, monotonic_now=self._mono(), prior_timers=prior_timers
@@ -112,7 +101,6 @@ class BackgroundTracker:
         self._state = self._state.with_schedules(
             self._state.schedules.on_wakeup(turn_id, monotonic_now=self._mono())
         )
-        self._invalidate_wait()
 
     def finish_turn(self, turn_id: str, *, cancelled: bool) -> None:
         now = self._now()
@@ -121,12 +109,12 @@ class BackgroundTracker:
                 turn_id, now=now, monotonic_now=self._mono(), cancelled=cancelled
             )
         )
-        self._updated(invalidate_wait=True)
+        self._updated()
 
     def observe_tool(self, event: ToolUse | ToolResult, *, include_schedules: bool = True) -> None:
         now = self._now()
         before_subagents = self._state.subagents
-        self._state, sched_changed, changed = self._state.observe_tool(
+        self._state, _sched_changed, changed = self._state.observe_tool(
             event,
             now=now,
             mono=self._mono(),
@@ -134,7 +122,7 @@ class BackgroundTracker:
             include_schedules=include_schedules,
         )
         if changed:
-            self._updated(invalidate_wait=sched_changed)
+            self._updated()
         if self._state.subagents is not before_subagents:
             self._unchanged_descendant_refreshes = 0
             self.maybe_refresh_descendants()
@@ -164,11 +152,11 @@ class BackgroundTracker:
     ) -> None:
         now = self._now()
         before_subagents = self._state.subagents
-        self._state, sched_changed, changed = self._state.observe_notice(
+        self._state, _sched_changed, changed = self._state.observe_notice(
             sender, prompt, now=now, row_index=row_index, timer_prompt=timer_prompt
         )
         if changed:
-            self._updated(invalidate_wait=sched_changed)
+            self._updated()
         if self._state.subagents is not before_subagents and any(
             entry.conversation_id == sender and not entry.active
             for entry in self._state.subagents.entries
@@ -245,7 +233,7 @@ class BackgroundTracker:
         now = self._now()
         self._state, expired, changed = self._state.tick(now)
         if changed:
-            self._updated(invalidate_wait=expired > 0)
+            self._updated()
         self.maybe_refresh_descendants()
         if expired:
             logger.warning(

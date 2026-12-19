@@ -12,10 +12,7 @@ from base.lm.harness.antigravity.background import BackgroundState
 from base.lm.harness.antigravity.background.tracker import BackgroundTracker
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.foreground import (
-    OpenPrompt,
     PromptTurn,
-    confirm_background_wait,
-    observe_foreground_stall,
     unwritten,
 )
 from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection, ToolUpdates
@@ -57,7 +54,6 @@ from base.lm.harness.delivery import (
     InputPreparation,
     validated_batch,
 )
-from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AckSignal,
     AssistantText,
@@ -125,7 +121,6 @@ class AgySession(SessionOperations):
                 daemon_ttl_seconds=config.daemon_command_ttl_seconds,
             ),
             clock=clock,
-            invalidate_wait=self._invalidate_background_wait,
             child_label=lambda cid: self._subagents.child_label(self._session_id, cid),
             spawn=self._spawn,
             fetch_descendants=lambda fresh: fetch_descendants(
@@ -426,9 +421,7 @@ class AgySession(SessionOperations):
             async for payload in transport.events():
                 if self._transport is transport and self._ledger.accepts(generation):
                     self._handle(transport, payload)
-            turn = self._prompt_turn
-            parked = turn.ticket.turn_id if turn and turn.open_for_wait_probe else None
-            error: BaseException = await transport.stream_end(parked_turn_id=parked)
+            error: BaseException = await transport.stream_end()
         except Exception as exc:
             error = exc
         self._retire_transport(transport, error)
@@ -490,7 +483,6 @@ class AgySession(SessionOperations):
 
     def _handle_update(self, update: dict[str, object]) -> None:
         turn = self._prompt_turn
-        self._invalidate_background_wait()
         match update.get("sessionUpdate"):
             case "user_message_chunk" if turn is not None:
                 transcript = self.transcript()
@@ -509,7 +501,7 @@ class AgySession(SessionOperations):
                 if turn is None:
                     self._replay_idle()
                 elif (projection := self._projection) is not None:
-                    allow_unbound = turn.open_for_wait_probe
+                    allow_unbound = turn.accepts_unbound_output
                     self._replay(turn, projection, transcript, allow_unbound=allow_unbound)
             case "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update":
                 self._queue_output(update)
@@ -555,9 +547,7 @@ class AgySession(SessionOperations):
             self._emit(event)
         for reply in projection.background_replies(transcript, self._session_id, self._subagents):
             self._finish_background_reply(reply)
-        reason = turn.settle_projection(
-            projection, transcript.rows, self._monotonic, at_poll=allow_unbound
-        )
+        reason = turn.settle_projection(projection, transcript.rows, at_poll=allow_unbound)
         if reason:
             for event in turn.restore_verified_text(projection, transcript):
                 self._emit(event)
@@ -611,8 +601,7 @@ class AgySession(SessionOperations):
         turn = self._prompt_turn
         if turn is None or request not in turn.requests:
             return
-        if latest := request == turn.latest:
-            self._invalidate_background_wait()
+        latest = request == turn.latest
         key = turn.requests.pop(request)
         reason, error = turn.prompt_stop(request, response)
         if reason is not None and reason != "cancelled":
@@ -634,8 +623,7 @@ class AgySession(SessionOperations):
             if projection is None or not turn.needs_output_proof(projection, reason):
                 self._finish_turn(turn, reason, transcript)
                 return
-            turn.record_stop(reason, projection)
-            turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
+            turn.record_stop(reason)
             self._replay(turn, projection, transcript)
 
     def _ack_input(self, turn: PromptTurn, key: str) -> None:
@@ -739,28 +727,6 @@ class AgySession(SessionOperations):
 
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
         return None if self._closed else self._background.silence_floor_monotonic(turn_ids)
-
-    def _invalidate_background_wait(self) -> None:
-        if (transport := self._transport) is not None:
-            transport.invalidate_background_wait()
-
-    async def foreground_idle(self, turn_ids: Collection[str]) -> bool:
-        return await self.foreground_stall_proof(turn_ids) is not None
-
-    async def foreground_stall_proof(
-        self, turn_ids: Collection[str], *, accepted_input_watermark: int | None = None
-    ) -> ForegroundStallProof | None:
-        return await observe_foreground_stall(
-            self._open_prompt, turn_ids, self.generation, accepted_input_watermark
-        )
-
-    async def waiting_on_background(self, turn_ids: Collection[str]) -> bool:
-        return await confirm_background_wait(
-            self._open_prompt, turn_ids, self._background.confirmed_wait_until
-        )
-
-    def _open_prompt(self) -> OpenPrompt:
-        return self._live_transport(), self._prompt_turn
 
     def request_timing_refresh(self) -> None:
         transport = self._live_transport()

@@ -1,4 +1,3 @@
 # meiva:note
-# Antigravity opening and native transcript evidence: session opening and heuristic
-# input candidates from the conversation transcript.
+# Antigravity session opening: cancellable transcript prefix scan and ACP process opening.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md

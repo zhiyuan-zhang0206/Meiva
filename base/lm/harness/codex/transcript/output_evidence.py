@@ -117,7 +117,7 @@ def inspect_codex_rows(
         steered=joined,
     )
     if isinstance(segment, Indeterminate):
-        return ReconciledInput(attempt, "in_context", segment, attribution)
+        return ReconciledInput(attempt, "in_context", segment)
     proof = SegmentProof(attempt.binding, anchor.turn_id, anchor.item_id, attribution)
     return in_segment(attempt, proof, segment.output, segment.seal)
 

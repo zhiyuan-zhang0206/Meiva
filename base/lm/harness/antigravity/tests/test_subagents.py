@@ -268,16 +268,13 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
                 _ = handle.write("\n".join(added) + "\n")
             _ = await harness.wait_for(lambda _: turn.parent_rows_seen >= expected)
             assert session.silence_floor_monotonic(turns) == floor
-            epoch = transport._background_epoch
 
             _finish_attribution(parent, evidence, (running_notice, notice), (unfinished, result))
             _ = await harness.wait_for(lambda _: session.silence_floor_monotonic(turns) is None)
-            assert transport._background_epoch == epoch + 1
 
             with parent.open("a") as handle:
                 _ = handle.write('{"type":"CHECKPOINT","status":"DONE"}\n')
             _ = await harness.wait_for(lambda _: turn.parent_rows_seen >= expected + 1)
-            assert transport._background_epoch == epoch + 1
             assert opened == []
             if evidence in {"prior_turn_result", "notice_completion"}:
                 assert turn.transcript_offset >= 2

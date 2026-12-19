@@ -1,12 +1,11 @@
 exports = ["entries.py", "model.py", "record.py"]
 
 [uses]
-"__init__.py" = ["continuation.py"]
-"continuation.py" = ["model.py"]
+"__init__.py" = []
 "entries.py" = []
 "model.py" = []
 "record.py" = ["model.py"]
-"tests" = ["continuation.py", "model.py", "record.py"]
+"tests" = ["model.py", "record.py"]
 
 [purity]
 "." = "strict"

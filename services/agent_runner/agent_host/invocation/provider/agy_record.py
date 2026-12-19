@@ -513,7 +513,6 @@ def has_agy_current_bound_input(path: Path, start: int, prompt: RecordRow, key: 
         and refs[0].offset == start
         and ledger.bound.get(start) == key
         and refs[0].row_digest == input_row_digest(prompt.fields)
-        and key not in ledger.unproven_keys()
         and sent.min_offset <= start
         and answers(prompt.fields, sent)
     )
@@ -648,7 +647,7 @@ def _agy_journal_valid(
     relative: Sequence[RecordRow],
 ) -> None:
     ledger = agy_input_ledger(analysis.path)
-    if not (ledger.sent or ledger.bound or ledger.locations):
+    if not (ledger.sent or ledger.bound):
         return
     if not has_agy_current_bound_input(analysis.path, turn.start, rows[0], turn.turn.inputs[0]):
         raise AgyHostRecordError("Antigravity input row does not match its journal")

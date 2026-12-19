@@ -88,10 +88,7 @@ class AntigravityConfig:
     compact_boundary_seconds: float = 5.0
     background_reply_seconds: float = BACKGROUND_REPLY_SECONDS
     max_buffered_events: int = 256
-    descendant_rpc_concurrency: int = 4
     descendant_rpc_timeout_seconds: float = 1.5
-    max_idle_descendant_probes: int = 8
-    background_wait_probe_interval_seconds: float = 2.0
     # meiva:note
     # Upper bound for extending the foreground stall-watchdog silence floor for one explicit timed
     # `schedule(DurationSeconds=...)` call; defaults to `UNBOUNDED_SCHEDULE_SECONDS` (24h).
@@ -109,15 +106,8 @@ class AntigravityConfig:
             raise ValueError(
                 f"oom_score_adj must be an integer between 0 and 1000, got {self.oom_score_adj!r}"
             )
-        for name, count in (
-            ("descendant_rpc_concurrency", self.descendant_rpc_concurrency),
-            ("max_idle_descendant_probes", self.max_idle_descendant_probes),
-        ):
-            if type(count) is not int or count <= 0:
-                raise ValueError(f"{name} must be a positive integer, got {count!r}")
         for name, seconds in (
             ("descendant_rpc_timeout_seconds", self.descendant_rpc_timeout_seconds),
-            ("background_wait_probe_interval_seconds", self.background_wait_probe_interval_seconds),
             ("max_schedule_timer_seconds", self.max_schedule_timer_seconds),
             ("compact_boundary_seconds", self.compact_boundary_seconds),
             ("subagent_silence_seconds", self.subagent_silence_seconds),

@@ -1,22 +1,17 @@
 from __future__ import annotations
 
 import json
-import os
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from base.lm.harness.antigravity.foreground import PromptTurn, PromptUsage, turn_usage
 from base.lm.harness.antigravity.mapping import OutputProjection
-from base.lm.harness.antigravity.session import ActiveTurn, AgySession
-from base.lm.harness.antigravity.tests.support import make_session, sent_request, streaming_session
+from base.lm.harness.antigravity.session import ActiveTurn
+from base.lm.harness.antigravity.tests.support import streaming_session
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transcript.window import EntryParser
-from base.lm.harness.antigravity.transport import AgyTransport
-from base.lm.harness.base_session import SessionBinding
-from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.events import TextDelta, TurnCompleted, Usage
+from base.lm.harness.events import TextDelta, Usage
 from base.lm.harness.session.transcript.entries import AgentText, ToolCall, ToolResult
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log.tests.log_records import LogRecords
@@ -151,151 +146,3 @@ def test_strict_owner_draft_requires_current_native_record(tmp_path: Path, scena
         (text, "agy_foreground_record" if scenario == "unique" else None)
     ]
     assert texts[0].block is not None
-
-
-def _attributed_subagent_session(tmp_path: Path, session_id: str) -> tuple[AgySession, Path]:
-    base = make_session(tmp_path)
-    config = replace(base.config, require_output_attribution=True)
-    transport = AgyTransport(
-        config,
-        environ=base._environ or {},
-        owner_uid=os.getuid(),
-        generation_id="gen-subagent",
-        clock=base._clock,
-    )
-    session = AgySession(
-        config,
-        environ=base._environ,
-        binding=SessionBinding(),
-        transport_factory=lambda: transport,
-        clock=base._clock,
-        home=base._home,
-        timing_refresh_interval=0,
-    )
-
-    class _StubACP:
-        pid: int | None = None
-        alive: bool = False
-
-        def next_request_id(self) -> int:
-            return 1
-
-        def prompt(self, _request: int, _blocks: object, *, before_write: object) -> None:
-            assert callable(before_write)
-            _ = before_write()
-
-    transport.acp = _StubACP()  # type: ignore[assignment]
-    session._session_id = session_id
-    session._transport = transport
-    assert session._home is not None
-    record = (
-        session._home
-        / ".gemini/antigravity-cli/brain"
-        / session_id
-        / ".system_generated/logs/transcript_full.jsonl"
-    )
-    record.parent.mkdir(parents=True, exist_ok=True)
-    record.touch()
-    return session, record
-
-
-async def test_fresh_attributed_session_subagent_yield_resume_preserves_display_reply(
-    tmp_path: Path, loguru_records: LogRecords
-) -> None:
-    """Reproduce #1 Turn 70: invoke_subagent yield + SYSTEM_MESSAGE resume on session/new."""
-    session, record = _attributed_subagent_session(tmp_path, "conv-subagent")
-
-    key = "k-subagent"
-    ticket = ActiveTurn(
-        turn_id="turn-70", key=key, blocks=HarnessInput.of(key, "delegate work").blocks
-    )
-    async with session._tasks:
-        await session._begin(ticket)
-        assert session._projection is not None and session._projection.fences_replay is True
-        assert session._prompt_turn is not None and session._prompt_turn.requires_output_attribution
-
-        yield_text = "MEIVA_HIDE_FROM_USER\nLaunching subagent and waiting for result."
-        display_text = "MEIVA_DISPLAY_TO_USER\n" + " ".join(["Final reply body."] * 120)
-        rows = [
-            {
-                "step_index": 0,
-                "source": "USER_EXPLICIT",
-                "type": "USER_INPUT",
-                "status": "DONE",
-                "content": sent_request(record, key, "delegate work"),
-            },
-            {
-                "step_index": 1,
-                "source": "MODEL",
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [
-                    {"id": "sub-1", "name": "invoke_subagent", "args": {"Role": "Worker"}}
-                ],
-                "input_tokens": 50,
-                "output_tokens": 10,
-            },
-            {
-                "step_index": 2,
-                "source": "MODEL",
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": 'Created the following subagent:\n{\n  "conversationId": "child-1"\n}',
-            },
-            {
-                "step_index": 3,
-                "source": "MODEL",
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": yield_text,
-                "input_tokens": 100,
-                "output_tokens": 20,
-            },
-            {
-                "step_index": 4,
-                "source": "SYSTEM",
-                "type": "SYSTEM_MESSAGE",
-                "status": "DONE",
-                "content": "[Message] timestamp=2026-12-16T03:00:00Z sender=child-1 "
-                "priority=MESSAGE_PRIORITY_HIGH content=subagent finished",
-            },
-            {
-                "step_index": 5,
-                "source": "MODEL",
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": display_text,
-                "input_tokens": 150,
-                "output_tokens": 45,
-            },
-        ]
-        with record.open("a", encoding="utf-8") as stream:
-            _ = stream.writelines(json.dumps(row) + "\n" for row in rows)
-
-        for chunk in (yield_text, display_text):
-            session._handle_update(
-                {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": chunk}}
-            )
-        # PromptUsage differs from step token sums (250 in / 65 out), mirroring ACP.
-        session._handle_result(
-            1,
-            {
-                "result": {
-                    "stopReason": "end_turn",
-                    "usage": {"inputTokens": 999, "outputTokens": 77, "totalTokens": 1076},
-                }
-            },
-        )
-
-    events: list[object] = []
-    while not session._events.empty():
-        events.append(session._events.get_nowait())
-    completed = next(event for event in events if isinstance(event, TurnCompleted))
-    assert display_text in completed.text
-    assert yield_text in completed.text
-    assert completed.record_projection is not None
-    assert len(completed.record_projection.planner_rows) == 3
-    assert not completed.usage_uncertain
-    assert not any(
-        entry["extra"].get("event") == "agy_acp_attribution_degraded" for entry in loguru_records
-    )

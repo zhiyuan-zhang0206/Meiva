@@ -165,7 +165,6 @@ class AcpTransport:
         self._close_lock = asyncio.Lock()
         self._session_ready = False
         self._stdout_ended = asyncio.Event()
-        self._eof_at: float | None = None
         self._stream_end: tuple[StreamEndReason, str] | None = None
 
     @property
@@ -195,10 +194,6 @@ class AcpTransport:
     @property
     def request_id(self) -> int:
         return self._request_id
-
-    @property
-    def eof_at(self) -> float | None:
-        return self._eof_at
 
     async def start(
         self, argv: Sequence[str], *, secrets: Sequence[str], on_stderr: Callable[[str], None]
@@ -485,7 +480,6 @@ class AcpTransport:
                 f"{self._label} ACP stream failed: {exc}",
             )
         else:
-            self._eof_at = self._clock.monotonic()
             self._stream_end = (StreamEndReason.CLEAN_EOF, f"{self._label} ACP stream ended")
         finally:
             self._stdout_ended.set()

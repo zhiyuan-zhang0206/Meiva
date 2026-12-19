@@ -1,12 +1,10 @@
-exports = ["opening.py", "output_evidence.py"]
+exports = ["opening.py"]
 
 [uses]
-"output_evidence.py" = []
 "__init__.py" = []
 "opening.py" = []
 
 [purity]
-"output_evidence.py" = { mode = "off", why = "reads the native transcript at an explicit path for heuristic input candidates" }
 "." = "strict"
 "__init__.py" = "strict"
 

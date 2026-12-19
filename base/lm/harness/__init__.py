@@ -7,7 +7,6 @@ from base.lm.harness.delivery import (
     TextBlock,
 )
 from base.lm.harness.engine import (
-    ForegroundStallProof,
     HarnessTurn,
     completed_turn,
 )
@@ -81,7 +80,6 @@ __all__ = [
     "ContextCompacted",
     "ContextUsage",
     "FileSessionRegistry",
-    "ForegroundStallProof",
     "HarnessCause",
     "HarnessClosedError",
     "HarnessCompactError",

@@ -28,15 +28,6 @@ class VerifiedInputBinding:
 
 
 @dataclass(frozen=True, slots=True)
-class HeuristicInputMatch:
-    candidates: tuple[str, ...]
-    evidence_ref: str
-
-
-type InputAttribution = VerifiedInputBinding | HeuristicInputMatch
-
-
-@dataclass(frozen=True, slots=True)
 class SegmentProof:
     binding: RecordBinding
     segment_id: str
@@ -65,18 +56,10 @@ type OutputEvidence = ConfirmedOutput | AbsentInSealedSegment | Indeterminate
 
 
 @dataclass(frozen=True, slots=True)
-class PersistedUndelivered:
-    attempt: InputAttempt
-    queue_receipt: VerifiedInputBinding
-
-
-@dataclass(frozen=True, slots=True)
 class ReconciledInput:
     attempt: InputAttempt
     delivery: Literal["in_context", "persisted_undelivered", "definitely_not_delivered", "unknown"]
     output: OutputEvidence
-    attribution: InputAttribution | None = None
-    adoption: PersistedUndelivered | None = None
 
 
 def in_segment(
@@ -87,4 +70,4 @@ def in_segment(
         if output_key is None
         else ConfirmedOutput(segment, output_key)
     )
-    return ReconciledInput(attempt, "in_context", evidence, segment.attribution)
+    return ReconciledInput(attempt, "in_context", evidence)

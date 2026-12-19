@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import re
-from collections.abc import AsyncIterator, Callable, Mapping
-from dataclasses import dataclass, replace
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -23,19 +22,13 @@ from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
     find_process_rpc_server,
-    first_live_descendant,
-    probe_descendant,
     read_descendant_snapshot,
     read_trajectory,
-    read_trajectory_summaries,
 )
 from base.lm.harness.antigravity.timing_store import store_timings
 from base.lm.harness.antigravity.trajectory import (
     DescendantSnapshot,
     Trajectory,
-    descendant_ids,
-    direct_child_descendants,
-    is_unkilled_descendant,
 )
 from base.lm.harness.antigravity.transcript import cli_record_root
 from base.lm.harness.antigravity.transcript.window import session_file
@@ -78,17 +71,6 @@ def _permission_outcome(params: dict[str, object]) -> dict[str, object]:
                     if isinstance(option_id, str):
                         return {"outcome": {"outcome": "selected", "optionId": option_id}}
     return {"outcome": {"outcome": "cancelled"}}
-
-
-type WaitKey = tuple[str | None, int, int]
-
-
-@dataclass(frozen=True, slots=True)
-class WaitSample:
-    key: WaitKey
-    observed: float
-    expires: float
-    confirmed: bool
 
 
 # meiva:note
@@ -161,14 +143,8 @@ class AgyTransport:
         self._spawn_ms = 0.0
         self._rpc_server: AntigravityServer | None = None
         self._rpc_client: httpx.AsyncClient | None = None
-        self._last_live_descendant: tuple[str, str] | None = None
         self._descendant_cache: tuple[str, float, DescendantSnapshot] | None = None
         self._descendant_lock = asyncio.Lock()
-        self._background_epoch = 0
-        self._background_sample: WaitSample | None = None
-        self._parent_sample: WaitSample | None = None
-        self._watchdog_tasks: asyncio.TaskGroup | None = None
-        self._wait_probe: asyncio.Task[None] | None = None
 
     @classmethod
     def create(
@@ -234,7 +210,6 @@ class AgyTransport:
             secrets=(self._csrf_token,),
             on_stderr=self._log_stderr,
         )
-        self._watchdog_tasks = await asyncio.TaskGroup().__aenter__()
         self._spawn_ms = (self._clock.monotonic() - started) * 1000
 
     def _log_stderr(self, text: str) -> None:
@@ -332,7 +307,6 @@ class AgyTransport:
         )
 
     def cancel(self) -> None:
-        self.invalidate_background_wait()
         self.acp.cancel()
 
     # meiva:note
@@ -433,182 +407,6 @@ class AgyTransport:
             )
         return trajectory
 
-    def invalidate_background_wait(self) -> None:
-        self._background_epoch += 1
-        self._background_sample = self._parent_sample = None
-
-    def _wait_key(self) -> WaitKey:
-        return self.conversation_id, self.acp.request_id, self._background_epoch
-
-    def _current_sample(
-        self, sample: WaitSample | None, key: WaitKey, *, at: float | None = None
-    ) -> WaitSample | None:
-        now = self._clock.monotonic() if at is None else at
-        return (
-            sample
-            if sample is not None and sample.key == key and sample.observed <= now < sample.expires
-            else None
-        )
-
-    def confirmed_background_wait(self, *, at: float | None = None) -> bool:
-        sample = self._current_sample(self._background_sample, self._wait_key(), at=at)
-        return sample is not None and sample.confirmed
-
-    async def foreground_idle(self) -> bool:
-        return await self.foreground_idle_sample() is not None
-
-    async def foreground_idle_sample(self) -> WaitSample | None:
-        sample = await self._sample_wait(scheduled_until=None)
-        return sample if sample is not None and sample.confirmed else None
-
-    async def background_wait(self, scheduled_until: Callable[[], float | None]) -> bool:
-        sample = await self._sample_wait(scheduled_until=scheduled_until)
-        return sample is not None and sample.confirmed
-
-    async def _sample_wait(
-        self, *, scheduled_until: Callable[[], float | None] | None
-    ) -> WaitSample | None:
-        key, tasks = self._wait_key(), self._watchdog_tasks
-        if tasks is None:
-            return None
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
-                for _ in range(2):
-                    if not self._probe_current(key):
-                        return None
-                    sample = (
-                        self._parent_sample if scheduled_until is None else self._background_sample
-                    )
-                    if (current := self._current_sample(sample, key)) is not None:
-                        return current
-                    if self._wait_probe is None or self._wait_probe.done():
-                        self._wait_probe = tasks.create_task(self._probe_wait(key, scheduled_until))
-                        _ = await asyncio.wait((self._wait_probe,))
-                        break
-                    _ = await asyncio.wait((self._wait_probe,))
-        sample = self._parent_sample if scheduled_until is None else self._background_sample
-        return self._current_sample(sample, key) if self._probe_current(key) else None
-
-    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
-    async def _probe_wait(
-        self, key: WaitKey, scheduled_until: Callable[[], float | None] | None
-    ) -> None:
-        target = key[0]
-        until = None
-        parent = None
-        try:
-            async with asyncio.timeout(LIVE_SUBMIT_TIMEOUT_SECONDS):
-                server, target = await self._rpc_target(target)
-                parent = await read_trajectory(server, target, client=self._http_client())
-                if self._probe_current(key):
-                    idle = parent.is_idle_without_planner()
-                    self._remember_parent(key, idle=idle)
-                    if idle and scheduled_until is not None:
-                        until = await self._parked_until(
-                            key, server, target, parent, scheduled_until
-                        )
-        except Exception as exc:
-            if parent is None and self._probe_current(key):
-                self._remember_parent(key, idle=False)
-            if isinstance(exc, (OSError, RuntimeError, ValueError)):
-                logger.opt(exception=True).debug("Antigravity trajectory probe failed")
-            else:
-                logger.opt(exception=True).warning(
-                    "Unexpected Antigravity trajectory probe failure"
-                )
-        if scheduled_until is not None and self._probe_current(key):
-            observed = self._clock.monotonic()
-            expires = observed + self._config.background_wait_probe_interval_seconds
-            self._background_sample = WaitSample(
-                key,
-                observed,
-                min(until, expires) if until is not None else expires,
-                until is not None,
-            )
-
-    def _probe_current(self, key: WaitKey) -> bool:
-        return (
-            not self._closing and self.alive and not self.stdout_ended and key == self._wait_key()
-        )
-
-    def _remember_parent(self, key: WaitKey, *, idle: bool) -> None:
-        observed = self._clock.monotonic()
-        expires = observed + self._config.background_wait_probe_interval_seconds
-        self._parent_sample = WaitSample(key, observed, expires, idle)
-        if not idle:
-            self._background_sample = None
-
-    async def _parked_until(
-        self,
-        key: WaitKey,
-        server: AntigravityServer,
-        target: str,
-        parent: Trajectory,
-        scheduled_until: Callable[[], float | None],
-    ) -> float | None:
-        if parent.is_reactive_background_idle():
-            return float("inf")
-        if (until := scheduled_until()) is not None:
-            return until
-        if not await self._has_live_descendant(key, server, target) or not self._probe_current(key):
-            return None
-        parent = await read_trajectory(server, target, client=self._http_client())
-        if not self._probe_current(key):
-            return None
-        idle = parent.is_idle_without_planner()
-        self._remember_parent(key, idle=idle)
-        return float("inf") if idle else None
-
-    async def _has_live_descendant(
-        self, key: WaitKey, server: AntigravityServer, parent: str
-    ) -> bool:
-        cached = self._last_live_descendant
-        self._last_live_descendant = None
-        client = self._http_client()
-        summaries = await read_trajectory_summaries(server, client=client)
-        direct_snap = await asyncio.to_thread(direct_child_descendants, summaries, parent)
-        self._descendant_cache = (
-            parent,
-            self._clock.monotonic(),
-            direct_snap,
-        )
-        previous = (
-            cached[1]
-            if cached is not None
-            and cached[0] == parent
-            and is_unkilled_descendant(summaries, parent, cached[1])
-            else None
-        )
-        timeout = self._config.descendant_rpc_timeout_seconds
-        if not self._probe_current(key):
-            return False
-        if previous is not None and await probe_descendant(
-            server, previous, timeout, client=client
-        ):
-            child = previous
-        elif self._probe_current(key):
-            candidates = await asyncio.to_thread(
-                descendant_ids,
-                summaries,
-                parent,
-                self._config.max_idle_descendant_probes,
-                skip=previous,
-            )
-            child = await first_live_descendant(
-                server,
-                candidates,
-                concurrency=self._config.descendant_rpc_concurrency,
-                timeout=timeout,
-                current=lambda: self._probe_current(key),
-                client=client,
-            )
-        else:
-            return False
-        if child is None or not self._probe_current(key):
-            return False
-        self._last_live_descendant = (parent, child)
-        return True
-
     def _cached_descendant(self, target: str, max_age: float) -> DescendantSnapshot | None:
         if max_age <= 0.0 or self._descendant_cache is None:
             return None
@@ -669,37 +467,19 @@ class AgyTransport:
         async with self._close_lock:
             self._closing = True
             try:
-                if (probe := self._wait_probe) is not None:
-                    _ = probe.cancel()
-                if (tasks := self._watchdog_tasks) is not None:
-                    self._watchdog_tasks = None
-                    _ = await tasks.__aexit__(None, None, None)
+                await self.acp.close(broken=broken, agent_id=agent_id)
             finally:
-                try:
-                    await self.acp.close(broken=broken, agent_id=agent_id)
-                finally:
-                    client, self._rpc_client = self._rpc_client, None
-                    if client is not None:
-                        await client.aclose()
-                    self._rpc_server = None
-                    self._last_live_descendant = None
-                    self._descendant_cache = None
-                    self.invalidate_background_wait()
+                client, self._rpc_client = self._rpc_client, None
+                if client is not None:
+                    await client.aclose()
+                self._rpc_server = None
+                self._descendant_cache = None
 
     def events(self) -> AsyncIterator[dict[str, object]]:
         return self.acp.events()
 
-    async def stream_end(self, *, parked_turn_id: str | None) -> StreamEndError:
-        eof_at = self.acp.eof_at
-        parked = (
-            parked_turn_id is not None
-            and eof_at is not None
-            and self.confirmed_background_wait(at=eof_at)
-        )
-        end = await self.acp.stream_end()
-        if parked and end.stream_end.reason is StreamEndReason.CLEAN_EOF:
-            return StreamEndError(StreamEnd(StreamEndReason.CLEAN_EOF, parked_turn_id), str(end))
-        return end
+    async def stream_end(self) -> StreamEndError:
+        return await self.acp.stream_end()
 
 
 _QUOTA_RESET = re.compile(r" Resets in (?:(\d{1,3})h)?(?:(\d{1,2})m)?(?:(\d{1,2})s)?\.$")

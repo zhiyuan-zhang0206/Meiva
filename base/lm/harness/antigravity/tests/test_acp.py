@@ -187,41 +187,29 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
         await harness.stop()
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        (),
-        ("--test-early-hub",),
-        ("--test-background-row-first",),
-        ("--test-early-hub", "--test-interleaved-chunks"),
-        ("--test-early-hub", "--test-truncated-foreground"),
-    ],
-)
-async def test_foreground_tool_and_usage_precede_the_detached_reply(
-    tmp_path: Path, args: tuple[str, ...]
-) -> None:
-    harness = await start(tmp_path, extra_args=(*args, "--test-receipt=overlap-first:first"))
+async def test_foreground_tool_and_usage_precede_the_detached_reply(tmp_path: Path) -> None:
+    harness = await start(tmp_path, extra_args=("--test-receipt=overlap-first:first",))
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
         await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
-        assert len(harness.prompts()) == 2
+        foreground_turn_id = harness.session.active_turn_id
+        assert foreground_turn_id is not None and len(harness.prompts()) == 2
         harness.release("release-tool")
         await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
         harness.release("release-foreground")
         await harness.wait_for_marker("foreground-sent")
-        if not args:
-            assistant = await harness.wait_for(
-                lambda e: isinstance(e, AssistantText) and e.text == "FOREGROUND"
-            )
-            assert assistant.turn_id == harness.session.active_turn_id
+        assistant = await harness.wait_for(
+            lambda e: isinstance(e, AssistantText) and e.text == "FOREGROUND"
+        )
+        assert assistant.turn_id == foreground_turn_id
         assert not any(isinstance(e, UnsolicitedOutput) for e in harness.events)
         assert harness.session.background_work().items
         harness.release()
         harness.release("release-front-result")
         done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.text == "FOREGROUND"
+            lambda e: isinstance(e, TurnCompleted) and e.turn_id == foreground_turn_id
         )
         assert done.text == "FOREGROUND"
         _assert_tool_result(harness.events, done.turn_id, "tool-1", "WORK_DONE")
@@ -232,7 +220,43 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(
         await harness.stop()
 
 
-async def test_foreground_waits_for_verified_tail_after_hub_notice(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--test-early-hub",),
+        ("--test-background-row-first",),
+        ("--test-early-hub", "--test-interleaved-chunks"),
+        ("--test-early-hub", "--test-truncated-foreground"),
+    ],
+)
+async def test_early_hub_notice_settles_foreground_uncertain(
+    tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    harness = await start(tmp_path, extra_args=(*args, "--test-receipt=overlap-first:first"))
+    try:
+        await harness.session.deliver([HarnessInput.of("timer", "background")])
+        await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
+        await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        foreground_turn_id = harness.session.active_turn_id
+        assert foreground_turn_id is not None
+        harness.release("release-tool")
+        await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
+        harness.release("release-foreground")
+        await harness.wait_for_marker("foreground-sent")
+        harness.release()
+        harness.release("release-front-result")
+        done = await harness.wait_for(
+            lambda e: isinstance(e, TurnCompleted) and e.turn_id == foreground_turn_id
+        )
+        assert done.text == "" and done.usage_uncertain
+    finally:
+        await harness.stop()
+
+
+async def test_hub_notice_tail_settles_with_attributed_head_and_uncertain_usage(
+    tmp_path: Path,
+) -> None:
     harness = await start(
         tmp_path,
         extra_args=(
@@ -261,9 +285,7 @@ async def test_foreground_waits_for_verified_tail_after_hub_notice(tmp_path: Pat
                 and e.text != "BACKGROUND"
             )
         )
-        assert done.text == "FIRST\nTRUE FINAL" and done.num_turns == 2
-        detached = await harness.wait_for(_is_background)
-        assert detached.text == "BACKGROUND"
+        assert done.text == "FIRST" and done.usage_uncertain
     finally:
         await harness.stop()
 
@@ -302,12 +324,10 @@ async def test_trajectory_keeps_reactive_idle_and_persists_thinking_duration(
         await harness.session.deliver([HarnessInput.of("wait", "hold")])
         tool = await harness.wait_for_type(ToolUse)
         assert harness.session.active_turn_id == tool.turn_id
-        assert await harness.session.waiting_on_background([tool.turn_id])
         assert not timing_path(path).is_file()
         harness.session.request_timing_refresh()
         await harness.wait_for_marker(str(timing_path(path)))
         assert "30265" in timing_path(path).read_text()
-        assert not await harness.session.waiting_on_background(["another-turn"])
     finally:
         await harness.stop()
 
@@ -594,18 +614,10 @@ def test_foreground_total_must_cover_text_on_both_sides_of_the_hub_notice() -> N
     turn.prove_projection(projection, rows)
     [first] = list(projection.project(rows))
     assert first.input_key == key and first.frame == _chunk("FIRST")
+    assert turn.verified_steps is None
     assert not turn.projection_ready(projection, rows)
     projection.close_foreground([key], len(rows), accounted=False)
     assert list(projection.project(rows)) == []
-    rows.append(_planner("REAL BACKGROUND", 99))
-    projection.pending.append(_chunk("REAL BACKGROUND"))
-    turn.prove_projection(projection, rows)
-    final, detached = projection.project(rows)
-    assert final.input_key == key and final.frame == _chunk("TRUE FINAL")
-    assert detached.native_notice("conv") and detached.reply == "REAL BACKGROUND"
-    assert turn.projection_ready(projection, rows)
-    result = turn.complete(TranscriptSnapshot(rows, ()), "end_turn", "conv", 0.0, 1)
-    assert result.text == "FIRST\nTRUE FINAL" and result.usage == Usage(30, 6)
 
 
 def _native_notice(task: int) -> dict[str, object]:
@@ -732,17 +744,10 @@ def test_terminal_cumulative_steer_usage_without_early_receipt(
         assert list(projection.project(rows)) == []
         return
     turn.prove_projection(projection, rows)
-    assert turn.projection_ready(projection, rows)
+    assert turn.verified_steps is None
+    assert not turn.projection_ready(projection, rows)
     events = list(projection.project(rows))
-    assert [(event.input_key, event.reply) for event in events] == [
-        ("one", ""),
-        ("two", ""),
-        (None, "BACKGROUND"),
-    ]
-    done = turn.complete(TranscriptSnapshot(rows, ()), "end_turn", "conv", 0.0, 1)
-    assert done.text == "BEGIN_ALPHA\nDONE_ALPHA and STEER_BRAVO"
-    assert done.usage == Usage(25_742, 4_268, 0, 19_166)
-    assert done.num_turns == 2 and not done.usage_uncertain
+    assert [(event.input_key, event.frame) for event in events] == [("one", _chunk("BEGIN_ALPHA"))]
 
 
 def test_cancel_boundary_keeps_an_existing_planner_out_of_the_timer_reply() -> None:
