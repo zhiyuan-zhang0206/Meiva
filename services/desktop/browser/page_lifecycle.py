@@ -32,16 +32,14 @@
 # check that the user has not taken the page: a grouped page that left its owner's
 # group is not closed and loses its record. A page in an agent group with no
 # record is never closed (the group worker files tabs by URL on a layout restore,
-# so a user's tab can be in one); only a Chrome-restart inheritance and the
-# one-time migration give such a page a record.
+# so a user's tab can be in one); a Chrome restart leaves the restored tabs
+# without records, and the user closes them.
 #
 # Safeguards on every close: the page is re-checked on a fresh read of Chrome right
 # before ``/json/close`` (still there, still in its owner's group when grouped,
 # not the browser's last page); the last-tab ungroup must succeed first; the close
-# counts only when the target is really gone, else the record stays; a sweep
-# closes a page only when two consecutive sweeps found it due, and the first sweep
-# after a daemon start closes nothing (a transient wall-clock step cannot close a
-# page); if Chrome's tabs cannot be read, nothing is closed.
+# counts only when the target is really gone, else the record stays; if Chrome's
+# tabs cannot be read, nothing is closed.
 #
 # Pages are closed by CDP target id (``AgentTabGroups.close_target``), not through
 # chrome-devtools-mcp's ``close_page``: its page ids mean nothing after a daemon
@@ -103,10 +101,7 @@ PAGE_SWEEP_INTERVAL_S = 600.0
 
 # meiva:note
 # How long after the daemon starts its first sweep (and so its first reconciliation
-# of the ledger with Chrome's tabs) runs. After a Chrome restart the session
-# restore re-applies the agents' tab groups in the background once Chrome answers;
-# reading the groups before that would find the restored tabs ungrouped and leave
-# their adoption to the next sweep. The read also holds the daemon's serial lock,
+# of the ledger with Chrome's tabs) runs: the read holds the daemon's serial lock,
 # which a daemon that has only just opened its socket should not spend on startup.
 STARTUP_SWEEP_DELAY_S = 30.0
 
@@ -233,11 +228,9 @@ async def _reconciled(daemon: PageDaemon) -> tuple[Reconciled, TabState] | None:
         daemon.pages.records,
         tabs,
         now=daemon.pages.now(),
-        default_ttl_seconds=daemon.pages.default_ttl_seconds,
-        migrate=daemon.pages.migrate_pending,
     )
-    daemon.pages.replace_state(result.records, migration_ran=result.migrated)
-    _log_reconciled(result, tabs, daemon.pages.default_ttl_seconds)
+    daemon.pages.replace_state(result.records)
+    _log_reconciled(result)
     return result, tabs
 
 
@@ -249,31 +242,16 @@ def _origin(url: str) -> str:
     return f"{parts.scheme}://{parts.hostname or ''}"
 
 
-def _log_reconciled(result: Reconciled, tabs: TabState, default_ttl_seconds: float) -> None:
-    for target_id, agent_id in result.adopted:
-        logger.info(
-            f"[browser-mcp] page ledger migration adopted page {target_id} of agent {agent_id} "
-            f"({_origin(tabs.pages[target_id])}) with a {default_ttl_seconds:g}s TTL"
-        )
-    for old_id, new_id, agent_id in result.inherited:
-        logger.info(
-            f"[browser-mcp] page ledger passed the record of gone page {old_id} to restored page "
-            f"{new_id} of agent {agent_id} ({_origin(tabs.pages[new_id])})"
-        )
+def _log_reconciled(result: Reconciled) -> None:
     for target_id in result.taken:
         logger.info(
             f"[browser-mcp] page {target_id} left its agent's tab group (taken by the user); "
             "dropping its record, the page stays open"
         )
-    if result.vanished:
-        logger.info(
-            f"[browser-mcp] page ledger dropped {len(result.vanished)} record(s) of pages "
-            "Chrome no longer has"
-        )
     if result.unrecorded:
         logger.info(
             f"[browser-mcp] {result.unrecorded} page(s) sit in an agent tab group with no ledger "
-            "record; they are neither adopted nor closed"
+            "record; they are not closed"
         )
 
 
@@ -614,33 +592,25 @@ async def renew_agent_page(
 
 # meiva:note
 # Close recorded pages whose TTL deadline has passed. The pass reconciles the ledger
-# with Chrome first (`page_ledger.reconcile`: the one-time migration, restart
-# inheritance, pages the user took, the due list), then closes each page that this
-# sweep AND the previous one found due, through `_close` (fresh re-check, by target
-# id). A sweep that is the first since the daemon started closes nothing: a transient
-# wall-clock step forward cannot close a page. The whole pass runs under the serial
-# lock, so it cannot interleave with a renewal or a release. Expiry is surfaced to
-# the agent only by the page being gone: the next page-scoped call hits the daemon's
-# existing no-page path. Returns the number of pages closed.
+# with Chrome first (`page_ledger.reconcile`: pages the user took, the due list),
+# then closes each due page through `_close` (fresh re-check, by target id). The
+# whole pass runs under the serial lock, so it cannot interleave with a renewal or
+# a release. Expiry is surfaced to the agent only by the page being gone: the next
+# page-scoped call hits the daemon's existing no-page path. Returns the number of
+# pages closed.
 async def reap_expired_pages(daemon: PageDaemon) -> int:
     async with daemon._lock:
         refreshed = await _reconciled(daemon)
         if refreshed is None:
-            # meiva:note
-            # a pass that could not read Chrome breaks the run
-            daemon.pages.due_seen = set()
             return 0
         due = refreshed[0].due
-        confirmed = [page for page in due if page.target_id in daemon.pages.due_seen]
-        daemon.pages.due_seen = {page.target_id for page in due}
         closed = 0
-        for page in confirmed:
+        for page in due:
             page_id = daemon.pages.page_of_target(page.target_id)
             try:
                 if not await _close(daemon, page):
                     continue
             except _ChromeUnreadableError:
-                daemon.pages.due_seen = set()
                 return closed
             telemetry.emit(
                 "log",

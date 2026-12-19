@@ -6,11 +6,10 @@
 from __future__ import annotations
 
 from base.clock import Clock
-from services.desktop.browser.tab_groups.page_ledger import LedgerFile, PageRecord
+from services.desktop.browser.tab_groups.page_ledger import PageRecord
 from services.desktop.browser.tab_groups.page_store import (
     RecordStore,
     SelectionStore,
-    records_of,
 )
 
 
@@ -27,16 +26,13 @@ from services.desktop.browser.tab_groups.page_store import (
 #   (legacy wrapper clients) keep the per-connection fallback in the daemon.
 # - `records`: CDP target id -> `PageRecord`, persisted on every change (see
 #   `RecordStore`); the only candidate source for closing, so pages this stack never
-#   created (the user's own tabs) are never inspected or closed. `migrate_pending`: the
-#   process started with no ledger file, so its first reconciliation runs the one-time
-#   migration of pages already in agent groups; any saved file (whoever wrote it first)
-#   counts as the migration decided, so it never runs twice.
+#   created (the user's own tabs) are never inspected or closed.
 # - `selected_targets`: agent id -> CDP target id of its selected page, persisted on every
 #   change (see `SelectionStore`); the part of `affinity` that survives a daemon restart.
 # - `page_targets`: page id -> target id, for the pages this process created or has
 #   matched to a target; empty at every daemon start.
-# - `due_seen`, `close_failures`: in-memory sweep state (the previous sweep's due
-#   targets; consecutive failed closes per target, to keep the log quiet).
+# - `close_failures`: in-memory sweep state (consecutive failed closes per target, to
+#   keep the log quiet).
 class PageRegistry:
     def __init__(
         self,
@@ -52,16 +48,13 @@ class PageRegistry:
         self._selection_store = selection_store
         self.affinity: dict[int, int | None] = {}
         self.selected_targets: dict[int, str] = selection_store.load()
-        loaded = store.load()
-        self.records: dict[str, PageRecord] = records_of(loaded)
-        self.migrate_pending = loaded is None or not loaded.migrated
+        self.records: dict[str, PageRecord] = store.load()
         self.page_targets: dict[int, str] = {}
-        self.due_seen: set[str] = set()
         self.close_failures: dict[str, int] = {}
         self._grouped_early: set[str] = set()
 
     def _save(self) -> None:
-        self._store.save(LedgerFile(self.records, migrated=True))
+        self._store.save(self.records)
 
     # meiva:note
     # Wall-clock epoch seconds, the unit of every deadline.
@@ -131,12 +124,10 @@ class PageRegistry:
 
     # meiva:note
     # Adopt a reconciled record set, writing the file only when something changed.
-    def replace_state(self, records: dict[str, PageRecord], *, migration_ran: bool) -> None:
-        if records != self.records or migration_ran:
+    def replace_state(self, records: dict[str, PageRecord]) -> None:
+        if records != self.records:
             self.records = records
             self._save()
-        if migration_ran:
-            self.migrate_pending = False
 
     def set_deadline(self, target_id: str, expires_at: float) -> None:
         record = self.records[target_id]

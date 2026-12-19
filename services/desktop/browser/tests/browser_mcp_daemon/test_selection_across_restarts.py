@@ -25,7 +25,6 @@ from services.desktop.browser.tests.browser_mcp_daemon.test_page_ledger_across_r
 )
 from services.desktop.browser.tests.test_browser_mcp_daemon import (
     FakeUpstream,
-    sweep_twice,
     text_of,
 )
 
@@ -70,7 +69,7 @@ async def test_a_tab_the_agent_selected_is_restored_without_any_right_to_close_i
     assert rig.store.records == {}
     rig.wall.advance(100 * TTL)
     assert await page_lifecycle.release_agent_page(d2, AGENT) is None
-    assert await sweep_twice(d2) == 0
+    assert await page_lifecycle.reap_expired_pages(d2) == 0
     assert user_tab in rig.browser.targets and rig.browser.closed == []
 
 

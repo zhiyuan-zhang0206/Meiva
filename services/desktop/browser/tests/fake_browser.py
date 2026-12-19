@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import Protocol
 
 from services.desktop.browser.tab_groups.grouping import agent_id_of_title, group_title
-from services.desktop.browser.tab_groups.page_ledger import LedgerFile, PageRecord, TabState
+from services.desktop.browser.tab_groups.page_ledger import PageRecord, TabState
 
 
 # meiva:note
@@ -42,27 +42,20 @@ class MemorySelection:
 
 # meiva:note
 # The ledger file of a test: records kept in memory, saves counted.
-# No ledger yet (`load` is None) until a test gives it one or something saves.
 class MemoryStore:
-    def __init__(
-        self, records: Mapping[str, PageRecord] | None = None, *, migrated: bool | None = None
-    ) -> None:
-        self.file: LedgerFile | None = (
-            None
-            if records is None and migrated is None
-            else LedgerFile(dict(records or {}), bool(migrated))
-        )
+    def __init__(self, records: Mapping[str, PageRecord] | None = None) -> None:
+        self._records = dict(records or {})
         self.saves = 0
 
     @property
     def records(self) -> dict[str, PageRecord]:
-        return dict(self.file.records) if self.file is not None else {}
+        return dict(self._records)
 
-    def load(self) -> LedgerFile | None:
-        return self.file
+    def load(self) -> dict[str, PageRecord]:
+        return dict(self._records)
 
-    def save(self, file: LedgerFile) -> None:
-        self.file = LedgerFile(dict(file.records), file.migrated)
+    def save(self, records: Mapping[str, PageRecord]) -> None:
+        self._records = dict(records)
         self.saves += 1
 
 

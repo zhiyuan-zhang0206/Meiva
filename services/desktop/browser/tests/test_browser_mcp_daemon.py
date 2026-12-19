@@ -139,12 +139,6 @@ def new_daemon(
 
 # meiva:note
 # The fake Chrome behind a daemon built by ``new_daemon``.
-# meiva:note
-# Two sweeps: a page is closed only when two consecutive sweeps found it due.
-async def sweep_twice(d: ChromeMcpDaemon) -> int:
-    return await page_lifecycle.reap_expired_pages(d) + await page_lifecycle.reap_expired_pages(d)
-
-
 def chrome(d: ChromeMcpDaemon) -> FakeBrowser:
     assert isinstance(d.tab_groups, FakeBrowser)
     return d.tab_groups

@@ -23,7 +23,6 @@ from services.desktop.browser.tests.fake_browser import FakeBrowser, MemorySelec
 from services.desktop.browser.tests.test_browser_mcp_daemon import (
     FakeUpstream,
     new_daemon,
-    sweep_twice,
 )
 
 TTL = 3_600.0
@@ -44,11 +43,10 @@ class Wall:
 
 # meiva:note
 # One Chrome, one ledger file and one wall clock, outliving every daemon started on them.
-# The ledger starts as one whose migration is done, unless a test asks for a first run.
 @dataclass
 class Rig:
     browser: FakeBrowser = field(default_factory=FakeBrowser)
-    store: MemoryStore = field(default_factory=lambda: MemoryStore(migrated=True))
+    store: MemoryStore = field(default_factory=MemoryStore)
     wall: Wall = field(default_factory=Wall)
     selection: MemorySelection = field(default_factory=MemorySelection)
 
@@ -98,9 +96,9 @@ async def test_a_page_created_before_a_daemon_restart_is_swept_after_its_deadlin
     d2, up2 = rig.start()
     assert d2.pages.page_targets == {}
     rig.wall.advance(TTL - 1)
-    assert await sweep_twice(d2) == 0
+    assert await _sweep(d2) == 0
     rig.wall.advance(2)
-    assert await sweep_twice(d2) == 1
+    assert await _sweep(d2) == 1
 
     assert _open_urls(rig) == {"about:blank"}
     assert up2.pages == {1: "about:blank"}
@@ -140,9 +138,9 @@ async def test_renew_after_a_daemon_restart_moves_the_recorded_deadline() -> Non
     assert not result.is_error, text_of(result)
 
     rig.wall.advance(TTL + 1)
-    assert await sweep_twice(d2) == 0
+    assert await _sweep(d2) == 0
     rig.wall.advance(TTL + 1)
-    assert await sweep_twice(d2) == 1
+    assert await _sweep(d2) == 1
 
 
 async def test_renew_after_a_restart_refuses_an_ambiguous_page_instead_of_guessing() -> None:
@@ -205,7 +203,7 @@ async def test_an_isolated_context_page_is_recorded_expires_and_is_released() ->
     await page_lifecycle.release_agent_page(d, 8)
     assert "https://other.example/" not in _open_urls(rig)
     rig.wall.advance(TTL + 1)
-    assert await sweep_twice(d) == 1
+    assert await _sweep(d) == 1
     assert _open_urls(rig) == {"about:blank"}
 
 
@@ -218,7 +216,7 @@ async def test_a_page_whose_grouping_failed_has_a_record_and_is_closed_at_its_de
     assert not record.grouped and rig.browser.titles == {}
 
     rig.wall.advance(TTL + 1)
-    assert await sweep_twice(d) == 1
+    assert await _sweep(d) == 1
     assert _open_urls(rig) == {"about:blank"}
 
 
@@ -256,14 +254,12 @@ async def test_a_page_taken_between_the_reconciliation_and_the_close_stays_open(
     await open_page(d, 7, "https://mine.example/")
     (target,) = rig.store.records
     rig.wall.advance(TTL + 1)
-    # meiva:note
-    # marks it due
-    await _sweep(d)
+    reads_before = rig.browser.state_reads
 
     def take_it(read: int) -> None:
         # meiva:note
         # the re-check read
-        if read == rig.browser.state_reads and read % 2 == 0:
+        if read == reads_before + 2:
             rig.browser.titles[target] = "Work"
 
     rig.browser.on_state_read = take_it
@@ -279,10 +275,10 @@ async def test_the_browsers_last_page_is_not_closed_even_if_it_became_the_last_a
     d, _ = rig.start()
     await open_page(d, 7, "https://mine.example/")
     rig.wall.advance(TTL + 1)
-    await _sweep(d)
+    reads_before = rig.browser.state_reads
 
     def blank_tab_closed(read: int) -> None:
-        if read % 2 == 0:
+        if read == reads_before + 2:
             rig.browser.targets = {
                 t: u for t, u in rig.browser.targets.items() if u != "about:blank"
             }
@@ -293,10 +289,10 @@ async def test_the_browsers_last_page_is_not_closed_even_if_it_became_the_last_a
 
 
 # meiva:note
-# ── No routine adoption; the one-time migration ─────────────────────────────
+# ── No routine adoption ─────────────────────────────────────────────────────
 
 
-async def test_a_grouped_page_without_a_record_is_never_adopted_or_closed(
+async def test_a_grouped_page_without_a_record_is_never_closed(
     loguru_records: list[dict[str, Any]],
 ) -> None:
     rig = Rig()
@@ -309,52 +305,29 @@ async def test_a_grouped_page_without_a_record_is_never_adopted_or_closed(
     assert any("no ledger record" in m for m in _messages(loguru_records, "INFO"))
 
 
-async def test_the_first_run_migrates_pages_in_agent_groups_once_and_logs_each(
-    loguru_records: list[dict[str, Any]],
-) -> None:
-    # meiva:note
-    # no ledger file yet: the first run of this mechanism
-    rig = Rig(store=MemoryStore())
-    rig.browser.add_tab("https://old.example/secret/path?token=x", title="Meiva #9")
-    rig.browser.add_tab("https://old2.example/", title="Meiva #4")
-    d, _ = rig.start()
-
-    assert await _sweep(d) == 0
-    assert sorted(r.owner for r in rig.store.records.values()) == [4, 9]
-    assert rig.store.file is not None and rig.store.file.migrated
-    migration = [m for m in _messages(loguru_records, "INFO") if "migration adopted" in m]
-    assert len(migration) == 2
-    assert any("agent 9" in m and "https://old.example" in m for m in migration)
-    assert not any("secret" in m or "token" in m for m in migration)
-
-    later = rig.browser.add_tab("https://later.example/", title="Meiva #9")
-    # meiva:note
-    # a later daemon: the migration is not run again
-    d2, _ = rig.start()
-    assert await _sweep(d2) == 0 and later not in rig.store.records
-
-    rig.wall.advance(TTL + 1)
-    assert await sweep_twice(d2) == 2
-    assert later in rig.browser.targets
-
-
-async def test_a_corrupt_ledger_file_reads_as_empty_and_migrates_nothing(
+async def test_a_corrupt_ledger_file_reads_as_empty_and_records_nothing(
     tmp_path: Path, loguru_records: list[dict[str, Any]]
 ) -> None:
     path = tmp_path / "browser-pages.json"
     rig = Rig()
     rig.browser.add_tab("https://old.example/", title="Meiva #9")
-    for garbage in ("{not json", "[]", '{"version": 2, "pages": {}}', "", '{"version": 1}'):
+    for garbage in (
+        "{not json",
+        "[]",
+        '{"version": 2, "pages": {}}',
+        '{"version": 1, "migrated": true, "pages": {}}',
+        "",
+        '{"version": 1}',
+    ):
         path.write_text(garbage, encoding="utf-8")
         loguru_records.clear()
-        loaded = FileRecordStore(path).load()
-        assert loaded is not None and loaded.records == {} and loaded.migrated
+        assert FileRecordStore(path).load() == {}
         assert any("unreadable page ledger" in m for m in _messages(loguru_records, "WARNING"))
 
     d = _daemon_on_file(rig, FileRecordStore(path))
     rig.wall.advance(100 * TTL)
-    assert await sweep_twice(d) == 0
-    assert FileRecordStore(path).load() == FileRecordStore(path).load()
+    assert await _sweep(d) == 0
+    assert FileRecordStore(path).load() == {}
     assert rig.browser.closed == []
 
 
@@ -367,10 +340,10 @@ def _daemon_on_file(rig: Rig, store: FileRecordStore) -> ChromeMcpDaemon:
 
 
 # meiva:note
-# ── Chrome restart: inheritance ─────────────────────────────────────────────
+# ── Chrome restart: restored tabs are left unrecorded ───────────────────────
 
 
-async def test_a_chrome_restart_passes_the_record_with_its_original_deadline() -> None:
+async def test_a_chrome_restart_leaves_restored_tabs_unrecorded_and_open() -> None:
     rig = Rig()
     d1, _ = rig.start()
     await open_page(d1, 7, "https://a.example/")
@@ -383,101 +356,15 @@ async def test_a_chrome_restart_passes_the_record_with_its_original_deadline() -
     rig.browser.restart_chrome()
 
     d2, _ = rig.start()
-    assert await _sweep(d2) == 0
-    (record,) = rig.store.records.values()
-    assert record.owner == 7 and record.expires_at == d1.pages.now() + 100
     rig.wall.advance(101)
-    assert await sweep_twice(d2) == 1
-    assert _open_urls(rig) == {"about:blank"}
-
-
-async def test_a_chrome_restart_with_several_candidates_inherits_nothing_and_closes_nothing() -> (
-    None
-):
-    rig = Rig()
-    d1, _ = rig.start()
-    await open_page(d1, 7, "https://same.example/")
-    await open_page(d1, 7, "https://same.example/")
-    await _sweep(d1)
-    rig.browser.restart_chrome()
-
-    d2, _ = rig.start()
-    rig.wall.advance(100 * TTL)
-    for _ in range(3):
-        assert await _sweep(d2) == 0
+    assert await _sweep(d2) == 0
     assert rig.store.records == {}
-    assert sorted(rig.browser.targets.values()) == ["about:blank"] + ["https://same.example/"] * 2
-
-
-async def test_a_users_tab_with_the_same_url_put_in_a_group_by_a_layout_restore_is_not_closed() -> (
-    None
-):
-    rig = Rig()
-    d1, _ = rig.start()
-    await open_page(d1, 7, "https://x.example/")
-    # meiva:note
-    # the user has the same page open
-    user_tab = rig.browser.add_tab("https://x.example/")
-    await _sweep(d1)
-    rig.browser.restart_chrome()
-    # meiva:note
-    # the layout restore filed the first tab with that URL it found: the user's
-    (agent_tab, restored_user_tab) = [
-        t for t, u in rig.browser.targets.items() if u == "https://x.example/"
-    ]
-    rig.browser.titles.pop(agent_tab, None)
-    rig.browser.titles[restored_user_tab] = "Meiva #7"
-    assert user_tab not in rig.browser.targets
-
-    d2, _ = rig.start()
-    rig.wall.advance(100 * TTL)
-    for _ in range(4):
-        assert await _sweep(d2) == 0
-    assert {agent_tab, restored_user_tab} <= set(rig.browser.targets)
-    assert rig.store.records == {} and rig.browser.closed == []
+    assert _open_urls(rig) == {"about:blank", "https://a.example/"}
+    assert rig.browser.closed == []
 
 
 # meiva:note
 # ── Sweep safeguards ────────────────────────────────────────────────────────
-
-
-async def test_the_first_sweep_after_a_start_closes_nothing_and_a_transient_step_is_forgiven() -> (
-    None
-):
-    rig = Rig()
-    d1, _ = rig.start()
-    await open_page(d1, 7, "https://a.example/")
-
-    d2, _ = rig.start()
-    # meiva:note
-    # a wall clock stepped far forward
-    rig.wall.advance(10 * TTL)
-    # meiva:note
-    # the first sweep of this daemon only marks
-    assert await _sweep(d2) == 0
-    # meiva:note
-    # the step is corrected before the next sweep
-    rig.wall.advance(-10 * TTL)
-    assert await _sweep(d2) == 0
-    assert d2.pages.due_seen == set() and len(rig.store.records) == 1
-    # meiva:note
-    # a real expiry is found due by two consecutive sweeps
-    rig.wall.advance(10 * TTL)
-    assert await _sweep(d2) == 0
-    assert await _sweep(d2) == 1
-
-
-async def test_a_clock_stepped_backwards_never_closes_a_page_early_and_bounds_the_wait() -> None:
-    rig = Rig()
-    d, _ = rig.start()
-    await open_page(d, 7, "https://a.example/")
-    rig.wall.advance(-10 * 86_400)
-
-    assert await sweep_twice(d) == 0
-    (record,) = rig.store.records.values()
-    assert record.expires_at == d.pages.now() + 86_400.0
-    rig.wall.advance(86_401)
-    assert await sweep_twice(d) == 1
 
 
 async def test_a_close_that_leaves_the_target_open_keeps_the_record_and_logs_sparingly(
@@ -516,7 +403,7 @@ async def test_a_page_whose_last_tab_cannot_be_ungrouped_is_not_closed() -> None
     rig.wall.advance(TTL + 1)
     rig.browser.ungroup_error = TimeoutError("worker wedged")
 
-    assert await sweep_twice(d) == 0 and rig.browser.closed == []
+    assert await _sweep(d) == 0 and rig.browser.closed == []
     rig.browser.ungroup_error = None
     assert await _sweep(d) == 1
 
@@ -528,7 +415,6 @@ async def test_an_unreadable_chrome_closes_nothing_and_keeps_the_records(
     d, _ = rig.start()
     await open_page(d, 7, "https://a.example/")
     rig.wall.advance(TTL + 1)
-    await _sweep(d)
     rig.browser.read_error = TimeoutError("extension wedged")
 
     assert await _sweep(d) == 0
@@ -536,10 +422,7 @@ async def test_an_unreadable_chrome_closes_nothing_and_keeps_the_records(
     assert rig.browser.closed == [] and len(rig.store.records) == 1
     assert any("could not read Chrome's tabs" in m for m in _messages(loguru_records, "WARNING"))
     rig.browser.read_error = None
-    # meiva:note
-    # the pass that could not read Chrome broke the run
-    assert d.pages.due_seen == set()
-    assert await sweep_twice(d) == 1
+    assert await _sweep(d) == 1
 
 
 async def test_a_close_chrome_refuses_keeps_the_record_and_is_retried() -> None:
@@ -549,7 +432,7 @@ async def test_a_close_chrome_refuses_keeps_the_record_and_is_retried() -> None:
     rig.wall.advance(TTL + 1)
     rig.browser.close_error = RuntimeError("Chrome said no")
 
-    assert await sweep_twice(d) == 0 and len(rig.store.records) == 1
+    assert await _sweep(d) == 0 and len(rig.store.records) == 1
     rig.browser.close_error = None
     assert await _sweep(d) == 1 and rig.store.records == {}
 
@@ -561,7 +444,7 @@ async def test_the_last_page_of_the_browser_is_never_closed() -> None:
     await open_page(d, 7, "https://only.example/")
     rig.wall.advance(TTL + 1)
 
-    assert await sweep_twice(d) == 0
+    assert await _sweep(d) == 0
     assert await page_lifecycle.release_agent_page(d, 7) is None
     assert _open_urls(rig) == {"https://only.example/"}
     rig.browser.add_tab("https://another.example/")
@@ -579,7 +462,7 @@ async def test_user_tabs_and_stale_records_naming_them_are_never_closed_in_any_p
     # meiva:note
     # grouped records naming tabs that are not in their owner's group: the user's, not ours
     stale = {t: PageRecord(7, 0.0, grouped=True) for t in (plain, in_work, bad_title)}
-    rig.store = MemoryStore({**rig.store.records, **stale}, migrated=True)
+    rig.store = MemoryStore({**rig.store.records, **stale})
 
     d2, _ = rig.start()
     rig.wall.advance(10 * TTL)
@@ -605,24 +488,20 @@ async def test_the_ledger_file_is_written_on_create_group_renew_and_close(tmp_pa
     d = _daemon_on_file(rig, FileRecordStore(path))
     await open_page(d, 7, "https://a.example/")
     assert path.exists() and oct(path.stat().st_mode & 0o777) == "0o600"
-    (record,) = (FileRecordStore(path).load() or _empty()).records.values()
+    (record,) = FileRecordStore(path).load().values()
     assert record.grouped and record.owner == 7
 
     await d.call_tool_for_agent("renew_page", {"ttl": 100}, 7)
-    (record,) = (FileRecordStore(path).load() or _empty()).records.values()
+    (record,) = FileRecordStore(path).load().values()
     assert record.expires_at == rig.wall.moment.timestamp() + 100
 
     await d.call_tool_for_agent("close_page", {"pageId": 2}, 7)
-    assert (FileRecordStore(path).load() or _empty()).records == {}
-
-
-def _empty() -> Any:
-    raise AssertionError("the ledger file should exist")
+    assert FileRecordStore(path).load() == {}
 
 
 async def test_an_entry_with_a_bad_field_rejects_the_whole_file(tmp_path: Path) -> None:
     path = tmp_path / "browser-pages.json"
-    head = '{"version": 1, "migrated": true, "pages": {'
+    head = '{"version": 1, "pages": {'
     for entry in (
         '"T1": {"owner": true, "expires_at": 1, "grouped": true, "url": ""}',
         '"T1": {"owner": 7, "expires_at": "soon", "grouped": true, "url": ""}',
@@ -630,10 +509,10 @@ async def test_an_entry_with_a_bad_field_rejects_the_whole_file(tmp_path: Path) 
         '"T1": {"owner": -1, "expires_at": 1, "grouped": true, "url": ""}',
         '"": {"owner": 7, "expires_at": 1, "grouped": true, "url": ""}',
         '"T1": {"owner": 7, "expires_at": 1}',
+        '"T1": {"owner": 7, "expires_at": 1, "grouped": true, "url": "", "adopted": true}',
     ):
         path.write_text(head + entry + "}}", encoding="utf-8")
-        loaded = FileRecordStore(path).load()
-        assert loaded is not None and loaded.records == {} and loaded.migrated
+        assert FileRecordStore(path).load() == {}
 
 
 # meiva:note
@@ -669,49 +548,6 @@ async def test_a_new_page_raced_by_another_new_tab_gets_no_record_grouped_or_iso
     assert d.pages.get_agent_page(7) == up.selected
 
 
-async def test_the_migration_is_decided_at_start_so_an_early_write_ends_it() -> None:
-    # meiva:note
-    # no ledger file when the first daemon starts
-    rig = Rig(store=MemoryStore())
-    stray = rig.browser.add_tab("https://stray.example/", title="Meiva #9")
-    d1, _ = rig.start()
-    # meiva:note
-    # writes the ledger before any reconciliation
-    await open_page(d1, 7, "https://a.example/")
-    assert rig.store.file is not None and rig.store.file.migrated
-
-    # meiva:note
-    # the first daemon died before its first sweep
-    d2, _ = rig.start()
-    assert await _sweep(d2) == 0
-    assert stray not in rig.store.records and len(rig.store.records) == 1
-
-
-async def test_a_migration_that_adopted_nothing_still_marks_the_ledger() -> None:
-    rig = Rig(store=MemoryStore())
-    d, _ = rig.start()
-    await _sweep(d)
-    assert rig.store.file is not None and rig.store.file.migrated
-    late = rig.browser.add_tab("https://late.example/", title="Meiva #9")
-    d2, _ = rig.start()
-    await _sweep(d2)
-    assert late not in rig.store.records
-
-
-async def test_a_migrated_record_is_left_to_the_sweep_not_to_a_release() -> None:
-    rig = Rig(store=MemoryStore())
-    stray = rig.browser.add_tab("https://stray.example/", title="Meiva #9")
-    d, _ = rig.start()
-    await _sweep(d)
-    assert rig.store.records[stray].adopted
-
-    assert await page_lifecycle.release_agent_page(d, 9) is None
-    assert stray in rig.browser.targets
-    rig.wall.advance(TTL + 1)
-    assert await sweep_twice(d) == 1
-    assert stray not in rig.browser.targets
-
-
 async def test_an_ungrouped_page_the_user_filed_into_their_own_group_is_never_closed() -> None:
     rig = Rig()
     d, _ = rig.start()
@@ -732,9 +568,6 @@ async def test_an_unreadable_recheck_ends_the_whole_pass_after_one_failed_read()
     await open_page(d, 7, "https://a.example/")
     await open_page(d, 7, "https://b.example/")
     rig.wall.advance(TTL + 1)
-    # meiva:note
-    # marks both due (read 1)
-    assert await _sweep(d) == 0
     reads_before = rig.browser.state_reads
 
     def wedge_on_recheck(read: int) -> None:
@@ -748,8 +581,8 @@ async def test_an_unreadable_recheck_ends_the_whole_pass_after_one_failed_read()
     # meiva:note
     # not one timeout per page
     assert rig.browser.state_reads == reads_before + 2
-    assert rig.browser.closed == [] and d.pages.due_seen == set()
+    assert rig.browser.closed == []
 
     rig.browser.read_error = None
     rig.browser.on_state_read = None
-    assert await sweep_twice(d) == 2
+    assert await _sweep(d) == 2

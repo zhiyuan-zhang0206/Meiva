@@ -359,7 +359,7 @@ def build_server(
     *, root: Path, pid: int, corner_px: int = CORNER_FAILSAFE_PX
 ) -> tuple[MCPServer, DesktopLeaseManager, BorderOverlay, CornerFailsafeGuard, str]:
     dpi_mode = init_dpi_awareness()
-    leases = DesktopLeaseManager(root / "lease.json", now=_utc_now)
+    leases = DesktopLeaseManager(now=_utc_now)
     overlay = BorderOverlay(should_show_fn=lambda: leases.status() is not None)
 
     def _on_corner_abort(_pos: tuple[int, int]) -> str | None:

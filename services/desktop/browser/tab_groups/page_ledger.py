@@ -16,35 +16,20 @@
 # page is never closed. A record that never became grouped (an isolated context, a
 # grouping that failed) is closed at its deadline.
 #
-# A page in an agent group with no record is NOT adopted as a rule: the tab-group
-# worker files tabs by URL when it restores a layout, so a user's tab can sit in an
-# agent group, and closing it on that evidence would close the user's tab. Two
-# situations with evidence are handled: (a) when Chrome restarted -- not one record
-# of the whole ledger matches a page Chrome has -- a record whose target is gone passes
-# to the one page in the same owner's group with the same URL (the restored tab), when
-# both are unique and no other page of Chrome has that URL; (b) the first
-# reconciliation of a process that started with no ledger file adopts the pages that
-# are in agent groups at that moment, once, with a fresh default TTL. An adopted
-# record is the weakest evidence the ledger holds: it is closed only by the sweep at
-# its deadline, never by an agent's release. Whoever deletes the ledger file asks for
-# the migration again.
+# A page in an agent group with no record is never closed: the tab-group worker
+# files tabs by URL when it restores a layout, so a user's tab can sit in an agent
+# group, and closing it on that evidence would close the user's tab. A Chrome
+# restart leaves the restored tabs without records; the user closes them.
 #
 # A page the user took is never closed: a grouped record whose page left its owner's
 # group, and an ungrouped record whose page sits in any group that is not its
 # owner's (the user's own ``Work`` group, another agent's), lose their record.
 #
 # Deadlines are wall-clock epoch seconds. A monotonic clock does not survive the
-# process, and this ledger exists to outlive it. The price is that a wall-clock
-# step is visible: a step backwards can only keep a page longer, never close it
-# early, and ``reconcile`` caps how far ahead a deadline may sit so a large step
-# back cannot keep one for longer than one grant; a step forwards closes pages
-# early by the size of the step. The shell closes a page only when two consecutive
-# sweeps found it due (a sweep that could not read Chrome breaks the run), which
-# forgives a step that is corrected within one sweep interval and nothing longer.
+# process, and this ledger exists to outlive it.
 #
-# The file format carries the fields of this version only: it has not shipped, so
-# ``LEDGER_VERSION`` stays 1 and a file of any other shape is rejected whole (read as
-# empty, nothing migrated).
+# The file format carries the fields of this version only: ``LEDGER_VERSION`` stays 1
+# and a file of any other shape is rejected whole (read as empty).
 
 from __future__ import annotations
 
@@ -52,8 +37,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 # meiva:note
-# The largest grant a deadline may be ahead of "now": the 24h renewal cap, or the
-# configured default TTL when that is longer. Applied on every reconciliation.
+# Hard cap on one renewal grant (24 hours).
 MAX_GRANT_SECONDS = 86_400.0
 
 LEDGER_VERSION = 1
@@ -75,24 +59,13 @@ class TabState:
 
 # meiva:note
 # A stack-created page: its owner, deadline (epoch seconds), whether Chrome has
-# shown it in the owner's group (``grouped``) and the URL last seen (how a page
-# is recognised after a Chrome restart). ``adopted``: taken in by the one-time
-# migration, not created by the stack that holds the record.
+# shown it in the owner's group (``grouped``) and the URL last seen.
 @dataclass(frozen=True)
 class PageRecord:
     owner: int
     expires_at: float
     grouped: bool
     url: str = ""
-    adopted: bool = False
-
-
-# meiva:note
-# What the ledger file holds: the records and whether the one-time migration ran.
-@dataclass(frozen=True)
-class LedgerFile:
-    records: dict[str, PageRecord]
-    migrated: bool
 
 
 # meiva:note
@@ -109,23 +82,16 @@ class ExpiredPage:
 # The outcome of one reconciliation.
 #
 # ``records`` is what to persist; it still holds the ``due`` pages (the caller
-# removes each one once Chrome no longer has it). ``adopted``: (target, agent)
-# pairs taken in by the one-time migration. ``inherited``: (gone target, new
-# target, owner) triples of a record passed to a restored tab. ``vanished``:
-# records whose target Chrome no longer has and that were not inherited.
-# ``taken``: records of pages that were in their owner's group and no longer
-# are: the user took them. ``unrecorded``: pages in an agent group with no
-# record that neither the migration nor an inheritance explained.
+# removes each one once Chrome no longer has it). ``taken``: records of pages
+# that were in their owner's group and no longer are: the user took them.
+# ``unrecorded``: pages in an agent group with no record. ``due``: records past
+# their deadline.
 @dataclass(frozen=True)
 class Reconciled:
     records: dict[str, PageRecord]
-    adopted: tuple[tuple[str, int], ...]
-    inherited: tuple[tuple[str, str, int], ...]
-    vanished: tuple[str, ...]
     taken: tuple[str, ...]
     unrecorded: int
     due: tuple[ExpiredPage, ...]
-    migrated: bool
 
 
 def _in_owner_group(record: PageRecord, target_id: str, tabs: TabState) -> bool:
@@ -145,44 +111,13 @@ def is_taken(record: PageRecord, target_id: str, tabs: TabState) -> bool:
 
 
 # meiva:note
-# new target -> gone target, for every (owner, URL) with exactly one of each, and only
-# when Chrome restarted: not one record matches a page Chrome has.
-def _inheritance(
-    records: Mapping[str, PageRecord],
-    gone: Mapping[str, PageRecord],
-    free: Mapping[str, int],
-    tabs: TabState,
-) -> dict[str, str]:
-    if not records or len(gone) != len(records):
-        return {}
-    gone_by_key: dict[tuple[int, str], list[str]] = {}
-    for target_id, record in gone.items():
-        if record.grouped and record.url:
-            gone_by_key.setdefault((record.owner, record.url), []).append(target_id)
-    free_by_key: dict[tuple[int, str], list[str]] = {}
-    for target_id, agent_id in free.items():
-        free_by_key.setdefault((agent_id, tabs.pages[target_id]), []).append(target_id)
-    passed: dict[str, str] = {}
-    for key, old in gone_by_key.items():
-        new = free_by_key.get(key, [])
-        # meiva:note
-        # The URL must be unique among ALL of Chrome's pages: a user's tab with the
-        # same URL could be the one a layout restore put in the group.
-        unique = sum(1 for url in tabs.pages.values() if url == key[1]) == 1
-        if len(old) == 1 and len(new) == 1 and unique:
-            passed[new[0]] = old[0]
-    return passed
-
-
-# meiva:note
 # Bring the records in line with Chrome's tabs and say which pages are due.
 # meiva:note
 # The records of pages Chrome still has: a grouped record whose page left its
 # owner's group is the user's now (returned in `taken`, no longer kept); a record
-# first seen in its owner's group becomes grouped; deadlines are clamped to
-# `ceiling` and the URL follows the page.
+# first seen in its owner's group becomes grouped; the URL follows the page.
 def _surviving(
-    records: Mapping[str, PageRecord], tabs: TabState, ceiling: float
+    records: Mapping[str, PageRecord], tabs: TabState
 ) -> tuple[dict[str, PageRecord], list[str]]:
     kept: dict[str, PageRecord] = {}
     taken: list[str] = []
@@ -195,35 +130,9 @@ def _surviving(
         kept[target_id] = replace(
             record,
             grouped=record.grouped or _in_owner_group(record, target_id, tabs),
-            expires_at=min(record.expires_at, ceiling),
             url=tabs.pages[target_id],
         )
     return kept, taken
-
-
-def _inherited(
-    passed: Mapping[str, str], gone: Mapping[str, PageRecord], tabs: TabState, ceiling: float
-) -> dict[str, PageRecord]:
-    return {
-        new_id: replace(
-            gone[old_id],
-            grouped=True,
-            expires_at=min(gone[old_id].expires_at, ceiling),
-            url=tabs.pages[new_id],
-        )
-        for new_id, old_id in passed.items()
-    }
-
-
-def _migrated(
-    leftover: Mapping[str, int], tabs: TabState, now: float, ttl: float, *, migrate: bool
-) -> dict[str, PageRecord]:
-    if not migrate:
-        return {}
-    return {
-        t: PageRecord(agent_id, now + ttl, grouped=True, url=tabs.pages[t], adopted=True)
-        for t, agent_id in leftover.items()
-    }
 
 
 def _due(records: Mapping[str, PageRecord], now: float) -> tuple[ExpiredPage, ...]:
@@ -237,27 +146,16 @@ def reconcile(
     tabs: TabState,
     *,
     now: float,
-    default_ttl_seconds: float,
-    migrate: bool,
 ) -> Reconciled:
-    ceiling = now + max(default_ttl_seconds, MAX_GRANT_SECONDS)
-    gone = {t: r for t, r in records.items() if t not in tabs.pages}
-    free = {t: a for t, a in tabs.agent_groups.items() if t in tabs.pages and t not in records}
-    passed = _inheritance(records, gone, free, tabs)
-    kept, taken = _surviving(records, tabs, ceiling)
-    inherited = _inherited(passed, gone, tabs, ceiling)
-    leftover = {t: a for t, a in free.items() if t not in passed}
-    adopted = _migrated(leftover, tabs, now, default_ttl_seconds, migrate=migrate)
-    everything = {**kept, **inherited, **adopted}
+    kept, taken = _surviving(records, tabs)
+    unrecorded = sum(
+        1 for target_id in tabs.agent_groups if target_id in tabs.pages and target_id not in records
+    )
     return Reconciled(
-        records=everything,
-        adopted=tuple((t, r.owner) for t, r in adopted.items()),
-        inherited=tuple((old, new, gone[old].owner) for new, old in passed.items()),
-        vanished=tuple(t for t in gone if t not in set(passed.values())),
+        records=kept,
         taken=tuple(taken),
-        unrecorded=0 if migrate else len(leftover),
-        due=_due(everything, now),
-        migrated=migrate,
+        unrecorded=unrecorded,
+        due=_due(kept, now),
     )
 
 
@@ -272,15 +170,14 @@ def may_close(record: PageRecord, target_id: str, tabs: TabState) -> bool:
 
 
 # meiva:note
-# Every page ``agent_id`` created that Chrome still has (a migrated, ``adopted``
-# record is left to the sweep).
+# Every page ``agent_id`` created that Chrome still has.
 def agent_pages(
     records: Mapping[str, PageRecord], tabs: TabState, agent_id: int
 ) -> list[ExpiredPage]:
     return [
         ExpiredPage(t, agent_id, r.url, r.grouped)
         for t, r in records.items()
-        if r.owner == agent_id and not r.adopted and t in tabs.pages
+        if r.owner == agent_id and t in tabs.pages
     ]
 
 

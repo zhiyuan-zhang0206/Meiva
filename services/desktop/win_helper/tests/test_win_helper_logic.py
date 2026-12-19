@@ -82,13 +82,21 @@ def test_corner_failsafe_abort_latch_and_recovery() -> None:
     assert st.aborted is False
 
 
-def test_desktop_lease_manager_mutual_exclusion_and_expiry(tmp_path: Path) -> None:
+def test_desktop_lease_manager_acquire_and_mutual_exclusion() -> None:
     clock = [datetime(2026, 11, 22, 10, 0, 0, tzinfo=UTC)]
-    mgr = DesktopLeaseManager(tmp_path / "lease.json", now=lambda: clock[0])
+    mgr = DesktopLeaseManager(now=lambda: clock[0])
 
     assert mgr.status() is None
     acq = mgr.acquire(holder="agent-1", purpose="cc4", ttl_seconds=60)
     assert acq["ok"] is True
+    assert acq["lease"] == {
+        "holder": "agent-1",
+        "purpose": "cc4",
+        "acquired_at": "2026-11-22T10:00:00Z",
+        "expires_at": "2026-11-22T10:01:00Z",
+        "ttl_seconds": 60,
+        "remaining_seconds": 60,
+    }
     assert mgr.check_mutating_allowed("agent-1") is None
 
     denied = mgr.acquire(holder="agent-2", purpose="qa", ttl_seconds=60)
@@ -98,11 +106,23 @@ def test_desktop_lease_manager_mutual_exclusion_and_expiry(tmp_path: Path) -> No
     assert mut_err is not None
     assert mut_err["code"] == "DESKTOP_LEASE_HELD"
 
+
+def test_desktop_lease_manager_renew_release_and_expiry() -> None:
+    clock = [datetime(2026, 11, 22, 10, 0, 0, tzinfo=UTC)]
+    mgr = DesktopLeaseManager(now=lambda: clock[0])
+    mgr.acquire(holder="agent-1", purpose="cc4", ttl_seconds=60)
+
     renewed = mgr.renew(holder="agent-1", ttl_seconds=120)
-    assert renewed["ok"] is True
+    assert renewed["lease"] == {
+        "holder": "agent-1",
+        "purpose": "cc4",
+        "acquired_at": "2026-11-22T10:00:00Z",
+        "expires_at": "2026-11-22T10:02:00Z",
+        "ttl_seconds": 120,
+        "remaining_seconds": 120,
+    }
 
     rel = mgr.release(holder="agent-1")
-    assert rel["ok"] is True
     assert rel["released"] is True
     assert mgr.status() is None
 

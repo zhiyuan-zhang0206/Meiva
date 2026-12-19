@@ -1,72 +1,57 @@
 from __future__ import annotations
 
-import json
 import threading
 from collections.abc import Callable
-from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from .constants import LEASE_DEFAULT_SECONDS, LEASE_MAX_SECONDS, LEASE_MIN_SECONDS
-from .win32_ffi import is_object_dict, object_of
 
 
 def _iso(dt: datetime) -> str:
     return dt.isoformat().replace("+00:00", "Z")
 
 
-def _parse_iso(raw: object) -> datetime | None:
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return None
+@dataclass(frozen=True)
+class _Lease:
+    holder: str
+    purpose: str
+    acquired_at: datetime
+    expires_at: datetime
+    ttl_seconds: int
 
 
 class DesktopLeaseManager:
-    def __init__(self, path: Path, *, now: Callable[[], datetime]) -> None:
-        self._path = path
+    def __init__(self, *, now: Callable[[], datetime]) -> None:
         self._now = now
         self._lock = threading.Lock()
+        self._lease: _Lease | None = None
 
-    def _read_raw(self) -> dict[str, object] | None:
-        if not self._path.is_file():
+    def _active_locked(self, current: datetime) -> _Lease | None:
+        lease = self._lease
+        if lease is None:
             return None
-        try:
-            data = object_of(json.loads, self._path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        if lease.expires_at <= current:
+            self._lease = None
             return None
-        return dict(data) if is_object_dict(data) else None
+        return lease
 
-    def _write_raw(self, data: dict[str, object]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".json.tmp")
-        _ = tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        _ = tmp.replace(self._path)
-
-    def _clear_file(self) -> None:
-        with suppress(OSError):
-            if self._path.is_file():
-                self._path.unlink()
-
-    def _active_locked(self) -> dict[str, object] | None:
-        data = self._read_raw()
-        if not data:
-            return None
-        exp = _parse_iso(data.get("expires_at"))
-        current = self._now().astimezone(UTC)
-        if exp is None or exp <= current:
-            self._clear_file()
-            return None
-        remaining = max(0, int((exp - current).total_seconds()))
-        out = dict(data)
-        out["remaining_seconds"] = remaining
-        return out
+    def _record(self, lease: _Lease, current: datetime) -> dict[str, object]:
+        remaining = max(0, int((lease.expires_at - current).total_seconds()))
+        return {
+            "holder": lease.holder,
+            "purpose": lease.purpose,
+            "acquired_at": _iso(lease.acquired_at),
+            "expires_at": _iso(lease.expires_at),
+            "ttl_seconds": lease.ttl_seconds,
+            "remaining_seconds": remaining,
+        }
 
     def status(self) -> dict[str, object] | None:
         with self._lock:
-            return self._active_locked()
+            current = self._now().astimezone(UTC)
+            lease = self._active_locked(current)
+            return self._record(lease, current) if lease is not None else None
 
     def acquire(
         self,
@@ -81,32 +66,31 @@ class DesktopLeaseManager:
             return {"ok": False, "code": "INVALID_HOLDER", "message": "holder is required"}
         ttl = max(LEASE_MIN_SECONDS, min(LEASE_MAX_SECONDS, int(ttl_seconds)))
         with self._lock:
-            active = self._active_locked()
-            if active and active.get("holder") != holder and not force:
+            current = self._now().astimezone(UTC)
+            active = self._active_locked(current)
+            if active is not None and active.holder != holder and not force:
+                lease = self._record(active, current)
                 return {
                     "ok": False,
                     "code": "DESKTOP_LEASE_HELD",
-                    "lease": active,
+                    "lease": lease,
                     "message": (
-                        f"Desktop lease is currently held by '{active.get('holder')}' "
-                        f"({active.get('purpose') or 'no purpose'}), "
-                        f"{active.get('remaining_seconds')}s remaining."
+                        f"Desktop lease is currently held by '{active.holder}' "
+                        f"({active.purpose or 'no purpose'}), "
+                        f"{lease['remaining_seconds']}s remaining."
                     ),
                 }
-            now = self._now().astimezone(UTC)
-            record: dict[str, object] = {
-                "holder": holder,
-                "purpose": purpose.strip(),
-                "acquired_at": active["acquired_at"]
-                if (active and active.get("holder") == holder and "acquired_at" in active)
-                else _iso(now),
-                "heartbeat_at": _iso(now),
-                "expires_at": _iso(now + timedelta(seconds=ttl)),
-                "ttl_seconds": ttl,
-            }
-            self._write_raw(record)
-            record["remaining_seconds"] = ttl
-            return {"ok": True, "lease": record}
+            acquired_at = (
+                active.acquired_at if active is not None and active.holder == holder else current
+            )
+            self._lease = _Lease(
+                holder=holder,
+                purpose=purpose.strip(),
+                acquired_at=acquired_at,
+                expires_at=current + timedelta(seconds=ttl),
+                ttl_seconds=ttl,
+            )
+            return {"ok": True, "lease": self._record(self._lease, current)}
 
     def renew(self, holder: str, ttl_seconds: int = LEASE_DEFAULT_SECONDS) -> dict[str, object]:
         holder = holder.strip()
@@ -114,79 +98,72 @@ class DesktopLeaseManager:
             return {"ok": False, "code": "INVALID_HOLDER", "message": "holder is required"}
         ttl = max(LEASE_MIN_SECONDS, min(LEASE_MAX_SECONDS, int(ttl_seconds)))
         with self._lock:
-            active = self._active_locked()
-            if not active:
+            current = self._now().astimezone(UTC)
+            active = self._active_locked(current)
+            if active is None:
                 return {
                     "ok": False,
                     "code": "NO_ACTIVE_LEASE",
                     "message": "No active lease to renew",
                 }
-            if active.get("holder") != holder:
+            if active.holder != holder:
                 return {
                     "ok": False,
                     "code": "DESKTOP_LEASE_HELD",
-                    "lease": active,
-                    "message": f"Lease is held by '{active.get('holder')}', not '{holder}'.",
+                    "lease": self._record(active, current),
+                    "message": f"Lease is held by '{active.holder}', not '{holder}'.",
                 }
-            now = self._now().astimezone(UTC)
-            record: dict[str, object] = {
-                "holder": holder,
-                "purpose": active.get("purpose", ""),
-                "acquired_at": active.get("acquired_at", _iso(now)),
-                "heartbeat_at": _iso(now),
-                "expires_at": _iso(now + timedelta(seconds=ttl)),
-                "ttl_seconds": ttl,
-            }
-            self._write_raw(record)
-            record["remaining_seconds"] = ttl
-            return {"ok": True, "lease": record}
+            self._lease = _Lease(
+                holder=holder,
+                purpose=active.purpose,
+                acquired_at=active.acquired_at,
+                expires_at=current + timedelta(seconds=ttl),
+                ttl_seconds=ttl,
+            )
+            return {"ok": True, "lease": self._record(self._lease, current)}
 
     def release(self, holder: str = "", *, force: bool = False) -> dict[str, object]:
         holder = holder.strip()
         with self._lock:
-            active = self._active_locked()
-            if not active:
+            current = self._now().astimezone(UTC)
+            active = self._active_locked(current)
+            if active is None:
                 return {"ok": True, "released": False, "message": "No active lease"}
-            if not force and holder and active.get("holder") != holder:
+            if not force and holder and active.holder != holder:
                 return {
                     "ok": False,
                     "code": "DESKTOP_LEASE_HELD",
-                    "lease": active,
-                    "message": (
-                        f"Cannot release lease held by '{active.get('holder')}' as '{holder}'."
-                    ),
+                    "lease": self._record(active, current),
+                    "message": (f"Cannot release lease held by '{active.holder}' as '{holder}'."),
                 }
             if not force and not holder:
                 return {
                     "ok": False,
                     "code": "INVALID_HOLDER",
-                    "lease": active,
+                    "lease": self._record(active, current),
                     "message": "Specify holder (or force=True) to release active lease.",
                 }
-            self._clear_file()
-            return {"ok": True, "released": True, "previous_holder": active.get("holder")}
+            self._lease = None
+            return {"ok": True, "released": True, "previous_holder": active.holder}
 
     def check_mutating_allowed(self, holder: str = "") -> dict[str, object] | None:
         holder = holder.strip()
         with self._lock:
-            active = self._active_locked()
-            if not active:
+            current = self._now().astimezone(UTC)
+            active = self._active_locked(current)
+            if active is None:
                 return None
-            if holder and active.get("holder") == holder:
-                now = self._now().astimezone(UTC)
-                updated = dict(active)
-                updated.pop("remaining_seconds", None)
-                updated["heartbeat_at"] = _iso(now)
-                self._write_raw(updated)
+            if holder and active.holder == holder:
                 return None
+            lease = self._record(active, current)
             return {
                 "ok": False,
                 "code": "DESKTOP_LEASE_HELD",
-                "lease": active,
+                "lease": lease,
                 "message": (
-                    f"Desktop lease is held by '{active.get('holder')}' "
-                    f"(purpose: {active.get('purpose') or 'unspecified'}, "
-                    f"{active.get('remaining_seconds')}s remaining). "
-                    f"Pass matching holder='{active.get('holder')}' or wait until released."
+                    f"Desktop lease is held by '{active.holder}' "
+                    f"(purpose: {active.purpose or 'unspecified'}, "
+                    f"{lease['remaining_seconds']}s remaining). "
+                    f"Pass matching holder='{active.holder}' or wait until released."
                 ),
             }

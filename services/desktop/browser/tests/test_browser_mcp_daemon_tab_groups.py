@@ -20,7 +20,6 @@ from services.desktop.browser.tests.test_browser_mcp_daemon import (
     FakeUpstream,
     err,
     new_daemon,
-    sweep_twice,
     text_of,
 )
 
@@ -270,7 +269,7 @@ async def test_hard_ttl_reaper_closes_by_target() -> None:
     d, up, chrome = await _agent_with_one_page()
     assert d.pages.record_for_page(1) is not None
     d.pages.set_deadline(d.pages.page_targets[1], d.pages.now() - 1.0)
-    assert await sweep_twice(d) == 1
+    assert await page_lifecycle.reap_expired_pages(d) == 1
     assert len(chrome.closed) == 1
     assert up.pages == {}
 
