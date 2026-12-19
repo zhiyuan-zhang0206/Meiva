@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Final, get_args
 
-from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
+from base.api_contracts.caller_identity import CALLER_AGENT_SCHEMA
 from base.api_contracts.user_delivery import (
     MAX_AGENT_STEPS,
     MAX_STEP_GOAL_CHARS,
@@ -15,12 +15,6 @@ IDENTITY_INSTRUCTIONS: Final[str] = (
     "New conversations call register_agent(label) once and remember the returned UUID. "
     "Use the conversation title as the label. Pass the UUID as caller on every call that acts as you."
 )
-_CALLER_SCHEMA: Final[dict[str, object]] = {
-    "type": "string",
-    "format": "uuid",
-    "description": "The calling agent's UUID. " + CALLER_IDENTITY_RECOVERY,
-}
-
 MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "inbox.message_received",
@@ -86,7 +80,7 @@ CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "caller": _CALLER_SCHEMA,
+                "caller": CALLER_AGENT_SCHEMA,
                 "label": {"type": "string"},
             },
             "required": ["caller", "label"],
@@ -101,7 +95,7 @@ CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "caller": _CALLER_SCHEMA,
+                "caller": CALLER_AGENT_SCHEMA,
                 "binding_id": {"type": "string"},
                 "cascade_id": {"type": "string"},
                 "unread_only": {"type": "boolean", "default": True},
@@ -117,7 +111,7 @@ CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "caller": _CALLER_SCHEMA,
+                "caller": CALLER_AGENT_SCHEMA,
                 "binding_id": {"type": "string"},
                 "cascade_id": {"type": "string"},
                 "inbox_ids": {"type": "array", "items": {"type": "integer"}},
@@ -138,7 +132,7 @@ CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "caller": _CALLER_SCHEMA,
+                "caller": CALLER_AGENT_SCHEMA,
                 "binding_id": {"type": "string"},
                 "cascade_id": {"type": "string"},
                 "native_key": {"type": "string"},
@@ -160,7 +154,7 @@ CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "caller": _CALLER_SCHEMA,
+                "caller": CALLER_AGENT_SCHEMA,
                 "questions": {
                     "type": "array",
                     "minItems": 1,
@@ -210,7 +204,7 @@ CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "caller": _CALLER_SCHEMA,
+                "caller": CALLER_AGENT_SCHEMA,
                 "question_id": {"type": "integer"},
             },
             "required": ["caller", "question_id"],
@@ -221,72 +215,13 @@ CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
         "description": "Inspect currently unanswered open questions for the calling external agent.",
         "inputSchema": {
             "type": "object",
-            "properties": {"caller": _CALLER_SCHEMA},
+            "properties": {"caller": CALLER_AGENT_SCHEMA},
             "required": ["caller"],
         },
     },
 )
 
 TOOLS: Final[tuple[dict[str, object], ...]] = (
-    {
-        "name": "send_message",
-        "description": (
-            "Send an agent-to-agent message to any agent by numeric alias or UUID string. "
-            "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID. "
-            "Strictly for inter-agent communication; do NOT use this to talk to the human user "
-            "(use display_to_user or ask instead)."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "caller": _CALLER_SCHEMA,
-                "to": {"type": ["integer", "string"]},
-                "content": {"type": "string"},
-                "operation_key": {"type": "string"},
-            },
-            "required": ["caller", "to", "content"],
-        },
-    },
-    {
-        "name": "spawn_agent",
-        "description": (
-            "Spawn a new worker agent (or fork from an existing agent) across any configured "
-            "harness (meiva, claude_code, codex, antigravity)."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "caller": _CALLER_SCHEMA,
-                "model": {"type": "string"},
-                "harness": {"type": "string"},
-                "prompt": {"type": "string"},
-                "label": {"type": "string"},
-                "reasoning_effort": {"type": "string"},
-                "machine": {"type": "string"},
-                "display_to_user": {"type": "boolean", "default": False},
-                "operation_key": {"type": "string"},
-                "fork_from": {"type": ["integer", "string"]},
-            },
-            "required": ["caller", "model"],
-        },
-    },
-    {
-        "name": "interrupt_agent",
-        "description": (
-            "Interrupt the current running turn of an agent by numeric alias or UUID string, "
-            "optionally delivering a message. If the turn cannot be interrupted, the message is queued. "
-            "Fails with candidate UUIDs if a numeric alias matches multiple agents."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "agent": {"type": ["integer", "string"]},
-                "message": {"type": "string"},
-                "operation_key": {"type": "string"},
-            },
-            "required": ["agent"],
-        },
-    },
     {
         "name": "set_steps",
         "description": (
@@ -300,7 +235,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
-                "caller": _CALLER_SCHEMA,
+                "caller": CALLER_AGENT_SCHEMA,
                 "goal": {
                     "type": "string",
                     "minLength": 1,

@@ -129,7 +129,7 @@ class MemoryBackend:
         self.hub = hub
         self.directory_reads: list[tuple[AgentDirectoryQuery, str | None]] = []
         self.subs: list[dict[str, object]] = []
-        self.spawned: list[tuple[dict[str, object], str]] = []
+        self.peer_calls: list[tuple[str, dict[str, object]]] = []
         self.agents_by_uuid: dict[str, dict[str, object]] = {}
         self.labels: dict[str, str] = {}
         self.questions: dict[int, dict[str, object]] = {}
@@ -373,43 +373,8 @@ class MemoryBackend:
             total=1,
         )
 
-    async def send_message(
-        self,
-        to: int | str,
-        content: str,
-        *,
-        from_agent_uuid: str,
-        operation_key: str | None = None,
-    ) -> dict[str, object]:
-        return {
-            "to": to,
-            "content": content,
-            "from_agent_uuid": from_agent_uuid,
-            "operation_key": operation_key,
-        }
-
-    async def spawn_agent(self, params: Mapping[str, object], *, spawner: str) -> dict[str, object]:
-        self.spawned.append((dict(params), spawner))
-        return {
-            "alias": 406,
-            "model": params.get("model"),
-            "harness": params.get("harness", "antigravity"),
-            "fork_from": params.get("fork_from"),
-        }
-
-    async def interrupt_agent(
-        self,
-        target: int | str,
-        *,
-        message: str | None = None,
-        operation_key: str | None = None,
-    ) -> dict[str, object]:
-        return {
-            "agent": target,
-            "interrupted": True,
-            "message": message,
-            "operation_key": operation_key,
-        }
+    def record_peer_call(self, name: str, fields: dict[str, object]) -> None:
+        self.peer_calls.append((name, dict(fields)))
 
     async def create_subscription(
         self,

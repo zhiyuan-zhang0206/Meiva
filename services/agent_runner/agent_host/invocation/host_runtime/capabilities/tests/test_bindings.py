@@ -5,13 +5,17 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from base.agents.incarnation.host_capability_wire import ReserveScheduleCall, SendFromSchedule
 from base.agents.incarnation.host_sdk import (
+    InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
+    SendToAgent,
+    SpawnAgent,
 )
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
@@ -19,7 +23,13 @@ from base.api_contracts.peer_capability import (
     GetLastMessageQuery,
     GetStatusQuery,
     HostListResult,
+    InterruptAgentQuery,
+    InterruptAgentResult,
     ListMachinesQuery,
+    SendMessageQuery,
+    SendMessageResult,
+    SpawnAgentQuery,
+    SpawnAgentResult,
 )
 from base.api_contracts.schedule_capability import (
     CreateScheduleQuery,
@@ -32,8 +42,16 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities impor
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
+    McpBinding,
+    OperationBinding,
+    OperationTable,
     mcp_tools,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
+    ExternalCaller,
+    HostCapabilityService,
+)
+from services.agent_runner.external_mcp.protocol import McpToolContext
 
 from .service_fixture import ROOT, capability_host
 
@@ -48,6 +66,9 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "get_status",
         "get_last_message",
         "list_machines",
+        "send_message",
+        "spawn_agent",
+        "interrupt_agent",
         "create_schedule",
         "manage_schedule",
         "list_schedules",
@@ -67,6 +88,9 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
         "list_agents",
         "get_status",
         "get_last_message",
+        "send_message",
+        "spawn_agent",
+        "interrupt_agent",
         "create_schedule",
         "manage_schedule",
         "list_schedules",
@@ -85,18 +109,31 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
     }
 
 
-def test_peer_read_rows_use_agent_grants_and_schedule_rows_the_process_principal() -> None:
+def test_peer_rows_use_agent_grants_and_schedule_rows_the_process_principal() -> None:
     by_key = {operation.key: operation for operation in OPERATIONS}
     assert by_key["list_machines"].sdk is None and by_key["list_machines"].mcp is not None
-    for key, request, grant in (
-        ("get_status", ReadAgentStatus(target=ROOT), "agents.get_status"),
-        ("get_last_message", ReadAgentLastMessage(target=ROOT), "agents.get_last_message"),
+    for key, request, grant, recheck in (
+        ("get_status", ReadAgentStatus(target=ROOT), "agents.get_status", True),
+        ("get_last_message", ReadAgentLastMessage(target=ROOT), "agents.get_last_message", True),
+        (
+            "send_message",
+            SendToAgent(target=ROOT, operation_key="op", content="hi"),
+            "agents.send_message",
+            False,
+        ),
+        ("spawn_agent", SpawnAgent(model="m"), "agents.spawn", False),
+        (
+            "interrupt_agent",
+            InterruptAgent(target=ROOT, message="stop"),
+            "agents.interrupt",
+            False,
+        ),
     ):
         binding = by_key[key].sdk
         assert binding is not None
         assert binding.principal == "agent"
         assert binding.grant(request) == grant
-        assert binding.recheck_active is True
+        assert binding.recheck_active is recheck
         assert binding.grant_before_service is True
     for key in ("schedule_reserve", "schedule_send"):
         operation = by_key[key]
@@ -143,6 +180,9 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
         "get_status",
         "get_last_message",
         "list_machines",
+        "send_message",
+        "spawn_agent",
+        "interrupt_agent",
         "create_schedule",
         "manage_schedule",
         "list_schedules",
@@ -163,6 +203,9 @@ def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
     assert bound["get_status"][1].result is AgentStatusRow
     assert bound["get_last_message"][1].result is AgentMessageRow
     assert bound["list_machines"][1].result is HostListResult
+    assert bound["send_message"][1].result is SendMessageResult
+    assert bound["spawn_agent"][1].result is SpawnAgentResult
+    assert bound["interrupt_agent"][1].result is InterruptAgentResult
     create_input = _OBJ.validate_python(descriptors["create_schedule"]["inputSchema"])
     assert set(_STRS.validate_python(create_input["required"])) >= {
         "name",
@@ -194,6 +237,9 @@ def test_mcp_caller_rules_match_the_generated_schemas() -> None:
         "get_status": "none",
         "get_last_message": "none",
         "list_machines": "none",
+        "send_message": "required",
+        "spawn_agent": "required",
+        "interrupt_agent": "none",
         "create_schedule": "optional",
         "manage_schedule": "none",
         "list_schedules": "none",
@@ -211,6 +257,49 @@ def test_mcp_caller_rules_match_the_generated_schemas() -> None:
         assert ("caller" in required) == (binding.caller == "required"), operation.key
         if binding.caller == "none":
             assert "caller" not in properties, operation.key
+
+
+def test_operation_table_rejects_mcp_caller_rule_drift() -> None:
+    async def never(
+        _service: HostCapabilityService, _query: BaseModel, _caller: ExternalCaller
+    ) -> BaseModel:
+        raise AssertionError("a drifted binding must not dispatch")
+
+    drifted = (
+        (McpBinding(GetStatusQuery, AgentStatusRow, never, caller="required"), "requires a caller"),
+        (McpBinding(SendMessageQuery, AgentStatusRow, never, caller="none"), "takes no caller"),
+        (
+            McpBinding(CreateScheduleQuery, AgentStatusRow, never, caller="required"),
+            "requires a caller",
+        ),
+        (
+            McpBinding(SendMessageQuery, AgentStatusRow, never, caller="optional"),
+            "non-required caller",
+        ),
+    )
+    for binding, message in drifted:
+        with pytest.raises(ValueError, match=message):
+            _ = OperationTable((OperationBinding(key="drift", description="drift", mcp=binding),))
+
+
+async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    tools = {tool.name: tool for tool in mcp_tools(host.service)}
+    seen: list[str] = []
+
+    async def refuse(raw: str) -> str:
+        seen.append(raw)
+        raise ValueError("caller refused")
+
+    context = McpToolContext(principal=None, require_caller=refuse)
+    status = await tools["get_status"].call({"agent": 405}, context)
+    assert status["status"] == "idling"
+    assert seen == []
+    with pytest.raises(ValueError, match="caller refused"):
+        _ = await tools["send_message"].call(
+            {"caller": str(ROOT), "to": 405, "content": "hi"}, context
+        )
+    assert seen == [str(ROOT)]
 
 
 @pytest.mark.parametrize(
@@ -314,6 +403,49 @@ def test_mcp_caller_rules_match_the_generated_schemas() -> None:
         (GetLastMessageQuery, {"agent": 405, "extra": True}),
         (ListMachinesQuery, {"agent": 405}),
         (ListMachinesQuery, {"extra": True}),
+        (SendMessageQuery, {}),
+        (SendMessageQuery, {"to": 405, "content": "hi"}),
+        (SendMessageQuery, {"caller": "", "to": 405, "content": "hi"}),
+        (SendMessageQuery, {"caller": None, "to": 405, "content": "hi"}),
+        (SendMessageQuery, {"caller": ROOT, "to": 405}),
+        (SendMessageQuery, {"caller": ROOT, "to": "   ", "content": "hi"}),
+        (SendMessageQuery, {"caller": ROOT, "to": True, "content": "hi"}),
+        (SendMessageQuery, {"caller": ROOT, "to": 0, "content": "hi"}),
+        (SendMessageQuery, {"caller": ROOT, "to": 2**63, "content": "hi"}),
+        (SendMessageQuery, {"caller": ROOT, "to": 405.0, "content": "hi"}),
+        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": ""}),
+        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "   "}),
+        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "hi", "operation_key": 1}),
+        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "hi", "extra": True}),
+        (SpawnAgentQuery, {}),
+        (SpawnAgentQuery, {"model": "m"}),
+        (SpawnAgentQuery, {"caller": "", "model": "m"}),
+        (SpawnAgentQuery, {"caller": ROOT}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "   "}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": 1}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "harness": "bogus"}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "harness": 3}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "prompt": ""}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "prompt": "x" * 16_385}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "label": ""}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "label": "x" * 257}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "reasoning_effort": 1}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "machine": 1}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "display_to_user": "false"}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "operation_key": ""}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "operation_key": "x" * 257}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": "   "}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": True}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": 0}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": 2**63}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": 405.0}),
+        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "extra": True}),
+        (InterruptAgentQuery, {}),
+        (InterruptAgentQuery, {"agent": "   "}),
+        (InterruptAgentQuery, {"agent": True}),
+        (InterruptAgentQuery, {"agent": 405, "message": 1}),
+        (InterruptAgentQuery, {"agent": 405, "operation_key": 1}),
+        (InterruptAgentQuery, {"agent": 405, "extra": True}),
     ],
 )
 def test_mcp_queries_fail_fast_on_invalid_arguments(
@@ -327,6 +459,9 @@ def test_mcp_queries_fail_fast_on_invalid_arguments(
         | GetStatusQuery
         | GetLastMessageQuery
         | ListMachinesQuery
+        | SendMessageQuery
+        | SpawnAgentQuery
+        | InterruptAgentQuery
     ],
     args: dict[str, object],
 ) -> None:
@@ -358,6 +493,21 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
     last = GetLastMessageQuery.model_validate({"agent": "0190a000-0000-7000-8000-000000000001"})
     assert last.agent == "0190a000-0000-7000-8000-000000000001"
     assert ListMachinesQuery.model_validate({}).model_dump() == {}
+    sent = SendMessageQuery.model_validate({"caller": "u-1", "to": " 405 ", "content": " hi "})
+    assert (sent.caller, sent.to, sent.content) == ("u-1", "405", " hi ")
+    spawned = SpawnAgentQuery.model_validate(
+        {
+            "caller": "u-1",
+            "model": "m",
+            "harness": "codex",
+            "fork_from": " 0190a000-0000-7000-8000-000000000001 ",
+            "display_to_user": True,
+        }
+    )
+    assert spawned.harness is Harness.CODEX
+    assert spawned.fork_from == "0190a000-0000-7000-8000-000000000001"
+    interrupted = InterruptAgentQuery.model_validate({"agent": 405, "message": "  "})
+    assert interrupted.message == "  "
 
 
 @pytest.mark.parametrize(
@@ -385,6 +535,69 @@ def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
     assert last.model_dump(mode="json") == {
         "action": "agent_last_message",
         "target": str(ROOT),
+    }
+
+
+@pytest.mark.parametrize(
+    ("model", "args"),
+    [
+        (SendToAgent, {"action": "send", "target": True, "operation_key": "k", "content": "x"}),
+        (SendToAgent, {"action": "send", "target": "405", "operation_key": "k", "content": "x"}),
+        (SendToAgent, {"action": "send", "target": 405, "operation_key": "k"}),
+        (SendToAgent, {"action": "send", "target": 405, "content": "x"}),
+        (
+            SendToAgent,
+            {"action": "send", "target": 405, "operation_key": "k", "content": "x", "extra": True},
+        ),
+        (SpawnAgent, {"action": "spawn"}),
+        (SpawnAgent, {"action": "spawn", "model": "   "}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "harness": "bogus"}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "prompt": ""}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "label": "x" * 257}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "display_to_user": "false"}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "extra": True}),
+        (InterruptAgent, {"action": "agent_interrupt", "target": 405}),
+        (InterruptAgent, {"action": "agent_interrupt", "target": 405, "message": "   "}),
+        (InterruptAgent, {"action": "agent_interrupt", "target": True, "message": "stop"}),
+        (
+            InterruptAgent,
+            {"action": "agent_interrupt", "target": 405, "message": "stop", "extra": True},
+        ),
+    ],
+)
+def test_sdk_peer_effect_requests_fail_fast_on_invalid_wire_arguments(
+    model: type[SendToAgent | SpawnAgent | InterruptAgent], args: dict[str, object]
+) -> None:
+    with pytest.raises(ValidationError):
+        _ = model.model_validate(args)
+
+
+def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
+    send = SendToAgent(target=405, operation_key="op-1", content="hi")
+    spawn = SpawnAgent(model="m", harness=Harness.CODEX)
+    interrupt = InterruptAgent(target=405, message="stop")
+    assert send.model_dump(mode="json") == {
+        "action": "send",
+        "target": 405,
+        "operation_key": "op-1",
+        "content": "hi",
+    }
+    assert spawn.model_dump(mode="json") == {
+        "action": "spawn",
+        "operation_key": None,
+        "prompt": None,
+        "label": None,
+        "harness": "codex",
+        "model": "m",
+        "reasoning_effort": None,
+        "machine": None,
+        "display_to_user": False,
+    }
+    assert interrupt.model_dump(mode="json") == {
+        "action": "agent_interrupt",
+        "target": 405,
+        "message": "stop",
+        "operation_key": None,
     }
 
 

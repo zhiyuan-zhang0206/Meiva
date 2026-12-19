@@ -23,7 +23,13 @@ from base.api_contracts.peer_capability import (
     GetStatusQuery,
     HostListResult,
     HostRow,
+    InterruptAgentQuery,
+    InterruptAgentResult,
     ListMachinesQuery,
+    SendMessageQuery,
+    SendMessageResult,
+    SpawnAgentQuery,
+    SpawnAgentResult,
 )
 from base.api_contracts.schedule_capability import (
     CapabilityScheduleActionRow,
@@ -41,6 +47,8 @@ class CapabilityFake(Protocol):
     async def directory_reply(
         self, query: AgentDirectoryQuery, context: McpToolContext
     ) -> AgentDirectoryPage[int]: ...
+
+    def record_peer_call(self, name: str, fields: dict[str, object]) -> None: ...
 
 
 _SCHEDULE = CapabilityScheduleRow(
@@ -127,6 +135,42 @@ async def _get_last_message(
     return AgentMessageRow(uuid="u-405", alias=405, label="Lead", text="ok")
 
 
+async def _send_message(
+    backend: CapabilityFake, query: SendMessageQuery, context: McpToolContext
+) -> SendMessageResult:
+    caller = await context.require_caller(query.caller)
+    fields = query.model_dump(mode="json", exclude_defaults=True)
+    fields["caller"] = caller
+    backend.record_peer_call("send_message", fields)
+    return SendMessageResult(uuid="u-405", alias=405, label="Lead", delivered=True, inbox_id=1)
+
+
+async def _spawn_agent(
+    backend: CapabilityFake, query: SpawnAgentQuery, context: McpToolContext
+) -> SpawnAgentResult:
+    caller = await context.require_caller(query.caller)
+    fields = query.model_dump(mode="json", exclude_defaults=True)
+    fields["caller"] = caller
+    backend.record_peer_call("spawn_agent", fields)
+    return SpawnAgentResult(
+        alias=406,
+        uuid="u-406",
+        harness="antigravity" if query.harness is None else query.harness.value,
+        model=query.model,
+        machine="mini",
+        fork_from=query.fork_from,
+    )
+
+
+async def _interrupt_agent(
+    backend: CapabilityFake, query: InterruptAgentQuery, _context: McpToolContext
+) -> InterruptAgentResult:
+    backend.record_peer_call(
+        "interrupt_agent", query.model_dump(mode="json", exclude_defaults=True)
+    )
+    return InterruptAgentResult(uuid="u-405", alias=405, label="Lead", interrupted=True, inbox_id=1)
+
+
 async def _list_machines(_query: ListMachinesQuery, _context: McpToolContext) -> HostListResult:
     return HostListResult(
         machines=(
@@ -169,6 +213,27 @@ def capability_tools(backend: CapabilityFake) -> tuple[McpTool, ...]:
             ListMachinesQuery,
             HostListResult,
             _list_machines,
+        ),
+        McpTool.bind(
+            "send_message",
+            "Fixture agent-to-agent message send",
+            SendMessageQuery,
+            SendMessageResult,
+            lambda query, context: _send_message(backend, query, context),
+        ),
+        McpTool.bind(
+            "spawn_agent",
+            "Fixture spawn",
+            SpawnAgentQuery,
+            SpawnAgentResult,
+            lambda query, context: _spawn_agent(backend, query, context),
+        ),
+        McpTool.bind(
+            "interrupt_agent",
+            "Fixture interrupt",
+            InterruptAgentQuery,
+            InterruptAgentResult,
+            lambda query, context: _interrupt_agent(backend, query, context),
         ),
         McpTool.bind(
             "list_schedules",

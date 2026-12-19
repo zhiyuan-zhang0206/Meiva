@@ -155,10 +155,8 @@ def _assert_caller_name_schema(tools: dict[str, dict[str, object]]) -> None:
         assert ("caller" in _REQUIRED_NAMES.validate_python(schema.get("required", []))) == (
             name in identity_tools
         )
-    caller = OBJ.validate_python(
-        OBJ.validate_python(tools["send_message"]["inputSchema"])["properties"]
-    )
-    assert "register_agent" in str(caller["caller"])
+    schema = OBJ.validate_python(tools["send_message"]["inputSchema"])
+    assert "register_agent" in str(schema)
 
 
 def _assert_set_steps_schema(tools: dict[str, dict[str, object]]) -> None:
@@ -201,8 +199,8 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
         spawn_args = {"model": "gemini-4-hydrogen", "fork_from": 405}
         unbound = await call_tool(client, 4, "spawn_agent", spawn_args, session_hdrs)
         assert unbound["isError"] is True
-        assert "register_agent" in str(unbound)
-        assert backend.spawned == []
+        assert "caller" in str(unbound)
+        assert backend.peer_calls == []
         claimed = await call_tool(
             client,
             5,
@@ -211,7 +209,6 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             session_hdrs,
         )
         assert claimed["isError"] is False
-        caller_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
         spawned = await call_tool(
             client,
             6,
@@ -220,7 +217,10 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             session_hdrs,
         )
         assert spawned["isError"] is False
-        assert backend.spawned == [(spawn_args, caller_uuid)]
+        assert OBJ.validate_python(spawned["structuredContent"])["alias"] == 406
+        assert backend.peer_calls == [
+            ("spawn_agent", {"caller": "u-1", "model": "gemini-4-hydrogen", "fork_from": 405})
+        ]
 
 
 async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
@@ -476,8 +476,17 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             session_hdrs,
         )
         sent_data = OBJ.validate_python(sent_res["structuredContent"])
-        assert sent_data["to"] == 405
-        assert sent_data["from_agent_uuid"] == claimed_uuid
+        assert (
+            sent_data["uuid"],
+            sent_data["alias"],
+            sent_data["label"],
+            sent_data["delivered"],
+            sent_data["inbox_id"],
+        ) == ("u-405", 405, "Lead", True, 1)
+        assert backend.peer_calls[-1] == (
+            "send_message",
+            {"caller": claimed_uuid, "to": 405, "content": "ping", "operation_key": "msg-1"},
+        )
 
         interrupted = await call_tool(
             client,
@@ -486,9 +495,16 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             {"agent": 405, "message": "Stop and re-read spec", "operation_key": "int-1"},
             hdrs,
         )
-        assert (
-            OBJ.validate_python(interrupted["structuredContent"])["message"]
-            == "Stop and re-read spec"
+        assert OBJ.validate_python(interrupted["structuredContent"]) == {
+            "uuid": "u-405",
+            "alias": 405,
+            "label": "Lead",
+            "interrupted": True,
+            "inbox_id": 1,
+        }
+        assert backend.peer_calls[-1] == (
+            "interrupt_agent",
+            {"agent": 405, "message": "Stop and re-read spec", "operation_key": "int-1"},
         )
 
 

@@ -10,16 +10,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Connection
 from threading import Lock
+from typing import assert_never
 from uuid import UUID
 
+from base.agents.inbox.host_write import InboundRequest, OperationKey
 from base.agents.incarnation.host_sdk import (
+    AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
     HostAgentCall,
     HostAgentResult,
+    InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
+    SpawnAgent,
 )
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.status import LiveHostPeerObservation, LiveHostState
 from base.cluster.authority.tests.hosting_fixture import record_hosts
@@ -46,12 +52,17 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScriptLaunch,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostScopeCheck,
+    HostTurnRecord,
+    HostTurnStatus,
+)
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 ROOT = UUID("0190a000-0000-7000-8000-000000000001")
 CHILD = UUID("0190a000-0000-7000-8000-000000000002")
 GRANDCHILD = UUID("0190a000-0000-7000-8000-000000000003")
+REMOTE = UUID("0190a000-0000-7000-8000-000000000004")
 ALIASES = {ROOT: 405, CHILD: 406, GRANDCHILD: 407}
 
 
@@ -60,14 +71,18 @@ class RecordedAgents:
     ambiguous: set[int] = field(default_factory=set[int])
 
     def resolve(self, target: int | str) -> UUID | None:
-        if isinstance(target, int):
-            if target in self.ambiguous:
-                raise AmbiguousAgentAliasError(target, (str(ROOT), str(CHILD)))
-            return next((agent for agent, alias in ALIASES.items() if alias == target), None)
-        try:
-            return UUID(target)
-        except ValueError:
-            return None
+        if isinstance(target, str):
+            try:
+                parsed = UUID(target)
+            except ValueError:
+                if not target.strip().isdigit():
+                    return None
+                target = int(target)
+            else:
+                return parsed if parsed in ALIASES else None
+        if target in self.ambiguous:
+            raise AmbiguousAgentAliasError(target, (str(ROOT), str(CHILD)))
+        return next((agent for agent, alias in ALIASES.items() if alias == target), None)
 
 
 @dataclass
@@ -128,16 +143,80 @@ class _NoWake:
 @dataclass
 class RecordedTurns:
     replies: dict[UUID, str | None] = field(default_factory=dict[UUID, str | None])
+    interrupts: list[tuple[InboundRequest, int | None]] = field(
+        default_factory=list[tuple[InboundRequest, int | None]]
+    )
+    stopped_inbox: int | None = None
+    interrupted: bool = True
+    signaled: list[UUID] = field(default_factory=list[UUID])
+    canceled: list[tuple[UUID, int]] = field(default_factory=list[tuple[UUID, int]])
+    cancel_records: dict[tuple[UUID, int], HostTurnRecord] = field(
+        default_factory=dict[tuple[UUID, int], HostTurnRecord]
+    )
 
     async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
         del authorize
         return self.replies.get(agent)
+
+    def interrupt_with_reason(
+        self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
+    ) -> tuple[bool, HostTurnRecord | None]:
+        del authorize
+        self.interrupts.append((request, selected))
+        record = (
+            None
+            if self.stopped_inbox is None
+            else HostTurnRecord(
+                inbox_id=self.stopped_inbox,
+                inbox_operation_id=f"op-{self.stopped_inbox}",
+                receipt_digest="digest",
+                status=HostTurnStatus.RUNNING,
+            )
+        )
+        return self.interrupted, record
+
+    def signal_cancel(self, agent: UUID, record: HostTurnRecord) -> None:
+        del record
+        self.signaled.append(agent)
+
+    def request_cancel(self, agent: UUID, inbox_id: int) -> HostTurnRecord:
+        self.canceled.append((agent, inbox_id))
+        return self.cancel_records.get(
+            (agent, inbox_id),
+            HostTurnRecord(
+                inbox_id=inbox_id,
+                inbox_operation_id=f"op-{inbox_id}",
+                receipt_digest="digest",
+                status=HostTurnStatus.RUNNING,
+            ),
+        )
+
+
+def _no_claim(_conn: Connection) -> None:
+    return None
+
+
+def _claim(authorize_source: Callable[[Connection], None]) -> None:
+    connection = sqlite3.connect(":memory:")
+    try:
+        authorize_source(connection)
+    finally:
+        connection.close()
 
 
 @dataclass
 class RecordedCalls:
     status: AgentRunStatus | Exception = "idling"
     last_message: str | Exception | None = None
+    interrupted: bool = True
+    interrupt_exception: Exception | None = None
+    spawn_alias: int = 601
+    spawned_remote: list[tuple[UUID, int | None, str, SpawnAgent]] = field(
+        default_factory=list[tuple[UUID, int | None, str, SpawnAgent]]
+    )
+    spawned_external: list[tuple[UUID, str, SpawnAgent]] = field(
+        default_factory=list[tuple[UUID, str, SpawnAgent]]
+    )
     requests: list[tuple[UUID | None, UUID, HostAgentCall]] = field(
         default_factory=list[tuple[UUID | None, UUID, HostAgentCall]]
     )
@@ -147,13 +226,9 @@ class RecordedCalls:
         source: UUID | None,
         target: UUID,
         request: HostAgentCall,
-        authorize_source: Callable[[Connection], None],
+        authorize_source: Callable[[Connection], None] = _no_claim,
     ) -> HostAgentResult:
-        connection = sqlite3.connect(":memory:")
-        try:
-            authorize_source(connection)
-        finally:
-            connection.close()
+        _claim(authorize_source)
         self.requests.append((source, target, request))
         if isinstance(request, ReadAgentStatus):
             if isinstance(self.status, Exception):
@@ -163,7 +238,145 @@ class RecordedCalls:
             if isinstance(self.last_message, Exception):
                 raise self.last_message
             return AgentLastMessageRead(text=self.last_message)
-        raise AssertionError(f"Unexpected peer read request: {type(request).__name__}")
+        if isinstance(request, InterruptAgent):
+            if self.interrupt_exception is not None:
+                raise self.interrupt_exception
+            return AgentInterruptResult(interrupted=self.interrupted)
+        assert_never(request)
+
+    async def spawn_remote(
+        self,
+        source: UUID,
+        source_alias: int | None,
+        target_host: str,
+        request: SpawnAgent,
+        authorize_source: Callable[[Connection], None],
+    ) -> int:
+        _claim(authorize_source)
+        self.spawned_remote.append((source, source_alias, target_host, request))
+        return self.spawn_alias
+
+    async def spawn_remote_external(
+        self, spawner: UUID, target_host: str, request: SpawnAgent
+    ) -> int:
+        self.spawned_external.append((spawner, target_host, request))
+        return self.spawn_alias
+
+
+def _default_external_child() -> UUID:
+    return UUID("0190a000-0000-7000-8000-000000000777")
+
+
+@dataclass
+class RecordedBirths:
+    machines: dict[str | None, str] = field(default_factory=dict[str | None, str])
+    local_alias: int = 501
+    external_alias: int = 502
+    external_child: UUID = field(default_factory=_default_external_child)
+    lookup_aliases: dict[int, UUID] = field(default_factory=dict[int, UUID])
+    authorize_remote_exception: Exception | None = None
+    children: list[tuple[UUID, SpawnAgent]] = field(default_factory=list[tuple[UUID, SpawnAgent]])
+    remote_authorized: list[tuple[UUID, SpawnAgent]] = field(
+        default_factory=list[tuple[UUID, SpawnAgent]]
+    )
+    external_children: list[tuple[UUID | None, SpawnAgent, UUID]] = field(
+        default_factory=list[tuple[UUID | None, SpawnAgent, UUID]]
+    )
+
+    def resolve_host(self, target: str | None) -> str:
+        if target is None:
+            return self.machines.get(None, "mini")
+        host = self.machines.get(target)
+        if host is None:
+            raise ValueError(f"Unknown target host: {target}")
+        return host
+
+    async def create_child(
+        self,
+        parent: UUID,
+        request: SpawnAgent,
+        scope: Callable[[], AbstractContextManager[None]],
+    ) -> int:
+        with scope():
+            self.children.append((parent, request))
+        return self.local_alias
+
+    def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str:
+        self.remote_authorized.append((parent, request))
+        if self.authorize_remote_exception is not None:
+            raise self.authorize_remote_exception
+        return self.resolve_host(request.machine)
+
+    async def create_external_child(
+        self, parent: UUID | None, request: SpawnAgent, *, spawner: UUID
+    ) -> tuple[int, UUID]:
+        self.external_children.append((parent, request, spawner))
+        self.lookup_aliases[self.external_alias] = self.external_child
+        return self.external_alias, self.external_child
+
+    def lookup(self, alias: int) -> UUID | None:
+        return self.lookup_aliases.get(alias)
+
+
+@dataclass
+class RecordedDelivery:
+    enqueued: list[tuple[UUID, UUID, OperationKey, str, str]] = field(
+        default_factory=list[tuple[UUID, UUID, OperationKey, str, str]]
+    )
+
+    def enqueue(
+        self,
+        source: UUID,
+        target: UUID,
+        operation_key: OperationKey,
+        content: str,
+        *,
+        kind: str = "message",
+        payload_json: str | None = None,
+        authorize_source: Callable[[Connection], None] | None = None,
+    ) -> object:
+        del payload_json
+        if authorize_source is not None:
+            _claim(authorize_source)
+        self.enqueued.append((source, target, operation_key, content, kind))
+        return None
+
+
+@dataclass
+class RecordedHostDeliver:
+    calls: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
+    inbox_id: int | None = 77
+
+    async def __call__(
+        self,
+        *,
+        target_node: str,
+        target_agent: UUID,
+        sender_principal: str,
+        operation_key: str,
+        content: str,
+        kind: str = "chat",
+        payload_json: str | None = None,
+    ) -> dict[str, object]:
+        self.calls.append(
+            {
+                "target_node": target_node,
+                "target_agent": target_agent,
+                "sender_principal": sender_principal,
+                "operation_key": operation_key,
+                "content": content,
+                "kind": kind,
+                "payload_json": payload_json,
+            }
+        )
+        result: dict[str, object] = {"delivered": True, "host": target_node}
+        if self.inbox_id is not None:
+            result["inbox_id"] = self.inbox_id
+        return result
+
+
+def _default_uuid() -> UUID:
+    return UUID("0190a000-0000-7000-8000-000000000900")
 
 
 @dataclass
@@ -181,8 +394,12 @@ class RecordedPeer:
     attached: dict[UUID, AttachedRunStatus] = field(default_factory=dict[UUID, AttachedRunStatus])
     turns: RecordedTurns = field(default_factory=RecordedTurns)
     calls: RecordedCalls | None = None
+    births: RecordedBirths | None = None
+    delivery: RecordedDelivery | None = None
+    host_deliver: RecordedHostDeliver | None = None
     peer_status: RecordedPeerStatus | None = None
     available_harnesses: tuple[str, ...] = ("meiva",)
+    allocate_uuid: Callable[[], UUID] = _default_uuid
 
     def read_running(self, agent: UUID) -> int | None:
         return self.running.get(agent)
@@ -227,19 +444,26 @@ def capability_host(
             2.0,
             Lock(),
         ),
-        lambda _principal, _agent: False,
+        lambda _principal, _agent: True,
         _NoWake(),
     )
+    for agent in (ROOT, CHILD):
+        (agents_dir / str(agent)).mkdir(parents=True, exist_ok=True)
+        writes.activate(agent)
     record_hosts(db, "mini", (ROOT, "mini"), (CHILD, "mini"), (GRANDCHILD, "air"))
     peer = RecordedPeer() if peer is None else peer
     access = PeerAccess(
         writes=writes,
         turns=peer.turns,
+        births=peer.births,
+        delivery=peer.delivery,
         calls=peer.calls,
+        host_deliver=peer.host_deliver,
         read_running=peer.read_running,
         read_attached=peer.read_attached,
         peer_status=peer.peer_status,
         available_harnesses=peer.available_harnesses,
+        allocate_uuid=peer.allocate_uuid,
     )
 
     def open_db(*, read_only: bool = False) -> AbstractContextManager[Connection]:
@@ -258,7 +482,7 @@ def capability_host(
             CHILD: ManagedBirthFacts(receipt="a" * 64, parent=ROOT, alias=406, label="lead"),
             GRANDCHILD: ManagedBirthFacts(receipt="b" * 64, parent=CHILD, alias=407),
         },
-        local_agents={ROOT, CHILD},
+        provider_roster={ROOT: Harness.MEIVA, CHILD: Harness.CLAUDE_CODE},
         directory_labels=DirectoryLabels(dict.fromkeys, dict),
         peer=access,
         send_schedule_message=sink.from_node if with_sender else None,

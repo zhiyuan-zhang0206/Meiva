@@ -21,11 +21,14 @@ from base.agents.incarnation.host_sdk import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
+    InterruptAgent,
     ReadAgentDirectory,
     ReadAgentLastMessage,
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
+    SendToAgent,
+    SpawnAgent,
 )
 
 from .bindings import (
@@ -44,8 +47,11 @@ type CapabilitySDKRequest = (
     | ReadAgentDirectory
     | ReadAgentLastMessage
     | ReadAgentStatus
+    | InterruptAgent
     | ReadScheduleDirectory
     | ReadScheduleDetails
+    | SendToAgent
+    | SpawnAgent
 )
 
 SDK_BINDINGS: dict[type[BaseModel], OperationBinding] = {
@@ -125,7 +131,10 @@ async def dispatch(
     admitted = _admit(binding, service, caller, request)
     if isinstance(admitted, HostSDKRefusal):
         return admitted
-    await asyncio.to_thread(admitted.caller.require_active)
+    # `spawn_agent` checks the caller inside its birth scope, preserving its
+    # `unauthorized` refusal for a handed-off caller.
+    if not isinstance(request, SpawnAgent):
+        await asyncio.to_thread(admitted.caller.require_active)
     result = await admitted.call(request)
     if admitted.recheck_active:
         await asyncio.to_thread(admitted.caller.require_active)

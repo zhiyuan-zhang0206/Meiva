@@ -496,15 +496,15 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
         )
     caller = str(AGENT)
 
-    result = await bridge.send_message(
-        499, "Direct cross-host ping", from_agent_uuid=caller, operation_key="op-direct-1"
+    result = await bridge.capabilities.send_message(
+        499, "Direct cross-host ping", ExternalCaller(caller), operation_key="op-direct-1"
     )
-    assert result == {
-        "delivered": True,
-        "inbox_id": 77,
+    assert result.model_dump(mode="json") == {
         "uuid": str(remote_uuid),
         "alias": 499,
         "label": "RemoteWorker",
+        "delivered": True,
+        "inbox_id": 77,
     }
     assert len(delivered_calls) == 1
     call = delivered_calls[0]
@@ -667,7 +667,9 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
     with pytest.raises(ValueError, match="UUID"):
         _ = await bridge.capabilities.read_peer_status(405, ExternalCaller(None))
     with pytest.raises(ValueError, match="UUID"):
-        _ = await bridge.send_message(405, "hello", from_agent_uuid=caller_uuid)
+        _ = await bridge.capabilities.send_message(
+            405, "hello", ExternalCaller(caller_uuid), operation_key="op-ambiguous"
+        )
     assert (await bridge.capabilities.read_peer_status(peer_uuid, ExternalCaller(None))).uuid == (
         peer_uuid
     )

@@ -2,7 +2,15 @@ from __future__ import annotations
 
 import httpx
 
-from ._fakes import OBJ, TEST_TOKEN, call_tool, init_session, issue_oauth_tokens, make_unit_app
+from ._fakes import (
+    OBJ,
+    TEST_TOKEN,
+    MemoryBackend,
+    call_tool,
+    init_session,
+    issue_oauth_tokens,
+    make_unit_app,
+)
 
 
 async def test_self_scoped_tools_require_caller_name_even_after_claim() -> None:
@@ -109,12 +117,15 @@ async def test_shared_oauth_uses_explicit_conversation_identity() -> None:
         _, access, _, _ = await issue_oauth_tokens(client)
         oauth = {"Authorization": f"Bearer {access}"}
         shared_session = await init_session(client, oauth)
-        await _assert_shared_oauth_senders(client, oauth, shared_session)
+        await _assert_shared_oauth_senders(client, oauth, shared_session, backend)
         assert len(backend.agents_by_uuid) == 3
 
 
 async def _assert_shared_oauth_senders(
-    client: httpx.AsyncClient, oauth: dict[str, str], shared_session: dict[str, str]
+    client: httpx.AsyncClient,
+    oauth: dict[str, str],
+    shared_session: dict[str, str],
+    backend: MemoryBackend,
 ) -> None:
     identities: dict[str, object] = {}
     for name in (
@@ -142,8 +153,10 @@ async def _assert_shared_oauth_senders(
             {"caller": identities[name], "to": 405, "content": name},
             request_headers,
         )
-        assert (
-            OBJ.validate_python(result["structuredContent"])["from_agent_uuid"] == identities[name]
+        assert OBJ.validate_python(result["structuredContent"])["delivered"] is True
+        assert backend.peer_calls[-1] == (
+            "send_message",
+            {"caller": identities[name], "to": 405, "content": name},
         )
 
 

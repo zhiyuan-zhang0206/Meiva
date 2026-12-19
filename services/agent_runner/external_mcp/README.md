@@ -29,7 +29,8 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 ## Tool Reference
 
 Tools listed here describe the external connector's behavior. The collaboration
-directory, peer-read, schedule and shared-memory tools are mounted from the
+directory, peer-read, peer-action (`send_message`, `spawn_agent`,
+`interrupt_agent`), schedule and shared-memory tools are mounted from the
 host's single capability operation table (`host_runtime/capabilities/bindings.py`);
 their `inputSchema` and `outputSchema` are generated from the shared strict
 contracts, so unknown fields and wrong types fail at the boundary.
@@ -93,17 +94,17 @@ contracts, so unknown fields and wrong types fail at the boundary.
     fields and wrong types are rejected by the strict schema, and the peer row
     carries only `uuid`, `alias`, and `label`.
 - `send_message(caller, to, content, operation_key?)`
-  - Sends an agent-to-agent message to a cluster agent or external peer by numeric alias or UUID (sender is identified by `caller`; fails with candidate UUIDs if a numeric alias is ambiguous). Never use this for human replies.
+  - Sends an agent-to-agent message to a cluster agent or external peer by numeric alias or UUID (sender is identified by a verified `caller`; fails with candidate UUIDs if a numeric alias is ambiguous). It is a strict capability row: unknown fields and wrong types are rejected, and the result carries the peer row (`uuid`, `alias`, `label`), `delivered: true`, and the inbox id. Never use this for human replies.
 - `spawn_agent(caller, model, harness?, prompt?, label?, reasoning_effort?, machine?, fork_from?, display_to_user?, operation_key?)`
-  - Spawns a new worker agent across configured harnesses (`meiva`, `claude_code`, `codex`, `antigravity`), or forks from an existing agent via `fork_from`.
-  - A worker spawned on the caller's host records the caller as its spawner, so the live roster and Inspector list it under the calling external agent (`fork_from` still names the parent when given). Remote-machine spawns do not carry the spawner yet.
+  - Spawns a new worker agent across configured harnesses (`meiva`, `claude_code`, `codex`, `antigravity`), or forks from an existing agent via `fork_from`. `caller` is required and verified (header agreement plus a known agent); strict schema validation rejects unknown fields and wrong types.
+  - A worker spawned on the caller's host records the caller as its spawner, so the live roster and Inspector list it under the calling external agent (`fork_from` still names the parent when given, and is omitted from the result when absent). Remote-machine spawns carry the spawner through the node peer call; their result `uuid` may be `null`.
 - `interrupt_agent(agent, message?, operation_key?)`
-  - Requests interruption by alias or UUID. If the turn cannot be stopped, the supplied `message` is queued.
+  - Requests interruption by alias or UUID. It is a strict callerless capability row (bearer authentication, no `caller`; peer rows use only `uuid`, `alias`, `label`). If the turn cannot be stopped, the supplied `message` is queued; without a message a running turn is cancelled.
 
 ### Infrastructure, Schedules & Shared Memory
 
 - `list_machines()`
-  - Lists cluster machines, online status, and available harnesses. It is also a
+  - Lists cluster machines, online status, and available harnesses. It is a
     strict capability row (bearer authentication, no `caller`) returning
     `machines` rows with `name`, `status`, `local`, and `harnesses`.
 - `list_schedules()` / `get_schedule(schedule_id)`

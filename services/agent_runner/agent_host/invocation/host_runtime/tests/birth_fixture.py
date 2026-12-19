@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,10 +32,20 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
     prepare_managed_birth,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    recorded_schedule_engine,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NodeConfig,
     PeerConfig,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
+    HostExternalMcpBridge,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
+    AttachedRunStatusReader,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
@@ -69,6 +79,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
 )
+from services.agent_runner.external_mcp import EventHub
 
 CROSS_CHILD_ONE = UUID("0190a000-0000-7000-8000-000000000101")
 CROSS_CHILD_TWO = UUID("0190a000-0000-7000-8000-000000000102")
@@ -84,6 +95,45 @@ class _NoWake:
 
 async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
     return None
+
+
+async def _unavailable_cascade(_cascade: str) -> AttachedRunStatus:
+    return "unavailable"
+
+
+def capability_bridge(
+    *,
+    state_dir: Path,
+    local_node: str,
+    writes: HostLocalWrites,
+    provider_roster: Mapping[UUID, Harness],
+    aliases: LegacyAgentAliases | None,
+    turns: HostTurnExecutor,
+    clock: Callable[[], datetime],
+    allocate_uuid: Callable[[], UUID],
+    birth_service: ManagedBirthService | None = None,
+    agent_calls: AgentPeerCalls | None = None,
+    send_schedule_message: Callable[[UUID, str, str], None] | None = None,
+) -> HostExternalMcpBridge:
+    db = ensure_host_db(state_dir)
+    return HostExternalMcpBridge(
+        host_db_path=db,
+        schedule_engine=recorded_schedule_engine(db, state_dir.parent, clock),
+        default_timezone="UTC",
+        local_node=local_node,
+        darwin=False,
+        clock=clock,
+        allocate_uuid=allocate_uuid,
+        hub=EventHub(clock=clock),
+        writes=writes,
+        provider_roster=provider_roster,
+        aliases=aliases,
+        turns=turns,
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_cascade),
+        birth_service=birth_service,
+        agent_calls=agent_calls,
+        send_schedule_message=send_schedule_message,
+    )
 
 
 def fixture_registry(home: Path) -> HostRegistry:

@@ -15,6 +15,7 @@ from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.host_sdk import ReadSelfTimeline
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.status import SubscriptionAccount
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
@@ -34,6 +35,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.runti
     record_handoff,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
+from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
+    AgentPeerCalls,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import (
     HostSDKServer,
 )
@@ -47,6 +51,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.serve.quota import
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostScopeCheck,
     HostTurnFailure,
     HostTurnInput,
     HostTurnNotSubmittedError,
@@ -56,7 +61,17 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 
+from .birth_fixture import capability_bridge
+
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)
+
+
+async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+    return None
+
+
+async def _no_turn(_turn: HostTurnInput) -> HostTurnResult:
+    raise AssertionError("fixture service runs no turn")
 
 
 class _Wake:
@@ -175,6 +190,29 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
         steps = HostSteps(writes, lambda: _NOW)
         delivery = AgentMessageDelivery(writes)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery, steps=steps)
+        turns = HostTurnExecutor(writes, _no_turn, lambda: _NOW)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={
+                    AGENT: Harness.CLAUDE_CODE,
+                    OTHER_AGENT: Harness.CLAUDE_CODE,
+                },
+                aliases=None,
+                turns=turns,
+                clock=lambda: _NOW,
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000999"),
+                agent_calls=AgentPeerCalls(
+                    writes,
+                    turns,
+                    lambda: "fixture-nonce",
+                    delivery=delivery,
+                    read_attached_status=_no_attached_status,
+                ),
+            )
+        )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         cli = await lifetime.enter_async_context(_caller(path, nested=True))
         outsider = await lifetime.enter_async_context(_caller(path, nested=False))
