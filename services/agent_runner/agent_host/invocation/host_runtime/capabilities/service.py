@@ -2,10 +2,11 @@
 # `HostCapabilityService`: the one owner of the host capabilities an agent reaches whichever
 # transport it speaks. An agent the host runs calls it through the Unix-socket SDK
 # (`HostSDKServer`, adapted by `sdk_routes.py`); an external agent calls it through its `/mcp`
-# tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, searches the
-# shared memory pool through the memory-search sidecar, reads vault notes and reads the birth
-# chain above an agent. The decisions are `decisions.py` and `reads.py`; this shell reads the
-# stores and runs the effects with the handles a root passed in.
+# tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, reserves and sends
+# schedule-process messages, searches the shared memory pool through the memory-search sidecar,
+# reads vault notes and reads the birth chain above an agent. The decisions are `decisions.py`
+# and `reads.py`; this shell reads the stores and runs the effects with the handles a root passed
+# in, and `schedule_process.py` holds the record of a running schedule process.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations
@@ -21,19 +22,24 @@ from uuid import UUID
 
 import httpx
 
+from base.agents.inbox.host_write import NotCurrentHostError, OperationKeyConflictError
 from base.agents.incarnation.host_capability_wire import BornAncestor
 from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
 from base.api_contracts.memory_search import MemorySearchPurpose
+from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
+from base.native_process.ownership import OwnedProcess
 from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScheduleRow,
 )
+from services.agent_runner.agent_host.invocation.host_schedules.store import format_instant
 
 from ..config import ManagedBirthFacts
 from .decisions import ScheduleSpec, schedule_target
 from .directory import DirectoryLabels, collect_agents_page
 from .memory import SemanticMemory, read_memory_note, search_memory, semantic_search
 from .reads import ancestor_path, memory_fetch_count
+from .schedule_process import ScheduleProcess
 from .schedule_rows import new_message_schedule, schedule_wire
 
 
@@ -72,6 +78,7 @@ class HostCapabilityService:
         births: Mapping[UUID, ManagedBirthFacts],
         local_agents: Collection[UUID],
         directory_labels: DirectoryLabels,
+        send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     ) -> None:
         self._open_db = open_db
         self._clock = clock
@@ -84,6 +91,7 @@ class HostCapabilityService:
         self._births = births
         self._local_agents = local_agents
         self._directory_labels = directory_labels
+        self._send_schedule_message = send_schedule_message
 
     async def list_agents(self, query: AgentDirectoryQuery) -> AgentDirectoryPage[int]:
         return await asyncio.to_thread(
@@ -135,15 +143,23 @@ class HostCapabilityService:
             removed=removed,
         )
 
-    def _target_agent(self, target: int | str) -> UUID:
+    # meiva:note
+    # Resolve a target an agent named to the cluster agent it identifies. A non-UUID result is
+    # mapped by the schedule path that asked: creation refuses an external agent, while a
+    # schedule process knows only cluster agents.
+    def _cluster_agent(self, target: int | str, *, invalid: Callable[[object], Exception]) -> UUID:
         resolved = self._routing.resolve_target(target)
-        if resolved is None:
-            raise LookupError(f"Unknown target agent: {target}")
         if not isinstance(resolved, UUID):
-            raise ValueError(  # noqa: TRY004 - a refused request, not a type fault
-                "an external agent cannot be the target of a schedule"
-            )
+            raise invalid(resolved)
         return resolved
+
+    def _target_agent(self, target: int | str) -> UUID:
+        def invalid(resolved: object) -> Exception:
+            if resolved is None:
+                return LookupError(f"Unknown target agent: {target}")
+            return ValueError("an external agent cannot be the target of a schedule")
+
+        return self._cluster_agent(target, invalid=invalid)
 
     async def list_schedules(self, caller: UUID | None) -> list[dict[str, object]]:
         def run() -> list[dict[str, object]]:
@@ -182,6 +198,78 @@ class HostCapabilityService:
                     raise ValueError(
                         f"schedule action must be enable, disable, cancel or run_now: {action!r}"
                     )
+
+        return await asyncio.to_thread(run)
+
+    # meiva:note
+    # A schedule process addresses any cluster agent by its legacy number. An unresolved alias,
+    # or a target that is not an agent of the cluster, is unknown to this host.
+    def _schedule_process_target(self, target: int) -> UUID:
+        return self._cluster_agent(
+            target, invalid=lambda _resolved: LookupError(f"Unknown target agent: {target}")
+        )
+
+    # meiva:note
+    # Reserve the next call ordinal of a schedule process for one target before it sends. The
+    # ordinal belongs to this run: another process or slot cannot use it, and a send must name
+    # the target the ordinal was reserved for.
+    async def reserve_schedule_call(
+        self, process: ScheduleProcess, peer: OwnedProcess, target: int
+    ) -> int:
+        def run() -> int:
+            resolved = self._schedule_process_target(target)
+            with process.lock:
+                ordinal = next(process.ordinals)
+                process.calls[(*peer.birth_key(), ordinal)] = (resolved, None)
+            return ordinal
+
+        return await asyncio.to_thread(run)
+
+    # meiva:note
+    # A schedule process sends as `machine-schedule:<node>` through the host's schedule sink,
+    # keyed by schedule, slot, process birth and call ordinal (a repeated send delivers once).
+    # Returns False when the ordinal was not reserved for this run; a reused ordinal with a
+    # different target or content is an operation conflict.
+    async def send_from_schedule(
+        self,
+        process: ScheduleProcess,
+        peer: OwnedProcess,
+        target: int,
+        ordinal: int,
+        content: str,
+    ) -> bool:
+        def run() -> bool:
+            resolved = self._schedule_process_target(target)
+            send = self._send_schedule_message
+            if send is None:
+                raise NotCurrentHostError("This host cannot deliver schedule messages")
+            birth = peer.birth_key()
+            call = (*birth, ordinal)
+            content_digest = body_digest(content.encode())
+            with process.lock:
+                reserved = process.calls.get(call)
+                if reserved is None:
+                    return False
+                if reserved[0] != resolved or reserved[1] not in {None, content_digest}:
+                    raise OperationKeyConflictError(
+                        "schedule call ordinal identifies another effect"
+                    )
+                process.calls[call] = (resolved, content_digest)
+            key_digest = body_digest(
+                canonical_json(
+                    {
+                        "domain": "meiva.schedule-sdk-send.v2",
+                        "node": self._local_node,
+                        "schedule": process.schedule_id,
+                        "slot": format_instant(process.nominal),
+                        "peer": peer.pid,
+                        "peer_birth": f"{birth[1]}:{birth[2]}",
+                        "ordinal": ordinal,
+                    }
+                )
+            )
+            send(resolved, f"schedule-sdk:{key_digest}", content)
+            return True
 
         return await asyncio.to_thread(run)
 

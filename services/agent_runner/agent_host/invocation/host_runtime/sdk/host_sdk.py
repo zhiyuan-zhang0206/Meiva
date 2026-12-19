@@ -42,12 +42,9 @@ from base.agents.incarnation.host_sdk import (
     ReadSelfTimeline,
     ReleaseShellSession,
     RenewShellSession,
-    ReservedScheduleCall,
-    ReserveScheduleCall,
     RestartQueued,
     RestartSelf,
     SendAccepted,
-    SendFromSchedule,
     SendToAgent,
     SetSteps,
     ShellSessionReleased,
@@ -58,13 +55,11 @@ from base.agents.incarnation.host_sdk import (
 from base.api_contracts.agent_roster import AgentDirectoryRow
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess
 from base.native_process.root_control.client import RootClientError, UnixPeerSocket, peer_pid
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_schedules.store import format_instant
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
@@ -73,14 +68,14 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 
 from ..birth import ManagedBirthService
 from ..capabilities import sdk_routes
-from ..capabilities.bindings import AGENT_DIRECTORY
+from ..capabilities.bindings import AGENT_DIRECTORY, AgentCaller, ScheduleProcessCaller, SdkCaller
+from ..capabilities.schedule_process import ScheduleProcess
 from ..host_db import AmbiguousAgentAliasError
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge
 from ..interactions.host_shells import HostShells, ShellExpiredError, ShellNotFoundError
 from ..interactions.questions import HostQuestions
 from ..interactions.sdk_contracts import (
     LaunchSession,
-    ScheduleProcess,
     UnverifiedCallerError,
     sdk_allowed,
 )
@@ -102,24 +97,11 @@ class ScheduleSlots(Protocol):
     def running_slot(self, pid: int) -> tuple[int, datetime] | None: ...
 
 
-# Queues a message as `machine-schedule:<node>` for a local or remote agent: target, operation
-# key, content.
-type NodeSend = Callable[[UUID, str, str], None]
-
-
 def _can_identify(disabled: tuple[str, ...]) -> bool:
     return all(sdk_allowed(disabled, name) for name in ("self.AGENT_ID", "self.AGENT_UUID"))
 
 
-_DispatchRequest = (
-    IdentifyCaller
-    | ReserveScheduleCall
-    | SendFromSchedule
-    | SendToAgent
-    | AskUser
-    | CloseUserQuestion
-    | SetSteps
-)
+_DispatchRequest = IdentifyCaller | SendToAgent | AskUser | CloseUserQuestion | SetSteps
 
 
 class HostSDKServer:
@@ -135,7 +117,6 @@ class HostSDKServer:
         question_changed: Callable[[UUID], None] | None = None,
         shells: HostShells | None = None,
         steps: HostSteps | None = None,
-        node_send: NodeSend | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
@@ -143,7 +124,6 @@ class HostSDKServer:
         self._writes = writes
         self._delivery = delivery
         self._aliases = aliases
-        self._node_send = node_send
         self._slots: ScheduleSlots | None = None
         self._questions = questions
         self._question_changed = question_changed
@@ -160,6 +140,10 @@ class HostSDKServer:
 
     def register_external_bridge(self, bridge: HostExternalMcpBridge) -> None:
         self._external_bridge = bridge
+
+    def _require_capability_service(self) -> None:
+        if self._external_bridge is None:
+            raise RuntimeError("Schedule authority requires a registered capability service")
 
     def register_peer_calls(self, service: AgentPeerCalls) -> None:
         if self._peer_calls is not None:
@@ -247,9 +231,11 @@ class HostSDKServer:
     def bind_schedules(self, slots: ScheduleSlots) -> None:
         if self._slots is not None:
             raise RuntimeError("Schedule slots are already bound")
+        self._require_capability_service()
         self._slots = slots
 
     def register_schedule_process(self, pid: int, schedule_id: int, nominal: datetime) -> None:
+        self._require_capability_service()
         try:
             process = self._child_identity(pid)
         except psutil.NoSuchProcess:
@@ -328,12 +314,6 @@ class HostSDKServer:
         self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: _DispatchRequest
     ) -> HostSDKResult | HostSDKRefusal:
         if isinstance(launch, ScheduleProcess):
-            if isinstance(request, ReserveScheduleCall):
-                return self._reserve_schedule(launch, peer, request.target)
-            if isinstance(request, SendFromSchedule):
-                return self._send_schedule(launch, peer, request)
-            return HostSDKRefusal(reason="unauthorized")
-        if isinstance(request, (ReserveScheduleCall, SendFromSchedule)):
             return HostSDKRefusal(reason="unauthorized")
         agent = launch.agent
         if isinstance(request, (AskUser, CloseUserQuestion)):
@@ -523,75 +503,26 @@ class HostSDKServer:
     async def _capability(
         self,
         launch: LaunchSession | ScheduleProcess,
+        peer: OwnedProcess,
         request: sdk_routes.CapabilitySDKRequest,
     ) -> HostSDKResult | HostSDKRefusal:
         bridge = self._external_bridge
-        agent = launch.agent if isinstance(launch, LaunchSession) else None
-        require = (
-            partial(self._require_active, launch) if isinstance(launch, LaunchSession) else None
-        )
-        grants = (
-            partial(sdk_allowed, launch.disabled) if isinstance(launch, LaunchSession) else None
-        )
-        return await sdk_routes.dispatch(
-            bridge.capabilities if bridge is not None else None, agent, request, grants, require
-        )
-
-    def _schedule_target(self, launch: ScheduleProcess, alias: int) -> UUID | None:
-        self._require_schedule_slot(launch)
-        if self._external_bridge is not None:
-            target = self._external_bridge.resolve_target(alias)
-            return target if isinstance(target, UUID) else None
-        return self._resolve_cluster_number(alias)
-
-    def _reserve_schedule(
-        self, launch: ScheduleProcess, peer: OwnedProcess, alias: int
-    ) -> ReservedScheduleCall | HostSDKRefusal:
-        target = self._schedule_target(launch, alias)
-        if target is None:
-            return HostSDKRefusal(reason="unknown_alias")
-        with launch.lock:
-            ordinal = next(launch.ordinals)
-            launch.calls[(*peer.birth_key(), ordinal)] = (target, None)
-        return ReservedScheduleCall(ordinal=ordinal)
-
-    # meiva:note
-    # A schedule process messages any agent of the cluster as `machine-schedule:<node>` through
-    # the node outbox, keyed by schedule, slot and call ordinal (a repeated send delivers once).
-    def _send_schedule(
-        self, launch: ScheduleProcess, peer: OwnedProcess, request: SendFromSchedule
-    ) -> SendAccepted | HostSDKRefusal:
-        target = self._schedule_target(launch, request.target)
-        if target is None:
-            return HostSDKRefusal(reason="unknown_alias")
-        if self._node_send is None:
-            raise NotCurrentHostError("This host cannot deliver schedule messages")
-        birth = peer.birth_key()
-        call = (*birth, request.ordinal)
-        content_digest = body_digest(request.content.encode())
-        with launch.lock:
-            reserved = launch.calls.get(call)
-            if reserved is None:
-                return HostSDKRefusal(reason="unauthorized")
-            if reserved[0] != target or reserved[1] not in {None, content_digest}:
-                raise OperationKeyConflictError("schedule call ordinal identifies another effect")
-            launch.calls[call] = (target, content_digest)
-        key_digest = body_digest(
-            canonical_json(
-                {
-                    "domain": "meiva.schedule-sdk-send.v2",
-                    "node": self._writes.node.local_node,
-                    "schedule": launch.schedule_id,
-                    "slot": format_instant(launch.nominal),
-                    "peer": peer.pid,
-                    "peer_birth": f"{birth[1]}:{birth[2]}",
-                    "ordinal": request.ordinal,
-                }
+        caller: SdkCaller
+        if isinstance(launch, LaunchSession):
+            caller = AgentCaller(
+                agent=launch.agent,
+                allowed=partial(sdk_allowed, launch.disabled),
+                require_active=partial(self._require_active, launch),
             )
+        else:
+            caller = ScheduleProcessCaller(
+                process=launch,
+                peer=peer,
+                require_active=partial(self._require_schedule_slot, launch),
+            )
+        return await sdk_routes.dispatch(
+            bridge.capabilities if bridge is not None else None, caller, request
         )
-        self._node_send(target, f"schedule-sdk:{key_digest}", request.content)
-        self._require_schedule_slot(launch)
-        return SendAccepted()
 
     def _require_active(self, launch: LaunchSession) -> None:
         with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
@@ -671,7 +602,7 @@ class HostSDKServer:
         if isinstance(request, (ReadAgentStatus, ReadAgentLastMessage, InterruptAgent)):
             return await self._agent_call(launch, request)
         if sdk_routes.is_capability_request(request):
-            return await self._capability(launch, request)
+            return await self._capability(launch, peer, request)
         return await self._dispatch_with_notification(launch, peer, request)
 
     async def _reply(

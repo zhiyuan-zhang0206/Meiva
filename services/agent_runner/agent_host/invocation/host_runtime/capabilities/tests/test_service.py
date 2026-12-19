@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 
+from base.agents.inbox.host_write import NotCurrentHostError, OperationKeyConflictError
 from base.agents.incarnation.host_capability_wire import BornAncestor
+from base.native_process.ownership import OwnedProcess
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.decisions import (
     ScheduleSpec,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.schedule_process import (
+    ScheduleProcess,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     MemoryAccess,
@@ -107,6 +113,70 @@ async def test_cancel_removes_the_schedule_and_unknown_ones_are_refused(
         _ = await host.service.get_schedule(schedule_id, CHILD)
     with pytest.raises(ValueError, match="enable, disable, cancel or run_now"):
         _ = await host.service.manage_schedule(schedule_id, "pause", caller=CHILD)
+
+
+def _schedule_process() -> ScheduleProcess:
+    return ScheduleProcess(
+        OwnedProcess(pid=123, birth=1.0, starttime=7),
+        3,
+        datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+    )
+
+
+async def test_a_schedule_process_reserves_and_sends_with_the_encoded_key(
+    host: CapabilityHost,
+) -> None:
+    process = _schedule_process()
+    assert await host.service.reserve_schedule_call(process, process.process, 405) == 1
+    assert process.calls == {(123, "ticks", 7, 1): (ROOT, None)}
+    assert await host.service.send_from_schedule(process, process.process, 405, 1, "tick") is True
+    assert host.sink.sent == [
+        (
+            "node",
+            ROOT,
+            "schedule-sdk:45c0288646af3e0b0120088f8258e251c5b430039d13ff9a657fa81bd8137111",
+            "tick",
+        )
+    ]
+    assert process.calls[(123, "ticks", 7, 1)][0] == ROOT
+    assert process.calls[(123, "ticks", 7, 1)][1] is not None
+    assert await host.service.send_from_schedule(process, process.process, 405, 1, "tick") is True
+    assert [sent[2] for sent in host.sink.sent] == [
+        "schedule-sdk:45c0288646af3e0b0120088f8258e251c5b430039d13ff9a657fa81bd8137111"
+    ] * 2
+    with pytest.raises(OperationKeyConflictError):
+        _ = await host.service.send_from_schedule(process, process.process, 405, 1, "other")
+    with pytest.raises(OperationKeyConflictError):
+        _ = await host.service.send_from_schedule(process, process.process, 406, 1, "tick")
+
+
+async def test_a_schedule_process_reservation_belongs_to_the_calling_peer(
+    host: CapabilityHost,
+) -> None:
+    process = _schedule_process()
+    child = OwnedProcess(pid=456, birth=2.0, starttime=9)
+    assert await host.service.reserve_schedule_call(process, child, 405) == 1
+    assert await host.service.send_from_schedule(process, process.process, 405, 1, "tick") is False
+    assert await host.service.send_from_schedule(process, child, 405, 1, "tick") is True
+    assert len(host.sink.sent) == 1
+
+
+async def test_a_schedule_process_send_refuses_unknown_and_unreserved_calls(
+    tmp_path: Path,
+) -> None:
+    host = capability_host(tmp_path)
+    process = _schedule_process()
+    with pytest.raises(LookupError, match="Unknown target agent: 999"):
+        _ = await host.service.reserve_schedule_call(process, process.process, 999)
+    with pytest.raises(LookupError, match="Unknown target agent: 999"):
+        _ = await host.service.send_from_schedule(process, process.process, 999, 1, "tick")
+    assert await host.service.send_from_schedule(process, process.process, 405, 1, "tick") is False
+    assert host.sink.sent == []
+    unavailable = capability_host(tmp_path / "unavailable", with_sender=False)
+    process = _schedule_process()
+    assert await unavailable.service.reserve_schedule_call(process, process.process, 405) == 1
+    with pytest.raises(NotCurrentHostError, match="cannot deliver schedule messages"):
+        _ = await unavailable.service.send_from_schedule(process, process.process, 405, 1, "tick")
 
 
 def test_the_birth_chain_walks_recorded_parents_nearest_first(host: CapabilityHost) -> None:
