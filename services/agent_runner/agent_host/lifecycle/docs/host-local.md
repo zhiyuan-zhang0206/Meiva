@@ -334,12 +334,12 @@ The Node gateway uses this token on its internal requests.
 | Route | Fields | Committed result |
 | --- | --- | --- |
 | `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number, visibility and label, plus any configured local archive UUIDs. Each row is a `RosterAgent` (`base/api_contracts/agent_roster.py`), the one row definition the peer route and `meiva agents ls` also read; an unset number or label is `null`. With peers, it adds each peer's own rows (`/host-local/operator-peer-agents`, bounded by the roster deadline) and lists peers that did not answer in `incomplete_nodes`. The host logs and skips malformed rows, keeping valid rows from a responding peer |
-| `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
+| `/host-local/inbox` | `agent`, `operation_key`, `content`, optional `delivery` (`steer` default or `queue`) | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/host-local/cancel` | `agent`, decimal string `inbox_id` | The target turn's status and durable `cancel_requested` flag |
 | `/host-local/reconcile` | `agent`, numeric `inbox_id`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
 | `/host-local/settle` | `agent`, numeric `inbox_id`, explicit `dry_run` boolean | The turn settled `failed / interrupted`; queued input is released |
-| `/host-local/timeline` | `agent`, optional `order`, `before` or `after` opaque cursor, and `limit` | Received input, its operator or other source class, status, verified reply and CLI turns as top-level keyed rows, with one `next_cursor` |
+| `/host-local/timeline` | `agent`, optional `order`, `before` or `after` opaque cursor, and `limit` | Received input, its operator or other source class, delivery choice, status, verified reply and CLI turns as top-level keyed rows, with one `next_cursor` |
 | `/host-local/label` | `agent`, `label` (`""` clears it) | The label the Agent now shows, stored by the host that runs it |
 
 The roster is a best-effort discovery view. Agents without a readable local

@@ -426,10 +426,10 @@ function HomeContent({
                   emptyConversation={resumed?.available === true &&
                     !timelineWorking && !resumed.hasMoreOlder && items.length === 0 &&
                     visiblePendingMessages.length === 0 && !resumed.pendingQuestions?.length}
-                  onSend={(content, files, key, quote) => {
+                  onSend={(content, files, key, quote, delivery) => {
                     if (!resumed) return Promise.resolve(false);
                     setSendScrollSignal((count) => count + 1);
-                    return resumed.submit(content, files, key, quote);
+                    return resumed.submit(content, files, key, quote, delivery);
                   }}
                   onStop={() => resumed?.stop()}
                   stageQueue={stageQueue}

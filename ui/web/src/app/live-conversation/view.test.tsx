@@ -1112,7 +1112,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
           mode={turn.canSend ? "idle" : "disabled"}
           canSend={turn.canSend}
           suggestions={turn.suggestions}
-          onSend={(content, files, key, quote) => turn.submit(content, files, key, quote)}
+          onSend={(content, files, key, quote, delivery) => turn.submit(content, files, key, quote, delivery)}
           onStop={() => turn.stop()}
         />
       </>

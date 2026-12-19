@@ -55,7 +55,12 @@ export function currentTimelineItems(
 }
 
 function pendingOperatorInput(entry: LiveTurn): entry is LiveInboxTurn {
-  return isInboxTurn(entry) && entry.status === "received" && entry.input_source === "operator";
+  return isInboxTurn(entry) && entry.status === "received" && entry.input_source === "operator" &&
+    entry.delivery !== "queue";
+}
+
+function waitingQueued(entry: LiveTurn): boolean {
+  return isInboxTurn(entry) && entry.delivery === "queue" && entry.status === "received";
 }
 
 function hostQuote(entry: LiveInboxTurn, agent: AgentUuid): HostQuote | undefined {
@@ -130,6 +135,7 @@ function makeInputItem(
     inbound_id: entry.inbox_id,
     browser_send_id: entry.browser_send_id,
     runtimeQuoteEligible: true,
+    ...(waitingQueued(entry) ? { queued: true } : {}),
     ...(entry.input_source === "operator" && entry.status === "failed" && entry.failure_reason === "not_submitted"
       ? { hostSendNotSubmitted: true } : {}),
     quote: hostQuote(entry, agent),

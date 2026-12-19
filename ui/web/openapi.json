@@ -2198,6 +2198,14 @@
         "title": "ImageDimensions",
         "type": "object"
       },
+      "InboxDelivery": {
+        "enum": [
+          "steer",
+          "queue"
+        ],
+        "title": "InboxDelivery",
+        "type": "string"
+      },
       "InspectorScheduleInfo": {
         "properties": {
           "id": {
@@ -3588,6 +3596,16 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InboxDelivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "input": {
             "title": "Input",

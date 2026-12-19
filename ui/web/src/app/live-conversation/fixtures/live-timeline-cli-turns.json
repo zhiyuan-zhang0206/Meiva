@@ -21,6 +21,7 @@
         },
         {
           "cancel_requested": false,
+          "delivery": "steer",
           "ended_at": "2026-12-13T00:00:00+00:00",
           "failure_detail": null,
           "failure_reason": null,
@@ -56,6 +57,7 @@
       "entries": [
         {
           "cancel_requested": false,
+          "delivery": "steer",
           "ended_at": "2026-12-13T00:00:00+00:00",
           "failure_detail": null,
           "failure_reason": null,
@@ -109,6 +111,7 @@
       "entries": [
         {
           "cancel_requested": false,
+          "delivery": "steer",
           "ended_at": "2026-12-13T00:00:00+00:00",
           "failure_detail": null,
           "failure_reason": null,

@@ -59,6 +59,13 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
   holds one agent, so nothing here detects the same key sent to two different agents. The sender
   guarantees that: its outbox freezes the target agent when it first records the key, and every retry
   goes to that same target. The receiver rejects a request for any other agent (`WrongTargetError`).
+- **Delivery choice**: every inbox row stores `delivery: steer | queue` (default `steer`, strict
+  enum). `steer` joins the running turn when the harness can steer and otherwise waits; `queue`
+  never steers and waits until the running turn ends to become (part of) the next turn's input.
+  With no running turn both behave the same. The old turn executor honors this in its steering
+  reservation, and the admission-free delivery loop of step 9 must carry the same rule: it writes
+  `steer` inputs to the CLI immediately and holds `queue` inputs until the open turn closes. The
+  value is stored with the committed row; retrying the same operation keeps the original row.
 - **Host facts**: the writer reads `HostFacts` inside the write transaction and runs
   `require_inbound_authority` before any receipt lookup. The facts contain the agent this database
   holds, its effective authority status and whether the principal is authorized for the agent.

@@ -1,6 +1,6 @@
 "use client";
 
-import type { AgentUuid, ChatQuote, CommandItem } from "@/lib/contracts/types";
+import type { AgentUuid, ChatQuote, CommandItem, InboxDelivery } from "@/lib/contracts/types";
 import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
 import { useQuery } from "@tanstack/react-query";
@@ -61,6 +61,14 @@ const COMPOSER_BAND_CLASS = "border-t border-border pt-3 pb-6";
 const COMPOSER_BAND_ROW_CLASS = "min-h-9";
 
 const NO_COMMANDS: CommandItem[] = [];
+const DELIVERY_KEY = "composer-delivery";
+
+function readDelivery(browser: ReturnType<typeof useBrowser>): InboxDelivery {
+  const stored = browser.local.read(DELIVERY_KEY);
+  return stored.state === "found" && (stored.value === "steer" || stored.value === "queue")
+    ? stored.value
+    : "steer";
+}
 
 export type ComposerMode = "disabled" | "idle" | "busy";
 export type { StageQueueBatch } from "@/components/conversation/composer-uploads";
@@ -77,7 +85,7 @@ interface Props {
   hostCommands?: HostCommandCatalog;
   emptyConversation?: boolean;
   children?: React.ReactNode;
-  onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: ChatQuote) => Promise<boolean>;
+  onSend: (content: string, fileIds: string[], clientMessageId: string, quote?: ChatQuote, delivery?: InboxDelivery) => Promise<boolean>;
   quoteSelection?: { quote: ChatQuote; revision: number } | null;
   quoteAddress?: AgentUuid;
   onStop: () => void;
@@ -110,6 +118,7 @@ export function Composer({
   const session = browser.session;
   const objectUrls = browser.objectUrls;
   const draftId = draftAddress;
+  const [delivery, setDelivery] = useState<InboxDelivery>(() => readDelivery(browser));
   const [value, setValue] = useState(() => {
     if (draftId === undefined) return "";
     return readSession(session, draftKey(draftId)) ?? "";
@@ -186,6 +195,10 @@ export function Composer({
     setQuote(null);
     if (quoteId !== undefined) removeSession(session, quoteKey(quoteId));
   };
+  const chooseDelivery = (next: InboxDelivery) => {
+    setDelivery(next);
+    browser.local.write(DELIVERY_KEY, next);
+  };
   const acRef = useRef<SlashAutocompleteHandle>(null);
   const pendingCaret = useRef<number | null>(null);
   const syncCaret = (ta: HTMLTextAreaElement) => setCaret(ta.selectionStart);
@@ -243,7 +256,7 @@ export function Composer({
         sendingQuote ?? undefined,
       );
       sendAttemptRef.current = attempt;
-      const ok = await onSend(content, fileIds, attempt.clientMessageId, attempt.quote);
+      const ok = await onSend(content, fileIds, attempt.clientMessageId, attempt.quote, delivery);
       if (!ok) return;
       if (suggestions) {
         setReplySelection({ options: suggestions, index: replyIndex, consumed: true });
@@ -437,6 +450,35 @@ export function Composer({
                 })
               }
             />
+            <div
+              role="group"
+              aria-label="Message delivery"
+              className={cn(
+                "shrink-0 items-center rounded-full border border-border bg-muted/40 p-0.5 text-[11px] leading-none",
+                FLEX,
+              )}
+            >
+              {(["steer", "queue"] as const).map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  aria-pressed={delivery === choice}
+                  disabled={composerLocked || mode === "disabled" || !canSend}
+                  title={choice === "steer"
+                    ? "Join the running turn"
+                    : "Wait for the running turn to finish"}
+                  onClick={() => chooseDelivery(choice)}
+                  className={cn(
+                    "rounded-full px-2 py-1 transition disabled:opacity-40 disabled:cursor-not-allowed",
+                    delivery === choice
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {choice === "steer" ? "Steer" : "Queue"}
+                </button>
+              ))}
+            </div>
             <SendButton
               data-testid="composer-send"
               state={sending ? "sending" : showStop ? "stop" : "send"}

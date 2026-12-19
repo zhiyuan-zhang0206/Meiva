@@ -151,7 +151,7 @@ describe("Composer input lifecycle", () => {
     renderComposerTree(<Composer {...baseProps} mode="idle" onSend={onSend} />);
     const ta = screen.getByTestId<HTMLTextAreaElement>("composer-input");
     fireEvent.change(ta, { target: { value: "   \n  " } });
-    expect((screen.getByRole<HTMLButtonElement>("button")).disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("composer-send").disabled).toBe(true);
     fireEvent.keyDown(ta, { key: "Enter" });
     await Promise.resolve();
     expect(onSend).not.toHaveBeenCalled();

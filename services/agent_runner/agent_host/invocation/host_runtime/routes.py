@@ -453,6 +453,7 @@ class LocalRoutes:
                 "chat",
                 message.content,
                 host_chat_payload(message.quote),
+                message.delivery,
             )
             receipt = await asyncio.to_thread(
                 self.writes.peer_inbound_receipt,
@@ -481,6 +482,7 @@ class LocalRoutes:
                 "chat",
                 message.content,
                 host_chat_payload(message.quote),
+                message.delivery,
             )
             result = (
                 self.writes.accept(request)

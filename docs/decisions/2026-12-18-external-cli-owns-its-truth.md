@@ -75,6 +75,13 @@ it only as a `queued_command` attachment.
 3. **Delivery is admission-free.**
    - Every inbox row is written to the CLI's stdin as soon as it arrives, under its deterministic
      uuid (`key_uuid(operation id)`). The CLI queues and merges.
+   - Each inbox row carries the sender's per-message `delivery` choice: `steer` (the default) or
+     `queue`. `steer` rows are written to stdin as soon as they arrive so the CLI may join them to a
+     running turn; a `queue` row that arrives while a turn is open stays in the host inbox and is
+     written only after that turn closes, as (part of) the next turn's input and then in normal
+     inbox order. With no open turn both behave alike. The old `HostTurnExecutor` applies the same
+     rule by never reserving a `queue` row for steering, and step 9's delivery loop must preserve
+     it when it replaces that executor.
    - The host keeps the generation and freeze check at delivery time, and keeps the writer fence
      before it spawns a CLI.
    - Before any redelivery (a start, a restart, a resume) the host checks the record. An input is

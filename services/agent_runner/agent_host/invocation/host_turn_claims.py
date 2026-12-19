@@ -5,13 +5,18 @@ from sqlite3 import Connection
 from typing import TypeGuard
 from uuid import UUID
 
-from base.agents.inbox.host_write import NotCurrentHostError, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import (
+    NotCurrentHostError,
+    OperationKey,
+    OriginPrincipal,
+)
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
     read_inbound_fact,
     read_inbound_facts,
     read_receipt,
 )
+from base.agents.messages.inbound import InboxDelivery
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
@@ -96,7 +101,7 @@ def next_steering_input(conn: Connection, agent: UUID, *, after_id: int) -> Host
     while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=INBOX_PAGE_SIZE):
         for row in rows:
             if not is_quota_warning(row):
-                return row if row.kind == "chat" else None
+                return row if row.kind == "chat" and row.delivery is InboxDelivery.STEER else None
         after_id = rows[-1].receipt.inbox_id
     return None
 

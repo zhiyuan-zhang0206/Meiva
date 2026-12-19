@@ -15,6 +15,7 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from base.agents.messages.inbound import InboxDelivery, StrictInboxDelivery
 from base.agents.messages.quote import HostChatQuote, host_chat_payload
 from base.agents.upload_delivery.host_attachments import (
     AttachmentIds,
@@ -41,6 +42,7 @@ class _Send(BaseModel):
     operation_key: str
     attachment_ids: AttachmentIds
     quote: HostChatQuote | None = None
+    delivery: StrictInboxDelivery = InboxDelivery.STEER
 
 
 class _Staged(BaseModel):
@@ -115,6 +117,7 @@ class OperatorAttachments:
             "chat",
             message.content,
             payload,
+            message.delivery,
         )
         if message.quote is not None:
             original = await asyncio.to_thread(
