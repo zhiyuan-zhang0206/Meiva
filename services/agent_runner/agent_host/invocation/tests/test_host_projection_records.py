@@ -33,19 +33,23 @@ from services.agent_runner.agent_host.invocation.external.host_projection import
     scan_external_record,
 )
 from services.agent_runner.agent_host.invocation.host_turn_projection import (
+    read_projected_input_timestamp,
+    read_projected_reply,
+    read_projected_work,
+)
+from services.agent_runner.agent_host.invocation.host_turn_types import (
     ProjectedTurnFailure,
     ProjectedTurnStatus,
+)
+from services.agent_runner.agent_host.invocation.provider.claude_record import cli_turn_id
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
     ensure_projection_schema,
     has_projected_reply,
-    read_projected_input_timestamp,
-    read_projected_reply,
     read_projected_turn,
     read_projected_turn_for_inbox,
-    read_projected_work,
     read_projection_gaps,
 )
-from services.agent_runner.agent_host.invocation.provider.claude_record import cli_turn_id
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000305")
 _OPERATOR = OriginPrincipal("operator:cluster")
@@ -165,7 +169,8 @@ def test_claude_multi_turn_reads_both_turns_idempotently_and_normalizes_timestam
     assert follow.written == tuple(turn.turn_key for turn in scan.turns)
     for inbox_id, operation in ((first, first_key), (second, second_key)):
         stored = read_projected_turn_for_inbox(conn, inbox_id)
-        assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
+        assert stored is not None
+        assert stored.status is ProjectedTurnStatus.COMPLETED
         _ = attach_projected_reply_publication(
             conn,
             stored.turn_key,
@@ -227,7 +232,9 @@ def test_claude_merged_send_uuids_attribute_every_wire_id(tmp_path: Path) -> Non
     assert read_projected_reply(conn, second, reader) == "merged answer"
     work = read_projected_work(conn, first, reader)
     assert work is not None and work[0] == "merged answer"
+    assert read_projected_work(conn, second, reader) == work
     assert read_projected_input_timestamp(conn, first, reader) == "2026-12-17T00:00:00Z"
+    assert read_projected_input_timestamp(conn, second, reader) == "2026-12-17T00:00:00Z"
     assert has_projected_reply(conn, first) and has_projected_reply(conn, second)
 
 
@@ -375,7 +382,6 @@ def test_claude_cli_origin_turn_that_absorbs_an_input_is_projected_with_cli_iden
     assert scan.turns[0].origin == "cli"
     assert scan.turns[0].input_keys == (operation_id,)
     follow = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW)
-    assert follow.cli_turns == ()
     assert follow.written == (
         f"claude_code:{_CLAUDE_SESSION}:{cli_turn_id(_CLAUDE_SESSION, 'own-prompt')}",
     )
@@ -475,6 +481,28 @@ def _write_codex(path: Path, rows: list[dict[str, object]]) -> None:
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
 
+def _verify_codex_steered_reads(
+    conn: sqlite3.Connection,
+    reader: ExternalRecordReader,
+    facts: tuple[tuple[int, str], ...],
+) -> None:
+    for inbox_id, primary_key in facts:
+        stored = read_projected_turn_for_inbox(conn, inbox_id)
+        assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
+        _ = attach_projected_reply_publication(
+            conn, stored.turn_key, inbox_operation_id=primary_key, mode="prefix", created_at=_NOW
+        )
+    (first, _), (second, _), (steer, _) = facts
+    assert read_projected_reply(conn, first, reader) == f"answer {_CODEX_TURN_A}"
+    assert read_projected_reply(conn, second, reader) == f"answer {_CODEX_TURN_B}"
+    assert read_projected_reply(conn, steer, reader) == f"answer {_CODEX_TURN_B}"
+    second_work = read_projected_work(conn, second, reader)
+    assert second_work is not None and second_work[0] == f"answer {_CODEX_TURN_B}"
+    assert read_projected_work(conn, steer, reader) == second_work
+    assert read_projected_input_timestamp(conn, second, reader) == "2026-12-12T00:00:00Z"
+    assert read_projected_input_timestamp(conn, steer, reader) == "2026-12-12T00:00:00Z"
+
+
 def test_codex_multi_turn_steered_inputs_and_idempotent_follow(tmp_path: Path) -> None:
     home, workspace = tmp_path / ".codex", tmp_path / "work"
     home.mkdir()
@@ -493,7 +521,8 @@ def test_codex_multi_turn_steered_inputs_and_idempotent_follow(tmp_path: Path) -
     scan = scan_external_record(
         source, _CODEX_SESSION, (first_key, second_key, steer_key), now=_NOW
     )
-    assert len(scan.turns) == 2 and not scan.gaps
+    assert len(scan.turns) == 2
+    assert not scan.gaps
     steered_turn = next(turn for turn in scan.turns if turn.input_keys[:1] == (second_key,))
     assert steered_turn.input_keys == (second_key, steer_key)
     follow = follow_external_record(conn, source, _CODEX_SESSION, now=_NOW)
@@ -502,23 +531,9 @@ def test_codex_multi_turn_steered_inputs_and_idempotent_follow(tmp_path: Path) -
         f"codex:{_CODEX_SESSION}:{_CODEX_TURN_B}",
     )
     reader = ExternalRecordReader(conn, {"codex": source})
-    for inbox_id, operation, _answer in (
-        (first, first_key, f"answer {_CODEX_TURN_A}"),
-        (second, second_key, f"answer {_CODEX_TURN_B}"),
-        (steer, steer_key, f"answer {_CODEX_TURN_B}"),
-    ):
-        stored = read_projected_turn_for_inbox(conn, inbox_id)
-        assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
-        _ = attach_projected_reply_publication(
-            conn,
-            stored.turn_key,
-            inbox_operation_id=second_key if inbox_id == steer else operation,
-            mode="prefix",
-            created_at=_NOW,
-        )
-    assert read_projected_reply(conn, first, reader) == f"answer {_CODEX_TURN_A}"
-    assert read_projected_reply(conn, second, reader) == f"answer {_CODEX_TURN_B}"
-    assert read_projected_reply(conn, steer, reader) == f"answer {_CODEX_TURN_B}"
+    _verify_codex_steered_reads(
+        conn, reader, ((first, first_key), (second, second_key), (steer, second_key))
+    )
     assert follow_external_record(conn, source, _CODEX_SESSION, now=_NOW).written == ()
 
 
@@ -554,7 +569,6 @@ def test_codex_open_turn_and_duplicate_stop_gap(tmp_path: Path) -> None:
 
 
 def _agy_input_row(key: str, prompt: str, *, step: int = 0) -> dict[str, object]:
-    _ = key
     return {
         "step_index": step,
         "type": "USER_INPUT",
@@ -568,17 +582,14 @@ def _agy_input_row(key: str, prompt: str, *, step: int = 0) -> dict[str, object]
 def _agy_planner_row(
     content: str, *, step: int = 1, tool_calls: object = None
 ) -> dict[str, object]:
-    row: dict[str, object] = {
+    return {
         "step_index": step,
         "type": "PLANNER_RESPONSE",
         "source": "MODEL",
         "status": "DONE",
         "content": content,
         "created_at": "2026-12-12T12:00:01Z",
-    }
-    if tool_calls is not None:
-        row["tool_calls"] = tool_calls
-    return row
+    } | ({"tool_calls": tool_calls} if tool_calls is not None else {})
 
 
 def _write_agy(path: Path, rows: list[dict[str, object]]) -> list[int]:
@@ -597,11 +608,7 @@ def _bind_agy(path: Path, bindings: list[tuple[dict[str, object], int, str]]) ->
         body = request_body(str(row["content"]))
         assert body is not None
         record_sent_input(
-            ledger,
-            key=key,
-            min_offset=0,
-            text_sha256=text_sha256(body),
-            image_count=0,
+            ledger, key=key, min_offset=0, text_sha256=text_sha256(body), image_count=0
         )
         record_bound_inputs(ledger, {offset: BoundInput(key, offset, input_row_digest(row))})
 

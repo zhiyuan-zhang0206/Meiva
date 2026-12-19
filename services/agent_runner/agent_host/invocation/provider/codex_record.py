@@ -4,8 +4,9 @@ import os
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
-from io import BufferedReader
+from io import BufferedReader, BytesIO
 from operator import not_
 from pathlib import Path
 from stat import S_ISREG
@@ -16,12 +17,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.json_values import is_object_dict
+from base.lm.harness import TurnOrigin
 from base.lm.harness.codex.transcript.output_evidence import (
     codex_input_timestamp,
     codex_record_input_keys,
     inspect_codex_rows,
     rollout_event_is_causal,
+    rollout_parent_start,
 )
+from base.lm.harness.codex.transcript.rollout import parse_rollout
 from base.lm.harness.codex.transcript.window import (
     compressed_file,
     session_file,
@@ -35,7 +39,24 @@ from base.lm.harness.session.evidence.model import (
     RecordBinding,
 )
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
-from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from base.lm.harness.session.transcript.drafts import InboundPart, SentInput
+from base.lm.harness.session.transcript.entries import MAIN_RECORD, Failure
+from base.lm.harness.session.transcript.projection import (
+    LedgerTurn,
+    Projector,
+    TurnLedger,
+)
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, normalized_stamp
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    ProjectedTurnFailure,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    ProjectionGap,
+    RecordScan,
+    TurnObservation,
+    projected_turn_status,
+    projection_gap,
+)
 
 from .work_record import project_work_record
 
@@ -460,3 +481,297 @@ def _sealed_reply(home: Path, evidence: CodexHostRecord) -> tuple[str, tuple[Rec
     if not isinstance(reply, str):
         raise CodexHostRecordError("Codex closing row has an invalid reply body")
     return reply, rows
+
+
+@dataclass(frozen=True, slots=True)
+class CodexRecordAnalysis:
+    session_id: str
+    rows: tuple[RecordRow, ...]
+    header_rows: tuple[RecordRow, ...]
+    ledger: TurnLedger
+    starts: Mapping[str, RecordRow]
+    stops: Mapping[str, tuple[RecordRow, ...]]
+    timestamps: Mapping[str, tuple[object, object]]
+    failures: Mapping[str, str]
+
+
+def _session_header(data: bytes, session_id: str) -> bytes:
+    end = data.find(b"\n")
+    if end < 0:
+        raise CodexHostRecordError("Codex rollout has no session header")
+    header = data[: end + 1]
+    _ = read_session_header(BytesIO(header), session_id)
+    return header
+
+
+def _read_codex_rows(
+    home: Path, session_id: str
+) -> tuple[tuple[RecordRow, ...], tuple[RecordRow, ...]] | None:
+    plain = plain_rollout_path(home, session_id)
+    if plain is not None:
+        with open_rollout(plain) as (stream, opened):
+            if opened.st_size > MAX_RECOVERY_BYTES:
+                raise CodexHostRecordError("Codex rollout exceeds its read budget")
+            _ = stream.seek(0)
+            data = stream.read(opened.st_size)
+            if len(data) != opened.st_size:
+                raise CodexHostRecordError("Codex rollout was truncated")
+    else:
+        archive = canonical_rollout_path(compressed_file({"CODEX_HOME": str(home)}, session_id))
+        if archive is None:
+            return None
+        try:
+            with (
+                open_rollout(archive) as (raw, _info),
+                zstandard.ZstdDecompressor().stream_reader(
+                    raw, read_across_frames=True, closefd=False
+                ) as decompressed,
+            ):
+                data = decompressed.read(MAX_RECOVERY_BYTES + 1)
+        except zstandard.ZstdError as error:
+            raise CodexHostRecordError("Compressed Codex rollout cannot be decoded") from error
+        if len(data) > MAX_RECOVERY_BYTES:
+            raise CodexHostRecordError("Compressed Codex rollout exceeds its read budget")
+    header = _session_header(data, session_id)
+    return read_rollout_rows(data), read_rollout_rows(header)
+
+
+def codex_record_signature(home: Path, session_id: str) -> tuple[int, ...] | None:
+    try:
+        path = plain_rollout_path(home, session_id) or canonical_rollout_path(
+            compressed_file({"CODEX_HOME": str(home)}, session_id)
+        )
+        if path is None:
+            return None
+        stat = path.stat()
+    except OSError:
+        return None
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
+
+def _codex_causal(row: RecordRow) -> tuple[Mapping[str, object], str, str] | None:
+    fields = row.fields
+    payload = fields.get("payload")
+    if (
+        fields.get("type") != "event_msg"
+        or not is_object_dict(payload)
+        or not rollout_event_is_causal(payload)
+    ):
+        return None
+    turn = payload.get("turn_id") or payload.get("root_turn_id")
+    root = payload.get("root_turn_id")
+    if not isinstance(turn, str) or not turn or (isinstance(root, str) and root != turn):
+        return None
+    kind = payload.get("type")
+    return payload, kind if isinstance(kind, str) else "", turn
+
+
+def _index_time(
+    timestamps: dict[str, list[object]], turn: str, kind: str, fields: Mapping[str, object]
+) -> None:
+    times = timestamps.setdefault(turn, [None, None])
+    if kind in ("task_started", "item_completed") and times[0] is None:
+        times[0] = fields.get("timestamp")
+    if kind in ("task_complete", "turn_aborted"):
+        times[1] = fields.get("timestamp")
+
+
+def _turn_index(
+    rows: Sequence[RecordRow],
+) -> tuple[
+    dict[str, RecordRow], dict[str, tuple[RecordRow, ...]], dict[str, tuple[object, object]]
+]:
+    starts: dict[str, RecordRow] = {}
+    stops: dict[str, list[RecordRow]] = {}
+    timestamps: dict[str, list[object]] = {}
+    for row in rows:
+        causal = _codex_causal(row)
+        if causal is None:
+            continue
+        payload, kind, turn = causal
+        if kind == "task_started" and rollout_parent_start(payload, turn):
+            _ = starts.setdefault(turn, row)
+        if kind == "task_complete" and stopped_payload(row, turn) is not None:
+            stops.setdefault(turn, []).append(row)
+        _index_time(timestamps, turn, kind, row.fields)
+    return (
+        starts,
+        {turn: tuple(items) for turn, items in stops.items()},
+        {turn: (times[0], times[1]) for turn, times in timestamps.items()},
+    )
+
+
+def analyze_codex_record(
+    home: Path, session_id: str, input_keys: Sequence[str]
+) -> CodexRecordAnalysis | None:
+    loaded = _read_codex_rows(home, session_id)
+    if loaded is None:
+        return None
+    rows, header_rows = loaded
+    entries = parse_rollout(
+        ({**row.fields, "ordinal": row.offset} for row in rows), record=MAIN_RECORD
+    )
+    projector = Projector()
+    for key in input_keys:
+        projector.register(SentInput(key=key, wire_id=key, text="", parts=(InboundPart(key, ""),)))
+    ledger = TurnLedger().fold(projector.feed(entries, release_held=True))
+    failures = {
+        entry.turn: entry.message
+        for entry in entries
+        if isinstance(entry, Failure) and isinstance(entry.turn, str) and entry.message
+    }
+    starts, stops, timestamps = _turn_index(rows)
+    return CodexRecordAnalysis(
+        session_id, rows, header_rows, ledger, starts, stops, timestamps, failures
+    )
+
+
+def _codex_completed_turn(
+    analysis: CodexRecordAnalysis, provider_turn_id: str
+) -> tuple[LedgerTurn, tuple[RecordRow, ...], RecordRow]:
+    turn = next((turn for turn in analysis.ledger.turns if turn.turn == provider_turn_id), None)
+    if turn is None:
+        raise CodexHostRecordError("Codex record has no such turn")
+    stops = analysis.stops.get(provider_turn_id, ())
+    if len(stops) != 1:
+        raise CodexHostRecordError("Codex rollout has no unique stop for the submitted turn")
+    stop = stops[0]
+    start = analysis.starts.get(provider_turn_id)
+    if (
+        start is None
+        or not 0 < stop.end - start.offset <= MAX_BLOCK_BYTES
+        or start.offset < analysis.header_rows[0].end
+    ):
+        raise CodexHostRecordError("Codex turn record span is outside its read budget")
+    rows = tuple(row for row in analysis.rows if start.offset <= row.offset <= stop.offset)
+    if not rows:
+        raise CodexHostRecordError("Codex record does not describe this completed input turn")
+    if turn.inputs:
+        recorded = codex_record_input_keys(rows, turn.turn, turn.inputs[0], tuple(turn.inputs))
+        if recorded is None:
+            raise CodexHostRecordError("Codex record input keys do not match the turn")
+        verify_codex_turn(
+            (*analysis.header_rows, *rows), analysis.session_id, turn.turn, recorded[0], recorded
+        )
+    return turn, rows, stop
+
+
+def _codex_reply_text(stop: RecordRow, turn_id: str) -> str:
+    payload = stopped_payload(stop, turn_id)
+    if payload is None:
+        raise CodexHostRecordError("Codex rollout has an unexpected closing row")
+    reply = payload.get("last_agent_message")
+    if reply is None:
+        return ""
+    if not isinstance(reply, str):
+        raise CodexHostRecordError("Codex closing row has an invalid reply body")
+    return reply
+
+
+def read_codex_turn_reply(analysis: CodexRecordAnalysis, provider_turn_id: str) -> str:
+    _, _, stop = _codex_completed_turn(analysis, provider_turn_id)
+    return _codex_reply_text(stop, provider_turn_id)
+
+
+def read_codex_turn_input_timestamp(
+    analysis: CodexRecordAnalysis, provider_turn_id: str, input_key: str
+) -> str | None:
+    turn = next((turn for turn in analysis.ledger.turns if turn.turn == provider_turn_id), None)
+    if turn is None or input_key not in turn.inputs:
+        return None
+    return codex_input_timestamp(analysis.rows, turn.inputs[0], provider_turn_id)
+
+
+def read_codex_turn_reply_with_work(
+    analysis: CodexRecordAnalysis,
+    provider_turn_id: str,
+    input_key: str,
+    *,
+    public_text: Callable[[str], str | None],
+) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+    turn = next((turn for turn in analysis.ledger.turns if turn.turn == provider_turn_id), None)
+    if turn is None or not turn.inputs or input_key not in turn.inputs:
+        return None
+    _, rows, stop = _codex_completed_turn(analysis, provider_turn_id)
+    return public_text(_codex_reply_text(stop, provider_turn_id)), project_work_record(
+        "codex", turn.inputs[0], rows, input_keys=turn.inputs
+    )
+
+
+def _codex_observation(
+    analysis: CodexRecordAnalysis,
+    turn: LedgerTurn,
+    origin: Literal["input", "cli"],
+    status: ProjectedTurnStatus,
+) -> TurnObservation:
+    start_raw, end_raw = analysis.timestamps.get(turn.turn, (None, None))
+    if status is ProjectedTurnStatus.COMPLETED:
+        if turn.inputs:
+            _ = _codex_completed_turn(analysis, turn.turn)
+        elif len(analysis.stops.get(turn.turn, ())) != 1:
+            raise CodexHostRecordError("Codex rollout has no unique stop for the submitted turn")
+    reason = (
+        ProjectedTurnFailure.PROVIDER_FAILED
+        if status is ProjectedTurnStatus.FAILED
+        else ProjectedTurnFailure.INTERRUPTED
+        if status is ProjectedTurnStatus.INTERRUPTED
+        else None
+    )
+    return TurnObservation(
+        ProjectedTurnResult(
+            harness="codex", session_id=analysis.session_id, provider_turn_id=turn.turn
+        ),
+        status,
+        turn.inputs,
+        origin,
+        normalized_stamp(start_raw, "started_at"),
+        normalized_stamp(end_raw, "ended_at"),
+        reason,
+        analysis.failures.get(turn.turn) if status is ProjectedTurnStatus.FAILED else None,
+    )
+
+
+def scan_codex_context(
+    analysis: CodexRecordAnalysis, *, now: datetime, writer_alive: bool
+) -> RecordScan:
+    gaps: list[ProjectionGap] = []
+    turns: list[TurnObservation] = []
+    for turn in analysis.ledger.settled(writer_alive=writer_alive).turns:
+        origin = "cli" if turn.origin is TurnOrigin.HARNESS else "input"
+        status = projected_turn_status(turn.status)
+        if status is None or (origin == "input" and not turn.inputs):
+            continue
+        if origin == "cli" and not turn.inputs and turn.turn not in analysis.starts:
+            continue
+        try:
+            turns.append(_codex_observation(analysis, turn, origin, status))
+        except (CodexHostRecordError, OSError, TypeError, ValueError) as error:
+            gaps.append(
+                projection_gap(
+                    "codex",
+                    analysis.session_id,
+                    f"codex:turn:{turn.turn}",
+                    f"{type(error).__name__}: {error}",
+                    now,
+                )
+            )
+    return RecordScan(tuple(turns), tuple(gaps))
+
+
+def scan_codex_record(
+    home: Path, session_id: str, input_keys: Sequence[str], *, now: datetime, writer_alive: bool
+) -> tuple[CodexRecordAnalysis | None, RecordScan]:
+    try:
+        analysis = analyze_codex_record(home, session_id, input_keys)
+    except (CodexHostRecordError, OSError, TypeError, ValueError, zstandard.ZstdError) as error:
+        gap = projection_gap(
+            "codex",
+            session_id,
+            f"codex:record:{session_id}",
+            f"{type(error).__name__}: {error}",
+            now,
+        )
+        return None, RecordScan((), (gap,))
+    if analysis is None:
+        return None, RecordScan()
+    return analysis, scan_codex_context(analysis, now=now, writer_alive=writer_alive)

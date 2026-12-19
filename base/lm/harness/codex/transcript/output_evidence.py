@@ -206,7 +206,7 @@ def _input(rows: Sequence[RecordRow], key: str) -> tuple[CodexInputReceipt, Reco
     return found
 
 
-def _is_parent_start(event: Mapping[str, object], turn: str) -> bool:
+def rollout_parent_start(event: Mapping[str, object], turn: str) -> bool:
     source = event.get("turn_attribution")
     return (
         event.get("root_turn_id") == turn
@@ -418,7 +418,7 @@ def _foreign_event(turn: _Turn, row: RecordRow, native_turn: str, target: str) -
 def _foreign_root(
     turn: _Turn, event: Mapping[str, object], native_turn: str, target: str
 ) -> str | None:
-    if _is_parent_start(event, native_turn):
+    if rollout_parent_start(event, native_turn):
         return native_turn
     source, root = event.get("turn_attribution"), event.get("root_turn_id")
     if not isinstance(root, str) or not is_object_dict(source):
@@ -513,7 +513,7 @@ def _turn_event(
 ) -> bool:
     kind = event.get("type")
     if kind == "task_started":
-        if turn.started or not _is_parent_start(event, anchor.turn_id):
+        if turn.started or not rollout_parent_start(event, anchor.turn_id):
             return False
         turn.started = True
         return True

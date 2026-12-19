@@ -4,6 +4,7 @@ import threading
 from collections.abc import Buffer, Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC
 from functools import partial
 from hashlib import sha256
 from io import BufferedReader, FileIO, RawIOBase
@@ -25,6 +26,16 @@ from base.lm.harness.session.transcript.position import stamp_of as stamp_of
 from base.lm.harness.session.transcript.projection import REPORTED_LIMIT, RecentSet
 from base.lm.harness.session.transcript.scrub import scrub as scrub
 from base.log import logger
+
+
+def normalized_stamp(value: object, name: str) -> str | None:
+    if value is None:
+        return None
+    parsed = stamp_of(value)
+    if parsed is None:
+        raise ValueError(f"Invalid {name} timestamp")
+    return parsed.astimezone(UTC).isoformat()
+
 
 # meiva:note
 # A harness CLI's own record file read in bounded pieces, whatever the CLI is (Claude Code's transcript and Codex's
