@@ -468,6 +468,27 @@ def _extract_agy_planners(
     return tuple(entries)
 
 
+def extract_agy_planner_usage(
+    planners: tuple[RecordRow, ...],
+    *,
+    session_id: str,
+    start: int,
+    inbox_id: int,
+    fallback_model: str | None,
+    fallback_time: datetime,
+    prices: PriceBook,
+) -> tuple[HostUsageRow, ...]:
+    return _extract_agy_planners(
+        planners,
+        session_id=session_id,
+        start=start,
+        inbox_id=inbox_id,
+        fallback_model=fallback_model,
+        fallback_time=fallback_time,
+        prices=prices,
+    )
+
+
 def _utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)

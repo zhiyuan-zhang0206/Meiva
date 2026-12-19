@@ -56,7 +56,11 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    HostScopeCheck,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
     AgentCaller,
@@ -98,7 +102,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.serve.quota import
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnFailure,
     HostTurnInput,
     HostTurnNotSubmittedError,

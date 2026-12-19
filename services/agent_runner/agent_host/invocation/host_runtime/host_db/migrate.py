@@ -6,8 +6,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from base.db.sqlite.write import read_transaction, write_transaction
+from services.agent_runner.agent_host.invocation.host_local import (
+    HOST_DB_BUSY_TIMEOUT_MS,
+    HOST_DB_FILENAME,
+)
 
-from ...host_local import HOST_DB_BUSY_TIMEOUT_MS, HOST_DB_FILENAME
 from .schema import ensure_host_schema
 
 

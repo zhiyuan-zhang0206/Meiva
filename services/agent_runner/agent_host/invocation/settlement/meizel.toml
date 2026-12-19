@@ -1,8 +1,11 @@
-exports = ["cli_turns.py", "commit.py", "execution.py", "projection_store.py", "recovery.py", "replay.py", "usage_rows.py"]
+exports = ["cli_turns.py", "commit.py", "delivery_evidence.py", "delivery_projection.py", "delivery_store.py", "execution.py", "projection_store.py", "recovery.py", "replay.py", "usage_rows.py"]
 
 [uses]
 "commit.py" = ["projection_store.py", "recovery.py"]
 "cli_turns.py" = ["usage_rows.py"]
+"delivery_projection.py" = ["delivery_store.py", "projection_store.py", "usage_rows.py"]
+"delivery_evidence.py" = ["delivery_projection.py", "recovery.py"]
+"delivery_store.py" = []
 
 [purity]
 "__init__.py" = "strict"

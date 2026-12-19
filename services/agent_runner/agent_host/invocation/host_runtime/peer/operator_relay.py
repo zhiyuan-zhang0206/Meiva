@@ -26,9 +26,9 @@ from services.agent_runner.agent_host.invocation.agent_message_http import Agent
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostRoute,
+    HostScopeCheck,
     RosterCache,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 from ..config import HostConfig
 from ..registry_store import read_archived_parents

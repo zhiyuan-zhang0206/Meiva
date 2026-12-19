@@ -5,16 +5,11 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from base.agents.inbox.host_write import NotCurrentHostError
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentMessageDelivery,
     OutboxSource,
     PeerMessageExchange,
 )
-from services.agent_runner.agent_host.invocation.external.host_harness import (
-    HostHarnessAdapter,
-)
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 
 _SWEEP_AGENTS = 16
 _OUTBOX_BATCH = 32
@@ -44,20 +39,13 @@ class QueueWake:
 
 
 async def run_inbox(
-    turns: HostTurnExecutor,
-    harness: HostHarnessAdapter,
+    delivery_service: object,
     agent: UUID,
     wake: asyncio.Event,
     stop: asyncio.Event,
 ) -> None:
-    while not stop.is_set():
-        _ = await wake.wait()
-        wake.clear()
-        with suppress(NotCurrentHostError):
-            while not stop.is_set():
-                await harness.quiesce_frozen(agent)
-                if await turns.run_next(agent, wake=wake) is None:
-                    break
+    run = delivery_service.run_inbox  # type: ignore[attr-defined]
+    await run(agent, wake, stop)
 
 
 async def run_outbox(

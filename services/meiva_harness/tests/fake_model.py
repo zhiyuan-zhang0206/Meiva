@@ -79,6 +79,16 @@ def make_steered_model(model: str, *, agent_id: int | None = None) -> ScriptedHa
     )
 
 
+def make_multi_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    gate = os.environ.get("MEIVA_HARNESS_TEST_GATE")
+    return ScriptedHarnessModel(
+        responses=[_response("First reply"), _response("Second reply"), _response("Third reply")],
+        first_delay_s=0.0 if gate is not None else 1.5,
+        gate_file=gate,
+    )
+
+
 def make_slow_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
     _ = model, agent_id
     return ScriptedHarnessModel(responses=[_response("Too late")], first_delay_s=30.0)

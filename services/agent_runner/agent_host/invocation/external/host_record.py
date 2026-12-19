@@ -7,9 +7,12 @@ from base.api_contracts.agent_contract import Harness
 from base.lm.pricing import PriceBook
 from base.log import logger
 from meiva.input_composer.reply_visibility import invalid_reply_text
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostProviderStatus,
+    public_reply_blocks,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostAgyStopWithoutProjectionError,
-    HostProviderStatus,
     HostTurnContractError,
     HostTurnInterruptedError,
     HostTurnNotSubmittedError,
@@ -47,8 +50,6 @@ from services.agent_runner.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
     extract_provider_turn_usage,
 )
-
-from .reply import public_reply_blocks
 
 # meiva:link base/lm/harness/docs/host-turn.md
 

@@ -38,8 +38,10 @@ from base.lm.harness.session.transcript.record_file import (
     RecordFile,
     normalized_stamp,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.host_local import (
     HostProviderStatus,
+)
+from services.agent_runner.agent_host.invocation.host_turn_types import (
     ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,

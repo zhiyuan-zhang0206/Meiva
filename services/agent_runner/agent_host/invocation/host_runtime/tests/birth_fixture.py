@@ -30,7 +30,11 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    HostScopeCheck,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -87,7 +91,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry_store imp
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnInput,
     HostTurnResult,
 )

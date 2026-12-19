@@ -10,8 +10,11 @@ from functools import partial
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
+from langchain_core.messages import HumanMessage
+
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
 from base.agents.to_user.steps.host_store import read_agent_steps
@@ -25,52 +28,38 @@ from base.agents.upload_delivery.host_attachments import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
+from base.host.boundary.untyped import object_sequence
 from base.lm.attach.files import image_dimensions_from_bytes
 from base.lm.harness import ContextUsage, HarnessInput, HarnessQuotaExhaustedError, ImageBlock
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
-from base.lm.harness.claude.delivery import key_uuid
-from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
+from base.lm.harness.delivery import (
+    IMAGE_MIME_TYPES,
+    MAX_IMAGE_BYTES,
+    MAX_INPUT_IMAGE_BYTES,
+    InputBlock,
+    TextBlock,
+)
 from base.lm.harness.session import BackgroundItem
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
-from meiva.input_composer.compose import inbox_text
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    has_turn_schema,
-    latest_turn,
-    steered_turns,
-    write_work_step,
-)
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from meiva.input_composer.compose import inbox_text, note, text_input
+from services.agent_runner.agent_host.invocation.host_local import (
     CHAT_INBOUND_KINDS,
     HARNESS_HANDOFF_KIND,
-    HostTurnContractError,
-    HostTurnInput,
-    HostTurnNotSubmittedError,
-    HostTurnRecord,
-    HostTurnResult,
+    HarnessOutcomeStatus,
+    HarnessTurn,
+    HarnessTurnOutcome,
+    HostLocalWrites,
     QuotaWarningNote,
     inbound_content,
-    inbound_peer,
+    inbound_peer_for,
     inbound_received_at,
     inbound_source,
 )
-from services.agent_runner.agent_host.invocation.provider.agy_record import (
-    AgyHostRecord,
-    read_agy_input_timestamp,
-    read_agy_reply_with_work,
-)
-from services.agent_runner.agent_host.invocation.provider.claude_record import (
-    ClaudeHostRecord,
-    read_claude_input_timestamp,
-    read_claude_reply_with_work,
-)
-from services.agent_runner.agent_host.invocation.provider.codex_record import (
-    CodexHostRecord,
-    find_codex_input_turn,
-    read_codex_input_timestamp,
-    read_codex_reply_with_work,
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnNotSubmittedError,
+    HostTurnRecord,
+    TurnObservation,
 )
 from services.agent_runner.agent_host.invocation.provider.context_window import (
     ContextUsageStore,
@@ -93,12 +82,7 @@ from .host_agy_writer import HostAgyWriter
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
 from .host_compact import compact_turn, is_compact_composer_command, is_compact_result
-from .host_record import (
-    check_identity,
-    read_external_reply_blocks,
-    require_completed,
-    verified_result,
-)
+from .host_projection import ExternalRecordSource, scan_external_record
 from .host_residents import CliTurnObserver, HostResidents
 from .host_turn_interruption import (
     AgyTurnInterruption,
@@ -111,13 +95,40 @@ from .host_writer_fence import WriterFence
 from .input_context import (
     compose_external_context,
     external_handoff_context,
-    host_input,
     render_external_window,
 )
-from .reply import public_reply, public_reply_blocks
 from .resident_policy import ResidentPolicy
 
 # meiva:link base/lm/harness/docs/host-turn.md
+
+
+def _outcome_terminal(
+    result: HostHarnessOutcome,
+) -> tuple[HarnessOutcomeStatus, str | None, HarnessQuotaExhaustedError | None]:
+    if result.status == "quota_exhausted" and result.quota is not None:
+        return HarnessOutcomeStatus.QUOTA_EXHAUSTED, result.detail, result.quota
+    if result.status == "auth_failed":
+        logger.warning("Provider authentication failed; the turn failed as not submitted")
+    if result.status in ("not_submitted", "auth_failed", "resume_mismatch"):
+        return HarnessOutcomeStatus.NOT_SUBMITTED, result.detail or "Provider startup failed", None
+    if result.status == "interrupted":
+        return (
+            HarnessOutcomeStatus.INTERRUPTED,
+            result.detail or "The provider ended the turn on request",
+            None,
+        )
+    if result.status == "unsealed_stop":
+        detail = "Antigravity stopped without a verifiable native projection"
+        return HarnessOutcomeStatus.INTERRUPTED, detail, None
+    if result.status != "completed":
+        return HarnessOutcomeStatus.UNKNOWN, result.detail or "Provider outcome is unknown", None
+    if result.session_id is None:
+        return (
+            HarnessOutcomeStatus.FAILED,
+            "Provider completed a turn without a session identity",
+            None,
+        )
+    return HarnessOutcomeStatus.COMPLETED, None, None
 
 
 class HostHarnessAdapter:
@@ -127,7 +138,7 @@ class HostHarnessAdapter:
         writes: HostLocalWrites,
         *,
         clock: Clock,
-        register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None = None,
+        register_tools: Callable[[HarnessTurn, HostHarnessConfig], HostToolLaunch] | None = None,
         load_skills: SkillLoader | None = None,
         fence: WriterFence | None = None,
         resident_policy: ResidentPolicy | None = None,
@@ -151,6 +162,7 @@ class HostHarnessAdapter:
             policy=resident_policy,
             record_writer=self._fence.record,
             context_usage=self._context_usage,
+            isolate_writer=self._fence.isolate,
         )
         self._cli.on_cli_turn = observe_cli_turn
         self._agy = HostAgyResidents(
@@ -181,58 +193,56 @@ class HostHarnessAdapter:
         self._configs[agent] = config
 
     async def _prepare_resume(
-        self, request: HostTurnInput, config: HostHarnessConfig
+        self, request: HarnessTurn, config: HostHarnessConfig
     ) -> tuple[str | None, str | None, tuple[str, ...]]:
         previous, handoff = request.previous, config.external_handoff
         if previous is None:
             if handoff is not None:
                 raise HostTurnNotSubmittedError("The external handoff has no completed source turn")
             return None, None, ()
-        provider_home = config.record_provider_home(previous.harness)
+        result = previous.result
+        provider_home = config.record_provider_home(result.harness)
         if provider_home is None:
             raise HostTurnNotSubmittedError(
                 "The confirmed provider session belongs to a different harness"
             )
-        if previous.harness == config.harness.value:
-            if is_compact_result(previous):
-                return previous.session_id, None, ()
-            blocks = await asyncio.to_thread(
-                read_external_reply_blocks, provider_home, config.workspace, previous
-            )
-            reply = public_reply_blocks(blocks, previous.reply_mode or "naive")
-            return previous.session_id, None, () if reply is None else (reply,)
+        if result.harness == config.harness.value:
+            if is_compact_result(result):
+                return result.session_id, None, ()
+            reply = previous.reply
+            return result.session_id, None, () if reply is None else (reply,)
         receipt = request.inbound.receipt
         if (
             handoff is None
-            or not handoff.matches_result(previous)
+            or not handoff.matches_result(result)
             or receipt.inbox_id <= handoff.inbox_id
         ):
             raise HostTurnNotSubmittedError("The input is outside the external handoff boundary")
-        try:
-            _ = await asyncio.to_thread(
-                read_external_reply_blocks, provider_home, config.workspace, previous
-            )
-        except (OSError, RuntimeError, ValueError) as error:
-            raise HostTurnNotSubmittedError(
-                "The source provider seal cannot be verified"
-            ) from error
         return None, None if request.opening_notes else external_handoff_context(handoff), ()
 
     async def run_turn(
         self,
-        request: HostTurnInput,
+        request: HarnessTurn,
         *,
         draft: VisibleDraft | None = None,
         on_work_step: Callable[[], None] | None = None,
-    ) -> HostTurnResult:
+    ) -> HarnessTurnOutcome:
+        agent = request.agent
+        config = self._configs[agent]
+        with self._writes.local_turn_transaction(agent, write=False) as (_conn, authority):
+            if not authority.writable:
+                return HarnessTurnOutcome(
+                    HarnessOutcomeStatus.NOT_SUBMITTED,
+                    config.harness.value,
+                    detail="Agent is not active on this host",
+                )
         inbound = request.inbound
-        config = self._configs[inbound.receipt.agent]
         if inbound.kind == "chat" and is_compact_composer_command(inbound_content(inbound)):
             return await compact_turn(self._cli, self._agy, request, config, draft=draft)
         resume, handoff_context, history = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
-        prompted = self._session_skill_offers(inbound.receipt.agent, resume, request.previous)
+        prompted = self._session_skill_offers(agent, resume, request.previous)
         prompt = await self._prepare_input(
             request,
             config,
@@ -241,59 +251,99 @@ class HostHarnessAdapter:
             history=history,
             prompted=prompted,
         )
-        work = self._work_observer(request, on_work_step)
+        work, work_items = self._work_observer(request, on_work_step)
+        delivered: list[str] = [request.key]
         result = await self._invoke(
-            request, config, prompt, resume, draft=draft, work=work, prompted=prompted
+            request,
+            config,
+            prompt,
+            resume,
+            draft=draft,
+            work=work,
+            prompted=prompted,
+            delivered=delivered,
         )
-        require_completed(result, resume)
-        try:
-            verified = await self._verified_turns(config, result, request)
-            self._prompted_skills[inbound.receipt.agent] = (
-                verified.session_id,
-                frozenset(prompted),
-            )
-            return verified
-        except HarnessQuotaExhaustedError:
-            raise
-        except (OSError, RuntimeError, ValueError) as error:
-            detail = f"{type(error).__name__}: {error}"
-            raise HostTurnContractError(f"Provider completion is unverifiable: {detail}") from error
-
-    def _session_skill_offers(
-        self, agent: UUID, session_id: str | None, previous: HostTurnResult | None
-    ) -> set[str]:
-        if session_id is None or previous is None:
-            return set()
-        offers = self._prompted_skills.get(agent)
-        return set(
-            offers[1]
-            if offers is not None and offers[0] == session_id
-            else previous.recommended_skills
+        self._prompted_skills[agent] = (
+            result.session_id or resume or "",
+            frozenset(prompted),
+        )
+        status, detail, quota = _outcome_terminal(result)
+        observations = await self._record_observations(
+            agent, config, result, tuple(dict.fromkeys(delivered))
+        )
+        return HarnessTurnOutcome(
+            status,
+            config.harness.value,
+            session_id=result.session_id,
+            provider_turn_id=result.provider_turn_id,
+            input_keys=tuple(dict.fromkeys(delivered)),
+            observations=observations,
+            work_steps=tuple(work_items),
+            detail=detail,
+            quota=quota,
         )
 
-    async def _verified_turns(
+    async def _record_observations(
         self,
+        agent: UUID,
         config: HostHarnessConfig,
         result: HostHarnessOutcome,
-        request: HostTurnInput,
-    ) -> HostTurnResult:
-        input_key = request.inbound.receipt.inbox_operation_id
-        verified = await asyncio.to_thread(verified_result, config, result, input_key)
-        if steering := request.steering:
-            for outcome in (result, *result.following):
-                require_completed(outcome, None)
-                keys = outcome.input_keys or (input_key,)
-                proof = (
-                    verified
-                    if outcome is result
-                    else await asyncio.to_thread(verified_result, config, outcome, keys[0])
-                )
-                for key in keys:
-                    steering.results[key] = (
-                        proof if key == keys[-1] else proof.model_copy(update={"reply_ref": None})
-                    )
-            return steering.results[input_key]
-        return verified
+        delivered: tuple[str, ...],
+    ) -> tuple[TurnObservation, ...]:
+        session_id = result.session_id
+        if session_id is None:
+            return ()
+        keys = await asyncio.to_thread(self._record_keys, agent)
+        source = ExternalRecordSource(
+            config.harness.value,  # pyright: ignore[reportArgumentType]
+            config.provider_home,
+            config.workspace,
+        )
+        try:
+            scan = await asyncio.to_thread(
+                scan_external_record,
+                source,
+                session_id,
+                keys,
+                now=self._clock.now(),
+                writer_alive=False,
+            )
+        except (OSError, RuntimeError, ValueError):
+            return ()
+        wanted = set(delivered)
+        return tuple(
+            observation
+            for observation in scan.turns
+            if observation.input_keys and wanted & set(observation.input_keys)
+        )
+
+    def _record_keys(self, agent: UUID) -> tuple[str, ...]:
+        from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
+            read_delivery_batches,
+        )
+
+        with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
+            batches = read_delivery_batches(conn)
+            rows = object_sequence(
+                conn.execute("SELECT inbox_operation_id FROM host_inbox").fetchall()
+            )
+        keys = list(batches)
+        for row in rows:
+            match row:
+                case (str() as operation,):
+                    keys.append(operation)
+                case _:
+                    raise ValueError("Malformed inbox operation row")
+        return tuple(dict.fromkeys(keys))
+
+    def _session_skill_offers(
+        self, agent: UUID, session_id: str | None, previous: object | None
+    ) -> set[str]:
+        del previous
+        if session_id is None:
+            return set()
+        offers = self._prompted_skills.get(agent)
+        return set(offers[1] if offers is not None and offers[0] == session_id else ())
 
     def _read_steps(self, agent: UUID) -> AgentSteps:
         try:
@@ -302,9 +352,81 @@ class HostHarnessAdapter:
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return EMPTY_STEPS
 
+    async def _member_prompt(
+        self,
+        request: HarnessTurn,
+        config: HostHarnessConfig,
+        fact: object,
+        policy: TimestampPolicy,
+    ) -> tuple[list[object], str, str]:
+        from base.agents.inbox.sqlite_store import HostInboundFact
+
+        if not isinstance(fact, HostInboundFact):
+            raise TypeError("Inbound fact was not a committed inbox row")
+        raw_content = await _expand_slash(
+            inbound_content(fact),
+            "chat" if fact.kind in CHAT_INBOUND_KINDS else fact.kind,
+            config,
+            self._load_skills,
+        )
+        files = inbound_attachments(fact.payload_json)
+        if fact.kind not in CHAT_INBOUND_KINDS or (not raw_content.strip() and not files):
+            raise HostTurnNotSubmittedError("Host harness accepts text chat input")
+        source = inbound_source(fact)
+        quoted = quoted_context(raw_content, host_chat_quote(fact.payload_json))
+        content = await asyncio.to_thread(
+            self._render_inbound,
+            request,
+            fact,
+            quoted,
+            policy,
+            source,
+            attachment_notice(files),
+        )
+        if fact.kind == HARNESS_HANDOFF_KIND:
+            content = ""
+        images = await self._inline_images(request, fact, config.harness, files)
+        blocks: list[object] = []
+        if content.strip():
+            blocks.append(_text_block(content))
+        blocks.extend(images)
+        return blocks, raw_content, source
+
+    async def _steps_context(
+        self, request: HarnessTurn, config: HostHarnessConfig, handoff: str | None, *, fresh: bool
+    ) -> str | None:
+        if not (
+            (handoff is not None or fresh)
+            and not request.opening_notes
+            and config.display_to_user
+            and (config.tools is None or config.tools.may_set_steps)
+        ):
+            return None
+        steps = await asyncio.to_thread(self._read_steps, request.agent)
+        rendered = steps_context_text(steps)
+        return None if not rendered else f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
+
+    @staticmethod
+    def _typed_blocks(blocks: list[object], lead: str) -> tuple[InputBlock, ...]:
+        typed: list[InputBlock] = []
+        for index, block in enumerate(blocks):
+            match block:
+                case TextBlock() as text_block:
+                    if index == 0 and lead:
+                        typed.append(TextBlock(f"{lead}\n\n{text_block.text}"))
+                    else:
+                        typed.append(text_block)
+                case ImageBlock() as image:
+                    typed.append(image)
+                case _:
+                    raise TypeError("Host harness input block is not text or an image")
+        if lead and (not blocks or not isinstance(blocks[0], TextBlock)):
+            typed.insert(0, TextBlock(lead))
+        return tuple(typed)
+
     async def _prepare_input(
         self,
-        request: HostTurnInput,
+        request: HarnessTurn,
         config: HostHarnessConfig,
         handoff: str | None = None,
         *,
@@ -312,32 +434,25 @@ class HostHarnessAdapter:
         history: tuple[str, ...] = (),
         prompted: set[str] | None = None,
     ) -> HarnessInput:
-        inbound = request.inbound
-        raw_content = await _expand_slash(
-            inbound_content(inbound),
-            "chat" if inbound.kind in CHAT_INBOUND_KINDS else inbound.kind,
-            config,
-            self._load_skills,
-        )
-        files = inbound_attachments(inbound.payload_json)
-        if inbound.kind not in CHAT_INBOUND_KINDS or (not raw_content.strip() and not files):
-            raise HostTurnNotSubmittedError("Host harness accepts text chat input")
+        blocks: list[object] = []
+        raw_texts: list[str] = []
+        first_source = ""
         policy = TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
-        source = inbound_source(inbound)
-        content = await asyncio.to_thread(
-            self._render_inbound,
-            request,
-            quoted_context(raw_content, host_chat_quote(inbound.payload_json)),
-            policy,
-            source,
-            attachment_notice(files),
-        )
+        for fact in request.members:
+            member_blocks, raw_content, source = await self._member_prompt(
+                request, config, fact, policy
+            )
+            if not first_source:
+                first_source = source
+            blocks.extend(member_blocks)
+            raw_texts.append(raw_content)
+        raw = "\n\n".join(raw_texts)
         now = self._clock.now()
         notes = await compose_external_context(
             request,
             config,
-            raw_content,
-            source,
+            raw,
+            first_source,
             host_name=self._writes.node.local_node,
             clock=self._clock,
             fresh_session=fresh_session,
@@ -346,39 +461,31 @@ class HostHarnessAdapter:
             now=now,
             inputs=policy,
         )
-        images = await self._inline_images(request, config.harness, files)
-        steps_context: str | None = None
-        if (
-            (handoff is not None or fresh_session)
-            and not request.opening_notes
-            and config.display_to_user
-            and (config.tools is None or config.tools.may_set_steps)
-        ):
-            steps = await asyncio.to_thread(self._read_steps, inbound.receipt.agent)
-            if rendered := steps_context_text(steps):
-                steps_context = f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
-        return host_input(
-            inbound.receipt.inbox_operation_id,
-            "" if inbound.kind == HARNESS_HANDOFF_KIND else content,
+        steps_context = await self._steps_context(request, config, handoff, fresh=fresh_session)
+        lead = _turn_notes(
             policy=policy,
             now=now,
             notes=notes,
             opening=request.opening_notes,
-            images=images,
             handoff_context=handoff,
             steps_context=steps_context,
         )
+        return HarnessInput(request.key, self._typed_blocks(blocks, lead))
 
     def _render_inbound(
         self,
-        request: HostTurnInput,
+        request: HarnessTurn,
+        fact: object,
         content: str,
         policy: TimestampPolicy,
         source: str,
         attachment: str | None,
     ) -> str:
-        inbound = request.inbound
-        receipt = inbound.receipt
+        from base.agents.inbox.sqlite_store import HostInboundFact
+
+        if not isinstance(fact, HostInboundFact):
+            raise TypeError("Inbound fact was not a committed inbox row")
+        receipt = fact.receipt
         created_at = None
         if policy.timestamps_enabled:
             with self._writes.local_turn_transaction(receipt.agent, write=False) as (conn, _):
@@ -388,13 +495,17 @@ class HostHarnessAdapter:
             source,
             inputs=policy,
             created_at=created_at,
-            peer=inbound_peer(source, request),
+            peer=inbound_peer_for(source, request.sender_lookup, fact),
             attachment=attachment,
         )
         return rendered
 
     def _steering(
-        self, request: HostTurnInput, config: HostHarnessConfig, prompted: set[str]
+        self,
+        request: HarnessTurn,
+        config: HostHarnessConfig,
+        prompted: set[str],
+        delivered: list[str],
     ) -> ProviderChatSteering | None:
         steering = request.steering
         if steering is None:
@@ -409,15 +520,18 @@ class HostHarnessAdapter:
             try:
                 candidate = set(prompted)
                 if is_compact_composer_command(inbound_content(entry.inbound)):
-                    steering.reject(entry.inbound.receipt.inbox_operation_id)
+                    steering.reject(entry.key)
                     return None
                 prompt = await self._prepare_input(
-                    replace(entry, sender_lookup=request.sender_lookup), config, prompted=candidate
+                    replace(entry, sender_lookup=request.sender_lookup),
+                    config,
+                    prompted=candidate,
                 )
                 offers[prompt.key] = candidate - prompted
+                delivered.append(entry.key)
                 return prompt
             except HostTurnNotSubmittedError:
-                steering.reject(entry.inbound.receipt.inbox_operation_id)
+                steering.reject(entry.key)
                 return None
 
         def accepted(key: str) -> None:
@@ -427,40 +541,24 @@ class HostHarnessAdapter:
         return ProviderChatSteering(steering.wake, prepare, accepted, steering.reject)
 
     def _work_observer(
-        self, request: HostTurnInput, on_work_step: Callable[[], None] | None
-    ) -> ProviderWorkSteps:
-        unavailable = False
-        work: ProviderWorkSteps | None = None
+        self, request: HarnessTurn, on_work_step: Callable[[], None] | None
+    ) -> tuple[ProviderWorkSteps, list[TimelineItem]]:
+        del request
+        items: list[TimelineItem] = []
 
         async def publish(step: TimelineItem) -> None:
-            nonlocal unavailable
-            if unavailable:
-                return
-            ordinal = None if work is None else work.ordinal_of(step.item_id)
-            try:
-                changed = await asyncio.to_thread(self._write_work, request, step, ordinal)
-            except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-                unavailable = True
-                logger.warning("Host could not record a Chat work step")
-                return
-            if changed and on_work_step is not None:
+            items.append(step)
+            if on_work_step is not None:
                 on_work_step()
 
-        work = ProviderWorkSteps(publish, clock=self._clock.now)
-        return work
-
-    def _write_work(
-        self, request: HostTurnInput, step: TimelineItem, ordinal: int | None = None
-    ) -> bool:
-        receipt = request.inbound.receipt
-        with self._writes.local_turn_transaction(receipt.agent, write=True) as (conn, state):
-            if not state.writable:
-                raise NotCurrentHostError("Chat work step requires the current host claim")
-            _ = require_running_claim(conn, request)
-            return write_work_step(conn, receipt.inbox_id, step, ordinal=ordinal)
+        return ProviderWorkSteps(publish, clock=self._clock.now), items
 
     async def _inline_images(
-        self, request: HostTurnInput, harness: Harness, files: list[AttachmentInfo]
+        self,
+        request: HarnessTurn,
+        fact: object,
+        harness: Harness,
+        files: list[AttachmentInfo],
     ) -> tuple[ImageBlock, ...]:
         eligible = tuple(
             file
@@ -469,22 +567,28 @@ class HostHarnessAdapter:
         )
         if not eligible:
             return ()
-        return await asyncio.to_thread(self._read_claim_images, request, eligible, harness)
+        return await asyncio.to_thread(self._read_claim_images, request, fact, eligible, harness)
 
     def _read_claim_images(
-        self, request: HostTurnInput, files: tuple[AttachmentInfo, ...], harness: Harness
+        self,
+        request: HarnessTurn,
+        fact: object,
+        files: tuple[AttachmentInfo, ...],
+        harness: Harness,
     ) -> tuple[ImageBlock, ...]:
-        # meiva:link base/docs/entry-points.md
+        from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
+
+        if not isinstance(fact, HostInboundFact):
+            raise TypeError("Inbound fact was not a committed inbox row")
         remaining = min(MAX_INPUT_IMAGE_BYTES, MAX_BLOCK_BYTES * 3 // 8)
         if harness is Harness.ANTIGRAVITY:
             remaining = min(remaining, MAX_SCAN_BYTES // 2)
-        with self._writes.local_turn_transaction(request.inbound.receipt.agent, write=False) as (
-            conn,
-            state,
-        ):
+        with self._writes.local_turn_transaction(request.agent, write=False) as (conn, state):
             if not state.writable:
                 raise HostTurnNotSubmittedError("The attachment claim changed before delivery")
-            _ = require_running_claim(conn, request)
+            current = read_inbound_fact(conn, request.agent, fact.receipt.inbox_id)
+            if current is None or current != fact:
+                raise HostTurnNotSubmittedError("The inbox input changed before delivery")
             blocks: list[ImageBlock] = []
             for file in files:
                 if file.size > remaining:
@@ -497,7 +601,7 @@ class HostHarnessAdapter:
 
     async def _invoke(
         self,
-        request: HostTurnInput,
+        request: HarnessTurn,
         config: HostHarnessConfig,
         input: HarnessInput,
         resume: str | None,
@@ -505,8 +609,10 @@ class HostHarnessAdapter:
         draft: VisibleDraft | None,
         work: ProviderWorkSteps,
         prompted: set[str],
+        delivered: list[str],
     ) -> HostHarnessOutcome:
-        agent, steering = request.inbound.receipt.agent, self._steering(request, config, prompted)
+        agent = request.agent
+        steering = self._steering(request, config, prompted, delivered)
         prepare_input = (
             partial(self._with_quota_warnings, request.quota_warnings)
             if request.quota_warnings
@@ -660,119 +766,24 @@ class HostHarnessAdapter:
         )
         return settled, resolved_session
 
-    def prove_startup_completion(
-        self, agent: UUID, previous: HostTurnResult | None, input_key: str
-    ) -> HostTurnResult | None:
-        config = self._configs.get(agent)
-        if config is None:
-            return None
-        prev = previous if previous and previous.harness == config.harness.value else None
-        if config.harness is Harness.CLAUDE_CODE:
-            sid = prev.session_id if prev is not None else key_uuid(f"host-session:{input_key}")
-            return self.prove_reconciliation(agent, sid, None, input_key)
-        if config.harness is Harness.CODEX and prev is not None:
-            turn = find_codex_input_turn(config.provider_home, prev.session_id, input_key)
-            return self.prove_reconciliation(agent, prev.session_id, turn, input_key)
-        return None
 
-    def prove_reconciliation(
-        self, agent: UUID, session_id: str, provider_turn_id: str | None, input_key: str
-    ) -> HostTurnResult:
-        config = self._configs[agent]
-        if config.harness not in (Harness.CODEX, Harness.CLAUDE_CODE):
-            raise ValueError("This harness requires a retained live terminal witness")
-        keys = self._reconciliation_keys(agent, input_key)
-        outcome = HostHarnessOutcome(
-            "completed", session_id, provider_turn_id=provider_turn_id, input_keys=keys
-        )
-        result = verified_result(config, outcome, input_key, recovery=True)
-        if provider_turn_id is not None and result.provider_turn_id != provider_turn_id:
-            raise ValueError("Provider record belongs to a different turn")
-        return result
+def _text_block(text: str) -> object:
+    from base.lm.harness.delivery import TextBlock
 
-    def _reconciliation_keys(self, agent: UUID, input_key: str) -> tuple[str, ...]:
-        with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
-            root = latest_turn(conn) if has_turn_schema(conn) else None
-            if root is None or root.inbox_operation_id != input_key:
-                return ()
-            return (
-                input_key,
-                *(turn.inbox_operation_id for turn in steered_turns(conn, root.inbox_id)),
-            )
+    return TextBlock(text)
 
-    async def read_reply(self, agent: UUID, result: HostTurnResult) -> str:
-        config = self._configs[agent]
-        provider_home = config.record_provider_home(result.harness)
-        if provider_home is None or result.reply_ref != result.evidence_ref:
-            raise RuntimeError("The provider reply reference is inconsistent with the turn")
-        blocks = await asyncio.to_thread(
-            read_external_reply_blocks, provider_home, config.workspace, result
-        )
-        body = public_reply_blocks(blocks, result.reply_mode or "naive")
-        if body is None:
-            raise ValueError("Provider record does not carry a public reply")
-        return body
 
-    def read_input_timestamp(self, agent: UUID, result: HostTurnResult, key: str) -> str | None:
-        config = self._configs.get(agent)
-        if config is None or is_compact_result(result):
-            return None
-        provider_home = config.record_provider_home(result.harness)
-        if provider_home is None:
-            return None
-        if result.harness == "antigravity":
-            agy = AgyHostRecord.model_validate_json(result.evidence_ref)
-            check_identity(result, agy.session_id, agy.turn_id)
-            if agy.provider_status != result.provider_status:
-                return None
-            return read_agy_input_timestamp(provider_home, agy, key)
-        if result.harness == "codex":
-            codex = CodexHostRecord.model_validate_json(result.evidence_ref)
-            check_identity(result, codex.session_id, codex.turn_id)
-            return read_codex_input_timestamp(provider_home, codex, key)
-        claude = ClaudeHostRecord.model_validate_json(result.evidence_ref)
-        check_identity(result, claude.session_id, claude.turn_id)
-        return read_claude_input_timestamp(provider_home, config.workspace, claude, key)
-
-    def read_work_steps(
-        self, agent: UUID, result: HostTurnResult, inbox_operation_id: str
-    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-        config = self._configs.get(agent)
-        if (
-            config is None
-            or is_compact_result(result)
-            or result.reply_ref not in (None, result.evidence_ref)
-        ):
-            return None
-        provider_home = config.record_provider_home(result.harness)
-        if provider_home is None:
-            return None
-        public_text = partial(public_reply, mode=result.reply_mode or "naive")
-        if result.harness == "codex":
-            codex = CodexHostRecord.model_validate_json(result.evidence_ref)
-            check_identity(result, codex.session_id, codex.turn_id)
-            return read_codex_reply_with_work(
-                provider_home, codex, inbox_operation_id, public_text=public_text
-            )
-        if result.harness == "antigravity":
-            agy = AgyHostRecord.model_validate_json(result.evidence_ref)
-            check_identity(result, agy.session_id, agy.turn_id)
-            if agy.provider_status != result.provider_status:
-                return None
-            return read_agy_reply_with_work(
-                provider_home,
-                agy,
-                inbox_operation_id,
-                project_reply=partial(public_reply_blocks, mode=result.reply_mode or "naive"),
-            )
-        if result.harness != "claude_code":
-            return None
-        claude = ClaudeHostRecord.model_validate_json(result.evidence_ref)
-        check_identity(result, claude.session_id, claude.turn_id)
-        return read_claude_reply_with_work(
-            provider_home,
-            config.workspace,
-            claude,
-            inbox_operation_id,
-            public_text=public_text,
-        )
+def _turn_notes(
+    *,
+    policy: TimestampPolicy,
+    now: datetime,
+    notes: list[HumanMessage],
+    opening: tuple[HumanMessage, ...],
+    handoff_context: str | None,
+    steps_context: str | None,
+) -> str:
+    if handoff_context is not None:
+        notes.append(note(handoff_context, NoteTag.HARNESS_SWITCH, now=now, inputs=policy))
+    if steps_context is not None:
+        notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy))
+    return text_input((*opening, *notes), "")

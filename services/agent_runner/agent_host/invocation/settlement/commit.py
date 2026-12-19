@@ -6,7 +6,10 @@ from uuid import UUID
 from base.agents.inbox.host_write import InboundRequest, OriginPrincipal
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 
-from ..host_local import HostLocalWrites
+from ..host_local import (
+    HARNESS_HANDOFF_DELIVERED_KIND,
+    HostLocalWrites,
+)
 from ..host_turn_claims import handoff_delivery_key, pending_handoff
 from ..host_turn_facts import end_turn_timing, read_turn_timings
 from ..host_turn_store import (
@@ -17,7 +20,6 @@ from ..host_turn_store import (
     settle_turn,
 )
 from ..host_turn_types import (
-    HARNESS_HANDOFF_DELIVERED_KIND,
     HostTurnFailure,
     HostTurnRecord,
     HostTurnResult,

@@ -36,7 +36,14 @@ from base.agents.messages.envelope import sender_class
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.lm.system_note import wrap_system_note
 from base.log import logger
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    CHAT_INBOUND_KINDS,
+    HARNESS_HANDOFF_KIND,
+    QUOTA_RETRY_KIND,
+    QUOTA_RETRY_PREFIX,
+    HostLocalWrites,
+    inbound_source,
+)
 from services.agent_runner.agent_host.invocation.host_turn_claims import uncertain_turn
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     release_steered_turn,
@@ -44,16 +51,11 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     steered_turns,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    CHAT_INBOUND_KINDS,
-    HARNESS_HANDOFF_KIND,
-    QUOTA_RETRY_KIND,
-    QUOTA_RETRY_PREFIX,
     HostTurnFailure,
     HostTurnInput,
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
-    inbound_source,
 )
 
 RESTART_NOTE_PRINCIPAL = OriginPrincipal("system")

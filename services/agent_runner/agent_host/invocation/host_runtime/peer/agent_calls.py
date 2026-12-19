@@ -42,10 +42,9 @@ from ...agent_message_delivery import AgentHome, AgentMessageDelivery, PeerMessa
 from ...agent_message_http import NOT_HOME_STATUS
 from ...agent_message_wire import AgentMessagePacket
 from ...external.host_projection_reads import ProjectionReader
-from ...host_local import HostLocalWrites
-from ...host_turn import HostTurnExecutor
+from ...host_local import HostLocalWrites, HostScopeCheck
 from ...host_turn_store import has_turn_schema, latest_turn
-from ...host_turn_types import HostScopeCheck, HostTurnStatus
+from ...host_turn_types import HostTurnRecord, HostTurnStatus
 from .agent_call_wire import (
     AGENT_CALL,
     AGENT_CALL_NODE,
@@ -100,10 +99,18 @@ class ExternalBirthHandler(Protocol):
     ) -> tuple[int, UUID]: ...
 
 
+class TurnCancelPort(Protocol):
+    def interrupt_with_reason(
+        self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
+    ) -> tuple[bool, HostTurnRecord | None]: ...
+
+    def signal_cancel(self, agent: UUID, record: HostTurnRecord) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class AgentPeerCalls:
     writes: HostLocalWrites
-    turns: HostTurnExecutor
+    turns: TurnCancelPort
     nonce: Callable[[], str]
     delivery: AgentMessageDelivery | None = None
     exchange: PeerMessageExchange | None = None

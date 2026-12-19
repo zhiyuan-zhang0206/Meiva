@@ -45,6 +45,7 @@ from base.cluster.authority.tests.hosting_fixture import record_host, record_hos
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
+from services.agent_runner.agent_host.invocation import host_local
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
@@ -95,7 +96,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnInput,
     HostTurnResult,
 )
@@ -131,7 +131,7 @@ class _Wake:
         assert agent == OTHER_AGENT
 
 
-async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+async def _no_attached_status(_agent: UUID, _authorize: object) -> AttachedRunStatus | None:
     return None
 
 
@@ -217,7 +217,7 @@ async def _wire(
     *,
     lose_ack: bool,
     read_attached_status: Callable[
-        [UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]
+        [UUID, host_local.HostScopeCheck], Awaitable[AttachedRunStatus | None]
     ] = _no_attached_status,
     http_timeout: float = 3.0,
 ) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
@@ -531,7 +531,6 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
         assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, interrupt) == AgentInterruptResult(
             interrupted=False
         )
-        # The interruption intent is the node's own: it lives in host.db, in no Agent's agent.db.
         node = mini.writes.node
         assert _has_interrupt_intents(node.host_db)
         assert not _has_interrupt_intents(node.agent_state_dir / str(AGENT) / "agent.db")

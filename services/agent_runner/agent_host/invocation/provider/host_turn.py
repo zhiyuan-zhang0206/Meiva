@@ -38,7 +38,7 @@ from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_a
 from base.lm.system_note import wrap_system_note
 from base.log import logger
 from meiva.input_composer.startup import ComposerSettings
-from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
+from services.agent_runner.agent_host.invocation.host_local import ExternalHarnessHandoff
 
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
 from .agy_record import AgyHostRecordError

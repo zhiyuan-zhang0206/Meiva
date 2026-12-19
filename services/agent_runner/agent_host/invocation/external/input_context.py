@@ -16,15 +16,15 @@ from meiva.input_composer.compose import note, text_input, turn_guidance
 from meiva.input_composer.prompt.note_text import RuntimeSelection
 from meiva.input_composer.skill_context import external_skill_recall
 from meiva.input_composer.startup import external_startup
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.host_local import (
     ExternalHarnessHandoff,
-    HostTurnInput,
+    HarnessTurn,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
 
 async def compose_external_context(
-    request: HostTurnInput,
+    request: HarnessTurn,
     config: HostHarnessConfig,
     raw: str,
     source: str,
@@ -37,7 +37,7 @@ async def compose_external_context(
     now: datetime,
     inputs: TimestampPolicy,
 ) -> list[HumanMessage]:
-    agent = request.inbound.receipt.agent
+    agent = request.agent
     _, alias = (None, None) if request.sender_lookup is None else request.sender_lookup(agent)
     notes = (
         await compose_external_window(
@@ -67,14 +67,14 @@ async def compose_external_context(
 
 
 async def compose_external_window(
-    request: HostTurnInput,
+    request: HarnessTurn,
     config: HostHarnessConfig,
     *,
     host_name: str,
     clock: Clock,
     inputs: TimestampPolicy,
 ) -> list[HumanMessage]:
-    agent = request.inbound.receipt.agent
+    agent = request.agent
     label, alias = (None, None) if request.sender_lookup is None else request.sender_lookup(agent)
     context = None
     hosted = request.hosted_context
@@ -116,7 +116,7 @@ async def compose_external_window(
 
 
 async def render_external_window(
-    request: HostTurnInput,
+    request: HarnessTurn,
     config: HostHarnessConfig,
     revision: int,
     *,

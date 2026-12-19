@@ -18,7 +18,6 @@ from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe
 from base.lm.system_note import context_window_note
-from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
     ProjectionReader,
@@ -26,7 +25,6 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
 from services.agent_runner.agent_host.invocation.external.host_residents import HostResidents
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
@@ -59,7 +57,6 @@ class _Codex:
     server: _Server
     probe: ScriptedProbe
     now: list[float]
-    executor: HostTurnExecutor
     residents: HostResidents = field(init=False)
 
     def open(
@@ -179,9 +176,7 @@ def _host(tmp_path: Path) -> _Codex:
     probe.alive.add(CODEX_PID)
     now = [0.0]
     clock = system_clock()
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
-    host = _Codex(writes, config, server, probe, now, executor)
+    host = _Codex(writes, config, server, probe, now)
     host.residents = HostResidents(
         writes,
         clock,

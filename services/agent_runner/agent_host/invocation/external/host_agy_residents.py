@@ -16,11 +16,8 @@ from base.lm.harness.base_session import SessionClock
 from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnNotSubmittedError,
-)
+from services.agent_runner.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnNotSubmittedError
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
 )
@@ -93,7 +90,7 @@ class HostAgyResidents:
 
     async def run(
         self,
-        request: HostTurnInput,
+        request: HarnessTurn,
         config: HostHarnessConfig,
         input: HarnessInput,
         resume: str | None,
@@ -134,7 +131,7 @@ class HostAgyResidents:
         return result
 
     async def _open(
-        self, request: HostTurnInput, config: HostHarnessConfig, resume: str | None
+        self, request: HarnessTurn, config: HostHarnessConfig, resume: str | None
     ) -> _Resident:
         agent = request.inbound.receipt.agent
         if self._tasks is None:
@@ -197,7 +194,7 @@ class HostAgyResidents:
         return self._context_usage.get(agent)
 
     async def compact(
-        self, request: HostTurnInput, config: HostHarnessConfig, resume: str | None
+        self, request: HarnessTurn, config: HostHarnessConfig, resume: str | None
     ) -> str:
         agent = request.inbound.receipt.agent
         resident = self._live.get(agent) or await self._open(request, config, resume)

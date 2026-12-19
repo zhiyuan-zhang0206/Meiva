@@ -34,7 +34,10 @@ from services.agent_runner.agent_host.invocation.external.host_projection import
     ExternalRecordReader,
     ExternalRecordSource,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    HostScopeCheck,
+)
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     read_timeline_rows,
     read_turn_timings,
@@ -54,7 +57,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     steered_foreground,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
@@ -280,11 +282,13 @@ def _live_entry_fields(
 
 def _projected_entry(
     conn: Connection,
+    agent: UUID,
     fact: HostInboundFact,
     row: object,
     *,
     may_replay_work: bool,
     hide_reserved_steering: bool = True,
+    running: Callable[[UUID], frozenset[int]] | None = None,
 ) -> ProjectedTimelineEntry:
     inbox_id = fact.receipt.inbox_id
     projected = read_projected_turn_for_inbox(conn, inbox_id)
@@ -310,6 +314,13 @@ def _projected_entry(
                 hide_reserved_steering=hide_reserved_steering,
             )
         )
+        if live is None and running is not None and inbox_id in running(agent):
+            live = HostTurnRecord(
+                inbox_id,
+                fact.receipt.inbox_operation_id,
+                fact.receipt.digest,
+                HostTurnStatus.RUNNING,
+            )
     received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
     seq = getattr(row, "seq", None)
     if type(seq) is not int:
@@ -335,6 +346,7 @@ def _row_candidate(
     row: TimelineRow,
     *,
     may_replay_work: bool,
+    running: Callable[[UUID], frozenset[int]] | None = None,
 ) -> ProjectedTimelineEntry | CliTurn | None:
     if row.kind == "inbox":
         if row.inbox_id is None:
@@ -342,7 +354,9 @@ def _row_candidate(
         fact = read_inbound_fact(conn, agent, row.inbox_id)
         if fact is None:
             raise ValueError("Timeline inbox candidate disappeared in its snapshot")
-        return _projected_entry(conn, fact, row, may_replay_work=may_replay_work)
+        return _projected_entry(
+            conn, agent, fact, row, may_replay_work=may_replay_work, running=running
+        )
     if row.publication_id is None:
         raise ValueError("Malformed timeline CLI turn candidate")
     return read_cli_turn(conn, row.publication_id, timeline_seq=row.seq)
@@ -400,6 +414,7 @@ def read_timeline_entries(
     limit: int,
     may_replay_work: bool,
     include_cli: bool = True,
+    running: Callable[[UUID], frozenset[int]] | None = None,
 ) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
     """Read inbox and CLI-turn candidates for one page in stored sequence order."""
     if type(limit) is not int or not 0 < limit <= MAX_SEQ:
@@ -413,7 +428,9 @@ def read_timeline_entries(
     )
     candidates: list[ProjectedTimelineEntry | CliTurn] = []
     for row in rows:
-        candidate = _row_candidate(conn, agent, row, may_replay_work=may_replay_work)
+        candidate = _row_candidate(
+            conn, agent, row, may_replay_work=may_replay_work, running=running
+        )
         if candidate is not None:
             candidates.append(candidate)
     return _with_foreground_work(conn, tuple(candidates))
@@ -428,6 +445,7 @@ class ProjectionReader:
     cli_reply: CliReplyResolver | None = None
     live_reply: LiveReplyReader | None = None
     now: Callable[[], datetime] = field(default=utc_now)
+    running_inboxes: Callable[[UUID], frozenset[int]] | None = None
 
     def read_candidates(
         self,
@@ -455,6 +473,7 @@ class ProjectionReader:
                 limit=limit + (1 if lookahead else 0),
                 may_replay_work=replay_work,
                 include_cli=include_cli,
+                running=self.running_inboxes,
             )
 
     def read_projected_entry(
@@ -485,10 +504,12 @@ class ProjectionReader:
                     raise ValueError("Timeline inbox row has no stored sequence")
             return _projected_entry(
                 conn,
+                agent,
                 fact,
                 row,
                 may_replay_work=False,
                 hide_reserved_steering=False,
+                running=self.running_inboxes,
             )
 
     async def resolve_turn(

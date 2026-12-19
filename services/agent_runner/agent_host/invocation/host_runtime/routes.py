@@ -51,6 +51,7 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
 from services.agent_runner.agent_host.invocation.host_local import (
     ClientOwnedError,
     HostLocalWrites,
+    HostScopeCheck,
     RosterCache,
 )
 from services.agent_runner.agent_host.invocation.host_turn import (
@@ -58,7 +59,6 @@ from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnNotFoundError,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnRecord,
     HostTurnResult,
 )

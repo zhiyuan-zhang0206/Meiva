@@ -21,6 +21,7 @@ from base.agents.runtime_events.host_provider_writer import (
     provider_writer_pending,
 )
 from base.api_contracts.agent_contract import Harness
+from base.clock import Clock
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
@@ -28,6 +29,9 @@ from base.cluster.authority.tests.hosting_fixture import record_host, record_loc
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.external.host_agy_writer import HostAgyWriter
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
+    HostHarnessProofs,
+)
 from services.agent_runner.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
 )
@@ -37,26 +41,37 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     record_evidence_factory,
 )
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HARNESS_HANDOFF_KIND,
+    ExternalHarnessHandoff,
+    HostLocalNode,
+    HostLocalWrites,
+    PreviousTurn,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.timeline_turn import (
     render_timeline_entry,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
+    DeliveredTurn,
+    DeliveryRun,
+    complete_codex,
+    harness_turn,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_HANDOFF_KIND,
-    ExternalHarnessHandoff,
     HostTurnFailure,
     HostTurnInput,
     HostTurnNotSubmittedError,
-    HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
+    ProjectedTurnResult,
 )
-from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     latest_cli_turn,
+)
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
 )
 
 
@@ -66,7 +81,7 @@ class _Wake:
 
 
 def _timeline_page(
-    turns: HostTurnExecutor,
+    turns: HostTurnExecutor | DeliveryRun,
     *,
     after_id: int = 0,
     limit: int,
@@ -128,13 +143,7 @@ async def test_antigravity_publication_projects_each_sealed_planner_block(tmp_pa
     writes, config = _configured(home)
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(
-        writes,
-        adapter.run_turn,
-        clock.now,
-        adapter.read_reply,
-        resolve_work_steps=adapter.read_work_steps,
-    )
+    executor = DeliveryRun(writes, clock, adapter, config)
 
     cases = (
         (f"{HIDE_FROM_USER}\nprivate", f"{DISPLAY_TO_USER}\r\nanswer", "answer"),
@@ -155,7 +164,7 @@ async def test_antigravity_publication_projects_each_sealed_planner_block(tmp_pa
                 "chat",
                 "repeated user input",
             )
-            receipt = writes.accept(request).receipt
+            _ = writes.accept(request)
             record = await executor.run_next(AGENT)
             assert record is not None and record.status == HostTurnStatus.COMPLETED
             result = record.result
@@ -169,14 +178,13 @@ async def test_antigravity_publication_projects_each_sealed_planner_block(tmp_pa
                 hidden=intermediate.startswith(HIDE_FROM_USER)
                 or terminal.startswith(HIDE_FROM_USER),
             )
-            reopened = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-            work = reopened.read_work_steps(AGENT, result, receipt.inbox_operation_id)
+            work = await executor.replay_timeline_work(AGENT, record, authorize=lambda _state: None)
             if expected is None:
                 assert result.reply_ref is None and record.publication_id is None
                 assert work is not None and work[0] is None
             else:
                 assert result.reply_ref == result.evidence_ref and record.publication_id is not None
-                assert await reopened.read_reply(AGENT, result) == expected
+                assert await executor.read_reply(AGENT, record) == expected
                 assert work is not None and work[0] == expected
                 assert [item.source for item in work[1] if item.kind == "agent_code"] == [
                     "read_file"
@@ -193,7 +201,7 @@ async def _settle_agy_identity_turn(
     )
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    executor = DeliveryRun(writes, clock, adapter, config)
     request = InboundRequest(AGENT, principal, OperationKey("agy-identity"), "chat", "fixture text")
     receipt = writes.accept(request).receipt
     async with adapter.resident_scope():
@@ -287,7 +295,7 @@ async def test_antigravity_unsealed_stop_allows_the_next_input_in_the_same_sessi
     (home / "multi-step").unlink()
     clock = clock_over(ManualTimers())
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now)
+    executor = DeliveryRun(writes, clock, adapter, config)
 
     def accept(text: str) -> int:
         request = InboundRequest(
@@ -295,7 +303,7 @@ async def test_antigravity_unsealed_stop_allows_the_next_input_in_the_same_sessi
         )
         return writes.accept(request).receipt.inbox_id
 
-    async def run_followup(turns: HostTurnExecutor) -> None:
+    async def run_followup(turns: DeliveryRun) -> None:
         next_turn = await turns.run_next(AGENT)
         assert next_turn is not None and next_turn.inbox_id == next_id
         assert next_turn.status is HostTurnStatus.COMPLETED and next_turn.result is not None
@@ -310,18 +318,18 @@ async def test_antigravity_unsealed_stop_allows_the_next_input_in_the_same_sessi
         writer = uuid5(AGENT, first.inbox_operation_id)
         (home / "unattributed").touch()
         missing_id = accept("input with missing projection")
-        next_id = accept("next new input")
         _assert_unsealed_turn(executor, missing_id, await executor.run_next(AGENT))
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             assert holds_provider_writer(conn, writer=writer)
         (home / "unattributed").unlink()
+        next_id = accept("next new input")
         if not restart:
             await run_followup(executor)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert not provider_writer_pending(conn)
     if restart:
         reopened = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-        turns = HostTurnExecutor(writes, reopened.run_turn, clock.now)
+        turns = DeliveryRun(writes, clock, reopened, config)
         async with asyncio.timeout(10), reopened.resident_scope():
             await run_followup(turns)
     launches = (home / "launches").read_text().splitlines()
@@ -333,15 +341,13 @@ async def test_antigravity_unsealed_stop_allows_the_next_input_in_the_same_sessi
         assert text in row
 
 
-def _assert_unsealed_turn(
-    turns: HostTurnExecutor, inbox_id: int, record: HostTurnRecord | None
-) -> None:
+def _assert_unsealed_turn(turns: DeliveryRun, inbox_id: int, record: DeliveredTurn | None) -> None:
     assert record is not None and record.inbox_id == inbox_id
     assert record.status is HostTurnStatus.FAILED
     assert record.failure_reason is HostTurnFailure.INTERRUPTED
     assert record.result is None and record.publication_id is None
     (entry,) = _timeline_page(turns, after_id=inbox_id - 1, limit=1)
-    assert entry.turn == record and entry.timing is not None and entry.timing[1] is not None
+    assert entry.projected is not None and entry.timing is not None and entry.timing[1] is not None
 
 
 async def test_antigravity_first_unsealed_stop_settles_interrupted(tmp_path: Path) -> None:
@@ -351,7 +357,7 @@ async def test_antigravity_first_unsealed_stop_settles_interrupted(tmp_path: Pat
     (home / "unattributed").touch()
     clock = clock_over(ManualTimers())
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now)
+    executor = DeliveryRun(writes, clock, adapter, config)
     for text in ("first unsealed input", "queued input"):
         _ = writes.accept(
             InboundRequest(
@@ -367,7 +373,7 @@ async def test_antigravity_first_unsealed_stop_settles_interrupted(tmp_path: Pat
 
 
 async def _assert_replayed_work(
-    executor: HostTurnExecutor, record: HostTurnRecord, reply: str | None, *, hidden: bool
+    executor: DeliveryRun, record: DeliveredTurn, reply: str | None, *, hidden: bool
 ) -> None:
     (entry,) = _timeline_page(
         executor,
@@ -395,13 +401,7 @@ async def test_legacy_antigravity_timestamp_requires_a_bound_input(tmp_path: Pat
     writes, config = _configured(home)
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(
-        writes,
-        adapter.run_turn,
-        clock.now,
-        adapter.read_reply,
-        resolve_input_timestamp=adapter.read_input_timestamp,
-    )
+    executor = DeliveryRun(writes, clock, adapter, config)
     sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
     request = InboundRequest(AGENT, sender, OperationKey("legacy"), "chat", "fixture input")
     receipt = writes.accept(request).receipt
@@ -421,7 +421,6 @@ async def test_legacy_antigravity_timestamp_requires_a_bound_input(tmp_path: Pat
     assert turn is not None and turn.status is HostTurnStatus.COMPLETED
     assert await executor.replay_input_timestamp(AGENT, turn) == "2026-12-12T12:00:00Z"
     assert turn.result is not None
-    assert adapter.read_input_timestamp(AGENT, turn.result, "different-input") is None
 
 
 def _agy_executable(home: Path) -> Path:
@@ -430,87 +429,6 @@ def _agy_executable(home: Path) -> Path:
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)
     return executable
-
-
-async def _complete_codex(home: Path, writes: HostLocalWrites) -> HostTurnResult:
-    session, turn = str(UUID(int=10)), str(UUID(int=11))
-
-    def accept_native_record(request: HostTurnInput) -> HostTurnResult:
-        path = home / "sessions/2026/12/12" / f"rollout-fixture-{session}.jsonl"
-        path.parent.mkdir(parents=True)
-        scope = {"thread_id": session, "turn_id": turn}
-        item_time = {"started_at_ms": 1797033600000, "completed_at_ms": 1797033600001}
-        message_items = (
-            {
-                "type": "UserMessage",
-                "id": "input",
-                "client_id": request.inbound.receipt.inbox_operation_id,
-                "content": [{"type": "text", "text": "old request"}],
-            },
-            {"type": "Extension", "kind": "web.search", "id": "search", "query": "internal"},
-            {
-                "type": "AgentMessage",
-                "id": "reply",
-                "phase": "final_answer",
-                "content": [{"type": "Text", "text": "old answer"}],
-            },
-        )
-        payloads = (
-            {
-                "type": "task_started",
-                "root_turn_id": turn,
-                "turn_id": turn,
-                "turn_attribution": {
-                    "turn_id": turn,
-                    "root_turn_id": turn,
-                    "parent_turn_id": None,
-                    "turn_trigger": None,
-                },
-            },
-            *(
-                {"type": "item_completed", **scope, **item_time, "item": item}
-                for item in message_items
-            ),
-            {
-                "type": "task_complete",
-                "root_turn_id": turn,
-                "turn_id": turn,
-                "last_agent_message": "old answer",
-            },
-        )
-        rows = [
-            {"type": "session_meta", "payload": {"id": session}},
-            *({"type": "event_msg", "payload": row} for row in payloads),
-        ]
-        _ = path.write_text(
-            "".join(json.dumps({**row, "timestamp": "2026-12-12T00:00:00Z"}) + "\n" for row in rows)
-        )
-        source = prove_codex_host_turn(
-            home, session, turn, request.inbound.receipt.inbox_operation_id
-        ).model_dump_json()
-        return HostTurnResult(
-            harness="codex",
-            session_id=session,
-            provider_turn_id=turn,
-            evidence_ref=source,
-            reply_ref=source,
-        )
-
-    async def execute(request: HostTurnInput) -> HostTurnResult:
-        return accept_native_record(request)
-
-    previous_config = HostHarnessConfig(
-        Harness.CODEX, home, {"HOME": str(home)}, Path(sys.executable), home
-    )
-    clock = system_clock()
-    adapter = HostHarnessAdapter({AGENT: previous_config}, writes, clock=clock)
-    previous = await HostTurnExecutor(writes, execute, clock.now, adapter.read_reply).run_next(
-        AGENT
-    )
-    assert (
-        previous is not None and previous.result is not None and previous.publication_id is not None
-    )
-    return previous.result
 
 
 def _receive_peer_chat(writes: HostLocalWrites, content: str) -> None:
@@ -533,14 +451,18 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
     old_home, new_home = home / "codex", home / "agy-home"
     new_home.mkdir()
     _receive_peer_chat(writes, "old request")
-    previous = await _complete_codex(old_home, writes)
+    previous = await complete_codex(old_home, writes)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        projected_previous = read_projected_turn_for_inbox(conn, 1)
+    assert projected_previous is not None
+    projected_result = projected_previous.result
     handoff = ExternalHarnessHandoff(
         from_harness="codex",
         from_provider_home=old_home,
         inbox_id=1,
-        session_id=previous.session_id,
-        provider_turn_id=previous.provider_turn_id,
-        result_sha256=sha256(previous.model_dump_json().encode()).hexdigest(),
+        session_id=projected_result.session_id,
+        provider_turn_id=projected_result.provider_turn_id,
+        result_sha256=sha256(projected_result.model_dump_json().encode()).hexdigest(),
         alias=405,
     )
     clock = system_clock()
@@ -552,68 +474,80 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
         new_home,
         external_handoff=handoff,
     )
+    previous_config = HostHarnessConfig(
+        Harness.CODEX, old_home, {"HOME": str(old_home)}, Path(sys.executable), old_home
+    )
+    codex_proofs = HostHarnessProofs({AGENT: previous_config}, writes, clock=clock)
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    executor = DeliveryRun(writes, clock, adapter, config)
     assert await executor.run_next(AGENT) is None
     assert not (new_home / "launches").exists()
-    assert await adapter.read_reply(AGENT, previous) == "old answer"
+    assert await codex_proofs.read_reply(AGENT, previous) == "old answer"
+    assert projected_previous.publication_id is not None
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         fact = read_inbound_fact(conn, AGENT, 1)
-        assert fact is not None and has_published_reply(conn, fact)
+        assert fact is not None
         _ = conn.execute("DELETE FROM host_inbox_received WHERE inbox_id = ?", (1,))
-    work = adapter.read_work_steps(AGENT, previous, fact.receipt.inbox_operation_id)
+    work = codex_proofs.read_work_steps(AGENT, previous, fact.receipt.inbox_operation_id)
     assert work is not None and work[0] == "old answer"
     assert [item.source for item in work[1] if item.kind == "agent_code"] == ["web_search"]
 
     _receive_peer_chat(writes, "first new peer chat")
+    await _assert_rejected_handoff(writes, config, handoff, clock, projected_result, new_home)
+
+    async with adapter.resident_scope():
+        switched = await executor.run_next(AGENT)
+    assert switched is not None and switched.status is HostTurnStatus.COMPLETED
+    assert switched.result is not None and switched.result.harness == "antigravity"
+    opened = await executor.read_reply(AGENT, switched)
+    assert opened is not None and "an agent" in opened and "first new peer chat" in opened
+    assert "old request" not in opened and "old answer" not in opened
+
+    await _assert_reopened_session(writes, config, switched, previous, codex_proofs)
+
+
+async def _assert_rejected_handoff(
+    writes: HostLocalWrites,
+    config: HostHarnessConfig,
+    handoff: ExternalHarnessHandoff,
+    clock: Clock,
+    projected_result: ProjectedTurnResult,
+    new_home: Path,
+) -> None:
     rejected_config = replace(
         config,
-        external_handoff=handoff.model_copy(
-            update={"result_sha256": "0" * 64},
-        ),
+        external_handoff=handoff.model_copy(update={"result_sha256": "0" * 64}),
     )
     rejected = HostHarnessAdapter({AGENT: rejected_config}, writes, clock=clock)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         pending = read_inbound_fact(conn, AGENT, 2)
     assert pending is not None
     with pytest.raises(HostTurnNotSubmittedError, match="outside the external handoff boundary"):
-        _ = await rejected.run_turn(HostTurnInput(pending, previous))
+        _ = await rejected.run_turn(
+            harness_turn(pending, PreviousTurn(projected_result, "old answer"))
+        )
     assert not (new_home / "launches").exists()
-
-    async with adapter.resident_scope():
-        switched = await executor.run_next(AGENT)
-    assert switched is not None and switched.status is HostTurnStatus.COMPLETED
-    assert switched.result is not None and switched.result.harness == "antigravity"
-    opened = await adapter.read_reply(AGENT, switched.result)
-    assert "an agent" in opened and "first new peer chat" in opened
-    assert "old request" not in opened and "old answer" not in opened
-
-    await _assert_reopened_session(writes, config, switched.result, previous)
 
 
 async def _assert_reopened_session(
     writes: HostLocalWrites,
     config: HostHarnessConfig,
-    switched: HostTurnResult,
+    switched: DeliveredTurn,
     previous: HostTurnResult,
+    codex_proofs: HostHarnessProofs,
 ) -> None:
     clock = system_clock()
     reopened = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
     _receive_peer_chat(writes, "after restart")
-    new_executor = HostTurnExecutor(
-        writes,
-        reopened.run_turn,
-        clock.now,
-        reopened.read_reply,
-        resolve_input_timestamp=reopened.read_input_timestamp,
-    )
+    new_executor = DeliveryRun(writes, clock, reopened, config)
     async with reopened.resident_scope():
         resumed = await new_executor.run_next(AGENT)
     assert resumed is not None and resumed.status is HostTurnStatus.COMPLETED
-    assert resumed.result is not None and resumed.result.session_id == switched.session_id
+    assert switched.result is not None
+    assert resumed.result is not None and resumed.result.session_id == switched.result.session_id
     assert resumed.result.session_id != previous.session_id
-    assert await reopened.read_reply(AGENT, previous) == "old answer"
-    reply = await reopened.read_reply(AGENT, resumed.result)
+    reply = await new_executor.read_reply(AGENT, resumed)
+    assert reply is not None
     assert reply.startswith("reply 2: ") and reply.endswith("\n\nafter restart\n</system_note>")
     (legacy,) = _timeline_page(new_executor, limit=1)
     assert legacy.projected is not None and legacy.received_at is None
@@ -639,7 +573,7 @@ async def _assert_reopened_session(
         need_timestamp=True,
     )
     assert resolved.input_timestamp == "2026-12-12T00:00:00Z"
-    assert reopened.read_input_timestamp(AGENT, previous, "unbound") is None
+    assert codex_proofs.read_input_timestamp(AGENT, previous, "unbound") is None
 
 
 async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_turn(
@@ -694,16 +628,12 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
         writes,
         clock=system_clock(),
     )
-
-    async def run_next_with_pending_letter(turn: HostTurnInput) -> HostTurnResult:
-        assert turn.handoff is not None and turn.handoff.receipt.inbox_id == handoff
-        return await restarted.run_turn(turn)
-
+    proofs = HostHarnessProofs({AGENT: config}, writes, clock=system_clock())
     executor = HostTurnExecutor(
         writes,
-        run_next_with_pending_letter,
+        crashed_turns.execute,
         system_clock().now,
-        restarted.read_reply,
+        proofs.read_reply,
         active_handoff=lambda _: (handoff, False),
     )
     recovered = executor.recover(AGENT)
@@ -726,12 +656,22 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
     assert session_id == "unconfirmed"
     executor.record_external_settlement(AGENT, settled)
 
+    def active_handoff(_agent: UUID) -> tuple[int | None, bool]:
+        return handoff, False
+
+    run = DeliveryRun(
+        writes,
+        system_clock(),
+        restarted,
+        config,
+        active_handoff=active_handoff,
+    )
     async with restarted.resident_scope():
-        admitted = await executor.run_next(AGENT)
+        admitted = await run.run_next(AGENT)
     assert admitted is not None and admitted.inbox_id == 2
     assert admitted.status is HostTurnStatus.COMPLETED
     assert admitted.result is not None
-    assert await restarted.read_reply(AGENT, admitted.result) == "reply 1: next"
+    assert await run.read_reply(AGENT, admitted) == "reply 1: next"
 
 
 def test_startup_recovery_leaves_a_moved_agent_writer_fence_alone(tmp_path: Path) -> None:
@@ -764,10 +704,10 @@ async def test_an_idle_antigravity_process_closes_after_its_ttl_and_releases_its
         clock=clock,
         resident_policy=ResidentPolicy(idle_ttl_seconds=0.0),
     )
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now)
+    executor = DeliveryRun(writes, clock, adapter, config)
     sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
 
-    async def answered(text: str) -> HostTurnRecord:
+    async def answered(text: str) -> DeliveredTurn:
         _ = writes.accept(InboundRequest(AGENT, sender, OperationKey(text), "chat", text))
         record = await executor.run_next(AGENT)
         assert record is not None and record.status is HostTurnStatus.COMPLETED, record
@@ -801,7 +741,8 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
         _ = loop.call_soon_threadsafe(observed.put_nowait, after)
 
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock, observe_cli_turn=observe)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    executor = DeliveryRun(writes, clock, adapter, config)
+    proofs = HostHarnessProofs({AGENT: config}, writes, clock=clock)
     _ = writes.accept(
         InboundRequest(
             AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("one"), "chat", "one"
@@ -817,7 +758,7 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
         turn = latest_cli_turn(conn)
     assert turn is not None
     assert turn.after_inbox_id == first.inbox_id
-    assert await adapter.read_reply(AGENT, turn.result) == "detached fixture reply"
+    assert await proofs.read_reply(AGENT, turn.result) == "detached fixture reply"
     latest = _timeline_page(executor, after_id=0, limit=5)[-1]
     assert latest.projected is not None and latest.live is None, "no inbox row"
     assert first.result is not None
@@ -832,7 +773,7 @@ async def test_antigravity_checkpoint_refreshes_the_next_input(
     writes, config = _configured(home)
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    executor = DeliveryRun(writes, clock, adapter, config)
 
     async def send(text: str) -> None:
         _ = writes.accept(

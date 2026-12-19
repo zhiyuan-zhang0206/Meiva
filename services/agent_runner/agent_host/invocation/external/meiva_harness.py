@@ -20,32 +20,43 @@ from langchain_core.messages import BaseMessage, message_to_dict
 
 from base.agents.context import HostedContext
 from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.questions.model import OpenQuestion
 from base.agents.upload_delivery.host_attachments import attachment_notice, inbound_attachments
+from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.db.sqlite.write import read_transaction
 from base.host.private_storage import write_private_bytes
 from base.lm.attach.context_budget import latest_input_tokens
 from base.lm.harness import ContextUsage
+from base.lm.harness.session import BackgroundItem
 from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
 from services.agent_runner.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HarnessOutcomeStatus,
+    HarnessSteering,
+    HarnessTurn,
+    HarnessTurnOutcome,
+    HostLocalWrites,
+    inbound_content,
+    inbound_peer_for,
+    inbound_received_at,
+    inbound_source,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostChatSteering,
     HostTurnContractError,
-    HostTurnInput,
-    HostTurnInterruptedError,
     HostTurnNotSubmittedError,
     HostTurnOutcomeUnknownError,
     HostTurnResult,
-    inbound_content,
-    inbound_peer,
-    inbound_received_at,
-    inbound_source,
+    ProjectedTurnFailure,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    TurnObservation,
 )
 from services.agent_runner.agent_host.invocation.provider.context_window import ContextUsageStore
 from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
@@ -91,8 +102,8 @@ class _Running:
     loop: asyncio.AbstractEventLoop
     stdin_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     accepted: bool = False
-    steered: dict[str, HostTurnInput] = field(default_factory=dict)
-    steering: HostChatSteering | None = None
+    steered: dict[str, HarnessTurn] = field(default_factory=dict)
+    steering: HarnessSteering | None = None
     closed: bool = False
     controls: asyncio.TaskGroup | None = None
 
@@ -130,6 +141,16 @@ class MeivaHarnessDriver:
 
     def configured(self, agent: UUID) -> bool:
         return self._configs(agent) is not None
+
+    def active_harness(self, agent: UUID) -> Harness | None:
+        return Harness.MEIVA if self.configured(agent) else None
+
+    def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
+        del agent
+        return ()
+
+    async def quiesce(self, agent: UUID) -> None:
+        del agent
 
     def config(self, agent: UUID) -> MeivaHarnessConfig | None:
         return self._configs(agent)
@@ -174,9 +195,7 @@ class MeivaHarnessDriver:
         del agent
         return ()
 
-    def consumed_inputs(
-        self, agent: UUID, _previous: HostTurnResult | None, keys: tuple[str, ...]
-    ) -> frozenset[str] | None:
+    def consumed_inputs(self, agent: UUID, keys: tuple[str, ...]) -> frozenset[str] | None:
         database = self._database(agent)
         if not database.is_file():
             return None
@@ -186,39 +205,51 @@ class MeivaHarnessDriver:
         except (OSError, SQLiteError, ValueError):
             return None
 
-    def read_reply(self, agent: UUID, result: HostTurnResult) -> str:
-        if result.harness != "meiva" or result.reply_ref != result.evidence_ref:
+    def read_reply(self, agent: UUID, result: ProjectedTurnResult, inbox_id: int) -> str:
+        if result.harness != "meiva" or result.checkpoint_id is None:
             raise ValueError("Meiva harness reply requires its committed checkpoint reference")
         database = self._database(agent)
         if not database.is_file():
             raise ValueError("Meiva harness database is missing")
+        reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
         try:
             with read_transaction(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
                 _, reply = read_harness_result(
                     conn,
                     session_id=result.session_id,
                     provider_turn_id=result.provider_turn_id,
-                    evidence_ref=result.evidence_ref,
+                    evidence_ref=reference.model_dump_json(),
                 )
-        except (OSError, SQLiteError) as error:
+        except (OSError, SQLiteError, ValueError) as error:
             raise ValueError("Meiva harness reply record is unavailable") from error
         if reply is None:
             raise ValueError("Meiva Harness checkpoint has no published reply")
         return reply
 
-    def read_turn_messages(self, agent: UUID, result: HostTurnResult) -> list[BaseMessage]:
-        if result.harness != "meiva":
+    def read_reply_text(
+        self, agent: UUID, result: ProjectedTurnResult, inbox_id: int
+    ) -> str | None:
+        try:
+            return self.read_reply(agent, result, inbox_id)
+        except (OSError, SQLiteError, ValueError):
+            return None
+
+    def read_turn_messages(
+        self, agent: UUID, result: ProjectedTurnResult, inbox_id: int = 1
+    ) -> list[BaseMessage]:
+        if result.harness != "meiva" or result.checkpoint_id is None:
             return []
         database = self._database(agent)
         if not database.is_file():
             return []
+        reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
         try:
             with read_transaction(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
                 return read_harness_turn_messages(
                     conn,
                     session_id=result.session_id,
                     provider_turn_id=result.provider_turn_id,
-                    evidence_ref=result.evidence_ref,
+                    evidence_ref=reference.model_dump_json(),
                 )
         except (OSError, SQLiteError, ValueError):
             return []
@@ -273,16 +304,21 @@ class MeivaHarnessDriver:
 
     async def run_turn(
         self,
-        request: HostTurnInput,
+        request: HarnessTurn,
         *,
         draft: VisibleDraft | None = None,
         on_work_step: Callable[[], None] | None = None,
-    ) -> HostTurnResult:
+    ) -> HarnessTurnOutcome:
         del draft, on_work_step
-        agent = request.inbound.receipt.agent
+        agent = request.agent
         config = self._configs(agent)
         if config is None:
             raise HostTurnNotSubmittedError("The configured Meiva fallback is unavailable")
+        with self._writes.local_turn_transaction(agent, write=False) as (_conn, authority):
+            if not authority.writable:
+                raise HostTurnNotSubmittedError("Agent is not active on this host")
+        if not self._fence.isolate(agent):
+            raise HostTurnNotSubmittedError("The provider writer survived isolation")
         root = self._input_frame(config, request, opening_notes=request.opening_notes)
         spec_path, spec = self._materialize(config, root.input_key)
         try:
@@ -294,11 +330,11 @@ class MeivaHarnessDriver:
         self,
         agent: UUID,
         config: MeivaHarnessConfig,
-        request: HostTurnInput,
+        request: HarnessTurn,
         root: InputFrame,
         spec_path: Path,
         spec: HarnessLaunchSpec,
-    ) -> HostTurnResult:
+    ) -> HarnessTurnOutcome:
         try:
             async with asyncio.TaskGroup() as controls:
                 return await self._run_registered(
@@ -313,12 +349,12 @@ class MeivaHarnessDriver:
         self,
         agent: UUID,
         config: MeivaHarnessConfig,
-        request: HostTurnInput,
+        request: HarnessTurn,
         root: InputFrame,
         spec_path: Path,
         spec: HarnessLaunchSpec,
         controls: asyncio.TaskGroup,
-    ) -> HostTurnResult:
+    ) -> HarnessTurnOutcome:
         process: asyncio.subprocess.Process | None = None
         running: _Running | None = None
         try:
@@ -363,9 +399,9 @@ class MeivaHarnessDriver:
         self,
         running: _Running,
         config: MeivaHarnessConfig,
-        request: HostTurnInput,
+        request: HarnessTurn,
         root: InputFrame,
-    ) -> HostTurnResult:
+    ) -> HarnessTurnOutcome:
         try:
             async with asyncio.TaskGroup() as tasks:
                 steering_task = (
@@ -384,12 +420,18 @@ class MeivaHarnessDriver:
             raise
 
     def _context_reading(
-        self, agent: UUID, config: MeivaHarnessConfig, result: HostTurnResult
+        self, agent: UUID, config: MeivaHarnessConfig, result: HarnessTurnOutcome
     ) -> ContextUsage | None:
-        used = latest_input_tokens(self.read_turn_messages(agent, result))
-        if used is None:
-            return None
-        return ContextUsage(used_tokens=used, window_tokens=config.context_window)
+        for observation in reversed(result.observations):
+            if not isinstance(observation, TurnObservation):
+                continue
+            projected = observation.result
+            if projected.checkpoint_id is None:
+                continue
+            used = latest_input_tokens(self.read_turn_messages(agent, projected))
+            if used is not None:
+                return ContextUsage(used_tokens=used, window_tokens=config.context_window)
+        return None
 
     async def _spawn(
         self, config: MeivaHarnessConfig, spec_path: Path, environment: Mapping[str, str]
@@ -439,23 +481,44 @@ class MeivaHarnessDriver:
     def _input_frame(
         self,
         config: MeivaHarnessConfig,
-        request: HostTurnInput,
+        request: HarnessTurn,
         *,
         opening_notes: Sequence[BaseMessage],
     ) -> InputFrame:
-        fact = request.inbound
-        receipt = fact.receipt
+        first = request.members[0]
+        receipt = first.receipt
         with self._writes.local_turn_transaction(receipt.agent, write=False) as (conn, _):
             created_at = inbound_received_at(conn, receipt.inbox_id)
-        source = inbound_source(fact)
-        text = quoted_context(inbound_content(fact), host_chat_quote(fact.payload_json))
-        notice = attachment_notice(inbound_attachments(fact.payload_json))
-        peer = inbound_peer(source, request)
+        source = inbound_source(first)
+        peer = inbound_peer_for(source, request.sender_lookup, first)
+        parts: list[str] = []
+        for index, fact in enumerate(request.members):
+            member_source = inbound_source(fact)
+            rendered = quoted_context(inbound_content(fact), host_chat_quote(fact.payload_json))
+            if index > 0:
+                with self._writes.local_turn_transaction(receipt.agent, write=False) as (
+                    conn,
+                    _,
+                ):
+                    member_created = inbound_received_at(conn, fact.receipt.inbox_id)
+                member_peer = inbound_peer_for(member_source, request.sender_lookup, fact)
+                notice = attachment_notice(inbound_attachments(fact.payload_json))
+                body = rendered if notice is None else f"{rendered}\n\n{notice}"
+                rendered = wrap_inbound(
+                    body,
+                    member_source,
+                    inputs=TimestampPolicy.off(),
+                    created_at=member_created,
+                    peer=member_peer,
+                )
+            parts.append(rendered)
+        text = "\n\n".join(part for part in parts if part)
+        notice = attachment_notice(inbound_attachments(first.payload_json))
         label = self._label_for(receipt.agent, config)
         questions = self._questions(receipt.agent)
         return InputFrame(
-            input_key=receipt.inbox_operation_id,
-            input_uuid=input_uuid(receipt.inbox_operation_id),
+            input_key=request.key,
+            input_uuid=input_uuid(request.key),
             inbox_id=receipt.inbox_id,
             text=text,
             source=source,
@@ -484,7 +547,7 @@ class MeivaHarnessDriver:
             await stdin.drain()
 
     async def _steer(
-        self, running: _Running, config: MeivaHarnessConfig, steering: HostChatSteering
+        self, running: _Running, config: MeivaHarnessConfig, steering: HarnessSteering
     ) -> None:
         try:
             while running.alive:
@@ -494,7 +557,7 @@ class MeivaHarnessDriver:
                     entry = steering.reserve()
                     if entry is None:
                         break
-                    key = entry.inbound.receipt.inbox_operation_id
+                    key = entry.key
                     frame = self._input_frame(config, entry, opening_notes=())
                     if not await self._offer(running, frame, steering, key):
                         break
@@ -508,7 +571,7 @@ class MeivaHarnessDriver:
         self,
         running: _Running,
         frame: InputFrame,
-        steering: HostChatSteering,
+        steering: HarnessSteering,
         key: str,
     ) -> bool:
         try:
@@ -523,7 +586,7 @@ class MeivaHarnessDriver:
         running: _Running,
         config: MeivaHarnessConfig,
         root: InputFrame,
-    ) -> HostTurnResult:
+    ) -> HarnessTurnOutcome:
         result, failure = await _read_harness_frames(running)
         if failure is not None:
             if failure.phase == "before_accept":
@@ -541,83 +604,56 @@ class MeivaHarnessDriver:
             )
         if result.inbox_id != root.inbox_id:
             raise HostTurnContractError("Meiva harness result names a different inbox input")
-        if result.status == "interrupted":
-            raise HostTurnInterruptedError(
-                result.detail or "The Meiva harness turn was interrupted"
-            )
-        results = self._build_results(running, config, root, result)
-        return self._steering_result(running, result, results, root)
-
-    def _build_results(
-        self,
-        running: _Running,
-        config: MeivaHarnessConfig,
-        root: InputFrame,
-        result: ResultFrame,
-    ) -> dict[str, HostTurnResult]:
         keys = result.input_keys
         if root.input_key not in keys:
             raise HostTurnContractError("Meiva harness did not consume its foreground input")
-        inbox_by_key = {root.input_key: root.inbox_id}
-        for key, entry in running.steered.items():
-            inbox_by_key[key] = entry.inbound.receipt.inbox_id
-        database = self._database(running.agent)
-        results: dict[str, HostTurnResult] = {}
-        try:
-            with read_transaction(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
-                for position, key in enumerate(keys):
-                    inbox_id = inbox_by_key.get(key)
-                    if inbox_id is None:
-                        raise HostTurnContractError(
-                            "Meiva harness consumed an unknown steering input"
-                        )
-                    reference = CheckpointReference(
-                        checkpoint_id=result.checkpoint_id, inbox_id=inbox_id
-                    )
-                    ref = reference.model_dump_json()
-                    _, reply = read_harness_result(
-                        conn,
-                        session_id=str(config.thread_id),
-                        provider_turn_id=str(result.turn),
-                        evidence_ref=ref,
-                    )
-                    is_last = position == len(keys) - 1
-                    results[key] = HostTurnResult(
-                        harness="meiva",
-                        session_id=str(config.thread_id),
-                        provider_turn_id=str(result.turn),
-                        evidence_ref=ref,
-                        reply_ref=ref if is_last and reply is not None else None,
-                        input_keys=keys if len(keys) > 1 else (),
-                    )
-        except (OSError, SQLiteError) as error:
-            raise HostTurnContractError("Meiva harness record is unavailable") from error
-        return results
-
-    def _steering_result(
-        self,
-        running: _Running,
-        result: ResultFrame,
-        results: dict[str, HostTurnResult],
-        root: InputFrame,
-    ) -> HostTurnResult:
-        steering = running.steering
-        root_key = root.input_key
-        if steering is None:
-            if len(result.input_keys) != 1:
-                raise HostTurnContractError("Meiva harness consumed extra inputs without steering")
-            return results[root_key]
-        consumed = set(result.input_keys)
-        for key in tuple(running.steered):
-            if key in consumed:
-                steering.acknowledge(key)
-            else:
-                steering.reject(key)
-        unknown = consumed - {root_key, *running.steered}
+        known = {root.input_key, *running.steered}
+        unknown = set(keys) - known
         if unknown:
             raise HostTurnContractError("Meiva harness consumed an unknown steering input")
-        steering.results.update(results)
-        return steering.results[root_key]
+        steering = running.steering
+        if steering is not None:
+            for key in tuple(running.steered):
+                if key in keys:
+                    steering.acknowledge(key)
+                else:
+                    steering.reject(key)
+        status = (
+            ProjectedTurnStatus.INTERRUPTED
+            if result.status == "interrupted"
+            else ProjectedTurnStatus.COMPLETED
+        )
+        outcome_status = (
+            HarnessOutcomeStatus.INTERRUPTED
+            if result.status == "interrupted"
+            else HarnessOutcomeStatus.COMPLETED
+        )
+        observation = TurnObservation(
+            ProjectedTurnResult(
+                harness="meiva",
+                session_id=str(config.thread_id),
+                provider_turn_id=str(result.turn),
+                checkpoint_id=result.checkpoint_id,
+            ),
+            status,
+            tuple(keys),
+            "input",
+            failure_reason=(
+                ProjectedTurnFailure.INTERRUPTED
+                if status is ProjectedTurnStatus.INTERRUPTED
+                else None
+            ),
+        )
+        return HarnessTurnOutcome(
+            outcome_status,
+            "meiva",
+            session_id=str(config.thread_id),
+            provider_turn_id=str(result.turn),
+            checkpoint_id=result.checkpoint_id,
+            input_keys=tuple(keys),
+            detail=result.detail,
+            observations=(observation,),
+        )
 
     async def _wait_exit(self, process: asyncio.subprocess.Process) -> None:
         if process.returncode is not None:

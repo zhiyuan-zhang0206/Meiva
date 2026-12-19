@@ -24,15 +24,15 @@ from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (
     ClientBinding,
     HostLocalWrites,
+    SenderLookup,
+    inbound_content,
+    inbound_peer,
+    inbound_source,
     read_client_binding,
     validate_client_input,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
-    SenderLookup,
-    inbound_content,
-    inbound_peer,
-    inbound_source,
 )
 from services.agent_runner.external_mcp import EventHub
 from services.agent_runner.external_mcp.client_inbox import ClientScope, client_stream_key

@@ -48,9 +48,11 @@ from base.api_contracts.status import LiveHostPeerObservation
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     LatestReplyReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
     HostScopeCheck,
+)
+from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
 )
 

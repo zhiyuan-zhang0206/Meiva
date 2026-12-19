@@ -22,11 +22,16 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
-from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
+    HostHarnessProofs,
+)
+from services.agent_runner.agent_host.invocation.host_local import (
+    HARNESS_HANDOFF_KIND,
+    HostLocalNode,
+    HostLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_HANDOFF_KIND,
     HostTurnFailure,
     HostTurnInput,
     HostTurnResult,
@@ -147,7 +152,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
     )
     observed: list[HostTurnStatus] = []
     reopened = _host(home)
-    adapter = HostHarnessAdapter({AGENT: config}, reopened, clock=system_clock())
+    proofs = HostHarnessProofs({AGENT: config}, reopened, clock=system_clock())
 
     async def complete_turn(turn: HostTurnInput) -> HostTurnResult:
         if turn.inbound.receipt == second:
@@ -173,12 +178,12 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
         reopened,
         complete_turn,
         _now,
-        adapter.read_reply,
+        proofs.read_reply,
         observe_activity=lambda _agent, record: observed.append(record.status),
         active_handoff=lambda _: (active_id, False),
     )
     # 1. Interrupted turn with no completed record settles cleanly as FAILED/INTERRUPTED.
-    settled = turns.recover_startup(AGENT, prove_completion=adapter.prove_startup_completion)
+    settled = turns.recover_startup(AGENT, prove_completion=proofs.prove_startup_completion)
     assert settled is not None
     assert settled.status is HostTurnStatus.FAILED
     assert settled.failure_reason is HostTurnFailure.INTERRUPTED
@@ -191,7 +196,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
         _ = await turns.run_next(AGENT)
     proved = turns.recover_startup(
         AGENT,
-        prove_completion=lambda agent, _prev, key: adapter.prove_reconciliation(
+        prove_completion=lambda agent, _prev, key: proofs.prove_reconciliation(
             agent, _SESSION, None, key
         ),
     )

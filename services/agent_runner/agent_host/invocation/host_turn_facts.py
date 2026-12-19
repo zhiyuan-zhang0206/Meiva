@@ -16,9 +16,11 @@ from sqlite3 import Connection
 from base.agents.to_user.delivery.timeline_row import TimelineRow, TimelineRowKind
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.host_local import (
     HARNESS_HANDOFF_DELIVERED_KIND,
     LEGACY_HARNESS_TURN_KIND,
+)
+from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
 )
 

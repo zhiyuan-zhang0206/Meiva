@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -23,7 +24,9 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.db.sqlite.write import read_transaction
 from base.lm.harness import HarnessCompactError
+from base.lm.harness.session import BackgroundItem
 from base.packages.skills.tree import Skill
 from services.agent_runner.agent_host.invocation.external.host_agy_residents import HostAgyResidents
 from services.agent_runner.agent_host.invocation.external.host_commands import (
@@ -37,16 +40,24 @@ from services.agent_runner.agent_host.invocation.external.host_compact import (
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_residents import HostResidents
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_local import (
+    HarnessOutcomeStatus,
+    HarnessTurn,
+    HarnessTurnOutcome,
+    HostLocalNode,
+    HostLocalWrites,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnFailure,
-    HostTurnInput,
     HostTurnNotSubmittedError,
-    HostTurnResult,
-    HostTurnStatus,
+    ProjectedTurnFailure,
+    ProjectedTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
+)
 
 _CODEX_AGENT = UUID("01967d00-0000-7000-8000-0000000000a2")
 
@@ -174,7 +185,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
         {_CODEX_AGENT: config}, writes, clock=system_clock(), load_skills=loader
     )
 
-    def _turn_input(content: str) -> HostTurnInput:
+    def _turn_input(content: str) -> HarnessTurn:
         receipt = DeliveryReceipt(
             agent=_CODEX_AGENT,
             principal=OriginPrincipal(f"operator:{writes.node.cluster_id}"),
@@ -189,7 +200,11 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
             payload_json="{}",
             delivery=InboxDelivery.STEER,
         )
-        return HostTurnInput(inbound=inbound, previous=None)
+        return HarnessTurn(
+            key=inbound.receipt.inbox_operation_id,
+            members=(inbound,),
+            previous=None,
+        )
 
     skill_req = _turn_input("/demo-skill check the diff")
     skill_prompt = await adapter._prepare_input(skill_req, config)
@@ -273,7 +288,11 @@ async def test_hosted_harness_receives_an_mmh_envelope(
         _CODEX_AGENT, OriginPrincipal(principal), OperationKey(key), "0" * 64, 1
     )
     fact = HostInboundFact(receipt, "chat", "Inbound body", payload, InboxDelivery.STEER)
-    request = HostTurnInput(fact, None, sender_lookup=lambda _: ("Research", 42))
+    request = HarnessTurn(
+        key=fact.receipt.inbox_operation_id,
+        members=(fact,),
+        sender_lookup=lambda _: ("Research", 42),
+    )
     prompt = await adapter._prepare_input(request, config)
     stamp = "[2026-12-18 Fri 09:00:00]"
     if heading is None:
@@ -310,14 +329,14 @@ class _CompactAgy:
         self.calls: list[UUID] = []
 
     async def compact(
-        self, request: HostTurnInput, config: HostHarnessConfig, resume: str | None
+        self, request: HarnessTurn, config: HostHarnessConfig, resume: str | None
     ) -> str:
         del config, resume
         self.calls.append(request.inbound.receipt.agent)
         return self.session
 
 
-def _compact_input(content: str = "/compact", key: str = "op-1") -> HostTurnInput:
+def _compact_input(content: str = "/compact", key: str = "op-1") -> HarnessTurn:
     receipt = DeliveryReceipt(
         _CODEX_AGENT,
         OriginPrincipal(f"operator:{CLUSTER}"),
@@ -325,8 +344,8 @@ def _compact_input(content: str = "/compact", key: str = "op-1") -> HostTurnInpu
         "0" * 64,
         1,
     )
-    fact = HostInboundFact(receipt, "chat", content, "{}", InboxDelivery.STEER)
-    return HostTurnInput(fact, None)
+    fact = HostInboundFact(receipt, "chat", content, "{}", InboxDelivery.QUEUE)
+    return HarnessTurn(key=fact.receipt.inbox_operation_id, members=(fact,), previous=None)
 
 
 def _compact_config(harness: Harness, tmp_path: Path) -> HostHarnessConfig:
@@ -362,7 +381,7 @@ async def test_compact_turn_calls_the_resident_and_returns_its_session(tmp_path:
     assert result.harness == "claude_code"
     assert result.session_id == "claude-session"
     assert result.provider_turn_id == "compact"
-    assert result.evidence_ref == "compact"
+    assert result.status is HarnessOutcomeStatus.COMPLETED
     assert cli.calls == [_CODEX_AGENT]
     assert agy.calls == []
 
@@ -384,28 +403,64 @@ async def test_compaction_failure_surfaces_on_the_operator_row(tmp_path: Path) -
     cli = _CompactCli(error=HarnessCompactError("provider rejected the compaction"))
     config = _compact_config(Harness.CLAUDE_CODE, tmp_path)
 
-    async def execute(request: HostTurnInput) -> HostTurnResult:
-        return await compact_turn(
-            cast(HostResidents, cli),
-            cast(HostAgyResidents, _CompactAgy()),
-            request,
-            config,
-            draft=None,
-        )
+    class _Driver:
+        async def run_turn(
+            self,
+            request: HarnessTurn,
+            *,
+            draft: VisibleDraft | None = None,
+            on_work_step: Callable[[], None] | None = None,
+        ) -> HarnessTurnOutcome:
+            del draft, on_work_step
+            return await compact_turn(
+                cast(HostResidents, cli),
+                cast(HostAgyResidents, _CompactAgy()),
+                request,
+                config,
+                draft=None,
+            )
 
-    turns = HostTurnExecutor(writes, execute, system_clock().now)
-    receipt = writes.accept(
-        InboundRequest(
-            _CODEX_AGENT,
-            OriginPrincipal(f"operator:{CLUSTER}"),
-            OperationKey("compact"),
-            "chat",
-            "/compact",
-            delivery=InboxDelivery.QUEUE,
+        def interrupt(self, _agent: UUID) -> bool:
+            return False
+
+        def stopped_work(self, _agent: UUID) -> tuple[str, ...]:
+            return ()
+
+        def schedule_work(self, _agent: UUID) -> tuple[BackgroundItem, ...]:
+            return ()
+
+    service = DeliveryService(writes, system_clock(), _Driver())  # pyright: ignore[reportArgumentType]
+    wake, stop = asyncio.Event(), asyncio.Event()
+    task = asyncio.create_task(service.run_inbox(_CODEX_AGENT, wake, stop))
+    try:
+        receipt = writes.accept(
+            InboundRequest(
+                _CODEX_AGENT,
+                OriginPrincipal(f"operator:{CLUSTER}"),
+                OperationKey("compact"),
+                "chat",
+                "/compact",
+                delivery=InboxDelivery.QUEUE,
+            )
+        ).receipt
+        wake.set()
+        record = None
+        for _ in range(250):
+            with read_transaction(
+                writes.node.agent_state_dir / str(_CODEX_AGENT) / "agent.db", timeout_s=2
+            ) as conn:
+                record = read_projected_turn_for_inbox(conn, receipt.inbox_id)
+            if record is not None:
+                break
+            await asyncio.sleep(0.02)
+        assert record is not None
+        assert record.status is ProjectedTurnStatus.FAILED
+        assert record.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED
+        assert record.failure_detail == (
+            "Context compaction failed: provider rejected the compaction"
         )
-    ).receipt
-    record = await turns.run_next(_CODEX_AGENT)
-    assert record is not None and record.inbox_id == receipt.inbox_id
-    assert record.status is HostTurnStatus.FAILED
-    assert record.failure_reason is HostTurnFailure.NOT_SUBMITTED
-    assert record.failure_detail == "Context compaction failed: provider rejected the compaction"
+    finally:
+        stop.set()
+        wake.set()
+        task.cancel()
+        _ = await asyncio.gather(task, return_exceptions=True)

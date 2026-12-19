@@ -35,7 +35,7 @@ from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess
 from base.native_process.unix_peer import UnixPeerError, UnixPeerSocket, peer_pid
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
@@ -112,7 +112,7 @@ class HostSDKServer:
     # meiva:note
     # The launch's `register` is bound to the agent of `turn`, not to the turn: a provider enters
     # it once, when its process opens, and leaves it when the process closes.
-    def tools(self, turn: HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
+    def tools(self, turn: HarnessTurn | HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
         births, parent = self._births, turn.inbound.receipt.agent
         register = partial(self._register, parent, config.workspace, disabled=())
         return HostToolLaunch(

@@ -18,8 +18,7 @@ from base.agents.to_user.host_workspace import (
     read_host_workspace,
 )
 from base.agents.to_user.models import WorkspaceFileResponse
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 
 from ..capabilities.operator.contracts import (
     JSONAnswer,

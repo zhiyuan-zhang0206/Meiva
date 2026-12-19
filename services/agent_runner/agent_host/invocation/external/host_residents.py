@@ -109,6 +109,7 @@ class HostResidents:
         policy: ResidentPolicy | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         record_writer: Callable[[UUID, int | None], None] | None = None,
+        isolate_writer: Callable[[UUID], bool] | None = None,
         open_codex: OpenCodexSession = open_host_codex_session,
         prices: PriceBook | None = None,
         context_usage: ContextUsageStore | None = None,
@@ -118,6 +119,7 @@ class HostResidents:
         self._prices = PriceBook(load_archive(), {}) if prices is None else prices
         self._open_codex = open_codex
         self._record_writer = record_writer
+        self._isolate_writer = isolate_writer
         self._policy = policy or ResidentPolicy()
         self._monotonic = monotonic
         self._live: dict[UUID, Resident] = {}
@@ -284,6 +286,12 @@ class HostResidents:
             await self.retire(agent)
         if self._tasks is None:
             raise RuntimeError("The resident task group is not running")
+        if self._isolate_writer is not None and not await asyncio.to_thread(
+            self._isolate_writer, agent
+        ):
+            return HostHarnessOutcome(
+                "not_submitted", resume, "The provider writer survived isolation"
+            )
         resident = self._new(agent, config, input, resume, identity, draft)
         if isinstance(resident, HostHarnessOutcome):
             return resident

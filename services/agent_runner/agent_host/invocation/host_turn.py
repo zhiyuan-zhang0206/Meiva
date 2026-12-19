@@ -16,7 +16,9 @@ from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.lm.harness import HarnessQuotaExhaustedError
 from services.agent_runner.agent_host.invocation.host_local import (
+    QUOTA_RETRY_KIND,
     HostLocalWrites,
+    HostScopeCheck,
     client_owned_home,
     require_managed,
 )
@@ -57,10 +59,8 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     steered_turns,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    QUOTA_RETRY_KIND,
     HostAgyStopWithoutProjectionError,
     HostChatSteering,
-    HostScopeCheck,
     HostTurnContractError,
     HostTurnFailure,
     HostTurnInput,

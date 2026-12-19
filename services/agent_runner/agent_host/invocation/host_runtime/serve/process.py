@@ -25,10 +25,8 @@ from ...agent_message_delivery import AgentMessageDelivery
 from ...external.harness_skills import HarnessSkills
 from ...external.host_projection_reads import ProjectionReader
 from ...external.host_residents import CliTurnObserver
-from ...host_local import HostLocalBoot, HostLocalWrites
+from ...host_local import HostLocalBoot, HostLocalWrites, SenderLookup
 from ...host_schedules import HostScheduleEngine, HostSchedulesService
-from ...host_turn import HostTurnExecutor
-from ...host_turn_types import SenderLookup
 from ...provider.host_turn import HostHarnessConfig
 from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
@@ -90,10 +88,11 @@ from ..routes import HostCommands, LocalRoutes, local_operator_routes, operator_
 from ..sdk.host_sdk import HostSDKServer
 from ..sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
 from .birth_workers import BirthWorkers, start_birth_service
+from .delivery import DeliveryService
+from .delivery_build import host_delivery
 from .host_process import HostProcess
 from .quota import bind_quota_fallback
 from .standing_context import standing_context
-from .turns import host_turns
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
@@ -195,11 +194,11 @@ def _live_extra_routes(
     delivery: AgentMessageDelivery | None,
     relay: OperatorRelay | None,
     quiesce: QuiesceGate,
-    turns: HostTurnExecutor,
+    delivery_service: DeliveryService,
 ) -> dict[tuple[str, str], RouteHandler]:
     return {
         **local_operator_routes(local_routes, delivery, relay),
-        ("POST", HOST_QUIESCE_PATH): quiesce_route(quiesce, lambda: turns.running_count),
+        ("POST", HOST_QUIESCE_PATH): quiesce_route(quiesce, lambda: delivery_service.running_count),
     }
 
 
@@ -208,12 +207,14 @@ def _wire_operator_access(
     sched_service: HostSchedulesService,
     live_status: HostStatusService,
     usage: HostUsageServices,
-    turns: HostTurnExecutor,
+    delivery_service: DeliveryService,
 ) -> None:
     operator_access.host_schedules = sched_service
     operator_access.status = live_status.read
     operator_access.balances = live_status.read_balances
-    operator_access.usage = lambda request: usage.activity.read(request, turns.running_count)
+    operator_access.usage = lambda request: usage.activity.read(
+        request, delivery_service.running_count
+    )
 
 
 async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
@@ -345,7 +346,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             mint_span_id=lambda: str(fresh_agent(process.clock)),
             system_timezone=process.system_timezone,
         )
-        turns, provider_roster, quiesce = host_turns(
+        delivery_service, provider_roster, quiesce = host_delivery(
             writes, process, home, active - client_owned, harness, sdk, watch, usage
         )
         harness.cli_turn_observers.append(_cli_turn_observer(usage, watch))
@@ -358,7 +359,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             }
         )
         for agent in active - client_owned:
-            _ = await asyncio.to_thread(turns.recover_startup, agent)
+            _ = await asyncio.to_thread(harness.isolate_startup_writer, agent)
         await _run_live_services(
             home,
             process,
@@ -374,7 +375,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             sdk,
             peer,
             harness,
-            turns,
+            delivery_service,
             provider_roster,
             quiesce,
             watch,
@@ -438,7 +439,7 @@ async def _run_live_services(
     sdk: HostSDKServer,
     peer: PeerWorker | None,
     harness: RuntimeHarnesses,
-    turns: HostTurnExecutor,
+    delivery_service: DeliveryService,
     provider_roster: dict[UUID, Harness],
     quiesce: QuiesceGate,
     watch: LiveChatWatch | None,
@@ -468,7 +469,7 @@ async def _run_live_services(
             delivery,
             peer,
             harness,
-            turns,
+            delivery_service,
             provider_roster,
             usage.births,
             worker_identities,
@@ -477,7 +478,7 @@ async def _run_live_services(
         peer, agent_calls = _register_agent_calls(
             process,
             writes,
-            turns,
+            delivery_service,
             delivery,
             sdk,
             peer,
@@ -501,7 +502,7 @@ async def _run_live_services(
             process,
             home,
             harness,
-            turns,
+            delivery_service,
             inbox,
             provider_roster,
             worker_identities,
@@ -539,7 +540,7 @@ async def _run_live_services(
             writes=writes,
             provider_roster=provider_roster,
             aliases=provisioned.aliases,
-            turns=turns,
+            turns=delivery_service,
             schedule_engine=engine,
             default_timezone=(
                 process.system_timezone if isinstance(process.system_timezone, str) else None
@@ -582,7 +583,7 @@ async def _run_live_services(
         displays = birth_displays(config.agents, usage.births)
         local_routes = LocalRoutes(
             writes,
-            turns,
+            delivery_service,  # type: ignore[arg-type]
             provider_roster,
             operator,
             inactive_agents=frozenset(entry.agent for entry in config.agents if not entry.activate),
@@ -624,6 +625,7 @@ async def _run_live_services(
             birth_labels=mcp_bridge.labels.birth,
             birth_displays=displays,
             context_usage=harness.initial.context_usage_store.get,
+            running_inbox=delivery_service.running_inbox,
         )
         op_workers, op_relay = await configure_operator_peers(
             config,
@@ -648,8 +650,12 @@ async def _run_live_services(
             agent_alias=lambda agent: sender_lookup(agent)[1],
             delivery=delivery,
         )
-        _wire_operator_access(mcp_bridge.operator, sched_service, live_status, usage, turns)
-        extra_routes = _live_extra_routes(local_routes, delivery, op_relay, quiesce, turns)
+        _wire_operator_access(
+            mcp_bridge.operator, sched_service, live_status, usage, delivery_service
+        )
+        extra_routes = _live_extra_routes(
+            local_routes, delivery, op_relay, quiesce, delivery_service
+        )
         server = await start_health_server(
             "agent_host",
             config.port,
@@ -683,7 +689,7 @@ async def _run_live_services(
             tasks, peer, home, process, stop, op_relay, op_workers, mcp_bridge, sched_peer
         )
         _ = await stop.wait()
-        quiesce.shutdown(turns.cancel_for_shutdown)
+        quiesce.shutdown(delivery_service.cancel_for_shutdown)
         await listeners.aclose()
         inbox.stop()
         outbox.stop()
@@ -745,7 +751,7 @@ async def _start_sdk(
 def _register_agent_calls(
     process: HostProcess,
     writes: HostLocalWrites,
-    turns: HostTurnExecutor,
+    turns: DeliveryService,
     delivery: AgentMessageDelivery | None,
     sdk: HostSDKServer | None,
     peer: PeerWorker | None,

@@ -11,12 +11,14 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    HostScopeCheck,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_facts import read_timeline_rows
 from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnInput,
     HostTurnNotSubmittedError,
     HostTurnResult,

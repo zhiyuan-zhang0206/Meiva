@@ -29,8 +29,11 @@ from base.lm.providers.registry import build_model_catalog
 from meiva.input_composer.startup import ComposerSettings
 from meiva_builtins.features.registry import builtin_registry
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
+from services.agent_runner.agent_host.invocation.host_local import (
+    HarnessTurn,
+    HostLocalNode,
+    HostLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     open_host_codex_session,
@@ -44,6 +47,14 @@ _T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 class _Wake:
     def wake(self, agent: UUID) -> None:
         _ = agent
+
+
+def _turn(fact: HostInboundFact, **kwargs: object) -> HarnessTurn:
+    return HarnessTurn(
+        key=fact.receipt.inbox_operation_id,
+        members=(fact,),
+        **kwargs,  # pyright: ignore[reportArgumentType]
+    )
 
 
 def _setup_writes(home: Path) -> HostLocalWrites:
@@ -194,11 +205,10 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
             "Please ship this",
         )
     )
-    user_req = HostTurnInput(
+    user_req = _turn(
         HostInboundFact(
             user_delivery.receipt, "chat", "Please ship this", None, InboxDelivery.STEER
-        ),
-        None,
+        )
     )
     prompt_fresh = await adapter._prepare_input(user_req, visible_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
@@ -255,11 +265,10 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
             "Please ship this",
         )
     )
-    user_req = HostTurnInput(
+    user_req = _turn(
         HostInboundFact(
             user_delivery.receipt, "chat", "Please ship this", None, InboxDelivery.STEER
-        ),
-        None,
+        )
     )
     prompt_hidden = await adapter._prepare_input(user_req, hidden_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_hidden.text
@@ -275,9 +284,8 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
             "Peer ping",
         )
     )
-    peer_req = HostTurnInput(
-        HostInboundFact(peer_delivery.receipt, "chat", "Peer ping", None, InboxDelivery.STEER),
-        None,
+    peer_req = _turn(
+        HostInboundFact(peer_delivery.receipt, "chat", "Peer ping", None, InboxDelivery.STEER)
     )
     prompt_peer = await adapter._prepare_input(peer_req, visible_cfg, fresh_session=False)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_peer.text
@@ -303,10 +311,12 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
 
 
 async def _assert_session_guidance_is_not_repeated(
-    adapter: HostHarnessAdapter, config: HostHarnessConfig, request: HostTurnInput, resume: str
+    adapter: HostHarnessAdapter, config: HostHarnessConfig, request: HarnessTurn, resume: str
 ) -> None:
     assert REPLY_VISIBILITY_RULE not in resume
-    correction = replace(request, inbound=replace(request.inbound, content=REPLY_VISIBILITY_RESEND))
+    correction = replace(
+        request, members=(replace(request.inbound, content=REPLY_VISIBILITY_RESEND),)
+    )
     prompt_correction = await adapter._prepare_input(correction, config)
     assert REPLY_VISIBILITY_RESEND in prompt_correction.text
     assert REPLY_VISIBILITY_RULE not in prompt_correction.text
@@ -356,9 +366,8 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         lambda: ((BornAncestor(agent_id=42, label="Parent", host="mini", depth=1), ancestor),),
         builtin_registry().hosted_prompt(),
     )
-    turn = HostTurnInput(
+    turn = _turn(
         HostInboundFact(delivery.receipt, "chat", "Continue", None, InboxDelivery.STEER),
-        None,
         hosted_context=standing,
     )
     prompt = (await host._prepare_input(turn, config, fresh_session=True)).text

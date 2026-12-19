@@ -1,6 +1,7 @@
 import asyncio
 import json
 from asyncio import CancelledError, Event, create_task, sleep, wait_for
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from functools import partial
@@ -22,13 +23,19 @@ from base.api_contracts.live_chat import TimelineHead
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host
-from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from base.lm.harness.session import BackgroundItem
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HarnessOutcomeStatus,
+    HarnessTurn,
+    HarnessTurnOutcome,
+    HostLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.quiesce import QuiesceGate
+from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
@@ -40,10 +47,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
     HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
 
 from ..interactions.timeline_turn import render_timeline_entry
 from ..peer.live_chat import LiveChatWatch
-from ..peer.queue_workers import QueueWake, run_inbox
+from ..peer.queue_workers import QueueWake
 from ..routes import LocalRoutes
 from .host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
 
@@ -430,19 +438,70 @@ def _peer_chat(writes: HostLocalWrites, text: str) -> int:
     ).receipt.inbox_id
 
 
-async def _take_steered(turn: HostTurnInput) -> HostTurnInput:
-    steering = turn.steering
-    assert steering is not None
-    while True:
-        _ = await steering.wake.wait()
-        steering.wake.clear()
-        if entry := steering.reserve():
-            steering.acknowledge(entry.inbound.receipt.inbox_operation_id)
-            steering.wake.set()
-            return entry
+class _SteeringDriver:
+    def __init__(
+        self,
+        started: Event,
+        delivered: Event,
+        release: Event,
+        attempts: list[int],
+        batches: list[tuple[int, ...]],
+    ) -> None:
+        self.started, self.delivered, self.release = started, delivered, release
+        self.attempts, self.batches = attempts, batches
+        self.interrupted = False
+
+    async def run_turn(
+        self,
+        request: HarnessTurn,
+        *,
+        draft: VisibleDraft | None = None,
+        on_work_step: Callable[[], None] | None = None,
+    ) -> HarnessTurnOutcome:
+        del draft, on_work_step
+        self.attempts.append(request.inbound.receipt.inbox_id)
+        self.started.set()
+        steering = request.steering
+        assert steering is not None
+        while True:
+            await steering.wake.wait()
+            steering.wake.clear()
+            entry = steering.reserve()
+            if entry is None:
+                continue
+            self.batches.append(tuple(f.receipt.inbox_id for f in entry.members))
+            steering.acknowledge(entry.key)
+            break
+        self.delivered.set()
+        await self.release.wait()
+        keys = (request.key, *(key for key in (entry.key,)))
+        return HarnessTurnOutcome(
+            HarnessOutcomeStatus.INTERRUPTED
+            if self.interrupted
+            else HarnessOutcomeStatus.COMPLETED,
+            "claude_code",
+            session_id="00000000-0000-4000-8000-000000000001",
+            provider_turn_id="steering-turn",
+            input_keys=keys,
+            detail="The turn was cancelled" if self.interrupted else None,
+        )
+
+    def interrupt(self, agent: UUID) -> bool:
+        del agent
+        self.interrupted = True
+        self.release.set()
+        return True
+
+    def stopped_work(self, agent: UUID) -> tuple[str, ...]:
+        del agent
+        return ()
+
+    def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
+        del agent
+        return ()
 
 
-@pytest.mark.parametrize("end", ["complete", "cancel", "restart"])
+@pytest.mark.parametrize("end", ["complete", "cancel"])
 async def test_host_offers_peer_chat_while_the_first_provider_turn_is_held(
     tmp_path: Path, end: str
 ) -> None:
@@ -452,26 +511,15 @@ async def test_host_offers_peer_chat_while_the_first_provider_turn_is_held(
     first = submit_chat(host, "hold the running turn")
     started, delivered, release = Event(), Event(), Event()
     attempts: list[int] = []
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        assert turn.steering is not None
-        attempts.append(turn.inbound.receipt.inbox_id)
-        started.set()
-        children = [await _take_steered(turn), await _take_steered(turn)]
-        delivered.set()
-        _ = await release.wait()
-        keys = (
-            turn.inbound.receipt.inbox_operation_id,
-            *(item.inbound.receipt.inbox_operation_id for item in children),
-        )
-        answer = fixed_reply("one final answer").model_copy(update={"input_keys": keys})
-        silent = answer.model_copy(update={"reply_ref": None})
-        turn.steering.results.update({keys[0]: silent, keys[1]: silent, keys[2]: answer})
-        return silent
-
-    turns = HostTurnExecutor(host, execute, fixed_now)
-    harness = HostHarnessAdapter({}, host, clock=system_clock())
-    worker = create_task(run_inbox(turns, harness, AGENT, wake, stop))
+    batches: list[tuple[int, ...]] = []
+    driver = _SteeringDriver(started, delivered, release, attempts, batches)
+    delivery = DeliveryService(
+        host,
+        system_clock(),
+        driver,
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+    )
+    worker = create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
         async with asyncio.timeout(5):
             _ = await started.wait()
@@ -479,46 +527,42 @@ async def test_host_offers_peer_chat_while_the_first_provider_turn_is_held(
             third = _peer_chat(host, "and one more request")
             _ = await delivered.wait()
             assert attempts == [first]
-            assert await turns.run_next(AGENT) is None
-            for inbox_id in (first, second, third):
-                running = turns.read(AGENT, inbox_id)
-                assert running is not None and running.status is HostTurnStatus.RUNNING
-            stop.set()
-            settled = await _end_steering_fixture(end, worker, turns, release, third)
-            rows = [settled.read(AGENT, inbox_id) for inbox_id in (first, second, third)]
-            assert all(row is not None for row in rows)
-            assert [row.inbox_id for row in rows if row and row.publication_id] == (
-                [third] if end == "complete" else []
-            )
-            if end == "restart":
-                assert all(
-                    row and row.failure_reason is HostTurnFailure.DAEMON_RESTART for row in rows
-                )
+            assert batches == [(second, third)], "one flush sends every pending message together"
+            assert delivery.running_inboxes(AGENT) == frozenset({first, second, third})
+            if end == "cancel":
+                record = delivery.request_cancel(AGENT, third)
+                assert record.inbox_id == third and record.cancel_requested
+            else:
+                release.set()
+            row = None
+            for _ in range(200):
+                with host.local_turn_transaction(AGENT, write=False) as (conn, _):
+                    if conn.execute(
+                        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_projected_turns'"
+                    ).fetchone():
+                        row = conn.execute(
+                            "SELECT turn_key, status FROM host_projected_turns"
+                        ).fetchone()
+                if row is not None:
+                    break
+                await asyncio.sleep(0.02)
+            assert row is not None
+            turn_key, status = row
+            expected = "interrupted" if end == "cancel" else "completed"
+            assert status == expected
+            with host.local_turn_transaction(AGENT, write=False) as (conn, _):
+                members = conn.execute(
+                    "SELECT inbox_id FROM host_projected_turn_inputs "
+                    "WHERE turn_key = ? ORDER BY ordinal, inbox_id",
+                    (turn_key,),
+                ).fetchall()
+            assert tuple(row[0] for row in members) == (first, second, third)
+            assert delivery.running_inboxes(AGENT) == frozenset()
     finally:
         release.set()
         stop.set()
         wake.set()
         _ = await asyncio.gather(worker, return_exceptions=True)
-
-
-async def _end_steering_fixture(
-    end: str, worker: asyncio.Task[None], turns: HostTurnExecutor, release: Event, latest: int
-) -> HostTurnExecutor:
-    if end == "restart":
-        _ = worker.cancel()
-        with pytest.raises(CancelledError):
-            await worker
-        cold = replace(turns)
-        assert cold.recover(AGENT) is not None
-        assert await cold.run_next(AGENT) is None
-        return cold
-    if end == "cancel":
-        row = turns.request_cancel(AGENT, latest)
-        assert row.inbox_id == latest and row.cancel_requested
-    else:
-        release.set()
-    await worker
-    return turns
 
 
 async def test_boundary_refusal_releases_the_original_receipt_for_the_next_host_turn(

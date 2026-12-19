@@ -5,11 +5,13 @@ from __future__ import annotations
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessCompactError, HarnessInput
 from base.packages.skills.names import match_key
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnNotSubmittedError,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.host_local import (
+    HarnessOutcomeStatus,
+    HarnessTurn,
+    HarnessTurnOutcome,
+    TurnResultLike,
 )
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnNotSubmittedError
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
 
@@ -28,29 +30,26 @@ def is_compact_composer_command(content: str) -> bool:
     return bool(name) and not any(part.isspace() for part in name) and match_key(name) == "compact"
 
 
-def is_compact_result(result: HostTurnResult) -> bool:
-    return (
-        result.provider_turn_id == COMPACT_PROVIDER_TURN_ID
-        and result.evidence_ref == COMPACT_EVIDENCE_REF
-    )
+def is_compact_result(result: TurnResultLike) -> bool:
+    return result.provider_turn_id == COMPACT_PROVIDER_TURN_ID
 
 
 async def compact_turn(
     cli: HostResidents,
     agy: HostAgyResidents,
-    request: HostTurnInput,
+    request: HarnessTurn,
     config: HostHarnessConfig,
     *,
     draft: VisibleDraft | None,
-) -> HostTurnResult:
+) -> HarnessTurnOutcome:
     agent = request.inbound.receipt.agent
     previous = request.previous
     resume = (
-        previous.session_id
-        if previous is not None and previous.harness == config.harness.value
+        previous.result.session_id
+        if previous is not None and previous.result.harness == config.harness.value
         else None
     )
-    entry = HarnessInput.of(request.inbound.receipt.inbox_operation_id, "/compact")
+    entry = HarnessInput.of(request.key, "/compact")
     try:
         if config.harness is Harness.ANTIGRAVITY:
             session_id = await agy.compact(request, config, resume)
@@ -60,9 +59,10 @@ async def compact_turn(
         raise HostTurnNotSubmittedError(f"Context compaction failed: {error}") from error
     if not session_id:
         raise HostTurnNotSubmittedError("Context compaction failed: no session identity")
-    return HostTurnResult(
-        harness=config.harness.value,
+    return HarnessTurnOutcome(
+        HarnessOutcomeStatus.COMPLETED,
+        config.harness.value,
         session_id=session_id,
         provider_turn_id=COMPACT_PROVIDER_TURN_ID,
-        evidence_ref=COMPACT_EVIDENCE_REF,
+        input_keys=(request.key,),
     )

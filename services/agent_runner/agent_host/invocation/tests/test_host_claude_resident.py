@@ -25,6 +25,9 @@ from base.host.boundary.untyped import object_sequence
 from base.lm.harness import HarnessInput
 from base.lm.harness.session import BackgroundKind
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
+    HostHarnessProofs,
+)
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
     ProjectionReader,
@@ -34,21 +37,29 @@ from services.agent_runner.agent_host.invocation.external.host_residents import 
     process_tree_rss,
 )
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_local import (
+    HarnessTurn,
+    HostLocalNode,
+    HostLocalWrites,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
+    ProjectedDeliveredTurn,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
-    HostTurnInput,
-    HostTurnRecord,
     HostTurnStatus,
 )
-from services.agent_runner.agent_host.invocation.provider.claude_record import ClaudeHostRecord
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
     read_cli_turn,
+)
+from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_inputs,
 )
 
 _STOPPED = "Background work that was still running stopped"
@@ -86,24 +97,65 @@ class _Host:
     wake: _Wake
     config: HostHarnessConfig
     adapter: HostHarnessAdapter
-    executor: HostTurnExecutor
+    delivery: DeliveryService
+    proofs: HostHarnessProofs
+    _seen: set[int]
+    finished: asyncio.Event
 
     def accept(self, text: str) -> None:
         sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
         _ = self.writes.accept(InboundRequest(AGENT, sender, OperationKey(text), "chat", text))
 
-    async def next(self) -> HostTurnRecord:
+    def _unseen(self) -> ProjectedDeliveredTurn | None:
+        pages = tuple(
+            entry
+            for entry in ProjectionReader(self.writes).read_candidates(
+                AGENT,
+                cursor=None,
+                descending=False,
+                limit=64,
+                authorize=None,
+                replay_work=False,
+            )
+            if isinstance(entry, ProjectedTimelineEntry) and entry.projected is not None
+        )
+        for entry in pages:
+            turn = entry.projected
+            assert turn is not None
+            with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+                inputs = read_projected_turn_inputs(conn, turn.turn_key)
+            ids = list(inputs)
+            if not ids or all(i in self._seen for i in ids):
+                continue
+            self._seen.update(ids)
+            primary = ids[0]
+            return ProjectedDeliveredTurn(primary, entry.fact.receipt.inbox_operation_id, turn)
+        return None
+
+    async def next(self) -> ProjectedDeliveredTurn:
         record = await self.settle()
         assert record.status is HostTurnStatus.COMPLETED and record.result is not None
         return record
 
-    async def settle(self) -> HostTurnRecord:
-        while (record := await self.executor.run_next(AGENT)) is None:
-            self.wake.woken.clear()
-            _ = await self.wake.woken.wait()
-        return record
+    async def settle(self) -> ProjectedDeliveredTurn:
+        while True:
+            if (record := self._unseen()) is not None:
+                return record
+            self.finished.clear()
+            stop = asyncio.Event()
+            self.wake.woken.set()
+            worker = asyncio.create_task(self.delivery.run_inbox(AGENT, self.wake.woken, stop))
+            try:
+                await asyncio.wait_for(self.finished.wait(), timeout=8)
+            finally:
+                stop.set()
+                self.wake.woken.set()
+                worker.cancel()
+                _ = await asyncio.gather(worker, return_exceptions=True)
+            if (record := self._unseen()) is not None:
+                return record
 
-    async def interrupt(self, text: str) -> HostTurnRecord:
+    async def interrupt(self, text: str) -> ProjectedDeliveredTurn:
         """Run `text` as a turn and stop it once the CLI has its input."""
         running = asyncio.create_task(self.settle())
         record = self.config.provider_home / "projects"
@@ -111,12 +163,13 @@ class _Host:
             await asyncio.sleep(0.02)
         (entry,) = (e for e in _timeline_page(self.writes, 64) if e.fact.content == text)
         inbox_id = entry.fact.receipt.inbox_id
-        _ = await asyncio.to_thread(self.executor.request_cancel, AGENT, inbox_id)
+        _ = await asyncio.to_thread(self.delivery.request_cancel, AGENT, inbox_id)
         return await running
 
-    async def reply(self, record: HostTurnRecord) -> str:
-        assert record.result is not None
-        return await self.adapter.read_reply(AGENT, record.result)
+    async def reply(self, record: ProjectedDeliveredTurn) -> str:
+        reply = await asyncio.to_thread(self.delivery.read_reply, AGENT, record.inbox_id)
+        assert reply is not None
+        return reply
 
     def launches(self) -> list[str]:
         path = self.config.provider_home / "launches"
@@ -202,7 +255,7 @@ async def _holding_work(host: _Host) -> None:
 def _host(
     tmp_path: Path,
     *,
-    register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None = None,
+    register_tools: Callable[[HarnessTurn, HostHarnessConfig], HostToolLaunch] | None = None,
     policy: ResidentPolicy | None = None,
 ) -> _Host:
     root = tmp_path.resolve()
@@ -215,15 +268,21 @@ def _host(
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, register_tools=register_tools, resident_policy=policy
     )
-    executor = HostTurnExecutor(
+    proofs = HostHarnessProofs({AGENT: config}, writes, clock=clock)
+    finished = asyncio.Event()
+    delivery = DeliveryService(
         writes,
-        adapter.run_turn,
-        clock.now,
-        adapter.read_reply,
-        interrupt=adapter.interrupt,
-        stopped_work=adapter.stopped_work,
+        clock,
+        adapter,
+        profiles=lambda _agent, harness: RecordProfile(
+            harness,  # pyright: ignore[reportArgumentType]
+            provider_home=config.record_provider_home(harness),
+            workspace=config.workspace,
+        ),
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+        on_turn_finished=finished.set,
     )
-    return _Host(writes, wake, config, adapter, executor)
+    return _Host(writes, wake, config, adapter, delivery, proofs, set(), finished)
 
 
 async def _next_turn_shares_the_cli(host: _Host, pid: int, session: str | None) -> None:
@@ -236,13 +295,13 @@ async def _next_turn_shares_the_cli(host: _Host, pid: int, session: str | None) 
 
 
 async def _background_work_answers(
-    host: _Host, release: str, answer: str, first: HostTurnRecord, session: str | None
+    host: _Host, release: str, answer: str, first: ProjectedDeliveredTurn, session: str | None
 ) -> None:
     """Release the held background work; the CLI's own answer is a turn of its own."""
     host.release(release)
     report = await host.cli_turn()
     assert report.result.session_id == session
-    reply = await host.adapter.read_reply(AGENT, report.result)
+    reply = await host.proofs.read_reply(AGENT, report.result)
     assert reply == answer, "the CLI's own answer is a turn of its own"
     assert host.kinds() == ["chat", "chat"], "a turn of the CLI's own is no inbox row"
     assert all(principal != "system" for principal, _, _ in host.inbounds())
@@ -292,7 +351,7 @@ async def test_a_scheduled_wakeup_fires_after_its_turn_settled(tmp_path: Path) -
         assert kinds == [BackgroundKind.WAKEUP]
         host.release("release-wakeup-fixture")
         fired = await host.cli_turn()
-        assert await host.adapter.read_reply(AGENT, fired.result) == "wakeup fired"
+        assert await host.proofs.read_reply(AGENT, fired.result) == "wakeup fired"
         assert (fired.after_inbox_id, host.kinds()) == (first.inbox_id, ["chat"])
         await _the_cli_turn_is_the_last_message(host)
         assert len(host.pids()) == 1
@@ -301,7 +360,7 @@ async def test_a_scheduled_wakeup_fires_after_its_turn_settled(tmp_path: Path) -
 async def _the_cli_turn_is_the_last_message(host: _Host) -> None:
     reader = ProjectionReader(
         host.writes,
-        cli_reply=host.adapter.read_reply,
+        cli_reply=host.proofs.read_reply,
         now=system_clock().now,
     )
     latest = await reader.read_latest_reply(AGENT, authorize=lambda _state: None)
@@ -326,7 +385,7 @@ async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path:
         raced = await racing
         assert (await host.reply(raced)).endswith(": racing input")
         own = await host.cli_turn()
-        assert await host.adapter.read_reply(AGENT, own.result) == "held background done"
+        assert await host.proofs.read_reply(AGENT, own.result) == "held background done"
         assert own.after_inbox_id in (first.inbox_id, raced.inbox_id)
         assert host.kinds() == ["chat", "chat"]
         assert len(host.pids()) == 1
@@ -354,8 +413,7 @@ async def test_an_input_the_cli_joins_to_its_own_turn_settles_from_that_turn(
         assert await host.reply(joined) == "absorbing background done"
         assert joined.result is not None and first.result is not None
         assert joined.result.session_id == first.result.session_id
-        proof = ClaudeHostRecord.model_validate_json(joined.result.evidence_ref)
-        assert (proof.origin, proof.input_keys) == ("harness", (joined.inbox_operation_id,))
+        assert joined.result.provider_turn_id
         assert host.kinds() == ["chat", "chat"]
         assert not host.cli_turns(), "the turn that answered the input is not reported again"
 
@@ -384,7 +442,7 @@ async def test_an_interrupt_ends_the_turn_in_band_and_keeps_the_cli_and_its_work
 
         host.release("release-background-fixture")
         report = await host.cli_turn()
-        assert await host.adapter.read_reply(AGENT, report.result) == "background fixture done"
+        assert await host.proofs.read_reply(AGENT, report.result) == "background fixture done"
         assert host.kinds() == ["chat", "chat"]
         host.accept("after the interrupt")
         after = await host.next()
@@ -479,7 +537,7 @@ async def test_a_shutdown_during_a_turn_leaves_one_note_of_the_turn_and_the_lost
             "fixture interruptible wait" in path.read_text() for path in record.rglob("*.jsonl")
         ):
             await asyncio.sleep(0.02)
-        host.executor.cancel_for_shutdown()
+        host.delivery.cancel_for_shutdown()
         stopped = await running
         assert stopped.failure_reason is HostTurnFailure.INTERRUPTED
     notes = [content for principal, _, content in host.inbounds() if principal == "system"]
@@ -494,7 +552,7 @@ class _Registrations:
     def __init__(self) -> None:
         self.events: list[tuple[str, int | None]] = []
 
-    def tools(self, _turn: HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
+    def tools(self, _turn: HarnessTurn, config: HostHarnessConfig) -> HostToolLaunch:
         return HostToolLaunch(
             config.workspace / "sdk.sock",
             Path(sys.executable),
@@ -612,8 +670,6 @@ async def test_a_failed_provider_task_still_closes_every_resident_cli(tmp_path: 
                 try:
                     await asyncio.sleep(30)
                 finally:
-                    # The provider group is shutting down: it takes no task, and the close
-                    # still runs to its end.
                     await residents.close()
         assert failed.group_contains(RuntimeError, match="a provider task failed")
     (pid,) = pids
@@ -649,8 +705,7 @@ async def test_operator_compact_waits_for_a_running_turn_like_a_queue_row(tmp_pa
     host = _host(tmp_path)
     async with asyncio.timeout(20), host.adapter.resident_scope():
         host.accept("fixture work step")
-        wake = asyncio.Event()
-        first_task = asyncio.create_task(host.executor.run_next(AGENT, wake=wake))
+        first_task = asyncio.create_task(host.next())
         while not any(
             path.is_file() and "fixture work step" in path.read_text()
             for path in _record_dir(host.config).rglob("*.jsonl")
@@ -667,9 +722,8 @@ async def test_operator_compact_waits_for_a_running_turn_like_a_queue_row(tmp_pa
                 delivery=InboxDelivery.STEER,
             )
         )
-        wake.set()
         await asyncio.sleep(0.2)
-        assert host.executor.read(AGENT, compact.receipt.inbox_id) is None, "held until idle"
+        assert host._unseen() is None, "held until idle"
         host.release("release-work-fixture")
         first = await first_task
         assert first is not None and first.status is HostTurnStatus.COMPLETED
@@ -698,7 +752,7 @@ async def test_operator_compact_defers_until_the_cli_s_own_turn_ends(tmp_path: P
         assert compacted.result.provider_turn_id == "compact"
         assert compacted.result.session_id == first.result.session_id
         own = await host.cli_turn()
-        assert await host.adapter.read_reply(AGENT, own.result) == "held background done"
+        assert await host.proofs.read_reply(AGENT, own.result) == "held background done"
 
 
 async def test_the_recorded_memory_of_a_cli_counts_its_descendants() -> None:

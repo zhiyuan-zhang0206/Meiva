@@ -18,6 +18,14 @@ from base.agents.inbox.sqlite_store import (
 )
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.host_local import (
+    CHAT_INBOUND_KINDS,
+    HARNESS_HANDOFF_KIND,
+    QUOTA_RETRY_KIND,
+    QUOTA_RETRY_PREFIX,
+    QUOTA_WARNING_PREFIX,
+    is_quota_warning,
+)
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
     latest_completed,
@@ -26,17 +34,11 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     steered_foreground,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    CHAT_INBOUND_KINDS,
-    HARNESS_HANDOFF_KIND,
-    QUOTA_RETRY_KIND,
-    QUOTA_RETRY_PREFIX,
-    QUOTA_WARNING_PREFIX,
     HostTurnFailure,
     HostTurnInput,
     HostTurnNotFoundError,
     HostTurnRecord,
     HostTurnStatus,
-    is_quota_warning,
 )
 
 INBOX_PAGE_SIZE = 128

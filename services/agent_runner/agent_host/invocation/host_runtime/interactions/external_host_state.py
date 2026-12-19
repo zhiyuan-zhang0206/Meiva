@@ -127,7 +127,13 @@ def resolve_agent_target(
         return None
 
 
-def read_cluster_running_inbox(writes: HostLocalWrites, agent: UUID) -> int | None:
+def read_cluster_running_inbox(
+    writes: HostLocalWrites,
+    agent: UUID,
+    running_inbox: Callable[[UUID], int | None] | None = None,
+) -> int | None:
+    if running_inbox is not None:
+        return running_inbox(agent)
     with writes.local_turn_transaction(agent, write=False) as (conn, state):
         if not state.writable:
             return None

@@ -10,9 +10,8 @@ from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.delivery.sqlite_store import has_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
-from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 _PRIOR_PREFIX = "host-prior"
 _LIVE_PREFIX = "host-live"

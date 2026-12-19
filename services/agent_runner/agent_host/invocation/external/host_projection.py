@@ -20,6 +20,10 @@ from typing import Literal
 from base.agents.history.runtime_locators import RecordHarness
 from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.host_local import (
+    public_reply,
+    public_reply_blocks,
+)
 from services.agent_runner.agent_host.invocation.host_turn_projection import (
     ProjectedTurnEvidence,
     ProjectedTurnQuery,
@@ -62,12 +66,13 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     read_codex_turn_reply_with_work,
     scan_codex_record,
 )
+from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
+    read_delivery_batches,
+)
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     persist_record_scan,
     read_inbox_operation_ids,
 )
-
-from .reply import public_reply, public_reply_blocks
 
 __all__ = [
     "ExternalRecordReader",
@@ -331,7 +336,11 @@ class ExternalRecordReader(ProjectedTurnEvidence):
         cached = self._cache.get(key, signature)
         if cached is not None:
             return cached
-        keys = tuple(read_inbox_operation_ids(self._conn))
+        keys = tuple(
+            dict.fromkeys(
+                (*read_inbox_operation_ids(self._conn), *read_delivery_batches(self._conn))
+            )
+        )
         context: _Context | None
         match source.harness:
             case "claude_code":
@@ -350,6 +359,15 @@ class ExternalRecordReader(ProjectedTurnEvidence):
                     raise ValueError("Antigravity record is missing")
         self._cache.put(key, signature, context)
         return context
+
+    def _input_keys(self, query: ProjectedTurnQuery) -> tuple[str, ...]:
+        primary_id = query.inputs[0][0] if query.inputs else query.inbox_id
+        primary = query.inputs[0][1] if query.inputs else query.inbox_operation_id
+        keys = [primary]
+        for key, ids in read_delivery_batches(self._conn).items():
+            if primary_id in ids:
+                keys.append(key)
+        return tuple(dict.fromkeys(keys))
 
     def read_reply(self, query: ProjectedTurnQuery) -> str | None:
         turn = query.turn
@@ -381,8 +399,11 @@ class ExternalRecordReader(ProjectedTurnEvidence):
             return None
         mode = self._reply_mode(turn) if turn.publication_id is not None else None
         context = self._context(source, result.session_id)
-        primary = query.inputs[0][1] if query.inputs else query.inbox_operation_id
-        return _read_work(context, result.provider_turn_id, primary, mode)
+        for key in self._input_keys(query):
+            replay = _read_work(context, result.provider_turn_id, key, mode)
+            if replay is not None:
+                return replay
+        return None
 
     def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
         turn = query.turn
@@ -391,14 +412,22 @@ class ExternalRecordReader(ProjectedTurnEvidence):
         if source is None:
             return None
         context = self._context(source, result.session_id)
-        primary = query.inputs[0][1] if query.inputs else query.inbox_operation_id
+        for primary in self._input_keys(query):
+            found = self._input_timestamp(context, result.provider_turn_id, primary)
+            if found is not None:
+                return found
+        return None
+
+    def _input_timestamp(
+        self, context: _Context, provider_turn_id: str, primary: str
+    ) -> str | None:
         match context:
             case ClaudeRecordContext():
-                return read_claude_turn_input_timestamp(context, result.provider_turn_id, primary)
+                return read_claude_turn_input_timestamp(context, provider_turn_id, primary)
             case CodexRecordAnalysis():
-                return read_codex_turn_input_timestamp(context, result.provider_turn_id, primary)
+                return read_codex_turn_input_timestamp(context, provider_turn_id, primary)
             case AgyRecordAnalysis():
-                return read_agy_turn_input_timestamp(context, result.provider_turn_id, primary)
+                return read_agy_turn_input_timestamp(context, provider_turn_id, primary)
 
     def _reply_mode(self, turn: ProjectedTurn) -> ReplyMode | None:
         if turn.publication_id is None:

@@ -32,20 +32,22 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     projected_turn_result,
     wire_turn_status,
 )
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostScopeCheck,
+    SenderLookup,
+    inbound_content,
+)
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnFailure,
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
     ProjectedTurn,
     ProjectedTurnStatus,
-    SenderLookup,
-    inbound_content,
 )
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,

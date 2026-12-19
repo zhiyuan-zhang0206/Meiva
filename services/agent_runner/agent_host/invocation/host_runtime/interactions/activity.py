@@ -24,11 +24,11 @@ from base.host.boundary.untyped import object_of, object_sequence
 from base.host.private_storage import open_private_file
 from base.lm.pricing import PriceBook
 from base.log import logger
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
     HostScopeCheck,
-    HostTurnRecord,
 )
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnRecord
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
 from ..config import HostConfig, ManagedBirthFacts

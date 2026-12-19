@@ -8,7 +8,6 @@ from datetime import datetime, timedelta
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
-from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Literal
 from uuid import UUID
@@ -35,12 +34,9 @@ from base.lm.system_note import wrap_system_note
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
-from ...host_turn import HostTurnExecutor
-from ...host_turn_store import read_turn
-from ...host_turn_types import (
+from ...host_local import (
     QUOTA_WARNING_KIND,
     QUOTA_WARNING_PREFIX,
-    HostTurnStatus,
     QuotaWarningNote,
 )
 from ..capabilities.lifecycle_capability import LifecycleAccess
@@ -336,11 +332,6 @@ def quota_warning(
     )
 
 
-def _warning_claim_active(conn: Connection, inbox_id: int) -> bool:
-    turn = read_turn(conn, inbox_id)
-    return turn is not None and turn.status is HostTurnStatus.RUNNING and not turn.cancel_requested
-
-
 def record_quota_note(
     writes: HostLocalWrites,
     agent: UUID,
@@ -349,6 +340,7 @@ def record_quota_note(
     clock: Callable[[], datetime],
     *,
     claim: tuple[int, datetime] | None,
+    running_inbox: Callable[[UUID], int | None] | None = None,
 ) -> bool | None:
     request = InboundRequest(
         agent, _SYSTEM, OperationKey(key), QUOTA_WARNING_KIND, wrap_system_note(text)
@@ -358,7 +350,8 @@ def record_quota_note(
             return None
         if claim is not None:
             inbox_id, reset = claim
-            if not _warning_claim_active(conn, inbox_id) or reset <= clock():
+            active = None if running_inbox is None else running_inbox(agent)
+            if active != inbox_id or reset <= clock():
                 return None
         if read_receipt(conn, agent, _SYSTEM, request.operation_key):
             return False
@@ -385,8 +378,10 @@ class QuotaFallback:
         ],
         current: Callable[[UUID], Harness | None],
         self_restart: bool,
+        running_inbox: Callable[[UUID], int | None] | None = None,
     ) -> None:
         self.accounts, self.writes, self.pin = accounts, writes, pin
+        self.running_inbox = running_inbox
         self.available, self.switch, self.notify = available, switch, notify
         self.pending, self.queue_restart, self.current = pending, queue_restart, current
         self.self_restart = self_restart
@@ -463,6 +458,7 @@ class QuotaFallback:
                 text,
                 self.accounts.clock,
                 claim=claim,
+                running_inbox=self.running_inbox,
             )
         except NotCurrentHostError:
             return None
@@ -562,7 +558,7 @@ async def bind_quota_fallback(
     process: HostProcess,
     home: Path,
     harnesses: RuntimeHarnesses,
-    turns: HostTurnExecutor,
+    delivery_service: object,
     inbox: QueueWake,
     roster: dict[UUID, Harness],
     workers: dict[UUID, WorkerIdentity],
@@ -601,7 +597,7 @@ async def bind_quota_fallback(
 
     def notify(agent: UUID) -> None:
         inbox.wake(agent)
-        turns.notify_timeline(agent)
+        delivery_service.notify_timeline(agent)  # type: ignore[attr-defined]
 
     harnesses.notify_handoff = notify
     fallback = QuotaFallback(
@@ -611,11 +607,12 @@ async def bind_quota_fallback(
         available,
         partial(harnesses.quota_switch, roster=roster, workers=workers),
         notify,
-        timeline=turns.notify_timeline,
+        timeline=delivery_service.notify_timeline,  # type: ignore[attr-defined]
         pending=harnesses.store.pending,
         queue_restart=harnesses.queue_restart,
         current=harnesses.active_harness,
         self_restart=config.enable_sdk,
+        running_inbox=delivery_service.running_inbox,  # type: ignore[attr-defined]
     )
     if config.enable_sdk:
         lifecycle.restart = fallback.request_restart

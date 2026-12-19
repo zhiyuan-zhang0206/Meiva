@@ -34,7 +34,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
 from base.cluster.authority.peer_contract.trust import AgentNumbering
 from base.host.credentials import relative_credentials_path
 from base.lm.effort import EFFORT_VOCAB
-from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
+from services.agent_runner.agent_host.invocation.host_local import ExternalHarnessHandoff
 from services.agent_runner.host_deploy import LocalDeployConfig
 
 from .host_json import host_json_document

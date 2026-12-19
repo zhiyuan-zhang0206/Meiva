@@ -10,13 +10,15 @@ from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.external.host_record import (
     read_external_reply_blocks,
 )
+from services.agent_runner.agent_host.invocation.host_local import (
+    ExternalHarnessHandoff,
+)
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
     latest_completed,
     read_turn,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    ExternalHarnessHandoff,
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,

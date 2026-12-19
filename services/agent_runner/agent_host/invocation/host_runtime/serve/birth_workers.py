@@ -5,11 +5,10 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
 from ...agent_message_delivery import NODE_OUTBOX, AgentMessageDelivery, OutboxSource
 from ...agent_message_http import unconfigured_exchange
-from ...host_local import HostLocalWrites
-from ...host_turn import HostTurnExecutor
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
 from ..config import AgentConfig, ManagedBirthFacts
 from ..interactions.runtime_overrides import RuntimeHarnesses
@@ -18,6 +17,7 @@ from ..peer.peer_worker import PeerWorker
 from ..peer.queue_workers import QueueWake, run_outbox
 from ..provision import ProvisionedHost, ensure_placement_directory
 from ..sdk.host_sdk import HostSDKServer
+from .delivery import DeliveryService
 from .host_process import HostProcess
 
 
@@ -34,7 +34,7 @@ class BirthWorkers:
     delivery: AgentMessageDelivery | None
     peer: PeerWorker | None
     harness: RuntimeHarnesses
-    turns: HostTurnExecutor
+    delivery_service: DeliveryService
     roster: dict[UUID, Harness]
     births: dict[UUID, ManagedBirthFacts]
     workers: dict[UUID, WorkerIdentity]
@@ -48,7 +48,7 @@ class BirthWorkers:
 
     def start_managed(self, agent: UUID) -> None:
         _ = self.tasks.create_task(
-            self.harness.run_inbox(self.turns, agent, self.inbox.register(agent), self.stop)
+            self.delivery_service.run_inbox(agent, self.inbox.register(agent), self.stop)
         )
 
     def start_sender(self, agent: UUID) -> None:
@@ -84,7 +84,7 @@ class BirthWorkers:
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent)
         self.harness.register_birth(entry, settings)
-        _ = await asyncio.to_thread(self.turns.recover_startup, entry.agent)
+        _ = await asyncio.to_thread(self.harness.recover_startup, entry.agent)
         self.roster[entry.agent] = entry.harness
         self.births[entry.agent] = facts
         worker = managed_worker(facts, settings.model)

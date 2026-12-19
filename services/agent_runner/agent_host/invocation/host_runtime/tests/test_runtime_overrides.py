@@ -379,8 +379,17 @@ async def _seed_reconcile_agy_routes(
     with pytest.raises(asyncio.CancelledError):
         _ = await HostTurnExecutor(writes, reserve_and_crash, now).run_next(AGENT)
 
+    from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
+        HostHarnessProofs,
+    )
+
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
-    turns = HostTurnExecutor(writes, adapter.run_turn, now, adapter.read_reply)
+    proofs = HostHarnessProofs({AGENT: config}, writes, clock=system_clock())
+
+    async def unused_execute(_turn: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("unexpected old host turn execution")
+
+    turns = HostTurnExecutor(writes, unused_execute, now, proofs.read_reply)
     recovered = turns.recover(AGENT)
     assert recovered is not None and recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
     assert adapter.recover_startup(AGENT) is True
@@ -403,9 +412,8 @@ async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_t
     import json
 
     from base.agents.runtime_events.host_provider_writer import provider_writer_pending
-    from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnStatus
 
-    agent, writes, adapter, turns, routes, wakes, first, second = await _seed_reconcile_agy_routes(
+    agent, writes, adapter, _turns, routes, wakes, first, second = await _seed_reconcile_agy_routes(
         tmp_path
     )
     reconcile = routes.build(None)[("POST", "/host-local/reconcile")]
@@ -428,12 +436,56 @@ async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_t
     with writes.local_turn_transaction(agent, write=False) as (conn, _):
         assert not provider_writer_pending(conn)
 
+    from base.db.sqlite.write import read_transaction
+    from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import (
+        DeliveryService,
+    )
+    from services.agent_runner.agent_host.invocation.host_turn_types import (
+        ProjectedTurn,
+        ProjectedTurnStatus,
+    )
+    from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
+        RecordProfile,
+    )
+    from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+        read_projected_turn_for_inbox,
+    )
+
+    async def deliver_second() -> tuple[ProjectedTurn | None, str | None]:
+        wake, stop = asyncio.Event(), asyncio.Event()
+        service = DeliveryService(
+            writes,
+            system_clock(),
+            adapter,
+            profiles=lambda _agent, harness: RecordProfile(
+                harness,  # pyright: ignore[reportArgumentType]
+                provider_home=tmp_path.resolve(),
+                workspace=tmp_path.resolve(),
+            ),
+            sender_lookup=lambda _agent: lambda _uuid: (None, None),
+        )
+        worker = asyncio.create_task(service.run_inbox(agent, wake, stop))
+        try:
+            wake.set()
+            for _ in range(300):
+                with read_transaction(
+                    writes.node.agent_state_dir / str(agent) / "agent.db", timeout_s=2
+                ) as conn:
+                    turn = read_projected_turn_for_inbox(conn, second)
+                if turn is not None:
+                    return turn, await asyncio.to_thread(service.read_reply, agent, second)
+                await asyncio.sleep(0.02)
+            return None, None
+        finally:
+            stop.set()
+            wake.set()
+            worker.cancel()
+            _ = await asyncio.gather(worker, return_exceptions=True)
+
     async with adapter.resident_scope():
-        admitted = await turns.run_next(agent)
-    assert admitted is not None and admitted.inbox_id == second
-    assert admitted.status is HostTurnStatus.COMPLETED
-    assert admitted.result is not None
-    assert await adapter.read_reply(agent, admitted.result) == "reply 1: queued turn after crash"
+        delivered, reply = await deliver_second()
+    assert delivered is not None and delivered.status is ProjectedTurnStatus.COMPLETED
+    assert reply == "reply 1: queued turn after crash"
 
 
 def _write_subscription_window(home: Path, account: str, remaining: float, reset: datetime) -> None:
@@ -593,7 +645,6 @@ async def test_quota_warning_waits_for_a_claim_before_reset(
     reset = system_clock().now() + timedelta(hours=-1 if when == "after_reset" else 1)
     remaining = 0 if when == "exhausted" else 9
     async with _quota_host(tmp_path, unused_tcp_port, remaining, reset) as (client, agent, _):
-        # Allow a queue sweep while the agent is dormant.
         await asyncio.sleep(1.1)
         history = await _read_quota_timeline(client, agent)
         assert all(

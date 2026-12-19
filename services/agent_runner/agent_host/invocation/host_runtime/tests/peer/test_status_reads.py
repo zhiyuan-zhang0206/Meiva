@@ -35,7 +35,11 @@ from services.agent_runner.agent_host.invocation.agent_message_wire import Agent
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    HostScopeCheck,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import (
     read_peer_status,
 )
@@ -47,7 +51,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wi
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import AgentPeerCalls
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnInput,
     HostTurnResult,
 )

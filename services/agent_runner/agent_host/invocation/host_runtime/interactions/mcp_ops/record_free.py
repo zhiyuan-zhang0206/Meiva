@@ -16,13 +16,16 @@ from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_sequence
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, record_free_home
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
     SenderLookup,
     inbound_content,
     inbound_peer,
     inbound_source,
+    record_free_home,
+)
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnInput,
 )
 
 

@@ -22,7 +22,7 @@ from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
 from meiva.input_composer.startup import ComposerSettings
-from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
+from services.agent_runner.agent_host.invocation.host_local import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     ClaudeRateLimitObserver,
     HostHarnessConfig,

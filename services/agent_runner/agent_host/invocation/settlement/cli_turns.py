@@ -65,6 +65,20 @@ def _has_table(conn: Connection) -> bool:
     )
 
 
+def _latest_after_inbox_id(conn: Connection) -> int:
+    projected = (
+        conn.execute("SELECT max(inbox_id) FROM host_projected_turn_inputs").fetchone()
+        if conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_projected_turn_inputs'"
+        ).fetchone()
+        else None
+    )
+    if isinstance(projected, tuple) and projected and isinstance(projected[0], int):
+        return projected[0]
+    legacy = latest_turn(conn) if has_turn_schema(conn) else None
+    return 0 if legacy is None else legacy.inbox_id
+
+
 def record_cli_turn(
     conn: Connection,
     business_key: str,
@@ -88,8 +102,7 @@ def record_cli_turn(
         if stored != (result.model_dump_json(),):
             raise ValueError("The CLI turn differs from its committed record")
         return None
-    current = latest_turn(conn) if has_turn_schema(conn) else None
-    after = 0 if current is None else current.inbox_id
+    after = _latest_after_inbox_id(conn)
     publication = (
         None
         if result.reply_ref is None

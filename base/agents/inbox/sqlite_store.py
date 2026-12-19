@@ -57,6 +57,19 @@ _INBOX_INDEXES = (
     ON host_inbox (delivery, id)
     """,
 )
+_DELIVERY_BATCH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS host_delivery_batch (
+    input_key TEXT PRIMARY KEY CHECK (length(input_key) = 64),
+    inbox_ids TEXT NOT NULL CHECK (json_valid(inbox_ids)),
+    created_at TEXT NOT NULL
+) STRICT
+"""
+_DELIVERY_INTERRUPT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS host_delivery_interrupt_result (
+    reason_inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
+    stopped_inbox_id INTEGER
+) STRICT
+"""
 
 
 def install_inbox_schema(conn: Connection) -> None:
@@ -64,6 +77,8 @@ def install_inbox_schema(conn: Connection) -> None:
     _ = conn.execute(_RECEIPT_SCHEMA)
     for statement in _INBOX_INDEXES:
         _ = conn.execute(statement)
+    _ = conn.execute(_DELIVERY_BATCH_SCHEMA)
+    _ = conn.execute(_DELIVERY_INTERRUPT_SCHEMA)
     install_timeline_row_schema(conn)
 
 

@@ -31,7 +31,11 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    HostScopeCheck,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.birth import ManagedBirthService
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
@@ -64,7 +68,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnInput,
     HostTurnResult,
 )
@@ -788,7 +791,6 @@ async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
     assert payload["quiescing"] is True and payload["drained"] is True
     assert payload["quiesce_started_at"] == first.isoformat()
     assert gate.begin() == first
-    # Clearing the test's latch exposes any second publication from a retried request.
     gate.updating.clear()
     _ = await _call(quiesce_route(gate, lambda: 0), {})
     assert not gate.updating.is_set()

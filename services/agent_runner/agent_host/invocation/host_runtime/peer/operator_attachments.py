@@ -28,8 +28,7 @@ from base.agents.upload_delivery.host_attachments import (
     stage_attachment,
 )
 from base.api_contracts.inbox_delivery import StrictInboxDelivery, delivery_argument
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 

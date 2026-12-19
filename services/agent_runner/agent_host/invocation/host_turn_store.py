@@ -8,13 +8,15 @@ from sqlite3 import Connection
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.host.boundary.untyped import object_of, object_sequence
+from services.agent_runner.agent_host.invocation.host_local import (
+    QUOTA_RETRY_KIND,
+    QUOTA_RETRY_PREFIX,
+)
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     record_failure_detail,
     with_failure_detail,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    QUOTA_RETRY_KIND,
-    QUOTA_RETRY_PREFIX,
     HostTurnFailure,
     HostTurnRecord,
     HostTurnResult,

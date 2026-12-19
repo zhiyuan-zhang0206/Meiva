@@ -36,7 +36,9 @@ from base.lm.harness.claude.transcript.output_evidence import (
     capture_claude_record_floor,
 )
 from base.lm.harness.claude.transcript.window import project_record_path
-from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
+    HostHarnessProofs,
+)
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
     read_timeline_entries,
@@ -205,7 +207,6 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
         provider,
     )
     reopened = _host(home)
-    adapter = HostHarnessAdapter({AGENT: config}, reopened, clock=system_clock())
 
     async def execute_next(turn: HostTurnInput) -> HostTurnResult:
         attempts.append(turn.inbound.receipt)
@@ -221,7 +222,8 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
             )
         )
 
-    turns = HostTurnExecutor(reopened, execute_next, _now, adapter.read_reply)
+    proofs = HostHarnessProofs({AGENT: config}, reopened, clock=system_clock())
+    turns = HostTurnExecutor(reopened, execute_next, _now, proofs.read_reply)
     pending = turns.recover(AGENT)
     assert pending is not None and pending.status is HostTurnStatus.RECONCILIATION_REQUIRED
     assert pending.failure_reason is HostTurnFailure.DAEMON_RESTART and pending.matches(receipt)

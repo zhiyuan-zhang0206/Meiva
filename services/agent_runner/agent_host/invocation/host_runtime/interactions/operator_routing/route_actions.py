@@ -20,9 +20,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 from ...capabilities.operator.capability import FilesAction, operator_payload
 from ...capabilities.operator.contracts import (

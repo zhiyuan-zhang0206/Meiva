@@ -22,18 +22,24 @@ from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
+    HostHarnessProofs,
+)
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HARNESS_HANDOFF_KIND,
+    HostLocalNode,
+    HostLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_routing.settle_route import (
     settle_unresolved,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_HANDOFF_KIND,
     HostTurnContractError,
     HostTurnFailure,
     HostTurnInput,
@@ -227,12 +233,13 @@ async def test_startup_settles_codex_and_antigravity_turns_without_a_record(
         harness, workspace, {"HOME": str(home)}, home / "never-launch", provider
     )
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    proofs = HostHarnessProofs({AGENT: config}, writes, clock=system_clock())
     turns = HostTurnExecutor(
         writes,
         _completes,
         _now,
         isolate_startup_writer=adapter.isolate_startup_writer,
-        prove_completion=adapter.prove_startup_completion,
+        prove_completion=proofs.prove_startup_completion,
     )
     settled = turns.recover_startup(AGENT)
     assert settled is not None and settled.inbox_id == running

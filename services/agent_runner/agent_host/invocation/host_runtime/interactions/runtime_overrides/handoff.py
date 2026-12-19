@@ -29,14 +29,17 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectedTimelineEntry,
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HARNESS_HANDOFF_KIND,
+    HarnessTurn,
+    HostLocalWrites,
+    inbound_source,
+)
 from services.agent_runner.agent_host.invocation.host_turn_claims import claim_input
 from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_HANDOFF_KIND,
     HostTurnInput,
     HostTurnStatus,
-    inbound_source,
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     has_projection_schema,
@@ -166,7 +169,7 @@ async def prepare_handoff(
     )
 
 
-def compose_handoff(request: HostTurnInput) -> tuple[HumanMessage, ...]:
+def compose_handoff(request: HarnessTurn | HostTurnInput) -> tuple[HumanMessage, ...]:
     fact = request.handoff
     if fact is None or fact.payload_json is None:
         return ()

@@ -36,6 +36,7 @@ from base.cluster.authority.tests.hosting_fixture import record_hosts
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
+    HostScopeCheck,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
     CapabilityRouting,
@@ -68,7 +69,6 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
     ScriptLaunch,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostScopeCheck,
     HostTurnRecord,
     HostTurnStatus,
 )
