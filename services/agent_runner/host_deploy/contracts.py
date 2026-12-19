@@ -148,6 +148,10 @@ class ActivateSpec:
     web_health_timeout_s: float = 30.0
     keep_releases: int = 2
     force: bool = False
+    python_bin: str | None = None
+    extra_path: str | None = None
+    node_bin: str | None = None
+    credentials_file: str | None = None
 
 
 def validate_node_name(node_name: str) -> str:

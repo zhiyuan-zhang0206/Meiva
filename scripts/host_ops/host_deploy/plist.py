@@ -4,7 +4,9 @@ It also holds prepare's host preflight. `python -m scripts.host_ops.host_deploy 
 --home <H> --out <plist>` runs with the staged release's own venv and source, so the host command
 line is validated by the target release's parser. The installed config path, interpreter, `PATH`,
 allowed environment variables and accepted flags carry over. The plan reports dropped flags and
-writes the derived plist to `--out` for activation to install.
+writes the derived plist to `--out` for activation to install; it also renders every unit spec
+the host runs (web and installed managed sidecars) so a spec missing its required flags fails
+prepare before activation.
 """
 
 from __future__ import annotations
@@ -43,9 +45,10 @@ from services.agent_runner.host_deploy import (
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 from services.agent_runner.host_deploy.fs_ops import write_bytes_atomic
 from services.agent_runner.host_deploy.plist import (
+    UnitSpecContext,
     derive_host_plist,
-    sidecar_plist_label,
-    validate_browser_sidecar_plist,
+    installed_sidecar_kinds,
+    render_unit_content,
 )
 
 __all__ = [
@@ -160,24 +163,43 @@ def run_host_preflight(
     user_home: Path,
     read: Callable[[str], bytes | None] = _read,
 ) -> dict[str, object]:
-    """Derive and validate the host plist, then write it to `out`."""
+    """Derive and validate the host plist and every unit spec, then write the host plist to `out`."""
     resolved = home.resolve()
     config = read_deploy_config(resolve_host_config_path(resolved), home=resolved)
     if config.deploy is None:
         raise ValueError(f"{resolved} host.json has no deploy section")
-    browser_plist = (
-        Path(user_home)
-        / "Library"
-        / "LaunchAgents"
-        / f"{sidecar_plist_label(config.node, 'browser')}.plist"
-    )
-    if browser_plist.is_file():
-        raw_browser = read(str(browser_plist))
-        if raw_browser is None:
-            raise ValueError(f"Cannot read installed browser sidecar plist {browser_plist}")
-        validate_browser_sidecar_plist(browser_plist, raw_browser, host_name=config.node)
     plan = plan_installed_host(resolved, user_home, config.deploy, read=read)
     if plan.error is not None or plan.rendered is None:
         raise ValueError(f"host plist refused: {plan.error}")
+    rendered_doc = load_plist(plan.rendered)
+    program_arguments = string_list(rendered_doc.get("ProgramArguments"))
+    python_bin = Path(program_arguments[0]) if program_arguments else config.deploy.python_bin
+    agents_dir = Path(user_home).resolve() / "Library" / "LaunchAgents"
+    context = UnitSpecContext(
+        host_home=resolved,
+        user_home=Path(user_home).resolve(),
+        config_path=resolve_host_config_path(resolved).resolve(),
+        node=config.node,
+        host_label=config.deploy.host_label,
+        python_bin=python_bin,
+        agents_dir=agents_dir,
+        web_label=config.deploy.web_label,
+        web_port=config.deploy.web_port,
+        browser_port=config.deploy.browser_port,
+        node_bin=config.deploy.node_bin,
+        extra_path=config.deploy.extra_path,
+        credentials_file=(
+            None
+            if config.credentials_file is None
+            else (resolved / config.credentials_file).resolve()
+        ),
+        host_plist=plan.rendered,
+    )
+    kinds = ["host"]
+    if config.deploy.web_label is not None:
+        kinds.append("web")
+    kinds.extend(installed_sidecar_kinds(agents_dir, config.node))
+    for kind in kinds:
+        _ = render_unit_content(kind, context)
     write_bytes_atomic(out, plan.rendered, mode=0o600)
     return {"host_plist": plan.report(), "out": str(out)}

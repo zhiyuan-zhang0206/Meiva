@@ -112,7 +112,9 @@ def test_host_preflight_reads_the_roster_without_loading_agent_settings(tmp_path
         _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
 
 
-def test_host_preflight_refuses_browser_plist_without_machine_name(tmp_path: Path) -> None:
+def test_host_preflight_renders_a_browser_spec_and_enforces_required_sidecar_inputs(
+    tmp_path: Path,
+) -> None:
     home = (tmp_path / "host").resolve()
     user_home = tmp_path / "user"
     agents = user_home / "Library" / "LaunchAgents"
@@ -159,23 +161,9 @@ def test_host_preflight_refuses_browser_plist_without_machine_name(tmp_path: Pat
         )
     )
     out = tmp_path / "staged.plist"
-    with pytest.raises(ValueError) as exc:
-        _ = run_host_preflight(home, out, user_home=user_home)
-    assert str(browser_plist) in str(exc.value)
-    assert "--machine-name" in str(exc.value)
-    assert not out.exists()
-
-    _ = browser_plist.write_bytes(
-        plistlib.dumps(
-            {
-                "Label": browser_plist.stem,
-                "ProgramArguments": [
-                    "/usr/bin/browser-unit",
-                    "--machine-name",
-                    "mini",
-                ],
-            }
-        )
-    )
     _ = run_host_preflight(home, out, user_home=user_home)
     assert out.is_file()
+    memory_plist = agents / "io.meiva.host.mini.sidecar.memory-indexer.plist"
+    _ = memory_plist.write_bytes(plistlib.dumps({"Label": memory_plist.stem}))
+    with pytest.raises(ValueError, match="credentials_file"):
+        _ = run_host_preflight(home, tmp_path / "staged-2.plist", user_home=user_home)

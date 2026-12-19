@@ -30,7 +30,7 @@ from .fs_ops import (
     read_symlink_target,
     write_deploy_status,
 )
-from .node_deploy import read_configured_token_file
+from .node_deploy import read_configured_credentials_file, read_configured_token_file
 from .plist import deploy_plist_label, render_deploy_plist
 from .staging import copy_local_bundle, prepare_peer_release, stream_bundle_to_disk
 from .updater import write_activate_spec
@@ -313,6 +313,12 @@ class PeerDeployService:
             web_health_timeout_s=req.web_health_timeout_s,
             keep_releases=cfg.keep_releases,
             force=req.force,
+            python_bin=str(cfg.python_bin),
+            extra_path=cfg.extra_path,
+            node_bin=None if cfg.node_bin is None else str(cfg.node_bin),
+            credentials_file=read_configured_credentials_file(
+                self.config_path.resolve(), home=layout.host_home
+            ),
         )
         write_activate_spec(spec_path, spec)
         plist_bytes = render_deploy_plist(

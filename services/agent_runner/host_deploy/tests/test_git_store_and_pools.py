@@ -6,12 +6,17 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from pydantic import TypeAdapter
 
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import git_store, shared_pools
 from services.agent_runner.host_deploy.plist import (
+    SIDECAR_MODULES,
+    UnitSpecContext,
     discover_bridge_labels,
     discover_installed_services,
+    render_unit_content,
+    render_unit_spec,
     sidecar_plist_label,
 )
 
@@ -203,26 +208,89 @@ def test_installed_service_discovery(tmp_path: Path) -> None:
     assert found == {"host": "io.meiva.host.n1", "browser": label}
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["/usr/bin/browser-unit"],
-        ["/usr/bin/browser-unit", "--machine-name", "   "],
-        ["/usr/bin/browser-unit", "--machine-name"],
-    ],
-)
-def test_installed_browser_plist_must_name_the_machine(tmp_path: Path, args: list[str]) -> None:
+def _unit_context(tmp_path: Path, *, node: str = "n1", credentials: bool = True) -> UnitSpecContext:
+    return UnitSpecContext(
+        host_home=tmp_path / "host",
+        user_home=tmp_path / "user",
+        config_path=tmp_path / "host" / "host.json",
+        node=node,
+        host_label="io.meiva.host.n1",
+        python_bin=Path("/opt/toolchain/bin/python3"),
+        agents_dir=tmp_path / "agents",
+        web_label="io.meiva.web.n1",
+        web_port=8290,
+        browser_port=8280,
+        credentials_file=(tmp_path / "host" / "credentials").resolve() if credentials else None,
+    )
+
+
+def _plist_arguments(raw: bytes) -> list[str]:
+    doc = TypeAdapter(dict[str, object]).validate_python(plistlib.loads(raw))
+    return TypeAdapter(list[str]).validate_python(doc["ProgramArguments"])
+
+
+@pytest.mark.parametrize("kind", ["browser", "computer-mcp"])
+def test_machine_sidecar_specs_always_carry_machine_name(tmp_path: Path, kind: str) -> None:
+    args = _plist_arguments(render_unit_content(kind, _unit_context(tmp_path)))
+    assert args[-2:] == ["--machine-name", "n1"]
+    with pytest.raises(ValueError, match="--machine-name"):
+        _ = render_unit_content(kind, _unit_context(tmp_path, node="  "))
+
+
+@pytest.mark.parametrize("kind", ["embeddinggemma", "memory-indexer"])
+def test_credential_sidecar_specs_require_credentials_file_and_require_api_key(
+    tmp_path: Path, kind: str
+) -> None:
+    context = _unit_context(tmp_path)
+    assert context.credentials_file is not None
+    args = _plist_arguments(render_unit_content(kind, context))
+    assert args[-3:] == ["--credentials-file", str(context.credentials_file), "--require-api-key"]
+    with pytest.raises(ValueError, match="credentials_file"):
+        _ = render_unit_content(kind, _unit_context(tmp_path, credentials=False))
+
+
+def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: Path) -> None:
+    context = _unit_context(tmp_path)
+    for kind in SIDECAR_MODULES:
+        args = _plist_arguments(render_unit_content(kind, context))
+        assert SIDECAR_MODULES[kind] in args
+    spec = render_unit_spec("browser", context, uid=501)
+    assert spec.service.label == sidecar_plist_label("n1", "browser")
+    assert spec.path == context.agents_dir / f"{spec.service.label}.plist"
+    assert spec.mode == 0o600
+
+
+def test_host_and_web_specs_use_the_same_table_and_invariants(tmp_path: Path) -> None:
+    context = _unit_context(tmp_path)
+    host_args = _plist_arguments(render_unit_content("host", context))
+    assert {"--home", "--config"} <= set(host_args)
+    web_args = _plist_arguments(render_unit_content("web", context))
+    assert {"--home", "--port", "--gateway-port", "--host"} <= set(web_args)
+    with pytest.raises(ValueError, match="web"):
+        _ = render_unit_content(
+            "web",
+            UnitSpecContext(
+                host_home=context.host_home,
+                user_home=context.user_home,
+                config_path=context.config_path,
+                node=context.node,
+                host_label=context.host_label,
+                python_bin=context.python_bin,
+                agents_dir=context.agents_dir,
+            ),
+        )
+
+
+def test_discovery_ignores_old_hand_written_browser_arguments(tmp_path: Path) -> None:
     agents = tmp_path / "agents"
     agents.mkdir()
     label = sidecar_plist_label("n1", "browser")
     plist = agents / f"{label}.plist"
-    _ = plist.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": args}))
-    with pytest.raises(ValueError) as exc:
-        _ = discover_installed_services(
-            agents, "n1", host_label="io.meiva.host.n1", web_label="io.meiva.web.n1"
-        )
-    assert str(plist) in str(exc.value)
-    assert "--machine-name" in str(exc.value)
+    _ = plist.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": ["/old/unit"]}))
+    found = discover_installed_services(
+        agents, "n1", host_label="io.meiva.host.n1", web_label="io.meiva.web.n1"
+    )
+    assert found == {"browser": label}
 
 
 def test_bridge_discovery_is_scoped_to_the_plist_launcher_and_home(tmp_path: Path) -> None:

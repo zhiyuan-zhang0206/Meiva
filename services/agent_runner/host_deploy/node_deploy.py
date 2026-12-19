@@ -14,10 +14,11 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.credentials import relative_credentials_path
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef
 
-from .config import DEFAULT_EXTRA_PATH
+from .config import DEFAULT_EXTRA_PATH, LocalDeployConfig
 from .contracts import (
     Clock,
     DeployResult,
@@ -593,6 +594,48 @@ def read_configured_token_file(config_path: Path) -> str | None:
     if isinstance(configured, str) and configured:
         return configured
     return str(default_local_token_file(config_path.parent))
+
+
+def read_configured_credentials_file(config_path: Path, *, home: Path) -> str | None:
+    """The absolute credentials file named by `host.json` `credentials_file`, or None."""
+    if not config_path.is_file():
+        return None
+    try:
+        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    configured = doc.get("credentials_file") if is_object_dict(doc) else None
+    if configured is None:
+        return None
+    if not isinstance(configured, str) or not configured:
+        raise ValueError(f"{config_path} credentials_file must be a relative path string")
+    return str((home / relative_credentials_path(Path(configured))).resolve())
+
+
+def read_configured_deploy(config_path: Path) -> LocalDeployConfig | None:
+    """The validated deploy section of a host config, or None when it names none."""
+    if not config_path.is_file():
+        return None
+    try:
+        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    deploy = doc.get("deploy") if is_object_dict(doc) else None
+    if deploy is None:
+        return None
+    return LocalDeployConfig.model_validate(deploy)
+
+
+def read_configured_node(config_path: Path) -> str | None:
+    """The node name in a host config, or None when the file does not name one."""
+    if not config_path.is_file():
+        return None
+    try:
+        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    node = doc.get("node") if is_object_dict(doc) else None
+    return node if isinstance(node, str) and node else None
 
 
 # domain-owner-ok: the pre-rename token file name, read only by the cutover that renames it
