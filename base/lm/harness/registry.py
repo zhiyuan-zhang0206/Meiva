@@ -22,7 +22,6 @@ _REQUIRED_FIELDS = frozenset(
         "created_at",
         "updated_at",
         "harness",
-        "generation",
     }
 )
 # meiva:note
@@ -45,14 +44,6 @@ class SessionRecord:
     created_at: str
     updated_at: str
     harness: str
-    # meiva:note
-    # The process generation the session last ran under. Every event carries the generation of the
-    # process that produced it, and a respawn or a resume is one more, so a record that outlives the
-    # process keeps the count monotonic across sessions: a frame from an earlier process can never be
-    # mistaken for one from the current process. Required: a record without it is refused,
-    # never read leniently.
-    # meiva:link base/lm/harness/docs/delivery.md
-    generation: int
     resumes: int = 0
 
 
@@ -197,7 +188,6 @@ def migrate_single_slot_records(root: Path) -> list[Path]:
         record = record_from_payload(
             {
                 "harness": _PRE_FIELD_HARNESS,
-                "generation": 0,
                 **raw,
             },
             source=str(entry),
@@ -213,7 +203,7 @@ def migrate_single_slot_records(root: Path) -> list[Path]:
 
 # meiva:note
 # What the registry would refuse in `root`, one line per file: a record still in the single-slot
-# layout, or one the current code cannot read (a missing required field, malformed JSON). Empty
+# layout, or one the current code cannot read (a missing or unknown field, malformed JSON). Empty
 # on a migrated home. `meiva harness verify-sessions` calls it; nothing else in the tree runs it.
 # meiva:link base/lm/harness/docs/harness.md
 def unreadable_records(root: Path) -> list[str]:
@@ -264,7 +254,6 @@ def record_from_payload(payload: dict[str, object], *, source: str) -> SessionRe
             updated_at=str_field(payload, "updated_at"),
             harness=str_field(payload, "harness"),
             resumes=int_field(payload, "resumes") if "resumes" in payload else 0,
-            generation=int_field(payload, "generation"),
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"session record at {source} has invalid values: {exc}") from exc

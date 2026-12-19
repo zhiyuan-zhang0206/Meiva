@@ -32,7 +32,6 @@ def record(
         updated_at=updated_at,
         harness=harness,
         resumes=resumes,
-        generation=0,
     )
 
 
@@ -257,19 +256,19 @@ def test_an_unmigrated_single_slot_file_makes_a_read_refuse(tmp_path: Path) -> N
         FileSessionRegistry(root).load(6984, harness="codex")
 
 
-def test_the_generation_survives_a_roundtrip_and_a_record_without_it_is_refused(
+def test_the_record_carries_no_generation_and_a_record_carrying_it_is_refused(
     tmp_path: Path,
 ) -> None:
     registry = FileSessionRegistry(tmp_path / "sessions")
-    registry.save(replace(record(), generation=5))
-    assert registry.load(6984, harness=HARNESS) == replace(record(), generation=5)
+    registry.save(record())
 
     path = registry.path(6984, HARNESS)
     payload = json.loads(path.read_text())
-    del payload["generation"]
+    assert "generation" not in payload
+    payload["generation"] = 5
     path.write_text(json.dumps(payload))
 
-    with pytest.raises(ValueError, match="generation"):
+    with pytest.raises(ValueError, match=r"unknown fields.*generation"):
         _ = registry.load(6984, harness=HARNESS)
 
 

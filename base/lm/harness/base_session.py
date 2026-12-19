@@ -238,34 +238,14 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         return f"turn-{self._turn_seq}" if self._turn_seq else None
 
     # meiva:note
-    # A process starts one generation above the last one this session's record names, so the count
-    # keeps growing across sessions and across restarts of the host, not only across respawns of one
-    # object. The new number is written to an existing record at once: a session that dies before
-    # it binds still leaves the next one a higher number to start from.
+    # Each process this session starts takes the next generation from its ledger, so a respawn
+    # starts one above the process before it while the session object lives. The count is in
+    # memory only: a new session starts its first process at generation 1. Old pipe frames cannot
+    # arrive at a new process, so the count need not outlive the object.
     # meiva:link base/lm/harness/docs/delivery.md
     def _begin_generation(self) -> int:
-        stored = self._stored_generation()
-        ledger = self._ledger
-        if stored > ledger.generation:
-            ledger = replace(ledger, generation=stored)
-        self._ledger = ledger.next_generation()
-        self._persist_generation()
+        self._ledger = self._ledger.next_generation()
         return self._ledger.generation
-
-    def _stored_generation(self) -> int:
-        if self._registry is None or self.agent_id is None:
-            return 0
-        record = self._registry.load(self.agent_id, harness=self.harness)
-        return 0 if record is None else record.generation
-
-    def _persist_generation(self) -> None:
-        if self._registry is None or self.agent_id is None:
-            return
-        record = self._registry.load(self.agent_id, harness=self.harness)
-        if record is not None:
-            self._registry.save(replace(record, generation=self._ledger.generation))
-        if self._record is not None:
-            self._record = replace(self._record, generation=self._ledger.generation)
 
     def _apply(self, step: LedgerStep) -> None:
         self._ledger = step.ledger
@@ -450,7 +430,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             resumes=(previous.resumes if previous is not None else 0)
             + (1 if self._resumed_existing else 0),
             harness=self.harness,
-            generation=self._ledger.generation,
         )
         self._registry.save(self._record)
         self._emit(
