@@ -27,7 +27,6 @@ from base.agents.incarnation.host_capability_wire import (
     MemoryHit,
     MemorySearchRead,
     ReadBornChain,
-    ScheduleOperation,
     ScheduleReadFields,
     ScheduleWritten,
     SearchMemory,
@@ -42,6 +41,7 @@ from base.api_contracts.agent_roster import (
 )
 from base.api_contracts.ask import AskBatch
 from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
+from base.api_contracts.schedule_capability import ScheduleOperation
 from base.api_contracts.user_delivery import MAX_AGENT_STEPS, AgentStepsSnapshot, StepItemIn
 from base.host.env.agent_env import host_sdk_socket_from
 
@@ -693,7 +693,9 @@ class HostSDKClient:
 
     @staticmethod
     def _raise_refusal(request: HostSDKRequest, reason: str) -> NoReturn:
-        if isinstance(request, ManageSchedule) and reason == "schedule_not_found":
+        if isinstance(request, (ManageSchedule, ReadScheduleDetails)) and (
+            reason == "schedule_not_found"
+        ):
             raise LookupError(f"schedule {request.schedule_id} does not exist")
         if isinstance(request, CreateSchedule) and reason == "unknown_alias":
             raise LookupError(f"agent {request.target} is not known to this host")

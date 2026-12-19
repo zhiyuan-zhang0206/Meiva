@@ -7,13 +7,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal
 from uuid import UUID
 
 from base.agents.incarnation.host_capability_wire import (
     CreateSchedule,
     ScheduleReadFields,
 )
+from base.api_contracts.schedule_capability import ScheduleTriggerKind
 
 
 # meiva:note
@@ -23,7 +23,7 @@ from base.agents.incarnation.host_capability_wire import (
 @dataclass(frozen=True, slots=True)
 class ScheduleSpec:
     name: str
-    trigger_kind: Literal["at", "cron", "every"]
+    trigger_kind: ScheduleTriggerKind
     message: str
     target: int | str | None = None
     run_at: str | None = None
@@ -33,14 +33,6 @@ class ScheduleSpec:
     timeout_seconds: int = 600
     description: str | None = None
     enabled: bool = True
-
-
-def trigger_kind_of(value: str) -> Literal["at", "cron", "every"]:
-    match value:
-        case "at" | "cron" | "every":
-            return value
-        case _:
-            raise ValueError(f"trigger_kind must be one of at, cron, every; got {value!r}")
 
 
 def schedule_spec(request: CreateSchedule) -> ScheduleSpec:

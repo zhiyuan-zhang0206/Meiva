@@ -25,6 +25,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     KEYS,
+    OTHER_AGENT,
     public_key,
     signed_membership,
     signed_origin,
@@ -40,7 +41,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     prepare_managed_birth,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
-    AGENT_DIRECTORY,
+    mcp_tools,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedSink,
@@ -272,7 +273,7 @@ def setup_bridge_app(
             auth,
             McpService(
                 bridge,
-                tools=(AGENT_DIRECTORY.mcp(bridge.capabilities),),
+                tools=mcp_tools(bridge.capabilities),
                 hub=hub,
                 allow_loopback_webhooks=True,
                 resolve_host=lambda _h: ("93.184.216.34",),
@@ -465,9 +466,31 @@ async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path:
 
     async with mcp_client(app) as client:
         await _init_session(client)
+        _ = await tool_call(client, "get_schedule", {"schedule_id": 4242}, expect_error=True)
+        _ = await tool_call(
+            client,
+            "manage_schedule",
+            {"schedule_id": 4242, "action": "disable"},
+            expect_error=True,
+        )
         bad = {"name": "bad", "trigger_kind": "every", "interval_seconds": 60}
         bad |= {"script": "print(1)", "target_agent": 405}
         _ = await tool_call(client, "create_schedule", bad, expect_error=True)
+        mismatched = await tool_call(
+            client,
+            "create_schedule",
+            {
+                "name": "Ping",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "message": "Tick",
+                "target_agent": "405",
+                "caller": str(AGENT),
+            },
+            headers={"X-Meiva-Agent-UUID": str(OTHER_AGENT)},
+            expect_error=True,
+        )
+        assert "disagrees" in str(mismatched["content"])
         sched = await tool_call(
             client,
             "create_schedule",
@@ -516,6 +539,148 @@ async def test_bridge_memory_and_retired_subscription_tools(tmp_path: Path) -> N
         _ = await tool_call(client, "memory_read", {"path": "../secret.txt"}, expect_error=True)
         for removed in ("subscribe_events", "unsubscribe_events", "list_subscriptions"):
             _ = await tool_call(client, removed, {}, expect_error=True)
+
+
+async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
+    tmp_path: Path,
+) -> None:
+    mem_dir = tmp_path / "memory"
+    mem_dir.mkdir()
+    _ = (mem_dir / "alpha.md").write_text("# Alpha\nCluster parity note\n", encoding="utf-8")
+    app, _bridge, _reg = setup_bridge_app(tmp_path, memory_root=mem_dir)
+
+    async with mcp_client(app) as client:
+        await _init_session(client)
+        catalog = await _mcp_rpc(client, "tools/list", {})
+        tools = {str(tool["name"]): tool for tool in _ROWS.validate_python(catalog["tools"])}
+        operation_tools = (
+            "list_schedules",
+            "get_schedule",
+            "create_schedule",
+            "manage_schedule",
+            "memory_search",
+            "memory_read",
+        )
+        for name in operation_tools:
+            assert name in tools
+            schema = _OBJ.validate_python(tools[name]["inputSchema"])
+            assert schema["additionalProperties"] is False
+            assert "outputSchema" in tools[name]
+        for name in operation_tools:
+            descriptors = [
+                tool for tool in _ROWS.validate_python(catalog["tools"]) if tool["name"] == name
+            ]
+            assert len(descriptors) == 1
+
+        created = await tool_call(
+            client,
+            "create_schedule",
+            {
+                "name": "Ping",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "message": "Tick",
+                "target_agent": "405",
+                "caller": str(AGENT),
+            },
+        )
+        schedule_id = created["id"]
+        assert isinstance(schedule_id, int)
+        listed = await tool_call(client, "list_schedules", {})
+        fetched = await tool_call(client, "get_schedule", {"schedule_id": schedule_id})
+        managed = await tool_call(
+            client, "manage_schedule", {"schedule_id": schedule_id, "action": "disable"}
+        )
+        hits = await tool_call(client, "memory_search", {"query": "parity"})
+        note = await tool_call(client, "memory_read", {"path": "alpha.md"})
+        for name, payload in (
+            ("create_schedule", created),
+            ("list_schedules", listed),
+            ("get_schedule", fetched),
+            ("manage_schedule", managed),
+            ("memory_search", hits),
+            ("memory_read", note),
+        ):
+            output_schema = _OBJ.validate_python(tools[name]["outputSchema"])
+            jsonschema.validate(payload, output_schema)
+
+        invalid: tuple[tuple[str, object], ...] = (
+            ("list_schedules", {"extra": True}),
+            ("get_schedule", {"schedule_id": 0}),
+            ("get_schedule", {"schedule_id": "1"}),
+            ("get_schedule", {"schedule_id": schedule_id, "extra": True}),
+            ("create_schedule", {"name": "n", "trigger_kind": "every", "message": "m"}),
+            (
+                "create_schedule",
+                {
+                    "name": "n",
+                    "trigger_kind": "every",
+                    "message": "m",
+                    "target_agent": 405,
+                    "interval_seconds": 60,
+                    "extra": True,
+                },
+            ),
+            (
+                "create_schedule",
+                {
+                    "name": "n",
+                    "trigger_kind": "at",
+                    "message": "m",
+                    "target_agent": 405,
+                    "run_at": "2026-12-18T09:00:00",
+                },
+            ),
+            (
+                "create_schedule",
+                {
+                    "name": "n",
+                    "trigger_kind": "every",
+                    "message": "m",
+                    "target_agent": True,
+                    "interval_seconds": 60,
+                },
+            ),
+            (
+                "create_schedule",
+                {
+                    "name": "n",
+                    "trigger_kind": "every",
+                    "message": "m",
+                    "target_agent": 405,
+                    "interval_seconds": 60,
+                    "caller": None,
+                },
+            ),
+            (
+                "create_schedule",
+                {
+                    "name": "n",
+                    "trigger_kind": "every",
+                    "message": "m",
+                    "target_agent": 405,
+                    "interval_seconds": 60,
+                    "caller": "01900000-0000-7000-8000-000000009999",
+                },
+            ),
+            ("manage_schedule", {"schedule_id": schedule_id, "action": "pause"}),
+            ("manage_schedule", {"schedule_id": 0, "action": "disable"}),
+            ("memory_search", {"query": "   "}),
+            ("memory_search", {"query": "q", "k": 0}),
+            ("memory_search", {"query": "q", "k": 51}),
+            ("memory_search", {"query": "q", "extra": True}),
+            ("memory_read", {"path": "../secret.md"}),
+            ("memory_read", {"path": "/etc/passwd"}),
+            ("memory_read", {"path": r"alpha.md\r"}),
+            ("memory_read", {"path": "alpha.md", "extra": True}),
+        )
+        for name, arguments in invalid:
+            result = await _mcp_rpc(
+                client,
+                "tools/call",
+                {"name": name, "arguments": arguments},
+            )
+            assert result.get("isError") is True, (name, arguments, result)
 
 
 async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:

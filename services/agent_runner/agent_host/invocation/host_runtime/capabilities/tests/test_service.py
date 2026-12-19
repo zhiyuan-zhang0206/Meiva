@@ -146,3 +146,32 @@ async def test_memory_search_asks_the_sidecar_text_search_before_scanning(tmp_pa
         rows = await host.service.memory_search("parity", k=3)
     assert [row["score"] for row in rows] == [0.9]
     assert str(asked[0].url) == "http://mem.local:8290/search"
+
+
+async def test_memory_read_returns_one_note_and_refuses_escaping_paths(tmp_path: Path) -> None:
+    root = tmp_path / "memory"
+    (root / "notes").mkdir(parents=True)
+    note = root / "notes" / "alpha.md"
+    _ = note.write_text("# Alpha\nread me\n", encoding="utf-8")
+    outside = tmp_path / "secret.md"
+    _ = outside.write_text("secret\n", encoding="utf-8")
+    (root / "escape.md").symlink_to(outside)
+    host = capability_host(tmp_path, memory=MemoryAccess(root))
+
+    row = await host.service.memory_read(" notes/alpha.md ")
+    assert row == {
+        "path": "notes/alpha.md",
+        "content": "# Alpha\nread me\n",
+        "size_bytes": len(b"# Alpha\nread me\n"),
+    }
+    with pytest.raises(LookupError, match="Memory note not found"):
+        _ = await host.service.memory_read("notes/missing.md")
+    with pytest.raises(ValueError, match="relative path"):
+        _ = await host.service.memory_read("/etc/passwd")
+    with pytest.raises(ValueError, match="traverse outside"):
+        _ = await host.service.memory_read("notes/../secret.md")
+    with pytest.raises(PermissionError, match="symlinked"):
+        _ = await host.service.memory_read("escape.md")
+    unconfigured = capability_host(tmp_path / "other")
+    with pytest.raises(LookupError, match="not configured"):
+        _ = await unconfigured.service.memory_read("notes/alpha.md")

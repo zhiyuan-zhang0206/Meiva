@@ -1,43 +1,444 @@
-from collections.abc import Awaitable, Callable
+# meiva:note
+# The one operation table of `HostCapabilityService`: each row carries the operation's key,
+# description, strict contract and dispatch for its SDK socket and/or MCP binding. The socket
+# routes and the MCP connector mount the same rows, so a name, schema, principal rule or result
+# cannot exist on one transport without the other's row.
+# meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
+from typing import Literal
+from uuid import UUID
 
-from base.agents.incarnation.host_sdk import ReadAgentDirectory
+from pydantic import BaseModel
+
+from base.agents.incarnation.host_capability_wire import (
+    BornChainRead,
+    CreateSchedule,
+    ManageSchedule,
+    MemorySearchRead,
+    ReadBornChain,
+    ScheduleWritten,
+    SearchMemory,
+)
+from base.agents.incarnation.host_sdk import (
+    AgentDirectoryRead,
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+    ReadAgentDirectory,
+    ReadScheduleDetails,
+    ReadScheduleDirectory,
+    ScheduleDirectoryRead,
+)
 from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
-from services.agent_runner.external_mcp.protocol import McpTool
+from base.api_contracts.memory_search import (
+    MemoryReadQuery,
+    MemoryReadResult,
+    MemorySearchQuery,
+    MemorySearchResult,
+)
+from base.api_contracts.schedule_capability import (
+    CapabilityScheduleActionRow,
+    CapabilityScheduleRow,
+    CreateScheduleQuery,
+    GetScheduleQuery,
+    ListSchedulesQuery,
+    ManageScheduleQuery,
+    ScheduleListResult,
+)
+from services.agent_runner.external_mcp.protocol import McpTool, McpToolContext
 
+from .decisions import ScheduleSpec, schedule_spec, sdk_schedule_row
+from .reads import memory_hits
 from .service import HostCapabilityService
+
+type _SdkOutcome = HostSDKResult | HostSDKRefusal
+type _SdkCall = Callable[
+    [HostCapabilityService, UUID | None, HostSDKRequest], Awaitable[_SdkOutcome]
+]
 
 
 @dataclass(frozen=True, slots=True)
-class DirectoryBinding:
-    name: str
-    sdk_request: type[ReadAgentDirectory]
-    sdk_grant: str
-    query: type[AgentDirectoryQuery]
-    page: type[AgentDirectoryPage[int]]
-    read: Callable[[HostCapabilityService, AgentDirectoryQuery], Awaitable[AgentDirectoryPage[int]]]
+class SdkBinding:
+    request: type[BaseModel]
+    grant: Callable[[HostSDKRequest], str | None]
+    call: _SdkCall
+    needs_agent: bool = True
+    recheck_active: bool = False
+    grant_before_service: bool = False
+    unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
 
-    def mcp(self, service: HostCapabilityService) -> McpTool:
-        async def read(
-            query: AgentDirectoryQuery, _principal: str | None
-        ) -> AgentDirectoryPage[int]:
-            return await self.read(service, query)
 
-        return McpTool.bind(
-            self.name,
-            "List agents by UUID, alias, and label with optional filtering and cursor pagination. "
-            "Returns {agents, next_cursor, total}.",
-            self.query,
-            self.page,
-            read,
+@dataclass(frozen=True, slots=True)
+class McpBinding:
+    query: type[BaseModel]
+    result: type[BaseModel]
+    call: Callable[[HostCapabilityService, BaseModel, McpToolContext], Awaitable[BaseModel]]
+
+
+@dataclass(frozen=True, slots=True)
+class OperationBinding:
+    key: str
+    description: str
+    sdk: SdkBinding | None = None
+    mcp: McpBinding | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class OperationTable:
+    rows: tuple[OperationBinding, ...]
+
+    def __post_init__(self) -> None:
+        keys: set[str] = set()
+        requests: set[type[BaseModel]] = set()
+        for operation in self.rows:
+            if operation.key in keys:
+                raise ValueError(f"Duplicate capability operation: {operation.key}")
+            keys.add(operation.key)
+            if operation.sdk is None and operation.mcp is None:
+                raise ValueError(f"Capability operation {operation.key} has no binding")
+            if operation.sdk is not None:
+                if operation.sdk.request in requests:
+                    raise ValueError(
+                        f"Duplicate SDK request binding: {operation.sdk.request.__name__}"
+                    )
+                requests.add(operation.sdk.request)
+
+    def __iter__(self) -> Iterator[OperationBinding]:
+        return iter(self.rows)
+
+    def mcp_bindings(self) -> dict[str, tuple[OperationBinding, McpBinding]]:
+        bindings: dict[str, tuple[OperationBinding, McpBinding]] = {}
+        for operation in self.rows:
+            if operation.mcp is not None:
+                bindings[operation.key] = (operation, operation.mcp)
+        return bindings
+
+
+def _sdk_binding[Request: BaseModel](
+    request: type[Request],
+    *,
+    grant: str | Callable[[Request], str | None] | None,
+    call: Callable[[HostCapabilityService, UUID | None, Request], Awaitable[_SdkOutcome]],
+    needs_agent: bool = True,
+    recheck_active: bool = False,
+    grant_before_service: bool = False,
+    unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable",
+) -> SdkBinding:
+    def grant_for(raw: HostSDKRequest) -> str | None:
+        if not isinstance(raw, request):
+            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
+        return grant(raw) if callable(grant) else grant
+
+    async def dispatch(
+        service: HostCapabilityService, agent: UUID | None, raw: HostSDKRequest
+    ) -> _SdkOutcome:
+        if not isinstance(raw, request):
+            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
+        return await call(service, agent, raw)
+
+    return SdkBinding(
+        request=request,
+        grant=grant_for,
+        call=dispatch,
+        needs_agent=needs_agent,
+        recheck_active=recheck_active,
+        grant_before_service=grant_before_service,
+        unavailable=unavailable,
+    )
+
+
+def _mcp_binding[Query: BaseModel, Result: BaseModel](
+    query: type[Query],
+    result: type[Result],
+    call: Callable[[HostCapabilityService, Query, McpToolContext], Awaitable[Result]],
+) -> McpBinding:
+    async def dispatch(
+        service: HostCapabilityService, raw: BaseModel, context: McpToolContext
+    ) -> BaseModel:
+        if not isinstance(raw, query):
+            raise TypeError(f"MCP query {type(raw).__name__} is not {query.__name__}")
+        return await call(service, raw, context)
+
+    return McpBinding(
+        query=query,
+        result=result,
+        call=dispatch,
+    )
+
+
+def _agent(agent: UUID | None) -> UUID:
+    if agent is None:
+        raise ValueError("this capability requires an active caller agent")
+    return agent
+
+
+async def _directory_sdk(
+    service: HostCapabilityService, _agent_id: UUID | None, request: ReadAgentDirectory
+) -> _SdkOutcome:
+    query = AgentDirectoryQuery.model_validate(request, from_attributes=True)
+    page = await service.list_agents(query)
+    return AgentDirectoryRead(agents=page.agents, next_cursor=page.next_cursor, total=page.total)
+
+
+async def _directory_mcp(
+    service: HostCapabilityService, query: AgentDirectoryQuery, _context: McpToolContext
+) -> AgentDirectoryPage[int]:
+    return await service.list_agents(query)
+
+
+async def _create_schedule_sdk(
+    service: HostCapabilityService, agent: UUID | None, request: CreateSchedule
+) -> _SdkOutcome:
+    try:
+        row = await service.create_schedule(schedule_spec(request), creator=_agent(agent))
+    except LookupError:
+        return HostSDKRefusal(reason="unknown_alias")
+    return ScheduleWritten(row=sdk_schedule_row(row))
+
+
+async def _create_schedule_mcp(
+    service: HostCapabilityService, query: CreateScheduleQuery, context: McpToolContext
+) -> CapabilityScheduleRow:
+    external = (
+        None
+        if "caller" not in query.model_fields_set
+        else await context.require_caller(query.caller)
+    )
+    spec = ScheduleSpec(
+        name=query.name,
+        trigger_kind=query.trigger_kind,
+        message=query.message,
+        target=query.target_agent,
+        run_at=query.run_at,
+        cron_expr=query.cron_expr,
+        interval_seconds=query.interval_seconds,
+        timezone=query.timezone,
+        timeout_seconds=query.timeout_seconds,
+        description=query.description,
+        enabled=query.enabled,
+    )
+    row = await service.create_schedule(spec, creator=None, external=external)
+    return CapabilityScheduleRow.model_validate(row)
+
+
+async def _manage_schedule_sdk(
+    service: HostCapabilityService, agent: UUID | None, request: ManageSchedule
+) -> _SdkOutcome:
+    try:
+        row = await service.manage_schedule(
+            request.schedule_id, request.operation, caller=_agent(agent)
         )
+    except LookupError:
+        return HostSDKRefusal(reason="schedule_not_found")
+    return ScheduleWritten(row=sdk_schedule_row(row))
 
 
-AGENT_DIRECTORY = DirectoryBinding(
-    name="list_agents",
-    sdk_request=ReadAgentDirectory,
-    sdk_grant="agents.list_agents",
-    query=AgentDirectoryQuery,
-    page=AgentDirectoryPage[int],
-    read=HostCapabilityService.list_agents,
+async def _manage_schedule_mcp(
+    service: HostCapabilityService, query: ManageScheduleQuery, _context: McpToolContext
+) -> CapabilityScheduleActionRow:
+    row = await service.manage_schedule(query.schedule_id, query.action, caller=None)
+    return CapabilityScheduleActionRow.model_validate(row)
+
+
+async def _list_schedules_sdk(
+    service: HostCapabilityService, agent: UUID | None, _request: ReadScheduleDirectory
+) -> _SdkOutcome:
+    rows = await service.list_schedules(_agent(agent))
+    return ScheduleDirectoryRead(rows=tuple(sdk_schedule_row(row) for row in rows))
+
+
+async def _list_schedules_mcp(
+    service: HostCapabilityService, _query: ListSchedulesQuery, _context: McpToolContext
+) -> ScheduleListResult:
+    rows = await service.list_schedules(None)
+    return ScheduleListResult(
+        schedules=tuple(CapabilityScheduleRow.model_validate(row) for row in rows)
+    )
+
+
+async def _get_schedule_sdk(
+    service: HostCapabilityService, agent: UUID | None, request: ReadScheduleDetails
+) -> _SdkOutcome:
+    try:
+        row = await service.get_schedule(request.schedule_id, _agent(agent))
+    except LookupError:
+        return HostSDKRefusal(reason="schedule_not_found")
+    return ScheduleDirectoryRead(rows=(sdk_schedule_row(row),))
+
+
+async def _get_schedule_mcp(
+    service: HostCapabilityService, query: GetScheduleQuery, _context: McpToolContext
+) -> CapabilityScheduleRow:
+    row = await service.get_schedule(query.schedule_id, None)
+    return CapabilityScheduleRow.model_validate(row)
+
+
+async def _search_memory_sdk(
+    service: HostCapabilityService, _agent_id: UUID | None, request: SearchMemory
+) -> _SdkOutcome:
+    rows = await service.memory_search(
+        request.query,
+        k=request.k,
+        purpose=request.purpose,
+        exclude=frozenset(request.exclude),
+        deadline_s=request.deadline_seconds,
+    )
+    return MemorySearchRead(hits=memory_hits(rows, k=request.k))
+
+
+async def _search_memory_mcp(
+    service: HostCapabilityService, query: MemorySearchQuery, _context: McpToolContext
+) -> MemorySearchResult:
+    rows = await service.memory_search(query.query, k=query.k)
+    return MemorySearchResult(query=query.query, results=tuple(rows))
+
+
+async def _read_memory_mcp(
+    service: HostCapabilityService, query: MemoryReadQuery, _context: McpToolContext
+) -> MemoryReadResult:
+    row = await service.memory_read(query.path)
+    return MemoryReadResult.model_validate(row)
+
+
+async def _born_chain_sdk(
+    service: HostCapabilityService, agent: UUID | None, _request: ReadBornChain
+) -> _SdkOutcome:
+    return BornChainRead(ancestors=service.born_chain(_agent(agent)))
+
+
+AGENT_DIRECTORY = OperationBinding(
+    key="list_agents",
+    description=(
+        "List agents by UUID, alias, and label with optional filtering and cursor pagination. "
+        "Returns {agents, next_cursor, total}."
+    ),
+    sdk=_sdk_binding(
+        ReadAgentDirectory,
+        grant="agents.list_agents",
+        call=_directory_sdk,
+        needs_agent=False,
+        recheck_active=True,
+        grant_before_service=True,
+        unavailable="cluster_unavailable",
+    ),
+    mcp=_mcp_binding(AgentDirectoryQuery, AgentDirectoryPage[int], _directory_mcp),
 )
+
+CREATE_SCHEDULE = OperationBinding(
+    key="create_schedule",
+    description=(
+        "Create a schedule on this host with trigger_kind ('at', 'cron', or 'every') "
+        "that delivers a message to any agent of the cluster. target_agent accepts numeric "
+        "alias or UUID string (failing with candidate UUIDs if a numeric alias is ambiguous). "
+        "timezone is an IANA name and defaults to this host's system timezone."
+    ),
+    sdk=_sdk_binding(
+        CreateSchedule,
+        grant=lambda request: f"schedules.{request.trigger_kind}",
+        call=_create_schedule_sdk,
+    ),
+    mcp=_mcp_binding(CreateScheduleQuery, CapabilityScheduleRow, _create_schedule_mcp),
+)
+
+MANAGE_SCHEDULE = OperationBinding(
+    key="manage_schedule",
+    description="Manage a schedule lifecycle: enable, disable, cancel, or run_now.",
+    sdk=_sdk_binding(
+        ManageSchedule,
+        grant=lambda request: f"schedules.{request.operation}",
+        call=_manage_schedule_sdk,
+    ),
+    mcp=_mcp_binding(ManageScheduleQuery, CapabilityScheduleActionRow, _manage_schedule_mcp),
+)
+
+LIST_SCHEDULES = OperationBinding(
+    key="list_schedules",
+    description=("List this host's schedules, including completed, cancelled, and disabled rows."),
+    sdk=_sdk_binding(
+        ReadScheduleDirectory,
+        grant="schedules.list",
+        call=_list_schedules_sdk,
+    ),
+    mcp=_mcp_binding(ListSchedulesQuery, ScheduleListResult, _list_schedules_mcp),
+)
+
+GET_SCHEDULE = OperationBinding(
+    key="get_schedule",
+    description="Get details of a single schedule by ID.",
+    sdk=_sdk_binding(
+        ReadScheduleDetails,
+        grant="schedules.get",
+        call=_get_schedule_sdk,
+    ),
+    mcp=_mcp_binding(GetScheduleQuery, CapabilityScheduleRow, _get_schedule_mcp),
+)
+
+MEMORY_SEARCH = OperationBinding(
+    key="memory_search",
+    description="Semantic search over the shared cluster memory vault.",
+    sdk=_sdk_binding(
+        SearchMemory,
+        grant="memory.search",
+        call=_search_memory_sdk,
+    ),
+    mcp=_mcp_binding(MemorySearchQuery, MemorySearchResult, _search_memory_mcp),
+)
+
+MEMORY_READ = OperationBinding(
+    key="memory_read",
+    description="Read a note or file inside the shared cluster memory vault by relative path.",
+    mcp=_mcp_binding(MemoryReadQuery, MemoryReadResult, _read_memory_mcp),
+)
+
+BORN_CHAIN = OperationBinding(
+    key="born_chain",
+    description="Read the immutable birth chain above the calling agent, nearest first.",
+    sdk=_sdk_binding(
+        ReadBornChain,
+        grant=None,
+        call=_born_chain_sdk,
+    ),
+)
+
+
+OPERATIONS = OperationTable(
+    (
+        AGENT_DIRECTORY,
+        CREATE_SCHEDULE,
+        MANAGE_SCHEDULE,
+        LIST_SCHEDULES,
+        GET_SCHEDULE,
+        MEMORY_SEARCH,
+        MEMORY_READ,
+        BORN_CHAIN,
+    )
+)
+
+
+def mcp_tools(service: HostCapabilityService) -> tuple[McpTool, ...]:
+    tools: list[McpTool] = []
+    for operation, binding in OPERATIONS.mcp_bindings().values():
+
+        async def call(
+            query: BaseModel,
+            context: McpToolContext,
+            *,
+            _binding: McpBinding = binding,
+            _service: HostCapabilityService = service,
+        ) -> BaseModel:
+            return await _binding.call(_service, query, context)
+
+        tools.append(
+            McpTool.bind(
+                operation.key,
+                operation.description,
+                binding.query,
+                binding.result,
+                call,
+            )
+        )
+    return tuple(tools)

@@ -13,11 +13,12 @@ import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import httpx
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
+from base.api_contracts.memory_search import clean_memory_path
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.packages.docs.notes import parse_note
 from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
@@ -65,7 +66,7 @@ class _Hits(BaseModel):
 
 # meiva:note
 # The semantic recall target of this host, or None when the embedding server is not configured.
-# The service address is the configured one, else the environment's, else the machine-local
+# The service address is the configured one, else the environment's, else the local
 # default port; the embedding locator comes from the same `MEIVA_EMBEDDINGGEMMA_*` names the
 # indexer reads, so host and indexer agree on the vector space by construction.
 def semantic_memory(
@@ -238,3 +239,28 @@ async def search_memory(
         except (httpx.HTTPError, OSError, ValueError) as exc:
             _log.debug("Memory search service fallback to local scan: %s", type(exc).__name__)
     return await asyncio.to_thread(memory_search_local, memory_root, query, k=k)
+
+
+def read_memory_note(memory_root: Path | None, raw_path: str) -> dict[str, object]:
+    cleaned = clean_memory_path(raw_path)
+    posix = PurePosixPath(cleaned)
+    if memory_root is None:
+        raise LookupError("Shared memory vault is not configured on this host")
+    root = memory_root.resolve()
+    candidate = root / posix
+    if candidate.is_symlink():
+        raise PermissionError("memory_read refuses symlinked paths outside the vault")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except FileNotFoundError:
+        raise LookupError(f"Memory note not found: {posix.as_posix()}") from None
+    if not resolved.is_relative_to(root):
+        raise PermissionError("memory_read path traverses outside the shared memory vault")
+    if not resolved.is_file():
+        raise LookupError(f"Memory note is not a file: {posix.as_posix()}")
+    content = resolved.read_text(encoding="utf-8")
+    return {
+        "path": resolved.relative_to(root).as_posix(),
+        "content": content,
+        "size_bytes": len(content.encode("utf-8")),
+    }

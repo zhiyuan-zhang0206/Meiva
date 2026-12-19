@@ -47,7 +47,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
-    AGENT_DIRECTORY,
+    mcp_tools,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
@@ -187,7 +187,7 @@ def _make_bridge(
             auth,
             McpService(
                 bridge,
-                tools=(AGENT_DIRECTORY.mcp(bridge.capabilities),),
+                tools=mcp_tools(bridge.capabilities),
                 hub=hub,
                 client_inbox=client_inbox,
                 allow_loopback_webhooks=True,

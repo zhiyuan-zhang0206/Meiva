@@ -370,6 +370,14 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
             assert "list_agents" not in launch.peer_tools
             with launch.register(caller.pid):
                 assert (await _request(caller, b"list")).endswith("cluster_unavailable")
+                for wire in (
+                    b'{"action":"read_schedules"}',
+                    b'{"action":"read_schedule","schedule_id":1}',
+                ):
+                    assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+                        "result": "refused",
+                        "reason": "unavailable",
+                    }
                 assert await _request(caller, b"status") == "running"
                 assert await _request(caller, b"last") == "None"
             for grant in ("agents", "agents.list_agents"):
@@ -492,6 +500,43 @@ class _Slots:
 
     def running_slot(self, pid: int) -> tuple[int, datetime] | None:
         return self.running.get(pid)
+
+
+async def test_a_schedule_process_cannot_read_schedules_even_with_a_bridge(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, pending=False)
+    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+
+    async def unexpected(_request: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("a schedule process cannot run a host turn")
+
+    turns = HostTurnExecutor(writes, unexpected, lambda: nominal)
+    bridge = _sdk_test_bridge(home, writes, turns, aliases)
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(
+            path,
+            Path(sys.executable),
+            os.getpid(),
+            writes,
+            None,
+            aliases=aliases,
+        )
+        sdk.register_external_bridge(bridge)
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_tool_process(path))
+        sdk.register_schedule_process(caller.pid, 3, nominal)
+        for wire in (
+            b'{"action":"read_schedules"}',
+            b'{"action":"read_schedule","schedule_id":1}',
+        ):
+            assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+                "result": "refused",
+                "reason": "unauthorized",
+            }
 
 
 async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_its_slot(

@@ -18,26 +18,27 @@ from base.api_contracts.memory_search import (
     MemorySearchPurpose,
 )
 from base.api_contracts.runtime_event import LegacyAgentAlias
+from base.api_contracts.schedule_capability import (
+    ScheduleId,
+    ScheduleOperation,
+    ScheduleTriggerKind,
+)
 
 # The most hits one memory search answers; `memory_recall_inject_max` is bounded by the same
 # number, so a recall request never outgrows it.
 MEMORY_SEARCH_MAX_K = 100
 
 type ScheduleReadFields = dict[str, int | str | bool | None]
-type ScheduleOperation = Literal["cancel", "enable", "disable", "run_now"]
 
 
 class _Wire(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 
-type ScheduleId = Annotated[int, Field(gt=0, le=2**63 - 1)]
-
-
 class CreateSchedule(_Wire):
     action: Literal["schedule_create"] = "schedule_create"
     name: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
-    trigger_kind: Literal["at", "cron", "every"]
+    trigger_kind: ScheduleTriggerKind
     message: Annotated[str, Field(min_length=1, pattern=r"\S")]
     target: LegacyAgentAlias | None = None
     run_at: AwareDatetime | None = None

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import builtins
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from base.agents.incarnation.host_capability_wire import CreateSchedule, ScheduleOperation
+from base.agents.incarnation.host_capability_wire import CreateSchedule
+from base.api_contracts.schedule_capability import ScheduleOperation, ScheduleTriggerKind
 from meiva.sdk_surface import attachment_transport
 
 __all_for_meiva__ = [
@@ -45,7 +45,7 @@ class Schedule(BaseModel):
     owner_agent_id: int | None
     created_by_agent_id: int | None = None
     target_agent_id: int | None = None
-    trigger_kind: Literal["at", "cron", "every"]
+    trigger_kind: ScheduleTriggerKind
     run_at: datetime | None
     cron_expr: str | None
     interval_seconds: int | None
@@ -57,7 +57,7 @@ class Schedule(BaseModel):
 def _create(
     *,
     name: str,
-    trigger_kind: Literal["at", "cron", "every"],
+    trigger_kind: ScheduleTriggerKind,
     message: str,
     target_agent_id: int | None,
     run_at: datetime | None,
