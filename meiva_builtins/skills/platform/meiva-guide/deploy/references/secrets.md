@@ -7,7 +7,8 @@ model needs, plus the capability keys for the features you want — a missing ca
 not block start, it just makes that one feature raise when an agent reaches for it. The host
 reads the file once at boot, hands each child only the credential names it needs in its launch
 spec, and never logs values. `~/.meiva/.env` is not read by any process; the one final migration
-deletes stale copies.
+deletes stale copies. Desktop auto-login also reads `MEIVA_CLUSTER_SECRET` from this file for
+local login; the host never hands that name to a child process.
 
 | Key | Enables | Needed when |
 |---|---|---|

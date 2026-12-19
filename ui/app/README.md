@@ -22,8 +22,12 @@ cargo tauri dev
 The persisted `settings.json` lives in Tauri's platform app-config directory.
 It accepts `entryUrl`, optional advanced `gatewayUrl`, `autoLogin`, and
 `notifications`; it never stores a cluster secret.
-Desktop auto-login reads `MEIVA_CLUSTER_SECRET` from `$MEIVA_HOME/.env` only when
-`autoLogin` is enabled.
+Desktop auto-login reads `MEIVA_CLUSTER_SECRET` from the 0600 host credentials
+file named by `host.json` `credentials_file` (host home `$MEIVA_HOME`, default
+`~/.meiva/host`) only when `autoLogin` is enabled. It resolves the path relative
+to the host home with the host's strict `NAME=value` syntax (no BOM, quotes or
+inline comments), refuses a missing or unreadable named file with an error log,
+and never logs the value.
 
 For a production desktop bundle:
 

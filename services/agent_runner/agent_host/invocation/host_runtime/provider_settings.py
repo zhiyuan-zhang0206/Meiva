@@ -52,7 +52,7 @@ class InputSettings:
     @classmethod
     def load(cls, home: Path, credentials: HostCredentials) -> InputSettings:
         catalog = build_model_catalog(home=home)
-        keys = ProviderKeys(credentials.secrets)
+        keys = ProviderKeys(credentials.delivered())
         return cls(catalog, keys, agent_default_reader)
 
     def for_agent(self, entry: AgentConfig) -> ComposerSettings:

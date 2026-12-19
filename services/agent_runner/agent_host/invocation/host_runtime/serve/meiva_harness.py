@@ -130,7 +130,7 @@ def _model_source(
 def _harness_provider_keys(credentials: HostCredentials) -> dict[str, str]:
     return {
         name: value
-        for name, value in credentials.secrets.items()
+        for name, value in credentials.delivered().items()
         if name in CREDENTIAL_NAMES and name not in WEB_CREDENTIAL_NAMES and value
     }
 

@@ -52,8 +52,12 @@ that OS-opening boundary.
 
 The bundled origin gets settings commands through `capabilities/local.json`.
 The configured remote console gets a narrower runtime capability with no
-credential-reading command. Desktop auto-login exchanges the local cluster
-secret from `$MEIVA_HOME/.env` in native Rust. Android accepts an optional secret
+credential-reading command. Desktop auto-login reads `MEIVA_CLUSTER_SECRET` from
+the 0600 host credentials file named by `host.json` `credentials_file` (host
+home `$MEIVA_HOME`, default `~/.meiva/host`) in native Rust, using the host's
+relative path resolution and strict `NAME=value` syntax (no BOM, quotes or
+inline comments). A missing, unreadable or malformed named file is refused with
+an error log; the value is never logged. Android accepts an optional secret
 only in the bundled form; after the first successful native login it encrypts
 the value with Android Keystore and stores ciphertext in SharedPreferences. In
 both cases the webview receives only the resulting HTTP-only session cookie;
