@@ -12,7 +12,7 @@ from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.credentials import HostCredentials
-from base.host.env.agent_env import MEIVA_HOME_ENV, NETWORK_PROXY_KEYS, WEB_CREDENTIAL_NAMES
+from base.host.env.agent_env import HARNESS_LAUNCH_ENV_KEYS, MEIVA_HOME_ENV, WEB_CREDENTIAL_NAMES
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
@@ -60,19 +60,6 @@ from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/host-turn.md
 
-HARNESS_LAUNCH_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
-    {
-        "HOME",
-        "PATH",
-        "USER",
-        "LOGNAME",
-        "LANG",
-        "LC_ALL",
-        "LC_CTYPE",
-        "TZ",
-        "TMPDIR",
-    }
-)
 HOST_HARNESS_ENV_KEYS = HARNESS_LAUNCH_ENV_KEYS | WEB_CREDENTIAL_NAMES
 
 

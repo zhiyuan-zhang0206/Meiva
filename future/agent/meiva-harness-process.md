@@ -1,7 +1,7 @@
 # The native Meiva loop as its own process (`meiva_harness`)
 
-Status: inventory checked against `origin/main` 095991049e (2026-12-18). Nothing is implemented
-yet. The design is [the target process topology](../../docs/decisions/runtime/2026-12-18-target-process-topology.md)
+Status: the process slice is implemented (#10266, follow-up fixes in `n1/meiva-harness-fixes`).
+The design is [the target process topology](../../docs/decisions/runtime/2026-12-18-target-process-topology.md)
 (§2, §3 E5, §4.2, §4.4, §5); the delivery and stop model is
 [external harness CLIs own their truth](../../docs/decisions/2026-12-18-external-cli-owns-its-truth.md)
 and [a restart interrupts after a grace](../../docs/decisions/runtime/processes/2026-10-20-restart-interrupts-after-a-grace-and-resumes-by-a-note.md).
@@ -16,17 +16,24 @@ and [a restart interrupts after a grace](../../docs/decisions/runtime/processes/
 - Input shaping (quotes, upload notes) happens on the host before delivery.
 - Mid-turn `claim_inbox` is deleted: the harness merges queued stdin inputs at its next model step.
 - The redelivery record check reads `consumed_inputs(input_uuid, …)` in `meiva_harness.db`.
+  Every checkpoint seal with a `CONSUME` verdict writes its consumed inputs, and the
+  final-seal validator refuses interrupted or stalled receipts as completion proofs.
 - Native admission, the claims journal and the stop journal are deleted.
 - `execute_code` keeps the `ExecProcess` adapter, run inside the harness process. The SDK
   registration is per harness process, made at spawn.
-- Settings and credentials come from a closed launch spec file the host writes. No `.env`.
-- The checkpoint move is a two-phase host boot step: copy every agent and compare row counts,
-  failing the boot and deleting the new files on any error; only then drop the old tables.
+- Settings and credentials come from a closed launch spec file the host writes. The spec carries
+  the non-secret host allowlist plus launch facts and a pointer to the host credentials file
+  named by `host.json`; no secret is copied into the spec and no `.env` is read. The harness
+  builds child environments from that allowlist plus `MEIVA_HOST_SDK_SOCKET`, and loads
+  web/model keys only from the host credentials file.
+- The checkpoint move is not a boot step: the one final migration copies the old `agent.db`
+  checkpoint tables into `meiva_harness.db`, fills `consumed_inputs`, and drops the old native
+  tables in the order recorded in `final-migration-notes.md`.
 
 ## One MMH input composer
 
 The [MMH input composer](../../meiva/input_composer/README.md) supplies human
-chat and system notes to all four harnesses. A future MH process receives that
+chat and system notes to all four harnesses. The MH process receives that
 composed input over the harness protocol and manages its own context window.
 
 ## Inventory: what the in-process loop gets from the host today
@@ -51,8 +58,8 @@ not in it.
 | 13 | `RuntimeWriteLease` / `RuntimeIncarnation` derived from `request.generation` (`host_runtime/native.py:121-136`) | a per-process incarnation; no placement generation | **new** row. New code must not read placement generations |
 | 14 | `shown_labels(executor.writes, …)` reads host.db / agent.db for the prompt label (`native.py:144-145`) | the input frame carries the shown label | **new** row: the harness may not open either database |
 | 15 | `HostQuestions(executor.writes).read` for open questions in the standing prompt (`native.py:140-142`) | the input frame carries the open questions at delivery time | **new** row. E6 allows no new SDK call, so the host supplies them |
-| 16 | `load_meiva_env` + `environment_field_reader` resolve `AgentSlices` defaults from a home `.env` (`native.py:333-336`) | the host resolves the slices once and writes them into the launch spec | **new** row |
-| 17 | `_bind_native_model` reads the model key from `runner_provider_environment` or `native.key_file` (`native.py:250-284`) | the launch spec names the credential file; the harness reads only that | Design row confirmed |
+| 16 | `load_meiva_env` + `environment_field_reader` resolve `AgentSlices` defaults from a home `.env` (`native.py:333-336`) | the host resolves the slices once from host settings/owner code defaults and writes them into the launch spec | **new** row |
+| 17 | `_bind_native_model` reads the model key from `runner_provider_environment` or `native.key_file` (`native.py:250-284`) | the launch spec names the host credentials file; the harness reads only that and builds `ProviderKeys` for every catalog alias the graph uses | Design row confirmed |
 | 18 | SDK disable list (`_UNAVAILABLE_SDK`, `_LEGACY_SDK`, `config.enable_sdk`, `native.py:62-68, 342-345`) | launch spec | **new** row |
 | 19 | `HostSDKServer.register_native_child(turn, …)` per exec child (`native.py:176-187`, `host_runtime/sdk/host_sdk.py:210-216`) | `_register(agent, workspace, harness_pid)` once at spawn, held for the process life; exec children authenticate by ancestry (`host_sdk.py:233-288`), so `ParentFacts.host_sdk` registers nothing | Design row confirmed; `register_native_child` is deleted |
 | 20 | `ParentFacts(environment, workspace, executable, source_root, (), node)` (`native.py:365`) and `SubprocessExecProcess` (`agent/graph/exec/process.py:46-80`) | built inside the harness from the launch spec and its own environment; the seam is unchanged, so E1 can swap in an Execution Host adapter | Confirmed |
@@ -84,17 +91,19 @@ not in it.
 
 ## PR sequence
 
-1. **n1-inventory** (this file). No code.
+1. **n1-inventory** (this file). Landed.
 2. **n1-harness**: the `meiva_harness` package and process (launch spec, ARP stdio endpoint,
    `consumed_inputs`, local stop and stall guard, exit after drain), the host
    `MeivaHarnessDriver` (spawn with per-process SDK registration, frame writer, record check,
-   read-only reply and usage readers), the two-phase checkpoint move at boot, and the
-   forbidden-import check. Rows 1-23 land here, because the harness must own its database from
-   its first release and the host must stop writing checkpoints in the same release.
-3. **n1-delete**: forward migrations that drop `host_native_admissions` and `host_native_stops`,
-   and deletion of `host_native.py`, `host_native_stop.py`, `host_runtime/native.py` and their
-   tests and docs (`services/docs/agent_runner_side/checkpoint-writes.md`,
-   `lifecycle/docs/host-local.md`).
+   read-only reply and usage readers), and the forbidden-import check. Landed in #10266; the
+   follow-up fixes in `n1/meiva-harness-fixes` close the review findings (hosted context,
+   credential-file pointer, final-seal validation, fatal protocol frames, wired stall timeout,
+   SDK socket environment, per-seal consumed inputs, stdin EOF shutdown and real-subprocess
+   tests). The checkpoint move and old native-table drops are in the one final migration.
+3. **n1-delete / n1-rename**: `n1/delete-host-native` deletes `host_native.py`,
+   `host_native_stop.py`, `host_runtime/native.py` and their tests/docs;
+   `n1/rename-meiva-harness` performs the mechanical Meiva Harness rename. The steered-group
+   reconciliation halves of the review findings wait for `s2/step9-delivery-loop`.
 
 ## Production preflight
 

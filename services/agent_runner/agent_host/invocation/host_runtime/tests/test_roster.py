@@ -20,6 +20,10 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     RosterCache,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
+    build_arg_parser,
+    build_schedule_environment,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
@@ -97,10 +101,6 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
 
 
 def test_build_schedule_environment_injects_node_machine_name(tmp_path: Path) -> None:
-    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
-        build_schedule_environment,
-    )
-
     home = tmp_path / "node-home"
     env = build_schedule_environment(
         {
@@ -205,15 +205,12 @@ def test_build_harness_environment_delivers_web_keys_only_from_host_credentials(
     )
 
 
-def test_the_sdk_child_environment_gets_web_keys_from_the_host_credentials_file(
+def test_the_harness_launch_environment_drops_ambient_and_web_credentials(
     tmp_path: Path,
 ) -> None:
     import os
 
     from base.host.credentials import read_host_credentials
-    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
-        build_schedule_environment,
-    )
     from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
         native_child_environment,
     )
@@ -234,25 +231,27 @@ def test_the_sdk_child_environment_gets_web_keys_from_the_host_credentials_file(
     credentials = read_host_credentials(home, Path("credentials"), uid=os.geteuid())
     launch = {
         "PATH": "/usr/bin:/bin",
+        "LANG": "en_US.UTF-8",
         "BRAVE_API_KEY": "ambient-brave",
         "JINA_API_KEY": "ambient-jina",
         "DEEPSEEK_API_KEY": "ambient-deepseek",
+        "ANTHROPIC_API_KEY": "ambient-model-key",
     }
-    harness_env = build_harness_environment(tmp_path / "user", launch, credentials)
-    exec_env = native_child_environment(
-        build_schedule_environment(harness_env, home=home, node="mini"),
+    cli_env = build_harness_environment(tmp_path / "user", launch, credentials)
+    harness_env = native_child_environment(
+        build_schedule_environment(cli_env, home=home, node="mini"),
         node="mini",
         timezone="UTC",
     )
-    for environment in (harness_env, exec_env):
-        assert {
-            name: environment[name]
-            for name in ("BRAVE_API_KEY", "JINA_API_KEY", "DEEPSEEK_API_KEY")
-        } == {
-            "BRAVE_API_KEY": "brave-fixture",
-            "JINA_API_KEY": "jina-fixture",
-            "DEEPSEEK_API_KEY": "deepseek-fixture",
-        }
+    assert cli_env["BRAVE_API_KEY"] == "brave-fixture"
+    assert harness_env == {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "en_US.UTF-8",
+        "HOME": str(home),
+        "MEIVA_HOME": str(home),
+        "MEIVA_MACHINE_NAME": "mini",
+        "TZ": "UTC",
+    }
 
 
 def test_host_json_credentials_file_is_a_relative_path(tmp_path: Path) -> None:
@@ -277,8 +276,6 @@ def test_host_json_credentials_file_is_a_relative_path(tmp_path: Path) -> None:
 
 
 def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
-    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
-
     parser = build_arg_parser()
     given = parser.parse_args(["--home", "/h", "--config", "/c", "--web-upstream-port", "18290"])
     assert given.web_upstream_port == 18290

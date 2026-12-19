@@ -161,11 +161,11 @@ class SQLiteNativeSaver(NativeCheckpointCodec):
         seal: CheckpointSeal,
     ) -> None:
         staged = final_checkpoint_writes(config)
-        step = staged.by_parent.get(parent) if staged is not None and parent is not None else None
-        if not step or self._access.settle is None:
-            raise RuntimeError("native settlement checkpoint requires staged writes and settlement")
-        for batch in step:
-            store.put_writes(config, batch.writes, batch.task_id, batch.task_path)
+        if self._access.settle is None:
+            raise RuntimeError("native settlement checkpoint requires settlement")
+        if staged is not None and parent is not None:
+            for batch in staged.by_parent.get(parent, ()):
+                store.put_writes(config, batch.writes, batch.task_id, batch.task_path)
         self._access.settle(conn, checkpoint_id, seal)
 
     async def aput_writes(

@@ -9,7 +9,7 @@ exports = ["__init__.py", "__main__.py", "launch_spec.py", "model.py", "process.
 "record.py" = ["protocol.py"]
 "runtime.py" = ["launch_spec.py", "protocol.py", "record.py", "stop.py"]
 "stop.py" = []
-"tests" = ["launch_spec.py", "model.py", "process.py", "protocol.py", "record.py", "stop.py"]
+"tests" = ["__init__.py", "__main__.py", "launch_spec.py", "model.py", "process.py", "protocol.py", "record.py", "runtime.py", "stop.py"]
 
 [purity]
 "__init__.py" = "strict"
