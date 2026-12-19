@@ -164,8 +164,8 @@ def session_name(service: str) -> str:
 # (e.g. the prod VPS on 8800, co-located with another service holding 8000).
 #
 # Single source for both build paths — the canonical ServiceSpec (cli/commands/_repo.py) AND the
-# frontend healthcheck respawn — so a watchdog restart can never bake a different (stale)
-# gateway port than `meiva start` did.
+# frontend healthcheck respawn (services/supervision/healthchecks/frontend.py) — so a watchdog
+# restart can never bake a different (stale) gateway port than `meiva start` did.
 def fe_build_env_vars(*, gateway_port: int, browser_origins: Sequence[str]) -> dict[str, str]:
     env = {"NEXT_PUBLIC_GATEWAY_PORT": str(gateway_port)}
     if browser_origins:
