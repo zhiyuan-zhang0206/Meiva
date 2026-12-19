@@ -39,8 +39,19 @@ from services.agent_runner.external_mcp.client_inbox import ClientScope, client_
 
 from .attached_publications import anchored_replies, finalize, publish_explicit
 from .attached_status import AttachedRunStatusReader
+from .record_free import require_record_free
 
 _log = logging.getLogger(__name__)
+
+
+def client_claim(client: ClientScope | None) -> Callable[[Connection], None]:
+    if client is None:
+        return require_record_free
+
+    def check(conn: Connection) -> None:
+        _ = paired_binding(conn, client, allow_current=True)
+
+    return check
 
 
 def paired_binding(

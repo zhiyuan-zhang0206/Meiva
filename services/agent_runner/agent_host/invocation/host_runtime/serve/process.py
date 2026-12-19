@@ -286,7 +286,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         nonce = process.read_nonce
         watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None else None
         shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
-        steps = HostSteps(writes, process.clock.now)
         sdk = await _start_sdk(
             serving,
             process,
@@ -294,9 +293,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             home,
             provisioned.aliases,
             delivery,
-            watch,
             shells,
-            steps,
         )
         harness = await open_runtime_harnesses(
             runtime,
@@ -705,9 +702,7 @@ async def _start_sdk(
     home: Path,
     aliases: LegacyAgentAliases | None,
     delivery: AgentMessageDelivery | None,
-    watch: LiveChatWatch | None,
     shells: HostShells,
-    steps: HostSteps,
 ) -> HostSDKServer:
     authority = HostSDKServer(
         host_sdk_socket_path(home, serving),
@@ -716,10 +711,7 @@ async def _start_sdk(
         writes,
         delivery,
         aliases,
-        HostQuestions(writes, process.clock.now),
-        None if watch is None else lambda agent: watch.publish(agent, TimelineHead()),
         shells=shells,
-        steps=steps,
     )
     return await serving.enter_async_context(serve_host_sdk(authority, euid=process.euid))
 

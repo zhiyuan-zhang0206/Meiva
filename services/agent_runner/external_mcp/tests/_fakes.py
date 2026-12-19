@@ -171,7 +171,7 @@ class MemoryBackend:
     ) -> list[dict[str, object]]:
         del unread_only, after_id, limit
         _ = self._require_agent(agent_uuid)
-        return [{"id": 1, "content": "hi"}]
+        return [{"id": 1, "operation_id": "a" * 64, "content": "hi", "delivery": "steer"}]
 
     async def ack_inbox(self, agent_uuid: str, inbox_ids: Sequence[int]) -> int:
         _ = self._require_agent(agent_uuid)
@@ -210,12 +210,15 @@ class MemoryBackend:
         rec = self._require_agent(agent_uuid)
         payload: dict[str, object] = {
             "id": 77,
+            "display_id": 77,
             "agent_alias": rec["alias"],
             "agent_uuid": agent_uuid,
             "content": content,
             "suggestions": list(suggestions or ()),
             "inbox_id": inbox_id,
             "operation_key": operation_key,
+            "created_at": self.hub.clock().isoformat(),
+            "read_at": None,
         }
         targets = [
             self._to_target(s, ("agent_reply",)) for s in self.subs if s["agent_uuid"] == agent_uuid
@@ -266,12 +269,18 @@ class MemoryBackend:
         for q in questions:
             qid = self.next_question_id
             self.next_question_id += 1
-            self.questions[qid] = {
+            row: dict[str, object] = {
                 "id": qid,
+                "created_at": self.hub.clock().isoformat(),
+                "title": q["title"],
+                "content": q.get("content"),
+                "question": q["question"],
+            }
+            self.questions[qid] = {
                 "agent_uuid": agent_uuid,
                 "agent_alias": rec["alias"],
                 "status": "open",
-                "question": dict(q),
+                "row": row,
             }
             ids.append(qid)
         return {
@@ -303,7 +312,7 @@ class MemoryBackend:
         del client
         _ = self._require_agent(agent_uuid)
         return [
-            q
+            OBJ.validate_python(q["row"])
             for q in self.questions.values()
             if q["agent_uuid"] == agent_uuid and q["status"] == "open"
         ]

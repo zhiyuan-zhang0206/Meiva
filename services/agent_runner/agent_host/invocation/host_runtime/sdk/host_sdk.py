@@ -11,14 +11,13 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Connection, Error
-from typing import Protocol, assert_never
+from typing import Protocol
 from uuid import UUID
 
 import psutil
 
 from base.agents.inbox.host_write import (
     NotCurrentHostError,
-    OperationKey,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
@@ -27,26 +26,18 @@ from base.agents.incarnation.host_sdk import (
     HOST_SDK_READ_LIMIT,
     HOST_SDK_REQUEST,
     AllocateShellSession,
-    AskUser,
     BackgroundShellCompleted,
-    CallerIdentity,
-    CloseUserQuestion,
     CompleteBackgroundShell,
     HostSDKRefusal,
     HostSDKResult,
     HostShellCall,
-    IdentifyCaller,
     ListShellSessions,
-    QuestionClosed,
-    QuestionsAsked,
     ReadSelfTimeline,
     ReleaseShellSession,
     RenewShellSession,
     RestartQueued,
     RestartSelf,
-    SetSteps,
     ShellSessionReleased,
-    StepsUpdatedResult,
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -69,13 +60,11 @@ from ..capabilities.service import AgentCaller
 from ..host_db import AmbiguousAgentAliasError
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge
 from ..interactions.host_shells import HostShells, ShellExpiredError, ShellNotFoundError
-from ..interactions.questions import HostQuestions
 from ..interactions.sdk_contracts import (
     LaunchSession,
     UnverifiedCallerError,
     sdk_allowed,
 )
-from ..interactions.steps import HostSteps
 from .self_timeline import HostSelfTimeline
 
 _REQUEST_TIMEOUT = 3.0
@@ -92,13 +81,6 @@ class ScheduleSlots(Protocol):
     def running_slot(self, pid: int) -> tuple[int, datetime] | None: ...
 
 
-def _can_identify(disabled: tuple[str, ...]) -> bool:
-    return all(sdk_allowed(disabled, name) for name in ("self.AGENT_ID", "self.AGENT_UUID"))
-
-
-_DispatchRequest = IdentifyCaller | AskUser | CloseUserQuestion | SetSteps
-
-
 class HostSDKServer:
     def __init__(
         self,
@@ -108,10 +90,7 @@ class HostSDKServer:
         writes: HostLocalWrites,
         delivery: AgentMessageDelivery | None,
         aliases: LegacyAgentAliases | None = None,
-        questions: HostQuestions | None = None,
-        question_changed: Callable[[UUID], None] | None = None,
         shells: HostShells | None = None,
-        steps: HostSteps | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
@@ -120,10 +99,7 @@ class HostSDKServer:
         self._delivery = delivery
         self._aliases = aliases
         self._slots: ScheduleSlots | None = None
-        self._questions = questions
-        self._question_changed = question_changed
         self._shells = shells
-        self._steps = steps
         self._births: ManagedBirthService | None = None
         self.timeline = HostSelfTimeline()
         self._external_bridge: HostExternalMcpBridge | None = None
@@ -165,10 +141,20 @@ class HostSDKServer:
             may_spawn=births is not None and births.allows_parent(parent),
             may_send=self._delivery is not None,
             peer_tools=self._provider_peer_tools(),
-            may_ask=self._questions is not None,
-            may_close_question=self._questions is not None,
-            may_set_steps=self._steps is not None,
+            may_ask=self._questions_available,
+            may_close_question=self._questions_available,
+            may_set_steps=self._steps_available,
         )
+
+    @property
+    def _questions_available(self) -> bool:
+        bridge = self._external_bridge
+        return bridge is not None and bridge.capabilities.supports_questions
+
+    @property
+    def _steps_available(self) -> bool:
+        bridge = self._external_bridge
+        return bridge is not None and bridge.capabilities.supports_steps
 
     def _provider_peer_tools(self) -> tuple[str, ...]:
         return provider_tools(service_available=self._external_bridge is not None)
@@ -268,60 +254,6 @@ class HostSDKServer:
             return imported
         return self._births.number(agent)
 
-    def _dispatch(
-        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: _DispatchRequest
-    ) -> HostSDKResult | HostSDKRefusal:
-        if isinstance(launch, ScheduleProcess):
-            return HostSDKRefusal(reason="unauthorized")
-        agent = launch.agent
-        if isinstance(request, (AskUser, CloseUserQuestion)):
-            return self._question_action(launch, peer, request)
-        if isinstance(request, SetSteps):
-            if self._steps is None or not sdk_allowed(launch.disabled, "ui.set_steps"):
-                return HostSDKRefusal(reason="unauthorized")
-            auth = self._claim_authorizer(launch, peer, "Steps require their live SDK caller")
-            return StepsUpdatedResult(
-                snapshot=self._steps.set(agent, request.steps, auth, goal=request.goal)
-            )
-        if isinstance(request, IdentifyCaller):
-            if not _can_identify(launch.disabled):
-                return HostSDKRefusal(reason="unauthorized")
-            self._require_active(launch)
-            return CallerIdentity(
-                agent=agent, workspace=launch.workspace, alias=self._agent_number(agent)
-            )
-        assert_never(request)
-
-    def _claim_authorizer(
-        self, launch: LaunchSession, peer: OwnedProcess, message: str
-    ) -> Callable[[Connection], None]:
-        def authorize(conn: Connection) -> None:
-            if self._authenticate(peer) is not launch:
-                raise UnverifiedCallerError(message)
-            self._require_registered(launch, conn)
-
-        return authorize
-
-    def _question_action(
-        self, launch: LaunchSession, peer: OwnedProcess, request: AskUser | CloseUserQuestion
-    ) -> HostSDKResult | HostSDKRefusal:
-        questions = self._questions
-        sdk_name = "ui.ask" if isinstance(request, AskUser) else "ui.close_question"
-        if questions is None or not sdk_allowed(launch.disabled, sdk_name):
-            return HostSDKRefusal(reason="unauthorized")
-        authorize = self._claim_authorizer(launch, peer, "Questions require their live SDK caller")
-        agent = launch.agent
-        if isinstance(request, AskUser):
-            asked = questions.ask(
-                agent, request.body, OperationKey(request.operation_key), authorize
-            )
-            return QuestionsAsked(ids=asked.ids)
-        try:
-            questions.close(agent, request.id, authorize)
-        except KeyError:
-            return HostSDKRefusal(reason="question_not_found")
-        return QuestionClosed()
-
     def _shell_action(
         self, launch: LaunchSession, peer: OwnedProcess, request: HostShellCall
     ) -> HostSDKResult | HostSDKRefusal:
@@ -386,6 +318,8 @@ class HostSDKServer:
                 require_active=partial(self._require_active, launch),
                 authorize_source=partial(self._require_registered, launch),
                 spawn_scope=partial(self._birth_scope, launch, peer),
+                workspace=launch.workspace,
+                alias_for=self._agent_number,
             )
         else:
             caller = ScheduleProcessCaller(
@@ -472,7 +406,7 @@ class HostSDKServer:
             return await self._restart_self(launch, peer, request)
         if sdk_routes.is_capability_request(request):
             return await self._capability(launch, peer, request)
-        return await self._dispatch_with_notification(launch, peer, request)
+        raise ValueError(f"Unsupported SDK request: {type(request).__name__}")
 
     async def _reply(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -506,15 +440,3 @@ class HostSDKServer:
             return HostSDKRefusal(reason="unavailable")
         except ValueError:
             return HostSDKRefusal(reason="invalid_request")
-
-    async def _dispatch_with_notification(
-        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: _DispatchRequest
-    ) -> HostSDKResult | HostSDKRefusal:
-        result = await asyncio.to_thread(self._dispatch, launch, peer, request)
-        if (
-            isinstance(result, (QuestionsAsked, QuestionClosed, StepsUpdatedResult))
-            and isinstance(launch, LaunchSession)
-            and self._question_changed is not None
-        ):
-            self._question_changed(launch.agent)
-        return result

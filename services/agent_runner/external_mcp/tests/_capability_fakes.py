@@ -7,7 +7,10 @@ shared MCP tool protocol over fixed fixtures.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Protocol
+
+from pydantic import TypeAdapter
 
 from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
 from base.api_contracts.memory_search import (
@@ -40,6 +43,26 @@ from base.api_contracts.schedule_capability import (
     ManageScheduleQuery,
     ScheduleListResult,
 )
+from base.api_contracts.self_capability import (
+    AckInboxQuery,
+    AskQuery,
+    AskQuestionsResult,
+    CloseQuestionQuery,
+    CloseQuestionResult,
+    DisplayToUserQuery,
+    DisplayToUserResult,
+    GetInboxQuery,
+    InboxAckResult,
+    InboxPageResult,
+    ListOpenQuestionsQuery,
+    OpenQuestionsResult,
+    RegisterAgentQuery,
+    RegisterAgentResult,
+    SetLabelQuery,
+    SetLabelResult,
+    SetStepsQuery,
+    StepsResult,
+)
 from services.agent_runner.external_mcp.protocol import McpTool, McpToolContext
 
 
@@ -49,6 +72,46 @@ class CapabilityFake(Protocol):
     ) -> AgentDirectoryPage[int]: ...
 
     def record_peer_call(self, name: str, fields: dict[str, object]) -> None: ...
+
+    async def register_agent(self, label: str) -> dict[str, object]: ...
+
+    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]: ...
+
+    async def get_inbox(
+        self, agent_uuid: str, *, unread_only: bool, after_id: int, limit: int
+    ) -> list[dict[str, object]]: ...
+
+    async def ack_inbox(self, agent_uuid: str, inbox_ids: Sequence[int]) -> int: ...
+
+    async def display_to_user(
+        self,
+        agent_uuid: str,
+        content: str,
+        *,
+        suggestions: Sequence[str] | None = None,
+        inbox_id: int | None = None,
+        operation_key: str | None = None,
+    ) -> dict[str, object]: ...
+
+    async def ask(
+        self,
+        agent_uuid: str,
+        questions: Sequence[Mapping[str, object]],
+        *,
+        operation_key: str | None = None,
+    ) -> dict[str, object]: ...
+
+    async def close_question(self, agent_uuid: str, question_id: int) -> dict[str, object]: ...
+
+    async def list_open_questions(self, agent_uuid: str) -> list[dict[str, object]]: ...
+
+    async def set_steps(
+        self,
+        agent_uuid: str,
+        steps: Sequence[Mapping[str, object]],
+        *,
+        goal: str | None = None,
+    ) -> dict[str, object]: ...
 
 
 _SCHEDULE = CapabilityScheduleRow(
@@ -184,6 +247,92 @@ async def _list_machines(_query: ListMachinesQuery, _context: McpToolContext) ->
     )
 
 
+async def _register_agent(
+    backend: CapabilityFake, query: RegisterAgentQuery, _context: McpToolContext
+) -> RegisterAgentResult:
+    return RegisterAgentResult.model_validate(await backend.register_agent(query.label))
+
+
+async def _set_label(
+    backend: CapabilityFake, query: SetLabelQuery, context: McpToolContext
+) -> SetLabelResult:
+    caller = await context.require_caller(query.caller)
+    return SetLabelResult.model_validate(await backend.set_label(caller, query.label))
+
+
+async def _get_inbox(
+    backend: CapabilityFake, query: GetInboxQuery, context: McpToolContext
+) -> InboxPageResult:
+    caller = await context.require_caller(query.caller)
+    items = await backend.get_inbox(
+        caller,
+        unread_only=query.unread_only,
+        after_id=query.after_id,
+        limit=query.limit,
+    )
+    return InboxPageResult.model_validate({"agent_uuid": caller, "messages": items})
+
+
+async def _ack_inbox(
+    backend: CapabilityFake, query: AckInboxQuery, context: McpToolContext
+) -> InboxAckResult:
+    caller = await context.require_caller(query.caller)
+    acked = await backend.ack_inbox(caller, query.inbox_ids)
+    return InboxAckResult(agent_uuid=caller, acked=acked)
+
+
+async def _display_to_user(
+    backend: CapabilityFake, query: DisplayToUserQuery, context: McpToolContext
+) -> DisplayToUserResult:
+    caller = await context.require_caller(query.caller)
+    return DisplayToUserResult.model_validate(
+        await backend.display_to_user(
+            caller,
+            query.content,
+            suggestions=query.suggestions,
+            inbox_id=query.inbox_id,
+            operation_key=query.operation_key,
+        )
+    )
+
+
+async def _ask(
+    backend: CapabilityFake, query: AskQuery, context: McpToolContext
+) -> AskQuestionsResult:
+    caller = await context.require_caller(query.caller)
+    questions = TypeAdapter(list[dict[str, object]]).validate_python(
+        query.batch().model_dump(mode="json")["questions"]
+    )
+    return AskQuestionsResult.model_validate(
+        await backend.ask(caller, questions, operation_key=query.operation_key)
+    )
+
+
+async def _close_question(
+    backend: CapabilityFake, query: CloseQuestionQuery, context: McpToolContext
+) -> CloseQuestionResult:
+    caller = await context.require_caller(query.caller)
+    return CloseQuestionResult.model_validate(
+        await backend.close_question(caller, query.question_id)
+    )
+
+
+async def _list_open_questions(
+    backend: CapabilityFake, query: ListOpenQuestionsQuery, context: McpToolContext
+) -> OpenQuestionsResult:
+    caller = await context.require_caller(query.caller)
+    rows = await backend.list_open_questions(caller)
+    return OpenQuestionsResult.model_validate({"agent_uuid": caller, "questions": rows})
+
+
+async def _set_steps(
+    backend: CapabilityFake, query: SetStepsQuery, context: McpToolContext
+) -> StepsResult:
+    caller = await context.require_caller(query.caller)
+    steps = [item.model_dump(mode="json") for item in query.steps]
+    return StepsResult.model_validate(await backend.set_steps(caller, steps, goal=query.goal))
+
+
 def capability_tools(backend: CapabilityFake) -> tuple[McpTool, ...]:
     return (
         McpTool.bind(
@@ -276,5 +425,68 @@ def capability_tools(backend: CapabilityFake) -> tuple[McpTool, ...]:
             MemoryReadQuery,
             MemoryReadResult,
             _memory_read,
+        ),
+        McpTool.bind(
+            "register_agent",
+            "Fixture register",
+            RegisterAgentQuery,
+            RegisterAgentResult,
+            lambda query, context: _register_agent(backend, query, context),
+        ),
+        McpTool.bind(
+            "set_label",
+            "Fixture label",
+            SetLabelQuery,
+            SetLabelResult,
+            lambda query, context: _set_label(backend, query, context),
+        ),
+        McpTool.bind(
+            "get_inbox",
+            "Fixture inbox",
+            GetInboxQuery,
+            InboxPageResult,
+            lambda query, context: _get_inbox(backend, query, context),
+        ),
+        McpTool.bind(
+            "ack_inbox",
+            "Fixture ack",
+            AckInboxQuery,
+            InboxAckResult,
+            lambda query, context: _ack_inbox(backend, query, context),
+        ),
+        McpTool.bind(
+            "display_to_user",
+            "Fixture human user presentation",
+            DisplayToUserQuery,
+            DisplayToUserResult,
+            lambda query, context: _display_to_user(backend, query, context),
+        ),
+        McpTool.bind(
+            "ask",
+            "Fixture ask",
+            AskQuery,
+            AskQuestionsResult,
+            lambda query, context: _ask(backend, query, context),
+        ),
+        McpTool.bind(
+            "close_question",
+            "Fixture close",
+            CloseQuestionQuery,
+            CloseQuestionResult,
+            lambda query, context: _close_question(backend, query, context),
+        ),
+        McpTool.bind(
+            "list_open_questions",
+            "Fixture open questions",
+            ListOpenQuestionsQuery,
+            OpenQuestionsResult,
+            lambda query, context: _list_open_questions(backend, query, context),
+        ),
+        McpTool.bind(
+            "set_steps",
+            "Fixture steps",
+            SetStepsQuery,
+            StepsResult,
+            lambda query, context: _set_steps(backend, query, context),
         ),
     )

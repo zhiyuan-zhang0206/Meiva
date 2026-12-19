@@ -33,12 +33,17 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
+    CapabilityRouting,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.directory import (
     DirectoryLabels,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import PeerAccess
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.self_capability import (
+    SelfAccess,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
-    CapabilityRouting,
     HostCapabilityService,
     MemoryAccess,
 )
@@ -486,5 +491,12 @@ def capability_host(
         directory_labels=DirectoryLabels(dict.fromkeys, dict),
         peer=access,
         send_schedule_message=sink.from_node if with_sender else None,
+        self_access=SelfAccess(
+            writes=writes,
+            inbox=None,
+            questions=None,
+            steps=None,
+            client_claim=lambda _client: lambda _conn: None,
+        ),
     )
     return CapabilityHost(service, agents, db, engine, sink, writes, peer)
