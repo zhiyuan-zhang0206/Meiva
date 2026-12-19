@@ -17,6 +17,7 @@ from base.lm.harness.events import (
     AssistantText,
     BridgeEvent,
     ContextCompacted,
+    ContextUsage,
     HarnessCause,
     HarnessQuotaExhaustedError,
     InputInContext,
@@ -54,6 +55,7 @@ from base.lm.harness.faults import (
     format_fatal_reason,
     sanitize_error_text,
 )
+from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord, SessionRegistry
 from base.lm.harness.session import (
     BackgroundItem,
@@ -76,6 +78,7 @@ __all__ = [
     "BackgroundWork",
     "BridgeEvent",
     "ContextCompacted",
+    "ContextUsage",
     "FileSessionRegistry",
     "ForegroundStallProof",
     "HarnessCause",
@@ -83,6 +86,7 @@ __all__ = [
     "HarnessInput",
     "HarnessNotDeliveredError",
     "HarnessQuotaExhaustedError",
+    "HarnessSession",
     "HarnessSetupError",
     "HarnessTurn",
     "HarnessTurnFaultedError",

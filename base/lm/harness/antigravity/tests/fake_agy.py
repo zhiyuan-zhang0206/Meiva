@@ -453,6 +453,11 @@ def followup_prompt(transcript: Path, request: int, command: str) -> None:
 
 
 def complete_followup(transcript: Path, request: int, command: str) -> None:
+    if command == "/compact":
+        record(transcript, {"type": "CHECKPOINT", "status": "DONE", "content": "compacted"})
+        update("usage_update", used=10, size=100)
+        result(request)
+        return
     if command == "same-tool":
         record_native_tool(transcript, "foreground-tool")
     native = command.startswith("native-")

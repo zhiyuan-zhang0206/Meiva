@@ -20,6 +20,7 @@ from base.lm.harness.delivery import (
 from base.lm.harness.events import (
     AckSignal,
     BridgeEvent,
+    ContextUsage,
     HarnessQuotaExhaustedError,
     SessionBound,
     SessionClosed,
@@ -183,6 +184,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._unconsumed_events = 0
         self._ledger = DeliveryLedger()
         self._observed: set[str] = set()
+        self._context_usage: ContextUsage | None = None
 
     async def start(self, *, resume: str | None = None) -> None:
         raise NotImplementedError
@@ -196,6 +198,12 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
 
     async def interrupt(self, *, turn_id: str | None = None) -> object:
         raise NotImplementedError
+
+    async def compact(self) -> None:
+        raise NotImplementedError
+
+    def context_usage(self) -> ContextUsage | None:
+        return self._context_usage
 
     # meiva:note
     # The one delivery operation: hand a batch of inputs to the foreground, in order. It returns when
@@ -678,6 +686,8 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             self._fail_turn(turn, exc)
 
     def _emit(self, event: BridgeEvent) -> None:
+        if isinstance(event, ContextUsage):
+            self._context_usage = event
         if is_droppable(event) and self._events.qsize() >= self.config.max_buffered_events:
             self._dropped_deltas += 1
             return

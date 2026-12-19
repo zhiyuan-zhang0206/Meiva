@@ -28,11 +28,27 @@ class SessionBound:
 # The CLI compacted its own context: what the agent was told earlier, the host's standing
 # instructions included, may now exist only as a summary. Claude reports it as a
 # `compact_boundary` system message and Codex as a completed `contextCompaction` item;
-# Antigravity reports nothing a stream-json session can see, so it never emits this.
+# Antigravity reports it as a completed `CHECKPOINT` transcript row, which the adapter emits
+# live as the file grows.
 # meiva:link base/lm/harness/docs/harness.md
 @dataclass(frozen=True, slots=True)
 class ContextCompacted:
     turn_id: str | None = None
+
+
+# meiva:note
+# How full the CLI says its context is: `used_tokens` is the whole prompt it just sent (cache
+# reads and writes included) and `window_tokens` is the model's context window when the CLI
+# reports one. Each adapter reads only its provider's own signal — Claude's per-message usage
+# and result `model_usage.contextWindow`, Codex's `thread/tokenUsage/updated` `last.totalTokens`
+# and `modelContextWindow`, and Antigravity's ACP `usage_update` `used`/`size`.
+# meiva:link base/lm/harness/docs/harness.md
+@dataclass(frozen=True, slots=True)
+class ContextUsage:
+    used_tokens: int
+    window_tokens: int | None = None
+    turn_id: str | None = None
+    generation: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,6 +386,7 @@ BridgeEvent = (
     SessionStarted
     | SessionBound
     | ContextCompacted
+    | ContextUsage
     | ReasoningDelta
     | ReasoningText
     | TextDelta

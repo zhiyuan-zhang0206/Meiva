@@ -21,19 +21,26 @@ from base.lm.harness.antigravity.foreground import (
 from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection, ToolUpdates
 from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
-from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
+from base.lm.harness.antigravity.subagent_files import (
+    CompactionWatcher,
+    IdleReplies,
+    SessionOperations,
+    SubagentReader,
+)
 from base.lm.harness.antigravity.timing_refresh import TimingRefresh, fetch_descendants
 from base.lm.harness.antigravity.transcript.input_store import (
     drop_input,
     log_prompt,
-    observe_inputs,
 )
 from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
-from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
+from base.lm.harness.antigravity.transport import (
+    AgyTransport,
+    TransportClosedError,
+    context_usage_from,
+)
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
     ActiveTurn,
-    BaseHarnessSession,
     SessionBinding,
     SessionClock,
 )
@@ -53,7 +60,6 @@ from base.lm.harness.events import (
     InterruptConfirmed,
     SessionFailed,
     SessionStarted,
-    ToolResult,
     ToolUse,
     TurnOrigin,
     TurnStarted,
@@ -72,7 +78,7 @@ TRANSCRIPT_POLL_SECONDS = 0.5
 TIMING_REFRESH_MIN_INTERVAL_SECONDS = 1.0
 
 
-class AgySession(BaseHarnessSession[AntigravityConfig]):
+class AgySession(SessionOperations):
     harness = "antigravity"
 
     def __init__(
@@ -127,6 +133,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._timing_refresh = TimingRefresh(
             clock, self._spawn, agent_id=self.agent_id, interval=timing_refresh_interval
         )
+        self._compactions = CompactionWatcher()
 
     def _read_records(
         self, session_id: str, keys: Sequence[str]
@@ -177,7 +184,11 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
     ) -> None:
         if self.config.require_output_attribution and self._resume_projection and prefix is None:
             raise RuntimeError("Antigravity cannot verify the resumed provider record prefix")
+        previous_session = self._session_id
         self._transport_failed, self._retirement, self._session_id = False, None, session_id
+        if previous_session != session_id:
+            self._compactions.reset()
+            self._observe_compaction(self.transcript(), emit=False)
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events, startup_prefix=prefix)
         self._model = self.config.model
         self._emit(SessionStarted(session_id, self.config.model, str(self.config.cwd)))
@@ -486,14 +497,24 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._invalidate_background_wait()
         match update.get("sessionUpdate"):
             case "user_message_chunk" if turn is not None:
-                self._observe_transcript_inputs(turn, self.transcript())
+                transcript = self.transcript()
+                self._observe_compaction(transcript)
+                self._observe_transcript_inputs(turn, transcript)
             case "usage_update":
+                if (
+                    usage := context_usage_from(
+                        update, turn_id=turn.ticket.turn_id if turn is not None else None
+                    )
+                ) is not None:
+                    self._emit(replace(usage, generation=self.generation))
                 self.request_timing_refresh()
+                transcript = self.transcript()
+                self._observe_compaction(transcript)
                 if turn is None:
                     self._replay_idle()
                 elif (projection := self._projection) is not None:
                     allow_unbound = turn.open_for_wait_probe
-                    self._replay(turn, projection, self.transcript(), allow_unbound=allow_unbound)
+                    self._replay(turn, projection, transcript, allow_unbound=allow_unbound)
             case "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update":
                 self._queue_output(update)
             case _:
@@ -522,6 +543,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         *,
         allow_unbound: bool = False,
     ) -> None:
+        self._observe_compaction(transcript)
         for frame, finished, block, foreground_record, input_key in turn.projected_frames(
             projection, transcript
         ):
@@ -584,16 +606,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         for event in turn.flush_text():
             self._emit(event)
 
-    def _replay_idle(self) -> None:
-        if result := self._subagents.replay_idle(
-            self._idle_replies, self._projection, self._session_id
-        ):
-            projection, replies, needed = result
-            for reply in replies:
-                self._finish_background_reply(reply)
-            self._projection = projection if needed or self._background.has_detached else None
-            self._background.signal()
-
     def _handle_result(self, request: int, response: dict[str, object]) -> None:
         turn = self._prompt_turn
         if turn is None or request not in turn.requests:
@@ -624,10 +636,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             turn.record_stop(reason, projection)
             turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
             self._replay(turn, projection, transcript)
-
-    def _observe_transcript_inputs(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
-        for key in observe_inputs(transcript.rows, transcript.fresh, (*turn.keys, *self._adopted)):
-            self._ack_input(turn, key)
 
     def _ack_input(self, turn: PromptTurn, key: str) -> None:
         if self._ledger.phase(key) is InputPhase.IN_CONTEXT:
@@ -692,9 +700,12 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 return
             transport.observe_children()
             if self._session_id is not None:
-                _ = await asyncio.to_thread(self._subagents.read_transcript, self._session_id)
+                transcript = await asyncio.to_thread(
+                    self._subagents.read_transcript, self._session_id
+                )
                 if self._transport is not transport or not self._ledger.accepts(generation):
                     return
+                self._observe_compaction(transcript)
             self._watch_output()
             turn = self._prompt_turn
             if turn is not None:
@@ -720,44 +731,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if self._background.tick(foreground_active=turn is not None):
             self._recycle_when_idle = True
             self._recycle_idle_peer()
-
-    async def _ack_adopted(self, transport: AgyTransport) -> None:
-        try:
-            trajectory = await transport.trajectory(conversation_id=self._session_id)
-        except (OSError, RuntimeError):
-            return
-        keys = self._adopted.intersection(trajectory.client_message_ids())
-        if self._live_transport() is not transport or not keys:
-            return
-        turn = self._active
-        turn_id = turn.turn_id if turn is not None else self._mint_turn_id()
-        for key in keys:
-            self._apply(self._ledger.in_context(key, turn_id))
-        self._adopted.difference_update(keys)
-
-    def _observe_parent_activity(
-        self, turn: PromptTurn, rows: list[dict[str, object]] | None
-    ) -> None:
-        resolved = self._subagents.observe_parent(
-            turn,
-            rows,
-            self._session_id,
-            self._emit_parent_tool,
-            limit=self.config.max_buffered_events,
-            on_command=self._background.observe_launched_command,
-            on_command_done=self._background.observe_completed_command,
-        )
-        for row_index, notice in resolved:
-            self._background.on_wakeup(turn.ticket.turn_id)
-            self._background.observe_notice(notice.sender, notice.prompt, row_index=row_index)
-
-    def _emit_parent_tool(self, event: BridgeEvent) -> None:
-        self._emit(event)
-        if isinstance(event, ToolUse | ToolResult):
-            self._background.observe_tool(event, include_schedules=False)
-
-    def _track_schedule(self, event: ToolUse | ToolResult) -> None:
-        self._background.observe_tool(event)
 
     def background_work(self) -> BackgroundWork:
         return BackgroundWork() if self._closed else BackgroundWork(self._background.pending())
