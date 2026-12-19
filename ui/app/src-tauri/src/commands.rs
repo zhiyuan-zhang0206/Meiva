@@ -58,8 +58,8 @@ impl AppConfig {
     }
 }
 
-/// Preserve desktop's existing arbitrary-address behavior while Android's
-/// onboarding field identifies a cluster and therefore normalizes its ports.
+/// Preserve desktop's arbitrary-address behavior while Android's onboarding
+/// field identifies a cluster and therefore normalizes its ports.
 fn entry_url_for_save(raw: &str) -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
@@ -72,8 +72,8 @@ fn entry_url_for_save(raw: &str) -> Result<String, String> {
     }
 }
 
-/// Match the entry-address compatibility boundary for the optional gateway
-/// override: Android normalizes onboarding input; desktop keeps prior values.
+/// Apply the same normalization rule to the optional gateway override:
+/// Android normalizes onboarding input; desktop keeps the entered value.
 fn gateway_url_for_save(raw: &str) -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
@@ -466,18 +466,18 @@ mod tests {
 
     #[cfg(not(target_os = "android"))]
     #[test]
-    fn desktop_keeps_legacy_custom_entry_and_gateway_addresses() {
+    fn desktop_keeps_custom_entry_and_gateway_addresses() {
         assert_eq!(
             entry_url_for_save("http://worktree.local:3100/api"),
             Ok("http://worktree.local:3100/api".to_string())
         );
         assert_eq!(
-            entry_url_for_save("http://worktree.local:8000"),
-            Ok("http://worktree.local:8000".to_string())
+            entry_url_for_save("http://worktree.local:8280"),
+            Ok("http://worktree.local:8280".to_string())
         );
         assert_eq!(
-            gateway_url_for_save("http://worktree.local:3000/api"),
-            Ok("http://worktree.local:3000/api".to_string())
+            gateway_url_for_save("http://worktree.local:8443/api"),
+            Ok("http://worktree.local:8443/api".to_string())
         );
     }
 }

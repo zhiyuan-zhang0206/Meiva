@@ -288,12 +288,12 @@
       }
 
       // Mirrors Rust normalize_entry_address: an http address without a port gets
-      // the single-origin port 18280; https keeps its default port; others are kept.
+      // the single-origin port 8280; https keeps its default port; others are kept.
       function normalizedEntryUrl(raw) {
         const address = raw.trim();
         const withScheme = address.includes("://") ? address : `http://${address}`;
         const url = new URL(withScheme);
-        if (!url.port && url.protocol === "http:") url.port = "18280";
+        if (!url.port && url.protocol === "http:") url.port = "8280";
         return url.toString();
       }
 
