@@ -2,9 +2,9 @@
 //!
 //! The app renders no product UI of its own: it loads the cluster's console
 //! over the network and adds only what a browser tab cannot give it — tray
-//! residency and auto-login on desktop, Keystore-backed auto-login on Android,
-//! and an update path on both. Everything the user actually looks at is served
-//! by `ui/web` behind the gate.
+//! residency and auto-login on desktop, Keystore-backed auto-login and local
+//! notifications on Android, and an update path on both. Everything the user
+//! actually looks at is served by `ui/web` behind the gate.
 
 #[cfg(target_os = "android")]
 mod android;
@@ -15,6 +15,9 @@ mod commands;
 mod desktop;
 mod endpoint_candidates;
 mod external;
+#[cfg(target_os = "macos")]
+mod macos_notify;
+mod notify;
 mod settings;
 mod state;
 #[cfg(any(target_os = "android", test))]
@@ -48,10 +51,13 @@ pub fn run() {
             None,
         ));
 
+    let builder = builder.plugin(tauri_plugin_notification::init());
+
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(android::secret_plugin())
         .plugin(android::cookie_plugin())
+        .plugin(android::click_plugin())
         .plugin(update_android::plugin());
 
     builder
@@ -61,6 +67,8 @@ pub fn run() {
             commands::app_save_settings,
             commands::app_retry_entry,
             commands::app_open_settings,
+            commands::app_notify,
+            commands::app_take_pending_click,
             commands::app_update_info,
             commands::app_check_update,
             commands::app_install_update,
@@ -76,6 +84,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 desktop::setup_tray(handle)?;
+                desktop::setup_notifications(handle);
                 desktop::check_for_updates(handle.clone(), false);
             }
 

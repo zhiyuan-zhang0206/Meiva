@@ -149,11 +149,6 @@ def test_does_not_declare_a_foreground_service(patched: ET.Element) -> None:
     assert "android.permission.FOREGROUND_SERVICE_SPECIAL_USE" not in names
 
 
-def test_does_not_request_notification_permission(patched: ET.Element) -> None:
-    names = {_attr(e, "name") for e in patched.findall("uses-permission")}
-    assert "android.permission.POST_NOTIFICATIONS" not in names
-
-
 def test_points_the_application_at_the_network_security_config(patched: ET.Element) -> None:
     application = patched.find("application")
     assert application is not None

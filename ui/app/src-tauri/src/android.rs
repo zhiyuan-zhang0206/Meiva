@@ -1,7 +1,13 @@
-//! Android specifics: native plugins.
+//! Android specifics: native plugins and notification permission.
+//!
+//! Notifications on Android are raised only when an actual agent notification
+//! event arrives (or is caught up on resume/reconnect), never as a permanent
+//! foreground-service status bar item.
 
 use tauri::plugin::{Builder as PluginBuilder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
+
+use crate::notify::{notification_id, NotifyMode};
 
 /// Java package the overlay installs the plugin class into. Must match
 /// `identifier` in `tauri.conf.json`, which is what the Android project's
@@ -11,11 +17,14 @@ const SECRET_PLUGIN_CLASS: &str = "MeivaSecretPlugin";
 const SECRET_PLUGIN_NAME: &str = "meivasecret";
 const COOKIE_PLUGIN_CLASS: &str = "MeivaCookiePlugin";
 const COOKIE_PLUGIN_NAME: &str = "meivacookie";
+const CLICK_PLUGIN_CLASS: &str = "MeivaClickPlugin";
+const CLICK_PLUGIN_NAME: &str = "meivaclick";
 
 /// `run_mobile_plugin` must never be called on the Android main thread: the
 /// JNI round-trip is serviced by the main looper, so a main-thread call
 /// deadlocks waiting for the response it prevents. All command wrappers below
-/// use the async API.
+/// use the async API, and notification's synchronous public API runs on the
+/// blocking executor for the same reason.
 
 /// Managed handle to the Keystore plugin. A missing handle is never treated as
 /// an empty secret when saving: storing a credential must fail closed.
@@ -26,6 +35,11 @@ struct SecretPlugin<R: Runtime>(PluginHandle<R>);
 /// must fail native login rather than silently losing its session cookie.
 #[derive(Clone)]
 struct CookiePlugin<R: Runtime>(PluginHandle<R>);
+
+/// Managed handle to the notification-click mailbox. A missing overlay means
+/// the app continues without notification deep-link capture.
+#[derive(Clone)]
+struct ClickPlugin<R: Runtime>(PluginHandle<R>);
 
 #[derive(serde::Deserialize)]
 struct StoredSecret {
@@ -60,6 +74,44 @@ pub fn cookie_plugin<R: Runtime>() -> TauriPlugin<R> {
             Ok(())
         })
         .build()
+}
+
+/// Register the Kotlin notification-click plugin.
+pub fn click_plugin<R: Runtime>() -> TauriPlugin<R> {
+    PluginBuilder::new(CLICK_PLUGIN_NAME)
+        .setup(|app, api| {
+            match api.register_android_plugin(PLUGIN_PACKAGE, CLICK_PLUGIN_CLASS) {
+                Ok(handle) => {
+                    app.manage(ClickPlugin(handle));
+                }
+                // A missing class means the Android overlay was not applied.
+                // The app still starts; it simply cannot capture click taps.
+                Err(err) => log::error!("notification-click plugin unavailable: {err}"),
+            }
+            Ok(())
+        })
+        .build()
+}
+
+/// Consume the pending notification click, if the Android overlay is present.
+pub async fn take_pending_click<R: Runtime>(app: &AppHandle<R>) -> Option<bool> {
+    let Some(plugin) = app
+        .try_state::<ClickPlugin<R>>()
+        .map(|plugin| plugin.0.clone())
+    else {
+        return None;
+    };
+    // See the Android main-thread rule above: never use run_mobile_plugin here.
+    match plugin
+        .run_mobile_plugin_async::<serde_json::Value>("takePendingClick", serde_json::json!({}))
+        .await
+    {
+        Ok(result) => result.get("pending").and_then(serde_json::Value::as_bool),
+        Err(err) => {
+            log::error!("could not consume notification click: {err}");
+            None
+        }
+    }
 }
 
 /// Store the access token after a successful native login only.
@@ -141,12 +193,113 @@ pub async fn clear_secret_async<R: Runtime>(app: &AppHandle<R>) -> Result<(), St
         .map_err(|_| "could not clear the access token".to_string())
 }
 
-/// Startup wiring: prime the Keystore token cache asynchronously.
+/// Ask for Android notification permission without blocking the main looper.
+pub async fn request_notification_permission_async<R: Runtime>(app: AppHandle<R>) {
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_notification::NotificationExt;
+
+        let notifier = app.notification();
+        match notifier.permission_state() {
+            Ok(tauri_plugin_notification::PermissionState::Granted) => Ok(()),
+            // Notification's public API is synchronous and calls
+            // run_mobile_plugin internally, so this must stay off the main thread.
+            _ => notifier
+                .request_permission()
+                .map(|_| ())
+                .map_err(|err| err.to_string()),
+        }
+    })
+    .await;
+    match result {
+        Ok(Err(err)) => log::warn!("notification permission request failed: {err}"),
+        Err(err) => log::error!("notification permission task failed: {err}"),
+        Ok(Ok(())) => {}
+    }
+}
+
+/// Channel for a silent content update: low importance, so a replacement posts with no sound and
+/// no heads-up banner. The plugin's default channel is the one that sounds.
+const QUIET_CHANNEL: &str = "meiva_updates";
+
+fn ensure_quiet_channel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    use tauri_plugin_notification::{Channel, Importance, NotificationExt};
+
+    app.notification()
+        .create_channel(
+            Channel::builder(QUIET_CHANNEL, "Updates")
+                .description("Newer output from an agent you were already told about")
+                .importance(Importance::Low)
+                .build(),
+        )
+        .map_err(|err| err.to_string())
+}
+
+/// Render one notification on Android without synchronously invoking its plugin.
+///
+/// The notification id is derived from the tag, so the plugin (which cancels and re-posts a
+/// visible notification of the same id) replaces the shown one. Re-posting alone would sound
+/// again, so a replace goes through the quiet channel, and only when that notification is still
+/// on screen: one the user swiped away is not brought back. A retract removes it by id.
+pub async fn show_notification<R: Runtime>(
+    app: AppHandle<R>,
+    mode: NotifyMode,
+    tag: &str,
+    title: String,
+    body: String,
+) {
+    let id = notification_id(tag);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_notification::NotificationExt;
+
+        // The notification plugin's calls all use run_mobile_plugin internally.
+        let notifier = app.notification();
+        match mode {
+            NotifyMode::Retract => notifier
+                .remove_active(vec![id])
+                .map_err(|err| err.to_string()),
+            NotifyMode::Alert => notifier
+                .builder()
+                .id(id)
+                .title(&title)
+                .body(&body)
+                .show()
+                .map_err(|err| err.to_string()),
+            NotifyMode::Replace => {
+                let shown = notifier.active().map_err(|err| err.to_string())?;
+                if !shown.iter().any(|item| item.id() == id) {
+                    return Ok(());
+                }
+                ensure_quiet_channel(&app)?;
+                notifier
+                    .builder()
+                    .id(id)
+                    .channel_id(QUIET_CHANNEL)
+                    .title(&title)
+                    .body(&body)
+                    .show()
+                    .map_err(|err| err.to_string())
+            }
+        }
+    })
+    .await;
+    match result {
+        Ok(Err(err)) => log::error!("could not show a notification: {err}"),
+        Err(err) => log::error!("notification task failed: {err}"),
+        Ok(Ok(())) => {}
+    }
+}
+
+/// Startup wiring: restore the persisted notification permission choice. Fresh
+/// installs default it off, so onboarding happens first.
 pub fn setup<R: Runtime>(app: &AppHandle<R>) {
+    let settings = app.state::<crate::state::AppState>().settings();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         // Prime the cache asynchronously. Window startup uses the same loader
         // before it attempts auto-login, so no main-thread JNI call is needed.
         let _ = load_stored_secret(&handle).await;
+        if settings.notifications {
+            request_notification_permission_async(handle.clone()).await;
+        }
     });
 }

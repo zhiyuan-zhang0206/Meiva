@@ -16,7 +16,10 @@ ET.register_namespace("android", ANDROID_NS)
 #: tauri.conf.json, and hard-coded in the Kotlin sources' `package` line.
 PACKAGE = "com.meiva.app"
 
-PERMISSIONS = ("android.permission.REQUEST_INSTALL_PACKAGES",)
+PERMISSIONS = (
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.REQUEST_INSTALL_PACKAGES",
+)
 
 _GRADLE_SIGNING_MARKER = "// Meiva release signing overlay."
 
