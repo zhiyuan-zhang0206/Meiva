@@ -32,6 +32,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
     prepare_managed_birth,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
+    LifecycleAccess,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
 )
@@ -114,6 +117,7 @@ def capability_bridge(
     birth_service: ManagedBirthService | None = None,
     agent_calls: AgentPeerCalls | None = None,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
+    lifecycle: LifecycleAccess | None = None,
 ) -> HostExternalMcpBridge:
     db = ensure_host_db(state_dir)
     return HostExternalMcpBridge(
@@ -133,6 +137,7 @@ def capability_bridge(
         birth_service=birth_service,
         agent_calls=agent_calls,
         send_schedule_message=send_schedule_message,
+        lifecycle=LifecycleAccess() if lifecycle is None else lifecycle,
     )
 
 

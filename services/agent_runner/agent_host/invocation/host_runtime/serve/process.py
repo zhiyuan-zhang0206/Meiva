@@ -31,6 +31,7 @@ from ...host_turn_types import SenderLookup
 from ...provider.host_turn import HostHarnessConfig
 from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
+from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import API_KEY_ENV, semantic_memory
 from ..capabilities.peer import HostDeliverFn
 from ..capabilities.schedule_engine import (
@@ -283,6 +284,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         nonce = process.read_nonce
         watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None else None
         shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
+        lifecycle = LifecycleAccess(shells=shells)
         sdk = await _start_sdk(
             serving,
             process,
@@ -290,7 +292,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             home,
             provisioned.aliases,
             delivery,
-            shells,
         )
         harness = await open_runtime_harnesses(
             runtime,
@@ -351,6 +352,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             quiesce,
             watch,
             shells,
+            lifecycle,
             usage,
             attached_inbox,
             attached_status,
@@ -414,6 +416,7 @@ async def _run_live_services(
     quiesce: QuiesceGate,
     watch: LiveChatWatch | None,
     shells: HostShells,
+    lifecycle: LifecycleAccess,
     usage: HostUsageServices,
     attached_inbox: AttachedInbox,
     attached_status: AttachedRunStatusReader,
@@ -475,7 +478,7 @@ async def _run_live_services(
             provider_roster,
             worker_identities,
             live_status,
-            sdk,
+            lifecycle,
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
@@ -532,6 +535,7 @@ async def _run_live_services(
             ),
             attached_status=attached_status,
             send_schedule_message=HostScheduleSink(writes, delivery).from_node,
+            lifecycle=lifecycle,
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         _bind_external_services(
@@ -575,7 +579,7 @@ async def _run_live_services(
             runtime=runtime_route(harness, provider_roster, worker_identities),
             attached_run_status=attached_status.read_current,
         )
-        sdk.timeline.reader = local_routes.read_self_timeline
+        lifecycle.timeline = local_routes.read_self_timeline
         operator_activity = OperatorActivity(
             writes,
             provider_roster,
@@ -703,7 +707,6 @@ async def _start_sdk(
     home: Path,
     aliases: LegacyAgentAliases | None,
     delivery: AgentMessageDelivery | None,
-    shells: HostShells,
 ) -> HostSDKServer:
     authority = HostSDKServer(
         host_sdk_socket_path(home, serving),
@@ -712,7 +715,6 @@ async def _start_sdk(
         writes,
         delivery,
         aliases,
-        shells=shells,
     )
     return await serving.enter_async_context(serve_host_sdk(authority, euid=process.euid))
 
