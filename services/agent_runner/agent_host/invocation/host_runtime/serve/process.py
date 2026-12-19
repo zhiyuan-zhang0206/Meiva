@@ -219,7 +219,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
         # Any Agent, external identity or machine schedule of a cluster member may reach an
-        # Agent hosted here; the peer route has already checked the cluster token and membership.
+        # Agent hosted here; the peer route has already checked the cluster token and that the
+        # sender is a known cluster host.
         return agent in active and (principal in known or principal.value.startswith(_PEERS))
 
     known_hosts = frozenset({config.node, *(() if config.peer is None else config.peer.endpoints)})

@@ -268,7 +268,7 @@ async def test_host_deliver_admits_only_members_for_agents_this_node_hosts(
     for outsider in ("mba", "evil", "mini"):
         status, body, _ = await route.handler(_raw_envelope(sender_node=outsider))
         assert status == 403, outsider
-        assert b"active cluster member" in body
+        assert b"known cluster host" in body
 
     status, _, _ = await route.handler(_raw_envelope(sender_principal="rogue:user"))
     assert status == 403

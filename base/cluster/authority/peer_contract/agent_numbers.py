@@ -71,7 +71,9 @@ class AgentNumberStore:
             ).fetchone
         )
         if row != (namespace,):
-            raise PeerContractError("The durable Agent number slot does not match membership")
+            raise PeerContractError(
+                "The durable Agent number namespace does not match the configured Agent numbering"
+            )
 
     def reserve(
         self,

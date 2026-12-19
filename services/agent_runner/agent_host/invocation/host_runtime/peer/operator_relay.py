@@ -117,11 +117,9 @@ class OperatorReplyVerificationError(PeerContractError):
 
 
 # meiva:note
-# The authorization of an operator action applied on `local` for a call that entered the cluster
-# on `ingress` (the local node itself for a local caller): `local` still hosts the Agent writably.
-def placement_scope(ingress: str, local: str) -> HostScopeCheck:
-    del ingress
-
+# The authorization of an operator action applied on `local` (the local node itself for a local
+# caller): `local` still hosts the Agent writably in its registry.
+def local_host_scope(local: str) -> HostScopeCheck:
     def authorize(state: AuthorityState) -> None:
         if not state.writable or state.host_node != local:
             raise NotCurrentHostError("operator placement changed during authorization")
@@ -164,8 +162,8 @@ class OperatorRelay:
     def _is_known_host(self, node: str) -> bool:
         return self.writes.is_known_host(node)
 
-    def _member_scope(self, ingress: str) -> HostScopeCheck:
-        return placement_scope(ingress, self.writes.node.local_node)
+    def _local_scope(self) -> HostScopeCheck:
+        return local_host_scope(self.writes.node.local_node)
 
     def _hosted_here(self, agent: UUID) -> bool:
         return agent in self.local_agents()
@@ -228,7 +226,7 @@ class OperatorRelay:
         if not any(p.host_node == local for p in placements):
             return _PLACEMENT_CHANGED
         try:
-            return await self.apply(action, agent, raw, self._member_scope(local))
+            return await self.apply(action, agent, raw, self._local_scope())
         except NotCurrentHostError:
             return _PLACEMENT_CHANGED
 
@@ -491,7 +489,7 @@ class OperatorRelay:
             return await self.activity(
                 route.agent,
                 live_operations(),
-                self._member_scope(self.writes.node.local_node),
+                self._local_scope(),
                 include_schedules=True,
                 include_workers=True,
             )
@@ -531,9 +529,7 @@ class OperatorRelay:
             return _PEER_REFUSED
         try:
             routes = self._listed(await self._local_routes(), request.focus)
-            rows = await asyncio.gather(
-                *(self._peer_row(route, request.ingress) for route in routes)
-            )
+            rows = await asyncio.gather(*(self._peer_row(route) for route in routes))
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
         reply = PeerRosterReply[LiveOperatorAgent](
@@ -543,12 +539,12 @@ class OperatorRelay:
             return _UNAVAILABLE
         return 200, reply, _JSON_CONTENT
 
-    async def _peer_row(self, route: AgentRoute, ingress: str) -> LiveOperatorAgent | None:
+    async def _peer_row(self, route: AgentRoute) -> LiveOperatorAgent | None:
         try:
             return await self.activity(
                 route.agent,
                 live_operations(),
-                self._member_scope(ingress),
+                self._local_scope(),
                 include_schedules=True,
                 include_workers=True,
             )
@@ -575,7 +571,7 @@ class OperatorRelay:
             call.action,
             call.agent,
             canonical_json(dict[str, object](call.values)),
-            self._member_scope(call.ingress),
+            self._local_scope(),
         )
         try:
             values = _JSON_OBJECT.validate_json(body)

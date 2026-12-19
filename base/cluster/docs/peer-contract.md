@@ -64,7 +64,9 @@ An imported Agent keeps its pinned migration receipt (`migration-receipt.json`,
 verifies the pinned file SHA-256, the receipt `agent_uuid`, the receipt `owner`
 equal to this local node, and the committed scope. A blocked-history receipt
 (`blocked-history-receipt.json`) carries the same scope fields without
-`origin_sha256` and is pinned by `blocked_history_receipt_sha256`.
+`origin_sha256` and is pinned by `blocked_history_receipt_sha256`. Moving an
+imported Agent to another host therefore requires reissuing its receipts for the
+destination host, outside the repository.
 
 ## Deploy wire
 

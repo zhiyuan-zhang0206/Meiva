@@ -35,7 +35,7 @@ class HostDeliverEnvelope(BaseModel):
     """One delivery from a cluster member to an Agent this node hosts.
 
     The peer listener has already checked the cluster token; this node checks that `sender_node`
-    is another active member and that it hosts `target_agent` itself.
+    is another known cluster host and that it hosts `target_agent` itself.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -71,7 +71,7 @@ def _handle_host_deliver_sync(
     except ValueError:
         return 400, _error_json("invalid target_agent UUID"), _JSON
     if not _sender_is_member(writes, env.sender_node, local_node=local_node):
-        return 403, _error_json("host-deliver sender is not another active cluster member"), _JSON
+        return 403, _error_json("host-deliver sender is not another known cluster host"), _JSON
     try:
         place = writes.read_route_snapshot(target_uuid)
     except NotCurrentHostError:

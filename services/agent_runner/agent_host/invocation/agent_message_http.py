@@ -138,7 +138,11 @@ def agent_message_peer_route(
         try:
             packet = _decode(raw)
             if not await asyncio.to_thread(_admit_member, delivery, packet):
-                return 403, b'{"error":"agent message sender is not another active member"}', _JSON
+                return (
+                    403,
+                    b'{"error":"agent message sender is not another known cluster host"}',
+                    _JSON,
+                )
             if agent_call is not None and (
                 packet.action == agent_call[0]
                 if isinstance(agent_call[0], str)

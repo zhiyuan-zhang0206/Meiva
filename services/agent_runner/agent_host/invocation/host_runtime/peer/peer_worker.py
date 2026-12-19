@@ -91,9 +91,6 @@ async def start_peer_worker(
     if peer is None:
         return None
     endpoints = {node: peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
-    for node in endpoints:
-        if not writes.is_known_host(node):
-            raise ValueError(f"peer endpoint {node!r} is not a configured cluster host")
     client = await serving.enter_async_context(
         httpx.AsyncClient(timeout=timeout_s, trust_env=False)
     )

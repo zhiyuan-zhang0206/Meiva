@@ -54,8 +54,13 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.lifecycle.instance import take_instance_lock
 from services.agent_runner.host_deploy import (
+    DEPLOY_ACTIVATE_PATH,
+    DEPLOY_BUNDLE_PATH,
     DEPLOY_PREPARE_PATH,
+    DEPLOY_STATUS_PATH,
+    DeployActionRequest,
     DeployPrepareRequest,
+    LocalDeployConfig,
     PeerDeployService,
     ReleaseAnnouncement,
     build_deploy_route_table,
@@ -424,6 +429,118 @@ async def test_node_config_deploy_and_peer_listener_routes(
                 content=prep.model_dump_json().encode(),
             )
             assert resp.status_code == 403
+    finally:
+        stop.set()
+        with suppress(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5.0)
+
+
+async def test_deploy_routes_require_the_cluster_bearer_token(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+    port = unused_tcp_port_factory()
+    deploy_cfg = LocalDeployConfig(
+        python_bin=tmp_path / "python",
+        uv_bin=tmp_path / "uv",
+        host_label="io.meiva.host.mini",
+    )
+    svc = PeerDeployService(
+        host_home=tmp_path,
+        config_path=tmp_path / "node.json",
+        user_home=tmp_path,
+        local_node="mini",
+        port=18281,
+        uid=501,
+        deploy_config=deploy_cfg,
+        clock=lambda: now,
+    )
+    routes = tuple(
+        StreamPeerRoute(path, handler, limit)
+        for path, handler, limit in build_deploy_route_table(svc)
+    )
+    announcement = ReleaseAnnouncement(
+        release_id="rel-auth-check",
+        commit_sha="b" * 40,
+        bundle_sha256="c" * 64,
+        bundle_bytes=12,
+        source_node="air",
+    )
+    requests = {
+        DEPLOY_BUNDLE_PATH: DeployActionRequest(
+            target_node="mini", action="bundle", release_id="rel-auth-check"
+        )
+        .model_dump_json()
+        .encode(),
+        DEPLOY_PREPARE_PATH: DeployPrepareRequest(announcement=announcement)
+        .model_dump_json()
+        .encode(),
+        DEPLOY_ACTIVATE_PATH: DeployActionRequest(
+            target_node="mini", action="activate", release_id="rel-auth-check"
+        )
+        .model_dump_json()
+        .encode(),
+        DEPLOY_STATUS_PATH: DeployActionRequest(
+            target_node="mini", action="status", release_id="rel-auth-check"
+        )
+        .model_dump_json()
+        .encode(),
+    }
+    stop = asyncio.Event()
+    task = asyncio.create_task(
+        serve_peer_listener(
+            _peer_config(port, tmp_path),
+            tmp_path,
+            LoadedCommit(source_root=tmp_path, sha="a" * 40),
+            stop,
+            routes,
+            poll_s=0.05,
+            cluster_token_digest=_TOKEN_DIGEST,
+        )
+    )
+    try:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+            await _wait_ready(client, port)
+            for path, payload in requests.items():
+                no_token = await client.post(f"http://127.0.0.1:{port}{path}", content=payload)
+                assert no_token.status_code == 401
+                wrong_token = await client.post(
+                    f"http://127.0.0.1:{port}{path}",
+                    headers={"Authorization": "Bearer wrong-token-0123456789abcdef0123456789"},
+                    content=payload,
+                )
+                assert wrong_token.status_code == 401
+
+            for path, action, wrong_action in (
+                (DEPLOY_BUNDLE_PATH, "bundle", "activate"),
+                (DEPLOY_ACTIVATE_PATH, "activate", "status"),
+                (DEPLOY_STATUS_PATH, "status", "activate"),
+            ):
+                wrong_target = DeployActionRequest.model_validate(
+                    {"target_node": "air", "action": action, "release_id": "rel-auth-check"}
+                )
+                target_resp = await client.post(
+                    f"http://127.0.0.1:{port}{path}",
+                    headers=_AUTH,
+                    content=wrong_target.model_dump_json().encode(),
+                )
+                assert target_resp.status_code == 403
+                wrong_action_req = DeployActionRequest.model_validate(
+                    {"target_node": "mini", "action": wrong_action, "release_id": "rel-auth-check"}
+                )
+                action_resp = await client.post(
+                    f"http://127.0.0.1:{port}{path}",
+                    headers=_AUTH,
+                    content=wrong_action_req.model_dump_json().encode(),
+                )
+                assert action_resp.status_code == 400
+
+            malformed_prepare = await client.post(
+                f"http://127.0.0.1:{port}{DEPLOY_PREPARE_PATH}",
+                headers=_AUTH,
+                content=b"{}",
+            )
+            assert malformed_prepare.status_code == 400
     finally:
         stop.set()
         with suppress(asyncio.CancelledError):

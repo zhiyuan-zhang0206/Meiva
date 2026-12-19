@@ -80,10 +80,9 @@ class AgentMessagePacket:
     """One request or reply on the Agent message peer route.
 
     The packet is not signed. The peer listener requires the cluster token, the receiving route
-    requires `sender` to be another active member of the signed membership, and the audience
-    checks locally that it hosts the addressed Agent. `agent` is the source Agent of a request and
-    the target Agent of a reply; a node's own request (`inbox.accept-node`) has no source Agent
-    and names its target.
+    requires `sender` to be another known cluster host, and the audience checks locally that it
+    hosts the addressed Agent. `agent` is the source Agent of a request and the target Agent of a
+    reply; a node's own request (`inbox.accept-node`) has no source Agent and names its target.
     """
 
     sender: str

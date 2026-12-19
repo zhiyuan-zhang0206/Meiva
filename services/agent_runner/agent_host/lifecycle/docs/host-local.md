@@ -385,8 +385,9 @@ For an offline import, place its reviewed reconciled receipt at
 \`state/agents/<agent>/migration-receipt.json\` within the Node home. Use a private
 regular file owned by the service account and pin its SHA-256 as
 \`migration_receipt_sha256\` in the local Agent configuration. The history reader
-checks the receipt against its pinned SHA-256, Agent UUID, owner and scope.
-Keep the receipt and pin with the Agent when provisioning the next host.
+checks the receipt against its pinned SHA-256, Agent UUID, owner equal to this local Node, and
+scope. Moving an imported Agent to another host requires reissuing its migration receipt (and
+any blocked-history receipt) for that host, outside the repository; do not copy the old receipt.
 
 The local \`/host-local/history\` POST accepts \`agent\`, an optional decimal
 string \`after_id\` and an optional integer \`limit\`. It returns the imported
@@ -403,8 +404,8 @@ and continues with the exclusive `before_id` and `next_before_id` cursors.
 An input carries the operator source class only when its saved principal matches
 this cluster's operator authority. The operator can stop that one running turn. The host records the
 request before signaling the live execution and checks the Agent scope and
-inbox receipt. A request for a queued or unknown turn returns 404. A transferred
-or frozen host refuses the request.
+inbox receipt. A request for a queued or unknown turn returns 404. A host whose
+registry does not name this node as the Agent's active host refuses the request.
 
 A repeated stop request reports the same durable flag and the current status.
 A verified completed result wins a race with the stop. Otherwise the turn
@@ -472,9 +473,12 @@ For an execution-blocked import, keep the original migration receipt and its
 `inactive_blocked` status. Configure `activate: false`, the existing migration
 receipt digest, the legacy Agent alias, and a separate
 `blocked_history_receipt_sha256` for the private `blocked-history-receipt.json`
-in that Agent's staged directory. The node serves this profile only from an
-inactive, local generation-zero `ORIGIN`. This follows the same authenticated
-Node history API. The archive appears outside the execution roster.
+in that Agent's staged directory. The node serves this profile for an inactive
+local Agent: its registry `host_node` is this node, its configuration pins both
+receipts and the legacy alias table, and the pinned receipts verify against the
+committed scope, this node as `owner`, and the Agent directory. This follows the
+same authenticated Node history API. The archive appears outside the execution
+roster.
 
 The separate version-1 receipt contains `agent_uuid`, `alias`, `owner`,
 `scope_sha256`, `migration_receipt_sha256`, and `publication_facts`; it does not
@@ -668,8 +672,8 @@ adds no operator relay or execution authority.
 
 The gateway answers `404` for an Agent only when every peer answered the directory
 lookup and none hosts it; when a peer did not answer it reports `503`, because the
-Agent may live there. The destination refuses a request whose ingress is not an
-active member, or names the destination itself, with `403`.
+Agent may live there. The destination refuses a request whose ingress is not another
+known cluster host, or names the destination itself, with `403`.
 
 Provisioning: every fleet host holds the same cluster token at its configured
 `peer.cluster_token_file` (mode `0600`); nothing prints, logs or reports it, and the fleet

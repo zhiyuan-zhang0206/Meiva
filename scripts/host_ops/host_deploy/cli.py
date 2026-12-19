@@ -144,7 +144,7 @@ def _register_fleet_command(
         "--controller-home",
         type=Path,
         default=None,
-        help="Controller host home providing host.json/node-key.hex/deploy-artifacts for peer deploy.",
+        help="Controller host home providing host.json/deploy-artifacts for peer deploy.",
     )
     _ = fleet.add_argument("--dry-run", action="store_true", default=False)
     # Set on the detached child that runs the rollout; see `_detach_fleet`.

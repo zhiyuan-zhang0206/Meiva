@@ -6,7 +6,7 @@
 # - an Agent another node hosts is relayed to its host by `forward` (the operator relay, which
 #   finds the host in the peer directory and refreshes it once on `not_home`);
 # - a local Agent (its registry `host_node` is this node) is served here, authorized the way the
-#   scoped route authorizes it (`placement_scope`).
+#   scoped route authorizes it (`local_host_scope`).
 #
 # Any action `apply` serves can be routed this way.
 
@@ -18,7 +18,7 @@ from uuid import UUID
 from base.agents.incarnation.identity import parse_agent_uuid
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
-from ...peer.operator_relay import NOT_HOSTED_HERE, ApplyOperator, placement_scope
+from ...peer.operator_relay import NOT_HOSTED_HERE, ApplyOperator, local_host_scope
 from ...peer.operator_wire import OperatorAction
 from ..operator_contracts import OperatorAgentTarget, operator_json
 
@@ -58,5 +58,5 @@ class CurrentPlacement:
             action,
             agent,
             raw,
-            placement_scope(local, local),
+            local_host_scope(local),
         )

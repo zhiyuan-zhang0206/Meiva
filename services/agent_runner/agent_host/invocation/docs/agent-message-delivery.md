@@ -73,7 +73,7 @@ interruption intent in its own `host.db`. No Agent of the calling node is borrow
 as a source.
 
 A missing host, an interrupted connection, a refusal, a malformed response, or a
-frozen host leaves the entry pending, and the sender forgets the directory
+unavailable host leaves the entry pending, and the sender forgets the directory
 entry for that target so the next dispatch looks it up again. Retrying the same
 operation after a lost reply returns the stored inbox receipt, including after
 the target moved to another node with its Agent database.

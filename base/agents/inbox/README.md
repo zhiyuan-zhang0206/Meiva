@@ -60,12 +60,12 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
   guarantees that: its outbox freezes the target agent when it first records the key, and every retry
   goes to that same target. The receiver rejects a request for any other agent (`WrongTargetError`).
 - **Host facts**: the writer reads `HostFacts` inside the write transaction and runs
-  `require_inbound_authority` before any receipt lookup. The facts contain the agent this database holds, the placement
-  status and whether the principal is authorized for the agent. A
-  `RELINQUISHED` source raises `NotCurrentHostError` (redirect, no replay, no write). A `FROZEN` agent
-  raises `AgentFrozenError` and neither inserts nor replays. An unauthorized principal raises
-  `PrincipalNotAuthorizedError`. A new host after a transfer is `ACTIVE` and holds the
-  receipts that moved with the snapshot.
+  `require_inbound_authority` before any receipt lookup. The facts contain the agent this database
+  holds, its effective authority status and whether the principal is authorized for the agent.
+  The status is `ACTIVE` only when the host registry names this node as the agent's `host_node`
+  and marks the agent active; any other status raises `NotCurrentHostError` (re-route, no replay,
+  no write). A request for another agent raises `WrongTargetError`. An unauthorized principal
+  raises `PrincipalNotAuthorizedError`.
 - **Agent identity**: an RFC 9562 UUIDv7 validated by the incarnation identity contract.
 - **Wake order**: commit, then wake, then answer. A replay wakes again, so a crash between an
   earlier commit and its wake cannot strand the inbound.
