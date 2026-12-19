@@ -328,17 +328,17 @@ def set_running(conn: Connection, inbound: HostInboundFact) -> HostTurnRecord:
 
 
 # domain-owner-ok: agent_publications stores this prefix; renaming it re-publishes replies
-_REPLY_PUBLICATION_DOMAIN = "meiva.owner-turn.reply.v1"
+REPLY_PUBLICATION_DOMAIN = "meiva.owner-turn.reply.v1"
 
 
 def publication_key(record: HostTurnRecord) -> bytes:
     return sha256(
-        _REPLY_PUBLICATION_DOMAIN.encode() + b"\0" + bytes.fromhex(record.inbox_operation_id)
+        REPLY_PUBLICATION_DOMAIN.encode() + b"\0" + bytes.fromhex(record.inbox_operation_id)
     ).digest()
 
 
 def publication_source_key(record: HostTurnRecord) -> str:
-    return f"{_REPLY_PUBLICATION_DOMAIN}:{record.inbox_operation_id}"
+    return f"{REPLY_PUBLICATION_DOMAIN}:{record.inbox_operation_id}"
 
 
 def has_published_reply(conn: Connection, fact: HostInboundFact) -> bool:

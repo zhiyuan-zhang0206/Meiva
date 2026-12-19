@@ -1,4 +1,4 @@
-exports = ["cli_turns.py", "commit.py", "execution.py", "recovery.py", "replay.py", "usage_rows.py"]
+exports = ["cli_turns.py", "commit.py", "execution.py", "projection_store.py", "recovery.py", "replay.py", "usage_rows.py"]
 
 [uses]
 "commit.py" = ["recovery.py"]

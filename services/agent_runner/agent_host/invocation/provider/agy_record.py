@@ -27,7 +27,9 @@ from base.lm.harness.antigravity.transcript.input_store import (
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.session.evidence.model import Indeterminate
 from base.lm.harness.session.evidence.record import RecordRow, file_signature, jsonl_rows
-from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from base.lm.harness.session.transcript.record_file import (
+    MAX_BLOCK_BYTES,
+)
 
 from .work_record import project_work_record
 
@@ -165,7 +167,7 @@ def _body(prompt: RecordRow, reply: RecordRow) -> str:
     return text.strip()
 
 
-def _ledger(path: Path) -> Ledger:
+def agy_input_ledger(path: Path) -> Ledger:
     ledger_path = inputs_path(path)
     if (
         ledger_path.resolve(strict=True) != ledger_path
@@ -175,7 +177,7 @@ def _ledger(path: Path) -> Ledger:
     return load_ledger(ledger_path, max_bytes=MAX_BLOCK_BYTES)
 
 
-def _sent(ledger: Ledger, input_key: str) -> SentInput:
+def agy_sent_input(ledger: Ledger, input_key: str) -> SentInput:
     matches = [entry for entry in ledger.sent if entry.key == input_key]
     if len(matches) != 1 or input_key in ledger.dropped:
         raise AgyHostRecordError("Antigravity has no unique current input journal entry")
@@ -192,8 +194,8 @@ def prove_agy_host_turn(
     input_keys: tuple[str, ...] = (),
 ) -> AgyHostRecord:
     path = agy_host_record_path(home, session_id)
-    ledger = _ledger(path)
-    sent = _sent(ledger, input_key)
+    ledger = agy_input_ledger(path)
+    sent = agy_sent_input(ledger, input_key)
     start, input_digest = witness.input_row
     offsets = tuple(offset for offset, _digest in witness.planner_rows)
     if witness.input_key != input_key or start < sent.min_offset or not offsets:
@@ -237,7 +239,7 @@ def _verify_steered_rows(
 ) -> None:
     native = {start + row.offset: row for row in rows}
     for key, offset, digest in witness.steered_rows:
-        entry = _sent(ledger, key)
+        entry = agy_sent_input(ledger, key)
         row = native[offset]
         if (
             offset < entry.min_offset
@@ -333,7 +335,7 @@ def read_agy_input_timestamp(home: Path, evidence: AgyHostRecord, input_key: str
     )
     offsets = (evidence.start, *evidence.steered_offsets)
     for row in rows:
-        if evidence.start + row.offset in offsets and _has_current_bound_input(
+        if evidence.start + row.offset in offsets and has_agy_current_bound_input(
             path, evidence.start + row.offset, row, input_key
         ):
             raw = row.fields.get("created_at")
@@ -357,7 +359,7 @@ def read_agy_reply_with_work(
         evidence.planner_offsets,
         evidence.steered_offsets,
     )
-    if not _has_current_bound_input(path, evidence.start, prompt, input_key):
+    if not has_agy_current_bound_input(path, evidence.start, prompt, input_key):
         return None
     attributed = frozenset(row.offset for row in planners)
     bound = replace(prompt, fields={**prompt.fields, ROW_KEY: input_key})
@@ -453,10 +455,10 @@ def _planner_blocks(planners: Sequence[RecordRow]) -> tuple[str, ...]:
     )
 
 
-def _has_current_bound_input(path: Path, start: int, prompt: RecordRow, key: str) -> bool:
+def has_agy_current_bound_input(path: Path, start: int, prompt: RecordRow, key: str) -> bool:
     try:
-        ledger = _ledger(path)
-        sent = _sent(ledger, key)
+        ledger = agy_input_ledger(path)
+        sent = agy_sent_input(ledger, key)
     except (OSError, ValueError, AgyHostRecordError):
         return False
     refs = [bound for bound in ledger.bound_entries() if bound.key == key]

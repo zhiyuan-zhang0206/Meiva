@@ -81,6 +81,7 @@ class HumanInput(Entry):
     text: str
     joined_running_turn: bool = False
     origin: HumanOrigin | None = None
+    merged_wire_ids: tuple[str, ...] = ()
 
     @property
     def absorbed_report(self) -> bool:
