@@ -35,8 +35,6 @@ from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     CheckpointSeal,
-    RuntimeIncarnation,
-    StaleIncarnationError,
 )
 
 
@@ -45,9 +43,8 @@ class SQLiteCheckpointAccess:
     thread_id: str
     read: Callable[[], AbstractContextManager[Connection]]
     write: Callable[[], AbstractContextManager[Connection]]
-    require_original_writer: Callable[[Connection], None]
+    require_write_transaction: Callable[[Connection], None]
     settle: Callable[[Connection, str, CheckpointSeal], None] | None = None
-    original_incarnation: RuntimeIncarnation | None = None
 
 
 class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
@@ -65,16 +62,8 @@ class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
     def _check_scope(self, config: RunnableConfig) -> tuple[str, str | None]:
         thread, namespace, checkpoint_id = checkpoint_coordinates(config)
         if thread != self._access.thread_id:
-            raise StaleIncarnationError(
-                "Meiva Harness checkpoint belongs to a different admitted thread"
-            )
+            raise ValueError("Meiva Harness checkpoint belongs to a different thread")
         return namespace, checkpoint_id
-
-    def _check_writer(self, config: RunnableConfig) -> None:
-        if checkpoint_incarnation(config) != self._access.original_incarnation:
-            raise StaleIncarnationError(
-                "Meiva Harness checkpoint writer differs from original admission"
-            )
 
     def get_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
         _ = self._check_scope(config)
@@ -130,7 +119,6 @@ class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
         input_writes: Sequence[FinalWrites],
     ) -> RunnableConfig:
         namespace, parent = self._check_scope(config)
-        self._check_writer(config)
         incumbent = checkpoint_incarnation(config)
         seal = meiva_harness_checkpoint_seal(checkpoint, new_versions, incumbent)
         if (
@@ -138,15 +126,13 @@ class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
             and checkpoint["channel_values"].get(MEIVA_HARNESS_CHECKPOINT_CHANNEL) is not None
             and seal is None
         ):
-            raise StaleIncarnationError(
-                "Meiva Harness checkpoint evidence has no original admission"
-            )
+            raise ValueError("Meiva Harness checkpoint evidence has no process identity")
         if seal is not None:
             if namespace:
                 raise ValueError("Meiva Harness checkpoint seals require the root namespace")
             metadata = meiva_harness_checkpoint_metadata(metadata, seal.model_dump(mode="json"))
         with self._access.write() as conn:
-            self._access.require_original_writer(conn)
+            self._access.require_write_transaction(conn)
             store = SQLiteCheckpointStore(conn, self._codec)
             saved, replay = store.write_checkpoint(config, checkpoint, metadata, new_versions)
             for batch in input_writes:
@@ -180,7 +166,6 @@ class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
         task_path: str = "",
     ) -> None:
         namespace, parent = self._check_scope(config)
-        self._check_writer(config)
         staged = final_checkpoint_writes(config)
         if (
             staged is not None
@@ -212,7 +197,7 @@ class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
         pending: tuple[str, str] | None,
     ) -> bool:
         with self._access.write() as conn:
-            self._access.require_original_writer(conn)
+            self._access.require_write_transaction(conn)
             store = SQLiteCheckpointStore(conn, self._codec)
             if pending is not None and not store.has_checkpoint((self._access.thread_id, *pending)):
                 return False

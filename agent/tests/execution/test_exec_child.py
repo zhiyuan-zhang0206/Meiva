@@ -72,7 +72,6 @@ def spawn_real_child(
             context=desc,
             timeout_s=timeout_s,
             state=state,
-            incarnation=None,
             launch=exec_launch(config_overlay),
         )
     with live_host_control() as stdin:

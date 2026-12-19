@@ -7,10 +7,9 @@ own local stall stop. Nothing durable lives here: the stop receipt rides the fin
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
-from uuid import UUID
 
 from agent.runtime.meiva_harness_contract import MeivaHarnessStopAuthority
 from base.agents.messages.inbound import InterruptReason
@@ -23,16 +22,13 @@ from base.native_process.turn_identity import MeivaHarnessTurn
 @dataclass(slots=True)
 class LocalStopAuthority:
     agent_id: int
-    generation: UUID
-    lease_id: UUID
-    admission_at: datetime
+    started_at: datetime
     clock: Clock
     _next_command_id: int = 1
     _pending: StopRequest | None = None
     _current: MeivaHarnessTurn | None = None
     _turn: int = 0
     _interrupted: bool = False
-    _receipts: list[StopReceipt] = field(default_factory=list)
 
     @property
     def authority(self) -> MeivaHarnessStopAuthority:
@@ -60,14 +56,10 @@ class LocalStopAuthority:
         request = StopRequest(
             command_id=self._next_command_id,
             kind=kind,
+            turn=turn,
             reason=reason,
             source=source,
-            lease_id=self.lease_id,
-            generation=self.generation,
-            turn=turn,
-            scope="foreground",
             deadline=self.clock.now() + timedelta(seconds=timeout),
-            admission_at=self.admission_at,
         )
         self._next_command_id += 1
         return request
@@ -77,11 +69,9 @@ class LocalStopAuthority:
             return self._current
         current = MeivaHarnessTurn(
             self.agent_id,
-            self.lease_id,
             turn,
             self._poll_stop,
-            started_at=self.admission_at,
-            generation=self.generation,
+            started_at=self.started_at,
         )
         self._current = current
         self._turn = turn
@@ -108,9 +98,7 @@ class LocalStopAuthority:
             timeout,
         )
 
-    async def _seal_unwound(self, receipt: StopReceipt, first: StopRequest | None) -> None:
-        del first
-        self._receipts.append(receipt)
+    async def _seal_unwound(self, receipt: StopReceipt) -> None:
         if receipt.state == "stopped" and receipt.request.kind in ("interrupt", "stall"):
             self._interrupted = True
 

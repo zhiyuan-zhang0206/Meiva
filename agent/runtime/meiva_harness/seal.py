@@ -9,7 +9,6 @@ from base.native_process.runtime_incarnation import (
     CheckpointSeal,
     RowDisposition,
     RuntimeIncarnation,
-    StopTarget,
 )
 
 MEIVA_HARNESS_TIMELINE_TURN = "__meiva_harness_timeline_turn"
@@ -90,22 +89,15 @@ def meiva_harness_checkpoint_seal(
     new_versions: ChannelVersions,
     incarnation: RuntimeIncarnation | None,
 ) -> CheckpointSeal | None:
-    lease = incarnation.write_lease if incarnation is not None else None
-    if (
-        lease is None
-        or lease.harness != "meiva"
-        or MEIVA_HARNESS_CHECKPOINT_CHANNEL not in new_versions
-    ):
+    if incarnation is None or MEIVA_HARNESS_CHECKPOINT_CHANNEL not in new_versions:
         return None
     value = checkpoint["channel_values"].get(MEIVA_HARNESS_CHECKPOINT_CHANNEL)
     if value is None:
         return None
     seal = CheckpointSeal.model_validate(value)
-    if incarnation is None or (seal.agent_id, seal.lease_id) != (incarnation.agent_id, lease.id):
-        raise ValueError("Meiva Harness checkpoint targets a different admitted writer")
-    target = StopTarget(incarnation.generation, lease.id, seal.turn)
-    if any(not target.matches_turn(receipt.request.target) for receipt in seal.stop_receipts):
+    _ = incarnation.require_agent(seal.agent_id)
+    if any(receipt.request.turn != seal.turn for receipt in seal.stop_receipts):
         raise ValueError("Meiva Harness checkpoint includes a stop receipt for another turn")
-    if seal.first_stop is not None and not target.matches_turn(seal.first_stop.target):
+    if seal.first_stop is not None and seal.first_stop.turn != seal.turn:
         raise ValueError("Meiva Harness checkpoint first stop targets another turn")
     return seal

@@ -322,7 +322,6 @@ def _request_context(
     return replace(
         MeivaContext.from_description(
             request.context,
-            original_incarnation=request.incarnation,
             clients=context.clients,
             machine=context.require_machine(),
             environ=os.environ,

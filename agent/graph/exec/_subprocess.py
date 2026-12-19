@@ -209,7 +209,6 @@ def _write_request_failure(
             context=context.describe(),
             timeout_s=timeout,
             state=state,
-            incarnation=context.original_incarnation,
             launch=launch,
             execution_identity=execution_identity,
         )

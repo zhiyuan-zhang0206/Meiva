@@ -9,7 +9,7 @@ import contextlib
 import json
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Literal, TypeGuard
@@ -21,7 +21,6 @@ from agent.execution.result_kind import RESULT_KINDS, ResultKind
 from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.fields import (
-    int_field,
     optional_bool_field,
     optional_float_field,
     optional_int_field,
@@ -33,7 +32,6 @@ from base.host.boundary.fields import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log import logger
-from base.native_process.runtime_incarnation import RuntimeIncarnation, RuntimeWriteLease
 
 REQUEST_VERSION = 2
 RESULT_VERSION = 1
@@ -105,7 +103,6 @@ class RequestPayload:
     timeout_s: float
     state: dict[str, object] | None
     launch: ExecLaunch
-    incarnation: RuntimeIncarnation | None = None
     state_raw: tuple[str, bytes] | None = None
     execution_identity: ExecutionIdentity | None = None
 
@@ -203,7 +200,6 @@ def write_request(
     context: Mapping[str, object],
     timeout_s: float,
     state: Mapping[str, object] | None,
-    incarnation: RuntimeIncarnation | None,
     launch: ExecLaunch,
     execution_identity: ExecutionIdentity | None = None,
 ) -> None:
@@ -217,20 +213,6 @@ def write_request(
         "timeout_s": timeout_s,
         "launch": launch.to_envelope(),
     }
-    if incarnation is not None:
-        if agent_id is None:
-            raise RuntimeError("an exec incarnation needs an agent id")
-        incarnation.require_agent(agent_id)
-        identity: dict[str, object] = {
-            "generation": str(incarnation.generation),
-            "owner": str(incarnation.owner),
-        }
-        if incarnation.write_lease is not None:
-            identity["write_lease"] = {
-                **asdict(incarnation.write_lease),
-                "id": str(incarnation.write_lease.id),
-            }
-        envelope["incarnation"] = identity
     if execution_identity is not None:
         envelope["execution_uid"] = str(execution_identity.uid)
         issued_at = execution_identity.issued_at
@@ -242,20 +224,6 @@ def write_request(
         envelope["state_b64"] = base64.b64encode(blob).decode("ascii")
     _write_json(path, envelope)
     _log_envelope_transfer("request", "write", path, started_at)
-
-
-def _read_write_lease(identity: dict[str, object]) -> RuntimeWriteLease | None:
-    raw = optional_object_field(identity, "write_lease")
-    if raw is None:
-        return None
-    return RuntimeWriteLease(
-        id=UUID(str_field(raw, "id")),
-        machine=str_field(raw, "machine"),
-        harness=str_field(raw, "harness"),
-        epoch=optional_int_field(raw, "epoch"),
-        session_id=optional_str_field(raw, "session_id"),
-        activation_version=int_field(raw, "activation_version"),
-    )
 
 
 # meiva:note
@@ -288,17 +256,6 @@ def read_request_deferring_report(path: Path) -> tuple[RequestPayload, Callable[
             f"exec request envelope names agent {envelope_agent_id!r} but its context acts as "
             f"{acting_agent_id!r}"
         )
-    identity = optional_object_field(envelope, "incarnation")
-    incarnation = None
-    if identity is not None:
-        if envelope_agent_id is None:
-            raise ValueError("exec incarnation requires an agent id")
-        incarnation = RuntimeIncarnation(
-            envelope_agent_id,
-            UUID(str_field(identity, "generation")),
-            UUID(str_field(identity, "owner")),
-            _read_write_lease(identity),
-        )
     execution_uid = optional_str_field(envelope, "execution_uid")
     execution_issued_at = optional_str_field(envelope, "execution_issued_at")
     payload = RequestPayload(
@@ -307,7 +264,6 @@ def read_request_deferring_report(path: Path) -> tuple[RequestPayload, Callable[
         timeout_s=_float_field(envelope, "timeout_s"),
         state=None,
         launch=ExecLaunch.from_envelope(launch),
-        incarnation=incarnation,
         state_raw=state_raw,
         execution_identity=(
             ExecutionIdentity(

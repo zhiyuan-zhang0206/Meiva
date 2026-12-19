@@ -318,12 +318,6 @@ class MeivaContext:
     hosted_resources: HostedTurnResources | None = None
     """The actual turn's domains and late completions, shared by copied contexts."""
 
-    def require_original_incarnation(self, agent_id: int) -> RuntimeIncarnation:
-        """Require an explicit original admission for an owned Meiva Harness operation."""
-        if self.original_incarnation is None:
-            raise RuntimeError("this MeivaContext carries no original RuntimeIncarnation")
-        return self.original_incarnation.require_agent(agent_id)
-
     # meiva:note
     # Which turn engine this run executes on. A context that names none runs the built-in
     # loop: the eval driver, the exec child and every test build one without saying so, and
@@ -371,15 +365,13 @@ class MeivaContext:
         clients: ClientSet,
         machine: MachineIdentityReader,
         environ: Mapping[str, str],
-        original_incarnation: RuntimeIncarnation | None = None,
     ) -> Self:
-        """Rebuild identity with clients and original admission supplied by the child's root."""
+        """Rebuild identity with clients and machine supplied by the child's root."""
         identity = description["identity"]
         if not is_object_dict(identity):
             raise TypeError(f"context description identity must be an object: {identity!r}")
         return cls(
             identity=AgentIdentity.from_description(identity),
-            original_incarnation=original_incarnation,
             clients=clients,
             machine=machine,
             environ=environ,

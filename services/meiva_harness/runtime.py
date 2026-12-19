@@ -35,7 +35,6 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.incarnation.host_capability_wire import BornAncestor
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.questions.model import OpenQuestion
-from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -43,12 +42,10 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.native_process.runtime_incarnation import (
-    HOSTED_WRITE_ACTIVATION_VERSION,
     MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     CheckpointSeal,
     RowDisposition,
     RuntimeIncarnation,
-    RuntimeWriteLease,
 )
 from base.native_process.stop_timing import (
     CANCEL_UNWIND_TIMEOUT_S,
@@ -199,16 +196,8 @@ class HarnessRuntime:
         self._final: tuple[str, CheckpointSeal, tuple[str, ...]] | None = None
         self._incarnation = RuntimeIncarnation(
             spec.thread_id,
-            stop_authority.generation,
             new_uuid(rng),
-            RuntimeWriteLease(
-                stop_authority.lease_id,
-                spec.node,
-                Harness.MEIVA.value,
-                None,
-                None,
-                HOSTED_WRITE_ACTIVATION_VERSION,
-            ),
+            new_uuid(rng),
         )
 
     def _read(self) -> AbstractContextManager[Connection]:
@@ -219,7 +208,7 @@ class HarnessRuntime:
             self._spec.database, darwin=self._spec.darwin, timeout_s=_SQLITE_TIMEOUT_S
         )
 
-    def _require_writer(self, conn: Connection) -> None:
+    def _require_write_transaction(self, conn: Connection) -> None:
         if not conn.in_transaction:
             raise RuntimeError("Meiva harness checkpoint requires a write transaction")
 
@@ -347,9 +336,8 @@ class HarnessRuntime:
                 str(spec.thread_id),
                 self._read,
                 self._write,
-                self._require_writer,
+                self._require_write_transaction,
                 self._settle,
-                self._incarnation,
             )
         )
         ctx = self._context(scope)

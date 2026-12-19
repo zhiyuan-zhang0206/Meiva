@@ -140,7 +140,6 @@ def test_request_envelope_round_trip(tmp_path: Path) -> None:
         context=_context_description(7),
         timeout_s=300.0,
         state=state,
-        incarnation=None,
         launch=exec_launch(),
     )
     payload, _ = read_request_deferring_report(path)
@@ -165,7 +164,6 @@ def test_request_envelope_transfers_emit_size_and_serialize_time(
         context=_context_description(7),
         timeout_s=1.0,
         state=_make_state_dump(),
-        incarnation=None,
         launch=exec_launch(),
     )
     _, report = read_request_deferring_report(path)
@@ -190,7 +188,6 @@ def test_request_envelope_without_state(tmp_path: Path) -> None:
         context=_context_description(None),
         timeout_s=0.0,
         state=None,
-        incarnation=None,
         launch=exec_launch(),
     )
     payload, _ = read_request_deferring_report(path)
@@ -210,7 +207,6 @@ def test_request_envelope_carries_the_launch_block(tmp_path: Path) -> None:
         context=_context_description(7),
         timeout_s=1.0,
         state=None,
-        incarnation=None,
         launch=launch,
     )
     assert read_request_deferring_report(path)[0].launch == launch
@@ -224,7 +220,6 @@ def test_request_envelope_without_a_launch_block_is_refused(tmp_path: Path) -> N
         context=_context_description(7),
         timeout_s=1.0,
         state=None,
-        incarnation=None,
         launch=exec_launch(),
     )
     raw = _load_json(path.read_text(encoding="utf-8"))
@@ -242,7 +237,6 @@ def test_request_envelope_rejects_version_drift(tmp_path: Path) -> None:
         context=_context_description(7),
         timeout_s=1.0,
         state=None,
-        incarnation=None,
         launch=exec_launch(),
     )
     raw = _load_json(path.read_text(encoding="utf-8"))
@@ -324,7 +318,6 @@ def test_envelope_files_are_owner_only(tmp_path: Path) -> None:
         context=_context_description(7),
         timeout_s=1.0,
         state=None,
-        incarnation=None,
         launch=exec_launch(),
     )
     result = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=2))
@@ -397,7 +390,6 @@ def test_failed_envelope_write_leaves_nothing_at_the_destination(tmp_path: Path)
             context=_context_description(7),
             timeout_s=1.0,
             state=None,
-            incarnation=None,
             launch=exec_launch(),
         )
 
@@ -416,7 +408,6 @@ def test_envelope_write_commits_the_full_bytes_and_a_second_write_replaces_them(
         context=_context_description(7),
         timeout_s=1.0,
         state=None,
-        incarnation=None,
         launch=exec_launch(),
     )
     first = path.read_text(encoding="utf-8")
@@ -427,7 +418,6 @@ def test_envelope_write_commits_the_full_bytes_and_a_second_write_replaces_them(
         context=_context_description(7),
         timeout_s=2.0,
         state=None,
-        incarnation=None,
         launch=exec_launch(),
     )
 
@@ -464,7 +454,6 @@ def test_size_ceiling_enforced(tmp_path: Path) -> None:
         context=_context_description(7),
         timeout_s=1.0,
         state=None,
-        incarnation=None,
         launch=exec_launch(),
     )
     path.write_bytes(b"x" * (MAX_ENVELOPE_BYTES + 1))

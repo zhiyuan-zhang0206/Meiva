@@ -151,11 +151,7 @@ class MeivaRuntimeSession:
                     result.get(MEIVA_HARNESS_CHECKPOINT_CHANNEL) if not callable(result) else None
                 )
                 seal = CheckpointSeal.model_validate(raw_seal) if raw_seal is not None else None
-                incarnation = self._ctx.original_incarnation
-                generation = incarnation.generation if incarnation is not None else None
-                submission.observation = MeivaHarnessObservation(
-                    submission.sequence, generation, seal
-                )
+                submission.observation = MeivaHarnessObservation(submission.sequence, seal)
                 yield submission.observation
         finally:
             self._reader = False

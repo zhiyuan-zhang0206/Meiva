@@ -14,7 +14,7 @@ from base.native_process.turn_identity import (
 )
 
 
-def test_copied_context_keeps_original_admission_and_cleanup_scope() -> None:
+def test_copied_context_keeps_process_identity_and_cleanup_scope() -> None:
     incarnation = RuntimeIncarnation(17, uuid4(), uuid4())
     resources = HostedTurnResources()
     context = MeivaContext(
@@ -23,12 +23,8 @@ def test_copied_context_keeps_original_admission_and_cleanup_scope() -> None:
         hosted_resources=resources,
     )
     copied = replace(context)
-    assert copied.require_original_incarnation(17) is incarnation
+    assert copied.original_incarnation is incarnation
     assert copied.hosted_resources is resources
-    with pytest.raises(RuntimeError, match="different agent"):
-        copied.require_original_incarnation(18)
-    with pytest.raises(RuntimeError, match="no original RuntimeIncarnation"):
-        MeivaContext(identity=AgentIdentity(17, True)).require_original_incarnation(17)
 
 
 async def test_late_failure_is_kept_without_cancelling_other_turns(

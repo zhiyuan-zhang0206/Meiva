@@ -42,7 +42,6 @@ def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[s
         context=context.describe(),
         timeout_s=30,
         state={"messages": [], "halted": False},
-        incarnation=None,
         launch=exec_launch(),
     )
     env = os.environ | {

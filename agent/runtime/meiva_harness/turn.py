@@ -31,8 +31,7 @@ async def bind_meiva_harness_turn(
     stops: MeivaHarnessStopAuthority | None,
 ) -> tuple[RunnableConfig, dict[str, object]]:
     incarnation = ctx.original_incarnation
-    lease = incarnation.write_lease if incarnation is not None else None
-    if ctx.harness is not Harness.MEIVA or incarnation is None or lease is None:
+    if ctx.harness is not Harness.MEIVA or incarnation is None:
         return config, input_update
     if stops is None:
         raise RuntimeError("the Host must supply the admitted Meiva Harness stop authority")
@@ -74,7 +73,7 @@ async def request_stalled_meiva_harness_stop(
         return turn.active_stop
     if turn.deliver_stop(request):
         return request
-    await stops.seal_unwound(StopReceipt(request=request, state="target_gone"), None)
+    await stops.seal_unwound(StopReceipt(request=request, state="target_gone"))
     return turn.active_stop
 
 
@@ -90,6 +89,5 @@ async def finish_unwound_meiva_harness_stop(
     effective |= any(receipt.request == request for receipt in turn.stop_receipts(final=False))
     turn.settle_stop(request, effective=effective)
     await stops.seal_unwound(
-        StopReceipt(request=request, state="stopped" if effective else "target_gone"),
-        turn.first_stop,
+        StopReceipt(request=request, state="stopped" if effective else "target_gone")
     )

@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from typing import Literal, Never
-from uuid import UUID
 
 from base.log import logger
 from base.native_process.runtime_incarnation import (
@@ -19,7 +18,6 @@ from base.native_process.runtime_incarnation import (
     RowVerdict,
     StopReceipt,
     StopRequest,
-    StopTarget,
 )
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
 
@@ -202,18 +200,14 @@ class MeivaHarnessTurn:
     def __init__(
         self,
         agent_id: int,
-        lease_id: UUID,
         turn: int,
         poll_stop: Callable[[Literal["restart"] | None], Awaitable[StopRequest | None]],
         *,
         started_at: datetime | None = None,
-        generation: UUID | None = None,
     ) -> None:
         self.agent_id = agent_id
-        self.lease_id = lease_id
         self.turn = turn
         self.started_at: datetime | None = started_at
-        self._stop_target = StopTarget(generation, lease_id, turn)
         self.context_version = 0
         self.poll_stop = poll_stop
         self.deliver_stop: Callable[[StopRequest], bool] = self.accept_stop
@@ -238,7 +232,7 @@ class MeivaHarnessTurn:
         return attempts
 
     def accept_stop(self, request: StopRequest) -> bool:
-        if not self._stop_target.matches_turn(request.target):
+        if request.turn != self.turn:
             return False
         if request.command_id in self._effective_stops or self.active_stop is not None:
             return False
@@ -272,7 +266,6 @@ class MeivaHarnessTurn:
         verdicts = self._checkpoint_verdicts(publish_deferrals=publish_deferrals)
         return CheckpointSeal(
             agent_id=self.agent_id,
-            lease_id=self.lease_id,
             turn=self.turn,
             final=final,
             verdicts=verdicts,

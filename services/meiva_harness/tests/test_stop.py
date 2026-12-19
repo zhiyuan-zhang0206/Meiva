@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from uuid import uuid4
 
 import pytest
 
@@ -15,7 +14,7 @@ from services.meiva_harness.stop import LocalStopAuthority
 
 def _authority() -> LocalStopAuthority:
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
-    return LocalStopAuthority(42, uuid4(), uuid4(), datetime(2026, 1, 1, tzinfo=UTC), clock)
+    return LocalStopAuthority(42, datetime(2026, 1, 1, tzinfo=UTC), clock)
 
 
 async def test_interrupt_is_delivered_once_to_the_open_turn() -> None:
@@ -43,7 +42,7 @@ async def test_stall_claim_targets_only_the_active_turn() -> None:
         InterruptReason.SYSTEM,
         "system:stall_guard",
     )
-    assert request.deadline > request.admission_at
+    assert request.deadline > authority.started_at
     with pytest.raises(ValueError, match="active turn"):
         _ = await authority.authority.claim_stall(2, 5.0)
     with pytest.raises(ValueError, match="positive timeout"):

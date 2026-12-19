@@ -34,7 +34,6 @@ def test_child_sigterm_writes_timed_out_envelope(tmp_path: Path) -> None:
         context=exec_context(AGENT_ID).describe(),
         timeout_s=60.0,
         state=None,
-        incarnation=None,
         launch=exec_launch(),
     )
     env = child_env(tmp_path, request_path, result_path)

@@ -1,7 +1,6 @@
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
-from uuid import UUID
 
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import TurnFailureReport
@@ -27,7 +26,6 @@ class StallTiming:
 @dataclass(frozen=True, slots=True)
 class MeivaHarnessObservation:
     sequence: int
-    generation: UUID | None
     seal: CheckpointSeal | None
 
 
@@ -58,7 +56,7 @@ class MeivaHarnessSession(Protocol):
 class MeivaHarnessStopAuthority:
     open_turn: Callable[[int], Awaitable[MeivaHarnessTurn]]
     claim_stall: Callable[[int, float], Awaitable[StopRequest]]
-    seal_unwound: Callable[[StopReceipt, StopRequest | None], Awaitable[None]]
+    seal_unwound: Callable[[StopReceipt], Awaitable[None]]
 
 
 class MeivaHarnessSessionFactory(Protocol):

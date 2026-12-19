@@ -4,6 +4,7 @@ import operator
 import os
 import sqlite3
 from collections.abc import Callable
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Annotated, TypedDict
@@ -15,6 +16,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.channels import DeltaChannel
 from langgraph.checkpoint.base import (
     ChannelVersions,
+    Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
     empty_checkpoint,
@@ -32,6 +34,7 @@ from agent.runtime.meiva_harness.sqlite_checkpoint import (
 )
 from agent.runtime.meiva_harness.sqlite_saver import SQLiteCheckpointAccess, SQLiteMeivaHarnessSaver
 from base.agents.messages.guard import guarded_delta_reducer
+from base.agents.messages.inbound import InterruptReason
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -41,19 +44,14 @@ from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     CheckpointSeal,
     RuntimeIncarnation,
-    RuntimeWriteLease,
-    StaleIncarnationError,
+    StopReceipt,
+    StopRequest,
 )
 
 _THREAD = "7"
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": _THREAD, "checkpoint_ns": ""}}
 _METADATA: CheckpointMetadata = {"source": "loop", "step": 1, "parents": {}}
-_ORIGINAL = RuntimeIncarnation(
-    7,
-    UUID(int=1),
-    UUID(int=2),
-    RuntimeWriteLease(UUID(int=3), "laptop-air", "meiva", 1, None, 1),
-)
+_ORIGINAL = RuntimeIncarnation(7, UUID(int=1), UUID(int=2))
 _SCOPE = AgentAuthorityStore(CLUSTER, AGENT, "laptop-air")
 _CHILD_EXIT = 73
 
@@ -69,7 +67,7 @@ def _setup(database: Path) -> None:
         _ = conn.execute("CREATE TABLE receipt_evidence (turn INTEGER PRIMARY KEY)")
 
 
-def _required_original_writer(conn: sqlite3.Connection) -> None:
+def _require_write_transaction(conn: sqlite3.Connection) -> None:
     _ = _SCOPE.read(conn)
 
 
@@ -77,16 +75,14 @@ def _saver(
     database: Path,
     *,
     settle: Callable[[sqlite3.Connection, str, CheckpointSeal], None] | None = None,
-    incarnation: RuntimeIncarnation | None = None,
 ) -> SQLiteMeivaHarnessSaver:
     return SQLiteMeivaHarnessSaver(
         SQLiteCheckpointAccess(
             _THREAD,
             partial(read_transaction, database, timeout_s=3),
             partial(_write, database),
-            _required_original_writer,
+            _require_write_transaction,
             settle,
-            incarnation,
         )
     )
 
@@ -193,13 +189,11 @@ async def test_checkpoint_receipt_and_staged_pending_writes_roll_back_together(
     database = tmp_path / "agent.db"
     _setup(database)
     graph_config = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
-    saver = _saver(database, settle=_fail_during_settlement, incarnation=_ORIGINAL)
+    saver = _saver(database, settle=_fail_during_settlement)
     first = empty_checkpoint()
-    with pytest.raises(StaleIncarnationError, match="original admission"):
-        _ = await saver.aput(_CONFIG, first, _METADATA, {})
     parent = await saver.aput(graph_config, first, _METADATA, {})
     stage = with_final_checkpoint_writes(parent)
-    seal = CheckpointSeal(agent_id=7, lease_id=UUID(int=3), turn=1, final=True, verdicts=())
+    seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
     value = seal.model_dump(mode="json")
     last = empty_checkpoint()
     last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
@@ -216,7 +210,7 @@ async def test_checkpoint_receipt_and_staged_pending_writes_roll_back_together(
         assert object_of(
             conn.execute("SELECT count() FROM meiva_harness_checkpoint_blobs").fetchone
         ) == (0,)
-    recovered = _saver(database, settle=_record_receipt, incarnation=_ORIGINAL)
+    recovered = _saver(database, settle=_record_receipt)
     expected = await recovered.aput(stage, last, _METADATA, versions)
     assert await recovered.aput(parent, last, _METADATA, versions) == expected
     reloaded = await recovered.aget_tuple(expected)
@@ -240,10 +234,74 @@ async def test_rejected_parent_checkpoint_writer(tmp_path: Path) -> None:
     assert latest is not None and latest.checkpoint["id"] == first["id"]
 
 
+async def test_checkpoint_seal_requires_matching_process_identity(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    _setup(database)
+    saver = _saver(database)
+
+    def checkpoint(agent_id: int) -> Checkpoint:
+        seal = CheckpointSeal(agent_id=agent_id, turn=1, final=False, verdicts=())
+        checkpoint = empty_checkpoint()
+        checkpoint["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = seal.model_dump(
+            mode="json"
+        )
+        return checkpoint
+
+    versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
+    with pytest.raises(ValueError, match="no process identity"):
+        _ = await saver.aput(_CONFIG, checkpoint(7), _METADATA, versions)
+    bound = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
+    with pytest.raises(RuntimeError, match="different agent"):
+        _ = await saver.aput(bound, checkpoint(8), _METADATA, versions)
+
+
+async def test_checkpoint_seal_rejects_a_stop_for_another_turn(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    _setup(database)
+    saver = _saver(database)
+    bound = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
+    request = StopRequest(
+        command_id=1,
+        kind="interrupt",
+        turn=2,
+        reason=InterruptReason.USER,
+        source="user",
+        deadline=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    receipt = StopReceipt(request=request, state="stopped")
+    versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
+
+    def checkpoint(seal: CheckpointSeal) -> Checkpoint:
+        value = empty_checkpoint()
+        value["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = seal.model_dump(mode="json")
+        return value
+
+    with pytest.raises(ValueError, match="another turn"):
+        _ = await saver.aput(
+            bound,
+            checkpoint(
+                CheckpointSeal(
+                    agent_id=7, turn=1, final=False, verdicts=(), stop_receipts=(receipt,)
+                )
+            ),
+            _METADATA,
+            versions,
+        )
+    with pytest.raises(ValueError, match="another turn"):
+        _ = await saver.aput(
+            bound,
+            checkpoint(
+                CheckpointSeal(agent_id=7, turn=1, final=False, verdicts=(), first_stop=request)
+            ),
+            _METADATA,
+            versions,
+        )
+
+
 async def test_early_start_writes_commit_with_their_input_checkpoint(tmp_path: Path) -> None:
     database = tmp_path / "agent.db"
     _setup(database)
-    saver = _saver(database, incarnation=_ORIGINAL)
+    saver = _saver(database)
     source = with_final_checkpoint_writes(bind_checkpoint_incarnation(_CONFIG, _ORIGINAL))
     first = empty_checkpoint()
     target: RunnableConfig = {

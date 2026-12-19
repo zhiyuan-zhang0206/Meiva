@@ -13,7 +13,6 @@ from typing import BinaryIO
 from base.agents.messages.inbound import ClaimedInbound, InboundPeer, InterruptReason
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
-from base.clock.ids import new_uuid
 from base.db.sqlite.write import write_transaction
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
@@ -177,8 +176,7 @@ def _prepare_runtime(
     except (OSError, ValueError) as error:
         frames.send(ErrorFrame(phase="before_accept", detail=f"harness database: {error}"))
         return None
-    generation, lease_id = new_uuid(rng), new_uuid(rng)
-    stop = LocalStopAuthority(spec.thread_id, generation, lease_id, frame.claimed_at, clock)
+    stop = LocalStopAuthority(spec.thread_id, frame.claimed_at, clock)
     pending.stop = stop
     if pending.interrupt_before_start:
         stop.request_interrupt()

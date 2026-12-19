@@ -13,7 +13,6 @@ import itertools
 from collections import deque
 from datetime import UTC, datetime, timedelta
 from typing import Literal
-from uuid import uuid4
 
 from base.agents.messages.inbound import InterruptReason
 from base.native_process.runtime_incarnation import StopKind, StopRequest
@@ -21,18 +20,14 @@ from base.native_process.turn_identity import HostedTurnResources, MeivaHarnessT
 
 __all__ = ["ParkedStops", "ScriptedStops"]
 
-_ADMITTED_AT = datetime(2026, 1, 1, tzinfo=UTC)
+_NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 class ScriptedStops:
     def __init__(self, agent_id: int, *, turn: int = 1) -> None:
-        self.lease_id = uuid4()
-        self.generation = uuid4()
         self._pending: deque[StopRequest] = deque()
         self._ids = itertools.count(1)
-        self.meiva_harness_turn = MeivaHarnessTurn(
-            agent_id, self.lease_id, turn, self.poll, generation=self.generation
-        )
+        self.meiva_harness_turn = MeivaHarnessTurn(agent_id, turn, self.poll)
 
     # meiva:note
     # Stages a stop for the bound turn, or for `turn` when a test needs one aimed elsewhere.
@@ -42,14 +37,10 @@ class ScriptedStops:
         request = StopRequest(
             command_id=next(self._ids),
             kind=kind,
+            turn=self.meiva_harness_turn.turn if turn is None else turn,
             reason=InterruptReason.for_control(kind, source),
             source=source,
-            lease_id=self.lease_id,
-            generation=self.generation,
-            turn=self.meiva_harness_turn.turn if turn is None else turn,
-            scope="foreground",
-            deadline=_ADMITTED_AT + timedelta(minutes=1),
-            admission_at=_ADMITTED_AT,
+            deadline=_NOW + timedelta(minutes=1),
         )
         self._pending.append(request)
         return request
