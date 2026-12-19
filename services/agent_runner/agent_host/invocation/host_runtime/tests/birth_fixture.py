@@ -11,6 +11,7 @@ from uuid import UUID
 
 import httpx
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
@@ -25,6 +26,9 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
     AgentMessagePeerExchange,
     agent_message_peer_route,
+)
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
@@ -74,6 +78,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.host_regi
     HostRegistry,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
     HostTurnInput,
@@ -95,6 +100,35 @@ class _NoWake:
 
 async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
     return None
+
+
+class _FixtureEvidence:
+    def read_reply(self, query: ProjectedTurnQuery) -> str | None:
+        turn = query.turn  # type: ignore[attr-defined]
+        return "reply:" + turn.result.provider_turn_id
+
+    def read_work(
+        self, query: ProjectedTurnQuery
+    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+        del query
+        return None
+
+    def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
+        del query
+        return None
+
+
+def _fixture_projection(
+    writes: HostLocalWrites,
+    resolve: Callable[[UUID, HostTurnResult], Awaitable[str]],
+    now_box: list[datetime],
+) -> ProjectionReader:
+    return ProjectionReader(
+        writes,
+        evidence=lambda _agent, _conn: _FixtureEvidence(),
+        cli_reply=resolve,
+        now=lambda: now_box[0],
+    )
 
 
 async def _unavailable_cascade(_cascade: str) -> AttachedRunStatus:
@@ -384,11 +418,12 @@ async def _start_peer_node(
         turns,
         _peer_nonces(),
         delivery,
-        exchange,
+        exchange=exchange,
         remote_birth=birth.create_remote_child,
         external_birth=birth.create_external_child,
         on_remote_child=on_remote_child,
         read_attached_status=_no_attached_status,
+        projection=_fixture_projection(writes, resolve, now_box),
     )
     workers_peer = OperatorWorkersPeer(name, activity, exchange)
 

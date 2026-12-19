@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, closing, contextmanager
@@ -25,9 +26,11 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentStatus,
     SpawnAgent,
 )
+from base.agents.to_user.delivery.sqlite_store import inline_publications_before
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import AgentRunStatus, AttachedRunStatus
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.status import LiveHostPeerObservation, LiveHostState
 from base.cluster.authority.tests.hosting_fixture import record_hosts
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -461,9 +464,25 @@ def capability_host(
         writes.activate(agent)
     record_hosts(db, "mini", (ROOT, "mini"), (CHILD, "mini"), (GRANDCHILD, "air"))
     peer = RecordedPeer() if peer is None else peer
+
+    async def latest_reply(agent: UUID, authorize: HostScopeCheck) -> str | None:
+        def inline() -> str | None:
+            with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+                conn,
+                _,
+            ):
+                rows = inline_publications_before(conn, MAX_SEQ, 1)
+                return rows[0].content if rows else None
+
+        found = await asyncio.to_thread(inline)
+        if found is not None:
+            return found
+        return await peer.turns.read_latest_reply(agent, authorize=authorize)
+
     access = PeerAccess(
         writes=writes,
         turns=peer.turns,
+        latest_reply=latest_reply,
         births=peer.births,
         delivery=peer.delivery,
         calls=peer.calls,

@@ -6,7 +6,6 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
-from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
@@ -17,25 +16,25 @@ from base.agents.history.live_cursor import TimelineCursor
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, PageAssembly
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
-from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
+from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.messages.quote import host_chat_quote
-from base.agents.to_user.delivery.timeline_row import TimelineRow
 from base.agents.upload_delivery.host_attachments import inbound_attachments
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    ProjectionReader,
+    ResolvedTurnEvidence,
+    entry_status_value,
+    projected_turn_result,
+    wire_turn_status,
+)
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
-)
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    HostTimelineEntry as HostTimelineEntry,
-)
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_timeline_rows,
-    timeline_entries,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
@@ -43,12 +42,13 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
+    ProjectedTurn,
+    ProjectedTurnStatus,
     SenderLookup,
     inbound_content,
 )
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
-    read_cli_turn,
 )
 
 from ..config import ManagedBirthFacts
@@ -149,7 +149,7 @@ def plan_timeline_request(query: OperatorTimelinePage) -> TimelineRequestPlan:
 
 
 def read_timeline_candidates(
-    turns: HostTurnExecutor,
+    reader: ProjectionReader,
     agent: UUID,
     *,
     cursor: int | None,
@@ -157,73 +157,25 @@ def read_timeline_candidates(
     limit: int,
     authorize: HostScopeCheck | None,
     replay_work: bool,
-) -> tuple[HostTimelineEntry | CliTurn, ...]:
+) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
     """Read inbox and CLI-turn candidates for one page in stored sequence order."""
-    if type(limit) is not int or not 0 < limit <= 64:
-        raise ValueError("invalid timeline page size")
-    with turns.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-        conn,
-        _,
-    ):
-        rows = read_timeline_rows(
-            conn,
-            cursor=cursor,
-            descending=descending,
-            limit=limit + 1,
-        )
-        facts = _candidate_facts(conn, agent, rows)
-        entries = timeline_entries(
-            conn,
-            facts,
-            may_replay_work=replay_work and turns.resolve_work_steps is not None,
-        )
-        return _ordered_candidates(conn, rows, entries)
+    return reader.read_candidates(
+        agent,
+        cursor=cursor,
+        descending=descending,
+        limit=limit,
+        authorize=authorize,
+        replay_work=replay_work,
+        lookahead=True,
+    )
 
 
-def _candidate_facts(
-    conn: Connection, agent: UUID, rows: Sequence[TimelineRow]
-) -> list[HostInboundFact]:
-    facts: list[HostInboundFact] = []
-    for row in rows:
-        if row.kind != "inbox":
-            continue
-        if row.inbox_id is None:
-            raise ValueError("Malformed timeline inbox candidate")
-        fact = read_inbound_fact(conn, agent, row.inbox_id)
-        if fact is None:
-            raise ValueError("Timeline inbox candidate disappeared in its snapshot")
-        facts.append(fact)
-    return facts
-
-
-def _ordered_candidates(
-    conn: Connection,
-    rows: Sequence[TimelineRow],
-    entries: Sequence[HostTimelineEntry],
-) -> tuple[HostTimelineEntry | CliTurn, ...]:
-    by_inbox = {entry.fact.receipt.inbox_id: entry for entry in entries}
-    candidates: list[HostTimelineEntry | CliTurn] = []
-    for row in rows:
-        if row.kind == "inbox":
-            if row.inbox_id is None:
-                raise ValueError("Malformed timeline inbox candidate")
-            entry = by_inbox.get(row.inbox_id)
-            if entry is not None:
-                candidates.append(entry)
-            continue
-        if row.publication_id is None:
-            raise ValueError("Malformed timeline CLI turn candidate")
-        turn = read_cli_turn(conn, row.publication_id, timeline_seq=row.seq)
-        if turn is not None:
-            candidates.append(turn)
-    return tuple(candidates)
-
-
-async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -> dict[str, object]:
+async def render_cli_turn(
+    reader: ProjectionReader, agent: UUID, turn: CliTurn
+) -> dict[str, object]:
     reply: str | None = None
-    resolve = turns.resolve_reply
     try:
-        reply = None if resolve is None else await resolve(agent, turn.result) or None
+        reply = await reader.resolve_cli_reply(agent, turn) or None
     except (LookupError, ValueError, OSError, RuntimeError) as error:
         _log.warning("CLI turn reply unavailable for agent %s: %s", agent, type(error).__name__)
     return {
@@ -246,9 +198,9 @@ class RenderedTimeline:
 
 
 async def render_timeline_entries(
-    turns: HostTurnExecutor,
+    reader: ProjectionReader,
     agent: UUID,
-    candidates: Sequence[HostTimelineEntry | CliTurn],
+    candidates: Sequence[ProjectedTimelineEntry | CliTurn],
     operator: OriginPrincipal,
     authorize: HostScopeCheck | None,
     *,
@@ -264,11 +216,11 @@ async def render_timeline_entries(
         if accepted >= limit:
             break
         if isinstance(item, CliTurn):
-            rendered = await render_cli_turn(turns, agent, item)
+            rendered = await render_cli_turn(reader, agent, item)
             check_live_row(LiveCliTurn, rendered)
         else:
             rendered = await render_timeline_entry(
-                turns, agent, item, operator, authorize, sender_lookup=cached_lookup
+                reader, agent, item, operator, authorize, sender_lookup=cached_lookup
             )
             check_live_row(LiveTimelineEntry, rendered)
         size = len(json.dumps(rendered).encode()) + 2 if bounded else 0
@@ -282,46 +234,206 @@ async def render_timeline_entries(
     return RenderedTimeline(page.entries, cursor)
 
 
-async def render_timeline_entry(
-    turns: HostTurnExecutor,
+def _entry_needs_timestamp(
+    item: ProjectedTimelineEntry,
+    projected: ProjectedTurn | None,
+    *,
+    derive: bool,
+    user_chat: bool,
+) -> bool:
+    if projected is None:
+        return False
+    return derive or (user_chat and item.received_at is None)
+
+
+def _entry_needs_reply(projected: ProjectedTurn | None) -> bool:
+    return (
+        projected is not None
+        and projected.status is ProjectedTurnStatus.COMPLETED
+        and projected.publication_id is not None
+    )
+
+
+async def _entry_evidence(
+    reader: ProjectionReader,
     agent: UUID,
-    item: HostTimelineEntry,
+    item: ProjectedTimelineEntry,
+    *,
+    authorize: HostScopeCheck | None,
+    replay_scope: HostScopeCheck | None,
+    user_chat: bool,
+    derive: bool,
+) -> ResolvedTurnEvidence | None:
+    projected = item.projected
+    if projected is None:
+        return None
+    return await reader.resolve_turn(
+        agent,
+        item.fact.receipt.inbox_id,
+        authorize=authorize,
+        replay_work=replay_scope is not None,
+        need_reply=_entry_needs_reply(projected),
+        need_timestamp=_entry_needs_timestamp(item, projected, derive=derive, user_chat=user_chat),
+    )
+
+
+def _filter_private_work(work_steps: tuple[TimelineItem, ...]) -> tuple[TimelineItem, ...]:
+    return tuple(step for step in work_steps if step.kind != "agent_chat" or step.user_facing)
+
+
+def _filter_public_reply_work(
+    work_steps: tuple[TimelineItem, ...],
+) -> tuple[TimelineItem, ...]:
+    return tuple(step for step in work_steps if step.kind != "agent_chat" or not step.user_facing)
+
+
+def _replayed_reply_work(
+    item: ProjectedTimelineEntry,
+    work_steps: tuple[TimelineItem, ...],
+    work: tuple[str | None, tuple[TimelineItem, ...]],
+) -> tuple[tuple[TimelineItem, ...], str | None]:
+    replayed_reply, replayed = work
+    reply = replayed_reply if item.publication_id is not None else None
+    return _merge_work(work_steps, replayed), reply
+
+
+def _entry_work_reply(
+    item: ProjectedTimelineEntry,
+    resolved: ResolvedTurnEvidence | None,
+    *,
+    replay_scope: HostScopeCheck | None,
+    filter_private_work: bool,
+) -> tuple[tuple[TimelineItem, ...], str | None, bool]:
+    work_steps = _filter_private_work(item.work_steps) if filter_private_work else item.work_steps
+    if resolved is None:
+        return work_steps, None, False
+    reply: str | None
+    unavailable = False
+    if replay_scope is not None and resolved.work is not None:
+        work_steps, reply = _replayed_reply_work(item, work_steps, resolved.work)
+        unavailable = item.publication_id is not None and reply is None
+    else:
+        reply = resolved.reply
+        unavailable = resolved.reply_unavailable
+    if (
+        item.projected is not None
+        and item.projected.status is ProjectedTurnStatus.COMPLETED
+        and reply is not None
+    ):
+        work_steps = _filter_public_reply_work(work_steps)
+    return work_steps, reply, unavailable
+
+
+def _turn_response(
+    item: ProjectedTimelineEntry,
+    work_steps: tuple[TimelineItem, ...],
+    reply: str | None,
+    *,
+    unavailable: bool,
+    derive: bool,
+    replayed_input: str | None,
+) -> dict[str, object]:
+    fact, projected, live = item.fact, item.projected, item.live
+    status, failure_reason, failure_detail = wire_turn_status(projected, live)
+    publication_id = item.publication_id
+    active = live is not None and live.status is HostTurnStatus.RUNNING
+    legacy_span = (replayed_input, item.reply_created_at) if derive else None
+    response: dict[str, object] = {
+        "inbox_id": fact.receipt.inbox_id,
+        "inbox_id_decimal": str(fact.receipt.inbox_id),
+        "cancel_requested": False if live is None else live.cancel_requested,
+        "status": status,
+        "result": projected_turn_result(projected, live),
+        "publication_id": publication_id,
+        "publication_id_decimal": None if publication_id is None else str(publication_id),
+        "failure_reason": failure_reason,
+        "failure_detail": failure_detail,
+    }
+    response.update(
+        _work_fields(
+            work_steps,
+            active=active,
+            ended_at=None if item.timing is None else item.timing[1],
+            legacy_span=legacy_span,
+        )
+    )
+    response.update({"reply": reply, **({"reply_unavailable": True} if unavailable else {})})
+    return response
+
+
+async def render_projected_turn(
+    reader: ProjectionReader,
+    agent: UUID,
+    item: ProjectedTimelineEntry,
+    *,
+    authorize: HostScopeCheck | None,
+    replay_scope: HostScopeCheck | None,
+    user_chat: bool,
+    filter_private_work: bool,
+) -> tuple[dict[str, object], str | None]:
+    fact, projected, live = item.fact, item.projected, item.live
+    if projected is None and live is None:
+        return (
+            {
+                "inbox_id": fact.receipt.inbox_id,
+                "inbox_id_decimal": str(fact.receipt.inbox_id),
+                "status": "received",
+                "result": None,
+                "publication_id": None,
+                "failure_reason": None,
+                "reply": None,
+            },
+            None,
+        )
+    status_value = entry_status_value(projected, live)
+    derive = projected is not None and item.timing is None and status_value != "running"
+    resolved = await _entry_evidence(
+        reader,
+        agent,
+        item,
+        authorize=authorize,
+        replay_scope=replay_scope,
+        user_chat=user_chat,
+        derive=derive,
+    )
+    replayed_input = None if resolved is None else resolved.input_timestamp
+    work_steps, reply, unavailable = _entry_work_reply(
+        item,
+        resolved,
+        replay_scope=replay_scope,
+        filter_private_work=filter_private_work,
+    )
+    response = _turn_response(
+        item,
+        work_steps,
+        reply,
+        unavailable=unavailable,
+        derive=derive,
+        replayed_input=replayed_input,
+    )
+    return response, replayed_input
+
+
+async def render_timeline_entry(
+    reader: ProjectionReader,
+    agent: UUID,
+    item: ProjectedTimelineEntry,
     operator: OriginPrincipal,
     authorize: HostScopeCheck | None,
     *,
     sender_lookup: SenderLookup | None = None,
 ) -> dict[str, object]:
-    turn, fact = item.turn, item.fact
+    fact = item.fact
     input_source = "operator" if fact.receipt.principal == operator else "other"
     user_chat = fact.kind == "chat" and input_source == "operator"
-    replayed_input, legacy_span = await _timeline_replay_start(
-        turns, agent, item, authorize, user_chat=user_chat
-    )
-    work_steps = item.work_steps
-    if authorize is None:
-        work_steps = tuple(
-            step for step in work_steps if step.kind != "agent_chat" or step.user_facing
-        )
-    details: dict[str, object] = (
-        {
-            "inbox_id": fact.receipt.inbox_id,
-            "inbox_id_decimal": str(fact.receipt.inbox_id),
-            "status": "received",
-            "result": None,
-            "publication_id": None,
-            "failure_reason": None,
-            "reply": None,
-        }
-        if turn is None
-        else await render_turn(
-            turns,
-            agent,
-            turn,
-            work_steps=work_steps,
-            ended_at=None if item.timing is None else item.timing[1],
-            replay_scope=authorize if item.may_replay_work else None,
-            legacy_span=legacy_span,
-        )
+    details, replayed_input = await render_projected_turn(
+        reader,
+        agent,
+        item,
+        authorize=authorize,
+        replay_scope=authorize if item.may_replay_work else None,
+        user_chat=user_chat,
+        filter_private_work=authorize is None,
     )
     details.update(_timeline_times(item, replayed_input if user_chat else None))
     details.update(_work_timing_fields(item))
@@ -350,7 +462,26 @@ async def render_timeline_entry(
     }
 
 
-def _work_timing_fields(item: HostTimelineEntry) -> dict[str, str]:
+async def render_read_turn(
+    reader: ProjectionReader,
+    agent: UUID,
+    item: ProjectedTimelineEntry,
+    *,
+    authorize: HostScopeCheck | None,
+) -> dict[str, object]:
+    details, _ = await render_projected_turn(
+        reader,
+        agent,
+        item,
+        authorize=authorize,
+        replay_scope=None,
+        user_chat=False,
+        filter_private_work=False,
+    )
+    return details
+
+
+def _work_timing_fields(item: ProjectedTimelineEntry) -> dict[str, str]:
     details: dict[str, str] = {}
     if item.timing is not None:
         started_at, ended_at = item.timing
@@ -374,70 +505,6 @@ def input_metadata_fields(fact: HostInboundFact, *, user_chat: bool) -> dict[str
         if send_id is not None:
             details["browser_send_id"] = send_id
     return details
-
-
-async def render_turn(
-    turns: HostTurnExecutor,
-    agent: UUID,
-    turn: HostTurnRecord,
-    *,
-    work_steps: tuple[TimelineItem, ...] = (),
-    ended_at: str | None = None,
-    replay_scope: HostScopeCheck | None = None,
-    legacy_span: tuple[str | None, str | None] | None = None,
-) -> dict[str, object]:
-    response: dict[str, object] = {
-        "inbox_id": turn.inbox_id,
-        "inbox_id_decimal": str(turn.inbox_id),
-        "cancel_requested": turn.cancel_requested,
-        "status": turn.status.value,
-        "result": None if turn.result is None else turn.result.model_dump(mode="json"),
-        "publication_id": turn.publication_id,
-        "publication_id_decimal": None if turn.publication_id is None else str(turn.publication_id),
-        "failure_reason": turn.failure_reason,
-        "failure_detail": turn.failure_detail,
-    }
-    reply = None
-    unavailable = False
-    restored = (
-        await turns.replay_timeline_work(agent, turn, authorize=replay_scope)
-        if replay_scope is not None
-        else None
-    )
-    if restored is not None:
-        replayed_reply, replayed = restored
-        work_steps = _merge_work(work_steps, replayed)
-        if turn.publication_id is not None:
-            reply = replayed_reply
-    else:
-        reply, unavailable = await _timeline_reply(turns, agent, turn, replay_scope)
-    if turn.status is HostTurnStatus.COMPLETED and reply is not None:
-        work_steps = tuple(
-            step for step in work_steps if step.kind != "agent_chat" or not step.user_facing
-        )
-    response.update(
-        _work_fields(
-            work_steps,
-            active=turn.status is HostTurnStatus.RUNNING,
-            ended_at=ended_at,
-            legacy_span=legacy_span,
-        )
-    )
-    return {**response, "reply": reply, **({"reply_unavailable": True} if unavailable else {})}
-
-
-async def _timeline_reply(
-    turns: HostTurnExecutor, agent: UUID, turn: HostTurnRecord, authorize: HostScopeCheck | None
-) -> tuple[str | None, bool]:
-    if turn.result is None or turn.result.reply_ref is None:
-        return None, False
-    try:
-        return await turns.read_reply(agent, turn.inbox_id, authorize=authorize), False
-    except (LookupError, ValueError, OSError, RuntimeError) as error:
-        _log.warning(
-            "Host reply evidence unavailable for agent %s: %s", agent, type(error).__name__
-        )
-        return None, True
 
 
 def _merge_work(
@@ -598,25 +665,7 @@ async def _input_sender_fields(
     }
 
 
-async def _timeline_replay_start(
-    turns: HostTurnExecutor,
-    agent: UUID,
-    item: HostTimelineEntry,
-    authorize: HostScopeCheck | None,
-    *,
-    user_chat: bool,
-) -> tuple[str | None, tuple[str | None, str | None] | None]:
-    turn = item.turn
-    if turn is None:
-        return None, None
-    derive = item.timing is None and turn.status.value != "running"
-    replayed_input = None
-    if derive or (user_chat and item.received_at is None):
-        replayed_input = await turns.replay_input_timestamp(agent, turn, authorize=authorize)
-    return replayed_input, (replayed_input, item.reply_created_at) if derive else None
-
-
-def _timeline_times(item: HostTimelineEntry, replayed_input: str | None) -> dict[str, str]:
+def _timeline_times(item: ProjectedTimelineEntry, replayed_input: str | None) -> dict[str, str]:
     times = {
         "input_created_at": _utc_iso(item.received_at or replayed_input),
         "reply_created_at": _utc_iso(item.reply_created_at),

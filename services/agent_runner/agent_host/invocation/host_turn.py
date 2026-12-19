@@ -13,8 +13,6 @@ from uuid import UUID
 from loguru import logger
 
 from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
-from base.agents.incarnation.prior_messages import read_latest_prior_reply
-from base.agents.to_user.delivery.timeline_row import publication_timeline_seq
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.lm.harness import HarnessQuotaExhaustedError
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -48,7 +46,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
     latest_completed,
     latest_turn,
-    latest_turn_with_reply,
     read_turn,
     reconciled_outcomes,
     record_cancel_request,
@@ -77,7 +74,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnNotFoundError as HostTurnNotFoundError,
 )
-from services.agent_runner.agent_host.invocation.settlement.cli_turns import latest_cli_turn
 from services.agent_runner.agent_host.invocation.settlement.commit import finish_turn
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
@@ -491,35 +487,6 @@ class HostTurnExecutor:
         if cached is None and reply is not None:
             self._replay_cache.put(key, Replay(reply=reply))
         return reply
-
-    async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
-        def snapshot() -> tuple[HostTurnRecord | HostTurnResult | None, str | None]:
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-                conn,
-                _,
-            ):
-                record = latest_turn_with_reply(conn) if has_turn_schema(conn) else None
-                cli = latest_cli_turn(conn)
-                record_seq = (
-                    None
-                    if record is None or record.publication_id is None
-                    else publication_timeline_seq(conn, record.publication_id)
-                )
-                if record is not None and record.publication_id is not None and record_seq is None:
-                    raise ValueError("Host turn reply has no stored timeline sequence")
-                if cli is not None and cli.timeline_seq > (record_seq or 0):
-                    return cli.result, None
-                if record is not None:
-                    _require_claim_receipt(conn, agent, record)
-                    return record, None
-                return None, read_latest_prior_reply(conn, agent)
-
-        record, prior = await asyncio.to_thread(snapshot)
-        if record is None:
-            return prior
-        reply = await self._reply(agent, record)
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
-            return reply or None
 
     async def replay_input_timestamp(
         self, agent: UUID, turn: HostTurnRecord, *, authorize: HostScopeCheck | None = None

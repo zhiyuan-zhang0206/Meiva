@@ -44,6 +44,9 @@ from services.agent_runner.agent_host.invocation.external.host_commands import (
     read_host_commands,
     wrap_scoped_commands,
 )
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import (
     ClientOwnedError,
     HostLocalWrites,
@@ -105,8 +108,8 @@ from .interactions.timeline_turn import (
     TimelineRequestPlan,
     plan_timeline_request,
     read_timeline_candidates,
+    render_read_turn,
     render_timeline_entries,
-    render_turn,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
 from .peer.agent_label import LabelledAgent, birth_displays, labelled_agent
@@ -190,7 +193,12 @@ class LocalRoutes:
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
     runtime: RouteHandler | None = None
     attached_run_status: ReadRunStatus | None = None
+    projection: ProjectionReader | None = None
     _roster: RosterCache[LabelledAgent] = field(default_factory=RosterCache, init=False)
+
+    @property
+    def projection_reader(self) -> ProjectionReader:
+        return ProjectionReader(self.writes) if self.projection is None else self.projection
 
     def build(
         self,
@@ -508,10 +516,13 @@ class LocalRoutes:
     async def read_turn(self, body: bytes) -> JSONAnswer:
         query = OperatorReadTurn.model_validate_json(body)
         agent = self.require_agent(query.agent)
-        turn = await asyncio.to_thread(self.turns.read, agent, query.inbox_id)
-        if turn is None:
+        reader = self.projection_reader
+        entry = await asyncio.to_thread(
+            reader.read_projected_entry, agent, query.inbox_id, authorize=None
+        )
+        if entry is None:
             return _json(404, {"error": "turn not yet claimed"})
-        response = await render_turn(self.turns, agent, turn)
+        response = await render_read_turn(reader, agent, entry, authorize=None)
         status = 503 if response.get("reply_unavailable") else 200
         return _json(status, response)
 
@@ -611,7 +622,7 @@ class LocalRoutes:
                 limit=query.limit,
                 operator=self.local_principal.value,
                 authorize=authorize,
-                clock=self.turns.now,
+                clock=self.projection_reader.now,
                 read_status=self.attached_run_status,
             )
         except AttachedCursorStaleError:
@@ -643,9 +654,10 @@ class LocalRoutes:
         descending = query.order == "desc"
         cursor_text = query.before if descending else query.after
         cursor = None if cursor_text is None else TimelineCursor.decode(cursor_text).seq
+        reader = self.projection_reader
         candidates = await asyncio.to_thread(
             read_timeline_candidates,
-            self.turns,
+            reader,
             agent,
             cursor=cursor,
             descending=descending,
@@ -654,7 +666,7 @@ class LocalRoutes:
             replay_work=authorize is not None,
         )
         rendered = await render_timeline_entries(
-            self.turns,
+            reader,
             agent,
             candidates,
             self.local_principal,
@@ -672,7 +684,7 @@ class LocalRoutes:
             **prior,
         }
         if query.before_prior_id == "latest" and query.before is None:
-            payload["server_now"] = self.turns.now().astimezone(UTC).isoformat()
+            payload["server_now"] = reader.now().astimezone(UTC).isoformat()
         return _json(200, payload)
 
     async def read_history(self, body: bytes) -> JSONAnswer:

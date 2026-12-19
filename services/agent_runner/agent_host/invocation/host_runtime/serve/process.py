@@ -23,6 +23,7 @@ from services.agent_runner.external_mcp import EventHub
 
 from ...agent_message_delivery import AgentMessageDelivery
 from ...external.harness_skills import HarnessSkills
+from ...external.host_projection_reads import ProjectionReader
 from ...external.host_residents import CliTurnObserver
 from ...host_local import HostLocalBoot, HostLocalWrites
 from ...host_schedules import HostScheduleEngine
@@ -451,6 +452,7 @@ async def _run_live_services(
             delivery,
             sdk,
             peer,
+            projection=harness.projection,
             birth_service=birth_service,
             attached_status=attached_status,
         )
@@ -514,6 +516,7 @@ async def _run_live_services(
                 process.system_timezone if isinstance(process.system_timezone, str) else None
             ),
             birth_service=birth_service,
+            projection=harness.projection,
             loop=asyncio.get_running_loop(),
             issuer_url=config.external_mcp_issuer_url,
             allow_fake_ip_webhooks=config.external_mcp_allow_fake_ip_webhooks,
@@ -555,6 +558,7 @@ async def _run_live_services(
             inactive_agents=frozenset(entry.agent for entry in config.agents if not entry.activate),
             aliases=provisioned.aliases,
             managed_births=usage.births,
+            projection=harness.projection,
             lookup_number=mcp_bridge.resolve_alias,
             sender_lookup=sender_lookup,
             watch=watch,
@@ -725,6 +729,7 @@ def _register_agent_calls(
     sdk: HostSDKServer | None,
     peer: PeerWorker | None,
     *,
+    projection: ProjectionReader,
     birth_service: ManagedBirthService | None = None,
     attached_status: AttachedRunStatusReader,
 ) -> tuple[PeerWorker | None, AgentPeerCalls | None]:
@@ -740,7 +745,8 @@ def _register_agent_calls(
         turns,
         process.read_nonce,
         delivery,
-        None if peer is None else peer.exchange,
+        projection=projection,
+        exchange=None if peer is None else peer.exchange,
         remote_birth=None if birth_service is None else birth_service.create_remote_child,
         external_birth=None if birth_service is None else birth_service.create_external_child,
         on_remote_child=on_remote_child,

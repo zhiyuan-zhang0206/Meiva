@@ -23,16 +23,17 @@ from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.quiesce import QuiesceGate
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
 )
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_timeline_facts,
-    timeline_entries,
-)
+from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
     HostTurnInput,
@@ -52,20 +53,21 @@ def _timeline_entries(
     *,
     limit: int,
     replay_work: bool = False,
+    reader: ProjectionReader | None = None,
 ):
-    with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        facts = read_timeline_facts(
-            conn,
+    active = ProjectionReader(turns.writes, now=turns.now) if reader is None else reader
+    return tuple(
+        entry
+        for entry in active.read_candidates(
             AGENT,
             cursor=None,
             descending=False,
             limit=limit,
+            authorize=None,
+            replay_work=replay_work,
         )
-        return timeline_entries(
-            conn,
-            facts,
-            may_replay_work=replay_work and turns.resolve_work_steps is not None,
-        )
+        if isinstance(entry, ProjectedTimelineEntry)
+    )
 
 
 async def test_user_cancel_matches_only_the_explicit_claim_and_host(tmp_path: Path) -> None:
@@ -372,32 +374,38 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
     reads: list[str] = []
     checks: list[bool] = []
 
-    def read_timestamp(_agent: UUID, _result: HostTurnResult, _key: str) -> str | None:
-        reads.append("timestamp")
-        return start if native_start else None
+    class _Evidence:
+        def read_reply(self, query: ProjectedTurnQuery) -> str | None:
+            del query
+            return "legacy reply"
 
-    def read_work(
-        _agent: UUID, _result: HostTurnResult, _key: str
-    ) -> tuple[str, tuple[TimelineItem, ...]]:
-        reads.append("work")
-        return "legacy reply", (work,)
+        def read_work(
+            self, query: ProjectedTurnQuery
+        ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+            reads.append("work")
+            return "legacy reply", (work,)
 
-    turns = HostTurnExecutor(
-        writes,
-        execute,
-        lambda: publication,
-        resolve_input_timestamp=read_timestamp,
-        resolve_work_steps=read_work,
-    )
+        def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
+            reads.append("timestamp")
+            return start if native_start else None
+
+    turns = HostTurnExecutor(writes, execute, lambda: publication)
     assert await turns.run_next(AGENT) is not None
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute("DELETE FROM host_turn_timing")
-    (entry,) = _timeline_entries(turns, limit=1, replay_work=True)
+        _ = conn.execute("UPDATE host_projected_turns SET started_at = NULL, ended_at = NULL")
+    reader = ProjectionReader(
+        writes,
+        evidence=lambda _agent, _conn: _Evidence(),
+        now=lambda: publication,
+    )
+    (entry,) = _timeline_entries(turns, limit=1, replay_work=True, reader=reader)
+    assert isinstance(entry, ProjectedTimelineEntry)
     assert entry.timing is None and not entry.work_steps and entry.may_replay_work
     received_at = fixed_now().isoformat()
     for _ in range(2):
         rendered = await render_timeline_entry(
-            turns,
+            reader,
             AGENT,
             replace(entry, received_at=received_at),
             OriginPrincipal("operator:fixture"),
@@ -406,8 +414,8 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
         assert rendered["input_created_at"] == received_at
         assert rendered["started_at"] == (start if native_start else work_start)
         assert rendered["ended_at"] == publication.isoformat()
-    assert reads == ["timestamp", "work"]
-    assert len(checks) == (4 if native_start else 3)
+    assert reads == ["work", "timestamp", "work", "timestamp"]
+    assert len(checks) == 2
 
 
 def _peer_chat(writes: HostLocalWrites, text: str) -> int:

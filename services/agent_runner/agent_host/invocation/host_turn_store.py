@@ -1,30 +1,18 @@
 import json
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.sqlite_store import (
-    HostInboundFact,
-    read_inbound_received_times,
-)
+from base.agents.inbox.sqlite_store import HostInboundFact
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
-    read_timeline_facts as read_timeline_facts,
-)
-from services.agent_runner.agent_host.invocation.host_turn_facts import (
-    read_timeline_rows as read_timeline_rows,
-)
-from services.agent_runner.agent_host.invocation.host_turn_facts import (
-    read_turn_timings,
     record_failure_detail,
-    timeline_sequences,
     with_failure_detail,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    LEGACY_HARNESS_TURN_KIND,
     QUOTA_RETRY_KIND,
     QUOTA_RETRY_PREFIX,
     HostTurnFailure,
@@ -232,16 +220,6 @@ def latest_turn(conn: Connection) -> HostTurnRecord | None:
         "WHERE status IN ('running', 'reconciliation_required') ORDER BY inbox_id DESC LIMIT 1",
     )
     return active or _read(conn, "ORDER BY inbox_id DESC LIMIT 1")
-
-
-def latest_turn_with_reply(conn: Connection) -> HostTurnRecord | None:
-    return _read(
-        conn,
-        "WHERE publication_id IS NOT NULL ORDER BY ("
-        "SELECT seq FROM agent_timeline_row "
-        "WHERE publication_id = host_turns.publication_id"
-        ") DESC LIMIT 1",
-    )
 
 
 def latest_completed_for_harness(conn: Connection, harness: str) -> HostTurnRecord | None:
@@ -580,20 +558,6 @@ def reconciled_outcomes(result: HostTurnResult, keys: tuple[str, ...]) -> dict[s
     return outcomes
 
 
-@dataclass(frozen=True, slots=True)
-class HostTimelineEntry:
-    turn: HostTurnRecord | None
-    fact: HostInboundFact
-    work_steps: tuple[TimelineItem, ...]
-    may_replay_work: bool
-    received_at: str | None = None
-    reply_created_at: str | None = None
-    timing: tuple[str, str | None] | None = None
-    foreground_inbox_id: int | None = None
-    timeline_seq: int = 0
-    publication_seq: int | None = None
-
-
 def read_steered_foregrounds(conn: Connection, inbox_ids: Sequence[int]) -> dict[int, int]:
     if not inbox_ids or not _table_exists(conn, "host_turn_steering"):
         return {}
@@ -614,145 +578,3 @@ def read_steered_foregrounds(conn: Connection, inbox_ids: Sequence[int]) -> dict
             case _:
                 raise ValueError("Invalid Chat steering row")
     return result
-
-
-def _turn_for_fact(
-    conn: Connection, fact: HostInboundFact, *, exists: bool
-) -> HostTurnRecord | None:
-    record = read_turn(conn, fact.receipt.inbox_id) if exists else None
-    if record is not None and not record.matches(fact.receipt):
-        raise ValueError("host turn no longer matches its accepted inbox receipt")
-    if record is not None and record.status is HostTurnStatus.RUNNING:
-        steering = steered_foreground(conn, record.inbox_id)
-        if steering is not None and not steering[1]:
-            return None
-    return record
-
-
-def _orphan_steered_carriers(
-    claimed: Sequence[tuple[HostTurnRecord | None, HostInboundFact]],
-    steered: dict[int, int],
-    page_ids: set[int],
-) -> dict[int, int]:
-    carriers: dict[int, int] = {}
-    for turn, fact in claimed:
-        if turn is None:
-            continue
-        fg_id = steered.get(fact.receipt.inbox_id)
-        if fg_id is None or fg_id in page_ids:
-            continue
-        prior = carriers.get(fg_id)
-        if prior is None or fact.receipt.inbox_id < prior:
-            carriers[fg_id] = fact.receipt.inbox_id
-    return carriers
-
-
-def _entry_work_steps(
-    inbox_id: int,
-    fg_id: int | None,
-    steps: dict[int, tuple[TimelineItem, ...]],
-    orphan_carriers: dict[int, int],
-) -> tuple[TimelineItem, ...]:
-    work = steps.get(inbox_id, ())
-    if work or fg_id is None or orphan_carriers.get(fg_id) != inbox_id:
-        return work
-    return steps.get(fg_id, ())
-
-
-def _without_unclaimed_legacy(
-    claimed: Iterable[tuple[HostTurnRecord | None, HostInboundFact]],
-) -> tuple[tuple[HostTurnRecord | None, HostInboundFact], ...]:
-    return tuple(
-        pair for pair in claimed if pair[0] is not None or pair[1].kind != LEGACY_HARNESS_TURN_KIND
-    )
-
-
-def timeline_entries(
-    conn: Connection,
-    facts: Sequence[HostInboundFact],
-    *,
-    may_replay_work: bool,
-) -> tuple[HostTimelineEntry, ...]:
-    exists = has_turn_schema(conn)
-    claimed = _without_unclaimed_legacy(
-        (_turn_for_fact(conn, fact, exists=exists), fact) for fact in facts
-    )
-    page_ids = {fact.receipt.inbox_id for _, fact in claimed}
-    steered = read_steered_foregrounds(conn, tuple(page_ids))
-    orphan_carriers = _orphan_steered_carriers(claimed, steered, page_ids)
-    owned_ids = [turn.inbox_id for turn, _ in claimed if turn is not None]
-    steps = read_work_steps(conn, tuple(dict.fromkeys((*owned_ids, *orphan_carriers))))
-    received = read_inbound_received_times(conn, tuple(fact.receipt.inbox_id for fact in facts))
-    timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
-    inbox_sequences = timeline_sequences(
-        conn,
-        "inbox_id",
-        tuple(fact.receipt.inbox_id for _, fact in claimed),
-    )
-    publication_sequences = timeline_sequences(
-        conn,
-        "publication_id",
-        tuple(
-            turn.publication_id
-            for turn, _ in claimed
-            if turn is not None and turn.publication_id is not None
-        ),
-    )
-    entries: list[HostTimelineEntry] = []
-    for turn, fact in claimed:
-        entries.append(
-            _host_timeline_entry(
-                conn,
-                turn,
-                fact,
-                steered=steered,
-                steps=steps,
-                orphan_carriers=orphan_carriers,
-                received_at=received.get(fact.receipt.inbox_id),
-                timing=timings.get(fact.receipt.inbox_id),
-                may_replay_work=may_replay_work,
-                inbox_sequences=inbox_sequences,
-                publication_sequences=publication_sequences,
-            )
-        )
-    return tuple(entries)
-
-
-def _host_timeline_entry(
-    conn: Connection,
-    turn: HostTurnRecord | None,
-    fact: HostInboundFact,
-    *,
-    steered: dict[int, int],
-    steps: dict[int, tuple[TimelineItem, ...]],
-    orphan_carriers: dict[int, int],
-    received_at: str | None,
-    timing: tuple[str, str | None] | None,
-    may_replay_work: bool,
-    inbox_sequences: dict[int, int],
-    publication_sequences: dict[int, int],
-) -> HostTimelineEntry:
-    inbox_id = fact.receipt.inbox_id
-    timeline_seq = inbox_sequences.get(inbox_id)
-    if timeline_seq is None:
-        raise ValueError("Timeline inbox row has no stored sequence")
-    publication_id = None if turn is None else turn.publication_id
-    publication_seq = None if publication_id is None else publication_sequences.get(publication_id)
-    if publication_id is not None and publication_seq is None:
-        raise ValueError("Timeline reply publication has no stored sequence")
-    fg_id = None if turn is None else steered.get(inbox_id)
-    work = _entry_work_steps(inbox_id, fg_id, steps, orphan_carriers)
-    published = None if turn is None else reply_publication_timestamp(conn, turn)
-    replay = may_replay_work and turn is not None and turn.result is not None
-    return HostTimelineEntry(
-        turn,
-        fact,
-        work,
-        replay,
-        received_at,
-        published,
-        timing,
-        fg_id,
-        timeline_seq,
-        publication_seq,
-    )

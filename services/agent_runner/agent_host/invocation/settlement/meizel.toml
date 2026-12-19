@@ -1,7 +1,7 @@
 exports = ["cli_turns.py", "commit.py", "execution.py", "projection_store.py", "recovery.py", "replay.py", "usage_rows.py"]
 
 [uses]
-"commit.py" = ["recovery.py"]
+"commit.py" = ["projection_store.py", "recovery.py"]
 "cli_turns.py" = ["usage_rows.py"]
 
 [purity]

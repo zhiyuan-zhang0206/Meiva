@@ -30,6 +30,9 @@ from base.api_contracts.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import (
     read_peer_message as read_peer_message_snapshot,
 )
@@ -180,7 +183,7 @@ async def test_an_inline_publication_read_does_not_resolve_the_peer_host(tmp_pat
         host_node=unexpected_host,
         local_node="mini",
         writes=host.writes,
-        turns=host.peer.turns,
+        latest_reply=ProjectionReader(host.writes, now=lambda: NOW).read_latest_reply,
         agent_calls=None,
     )
     assert message == "inline reply"

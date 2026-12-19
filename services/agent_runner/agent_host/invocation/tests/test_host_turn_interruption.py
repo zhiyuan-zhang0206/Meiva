@@ -37,6 +37,10 @@ from base.lm.harness.claude.transcript.output_evidence import (
 )
 from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    read_timeline_entries,
+)
 from services.agent_runner.agent_host.invocation.external.host_turn_interruption import (
     AgyTurnInterruption,
     agy_isolation_digest,
@@ -46,11 +50,7 @@ from services.agent_runner.agent_host.invocation.external.host_turn_interruption
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_timeline_facts,
-    timeline_entries,
-    write_work_step,
-)
+from services.agent_runner.agent_host.invocation.host_turn_store import write_work_step
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostAgyStopWithoutProjectionError,
     HostTurnFailure,
@@ -374,14 +374,18 @@ def _assert_preserved_work_and_timing(
                 cursor: int | None = None if inbox_id <= 1 else seq - 1
             case _:
                 raise ValueError("Inbox has no stored timeline sequence")
-        facts = read_timeline_facts(
-            conn,
-            AGENT,
-            cursor=cursor,
-            descending=False,
-            limit=1,
+        (entry,) = (
+            item
+            for item in read_timeline_entries(
+                conn,
+                AGENT,
+                cursor=cursor,
+                descending=False,
+                limit=1,
+                may_replay_work=False,
+            )
+            if isinstance(item, ProjectedTimelineEntry)
         )
-        (entry,) = timeline_entries(conn, facts, may_replay_work=False)
     assert entry.work_steps == (step,) and entry.timing is not None
     assert entry.timing[1] is not None
     with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
