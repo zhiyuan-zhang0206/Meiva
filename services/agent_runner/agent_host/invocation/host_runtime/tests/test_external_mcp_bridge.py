@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 from collections.abc import Mapping
 from dataclasses import replace
@@ -11,11 +12,13 @@ from threading import Lock
 from uuid import UUID
 
 import httpx
+import jsonschema
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -36,6 +39,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
     prepare_managed_birth,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
+    AGENT_DIRECTORY,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedSink,
     recorded_schedule_engine,
@@ -47,7 +53,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     SignedDocument,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
+    AgentSummaryInput,
     ensure_host_db,
+    upsert_local_agent_summary,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
@@ -149,6 +157,7 @@ def setup_bridge_app(
     webhook_transport: httpx.MockTransport | None = None,
     memory_root: Path | None = None,
     with_peer: bool = False,
+    extra_roster: Mapping[UUID, Harness] | None = None,
 ) -> tuple[FastAPI, HostExternalMcpBridge, list[AgentConfig]]:
     home, user_home, config, genesis = _build_config(tmp_path, with_peer=with_peer)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
@@ -183,7 +192,7 @@ def setup_bridge_app(
     record_hosts(writes.node.host_db, "mini", *(entry.chain()[-1] for entry in state.config.agents))
     provisioned = provision(writes, state.config, home=home, user_home=user_home)
     active.update(provisioned.local_agents)
-    roster: dict[UUID, Harness] = {AGENT: Harness.CLAUDE_CODE}
+    roster: dict[UUID, Harness] = {AGENT: Harness.CLAUDE_CODE, **(extra_roster or {})}
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -263,6 +272,7 @@ def setup_bridge_app(
             auth,
             McpService(
                 bridge,
+                tools=(AGENT_DIRECTORY.mcp(bridge.capabilities),),
                 hub=hub,
                 allow_loopback_webhooks=True,
                 resolve_host=lambda _h: ("93.184.216.34",),
@@ -328,6 +338,126 @@ def mcp_client(app: FastAPI) -> httpx.AsyncClient:
         transport=httpx.ASGITransport(app=app),
         headers={"Authorization": f"Bearer {_TOKEN}"},
     )
+
+
+_NULL_A = UUID("01900000-0000-7000-8000-000000000490")
+_NULL_B = UUID("01900000-0000-7000-8000-000000000491")
+_TOP = "stored-non-v7"
+_TIE = "stored-tie"
+
+
+def _seed_directory(bridge: HostExternalMcpBridge) -> tuple[str, ...]:
+    stamp = bridge.now_iso()
+    with bridge.open_db() as conn:
+        _ = upsert_local_agent_summary(
+            conn,
+            AgentSummaryInput(
+                500, _TOP, "mini", stamp, name="Hidden Lead", meta_json='{"display_to_user":false}'
+            ),
+        )
+        _ = upsert_local_agent_summary(
+            conn, AgentSummaryInput(405, _TIE, "mini", stamp, name="", meta_json="{malformed")
+        )
+        _ = upsert_local_agent_summary(
+            conn,
+            AgentSummaryInput(
+                800,
+                str(AGENT),
+                "mini",
+                stamp,
+                name="Shadowed",
+                meta_json='{"display_to_user":false}',
+            ),
+        )
+        _ = conn.execute(
+            "INSERT INTO peer_agent_summary_cache "
+            "(agent_id, agent_uuid, host, name, updated_at, synced_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (499, _TOP, "air", "Older copy", "2026-12-14T00:00:00Z", stamp),
+        )
+        return tuple(conn.iterdump())
+
+
+async def _directory_round_trip(client: httpx.AsyncClient) -> dict[str, object]:
+    rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_agents"}}
+    denied = await client.post("/mcp", json=rpc, headers={"Authorization": "Bearer invalid"})
+    assert denied.status_code == 401
+    catalog = await _mcp_rpc(client, "tools/list", {})
+    tools = [
+        tool for tool in _ROWS.validate_python(catalog["tools"]) if tool["name"] == "list_agents"
+    ]
+    assert len(tools) == 1
+    tool = tools[0]
+    omitted = await _mcp_rpc(client, "tools/call", {"name": "list_agents"})
+    assert omitted["isError"] is False
+    page = _OBJ.validate_python(omitted["structuredContent"])
+    output = _OBJ.validate_python(tool["outputSchema"])
+    assert "$defs" in output
+    jsonschema.validate(page, output)
+    assert json.loads(str(_ROWS.validate_python(omitted["content"])[0]["text"])) == page
+    nullable = {"query": None, "limit": None, "before_alias": None, "display_to_user": None}
+    jsonschema.validate(nullable, _OBJ.validate_python(tool["inputSchema"]))
+    assert await tool_call(client, "list_agents", nullable) == page
+    return page
+
+
+async def test_authenticated_directory_schemas_filters_and_cursor(tmp_path: Path) -> None:
+    app, bridge, _ = setup_bridge_app(
+        tmp_path, extra_roster={_NULL_A: Harness.CODEX, _NULL_B: Harness.CLAUDE_CODE}
+    )
+    before = _seed_directory(bridge)
+    async with mcp_client(app) as client:
+        page = await _directory_round_trip(client)
+        peer = {"uuid": str(AGENT), "alias": 405, "label": None}
+        top = {"uuid": _TOP, "alias": 500, "label": "Hidden Lead"}
+        tie = {"uuid": _TIE, "alias": 405, "label": ""}
+        tail = [{"uuid": str(agent), "alias": None, "label": None} for agent in (_NULL_B, _NULL_A)]
+        assert page == {"agents": [top, tie, peer, *tail], "total": 5, "next_cursor": None}
+        for args, expected, total, cursor in (
+            ({"limit": 1}, [top], 5, 500),
+            ({"before_alias": 500}, [tie, peer], 2, None),
+            ({"limit": 2}, [top, tie], 5, 405),
+            ({"before_alias": 405}, [], 0, None),
+            ({"limit": 4}, [top, tie, peer, tail[0]], 5, None),
+            ({"display_to_user": True}, [tie, peer, *tail], 4, None),
+            ({"display_to_user": False, "query": "  LEAD  "}, [top], 1, None),
+            ({"query": " STORED-NON-V7 "}, [top], 1, None),
+            ({"query": "405"}, [tie, peer], 2, None),
+            ({"before_alias": MAX_SEQ + 1}, [top, tie, peer], 3, None),
+        ):
+            assert await tool_call(client, "list_agents", args) == {
+                "agents": expected,
+                "total": total,
+                "next_cursor": cursor,
+            }
+    with bridge.open_db(read_only=True) as conn:
+        assert tuple(conn.iterdump()) == before
+
+
+async def test_authenticated_directory_rejects_invalid_arguments(tmp_path: Path) -> None:
+    app, _bridge, _ = setup_bridge_app(tmp_path)
+    async with mcp_client(app) as client:
+        invalid: tuple[object, ...] = (
+            None,
+            [],
+            "",
+            1,
+            False,
+            {"query": 4},
+            {"query": "q" * 201},
+            {"display_to_user": "false"},
+            {"before_alias": 0},
+            {"before_alias": 2.0},
+            {"limit": True},
+            {"limit": 0},
+            {"limit": 201},
+            {"caller": str(AGENT)},
+        )
+        for args in invalid:
+            result = await _mcp_rpc(
+                client, "tools/call", {"name": "list_agents", "arguments": args}
+            )
+            assert set(result) == {"content", "isError"} and result["isError"] is True
+            assert _ROWS.validate_python(result["content"])[0]["type"] == "text"
 
 
 async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path: Path) -> None:
@@ -430,3 +560,6 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     async with mcp_client(oauth_app) as client:
         resp = await client.get("/.well-known/oauth-authorization-server")
         assert _OBJ.validate_python(resp.json())["issuer"] == "https://mini.example.ts.net"
+        assert (await tool_call(client, "list_agents", {"query": "405"}))["agents"] == [
+            {"uuid": str(AGENT), "alias": 405, "label": None}
+        ]

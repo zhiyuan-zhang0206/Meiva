@@ -29,17 +29,16 @@ Agents move between working and idle. Report results and end the turn when work 
 
 ### Host runtime
 
-Host Agent tools use the same numeric IDs, directory filters and result
-types. A regular Agent's page has `scope="configured"` and reports
-`uncovered_legacy_count` for signed historical numbers outside its
-collaboration roster. A status or last-message error can indicate an unavailable peer.
+Host Agent tools accept numeric aliases for peer lookup. The collaboration
+directory can also be searched by UUID or label. A status or last-message
+error can indicate an unavailable peer.
 `get_last_message` returns the latest verified committed reply on the Host
 runtime. When using `interrupt` across an uncertain response, retain the same
 `operation_key` to confirm the original stop and reason. See the
 [Host collaboration contract](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md#agent-collaboration).
 
 ### Data Types
-- `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive ID cursor, or None at the end)
+- `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive alias cursor or None). A cursor skips all rows with that alias and all rows with a null alias
 - `AgentRow` exposes the peer UUID, alias, and label.
   Relative-age display: [Agent and open-task relative ages](relative-age.md).
   Status is `"running"` or `"idling"`. Legacy `"terminated"` rows read as `"idling"`. The Gateway API and CLI JSON carry the full operator metadata.

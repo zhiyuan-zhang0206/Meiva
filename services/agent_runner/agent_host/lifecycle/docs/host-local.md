@@ -572,14 +572,20 @@ Agent numbers. Each call uses the registered process and current claim.
 Per-Agent `sdk_disable` applies to these methods. Isolated Native Agents
 cannot read another Agent's output. External harnesses call their enabled operations through the Python SDK.
 
-`list_agents` uses the numbered collaboration roster configured on the existing
-signed peers. The host uses the configured routes and active profiles to bind
-the roster, and verifies every enrolled node and the placement of each returned
-row. `scope="configured"` identifies this view and `uncovered_legacy_count`
-counts legacy aliases outside it. Each peer filters its in-memory metadata
-first and reads SQLite only for the requested page and one lookahead row.
-Different roster digests, unavailable peers, and stale placements fail closed.
-This view does not require `cluster_read`.
+The SDK and authenticated MCP connector read the same collaboration directory.
+The host combines its provider roster with the current cluster summaries.
+Configured and managed rows take precedence over summaries, and the first
+summary in database order wins among summaries for the same UUID. Each row
+exposes `uuid`, `alias`, and `label`. This view uses the `agents.list_agents`
+SDK grant and checks the registered process and current placement both before
+and after collection. Schedule processes are refused.
+
+Rows sort by descending alias (null sorts as zero), then descending UUID.
+`before_alias` excludes rows with that alias or higher, as well as rows with a
+null alias. An integer cursor therefore skips remaining rows tied at the page
+boundary. A truncated page ending at a null alias has no continuation.
+`total` in the wire reply counts rows after filtering and applying the cursor,
+before applying the limit.
 
 Point reads and interrupts use the peer listener, membership, numeric aliases
 and the peer directory (see [peer requests between Nodes](#peer-requests-between-nodes)).

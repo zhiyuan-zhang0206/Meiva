@@ -3,7 +3,7 @@
 `HostCapabilityService` (`service.py`) is the single owner, on one host, of the
 capabilities that both host transports offer:
 
-- the host SDK socket (`host_runtime/host_sdk.py`, `HostSDKServer`), which the
+- the host SDK socket (`host_runtime/sdk/host_sdk.py`, `HostSDKServer`), which the
   agents this host launched dial through `HostSDKClient`
   (`base/agents/incarnation/host_sdk.py`);
 - the `/mcp` tools of the external MCP bridge
@@ -15,6 +15,7 @@ and calls the service.
 
 | Capability | Service method | SDK socket request | `/mcp` tool | SDK entry |
 |---|---|---|---|---|
+| Read the collaboration directory | `list_agents(query)` | `ReadAgentDirectory` | `list_agents` | `meiva.agents.list_agents` |
 | Create a schedule | `create_schedule(spec, creator=...)` | `CreateSchedule` | `create_schedule` | `meiva.schedules.at` / `cron` / `every` |
 | Manage a schedule | `manage_schedule(id, action)` | `ManageSchedule` | `manage_schedule` | `meiva.schedules.enable` / `disable` / `cancel` / `run_now` |
 | Set an external agent's label | `set_label(agent, label)` | (none) | `set_label` | (none) |
@@ -37,10 +38,11 @@ and calls the service.
   (EmbeddingGemma query embedding plus the sidecar's vector index) and the
   sidecar's text search, and falls back to a local Markdown scan of the pool.
 - `service.py` is the effect shell. It creates, lists and manages schedules
-  through the `HostScheduleEngine`, reads and writes the host.db
-  `external_agents` table, and runs the memory search under the
-  caller's deadline. The bridge builds it in `__post_init__` from its own
-  handles.
+  through the `HostScheduleEngine`, collects the peer directory, and runs
+  memory search under the caller's deadline. The bridge supplies its handles.
+- `directory.py` collects the provider roster and cluster summaries.
+  `bindings.py` mounts this capability for the SDK socket and the MCP connector.
+  MCP discovery and dispatch use the binding's generated schemas and callable.
 - `sdk_routes.py` answers the socket requests. It checks the caller's
   `sdk_disable` grant (`schedules.<trigger>`, `schedules.<operation>`,
   `memory.search`; the birth chain is ungated), checks that the caller's launch

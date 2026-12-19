@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 
 import meiva
+from base.api_contracts.agent_roster import AgentDirectoryRow
 from base.agents.incarnation.host_sdk import (
     AgentDirectoryRead,
-    AgentDirectoryRow,
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,

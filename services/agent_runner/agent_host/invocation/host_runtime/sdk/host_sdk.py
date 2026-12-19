@@ -22,7 +22,6 @@ from base.agents.incarnation.host_sdk import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
     HOST_SDK_REQUEST,
-    AgentDirectoryRow,
     AgentLastMessageRead,
     AgentStatusRead,
     AllocateShellSession,
@@ -61,6 +60,7 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
     StepsUpdatedResult,
 )
+from base.api_contracts.agent_roster import AgentDirectoryRow
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
@@ -78,13 +78,13 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 
 from ..birth import ManagedBirthService
 from ..capabilities import sdk_routes
+from ..capabilities.bindings import AGENT_DIRECTORY
 from ..host_db import AmbiguousAgentAliasError
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge
 from ..interactions.host_shells import HostShells, ShellExpiredError, ShellNotFoundError
 from ..interactions.questions import HostQuestions
 from ..interactions.sdk_contracts import (
     LaunchSession,
-    ScheduleClusterDirectory,
     ScheduleProcess,
     UnverifiedCallerError,
     sdk_allowed,
@@ -136,7 +136,6 @@ class HostSDKServer:
         writes: HostLocalWrites,
         delivery: AgentMessageDelivery | None,
         aliases: LegacyAgentAliases | None = None,
-        directory: ScheduleClusterDirectory | None = None,
         questions: HostQuestions | None = None,
         question_changed: Callable[[UUID], None] | None = None,
         shells: HostShells | None = None,
@@ -151,7 +150,6 @@ class HostSDKServer:
         self._aliases = aliases
         self._node_send = node_send
         self._slots: ScheduleSlots | None = None
-        self._directory = directory
         self._questions = questions
         self._question_changed = question_changed
         self._shells = shells
@@ -208,15 +206,8 @@ class HostSDKServer:
         point_calls = self._peer_calls is not None and (
             self._aliases is not None or self._births is not None
         )
-        return tuple(
-            name
-            for name in ("list_agents", "get_status", "get_last_message", "interrupt")
-            if (
-                (self._directory is not None or self._external_bridge is not None)
-                if name == "list_agents"
-                else point_calls
-            )
-        )
+        directory = (AGENT_DIRECTORY.name,) if self._external_bridge is not None else ()
+        return directory + (("get_status", "get_last_message", "interrupt") if point_calls else ())
 
     @contextmanager
     def register_native_child(
@@ -445,33 +436,6 @@ class HostSDKServer:
         )
         return BackgroundShellCompleted(delivered=delivered)
 
-    async def _read_directory(
-        self, launch: LaunchSession | ScheduleProcess, request: ReadAgentDirectory
-    ) -> HostSDKResult | HostSDKRefusal:
-        directory = self._directory
-        if isinstance(launch, ScheduleProcess) or not sdk_allowed(
-            launch.disabled, "agents.list_agents"
-        ):
-            return HostSDKRefusal(reason="unauthorized")
-        bridge = self._external_bridge
-        if directory is None and bridge is None:
-            return HostSDKRefusal(reason="cluster_unavailable")
-        require = partial(self._require_active, launch)
-        await asyncio.to_thread(require)
-        if bridge is not None:
-            result = await bridge.read_agent_directory(
-                display_to_user=request.display_to_user,
-                query=request.query,
-                before_alias=request.before_alias,
-                limit=request.limit,
-            )
-        elif directory is not None:
-            result = await directory.read_collaborators(request)
-        else:
-            return HostSDKRefusal(reason="cluster_unavailable")
-        await asyncio.to_thread(require)
-        return result
-
     async def _read_schedules(
         self,
         launch: LaunchSession | ScheduleProcess,
@@ -576,14 +540,21 @@ class HostSDKServer:
         return None
 
     async def _capability(
-        self, launch: LaunchSession | ScheduleProcess, request: HostCapabilityCall
+        self,
+        launch: LaunchSession | ScheduleProcess,
+        request: HostCapabilityCall | ReadAgentDirectory,
     ) -> HostSDKResult | HostSDKRefusal:
         bridge = self._external_bridge
-        if not isinstance(launch, LaunchSession) or bridge is None:
-            return HostSDKRefusal(reason="unauthorized" if bridge else "unavailable")
-        require = partial(self._require_active, launch)
-        grants = partial(sdk_allowed, launch.disabled)
-        return await sdk_routes.answer(bridge.capabilities, launch.agent, request, grants, require)
+        agent = launch.agent if isinstance(launch, LaunchSession) else None
+        require = (
+            partial(self._require_active, launch) if isinstance(launch, LaunchSession) else None
+        )
+        grants = (
+            partial(sdk_allowed, launch.disabled) if isinstance(launch, LaunchSession) else None
+        )
+        return await sdk_routes.dispatch(
+            bridge.capabilities if bridge is not None else None, agent, request, grants, require
+        )
 
     def _schedule_target(self, launch: ScheduleProcess, alias: int) -> UUID | None:
         self._require_schedule_slot(launch)
@@ -716,13 +687,11 @@ class HostSDKServer:
             return await self._restart_self(launch, peer, request)
         if isinstance(request, SpawnAgent):
             return await self._spawn_child(launch, peer, request)
-        if isinstance(request, ReadAgentDirectory):
-            return await self._read_directory(launch, request)
         if isinstance(request, (ReadScheduleDirectory, ReadScheduleDetails)):
             return await self._read_schedules(launch, request)
         if isinstance(request, (ReadAgentStatus, ReadAgentLastMessage, InterruptAgent)):
             return await self._agent_call(launch, request)
-        if isinstance(request, sdk_routes.CAPABILITY_REQUESTS):
+        if sdk_routes.is_capability_request(request):
             return await self._capability(launch, request)
         return await self._dispatch_with_notification(launch, peer, request)
 
