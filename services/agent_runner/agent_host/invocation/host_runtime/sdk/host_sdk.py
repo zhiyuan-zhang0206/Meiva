@@ -17,7 +17,6 @@ from base.agents.inbox.host_write import (
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
-from base.agents.incarnation.host_capability_wire import HostCapabilityCall
 from base.agents.incarnation.host_sdk import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
@@ -39,11 +38,8 @@ from base.agents.incarnation.host_sdk import (
     ListShellSessions,
     QuestionClosed,
     QuestionsAsked,
-    ReadAgentDirectory,
     ReadAgentLastMessage,
     ReadAgentStatus,
-    ReadScheduleDetails,
-    ReadScheduleDirectory,
     ReadSelfTimeline,
     ReleaseShellSession,
     RenewShellSession,
@@ -206,7 +202,7 @@ class HostSDKServer:
         point_calls = self._peer_calls is not None and (
             self._aliases is not None or self._births is not None
         )
-        directory = (AGENT_DIRECTORY.name,) if self._external_bridge is not None else ()
+        directory = (AGENT_DIRECTORY.key,) if self._external_bridge is not None else ()
         return directory + (("get_status", "get_last_message", "interrupt") if point_calls else ())
 
     @contextmanager
@@ -436,22 +432,6 @@ class HostSDKServer:
         )
         return BackgroundShellCompleted(delivered=delivered)
 
-    async def _read_schedules(
-        self,
-        launch: LaunchSession | ScheduleProcess,
-        request: ReadScheduleDirectory | ReadScheduleDetails,
-    ) -> HostSDKResult | HostSDKRefusal:
-        bridge = self._external_bridge
-        if not isinstance(launch, LaunchSession) or bridge is None:
-            return HostSDKRefusal(reason="unauthorized" if bridge else "unavailable")
-        return await sdk_routes.read_schedules(
-            bridge.capabilities,
-            launch.agent,
-            request,
-            partial(sdk_allowed, launch.disabled),
-            partial(self._require_active, launch),
-        )
-
     async def _spawn_child(
         self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: SpawnAgent
     ) -> HostSDKResult | HostSDKRefusal:
@@ -542,7 +522,7 @@ class HostSDKServer:
     async def _capability(
         self,
         launch: LaunchSession | ScheduleProcess,
-        request: HostCapabilityCall | ReadAgentDirectory,
+        request: sdk_routes.CapabilitySDKRequest,
     ) -> HostSDKResult | HostSDKRefusal:
         bridge = self._external_bridge
         agent = launch.agent if isinstance(launch, LaunchSession) else None
@@ -687,8 +667,6 @@ class HostSDKServer:
             return await self._restart_self(launch, peer, request)
         if isinstance(request, SpawnAgent):
             return await self._spawn_child(launch, peer, request)
-        if isinstance(request, (ReadScheduleDirectory, ReadScheduleDetails)):
-            return await self._read_schedules(launch, request)
         if isinstance(request, (ReadAgentStatus, ReadAgentLastMessage, InterruptAgent)):
             return await self._agent_call(launch, request)
         if sdk_routes.is_capability_request(request):

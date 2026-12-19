@@ -693,7 +693,9 @@ class HostSDKClient:
 
     @staticmethod
     def _raise_refusal(request: HostSDKRequest, reason: str) -> NoReturn:
-        if isinstance(request, ManageSchedule) and reason == "schedule_not_found":
+        if isinstance(request, (ManageSchedule, ReadScheduleDetails)) and (
+            reason == "schedule_not_found"
+        ):
             raise LookupError(f"schedule {request.schedule_id} does not exist")
         if isinstance(request, CreateSchedule) and reason == "unknown_alias":
             raise LookupError(f"agent {request.target} is not known to this host")

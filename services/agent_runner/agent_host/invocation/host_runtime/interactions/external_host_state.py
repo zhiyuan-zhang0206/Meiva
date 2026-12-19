@@ -24,8 +24,6 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
 from ..birth import ManagedBirthService
-from ..capabilities.decisions import ScheduleSpec, trigger_kind_of
-from ..capabilities.service import HostCapabilityService
 from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     AgentSummaryInput,
@@ -175,54 +173,11 @@ class HostScheduleSubscriptionMixin:
     hub: EventHub
     writes: HostLocalWrites
     provider_roster: Mapping[UUID, Harness]
-    capabilities: HostCapabilityService
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
     def resolve_target(self, target: int | str) -> UUID | None: ...
     def _cluster_alias_for(self, agent: UUID) -> int | None: ...
-
-    async def list_schedules(self) -> list[dict[str, object]]:
-        return await self.capabilities.list_schedules(None)
-
-    async def get_schedule(self, schedule_id: int) -> dict[str, object]:
-        return await self.capabilities.get_schedule(schedule_id, None)
-
-    async def create_schedule(
-        self,
-        *,
-        name: str,
-        trigger_kind: str,
-        message: str,
-        target_agent: int | str | None = None,
-        run_at: str | None = None,
-        cron_expr: str | None = None,
-        interval_seconds: int | None = None,
-        timezone: str | None = None,
-        timeout_seconds: int = 600,
-        description: str | None = None,
-        enabled: bool = True,
-        creator: str | None = None,
-    ) -> dict[str, object]:
-        if target_agent is None:
-            raise ValueError("target_agent is required")
-        spec = ScheduleSpec(
-            name=name,
-            trigger_kind=trigger_kind_of(trigger_kind),
-            message=message,
-            target=target_agent,
-            run_at=run_at,
-            cron_expr=cron_expr,
-            interval_seconds=interval_seconds,
-            timezone=timezone,
-            timeout_seconds=timeout_seconds,
-            description=description,
-            enabled=enabled,
-        )
-        return await self.capabilities.create_schedule(spec, creator=None, external=creator)
-
-    async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]:
-        return await self.capabilities.manage_schedule(schedule_id, action, caller=None)
 
     async def create_subscription(
         self,

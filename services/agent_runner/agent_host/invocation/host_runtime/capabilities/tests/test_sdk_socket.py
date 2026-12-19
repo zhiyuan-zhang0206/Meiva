@@ -26,6 +26,8 @@ from base.agents.incarnation.host_sdk import (
     HostSDKClient,
     HostSDKError,
     HostSDKRefusal,
+    ReadScheduleDetails,
+    ReadScheduleDirectory,
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -97,10 +99,38 @@ async def test_the_client_searches_memory_and_reads_its_birth_chain(tmp_path: Pa
     assert chain[0] == BornAncestor(agent_id=406, label="lead", machine="mini", depth=1)
 
 
+async def test_the_socket_lists_and_reads_the_callers_schedules(tmp_path: Path) -> None:
+    async with _serving(tmp_path) as path:
+        client = HostSDKClient(path)
+        created = await asyncio.to_thread(
+            client.create_schedule,
+            CreateSchedule(
+                name="nightly",
+                trigger_kind="cron",
+                message="Check CI",
+                cron_expr="0 3 * * *",
+            ),
+        )
+        schedule_id = created["id"]
+        assert isinstance(schedule_id, int)
+        listed = await asyncio.to_thread(client.read_schedules)
+        detail = await asyncio.to_thread(client.read_schedule, schedule_id)
+        with pytest.raises(LookupError, match="schedule 4242 does not exist"):
+            _ = await asyncio.to_thread(client.read_schedule, 4242)
+    assert [row["id"] for row in listed] == [schedule_id]
+    assert detail["name"] == "nightly" and detail["id"] == schedule_id
+
+
 async def test_a_disabled_sdk_member_is_refused_and_the_born_chain_needs_no_grant(
     tmp_path: Path,
 ) -> None:
-    disabled = ("memory.search", "schedules.every", "schedules.cancel")
+    disabled = (
+        "memory.search",
+        "schedules.every",
+        "schedules.cancel",
+        "schedules.list",
+        "schedules.get",
+    )
     async with _serving(tmp_path, disabled=disabled) as path:
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unauthorized"):
@@ -112,6 +142,10 @@ async def test_a_disabled_sdk_member_is_refused_and_the_born_chain_needs_no_gran
                 client.create_schedule,
                 CreateSchedule(name="n", trigger_kind="every", message="m", interval_seconds=60),
             )
+        with pytest.raises(HostSDKError, match="unauthorized"):
+            _ = await asyncio.to_thread(client.read_schedules)
+        with pytest.raises(HostSDKError, match="unauthorized"):
+            _ = await asyncio.to_thread(client.read_schedule, 1)
         assert await asyncio.to_thread(client.born_chain)
 
 
@@ -125,5 +159,7 @@ def test_each_request_names_the_sdk_member_that_grants_it() -> None:
     assert sdk_routes.sdk_name(ManageSchedule(schedule_id=1, operation="run_now")) == (
         "schedules.run_now"
     )
+    assert sdk_routes.sdk_name(ReadScheduleDirectory()) == "schedules.list"
+    assert sdk_routes.sdk_name(ReadScheduleDetails(schedule_id=1)) == "schedules.get"
     assert sdk_routes.sdk_name(ReadBornChain()) is None
     assert isinstance(HostSDKRefusal(reason="schedule_not_found"), HostSDKRefusal)

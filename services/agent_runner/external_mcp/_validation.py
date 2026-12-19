@@ -6,7 +6,6 @@ import hashlib
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from pathlib import PurePosixPath
 from typing import Final
 
 from base.api_contracts.user_delivery import SetStepsRequest
@@ -180,16 +179,6 @@ def validate_set_steps(args: Mapping[str, object]) -> list[dict[str, object]]:
         raise TypeError("steps must be a list of step objects")
     req = SetStepsRequest.model_validate({"steps": raw_steps})
     return [item.model_dump(mode="json") for item in req.steps]
-
-
-def validate_relative_memory_path(raw_path: str) -> str:
-    cleaned = raw_path.strip()
-    if not cleaned or cleaned.startswith(("/", "~")) or "\\" in cleaned:
-        raise ValueError("memory_read path must be a relative path inside the shared memory vault")
-    posix = PurePosixPath(cleaned)
-    if posix.is_absolute() or ".." in posix.parts:
-        raise ValueError("memory_read path must not traverse outside the shared memory vault")
-    return cleaned
 
 
 class McpEventParams:

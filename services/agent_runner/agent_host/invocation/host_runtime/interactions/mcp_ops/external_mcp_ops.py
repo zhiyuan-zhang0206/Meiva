@@ -5,7 +5,6 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager
 from hashlib import sha256
-from pathlib import Path, PurePosixPath
 from sqlite3 import Connection
 from typing import Literal, Protocol
 from uuid import UUID
@@ -45,35 +44,6 @@ _RAW_JSON = TypeAdapter(object)
 
 def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
     return f"{prefix}:{allocate_uuid()}"
-
-
-def memory_read_safe(memory_root: Path | None, raw_path: str) -> dict[str, object]:
-    cleaned = raw_path.strip()
-    if not cleaned or cleaned.startswith(("/", "~")) or "\\" in cleaned:
-        raise ValueError("memory_read path must be a relative path inside the shared memory vault")
-    posix = PurePosixPath(cleaned)
-    if posix.is_absolute() or ".." in posix.parts:
-        raise ValueError("memory_read path must not traverse outside the shared memory vault")
-    if memory_root is None:
-        raise LookupError("Shared memory vault is not configured on this host")
-    root = memory_root.resolve()
-    candidate = root / posix
-    if candidate.is_symlink():
-        raise PermissionError("memory_read refuses symlinked paths outside the vault")
-    try:
-        resolved = candidate.resolve(strict=True)
-    except FileNotFoundError:
-        raise LookupError(f"Memory note not found: {posix.as_posix()}") from None
-    if not resolved.is_relative_to(root):
-        raise PermissionError("memory_read path traverses outside the shared memory vault")
-    if not resolved.is_file():
-        raise LookupError(f"Memory note is not a file: {posix.as_posix()}")
-    content = resolved.read_text(encoding="utf-8")
-    return {
-        "path": resolved.relative_to(root).as_posix(),
-        "content": content,
-        "size_bytes": len(content.encode("utf-8")),
-    }
 
 
 async def list_machines_snapshot(

@@ -11,19 +11,35 @@ capabilities that both host transports offer:
   which external sessions call.
 
 Neither transport holds capability logic of its own. Each validates its own wire
-and calls the service.
+and calls the service. `bindings.py` is the one operation table: every row lands
+the operation's key, description, strict input/result contract, principal rule and
+dispatch for its SDK socket and/or MCP binding. The socket routes and the MCP
+connector mount those same rows.
 
-| Capability | Service method | SDK socket request | `/mcp` tool | SDK entry |
+| Operation | Service method | SDK socket request | `/mcp` tool | SDK entry |
 |---|---|---|---|---|
 | Read the collaboration directory | `list_agents(query)` | `ReadAgentDirectory` | `list_agents` | `meiva.agents.list_agents` |
+| List the caller's / node's schedules | `list_schedules(caller)` | `ReadScheduleDirectory` | `list_schedules` | `meiva.schedules.list` |
+| Read one schedule | `get_schedule(id, caller)` | `ReadScheduleDetails` | `get_schedule` | `meiva.schedules.get` |
 | Create a schedule | `create_schedule(spec, creator=...)` | `CreateSchedule` | `create_schedule` | `meiva.schedules.at` / `cron` / `every` |
-| Manage a schedule | `manage_schedule(id, action)` | `ManageSchedule` | `manage_schedule` | `meiva.schedules.enable` / `disable` / `cancel` / `run_now` |
-| Set an external agent's label | `set_label(agent, label)` | (none) | `set_label` | (none) |
+| Manage a schedule | `manage_schedule(id, action, caller=...)` | `ManageSchedule` | `manage_schedule` | `meiva.schedules.enable` / `disable` / `cancel` / `run_now` |
 | Search the memory pool | `memory_search(query, k=..., purpose=...)` | `SearchMemory` | `memory_search` | `meiva.memory.search`, passive recall |
+| Read a shared-memory note | `memory_read(path)` | (none) | `memory_read` | (none) |
 | Read the birth chain | `born_chain(agent)` | `ReadBornChain` | (none) | `meiva_memory` inheritance |
+
+The external `set_label` self-scoped tool is not on this table yet; it remains a
+direct MCP self-tool with the other UI/self operations in the next cut.
 
 ## Layout
 
+- `bindings.py` is the one operation table. Each `OperationBinding` row carries
+  the stable operation key, description, optional typed SDK route (strict request
+  class, grant metadata/rule, dispatch) and optional typed MCP tool (strict query
+  and result models, callable). `OPERATIONS` rejects duplicate keys, request types
+  or empty rows at composition; `sdk_routes.py` and `mcp_tools` mount the same
+  rows. The MCP descriptors are generated from the shared base contracts
+  (`base/api_contracts/schedule_capability.py`, `memory_search.py`,
+  `agent_roster.py`).
 - `decisions.py` (strict) decides which agent a new schedule targets, that it
   runs on this host, and how a stored schedule row reads as a
   `meiva.schedules.Schedule`.
@@ -34,20 +50,23 @@ and calls the service.
 - `reads.py` (strict) shapes the memory hits a search answers with and walks the
   birth chain from the recorded birth parents. A cycle, or a chain deeper than
   `BORN_CHAIN_MAX_DEPTH`, raises.
-- `memory.py` is the memory-search sidecar client. It runs semantic search
-  (EmbeddingGemma query embedding plus the sidecar's vector index) and the
-  sidecar's text search, and falls back to a local Markdown scan of the pool.
-- `service.py` is the effect shell. It creates, lists and manages schedules
-  through the `HostScheduleEngine`, collects the peer directory, and runs
-  memory search under the caller's deadline. The bridge supplies its handles.
+- `memory.py` is the memory-search sidecar client and the vault reader. It runs
+  semantic search (EmbeddingGemma query embedding plus the sidecar's vector
+  index), the sidecar's text search, and falls back to a local Markdown scan of
+  the pool; `memory_read` resolves one relative note path inside the vault and
+  refuses traversal, symlinks and non-files.
+- `service.py` is the effect shell. It creates, reads, lists and manages
+  schedules through the `HostScheduleEngine`, collects the peer directory, and
+  runs memory search/read under the caller's scope. The bridge supplies its
+  handles.
 - `directory.py` collects the provider roster and cluster summaries.
-  `bindings.py` mounts this capability for the SDK socket and the MCP connector.
-  MCP discovery and dispatch use the binding's generated schemas and callable.
-- `sdk_routes.py` answers the socket requests. It checks the caller's
-  `sdk_disable` grant (`schedules.<trigger>`, `schedules.<operation>`,
-  `memory.search`; the birth chain is ungated), checks that the caller's launch
-  is still active, and maps a `LookupError` to the refusal the client turns back
-  into one (`unknown_alias`, `schedule_not_found`).
+- `sdk_routes.py` dispatches the table's SDK rows. It checks each row's caller
+  grant (`schedules.<trigger>`, `schedules.<operation>`, `schedules.list`,
+  `schedules.get`, `memory.search`; the birth chain is ungated), checks that the
+  caller's launch is still active, and maps `LookupError` to the refusal the
+  client turns back into one (`unknown_alias`, `schedule_not_found`). The
+  directory row keeps its service-unavailable reason (`unavailable` versus
+  `cluster_unavailable`) and rechecks the active claim after the read.
 - `schedule_engine.py` composes the `HostScheduleEngine` inside the host
   process: its database, delivery and script-launch ports, the engine task, the
   schedule routes.
@@ -57,18 +76,23 @@ and calls the service.
 - A schedule created over the socket belongs to the calling agent: it is an
   agent schedule in the caller's own `agent.db`, and the target defaults to the
   caller. A `/mcp` caller has no agent of its own, so it names a target and the
-  schedule is a node schedule in `host.db`. The engine fires both, to a local or
-  a remote target. A target that is an external agent is refused when the
-  schedule is created.
+  schedule is a node schedule in `host.db`; an optional verified `caller` records
+  the external creator. The engine fires both, to a local or a remote target. A
+  target that is an external agent is refused when the schedule is created.
 - A caller lists, reads and manages only its own scope: the calling agent's
   schedules over the socket, the node's over `/mcp`. A schedule runs on the host
   that creates it. Without a `timezone` a schedule takes the host's system zone,
-  and creation fails when that zone has no IANA name.
+  and creation fails when that zone has no IANA name. MCP schedule arguments are
+  strict: unknown keys, wrong types, malformed triggers and out-of-range `k` or
+  schedule IDs fail before any effect.
 - A recall search (`purpose="recall"`) is answered from the semantic index only.
   With no semantic index configured it answers no hits, so the recall threshold
   only ever compares similarity scores. An agent's own search
   (`purpose="search"`) falls back from semantic search to the sidecar's text
-  search and then to the local scan.
+  search and then to the local scan. MCP `memory_search` answers the same search
+  for the node scope with `k` from 1 to 50 (default 5).
+- `memory_read` reads one canonical vault-relative note and refuses absolute
+  paths, `~`, backslashes, `..` traversal, symlinks and non-files.
 - `exclude` drops pool paths before the hits are counted against `k`.
 - The birth chain lists the ancestors that have an agent number on this host,
   nearest first. `machine` is this host's node for an ancestor this host runs,
@@ -78,4 +102,6 @@ and calls the service.
 
 `tests/` drives the service against a temporary host.db (`service_fixture.py`)
 and the socket routes over a real Unix socket, with a child interpreter calling
-`meiva.schedules` as a launched agent would (`child_schedules.py`).
+`meiva.schedules` as a launched agent would (`child_schedules.py`). The bridge
+and external MCP tests drive the same operation table through authenticated
+`/mcp` calls and verify the generated descriptors.

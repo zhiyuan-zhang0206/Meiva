@@ -32,7 +32,7 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
 from ..config import ManagedBirthFacts
 from .decisions import ScheduleSpec, schedule_target
 from .directory import DirectoryLabels, collect_agents_page
-from .memory import SemanticMemory, search_memory, semantic_search
+from .memory import SemanticMemory, read_memory_note, search_memory, semantic_search
 from .reads import ancestor_path, memory_fetch_count
 from .schedule_rows import new_message_schedule, schedule_wire
 
@@ -99,7 +99,7 @@ class HostCapabilityService:
 
     # meiva:note
     # An agent's schedule is stored in its own `agent.db` and delivers a message from the agent.
-    # A caller with no `agent.db` (an `/mcp` identity) creates a node schedule, which delivers as
+    # A caller with no `agent.db` (an `/mcp` identity) creates a host schedule, which delivers as
     # `machine-schedule:<node>` through the node outbox to a local or remote agent.
     async def create_schedule(
         self, spec: ScheduleSpec, *, creator: UUID | None, external: str | None = None
@@ -218,6 +218,9 @@ class HostCapabilityService:
         async with asyncio.timeout(deadline_s):
             rows = await search
         return [row for row in rows or () if row.get("path") not in exclude][:k]
+
+    async def memory_read(self, path: str) -> dict[str, object]:
+        return await asyncio.to_thread(read_memory_note, self._memory.root, path)
 
     def born_chain(self, agent: UUID) -> tuple[BornAncestor, ...]:
         births = self._births
