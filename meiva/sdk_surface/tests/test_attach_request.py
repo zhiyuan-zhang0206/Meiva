@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES, ATTACH_MAX_LABEL_CHARS
 from base.lm.catalog import ModelCatalog
 from base.packages.tests.model_catalog import AddModels
@@ -36,8 +35,6 @@ from meiva.sdk_surface.pure.media.attach.attach_request import (
 
 _MEDIA_MODEL = "gpt-5.6-sol"
 _TEXT_ONLY_MODEL = "deepseek-v4-pro"
-_LEASE = ExternalLease(agent_id=9, validate=lambda: 9, config=lambda: None)
-
 # meiva:note
 # The entry point through a permissive view. The arguments the refusal tests pass are exactly the
 # ones its annotation refuses, and the point of each test is that the runtime check refuses them too.
@@ -192,16 +189,11 @@ def test_the_limit_itself_is_accepted(model_catalog: ModelCatalog) -> None:
 
 
 @pytest.mark.parametrize(
-    ("in_exec_turn", "identity", "expected"),
+    ("in_exec_turn", "expected"),
     [
-        (True, None, True),
-        (False, None, False),
-        (True, AgentIdentity(agent_id=7, owns_loop=True), True),
-        (True, AgentIdentity(agent_id=7, owns_loop=False, lease=_LEASE), False),
-        (False, AgentIdentity(agent_id=7, owns_loop=True), False),
+        (True, True),
+        (False, False),
     ],
 )
-def test_a_registration_is_inside_a_turn_when_one_runs_and_the_identity_is_not_borrowed(
-    in_exec_turn: bool, identity: AgentIdentity | None, expected: bool
-) -> None:
-    assert registers_in_turn(in_exec_turn=in_exec_turn, identity=identity) is expected
+def test_a_registration_is_inside_a_turn_when_one_runs(in_exec_turn: bool, expected: bool) -> None:
+    assert registers_in_turn(in_exec_turn=in_exec_turn) is expected

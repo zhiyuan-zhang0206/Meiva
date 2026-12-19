@@ -10,7 +10,6 @@ from pathlib import Path
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.read import Window, read_window
-from base.agents.messages.harness_input_key import handed_input_keys
 from base.agents.messages.image_dimensions import ImageDimensions
 from base.agents.messages.inbound import InboundKind, payload_browser_send_id
 from base.agents.messages.inbound_images import inbound_image_dimensions, inbound_upload_files
@@ -44,10 +43,6 @@ class SentRow:
     content: str
     payload: Mapping[str, object] | None
     created_at: datetime | None
-
-    @property
-    def input_keys(self) -> tuple[str, ...]:
-        return handed_input_keys(self.id, self.payload)
 
 
 def row_item(row: SentRow) -> TimelineItem | None:

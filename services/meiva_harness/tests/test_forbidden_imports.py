@@ -17,7 +17,6 @@ _FORBIDDEN = (
     "base.agents.to_user.delivery",
     "base.agents.to_user.steps",
     "base.agents.runtime_events.host_provider_writer",
-    "base.agents.runtime_events.host_resume",
     "base.cluster.authority",
 )
 

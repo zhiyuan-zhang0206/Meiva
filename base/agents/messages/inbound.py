@@ -52,9 +52,6 @@ class InboundKind(StrEnum):
     HEARTBEAT = "heartbeat"
 
 
-EXTERNAL_ATTEMPT_EPOCH = "external_attempt_epoch"
-
-
 # meiva:note
 # Payload flag marking a passive system_note (e.g., host update/stop/restart explanation
 # recorded for idle agents): delivered on the agent's next real wake without triggering a

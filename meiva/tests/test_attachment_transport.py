@@ -328,10 +328,9 @@ def test_attach_expands_a_tilde_path_against_the_contexts_user_home(
 
 
 # meiva:note
-# `register` reads the process's own turn and identity: outside an exec turn there is no runner to
-# deliver the attachment, and a borrowed lease never runs a turn of its own, so both are refused
-# before anything is recorded. The pure rule is `registers_in_turn`; this pins the wiring of the
-# two facts the shell hands it.
+# `register` reads the process's own turn: outside an exec turn there is no runner to deliver the
+# attachment, so it is refused before anything is recorded. The pure rule is `registers_in_turn`;
+# this pins the wiring of the shell's turn check.
 def test_register_in_a_turn_it_does_not_run_is_refused(
     tmp_path: Path,
     model_catalog: ModelCatalog,
@@ -355,34 +354,3 @@ def test_register_in_a_turn_it_does_not_run_is_refused(
         pytest.raises(RuntimeError, match="only works inside an agent turn"),
     ):
         register(image, label=None, base=tmp_path, user_home=tmp_path)
-
-
-# meiva:note
-# The same refusal for an exec turn whose identity is borrowed through an external lease: the
-# lease holder's runner delivers, not this process.
-def test_register_refuses_a_turn_borrowed_through_a_lease(
-    tmp_path: Path,
-    model_catalog: ModelCatalog,
-    exec_turn: dict[str, Any],
-    unit_home: Path,
-) -> None:
-    from base.agents.context.identity import ExternalLease
-    from meiva.tests.fixtures.pin_agent import pin_agent
-
-    _pin_exec_model(_MEDIA_MODEL)
-    authority = SettingValues()
-    image = tmp_path / "result.png"
-    image.write_bytes(b"png")
-    pin_agent(7, lease=ExternalLease(agent_id=9, validate=lambda: 9, config=lambda: None))
-
-    with (
-        held_installation(
-            Installation.bare(
-                catalog=model_catalog, authority=authority, sampling=fixed_sampling_owner()
-            )
-        ),
-        pytest.raises(RuntimeError, match="only works inside an agent turn"),
-    ):
-        register(image, label=None, base=tmp_path, user_home=tmp_path)
-
-    assert exec_turn == {}

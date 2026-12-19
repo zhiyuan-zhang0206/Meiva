@@ -14,7 +14,6 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.agents.context.identity import AgentIdentity
 from base.lm.catalog import ModelCatalog
 from meiva.sdk_surface.pure.media.attach.attach_model import modalities_for
 from meiva.sdk_surface.pure.media.attach.attach_plan import AttachFacts, refusal, unavailable_reason
@@ -94,8 +93,7 @@ def decide_media(request: MediaRequest, file: FileFacts) -> tuple[str, str | Non
 
 
 # meiva:note
-# Whether a registration is made inside an exec turn: the process runs one and its identity is
-# not borrowed through an external lease (a borrowed lease never runs a turn of its own).
-def registers_in_turn(*, in_exec_turn: bool, identity: AgentIdentity | None) -> bool:
-    borrowed = identity is not None and identity.lease is not None
-    return in_exec_turn and not borrowed
+# Whether a registration is made inside an exec turn: the process runs one and therefore has a
+# runner to deliver the attachment.
+def registers_in_turn(*, in_exec_turn: bool) -> bool:
+    return in_exec_turn

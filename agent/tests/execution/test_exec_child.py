@@ -112,13 +112,13 @@ def test_child_context_matches_the_hosts_context(tmp_path: Path) -> None:
         "who = meiva.context.identity\n"
         "with ThreadPoolExecutor(2) as pool:\n"
         "    seen = list(pool.map(lambda _: meiva.context.identity.agent_id, range(3)))\n"
-        "print(json.dumps([who.agent_id, who.owns_loop, who.actor, who.lease is None, seen]))\n"
+        "print(json.dumps([who.agent_id, who.owns_loop, who.actor, seen]))\n"
     )
     proc, _request, result = spawn_real_child(tmp_path, code, context=host.describe())
     assert proc.returncode == 0, proc.stderr
     assert read_result(result).kind == "done"
     seen = object_of(json.loads, proc.stdout.strip().splitlines()[-1])
-    assert seen == [AGENT_ID, True, "schedule:3", True, [AGENT_ID] * 3]
+    assert seen == [AGENT_ID, True, "schedule:3", [AGENT_ID] * 3]
 
 
 def test_child_machine_is_the_one_the_launch_block_names(tmp_path: Path) -> None:

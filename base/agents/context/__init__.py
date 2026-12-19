@@ -38,7 +38,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import enum
 import random
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Sized
@@ -148,10 +147,6 @@ class MeivaContext:
 
     # ── handles (host-built; all Optional so the eval driver and tests can build a
     # context with just the ones their path touches) ──
-
-    preparation_journal_lock: asyncio.Lock = field(
-        default_factory=asyncio.Lock, kw_only=True, repr=False, compare=False
-    )
 
     llm: BaseChatModel | None = None
     """LLM provider (Anthropic / DeepSeek / etc). Required by graph runtime
@@ -295,7 +290,7 @@ class MeivaContext:
 
     identity: AgentIdentity | None = None
     """Who this run acts as. The host sets it for a turn it serves; the exec child and a launched
-    script get theirs from a description, an external controller's carries its lease."""
+    script get theirs from a description."""
 
     original_incarnation: RuntimeIncarnation | None = None
     """The exact admission this run received; never refreshed from a replacement row."""

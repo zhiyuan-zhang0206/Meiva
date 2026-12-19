@@ -2,8 +2,9 @@
 # Who is acting, decided over facts the caller read: which agent id a call is attributed to,
 # which actor string a durable write is stamped with, which refusal an agent-only action earns,
 # and the identity an SDK usage event carries. The facade (`agent_identity.py`, the metering
-# recorder) reads the bound context, a borrowed lease and the external-caller profile the
-# installation carries (parsed once from the process environment by the load) and builds the facts; nothing here reads or writes the process.
+# recorder) reads the bound context and the external-caller profile the installation carries
+# (parsed once from the process environment by the load) and builds the facts; nothing here reads
+# or writes the process.
 # meiva:link meiva/docs/sdk-surface/sdk-surface.md
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ class CallerFacts:
 
 @dataclass(frozen=True, slots=True)
 class ActorFacts:
-    borrowed_agent_id: int | None
     context_supplied: bool
     identity: CallerFacts | None
 
@@ -48,15 +48,7 @@ def caller_facts(
     )
 
 
-def attributed_agent_id(borrowed_agent_id: int | None, identity: CallerFacts | None) -> int | None:
-    if borrowed_agent_id is not None:
-        return borrowed_agent_id
-    return None if identity is None else identity.agent_id
-
-
 def actor_before_external(facts: ActorFacts) -> str | None:
-    if facts.borrowed_agent_id is not None:
-        return f"agent:{facts.borrowed_agent_id}"
     identity = facts.identity
     if facts.context_supplied and identity is not None:
         if identity.actor is not None:

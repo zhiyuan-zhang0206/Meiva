@@ -28,7 +28,6 @@ import pytest
 import meiva
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
-from base.agents.context.identity import ExternalLease
 from base.agents.sdk import call_policy
 from base.agents.sdk.tally import SdkCallTally
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
@@ -423,25 +422,6 @@ async def test_async_calls_measure_each_concurrent_entry(
     calls = _calls(emitted_events)
     assert [fn for fn, _duration in calls] == ["plugin.async_call", "plugin.async_call"]
     assert all(duration is not None for _fn, duration in calls)
-
-
-def test_borrowed_identity_is_stamped_on_external_sdk_events(
-    sampling_owner: call_policy.SamplingPolicyOwner,
-    emitted_events: EmittedEvents,
-) -> None:
-    def validate() -> int:
-        pytest.fail("observational telemetry must not validate the lease")
-
-    pin_agent(
-        42,
-        lease=ExternalLease(agent_id=99, validate=validate, config=lambda: None),
-        clients=ClientSet(),
-    )
-    wrapped = metering.make_recorder(lambda: "ok", "files.read", sampling_owner)
-    assert wrapped() == "ok"
-    [event] = emitted_events
-    assert event.agent_id == 99
-    assert event.source == "agent:99"
 
 
 @pytest.mark.asyncio

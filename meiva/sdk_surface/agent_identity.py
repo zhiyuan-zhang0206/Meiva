@@ -1,7 +1,7 @@
 """Identity derived from the SDK's local context or an explicit host context.
 
 The execution child and a launched script initialize ``meiva.context``. Host code passes its own ``MeivaContext``; Meiva Harness turn metadata is
-never an SDK identity source. Borrowed leases are validated on each identity use.
+never an SDK identity source.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from meiva.sdk_surface.pure.caller.identity_plan import (
     CallerFacts,
     actor_after_external,
     actor_before_external,
-    attributed_agent_id,
     caller_facts,
     meiva_harness_refusal,
     self_action_refusal,
@@ -57,21 +56,14 @@ def process_harness_name() -> str:
     return resolved.harness.value
 
 
-def validate_external_identity(context: MeivaContext | None = None) -> int | None:
-    """Recheck an attached lease; no-op for the existing Meiva Harness runtime paths."""
-    identity = _bound(context)
-    return identity.lease.validate() if identity is not None and identity.lease else None
-
-
 def agent_id(context: MeivaContext | None = None) -> int | None:
     """Resolve the agent id used to attribute this process's work.
 
-    A validated borrowed identity takes precedence over the supplied or local
-    context's identity. An invalid borrowed lease raises
-    instead of falling back. Returns `None` when no source provides an identity;
-    callers that tolerate this pre-bootstrap state must check for it explicitly.
+    Returns `None` when no source provides an identity; callers that tolerate
+    this pre-bootstrap state must check for it explicitly.
     """
-    return attributed_agent_id(validate_external_identity(context), caller_facts(_bound(context)))
+    facts = caller_facts(_bound(context))
+    return None if facts is None else facts.agent_id
 
 
 def require_agent_id(context: MeivaContext | None = None) -> int:
@@ -103,13 +95,10 @@ def require_agent_id(context: MeivaContext | None = None) -> int:
 # meiva:note
 # The bound caller's facts, or None when nothing is bound: the non-raising read.
 #
-# Its one consumer is the schedule steering rule (`schedule_capability.py`). It deliberately does
-# not validate a borrowed lease -- `require_actor` does that, and `agent_id` does it for the id --
-# so a second caller that reads it to decide something about safety would skip that check. A second
-# consumer comes to the owner of this door first; it is not a same-shape reuse.
+# Its one consumer is the schedule steering rule (`schedule_capability.py`); a second consumer
+# comes to the owner of this door first; it is not a same-shape reuse.
 #
-# `None` means no identity is bound at all; it never means "the identity is invalid" (an invalid
-# borrowed lease raises on the validating reads instead of turning into None here).
+# `None` means no identity is bound at all.
 #
 # It stays out of the `meiva.*` user surface: `meiva.sdk_surface` is the SDK's own namespace, not
 # the one agents call, and this read is not there to make that easier.
@@ -118,24 +107,20 @@ def bound_caller() -> CallerFacts | None:
 
 
 def require_actor(context: MeivaContext | None = None) -> str:
-    """Return this process's asserted provenance, validating a borrowed lease first.
+    """Return this process's asserted provenance.
 
-    A borrowed `agent:<id>` identity takes precedence. A supplied host context
-    is authoritative; without one, an explicit external tool profile precedes
-    the local SDK context's actor and agent identity. An invalid borrowed lease
-    raises instead of falling back. These provenance channels do not replace
-    the gateway's credential checks.
+    A supplied host context is authoritative; without one, an explicit external
+    tool profile precedes the local SDK context's actor and agent identity.
+    These provenance channels do not replace the gateway's credential checks.
 
     Use at every call site that stamps provenance into durable data (spawner /
     message source). Fails fast if neither a system actor nor an agent id was
     established, instead of letting a malformed ``agent:None`` leak into the DB.
 
     Raises:
-        RuntimeError: no actor or agent identity is available, or the borrowed
-            lease no longer permits this identity.
+        RuntimeError: no actor or agent identity is available.
     """
     facts = ActorFacts(
-        borrowed_agent_id=validate_external_identity(context),
         context_supplied=context is not None,
         identity=caller_facts(_bound(context)),
     )

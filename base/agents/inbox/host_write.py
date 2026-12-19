@@ -17,7 +17,6 @@ __all__ = [
     "DeliveryReceipt",
     "DeliveryResult",
     "HostFacts",
-    "HostInboxWriter",
     "HostWake",
     "InboundRequest",
     "Insert",
@@ -29,7 +28,6 @@ __all__ = [
     "PrincipalNotAuthorizedError",
     "Replay",
     "WrongTargetError",
-    "accept_and_wake",
     "decide_inbound",
     "inbox_operation_id",
     "request_digest",
@@ -192,17 +190,5 @@ def decide_inbound(existing: DeliveryReceipt | None, request: InboundRequest) ->
     return Insert(digest)
 
 
-class HostInboxWriter(Protocol):
-    def accept(self, request: InboundRequest) -> DeliveryResult: ...
-
-
 class HostWake(Protocol):
     def wake(self, agent: uuid.UUID) -> None: ...
-
-
-def accept_and_wake(
-    writer: HostInboxWriter, waker: HostWake, request: InboundRequest
-) -> DeliveryResult:
-    result = writer.accept(request)
-    waker.wake(request.agent)
-    return result

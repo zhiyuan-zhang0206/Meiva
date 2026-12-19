@@ -577,9 +577,6 @@ reportUnusedCallResult = "warning"
 root = "base/agents/context/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/agents/epochs/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/agents/history/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -605,9 +602,6 @@ root = "base/agents/observation/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/agents/questions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/runtime_events/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/agents/sdk/tests"

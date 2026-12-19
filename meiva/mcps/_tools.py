@@ -22,7 +22,6 @@ from base.host.boundary.fields import bool_field, str_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from meiva.mcps.config import MCPCallError, MCPConnectError, ToolInfo
-from meiva.sdk_surface.pure.caller.identity_plan import attributed_agent_id, caller_facts
 
 __all__ = [
     "DiskCache",
@@ -137,10 +136,10 @@ class DiskCache:
 
 
 # meiva:note
-# The agent id the process's work is attributed to: a borrowed lease is revalidated on each use and, while valid, takes precedence; an invalid lease raises instead of falling back to the identity's own id. None when the process has no identity or no agent. The precedence is the attribution plan's (`identity_plan.attributed_agent_id`), the same one `meiva.sdk_surface.agent_identity.agent_id` applies to a context's identity.
+# The agent id the process's work is attributed to: None when the process has no identity or no
+# agent.
 def resolve_agent_id(identity: AgentIdentity | None) -> int | None:
-    borrowed = None if identity is None or identity.lease is None else identity.lease.validate()
-    return attributed_agent_id(borrowed, caller_facts(identity))
+    return None if identity is None else identity.agent_id
 
 
 def list_tools(source: ToolSource, server: str) -> list[ToolInfo]:

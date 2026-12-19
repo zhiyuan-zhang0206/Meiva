@@ -1,14 +1,14 @@
 # meiva:note
 # `meiva/sdk_surface/pure/plans/metering/meter_plan.py` unit tests: how the namespace walk tells
 # members apart, the name an MCP call is metered under and the usage identity a call is stamped
-# with (unbound, owner, borrowed lease, external profile). Asserted by value; the installed
+# with (unbound, owner, external profile). Asserted by value; the installed
 # recorders are covered by `meiva/tests/namespaces/sdk_surface/test_metering.py`.
 
 from __future__ import annotations
 
 from types import ModuleType, SimpleNamespace
 
-from base.agents.context.identity import AgentIdentity, ExternalLease
+from base.agents.context.identity import AgentIdentity
 from base.api_contracts.caller_identity import CallerIdentity
 from meiva.sdk_surface.pure.plans.metering.meter_plan import (
     MemberKind,
@@ -18,7 +18,6 @@ from meiva.sdk_surface.pure.plans.metering.meter_plan import (
 )
 
 _EXTERNAL = CallerIdentity(kind="external_agent", subject="codex", instance="a1")
-_LEASE = ExternalLease(agent_id=321, validate=lambda: 321, config=lambda: None)
 
 
 def _routine() -> None: ...
@@ -57,16 +56,6 @@ def test_an_agent_process_is_stamped_with_its_agent() -> None:
 def test_a_process_with_a_principal_but_no_agent_is_stamped_with_the_principal() -> None:
     own = AgentIdentity(agent_id=None, owns_loop=False, actor="schedule:4")
     assert call_identity(own, None) == {"agent_id": None, "source": "schedule:4"}
-
-
-def test_a_borrowed_lease_attributes_the_call_to_the_leased_agent_over_the_owner() -> None:
-    own = AgentIdentity(agent_id=7, owns_loop=False, lease=_LEASE)
-    assert call_identity(own, None) == {"agent_id": 321, "source": "agent:321"}
-
-
-def test_an_external_profile_does_not_override_a_borrowed_lease() -> None:
-    own = AgentIdentity(agent_id=None, owns_loop=False, lease=_LEASE)
-    assert call_identity(own, _EXTERNAL) == {"agent_id": 321, "source": "agent:321"}
 
 
 def test_an_external_profile_names_a_process_that_has_no_agent_of_its_own() -> None:

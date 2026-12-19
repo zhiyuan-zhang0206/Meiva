@@ -13,9 +13,8 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
     WrongTargetError,
-    accept_and_wake,
 )
-from base.agents.inbox.tests.fake_host_writer import FakeHostInboxWriter, RecordingWake
+from base.agents.inbox.tests.fake_host_writer import FakeHostInboxWriter
 from base.agents.incarnation.identity import InvalidAgentIdentityError
 from base.api_contracts.inbox_delivery import InboxDelivery
 
@@ -91,14 +90,6 @@ def test_lost_response_is_recoverable_after_writer_restart() -> None:
     replay = restarted.accept(sent)
     assert replay.receipt == receipt and not replay.inserted
     assert not restarted.inbox
-
-
-def test_commit_precedes_wake_and_replay_wakes_again() -> None:
-    writer = _writer()
-    wake = RecordingWake(writer.log)
-    _ = accept_and_wake(writer, wake, _request())
-    _ = accept_and_wake(writer, wake, _request())
-    assert writer.log == ["commit", "wake", "replay", "wake"]
 
 
 def test_inactive_source_redirects_even_for_a_stored_receipt() -> None:

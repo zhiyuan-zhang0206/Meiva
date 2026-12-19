@@ -1,12 +1,4 @@
-exports = ["host_provider_writer.py", "host_resume.py", "model.py", "provider_binding.py"]
-
-[uses]
-"provider_binding.py" = ["provider_binding_evidence.py", "provider_binding_model.py", "provider_binding_schema.py", "provider_binding_staged.py"]
-"provider_binding_evidence.py" = ["provider_binding_model.py"]
-"provider_binding_model.py" = []
-"provider_binding_schema.py" = []
-"provider_binding_staged.py" = ["provider_binding_evidence.py", "provider_binding_model.py"]
-"tests" = ["provider_binding.py"]
+exports = ["host_provider_writer.py"]
 
 [purity]
 "__init__.py" = "strict"

@@ -98,8 +98,6 @@ def _verify_existing_session(
             user_home=user_home,
             harness_db=harness_db,
         )
-    elif _has_legacy_external_session(connection):
-        raise ResumeEvidenceError("Archived provider sessions require a fresh Agent birth")
 
 
 def _verify_external_handoff(
@@ -151,17 +149,6 @@ def _verified_handoff_anchor(
             "The external handoff source turn does not match its committed proof"
         )
     return anchor, anchor.result
-
-
-def _has_legacy_external_session(connection: Connection) -> bool:
-    return (
-        connection.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' "
-            # domain-owner-ok: legacy forward resume table marker
-            "AND name IN ('owner_forward_resume', 'host_resume_provider') LIMIT 1"
-        ).fetchone()
-        is not None
-    )
 
 
 def _previous_session(connection: Connection) -> HostTurnResult | None:

@@ -11,7 +11,6 @@ from meiva.sdk_surface.pure.caller.identity_plan import (
     CallerFacts,
     actor_after_external,
     actor_before_external,
-    attributed_agent_id,
     self_action_refusal,
 )
 from meiva.sdk_surface.pure.caller.usage_plan import (
@@ -45,27 +44,20 @@ def _caller(
 # --- who is acting ---
 
 
-def test_a_borrowed_identity_takes_precedence_over_the_local_agent_id() -> None:
-    assert attributed_agent_id(99, _caller(42)) == 99
-    assert attributed_agent_id(None, _caller(42)) == 42
-    assert attributed_agent_id(None, None) is None
-
-
 @pytest.mark.parametrize(
-    ("borrowed", "supplied", "identity", "expected"),
+    ("supplied", "identity", "expected"),
     [
-        (99, False, _caller(42), "agent:99"),
-        (None, True, _caller(42, actor="schedule:9"), "schedule:9"),
-        (None, True, _caller(42), "agent:42"),
-        (None, True, _caller(None), None),
-        (None, False, _caller(42, actor="schedule:9"), None),
-        (None, True, None, None),
+        (True, _caller(42, actor="schedule:9"), "schedule:9"),
+        (True, _caller(42), "agent:42"),
+        (True, _caller(None), None),
+        (False, _caller(42, actor="schedule:9"), None),
+        (True, None, None),
     ],
 )
 def test_the_actor_before_the_external_profile(
-    borrowed: int | None, supplied: bool, identity: CallerFacts | None, expected: str | None
+    supplied: bool, identity: CallerFacts | None, expected: str | None
 ) -> None:
-    facts = ActorFacts(borrowed_agent_id=borrowed, context_supplied=supplied, identity=identity)
+    facts = ActorFacts(context_supplied=supplied, identity=identity)
     assert actor_before_external(facts) == expected
 
 
@@ -88,7 +80,7 @@ def test_the_actor_after_the_external_profile(
     recheck: bool,
 ) -> None:
     decision = actor_after_external(
-        ActorFacts(borrowed_agent_id=None, context_supplied=supplied, identity=identity), external
+        ActorFacts(context_supplied=supplied, identity=identity), external
     )
     assert (decision.actor, decision.recheck_load_failure) == (actor, recheck)
 
@@ -111,14 +103,12 @@ def test_an_external_harness_self_action_refusal_uses_the_adapter_kind() -> None
 
 
 @pytest.mark.parametrize(
-    ("borrowed", "own", "external", "expected"),
+    ("own", "external", "expected"),
     [
-        (None, None, None, {"agent_id": None, "source": "system"}),
-        (None, _caller(42), None, {"agent_id": 42, "source": "agent:42"}),
-        (99, _caller(42), "external_agent:codex", {"agent_id": 99, "source": "agent:99"}),
-        (None, _caller(None, actor="schedule:7"), None, {"agent_id": None, "source": "schedule:7"}),
+        (None, None, {"agent_id": None, "source": "system"}),
+        (_caller(42), None, {"agent_id": 42, "source": "agent:42"}),
+        (_caller(None, actor="schedule:7"), None, {"agent_id": None, "source": "schedule:7"}),
         (
-            None,
             _caller(42),
             "external_agent:codex",
             {"agent_id": 42, "source": "external_agent:codex"},
@@ -126,9 +116,9 @@ def test_an_external_harness_self_action_refusal_uses_the_adapter_kind() -> None
     ],
 )
 def test_the_identity_an_sdk_usage_event_carries(
-    borrowed: int | None, own: CallerFacts | None, external: str | None, expected: dict[str, object]
+    own: CallerFacts | None, external: str | None, expected: dict[str, object]
 ) -> None:
-    assert usage_identity(borrowed, own, external) == expected
+    assert usage_identity(own, external) == expected
 
 
 # meiva:note

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from base.agents.messages.lifecycle_text import (
     fast_acknowledgement_note,
+    harness_switch_note,
     restart_accepted_text,
     restart_resume_note,
 )
@@ -32,6 +33,18 @@ def test_restart_resume_note_carries_optional_explanation() -> None:
         "Restart was accepted from system:restart while your turn was unfinished: "
         "Sam rolling out #9999\nIf code was running"
     )
+
+
+def test_harness_switch_note_reads_history_from_the_timeline() -> None:
+    note = harness_switch_note(
+        "self",
+        "Continue from the handoff.",
+        agent_id=7,
+        from_harness="claude_code",
+        to_harness="codex",
+    )
+    assert "meiva agents timeline 7 --limit 50" in note
+    assert "--epoch" not in note
 
 
 def test_lifecycle_text_carries_fast_acknowledgement_updates() -> None:

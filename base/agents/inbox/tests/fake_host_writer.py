@@ -14,7 +14,7 @@ from base.agents.inbox.host_write import (
 )
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
-__all__ = ["FakeHostInboxWriter", "RecordingWake"]
+__all__ = ["FakeHostInboxWriter"]
 
 
 @dataclass(slots=True)
@@ -45,12 +45,3 @@ class FakeHostInboxWriter:
         self.receipts[slot] = receipt
         self.log.append("commit")
         return DeliveryResult(receipt, inserted=True)
-
-
-@dataclass(slots=True)
-class RecordingWake:
-    log: list[str]
-
-    def wake(self, agent: uuid.UUID) -> None:
-        _ = agent
-        self.log.append("wake")

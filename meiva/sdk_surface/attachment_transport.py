@@ -51,8 +51,8 @@ def _probe(candidate: Path) -> FileFacts:
 # One media registration over explicit inputs: the pure gate and validation, the pure home
 # expansion, the file facts (the only read) and then the pure decision. `base` is the directory a
 # relative `path` resolves against, `user_home` the home `~` expands against, `model` the agent's
-# resolved model and `in_turn` whether this process runs an exec turn on its own identity (a
-# borrowed lease never does). Returns the entry to record or raises the refusal `attach_plan` chose.
+# resolved model and `in_turn` whether this process runs an exec turn. Returns the entry to record
+# or raises the refusal `attach_plan` chose.
 def plan_media(
     path: str | Path,
     *,
@@ -86,11 +86,7 @@ def record_media(update: object, entry: tuple[str, str | None]) -> None:
 def register(path: str | Path, *, label: str | None, base: Path, user_home: Path) -> None:
     from meiva.sdk_surface import settings as sdk_settings
 
-    bound = process_context.ambient_context()
-    if not registers_in_turn(
-        in_exec_turn=process_context.in_exec_turn(),
-        identity=None if bound is None else bound.identity,
-    ):
+    if not registers_in_turn(in_exec_turn=process_context.in_exec_turn()):
         raise RuntimeError(OUTSIDE_TURN_MESSAGE)
     catalog = sdk_settings.model_catalog()
     entry = plan_media(

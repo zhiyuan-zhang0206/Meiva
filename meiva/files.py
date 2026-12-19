@@ -140,7 +140,6 @@ def _cwd_set(path: str | Path) -> None:
             `~/...` is expanded.
     """
     path = coerce_str(path, "path", allow_types=(os.PathLike,))
-    agent_identity.validate_external_identity()
     if not process_context.in_exec_turn():
         raise process_context.outside_exec_turn("cwd.set")
     target = Path(path).expanduser()

@@ -8,7 +8,6 @@ Redis client of its own: `database()` answers only the factory a root handed its
 """
 
 import random
-from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -95,52 +94,35 @@ def model_overrides() -> ModelOverrides:
 # this process works with. `meiva.*` is a namespace of free functions the agent's code calls inside
 # its exec child (or a script one launched), so nothing can pass them a handle; they ask here. The
 # exec child's settings carry its agent's overlay (applied at boot), so `agent_setting` reads that
-# agent's; a process attached to an agent's Meiva Harness state reads that agent's pins. Nothing is cached: each call builds from the
-# settings as they are now. All import lazily — `import meiva` must not pull the psycopg / redis /
-# live-events stacks into every exec child.
-
-
-# meiva:note
-# The pins of the agent this process attached to (an external harness attachment: one per
-# process), if any: the lease its context carries.
-def attached_agent_pins() -> Mapping[str, object] | None:
-    context = process_context.ambient_context()
-    lease = None if context is None or context.identity is None else context.identity.lease
-    if lease is None:
-        return None
-    return lease.config()
+# agent's. Nothing is cached: each call builds from the settings as they are now. All import
+# lazily — `import meiva` must not pull the psycopg / redis / live-events stacks into every exec
+# child.
 
 
 def agent_model() -> str:
-    """The model bound to this agent run or attached lease."""
+    """The model bound to this agent run."""
     context = process_context.ambient_context()
-    attached = attached_agent_pins()
-    if attached is not None:
-        model = attached.get("llm_model")
-    elif context is not None and context.agent is not None:
+    if context is not None and context.agent is not None:
         return context.agent.brain.llm_model
-    else:
-        model = None if context is None else context.exec_model
+    model = None if context is None else context.exec_model
     if not isinstance(model, str) or not model.strip():
         raise RuntimeError("this process has no configured agent llm_model")
     return model
 
 
 # meiva:note
-# The attached agent's pin, else the settings carrying the exec child's overlay.
+# The settings carrying the exec child's overlay, else the installation's defaults.
 def agent_setting(name: str) -> object:
     from base.host.env.agent_slices import agent_setting
 
-    attached = attached_agent_pins()
     return agent_setting(
         name,
-        attached,
         default_reader=lambda _domain, field: _installed_settings().service_field_value(field),
     )
 
 
 # meiva:note
-# An SDK operation has the delivered/attached setting and the SDK clock, even when its
+# An SDK operation has the delivered setting and the SDK clock, even when its
 # partial process context carries no graph AgentSlices. Keep policy assembly at this root.
 def timestamp_policy() -> TimestampPolicy:
     enabled = agent_setting("message_timestamps")

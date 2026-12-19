@@ -45,10 +45,6 @@ def mcp_call_name(server: str, tool: str) -> str:
 # meiva:note
 # The usage identity an SDK call is stamped with, from the identity the caller's context carries
 # (`own`, None for an unbound caller, which is a system caller) and the installation's external
-# caller profile. A borrowed lease attributes the call to the leased agent, ahead of the owner and
-# of the external profile.
+# caller profile.
 def call_identity(own: AgentIdentity | None, external: CallerIdentity | None) -> dict[str, object]:
-    borrowed = own.lease.agent_id if own is not None and own.lease is not None else None
-    return usage_identity(
-        borrowed, caller_facts(own), None if external is None else external.source()
-    )
+    return usage_identity(caller_facts(own), None if external is None else external.source())
