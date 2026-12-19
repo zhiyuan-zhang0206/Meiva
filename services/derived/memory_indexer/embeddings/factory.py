@@ -24,7 +24,6 @@ from datetime import datetime
 
 import httpx
 
-from base.api_contracts.usage import ReserveUsageReceipt, UsageReceiptSubmitter
 from base.lm.catalog import ModelCatalog
 from services.derived.embeddinggemma.contract import DEFAULT_PORT
 from services.derived.embeddinggemma.placement import client_target
@@ -51,8 +50,6 @@ _ProviderEntry = tuple[
             embeddinggemma.EmbeddingGemmaConfig | None,
             Callable[[], datetime],
             random.Random,
-            UsageReceiptSubmitter | None,
-            ReserveUsageReceipt | None,
         ],
         EmbeddingProvider,
     ],
@@ -71,7 +68,7 @@ def _require_gemma(
 
 PROVIDERS: dict[str, _ProviderEntry] = {
     gemini.GeminiEmbeddingProvider.name: (
-        lambda catalog, timeout_s, api_key, transport, _config, now, rng, submit_receipt, reserve_receipt: (
+        lambda catalog, timeout_s, api_key, transport, _config, now, rng: (
             gemini.GeminiEmbeddingProvider(
                 catalog,
                 timeout_s=timeout_s,
@@ -79,8 +76,6 @@ PROVIDERS: dict[str, _ProviderEntry] = {
                 transport=transport,
                 now=now,
                 rng=rng,
-                submit_receipt=submit_receipt,
-                reserve_receipt=reserve_receipt,
             )
         ),
         gemini.worst_case_batch_seconds,
@@ -91,7 +86,7 @@ PROVIDERS: dict[str, _ProviderEntry] = {
         ),
     ),
     embeddinggemma.NAME: (
-        lambda _catalog, timeout_s, _api_key, transport, config, _now, _rng, _receipt, _reserve: (
+        lambda _catalog, timeout_s, _api_key, transport, config, _now, _rng: (
             embeddinggemma.EmbeddingGemmaProvider(
                 _require_gemma(config), timeout_s=timeout_s, transport=transport
             )
@@ -127,8 +122,6 @@ def get_provider(
     transport: httpx.AsyncBaseTransport | None = None,
     embeddinggemma_config: embeddinggemma.EmbeddingGemmaConfig | None = None,
     now: Callable[[], datetime],
-    submit_receipt: UsageReceiptSubmitter | None = None,
-    reserve_receipt: ReserveUsageReceipt | None = None,
 ) -> EmbeddingProvider:
     ctor, _, _ = _provider_entry(name)
     return ctor(
@@ -139,8 +132,6 @@ def get_provider(
         embeddinggemma_config,
         now,
         rng,
-        submit_receipt,
-        reserve_receipt,
     )
 
 

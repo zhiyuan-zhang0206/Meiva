@@ -148,7 +148,7 @@ def _runtime_state_decisions(policy: allowances.Policy) -> dict[str, Decision]:
         "usage-ledger-insert": Decision(
             owners=_state_owners(policy, "usage-ledger-insert-owners"),
             find=runtime_boundaries.ledger_inserts,
-            fix="append through base/db/usage_ledger.py and submit usage receipts on request paths",
+            fix="append through base/db/usage_ledger.py",
             why="one append owner enforces call identity and replay conflict handling",
         ),
         "usage-ledger-reprice": Decision(
@@ -160,8 +160,8 @@ def _runtime_state_decisions(policy: allowances.Policy) -> dict[str, Decision]:
         "usage-ledger-writer": Decision(
             owners=_state_owners(policy, "usage-ledger-writer-owners"),
             find=runtime_boundaries.ledger_writer_access,
-            fix="submit usage receipts through the service-owned staging runtime",
-            why="the Meiva Harness accounting emitter and the receipt delivery worker own ledger writes",
+            fix="write usage through base/lm/usage",
+            why="the usage accounting emitter owns ledger writes",
         ),
     }
 

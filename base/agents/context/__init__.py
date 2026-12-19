@@ -54,7 +54,6 @@ from base.agents.observation.turn_progress import TurnProgress
 from base.agents.sdk.operation_ids import OperationIds
 from base.agents.sdk.tally import SdkCallTally
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.usage import ExternalUsageStage, ExternalUsageTurn, ScheduledUsageReceipt
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.cluster.machine import MachineIdentityReader
@@ -155,10 +154,6 @@ class MeivaContext:
 
     catalog: ModelCatalog | None = None
     """Provider facts built and retained by this run's process composition root."""
-
-    usage_receipts: ScheduledUsageReceipt | None = None
-    seal_meiva_harness_usage: bool = False
-    stage_external_usage: Callable[[ExternalUsageTurn], Awaitable[ExternalUsageStage]] | None = None
 
     # meiva:note
     # The provider API keys this run's process composition root holds, for the decision calls

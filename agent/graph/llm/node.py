@@ -82,15 +82,6 @@ def _raise_retry_budget_exhausted(attempt: int, policy: RetryPolicy) -> NoReturn
     )
 
 
-def _meiva_harness_usage_scope(ctx: MeivaContext) -> tuple[str, int] | None:
-    turn = ctx.meiva_harness_turn
-    return (
-        (str(turn.lease_id), turn.turn)
-        if ctx.seal_meiva_harness_usage and turn is not None
-        else None
-    )
-
-
 async def _finalize_turn_observability(
     agent_id: int,
     final_msg: AIMessage,
@@ -100,7 +91,6 @@ async def _finalize_turn_observability(
     non_human_wake: bool,
     catalog: ModelCatalog,
     now: datetime,
-    usage_scope: tuple[str, int] | None,
 ) -> None:
     kw = read_meiva_kwargs(final_msg)
     kw["meiva_created_at"] = now.isoformat()
@@ -127,7 +117,6 @@ async def _finalize_turn_observability(
         now=now,
         latency_ms=handler.llm_latency_ms,
         decode_ms=handler.llm_decode_ms,
-        usage_scope=usage_scope,
     )
 
 
@@ -386,7 +375,6 @@ async def _llm_node_impl(
         non_human_wake=state.non_human_wake,
         catalog=ctx.require_catalog(),
         now=ctx.require_clock().now(),
-        usage_scope=_meiva_harness_usage_scope(ctx),
     )
 
     if not final_msg.tool_calls:

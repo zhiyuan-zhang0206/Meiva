@@ -23,7 +23,7 @@ usage-ledger-writer-owners = "names"
 [single-owner]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = ["services/upkeep/events_maintenance/ledger_repricing.py"]
-usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receipt.py"]
+usage-ledger-writer-owners = ["base/lm/usage/__init__.py"]
 """
 _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
 
@@ -79,7 +79,7 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
             "gateway/routers/memory.py",
             "base/db/usage_ledger.py",
             ("insert_usage",),
-            "usage receipts",
+            "keep ledger inserts",
         ),
         (
             "services/derived/labeler/daemon.py",
@@ -91,13 +91,13 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
             _EXTERNAL + "harness_activity.py",
             _USAGE + "__init__.py",
             ("log_usage_fields",),
-            "usage receipts",
+            "base/lm/usage",
         ),
         (
             _ADMISSION + "quote_source.py",
             _USAGE + "__init__.py",
             ("log_usage_from_message",),
-            "usage receipts",
+            "base/lm/usage",
         ),
     ],
 )
@@ -174,7 +174,6 @@ def test_external_state_bypasses_fail(path: str, source: str, decision: str) -> 
             'conn.execute("UPDATE llm_usage_ledger SET cost_usd = 1")',
         ),
         (_USAGE + "__init__.py", "ledger.write_usage_row(entry)"),
-        (_USAGE + "receipt.py", "ledger.write_usage_row(entry)"),
         ("gateway/cluster/status.py", 'conn.execute("SELECT * FROM llm_usage_ledger")'),
         ("gateway/cluster/status.py", 'cursor.copy("COPY llm_usage_ledger TO STDOUT")'),
         (

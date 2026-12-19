@@ -83,9 +83,9 @@ def _repair(fact: Fact) -> str | None:
     if fact.src.startswith(_ADMISSION) and _admission_projection(fact):
         return "verify quote membership through the canonical source identity contracts in quote_source.py"
     if fact.dst == _LEDGER and {"insert_usage", "usage_writer"}.intersection(fact.names):
-        return "keep ledger inserts in base/db/usage_ledger.py and submit usage receipts on request paths"
+        return "keep ledger inserts in base/db/usage_ledger.py"
     if fact.src.startswith((*_FOREGROUND, "gateway/")) and _direct_usage(fact):
-        return "submit usage receipts through the service-owned staging runtime"
+        return "write usage through base/lm/usage"
     return None
 
 

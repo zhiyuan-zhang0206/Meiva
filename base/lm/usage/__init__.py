@@ -14,13 +14,10 @@ from loguru import logger
 
 from base.api_contracts.agent_contract import harness_billing_of_source
 from base.api_contracts.usage import (
-    CaptureUsageBooking,
-    ScheduledUsageReceipt,
     UsageLedger,
     UsageLedgerConflictError,
     UsageLedgerEntry,
     UsageLedgerWriteError,
-    UsageReceiptTarget,
     provider_call_id,
     provider_request_id,
 )
@@ -76,7 +73,6 @@ class UsageOptions:
     attribution: str | None = None
     stamp_message: bool = False
     call_id: str | None = None
-    capture_booking: CaptureUsageBooking | None = None
 
     @classmethod
     def metered(cls, latency_ms: float | None, *, call_id: str | None = None) -> UsageOptions:
@@ -186,7 +182,6 @@ def log_usage_from_message(
             now=now,
         ),
         record_out=record,
-        submit_receipt=options.capture_booking,
     )
     if options.stamp_message:
         message_addl_kwargs(msg)["meiva_usage"] = record
@@ -200,7 +195,6 @@ def log_usage_fields(
     usage_kind: str,
     catalog: ModelCatalog,
     now: datetime,
-    submit_receipt: UsageReceiptTarget | None = None,
 ) -> tuple[int, float]:
     # meiva:note
     # Log raw provider usage; absent cache metering stays absent, including on decisions.
@@ -226,7 +220,6 @@ def log_usage_fields(
             catalog=catalog,
             now=now,
         ),
-        submit_receipt=submit_receipt,
     )
 
 
@@ -309,7 +302,6 @@ def _log_usage(
     event: _UsageEvent,
     *,
     record_out: dict[str, object] | None = None,
-    submit_receipt: UsageReceiptTarget | None = None,
 ) -> tuple[int, float]:
     # meiva:note
     # Emit one priced or explicitly unpriced usage event and billing span.
@@ -348,7 +340,7 @@ def _log_usage(
     vendor = vendor_of_model(event.model, catalog=event.catalog)
     observe = partial(_emit_usage_observation, event, record, cache_text, reason_pct)
     booking = _freeze_booking(event, priced, vendor, record)
-    emit_observation = booking is None or _dispatch_booking(booking, submit_receipt, observe)
+    emit_observation = booking is None or _dispatch_booking(booking, observe)
     if record_out is not None:
         record_out.update(record)
     if emit_observation:
@@ -424,20 +416,10 @@ def _freeze_booking(
 
 def _dispatch_booking(
     booking: tuple[UsageLedger, UsageLedgerEntry],
-    submit_receipt: UsageReceiptTarget | None,
     observe: Callable[[], None],
 ) -> bool:
     ledger, entry = booking
-    if isinstance(submit_receipt, CaptureUsageBooking):
-        submit_receipt.capture(entry)
-        return True
-    if isinstance(submit_receipt, ScheduledUsageReceipt):
-        _ = submit_receipt.schedule(entry, submit_receipt.write, observe)
-        return False
     try:
-        if submit_receipt is not None:
-            _ = submit_receipt(entry)
-            return True
         return ledger.write_usage_row(entry)
     except UsageLedgerConflictError:
         raise

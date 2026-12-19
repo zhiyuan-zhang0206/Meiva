@@ -284,10 +284,7 @@ family-modules = [
 sqlite-connect-owners = ["base/db/sqlite/write.py"]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = []
-usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receipt.py"]
-
-[single-owner.sqlite-connect]
-"base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
+usage-ledger-writer-owners = ["base/lm/usage/__init__.py"]
 
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]

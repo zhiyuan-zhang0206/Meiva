@@ -18,7 +18,7 @@
 # and `langchain-google-genai` (LLM factory), but nothing on the
 # indexer / gateway path imports it now.
 #
-# The usage receipt boundary is loaded only by a configured billing path.
+# The usage ledger boundary is loaded only when a response reports billing tokens.
 #
 # The API key, the per-attempt timeout and the endpoint are values the caller passes in: the
 # memory-indexer root reads `GEMINI_API_KEY` from the host credentials file named by
@@ -41,22 +41,12 @@ import asyncio
 import json
 import random
 from collections.abc import Awaitable, Callable
-from concurrent.futures import Future
-from contextlib import nullcontext
 from datetime import datetime
 
 import httpx
 import numpy as np
 from pydantic import BaseModel, Field, ValidationError
 
-from base.api_contracts.usage import (
-    ReceiptStagingUnavailableError,
-    ReserveUsageReceipt,
-    ScheduledUsageReceipt,
-    ScheduleUsageReceipt,
-    UsageLedgerEntry,
-    UsageReceiptSubmitter,
-)
 from base.host.boundary.untyped import object_of
 from base.host.net.resilience import (
     MAX_RETRY_AFTER_RESPECT_S,
@@ -199,9 +189,8 @@ def _emit_billing(
     *,
     catalog: ModelCatalog,
     now: datetime,
-    submit_receipt: UsageReceiptSubmitter | ScheduledUsageReceipt | None,
 ) -> None:
-    """Stage usage for a completed request before validating its vectors."""
+    """Record usage for a completed request before validating its vectors."""
     from base.lm.usage import UsageFields, log_usage_fields
 
     _ = log_usage_fields(
@@ -210,7 +199,6 @@ def _emit_billing(
         usage_kind="embedding",
         catalog=catalog,
         now=now,
-        submit_receipt=submit_receipt,
     )
 
 
@@ -255,7 +243,6 @@ def embed(
     task_type: str,
     *,
     catalog: ModelCatalog,
-    submit_receipt: UsageReceiptSubmitter | None = None,
     timeout_s: float,
     api_key: str | None,
     endpoint: str = ENDPOINT,
@@ -288,9 +275,7 @@ def embed(
     payload = _payload(texts, task_type)
 
     def bill(body: object) -> None:
-        _emit_billing(
-            _billing_tokens(body), catalog=catalog, now=now(), submit_receipt=submit_receipt
-        )
+        _emit_billing(_billing_tokens(body), catalog=catalog, now=now())
 
     async def _attempt() -> object:
         async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
@@ -313,8 +298,6 @@ async def embed_async(
     task_type: str,
     *,
     catalog: ModelCatalog,
-    submit_receipt: UsageReceiptSubmitter | None = None,
-    reserve_receipt: ReserveUsageReceipt | None = None,
     timeout_s: float,
     api_key: str | None,
     endpoint: str = ENDPOINT,
@@ -333,75 +316,11 @@ async def embed_async(
     as ``embed``: query embeds pass ``QUERY_EMBED_POLICY``."""
     if not texts:
         return np.empty((0, DIM), dtype=np.float32)
-    if (submit_receipt is not None or catalog.usage_ledger is not None) and (
-        reserve_receipt is None or submit_receipt is None
-    ):
-        raise EmbeddingAPIError(
-            "async Gemini accounting requires a service-owned receipt staging slot"
-        )
-    try:
-        with reserve_receipt() if reserve_receipt is not None else nullcontext() as schedule:
-            return await _embed_async_reserved(
-                texts,
-                task_type,
-                catalog=catalog,
-                submit_receipt=submit_receipt,
-                schedule_receipt=schedule,
-                timeout_s=timeout_s,
-                api_key=api_key,
-                endpoint=endpoint,
-                policy=policy,
-                transport=transport,
-                asleep=asleep,
-                now=now,
-                rng=rng,
-            )
-    except ReceiptStagingUnavailableError as exc:
-        raise EmbeddingAPIError(str(exc)) from exc
-
-
-async def _embed_async_reserved(
-    texts: list[str],
-    task_type: str,
-    *,
-    catalog: ModelCatalog,
-    submit_receipt: UsageReceiptSubmitter | None,
-    schedule_receipt: ScheduleUsageReceipt | None,
-    timeout_s: float,
-    api_key: str | None,
-    endpoint: str,
-    policy: Policy,
-    transport: httpx.AsyncBaseTransport | None,
-    asleep: Callable[[float], Awaitable[None]],
-    now: Callable[[], datetime],
-    rng: random.Random,
-) -> np.ndarray:
     headers = {"x-goog-api-key": _api_key(api_key)}
     payload = _payload(texts, task_type)
-    staged: list[Future[None]] = []
-
-    def schedule(
-        entry: UsageLedgerEntry, write: UsageReceiptSubmitter, observe: Callable[[], None]
-    ) -> Future[None]:
-        if schedule_receipt is None:
-            raise RuntimeError("Gemini receipt staging was not reserved")
-        accepted = schedule_receipt(entry, write, observe)
-        staged.append(accepted)
-        return accepted
-
-    submission = (
-        ScheduledUsageReceipt(submit_receipt, schedule)
-        if schedule_receipt is not None and submit_receipt is not None
-        else submit_receipt
-    )
 
     def bill(body: object) -> None:
-        _emit_billing(
-            _billing_tokens(body),
-            catalog=catalog,
-            now=now(),
-            submit_receipt=submission,
-        )
+        _emit_billing(_billing_tokens(body), catalog=catalog, now=now())
 
     try:
         client = httpx.AsyncClient(timeout=timeout_s, transport=transport)
@@ -422,16 +341,7 @@ async def _embed_async_reserved(
         raise EmbeddingAPIError(
             f"Gemini embed failed after {policy.max_attempts} attempts: {exc!r}"
         ) from exc
-    for accepted in staged:
-        waiting = asyncio.wrap_future(accepted)
-        waiting.add_done_callback(_observe_staging)
-        await asyncio.shield(waiting)
     return _vectors_from_body(body, texts)
-
-
-def _observe_staging(result: asyncio.Future[None]) -> None:
-    if not result.cancelled():
-        _ = result.exception()
 
 
 class GeminiEmbeddingProvider:
@@ -439,8 +349,7 @@ class GeminiEmbeddingProvider:
 
     Owns the endpoint, payload, auth, per-site network retry policies,
     dim and shape validation. The service
-    root supplies the catalog used by accounting. Ledger delivery runs
-    independently after the usage receipt is staged.
+    root supplies the catalog used by accounting.
     """
 
     name = "gemini"
@@ -455,8 +364,6 @@ class GeminiEmbeddingProvider:
         self,
         catalog: ModelCatalog,
         *,
-        submit_receipt: UsageReceiptSubmitter | None = None,
-        reserve_receipt: ReserveUsageReceipt | None = None,
         timeout_s: float,
         api_key: str | None,
         endpoint: str = ENDPOINT,
@@ -467,8 +374,6 @@ class GeminiEmbeddingProvider:
         rng: random.Random,
     ) -> None:
         self._catalog = catalog
-        self._submit_receipt = submit_receipt
-        self._reserve_receipt = reserve_receipt
         self._timeout_s = timeout_s
         self._api_key = api_key
         self._endpoint = endpoint
@@ -484,7 +389,6 @@ class GeminiEmbeddingProvider:
             texts,
             task_type="RETRIEVAL_DOCUMENT",
             catalog=self._catalog,
-            submit_receipt=self._submit_receipt,
             timeout_s=self._timeout_s,
             api_key=self._api_key,
             endpoint=self._endpoint,
@@ -500,7 +404,6 @@ class GeminiEmbeddingProvider:
             [text],
             task_type="RETRIEVAL_QUERY",
             catalog=self._catalog,
-            submit_receipt=self._submit_receipt,
             timeout_s=self._timeout_s,
             api_key=self._api_key,
             endpoint=self._endpoint,
@@ -518,8 +421,6 @@ class GeminiEmbeddingProvider:
             [text],
             task_type="RETRIEVAL_QUERY",
             catalog=self._catalog,
-            submit_receipt=self._submit_receipt,
-            reserve_receipt=self._reserve_receipt,
             timeout_s=self._timeout_s,
             api_key=self._api_key,
             endpoint=self._endpoint,
