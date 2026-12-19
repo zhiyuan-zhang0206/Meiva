@@ -1,5 +1,5 @@
 #!/bin/bash
-# Check that services/agent_runner/agent_host/invocation/docs/capability-reference.md
+# Check that meiva_builtins/skills/platform/meiva-guide/external-agents/references/capability-reference.md
 # is in sync with the capability operation table (see scripts/codegen/dump_capability_reference.py).
 # Does not mutate actual files (writes to temp + diff), compatible with the pre-commit hook's
 # stash/restore (mutating actual files, even with identical content, changes mtime and the hook
@@ -16,7 +16,7 @@ cd "$(dirname "$0")/../.."  # repo root
 
 .venv/bin/python scripts/codegen/dump_capability_reference.py "$reference_scratch" >/dev/null
 
-reference=services/agent_runner/agent_host/invocation/docs/capability-reference.md
+reference=meiva_builtins/skills/platform/meiva-guide/external-agents/references/capability-reference.md
 if ! diff -q "$reference" "$reference_scratch/reference.md" >/dev/null; then
     echo "ERROR: $reference is out of sync with the capability operation table"
     echo "   run ./scripts/codegen/dump_capability_reference.py to regenerate"

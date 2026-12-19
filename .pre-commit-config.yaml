@@ -583,7 +583,7 @@ repos:
         entry: ./scripts/codegen/check-capability-reference-fresh.sh
         language: system
         stages: [pre-push, manual]
-        files: ^(scripts/codegen/(dump_capability_reference\.py|check-capability-reference-fresh\.sh)$|services/agent_runner/agent_host/invocation/host_runtime/capabilities/(?!(?:.*/)?tests/).*\.py$|services/agent_runner/agent_host/invocation/docs/capability-reference\.md$|services/agent_runner/agent_host/invocation/host_runtime/peer/(chat_view|operator_attachments)\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/incarnation/(host_sdk|host_capability_wire)\.py$|base/agents/(to_user/host_workspace|upload_delivery/host_attachments)\.py$)
+        files: ^(scripts/codegen/(dump_capability_reference\.py|check-capability-reference-fresh\.sh)$|services/agent_runner/agent_host/invocation/host_runtime/capabilities/(?!(?:.*/)?tests/).*\.py$|meiva_builtins/skills/platform/meiva-guide/external-agents/references/capability-reference\.md$|services/agent_runner/agent_host/invocation/host_runtime/peer/(chat_view|operator_attachments)\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/incarnation/(host_sdk|host_capability_wire)\.py$|base/agents/(to_user/host_workspace|upload_delivery/host_attachments)\.py$)
         pass_filenames: false
 
       # The `executionEnvironments` entries that keep a tests/ directory out of its covering

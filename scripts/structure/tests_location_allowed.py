@@ -175,10 +175,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of the operator relay across agent_host, the peer contract, host.db and browser_http",
     ),
-    "tests/integration/browser_http/test_node_operator_schedules_process.py": (
-        "integration",
-        "real-process proof of operator schedules across agent_host, host_schedules, and browser_http",
-    ),
     "tests/integration/browser_http/test_node_schedules.py": (
         "integration",
         "real-process proof of node schedules API across agent_host, host_db, and browser_http",

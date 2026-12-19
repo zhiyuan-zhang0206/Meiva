@@ -31,7 +31,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.opera
 )
 
 _REFERENCE_RELATIVE = Path(
-    "services/agent_runner/agent_host/invocation/docs/capability-reference.md"
+    "meiva_builtins/skills/platform/meiva-guide/external-agents/references/capability-reference.md"
 )
 REFERENCE_PATH = _REPO_ROOT / _REFERENCE_RELATIVE
 
