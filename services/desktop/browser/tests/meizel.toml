@@ -1,5 +1,6 @@
 [uses]
 "test_mcp_companion.py" = ["companion_child.py"]
+"test_browser_daemon.py" = ["companion_child.py"]
 "browser_mcp_daemon" = ["fake_browser.py", "test_browser_mcp_daemon.py"]
 "test_browser_mcp_daemon.py" = ["fake_browser.py"]
 "upstream_health" = ["test_browser_mcp_daemon.py"]

@@ -1,9 +1,10 @@
-"""Optional in-unit Chrome MCP socket for the browser daemon.
+"""In-unit Chrome MCP socket child of the browser daemon.
 
-`browser --mcp-socket <path>` hosts the Chrome MCP Unix socket service inside the browser
-unit's lifecycle, so a machine runs one `browser` sidecar instead of `browser` plus
-`browser-mcp`. The MCP service runs as a child process of the browser daemon (its own asyncio
-loop and signal handlers stay untouched); the standalone `browser-mcp` entry keeps working.
+The `browser` unit always hosts `services.desktop.browser.mcp_daemon` as its child on the shared
+Chrome MCP Unix socket, so a machine runs one `browser` sidecar instead of `browser` plus
+`browser-mcp`. The MCP service runs as a child process (its own asyncio loop and signal handlers
+stay untouched); the browser keeper starts it, stops it with the unit, and exits non-zero when it
+dies so the supervisor restarts both.
 """
 
 from __future__ import annotations

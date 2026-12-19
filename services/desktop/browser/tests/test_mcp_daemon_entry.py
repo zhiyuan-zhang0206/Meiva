@@ -11,7 +11,7 @@ def test_entry_wires_the_launch_flags_and_captured_image(tmp_path: Path) -> None
     repo = Path(__file__).resolve().parents[4]
     image = LoadedCommit(repo, None)
     home = tmp_path / "home"
-    launch = resolve_launch(machine_name="browser-entry")
+    launch = resolve_launch(name="browser-entry")
     wiring = daemon.build_entry_wiring(
         env={},
         image=image,

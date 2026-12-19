@@ -5,12 +5,12 @@ describes Chrome custody, the shared MCP upstream, native probes and teardown.
 The [in-daemon MCP client](../../../../meiva/mcps/docs/mcps.md) owns client dispatch;
 the operating choices below do not redefine either component.
 
-- **One browser unit**: `browser --mcp-socket <path>` also hosts the Chrome MCP Unix socket
-  service as a child of the browser unit (`services/desktop/browser/mcp_companion.py`): it starts
-  with the Chrome keeper loop, stops with it (SIGTERM, then kill after the shutdown ceiling), and
-  a dead child makes the unit exit non-zero so the supervisor respawns both; an adopted Chrome
-  is untouched. Without the flag the unit only keeps Chrome. A machine installs one `browser`
-  launchd unit and no separate `browser-mcp` sidecar.
+- **One browser unit**: the `browser` unit always hosts the Chrome MCP Unix socket service as a
+  child (`services/desktop/browser/mcp_companion.py`) on the shared Chrome MCP socket derived
+  from `--home` and `--cdp-port` (`base.paths.chrome_mcp_socket`): it starts with the Chrome
+  keeper loop, stops with it (SIGTERM, then kill after the shutdown ceiling), and a dead child
+  makes the unit exit non-zero so the supervisor respawns both; an adopted Chrome is untouched.
+  A machine installs one `browser` launchd unit and no separate `browser-mcp` sidecar.
 - **Profile source — fresh vs. seeded from your daily Chrome**: the dedicated
   profile is normally created empty, so the agent signs in to every site itself.
   `services/desktop/browser/profile.py:ensure_browser_profile` can instead seed it by
@@ -149,9 +149,9 @@ command line; none of them loads a home's `.env` or a `base.config` settings
 class.
 
 - `browser`: `--home`, `--cdp-port` (default 9222, the fixed `browser` port),
-  `--chrome-profile`, `--chrome-binary` (else the platform default) and
-  `--mcp-socket`, plus `--machine-name`, which it only hands on to the in-unit
-  `browser-mcp` child.
+  `--chrome-profile`, `--chrome-binary` (else the platform default) and the required
+  `--machine-name`, which it hands on to its in-unit `browser-mcp` child. It no longer takes
+  `--mcp-socket`: the child listens on `chrome_mcp_socket(home, cdp_port)`.
 - `computer-mcp`: `--home`, `--socket` and `--machine-name`.
 
 The in-unit `browser-mcp` child takes `--home`, `--cdp-port`, `--socket` and
@@ -159,8 +159,9 @@ The in-unit `browser-mcp` child takes `--home`, `--cdp-port`, `--socket` and
 
 `--machine-name` is the host's `host.json` `node`
 ([`services/desktop/sidecar_launch.py`](../../sidecar_launch.py)). It is
-required: a `computer-mcp` unit without it does not start, and the in-unit
-`browser-mcp` child does not start without the flag `browser` hands on.
+required and must be non-blank: a `browser` or `computer-mcp` unit without it
+fails at argument parsing before anything spawns, and `browser` hands the same
+flag on to its `browser-mcp` child.
 
 The units are long-lived: a deploy flips `<host_home>/current` and restarts
 them with the arguments their plist already carries.
