@@ -16,7 +16,6 @@ SyncKind = Literal[
     "turn_activity_hourly",
     "subscription_balance",
     "attention_span",
-    "operator_setting",
 ]
 
 MAX_OUTBOX_BATCH_LIMIT: Final[int] = 1000
@@ -576,27 +575,6 @@ def _apply_attention_span(
     )
 
 
-def _apply_operator_setting(
-    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
-) -> None:
-    effective_updated_at = _opt_str(payload, "updated_at") or updated_at
-    _ = conn.execute(
-        """
-        INSERT INTO operator_settings (key, value_json, updated_at)
-        VALUES (?, ?, ?)
-        ON CONFLICT(key) DO UPDATE SET
-            value_json = excluded.value_json,
-            updated_at = excluded.updated_at
-        WHERE excluded.updated_at >= operator_settings.updated_at
-        """,
-        (
-            _req_str(payload, "key"),
-            _json_str_field(payload, "value_json", "null"),
-            effective_updated_at,
-        ),
-    )
-
-
 def apply_peer_sync_batch(
     conn: sqlite3.Connection,
     *,
@@ -642,8 +620,6 @@ def apply_peer_sync_batch(
             _apply_attention_span(
                 conn, peer_host=peer_host, payload=payload, updated_at=event.updated_at
             )
-        elif event.kind == "operator_setting":
-            _apply_operator_setting(conn, payload=payload, updated_at=event.updated_at)
         else:
             continue
         applied += 1
