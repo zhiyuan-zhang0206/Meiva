@@ -19,9 +19,9 @@ without splicing into it.
 
 Notes tell the agent what changed and what to do, in its own terms.
 
-A local Native invocation supplies `NativeHostPrompt` alongside its admitted
+A local Meiva Harness invocation supplies `MeivaHarnessHostPrompt` alongside its admitted
 inbox. The host provides the workspace, label and reader for open questions.
-The same native graph renders framework and feature notes, detects filesystem
+The same Meiva Harness graph renders framework and feature notes, detects filesystem
 skill drift, and rereads questions when compaction rebuilds the window. An eval
 without an admitted inbox keeps the prompt-only head. The hosted runtime
 continues to read its standing facts from its existing context.

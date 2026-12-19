@@ -64,7 +64,7 @@ cannot cut short the turn that answers the interrupt's message.
 
 When the provider reports the input in its context (ACK 2, `InputInContext`),
 `commit_handed` settles the exact
-claimed cohort. Each member uses the same `ClaimAttempt` shape as Native
+claimed cohort. Each member uses the same `ClaimAttempt` shape as Meiva Harness
 checkpoint settlement, with the row id and original claim time. Hosted
 External acceptance additionally matches the submitted key and epoch. The
 current writer's lease guards the transaction. The foreground searches its
@@ -97,7 +97,7 @@ work span.
 
 Provider delivery is separate. A Claude Code user record can supply exact keys
 for both its main UUID and merged sends. Antigravity can accept an original
-numbered response or verifiable native evidence. `InputReceived` records
+numbered response or verifiable provider evidence. `InputReceived` records
 transport delivery and a turn ending settles nothing. A hosted loss
 (`InputLost`) calls for reconciliation. A refused input (`InputRejected`)
 returns to the queue with no claim time. The next hosted wire key includes

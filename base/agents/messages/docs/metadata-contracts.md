@@ -43,7 +43,7 @@ heartbeat) never triggers one. A later marked block replaces an earlier unmarked
 MH retries a malformed terminal reply once. The hosted external harnesses receive
 visibility instructions in their prompt and project the finalized reply.
 
-`meiva_explicit_visibility` marks new checkpoint output. Native chat SSE carries the corresponding `explicit_visibility` field.
+`meiva_explicit_visibility` marks new checkpoint output. Meiva Harness chat SSE carries the corresponding `explicit_visibility` field.
 External harness activity snapshots carry the projected body and `user_facing`. Historical output without the marker retains
 its wake-based projection. A fresh background wake includes a concise silent `Non-human wake.` reminder; the visibility rule remains resident in the system prompt rather than repeating on each inbound message, and wake source no longer decides new text visibility.
 The frontend generates the marker constants from
@@ -57,13 +57,13 @@ prefix; there is no setting that selects another mode. `naive` remains only to
 read history recorded before prefix mode, where ordinary text was displayed. Any
 other value, including the removed `sdk`, fails validation.
 
-`meiva_user_delivery_mode` records the mode as a plain string on native messages,
+`meiva_user_delivery_mode` records the mode as a plain string on Meiva Harness messages,
 so checkpoint serialization needs no custom Enum type. `delivery_mode`
 and `source_message_id` travel on chat SSE. Source identity keeps the durable
 attention record attached to the same bubble across streaming and compaction.
 Historical messages without the field retain their existing metadata semantics.
 
-Visible native/prefix and harness messages create durable `agent_publications`
+Visible Meiva Harness/prefix and harness messages create durable `agent_publications`
 records with one stored timeline sequence each. Each agent has one seen position, the newest
 publication sequence the user has seen (`publication_read_state.seen_seq`, monotonic); unread
 means a publication event past it. The browser advances it through the chat view

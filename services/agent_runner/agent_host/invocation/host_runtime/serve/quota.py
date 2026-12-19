@@ -584,9 +584,11 @@ async def bind_quota_fallback(
     async def available(agent: UUID, entry: QuotaFallbackEntry) -> bool:
         if harness_adapter_facts(entry.harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
             return await catalogue.supports(entry.harness, entry.model, entry.reasoning_effort)
-        fallback = process.native_fallbacks
+        fallback = process.meiva_harness_fallbacks
         configured = harnesses.store.entries[agent]
-        if fallback is None or (configured.native_fallback is None and configured.native is None):
+        if fallback is None or (
+            configured.meiva_harness_fallback is None and configured.meiva_harness is None
+        ):
             return False
         pin = StoredRuntimePin(
             harness=entry.harness, model=entry.model, reasoning_effort=entry.reasoning_effort

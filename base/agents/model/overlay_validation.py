@@ -252,10 +252,10 @@ _FRAMEWORK_RANGE_VALIDATORS: dict[str, Callable[[object], str | None]] = {
 
 
 def _validate_framework_overlay_ranges(
-    updates: dict[str, object], *, check_native_effort: bool = True
+    updates: dict[str, object], *, check_meiva_harness_effort: bool = True
 ) -> None:
     for field, value in updates.items():
-        if not check_native_effort and field == "reasoning_effort":
+        if not check_meiva_harness_effort and field == "reasoning_effort":
             continue
         validator = _FRAMEWORK_RANGE_VALIDATORS.get(field)
         if validator is None:
@@ -276,14 +276,16 @@ def _validate_overlay_model_shape(overlay: Mapping[str, object]) -> None:
 
 
 def validate_config_overlay_shape(
-    overlay: Mapping[str, object], *, check_native_effort: bool = True
+    overlay: Mapping[str, object], *, check_meiva_harness_effort: bool = True
 ) -> None:
     _ = resolve_overlay_targets(overlay)
     _validate_overlay_model_shape(overlay)
     updates = {key: value for key, value in overlay.items() if key != "llm_model"}
     if updates:
         _validate_agent_setting_types(updates)
-        _validate_framework_overlay_ranges(updates, check_native_effort=check_native_effort)
+        _validate_framework_overlay_ranges(
+            updates, check_meiva_harness_effort=check_meiva_harness_effort
+        )
         timeout = updates.get("exec_timeout_seconds")
         if isinstance(timeout, int | float) and timeout >= 1200.0:
             raise InvalidConfigOverlay(
@@ -319,7 +321,7 @@ def validate_config_overlay(
     decision_models: Mapping[str, object] | None = None,
     prices: Collection[str] | None = None,
 ) -> None:
-    validate_config_overlay_shape(overlay, check_native_effort=(models is not None))
+    validate_config_overlay_shape(overlay, check_meiva_harness_effort=(models is not None))
     if "llm_model" in overlay:
         raw_model = overlay["llm_model"]
         if models is not None:

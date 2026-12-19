@@ -28,8 +28,7 @@ surface (run from its shell with `"$MEIVA_PYTHON"`).
 smooth drain, checkpointing, and resume exactly like a native loop's. The
 host-local agent host (`services/agent_runner/agent_host/invocation/host_runtime/`)
 runs these turns from explicit node configuration with each agent's SQLite
-authority, without starting the legacy gateway, PostgreSQL, or Redis; see
-`services/agent_runner/agent_host/lifecycle/docs/host-local.md`. The same host
+authority, without starting the legacy gateway, PostgreSQL, or Redis. The same host
 keeps remote MCP identities, inboxes, questions, steps, and event subscriptions
 in its SQLite `host_db`.
 

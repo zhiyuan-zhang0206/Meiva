@@ -27,7 +27,7 @@ and a grouped cause). `_watch.py` runs the poll loop (`watch_for_interrupt`), ow
 (`_OwnedWatch`) and composes them in `subscribe_interrupt`, the only entry that starts a watcher.
 
 The package's tests drive the poll loop and the ownership rules against stand-ins for the host's
-durable stop authority, the one thing the watcher polls (`agent/graph/interrupt/tests/native_stops.py`).
+durable stop authority, the one thing the watcher polls (`agent/graph/interrupt/tests/meiva_harness_stops.py`).
 `ScriptedStops` hands over the stops a test queues, the way the host's `poll_stop` returns a claimed
 stop request for the admitted turn. `ParkedStops` parks the poll until the watcher is cancelled and
 then does what its constructor said, so the faults an exit has to survive (a watcher that raises

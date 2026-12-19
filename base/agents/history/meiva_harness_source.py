@@ -12,17 +12,17 @@ from base.lm.reasoning import to_canonical_reasoning
 
 
 @dataclass(frozen=True, slots=True)
-class NativeMessageIdentity:
+class MeivaHarnessMessageIdentity:
     message_id: str | None
     inbound_id: int | None
 
 
-def native_message_identity(message: BaseMessage) -> NativeMessageIdentity:
+def meiva_harness_message_identity(message: BaseMessage) -> MeivaHarnessMessageIdentity:
     kwargs = read_meiva_kwargs(message)
     raw_inbound = kwargs.get("meiva_inbound_id")
     inbound = raw_inbound if type(raw_inbound) is int and raw_inbound > 0 else None
     message_id = message.id if message.id and not kwargs.get("meiva_ephemeral_message_id") else None
-    return NativeMessageIdentity(message_id, inbound)
+    return MeivaHarnessMessageIdentity(message_id, inbound)
 
 
 @dataclass(frozen=True, slots=True)

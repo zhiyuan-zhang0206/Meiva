@@ -2,17 +2,17 @@
 
 A public interrupt (`POST /api/agents/{id}/interrupt`) first commits, in one transaction, a
 `lifecycle_interrupt` system note (who interrupted), the interrupter's message as an ordinary `chat`
-inbound and, for a running Native turn with a write lease or an external harness, a control row of
+inbound and, for a running Meiva Harness turn with a write lease or an external harness, a control row of
 `kind='interrupt'`. Only then is the turn
 interrupted. The agent's first input afterwards is that note and message, in id order, so it learns
 who interrupted it and why before anything else (a heartbeat can only come later). See
 [the decision](../../../docs/decisions/agents/graph/2026-11-12-interrupt-carries-a-message.md).
 
-For a leased Native turn the delivery transaction records the target generation, write lease and
+For a leased Meiva Harness turn the delivery transaction records the target generation, write lease and
 admission time alongside the trusted source. The Host's foreground stop path claims the command for
 its current graph invocation and assigns the deadline. The node unwinds, then the Host records the
-stop outcome with the Native checkpoint seal. A stop accepted during an old admission cannot affect
-the next admission. A Native turn running on a Host without a write lease uses the compatibility
+stop outcome with the Meiva Harness checkpoint seal. A stop accepted during an old admission cannot affect
+the next admission. A Meiva Harness turn running on a Host without a write lease uses the compatibility
 path described in [Hosted Turn Cancel](../exec/docs/hosted-turn-cancel.md).
 
 For a running external harness the control row is the interrupt. The foreground watcher asks the
@@ -27,7 +27,7 @@ is left one passive note (`Your running turn was interrupted by user.`). Passive
 answer: the agent is never made to run a model turn for it. It is nevertheless in the agent's history and
 on the timeline as soon as the interrupt has taken effect:
 
-- **Native.** The gateway commits the control row before the note and publishes a wake for the note
+- **Meiva Harness.** The gateway commits the control row before the note and publishes a wake for the note
   like any inbound. The host runs a successor, whose claim takes the note into
   `state.messages` (a quiet-note batch: `quiet_notes`
   in `_decide.py`) and returns to claim with `halted`, so the agent idles again with no model call. The
@@ -45,8 +45,8 @@ on the timeline as soon as the interrupt has taken effect:
   `pending` until the next real input and rides in that input's text, which is how the CLI's context
   learns of the stop and how the note reaches the record-backed timeline once delivered.
 
-An interrupt whose target has already ended is settled without stopping a successor. Native and
-External compare a stop's turn and its original owner. For Native, the owner is the admitted write
+An interrupt whose target has already ended is settled without stopping a successor. Meiva Harness and
+External compare a stop's turn and its original owner. For Meiva Harness, the owner is the admitted write
 lease and runtime generation. For External, the provider session and process generation identify
 the original executing process. The host's original write lease still controls database writes.
 An unidentified turn or process cannot supply an interruption receipt.
@@ -59,10 +59,10 @@ can fence the old command independently of a successful interruption.
 
 An interrupt of an agent with no running turn writes only its optional message as ordinary chat.
 
-The Native foreground stop path handles an interrupt request. The external
+The Meiva Harness foreground stop path handles an interrupt request. The external
 foreground watcher reads `kind='interrupt'`. A restart interrupts after the
 grace described below. An operator release drains and
-reclaims an agent's runtime resources. See [Host-local Runtime](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md).
+reclaims an agent's runtime resources.
 
 Node-level discard semantics differ, and deliberately so:
 
@@ -107,7 +107,7 @@ the turn was unfinished and claim adds no marker. The claim clears the mark, and
 every invocation's input does.
 
 The host reads the verdict when it applies the restart
-(the Native session reports `restart_requested` with `halted` clear).
+(the Meiva Harness session reports `restart_requested` with `halted` clear).
 `apply_hosted_lifecycle` then queues, in the transaction that executes the restart,
 one pending `system_note` (`lifecycle_restart`, the restart's own source) from
 `restart_resume_note(source, message)`: who asked (and the optional explanation from
@@ -127,7 +127,7 @@ claim renders the note and the model runs from the checkpoint. The lease-control
 graph and never queues the note; a hard kill or a cancelled drain leaves the
 checkpoint's turn abandoned, since each turn's first invocation starts halted.
 
-An accepted Native foreground stop stays bound to its original invocation across action boundaries.
+An accepted Meiva Harness foreground stop stays bound to its original invocation across action boundaries.
 
 ## The agent's own restart waits for the turn to end, on any harness
 
@@ -137,7 +137,7 @@ The home runner writes it after the gateway's usual validation
 (`ops/lifecycle/deferred_restart.py`); nothing about the agent changes while its turn runs. The
 command is never an interrupt (the watcher excludes `source='self'`, however long it waited), and
 steering of messages that arrive meanwhile stops at it, so they stay pending. When the harness turn
-or native execution returns, the claim takes the command first and alone and `handle_restart` ends the
+or Meiva Harness execution returns, the claim takes the command first and alone and `handle_restart` ends the
 invocation on every harness; the agent's own source is never idle, so the apply queues the note.
 `apply_hosted_lifecycle` then stores the overlay and the harness, releases the incarnation, closes
 the command and queues the note, in one transaction. A switch also closes the agent's current

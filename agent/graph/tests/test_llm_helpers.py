@@ -141,7 +141,7 @@ def test_get_meiva_overview_advertises_a_surface_namespace(
 
 
 # meiva:note
-# Assembles the Runtime a node runs in. Without an admitted Native turn on `resources` (the
+# Assembles the Runtime a node runs in. Without an admitted Meiva Harness turn on `resources` (the
 # container/eval shape) nothing can interrupt it; a test that needs an interrupt binds a scripted
 # stop authority to `resources`.
 def make_runtime(

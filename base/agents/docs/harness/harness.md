@@ -34,10 +34,9 @@ harness names. Per-CLI behavior (binary lookup, login probes, record parsing,
 prompt and provider-home settings) still matches its own harness value. The
 remaining built-in and adapter-kind gates are:
 
-- `agent/runtime/native/turn.py:37` and `agent/runtime/native/seal.py:90`
-  (native turn and checkpoint binding; move with the native runtime change
-  N1)
-- `base/agents/epochs/native_slice.py:12,30` (the native epoch slice filters
+- `agent/runtime/meiva_harness/turn.py:37` and `agent/runtime/meiva_harness/seal.py:90`
+  (Meiva Harness turn and checkpoint binding)
+- `base/agents/epochs/meiva_harness_slice.py:12,30` (the Meiva Harness epoch slice filters
   `Harness` values against the built-in harness name)
 - `base/agents/birth/harness.py:349`,
   `base/agents/birth/harness_cli_login.py:160` and
@@ -52,11 +51,9 @@ remaining built-in and adapter-kind gates are:
   (host-harness admission; owned by `s4/env-to-launch-specs`)
 - `services/agent_runner/agent_host/invocation/host_runtime/interactions/operator_contracts.py:70`
   (fallback ordering; owned by `feat/steer-or-queue`)
-- `services/agent_runner/agent_host/invocation/host_turn.py:463,647,656,731`,
-  `services/agent_runner/agent_host/invocation/host_native.py:110,120,339,360,376`
-  and
+- `services/agent_runner/agent_host/invocation/host_turn.py:463,647,656,731` and
   `services/agent_runner/agent_host/invocation/host_runtime/interactions/usage_ledger.py:293,652`
-  (`"meiva"` result and native-binding checks; owned by
+  (`"meiva"` result and Meiva Harness binding checks; owned by
   `n1/meiva-harness-process`)
 - `services/agent_runner/agent_host/invocation/host_runtime/interactions/external_mcp_bridge.py:106,498`
   (hardcoded default `available_harnesses`; owned by
@@ -64,7 +61,7 @@ remaining built-in and adapter-kind gates are:
 
 The remaining harness-name literals are value definitions and defaults
 (`DEFAULT_HARNESS`, the adapter/capability/billing tables, `INPUT_PROFILES`,
-`NATIVE_HARNESS`, `_PRE_FIELD_HARNESS`, type literals and CLI choices) or
+`MEIVA_HARNESS`, `_PRE_FIELD_HARNESS`, type literals and CLI choices) or
 per-CLI implementation dispatch, not adapter-kind gates.
 
 Record-read eligibility is owned by the dispatcher in
@@ -94,7 +91,7 @@ deliberately not a framework `Settings` field: it has no cluster default, no `.e
 lifecycle class, and no copy in `agents_meta.config_overlay` or `birth_config`.
 `agents_meta.harness` stays the only place it is stored. Every reader takes the key out with
 `split_overlay_columns`, which returns the parsed `Harness` (None when the key is absent, so each
-caller keeps its own default: native for a plain spawn, the spawner's for an agent spawn, the
+caller keeps its own default: the Meiva Harness for a plain spawn, the spawner's for an agent spawn, the
 source's for a fork, the stored one for a restart) and the remaining config fields. An unknown
 value, a non-string or a null raises `InvalidConfigOverlay`. `SpawnAgentRequest` does this at
 validation (HTTP 422), so its `config` holds config fields only and `harness` is a derived value;
@@ -153,7 +150,7 @@ Before the next input, the Host compares the latest compaction with the latest
 recorded standing-context delivery. That comparison also works across Host
 restarts. A resident remembers an accepted note for the same boundary while its
 record catches up. Multiple idle compactions before the next input produce one
-note. Antigravity uses the native `step_index` of `CHECKPOINT` and input rows across
+note. Antigravity uses the `step_index` of `CHECKPOINT` and input rows across
 its full and lite transcripts. It receives the note with the next input.
 The built-in loop reads its memory notes and discipline through its own window
 initialization. Its project skill note adds skills outside its SDK skill index.
@@ -162,7 +159,7 @@ Handoff letters and per-turn items follow their original delivery rules.
 MMH launches Claude with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and Codex app-server
 with `-c features.memories=false`, `-c memories.generate_memories=false`, and
 `-c memories.use_memories=false`. These launch settings apply to MMH processes.
-Standalone use keeps its native settings. All MMH agents use
+Standalone use keeps its own settings. All MMH agents use
 `meiva.memory.SHARED_PATH` and `meiva.memory.PERSONAL_PATH`.
 
 ## The fork rule
@@ -228,8 +225,8 @@ from the list, selection starts at its beginning. The Host checks the target's
 launch and model catalogue and skips exhausted accounts, unsupported models or
 efforts, and harnesses without a usable launch configuration. The API-billed
 `meiva` harness may appear last. An agent configured for an external harness uses
-its `native_fallback` launch profile with a prefix thread and its own model API
-key file. An agent configured for Meiva uses its native launch profile.
+its `meiva_harness_fallback` launch profile with a prefix thread and its own model API
+key file. An agent configured for Meiva uses its Meiva Harness launch profile.
 
 An Agent with an ordered fallback pauses when its subscription is exhausted
 and no configured destination is available. An Agent without a list continues

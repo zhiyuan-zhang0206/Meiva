@@ -128,7 +128,7 @@ def _require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
     if result.status == "interrupted":
         raise HostTurnInterruptedError(result.detail or "The provider ended the turn on request")
     if result.status == "unsealed_stop":
-        detail = "Antigravity stopped without a verifiable native projection"
+        detail = "Antigravity stopped without a verifiable provider projection"
         if resume is not None and result.session_id == resume:
             raise HostAgyStopWithoutProjectionError(detail)
         raise HostTurnOutcomeUnknownError(detail)

@@ -18,7 +18,7 @@ methods. Completed-record settlement uses record location helpers. Quote
 admission verifies canonical source identities in its own package.
 
 Gateway and claim request paths stage external accounting through service-owned
-receipts. The direct native provider emitters and the receipt delivery worker
+receipts. The direct Meiva Harness provider emitters and the receipt delivery worker
 hold the row-write capability. The database adapter owns ledger appends and
 replay. The repricing service owns historical price updates. Raw ledger
 mutations and the row-write capability have explicit owners in `[single-owner]`.

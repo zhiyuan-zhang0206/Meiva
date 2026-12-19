@@ -1,4 +1,4 @@
-# meiva:link base/agents/epochs/docs/native-slice.md
+# meiva:link base/agents/epochs/docs/meiva-harness-slice.md
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from datetime import UTC, datetime
 from base.agents.epochs.model import HarnessEpoch
 from base.agents.history.timeline_item import TimelineItem
 
-NATIVE_HARNESS = "meiva"
+MEIVA_HARNESS = "meiva"
 
 
 @dataclass(frozen=True, slots=True)
-class NativeEpochSlice:
+class MeivaHarnessEpochSlice:
     not_before: datetime | None
     before: datetime | None
     first: bool
@@ -26,28 +26,30 @@ class NativeEpochSlice:
         )
 
 
-def native_slice_of(epochs: Sequence[HarnessEpoch], seq: int) -> NativeEpochSlice | None:
-    native = [epoch for epoch in epochs if epoch.harness == NATIVE_HARNESS]
-    if len(native) < 2:
+def meiva_harness_slice_of(
+    epochs: Sequence[HarnessEpoch], seq: int
+) -> MeivaHarnessEpochSlice | None:
+    meiva_harness_epochs = [epoch for epoch in epochs if epoch.harness == MEIVA_HARNESS]
+    if len(meiva_harness_epochs) < 2:
         return None
-    epoch = next(epoch for epoch in native if epoch.seq == seq)
-    return NativeEpochSlice(
-        not_before=None if epoch is native[0] else epoch.started_at,
+    epoch = next(epoch for epoch in meiva_harness_epochs if epoch.seq == seq)
+    return MeivaHarnessEpochSlice(
+        not_before=None if epoch is meiva_harness_epochs[0] else epoch.started_at,
         before=epoch.ended_at,
-        first=epoch is native[0],
+        first=epoch is meiva_harness_epochs[0],
     )
 
 
-def apply_native_slice(
-    items: Sequence[TimelineItem], epoch_slice: NativeEpochSlice | None
+def apply_meiva_harness_slice(
+    items: Sequence[TimelineItem], epoch_slice: MeivaHarnessEpochSlice | None
 ) -> list[TimelineItem]:
     if epoch_slice is None:
         return list(items)
-    stamps = effective_native_stamps([item.created_at for item in items])
+    stamps = effective_meiva_harness_stamps([item.created_at for item in items])
     return [item for item, stamp in zip(items, stamps, strict=True) if epoch_slice.holds(stamp)]
 
 
-def effective_native_stamps(values: Sequence[str | None]) -> list[datetime | None]:
+def effective_meiva_harness_stamps(values: Sequence[str | None]) -> list[datetime | None]:
     stamps: list[datetime | None] = []
     previous: datetime | None = None
     for value in values:

@@ -36,7 +36,7 @@ the original body, including the `Re: question #<id>` blocks of a question reply
 ### Inbound Messages (`inbound_message`)
 
 - `meiva_source` records the source and `meiva_inbound_id` ties it to the inbox
-  row. The native timeline credits question replies to the human.
+  row. The Meiva Harness timeline credits question replies to the human.
 - `meiva_inbound_body_start` is the length of the complete model-facing head.
   Readers use `inbound_body` to slice the original leading text block by offset
   and remove the closing line when present. The live web timeline uses the
@@ -85,7 +85,7 @@ its already stamped ToolMessage; its caption/image pairing is unchanged.
 - The media message of the files one exec call registered with `meiva.self.attach`; see [Attachment Message](attachment-message.md)
 
 ### Chat Inbound Assembly (`_chat_inbound.py`)
-- Assembles `kind='chat'` inbound rows into a `HumanMessage`: plain text via envelope wrapper as string message; multimodal inbound places text as first block, then uploads referenced images as native base64 blocks inline to the model.
+- Assembles `kind='chat'` inbound rows into a `HumanMessage`: plain text via envelope wrapper as string message; multimodal inbound places text as first block, then uploads referenced images as provider base64 blocks inline to the model.
 - Split out from `claim/node.py`, focused on multimodal image inline path
 
 ## Key Dependencies

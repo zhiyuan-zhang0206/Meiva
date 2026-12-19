@@ -1,5 +1,5 @@
-exports = ["native_host.py", "native_stops.py"]
+exports = ["meiva_harness_host.py", "meiva_harness_stops.py"]
 
 [uses]
-"test_owner.py" = ["native_stops.py"]
-"test_watch.py" = ["native_stops.py"]
+"test_owner.py" = ["meiva_harness_stops.py"]
+"test_watch.py" = ["meiva_harness_stops.py"]

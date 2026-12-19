@@ -5,7 +5,7 @@ identity]], which owns the value set, its immutability and the fork rule. This
 node owns how model and reasoning-effort choices are discovered, validated and
 executed per harness.
 
-`meiva` runs every spawnable model declared in the native `ModelCatalog` through
+`meiva` runs every spawnable model declared in the Meiva Harness `ModelCatalog` through
 its configured provider API keys. External harnesses
 (`claude_code`, `codex`, `antigravity`) own their own
 account-specific and CLI-version-dependent catalogues: `probe_local_harnesses`
@@ -15,7 +15,7 @@ account-specific and CLI-version-dependent catalogues: `probe_local_harnesses`
 and `default_model` on each harness probe row. Static model
 registry entries carry no external harness tables, and uncatalogued CLI models
 (such as `gpt-oss-120b` in `agy` or CLI-only models in `claude` and `codex`)
-are selectable and runnable without native catalog registration,
+are selectable and runnable without Meiva Harness catalog registration,
 `superseded_by` filtering, or provider API keys.
 
 Each external CLI is probed through a non-agentic protocol query under a bounded
@@ -69,7 +69,7 @@ The host passes them to the provider session: Claude receives
 SDK model/effort options; Codex receives them on every `turn/start`, including
 after thread resume; Antigravity resolves `<model>-<effort>`
 (`resolve_antigravity_cli_model`) onto `--model`. External agents use the CLI's
-authentication and do not construct a native chat model or require its provider
+authentication and do not construct a Meiva Harness chat model or require its provider
 API key.
 
 New external births validate the requested `llm_model` and applicable effort

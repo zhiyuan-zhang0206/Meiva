@@ -69,8 +69,7 @@ configuration it serves. The import:
 4. rebuilds the configuration from host.db in the same transaction. It commits only if every
    entry and document of the file is reproduced.
 
-A fresh node is enrolled the same way: its first start imports the full `host.json` that
-[host-local](host-local.md) describes.
+A fresh node is enrolled the same way: its first start imports the full `host.json`.
 
 The import rewrites no file, so a release that predates the registry still starts on the
 same home while `host.json` still carries the roster. Births made after the import exist only

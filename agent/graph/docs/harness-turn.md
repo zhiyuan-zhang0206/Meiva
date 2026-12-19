@@ -4,11 +4,11 @@ The hosted external path runs through the host's runner-owned turn
 (`services/agent_runner/agent_host/invocation/provider/host_turn.py`; see
 [runner-owned external turns](../../../base/lm/harness/docs/host-turn.md)).
 AgentHost admits each wake with the current placement and runtime write lease, then owns
-control and turn settlement. The provider session owns the CLI process. Native graph and saver
-construction happens at the first Native turn.
+control and turn settlement. The provider session owns the CLI process. Meiva Harness graph and saver
+construction happens at the first Meiva Harness turn.
 
 The shared foreground loop and read notifications live under `agent/runtime/external/`.
-External harnesses never enter the native LangGraph graph (`agent/graph/`). The hosted
+External harnesses never enter the Meiva Harness LangGraph graph (`agent/graph/`). The hosted
 external path uses the durable inbox and provider records for recovery. Existing historical
 graph checkpoints remain readable through historical readers.
 
@@ -55,7 +55,7 @@ Retirement also ends work still running inside that CLI.
   `AssistantText` event or the terminal reply text if no reply event arrived.
 - Usage is logged from the turn's result frame (`log_turn_usage`); the sub-agents' tokens are in
   that figure only as the CLI reports them. The host gives External turns their own receipt
-  staging callback. The Native checkpoint receipt eligibility check runs only for a Native turn
+  staging callback. The Meiva Harness checkpoint receipt eligibility check runs only for a Meiva Harness turn
   with a write lease.
 - The CLI finds its login through `USER` and `LOGNAME` besides `HOME`; the session's child environment carries all three
   (`HOST_PASSTHROUGH_KEYS` in `base/host/env/agent_env.py`), and the record is under that `HOME`
@@ -101,7 +101,7 @@ continuation. The shared deadlines live in
 
 An explicit external harness restart or a harness switch delivers its restart
 message as a lifecycle system note on the selected harness. A harness switch writes nothing to
-the outgoing history, whether that is the native checkpoint or an external CLI record: the switch is
+the outgoing history, whether that is the Meiva Harness checkpoint or an external CLI record: the switch is
 shown by the agent's [harness epochs](../../../base/agents/epochs/docs/epochs.md), closed and
 opened in the transaction that stores the new harness.
 
@@ -123,7 +123,7 @@ Execution model/effort resolve through the registry binding described in
 
 ## Capability boundary
 
-Native-only context/lifecycle operations (`fork`, `compact`, `meiva.self.attach`)
+Meiva Harness-only context/lifecycle operations (`fork`, `compact`, `meiva.self.attach`)
 versus supported external-harness `meiva.self` (including `restart`, applied at the turn
 boundary) and API restart surfaces are defined in
 [Harness turn capability boundary](harness-capability-boundary.md).

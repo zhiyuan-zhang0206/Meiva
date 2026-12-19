@@ -1,6 +1,6 @@
 # Hosted Turn Cancel
 
-Native interrupts on a Host without a write lease and force terminate use the home host's loopback
+Meiva Harness interrupts on a Host without a write lease and force terminate use the home host's loopback
 `POST /cancel-turn` (`services/agent_runner/agent_host/health_routes.py`) takes
 `{"agent_id": N, "rearm": bool}`, cancels that agent's running turn Task with a bounded unwind
 (`TurnScheduler.cancel_turn`) and answers `{"cancelled": true|false}`. The route
@@ -19,7 +19,7 @@ owns the agent's status:
   own transaction first and cancels best effort without `rearm`, so a failed cancel only means
   the turn ends at its next ownership check.
 
-A public interrupt of a leased Native turn or an external harness writes an interrupt control row as described in
+A public interrupt of a leased Meiva Harness turn or an external harness writes an interrupt control row as described in
 [Turn interrupts (interrupt, terminate and restart)](../../docs/turn-interrupts.md).
 
 The scheduler owns one Task per actual turn. The host shields real awaited work,

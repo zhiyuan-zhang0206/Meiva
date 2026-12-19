@@ -20,7 +20,7 @@ converges Meiva's built-in skills into those directories itself
 
 The source is the host's own code tree: every `meiva_builtins/skills/<group>/<name>/` and every
 skill under `meiva_builtins/features/<feature>/skills/`, named by its `SKILL.md` frontmatter
-`name`. It is the same set native agents load.
+`name`. It is the same set Meiva Harness agents load.
 
 ## Ownership
 

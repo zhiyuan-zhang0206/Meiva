@@ -93,17 +93,17 @@ def _caller_capabilities(harness: str) -> HarnessCapabilities:
         return UNKNOWN_HARNESS_CAPABILITIES
 
 
-def native_harness_refusal(harness: str, action: str) -> str | None:
+def meiva_harness_refusal(harness: str, action: str) -> str | None:
     capabilities = _caller_capabilities(harness)
     if action == "attach" and not capabilities.can_attach:
         return (
-            f"meiva.self.attach() is only supported on the native 'meiva' harness "
+            f"meiva.self.attach() is only supported on the Meiva Harness ('meiva') "
             f"(current harness: {harness!r}); read an image or file with the harness CLI's own "
             f"read tools instead"
         )
     if action == "compact" and not capabilities.can_compact:
         return (
-            f"meiva.self.{action}() is only supported on the native 'meiva' harness "
+            f"meiva.self.{action}() is only supported on the Meiva Harness ('meiva') "
             f"(current harness: {harness!r}); the external harness CLI owns its own "
             f"context window and turn loop"
         )
@@ -112,7 +112,7 @@ def native_harness_refusal(harness: str, action: str) -> str | None:
 
 def self_action_refusal(identity: CallerFacts | None, action: str) -> str | None:
     if identity is not None:
-        refused = native_harness_refusal(identity.harness, action)
+        refused = meiva_harness_refusal(identity.harness, action)
         if refused is not None:
             return refused
         if not identity.owns_loop:

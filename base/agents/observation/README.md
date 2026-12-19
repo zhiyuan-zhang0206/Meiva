@@ -51,7 +51,7 @@ The snapshot exposes the required `harness` enum
 directly from `agents_meta.harness`. It is the harness the agent runs on now (changed only by a harness switch), not a model or an
 availability inference, and does not depend on catalog access. Missing or unknown
 wire values fail validation. The frontend uses it to name the running harness
-and keep native-only prompt display out of external transcripts.
+and keep Meiva Harness-only prompt display out of external transcripts.
 
 ## How the harness session ended
 
@@ -64,7 +64,7 @@ reaped. Nothing here changes lifecycle state — a crashed CLI and a finished tu
 look the same in `status` (task #5616).
 
 Snapshots (`AgentSnapshot`) also carry `last_turn_fatal_at` and `last_turn_fatal_reason`
-when a hosted turn crashes (`stamp_turn_fatal`). Native crashes carry a bounded
+when a hosted turn crashes (`stamp_turn_fatal`). Meiva Harness crashes carry a bounded
 summary. External crashes carry the fixed public execution fault reason.
 A completed turn, normal self-termination, or resurrect clears it (task #7348).
 

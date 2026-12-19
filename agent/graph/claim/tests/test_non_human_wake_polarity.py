@@ -152,7 +152,7 @@ async def test_claim_node_impl_idle_reset_and_handoff_resume_polarity() -> None:
         return []
 
     base = make_runtime(agent_id=tid)
-    runtime = Runtime(context=replace(base.context, claim_native_inbox=empty_inbox))
+    runtime = Runtime(context=replace(base.context, claim_meiva_harness_inbox=empty_inbox))
     cfg = thread_config(tid)
 
     cmd_end = await claim_node_impl(

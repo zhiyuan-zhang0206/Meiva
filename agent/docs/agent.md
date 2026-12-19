@@ -10,7 +10,7 @@ Overview of the Agent subsystem.
 > are defined here as the authoritative terminology; check here before adding new terms.
 
 - **Agent** — a durable conversation and execution identity. The hosted runner admits turns under
-  its `agent_id` and drives either the Native graph or an external harness. An idle agent has no
+  its `agent_id` and drives either the Meiva Harness graph or an external harness. An idle agent has no
   active hosted turn. A fork retains its own identity and execution ownership.
 
 ### Lifecycle verbs

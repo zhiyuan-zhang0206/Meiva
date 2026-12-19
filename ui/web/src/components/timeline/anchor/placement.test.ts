@@ -262,7 +262,7 @@ describe("unread boundary", () => {
   it.each([false, true])("ignores an old delivery after archiving the departure row (new reply: %s)", (hasNewReply) => {
     const old = rows(101, 102);
     const locator = (message_id: string, checkpoint_id?: string) => btoa(JSON.stringify({
-      version: 1, source: "native", agent_id: 42, epoch: "initial", checkpoint_id, message_id, block: 0,
+      version: 1, source: "meiva", agent_id: 42, epoch: "initial", checkpoint_id, message_id, block: 0,
     })).replace(/=+$/, "");
     const before = old.map((item) => ({ ...item, reading_locator: locator(item.item_id) }));
     const [earlier, watermark] = before.map((item) => ({

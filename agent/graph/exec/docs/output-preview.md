@@ -53,7 +53,7 @@ rewritten in place and counted once against the byte budget. The agent can read 
 grep that exact path. These files are independent of the
 legacy `exec_*.txt` ring, so repeated hard overflows cannot remove a soft archive.
 
-The native exec node passes its current messages explicitly to the formatter;
+The Meiva Harness exec node passes its current messages explicitly to the formatter;
 the parent does not read the exec child's `meiva.state` slot. Archives referenced
 by those messages (including reasoning and structured `execute_code` arguments), or by the
 new output itself, are protected. Only unreferenced
@@ -66,7 +66,7 @@ If protected files plus the new output do not fit, soft cropping is skipped.
 Storage failures likewise leave the output inline, subject to the hard limits,
 and emit a diagnostic; no preview claims an archive that failed to write.
 The 16 MiB budget is not an allocation, and the writer does not grow an unlimited
-ring. Only serial native exec formatting writes this soft archive namespace.
+ring. Only serial Meiva Harness exec formatting writes this soft archive namespace.
 
 ## Existing hard limits
 
@@ -95,6 +95,6 @@ and asserts that the original output survives without a false recovery path.
 
 ## Dependencies
 
-- [Tool Execution — Fault-Isolated Code Execution](exec.md) — native exec lifecycle and result dispatch
+- [Tool Execution — Fault-Isolated Code Execution](exec.md) — Meiva Harness exec lifecycle and result dispatch
 - `base/host/env/agent_slices.py` — owning sandbox defaults and per-agent pins
 - `agent/graph/exec/tests/test_exec_output_crop.py` — previews, real file recovery and bounded retention

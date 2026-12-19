@@ -20,7 +20,7 @@ remain valid empty states. Read-side detection neither repairs nor writes
 checkpoint storage. A real reset permits replay without its older prefix;
 a historical request before that reset still requires its own complete chain.
 
-The public `load_checkpoint_messages` and segment readers preserve the original cause through `CheckpointReadError`. The V2 timeline resolves a native event body at the exact checkpoint named by its sealed locator. A readable historical checkpoint establishes the source of that event. Current turn resumption depends on its own checkpoint chain.
+The public `load_checkpoint_messages` and segment readers preserve the original cause through `CheckpointReadError`. The V2 timeline resolves a Meiva Harness event body at the exact checkpoint named by its sealed locator. A readable historical checkpoint establishes the source of that event. Current turn resumption depends on its own checkpoint chain.
 
 `tests/test_checkpoint_postgres_walks.py` places 1,023 then 1,024 newer
 checkpoints ahead of a target to cross the history reader's page boundary. The

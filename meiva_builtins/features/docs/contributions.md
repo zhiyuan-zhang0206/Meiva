@@ -34,7 +34,7 @@ framework's SDK detail, Conversation, Conduct and Capabilities groups.
 
 ## Hooks (`agent/hooks/_registry.py`)
 
-One hook container node, `before_turn`, sits in the LangGraph execution graph before each native
+One hook container node, `before_turn`, sits in the LangGraph execution graph before each Meiva Harness
 turn. A feature declares an **instance** of a `Hook` ABC subclass (the base class locks the
 signature, subclasses fill the body) rather than a bare function:
 

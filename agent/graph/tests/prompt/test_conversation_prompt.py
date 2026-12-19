@@ -84,7 +84,7 @@ def test_prefix_syntax_explains_folding_and_correction() -> None:
     assert DISPLAY_TO_USER not in attention and HIDE_FROM_USER not in attention
 
 
-def test_full_native_prompt_includes_delivery_policy_without_plugins() -> None:
+def test_full_meiva_harness_prompt_includes_delivery_policy_without_plugins() -> None:
     slices = _slices()
     prompt = build_system_prompt(
         EMPTY,

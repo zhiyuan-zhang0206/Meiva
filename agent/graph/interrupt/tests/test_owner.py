@@ -4,7 +4,7 @@ from typing import cast
 import pytest
 
 from agent.graph.interrupt import subscribe_interrupt
-from agent.graph.interrupt.tests.native_stops import ParkedStops, ScriptedStops
+from agent.graph.interrupt.tests.meiva_harness_stops import ParkedStops, ScriptedStops
 from base.log.tests.log_records import LogRecords
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 
@@ -29,7 +29,7 @@ async def test_a_poll_that_fails_in_flight_reaches_the_caller_unwrapped() -> Non
     async def gone(restart: object) -> None:
         raise _StopStoreGoneError
 
-    stops.native_turn.poll_stop = gone
+    stops.meiva_harness_turn.poll_stop = gone
     scope = stops.bind(await service.turn())
 
     with pytest.raises(_StopStoreGoneError):

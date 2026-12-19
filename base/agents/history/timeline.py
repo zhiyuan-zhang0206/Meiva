@@ -12,10 +12,10 @@ from langchain_core.messages import (
     ToolCall,
 )
 
-from base.agents.history.native_source import (
+from base.agents.history.meiva_harness_source import (
     AiSourceBlock,
     ai_source_blocks,
-    native_message_identity,
+    meiva_harness_message_identity,
 )
 from base.agents.history.timeline_item import TimelineItem as TimelineItem
 from base.agents.messages.envelope import REPLY_SOURCE, inbound_body
@@ -155,7 +155,7 @@ def _add_source_coordinates(items: list[TimelineItem], messages: Sequence[BaseMe
     for item in items:
         msg_idx, block_idx = (int(part.removeprefix("h")) for part in item.item_id.split("."))
         message = messages[msg_idx]
-        identity = native_message_identity(message)
+        identity = meiva_harness_message_identity(message)
         item.source_message_id = identity.message_id
         item.source_inbound_id = identity.inbound_id
         if identity.message_id is not None or identity.inbound_id is not None:

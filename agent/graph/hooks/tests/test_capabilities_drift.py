@@ -25,7 +25,7 @@ from langgraph.runtime import Runtime
 
 from agent.graph.hooks.capabilities import newly_installed_skills
 from agent.graph.hooks.framework import framework_hooks
-from agent.graph.interrupt.tests.native_host import as_native_host
+from agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from agent.state import AgentState, CapabilitiesState
 from base import paths
 from base.agents.context import MeivaContext
@@ -69,7 +69,7 @@ def _runtime(
         clock_factory=system_clock,
         environ=ENVIRON,
     )
-    return Runtime(context=as_native_host(ctx, meiva_home()) if hosted else ctx)
+    return Runtime(context=as_meiva_harness_host(ctx, meiva_home()) if hosted else ctx)
 
 
 @pytest.fixture
@@ -303,7 +303,7 @@ async def test_hook_defers_when_a_compaction_will_replace_the_window(skills_dir:
 
 
 async def test_container_mode_writes_nothing(skills_dir: Path) -> None:
-    """The eval harness has no Native host — the same signal `init_context` reduces
+    """The eval harness has no Meiva Harness host — the same signal `init_context` reduces
     its head by. An eval's context is deterministic by construction, and this
     note's trigger is whatever the host filesystem gained mid-run."""
     _install(skills_dir, "alpha", "Alpha desc")

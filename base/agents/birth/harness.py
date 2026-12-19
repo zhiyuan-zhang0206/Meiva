@@ -109,7 +109,7 @@ class _BirthCursor(Protocol):
 
 
 # meiva:note
-# A fork keeps its source's harness. A native meiva fork copies the checkpointed
+# A fork keeps its source's harness. A Meiva Harness fork copies the checkpointed
 # conversation; an external fork clones the CLI session on the machine the source runs
 # on (`base/lm/harness/docs/fork.md`), so it needs the target on that same machine,
 # because the CLI keeps its transcript in a local directory. A fork across harnesses

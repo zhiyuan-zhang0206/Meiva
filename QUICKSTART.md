@@ -41,9 +41,9 @@ no host packages and starts no process.
 An agent host is configured by one file, `<node-home>/host.json`: the node name, its
 cluster and peer endpoints, its agents and their workspaces, the harness executables, the local
 API port and the private operator token file. The deployer's default node home is
-`~/.meiva/host`. [Host-local agent host](services/agent_runner/agent_host/lifecycle/docs/host-local.md#startup-configuration)
-gives the minimal shape of a fresh single-node configuration and how each field is
-produced.
+`~/.meiva/host`. A fresh single-node `host.json` carries the node name, cluster and peer
+endpoints, agents and workspaces, harness executables, local API port and private operator
+token file.
 
 > For provider configuration, see [`.env.example`](.env.example) and the
 > [secrets reference](meiva_builtins/skills/platform/meiva-guide/deploy/references/secrets.md).
@@ -61,9 +61,7 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
 ```
 
 A node configuration may begin with an empty `agents` list; allocate a new
-agent while the host is stopped, as
-[creating a new local Agent](services/agent_runner/agent_host/lifecycle/docs/host-local.md#creating-a-new-local-agent)
-describes. The next start verifies it and activates it.
+agent while the host is stopped. The next start verifies it and activates it.
 
 ---
 

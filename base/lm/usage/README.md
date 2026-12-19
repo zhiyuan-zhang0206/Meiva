@@ -118,10 +118,10 @@ exact decimal cost, price snapshot and `call_id` and emits no second usage
 observation.
 
 Postgres appends go through `base/db/usage_ledger.py`, which owns replay and
-conflict handling. The delivery worker and the native usage emitter hold the
-row-write capability. Native agent turns, native provider calls such as reply
+conflict handling. The delivery worker and the Meiva Harness usage emitter hold the
+row-write capability. Meiva Harness agent turns, Meiva Harness provider calls such as reply
 suggestion, and standalone synchronous embedding callers still use the
-native emitter. Historical repricing owns in-place price updates.
+Meiva Harness emitter. Historical repricing owns in-place price updates.
 
 The agent host stages external harness usage from each terminal provider
 report, including faulted and interrupted turns that carry usage. It freezes
@@ -162,14 +162,14 @@ other processes even if their producers exited without signalling.
 
 ### Runtime timeline seals
 
-With the timeline stream active and the usage receipt expansion applied, Native
+With the timeline stream active and the usage receipt expansion applied, Meiva Harness
 checkpoints seal their metered calls and the External record owner seals the
 staged reports for its verified session. Each usage effect names the original
 ledger key and a private receipt or recovery locator. An External turn records
 its original process generation and call locator when it starts. A terminal
 report can fulfill that locator once, with the exact frozen booking from the
-canonical usage emitter. A Native call with a provider request ID can stay
-pending until its original ledger row is available. A Native call whose original
+canonical usage emitter. A Meiva Harness call with a provider request ID can stay
+pending until its original ledger row is available. A Meiva Harness call whose original
 identity is unavailable records missing evidence. Explicit call attribution is
 bound to the admitted agent. Report completeness and fault status accompany the
 private snapshot.
@@ -231,7 +231,7 @@ notifications leave convergence, preservation, and handoff to the agent.
 
 ### Sealed runtime usage recovery
 
-External recording associates each live turn with its provider turn ID, accepted-input wire ID, or exact provider record position. B4 stores a witness from the confirmed parent range and seals a receipt only when that witness is within the cut for the same session and process generation. The usage consumer reads the witnessed bytes through the original binding, checks their B4 digests, and parses provider metering there. Native recovery reads the exact checkpoint and matches the original lease, turn and business key. Both recovery paths use the price contract captured when the original call was recorded.
+External recording associates each live turn with its provider turn ID, accepted-input wire ID, or exact provider record position. B4 stores a witness from the confirmed parent range and seals a receipt only when that witness is within the cut for the same session and process generation. The usage consumer reads the witnessed bytes through the original binding, checks their B4 digests, and parses provider metering there. Meiva Harness recovery reads the exact checkpoint and matches the original lease, turn and business key. Both recovery paths use the price contract captured when the original call was recorded.
 
 The first pending receipt anchors recovery of the whole external turn. Once the cut proves the terminal record, the consumer freezes all witnessed accounting units with their original numbered business keys and opening snapshot. It registers newly discovered receipts and effects in the same transaction that resolves the first receipt. Each effect then uses the normal ledger writer and acknowledgement path. Claude Code reports one aggregate accounting unit even when its turn contains several model calls.
 
@@ -253,7 +253,7 @@ identities whose first witness may fall outside the interval.
 
 The usage consumer freezes recovered evidence before calling the ledger owner. Closed sources without sufficient evidence resolve to `missing_evidence` and leave a gap in the contiguous usage watermark. An open range can acquire further verified evidence. A rejected writer never hands accounting to the compatibility receipt queue.
 
-Native recovery treats an absent checkpoint row as missing evidence. A row that
+Meiva Harness recovery treats an absent checkpoint row as missing evidence. A row that
 remains but cannot be rebuilt, because its delta ancestry is incomplete or a body
 does not decode, raises. That evidence can return when an archived chain is
 restored, so the effect stays pending: the consumer runs each effect under

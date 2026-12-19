@@ -38,7 +38,7 @@ proof preserves the sequence and source key with an unavailable body state.
 Oversized proof intervals report budget exhaustion. An archived binding requires
 its corresponding local session record to remain resolvable.
 
-Native batches read the named root checkpoint in a read-only snapshot after a
+Meiva Harness batches read the named root checkpoint in a read-only snapshot after a
 caller-supplied manifest check proves epoch membership and the sealed extent.
 A compact boundary's legacy shape cache is independent of this read.
 
@@ -63,7 +63,7 @@ source. Where the source locator represents a Meiva inbox item, supply the
 frozen sent-input projection to the body parser. Antigravity accepts frozen
 input-binding locations as well as the provider input ledger. Its timing
 sidecar identifies the original file inode. Preserve the sidecar as evidence
-and account for unavailable native timing after a copy to another inode.
+and account for unavailable provider timing after a copy to another inode.
 
 A scan uses bounded record slabs, up to 128 locators at a time, and a bounded
 preceding context window. The full interval can exceed 16 MiB. A single row

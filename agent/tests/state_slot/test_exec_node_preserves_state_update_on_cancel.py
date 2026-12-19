@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 from agent.graph.exec.node import exec_node_impl
 from agent.graph.exec.process import SubprocessExecProcess
 from agent.graph.exec.tests.process_inputs import live_parent_facts
-from agent.graph.interrupt.tests.native_stops import ScriptedStops
+from agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from agent.state import BaseAgentState
 from agent.tests.test_state_slot import ai_message_with_code, make_runtime_and_config
 from agent.tests.test_state_slot import reset_state_slot as reset_state_slot

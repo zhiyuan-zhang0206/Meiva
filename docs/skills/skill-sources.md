@@ -1,6 +1,6 @@
 # Skill sources
 
-A native Meiva agent's skill tree has three sources, mounted in this order
+A Meiva Harness agent's skill tree has three sources, mounted in this order
 (`base/packages/skills/skill_tree.py:scan_tree`):
 
 1. **Built-in skills, from the code tree.** `builtin_skill_dirs` lists

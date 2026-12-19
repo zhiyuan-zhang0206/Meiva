@@ -47,8 +47,8 @@ class RuntimeIncarnation:
         return self
 
 
-NATIVE_CHECKPOINT_CHANNEL = "native_checkpoint"
-NATIVE_CHECKPOINT_METADATA = "native_checkpoint"
+MEIVA_HARNESS_CHECKPOINT_CHANNEL = "meiva_harness_checkpoint"
+MEIVA_HARNESS_CHECKPOINT_METADATA = "meiva_harness_checkpoint"
 
 
 class InterruptReason(StrEnum):

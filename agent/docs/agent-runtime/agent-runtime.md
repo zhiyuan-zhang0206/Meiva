@@ -6,7 +6,7 @@ an idle agent has no running task. There is one runtime architecture and no
 per-agent process launcher or runner-mode selector.
 
 The host leases the agent and supplies fenced inbox and stop operations to a
-private Native session. The session accepts one numbered invocation at a time and
+private Meiva Harness session. The session accepts one numbered invocation at a time and
 exposes its outcome to a single update reader. Its reconciliation phase reuses
 the same result when the caller repeats a request. The graph pulls newly
 claimed rows at the same boundaries between model and tool steps, preserving
@@ -14,12 +14,12 @@ original row and attempt identities. Only the host applies lifecycle commands
 and releases the agent. A warm wake seeds the reconstruction cache with an
 exact checkpoint cut and reads current state through the same fenced saver.
 
-Native sessions share one compiled graph and the logical
-`agent/runtime/native/checkpoint.py` saver. Each cursor leases its own pool
+Meiva Harness sessions share one compiled graph and the logical
+`agent/runtime/meiva_harness/checkpoint.py` saver. Each cursor leases its own pool
 connection. Final checkpoint writes, pending writes and exact verdicts share
 the saver's fenced transaction. The host lazily loads these
-dependencies for Native work. The External path continues through its bridge.
-Native shell sessions are owned by the shell service and survive the end of a
+dependencies for Meiva Harness work. The External path continues through its bridge.
+Meiva Harness shell sessions are owned by the shell service and survive the end of a
 foreground admission.
 
 Host admission capacity and warm-cache policy are described in
@@ -60,8 +60,7 @@ context for compaction and to END for idle or lifecycle control. Routing uses
   a halted empty-inbox claim returns idle without a model call. Unowned intent
   and crash-marked rows stay outside this ownership-recovery scan.
 - A fatal turn (an LLM, stream or compaction failure) raises out of the graph,
-  and the host settles it through its turn-failure path (`turn_unreadable`, see
-  [host-local](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md)). Old claimed work is consumed,
+  and the host settles it through its turn-failure path (`turn_unreadable`). Old claimed work is consumed,
   never replayed; fresh user or peer chat remains subject to the existing gate.
 - `services/agent_runner/agent_host/daemon.py` joins background tasks, drains scheduled turns,
   stops ownership renewal, then releases settled ownership before closing pools.
@@ -91,7 +90,7 @@ context for compaction and to END for idle or lifecycle control. Routing uses
 - [Agent Graph (LangGraph Execution Graph)](../../graph/docs/graph.md) — graph topology and hooks
 - [Agent State](../state.md) — state and checkpoints
 - [Agent Turn Loop](../loop.md) — turn scheduling
-- [Agent Lifecycle](../lifecycle.md) — native restart, terminate and resurrection
+- [Agent Lifecycle](../lifecycle.md) — Meiva Harness restart, terminate and resurrection
 - [Agent Context (DI Container)](../../graph/docs/context.md) — per-turn dependency injection
 - [Tool Calls & Code Execution](../../graph/docs/tool-calls.md) — isolated code execution
 

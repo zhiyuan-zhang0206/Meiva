@@ -238,11 +238,13 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
     assert fenced is not None and fenced.status is HostTurnStatus.RECONCILIATION_REQUIRED
     session = str(UUID(int=1))
 
-    def prove(agent: UUID, session_id: str, native_turn: str | None, key: str) -> HostTurnResult:
+    def prove(
+        agent: UUID, session_id: str, meiva_harness_turn: str | None, key: str
+    ) -> HostTurnResult:
         assert agent == AGENT and key == fenced.inbox_operation_id
-        if native_turn != "stopped":
+        if meiva_harness_turn != "stopped":
             raise RuntimeError("no matching terminal proof")
-        return fixed_reply(native_turn).model_copy(update={"session_id": session_id})
+        return fixed_reply(meiva_harness_turn).model_copy(update={"session_id": session_id})
 
     routes = LocalRoutes(
         writes,
@@ -351,9 +353,9 @@ def publish_timeline_head(watch: LiveChatWatch, agent: UUID) -> None:
     watch.publish(agent, TimelineHead())
 
 
-@pytest.mark.parametrize("native_start", [True, False])
+@pytest.mark.parametrize("meiva_harness_start", [True, False])
 async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
-    tmp_path: Path, native_start: bool
+    tmp_path: Path, meiva_harness_start: bool
 ) -> None:
     writes = fixture_host(tmp_path)
     _ = submit_chat(writes, "legacy completed work")
@@ -387,7 +389,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
 
         def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
             reads.append("timestamp")
-            return start if native_start else None
+            return start if meiva_harness_start else None
 
     turns = HostTurnExecutor(writes, execute, lambda: publication)
     assert await turns.run_next(AGENT) is not None
@@ -412,7 +414,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
             lambda _state: checks.append(True),
         )
         assert rendered["input_created_at"] == received_at
-        assert rendered["started_at"] == (start if native_start else work_start)
+        assert rendered["started_at"] == (start if meiva_harness_start else work_start)
         assert rendered["ended_at"] == publication.isoformat()
     assert reads == ["work", "timestamp", "work", "timestamp"]
     assert len(checks) == 2

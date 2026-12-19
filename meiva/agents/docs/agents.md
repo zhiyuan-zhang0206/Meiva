@@ -34,8 +34,7 @@ directory can also be searched by UUID or label. A status or last-message
 error can indicate an unavailable peer.
 `get_last_message` returns the latest verified committed reply on the Host
 runtime. When using `interrupt` across an uncertain response, retain the same
-`operation_key` to confirm the original stop and reason. See the
-[Host collaboration contract](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md#agent-collaboration).
+`operation_key` to confirm the original stop and reason.
 
 ### Data Types
 - `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive alias cursor or None). A cursor skips all rows with that alias and all rows with a null alias

@@ -1,5 +1,5 @@
 # meiva:note
-# Gives a test context the two hooks a Native host turn carries, so the graph builds the standing
+# Gives a test context the two hooks a Meiva Harness host turn carries, so the graph builds the standing
 # context the way the host's turn does: a host prompt over `workspace` (its label and open
 # questions as given) and an inbox that refuses to be claimed, for a test that drives no claim.
 # meiva:link agent/graph/docs/context.md
@@ -8,14 +8,14 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from base.agents.context import MeivaContext, NativeHostPrompt
+from base.agents.context import MeivaContext, MeivaHarnessHostPrompt
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.questions.model import OpenQuestion
 
-__all__ = ["as_native_host"]
+__all__ = ["as_meiva_harness_host"]
 
 
-def as_native_host(
+def as_meiva_harness_host(
     ctx: MeivaContext,
     workspace: Path,
     *,
@@ -30,6 +30,8 @@ def as_native_host(
 
     return replace(
         ctx,
-        claim_native_inbox=claim,
-        native_host_prompt=NativeHostPrompt(workspace.absolute(), label, open_questions),
+        claim_meiva_harness_inbox=claim,
+        meiva_harness_host_prompt=MeivaHarnessHostPrompt(
+            workspace.absolute(), label, open_questions
+        ),
     )
