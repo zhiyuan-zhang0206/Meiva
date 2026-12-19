@@ -26,6 +26,9 @@ from base.db.sqlite.write import read_transaction
 from base.host.credentials import NO_CREDENTIALS, HostCredentials
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.external.meiva_harness import MeivaHarnessDriver
 from services.agent_runner.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
@@ -267,7 +270,12 @@ async def _record_handoff(turns: HostTurnExecutor, writes: HostLocalWrites) -> i
         reason="fixture switch",
         decided_at=fixed_now(),
     )
-    handoff = await prepare_handoff(turns, AGENT, transition, "A predecessor's letter")
+    handoff = await prepare_handoff(
+        ProjectionReader(writes, now=fixed_now),
+        AGENT,
+        transition,
+        "A predecessor's letter",
+    )
     return record_handoff(writes, handoff)
 
 

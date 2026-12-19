@@ -24,21 +24,20 @@ from meiva.input_composer.handoff import (
     HumanExchange,
     handoff_notes,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_claims import claim_input
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    HostTimelineEntry,
-    has_turn_schema,
-    read_timeline_facts,
-    timeline_entries,
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    ProjectionReader,
 )
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_turn_claims import claim_input
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_HANDOFF_KIND,
-    QUOTA_RETRY_KIND,
     HostTurnInput,
     HostTurnStatus,
     inbound_source,
+)
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    has_projection_schema,
 )
 
 from ...config import AgentConfig
@@ -56,26 +55,26 @@ _PAYLOAD = TypeAdapter(_HandoffPayload)
 
 
 def _handoff_facts(
-    turns: HostTurnExecutor, agent: UUID, transition: QuotaTransition, letter: str | None
+    reader: ProjectionReader, agent: UUID, transition: QuotaTransition, letter: str | None
 ) -> HandoffFacts:
-    with turns.writes.local_turn_transaction(agent, write=False) as (conn, _):
+    with reader.writes.local_turn_transaction(agent, write=False) as (conn, _):
         steps = read_agent_steps(conn)
         pending = (
             object_of(
                 conn.execute(
-                    "SELECT count(*) FROM host_inbox WHERE kind IN ('chat', 'message')"
+                    """
+                    SELECT count(*) FROM host_inbox WHERE kind IN ('chat', 'message')
+                    AND NOT EXISTS (
+                        SELECT 1 FROM host_projected_turn_inputs AS inputs
+                        WHERE inputs.inbox_id = host_inbox.id
+                    )
+                    """
                 ).fetchone
             )
-            if not has_turn_schema(conn)
+            if has_projection_schema(conn)
             else object_of(
                 conn.execute(
-                    """
-                SELECT count(*) FROM host_inbox WHERE kind IN ('chat', 'message') AND id > (
-                    SELECT COALESCE(MAX(inbox_id), 0) FROM host_turns
-                    WHERE NOT EXISTS (SELECT 1 FROM host_inbox WHERE id = inbox_id AND kind = ?)
-                )
-                """,
-                    (QUOTA_RETRY_KIND,),
+                    "SELECT count(*) FROM host_inbox WHERE kind IN ('chat', 'message')"
                 ).fetchone
             )
         )
@@ -86,7 +85,7 @@ def _handoff_facts(
                 transition.to_harness,
                 transition.reason,
                 steps,
-                HostQuestions(turns.writes, turns.now).read(agent),
+                HostQuestions(reader.writes, reader.now).read(agent),
                 (),
                 count,
                 letter,
@@ -95,44 +94,51 @@ def _handoff_facts(
             raise ValueError("Invalid pending inbox count")
 
 
-def _recent_entries(turns: HostTurnExecutor, agent: UUID) -> tuple[HostTimelineEntry, ...]:
-    with turns.writes.local_turn_transaction(agent, write=False) as (conn, _):
-        facts = read_timeline_facts(
-            conn,
-            agent,
-            cursor=None,
-            descending=True,
-            limit=_SCAN_ROWS,
-        )
-        return timeline_entries(conn, facts, may_replay_work=False)
+def _recent_entries(reader: ProjectionReader, agent: UUID) -> tuple[ProjectedTimelineEntry, ...]:
+    rows = reader.read_candidates(
+        agent,
+        cursor=None,
+        descending=True,
+        limit=_SCAN_ROWS,
+        authorize=None,
+        replay_work=False,
+    )
+    return tuple(row for row in rows if isinstance(row, ProjectedTimelineEntry))
 
 
-async def _recent_exchanges(turns: HostTurnExecutor, agent: UUID) -> tuple[HumanExchange, ...]:
-    rows = await asyncio.to_thread(_recent_entries, turns, agent)
+async def _recent_exchanges(reader: ProjectionReader, agent: UUID) -> tuple[HumanExchange, ...]:
+    rows = await asyncio.to_thread(_recent_entries, reader, agent)
     exchanges: list[HumanExchange] = []
     for row in rows:
-        turn = row.turn
-        if turn is None or turn.status is HostTurnStatus.RUNNING:
+        if row.live is not None and row.live.status is HostTurnStatus.RUNNING:
             continue
         human = row.fact.content if sender_class(inbound_source(row.fact)) == "user" else None
         reply = None
-        if turn.publication_id is not None:
+        if row.projected is not None and row.publication_id is not None:
             with suppress(LookupError, ValueError, OSError, RuntimeError):
-                reply = await turns.read_reply(agent, turn.inbox_id)
+                resolved = await reader.resolve_turn(
+                    agent,
+                    row.fact.receipt.inbox_id,
+                    authorize=None,
+                    replay_work=False,
+                    need_reply=True,
+                    need_timestamp=False,
+                )
+                reply = resolved.reply
         if human is not None or reply is not None:
-            exchanges.append(HumanExchange(turn.inbox_id, human, reply))
+            exchanges.append(HumanExchange(row.fact.receipt.inbox_id, human, reply))
         if len(exchanges) == RECENT_EXCHANGES:
             break
     return tuple(reversed(exchanges))
 
 
 async def prepare_handoff(
-    turns: HostTurnExecutor, agent: UUID, transition: QuotaTransition, letter: str | None
+    reader: ProjectionReader, agent: UUID, transition: QuotaTransition, letter: str | None
 ) -> InboundRequest:
-    facts = await asyncio.to_thread(_handoff_facts, turns, agent, transition, letter)
-    exchanges = await _recent_exchanges(turns, agent)
+    facts = await asyncio.to_thread(_handoff_facts, reader, agent, transition, letter)
+    exchanges = await _recent_exchanges(reader, agent)
     notes = handoff_notes(
-        replace(facts, exchanges=exchanges), now=turns.now(), inputs=TimestampPolicy.off()
+        replace(facts, exchanges=exchanges), now=reader.now(), inputs=TimestampPolicy.off()
     )
     identity = f"{facts.before.value}:{facts.after.value}:{transition.decided_at.isoformat()}:{facts.reason}"
     return InboundRequest(

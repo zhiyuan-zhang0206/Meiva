@@ -39,6 +39,9 @@ from base.cluster.authority.tests.hosting_fixture import record_host, record_loc
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.system_note import unwrap_system_note
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
@@ -322,7 +325,9 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
     async def queue_restart(
         agent: UUID, restart: PendingHarnessRestart, letter: str, authorize: Callable[[], None]
     ) -> None:
-        request = await prepare_handoff(executor, agent, restart.transition, letter)
+        request = await prepare_handoff(
+            ProjectionReader(writes, now=lambda: _NOW), agent, restart.transition, letter
+        )
         authorize()
         inbox_id = record_handoff(writes, request)
         transition = restart.transition.model_copy(update={"inbox_id": inbox_id})
@@ -346,7 +351,6 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         assert agent == AGENT and request.before is None
         return LiveTimelinePage(entries=(), next_cursor=None)
 
-    executor = HostTurnExecutor(writes, _unexpected_turn, lambda: _NOW)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
@@ -439,7 +443,6 @@ def _tables(writes: HostLocalWrites) -> tuple[object, ...]:
 
 async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: Path) -> None:
     writes = _host(tmp_path.resolve())
-    executor = HostTurnExecutor(writes, _unexpected_turn, lambda: _NOW)
     transition = QuotaTransition(
         from_harness=Harness.CLAUDE_CODE,
         to_harness=Harness.CODEX,
@@ -447,7 +450,9 @@ async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: 
         decided_at=_NOW,
         wake=True,
     )
-    request = await prepare_handoff(executor, AGENT, transition, None)
+    request = await prepare_handoff(
+        ProjectionReader(writes, now=lambda: _NOW), AGENT, transition, None
+    )
     assert request.payload_json is not None
     assert "Unprocessed inbox: 1." in request.payload_json
 

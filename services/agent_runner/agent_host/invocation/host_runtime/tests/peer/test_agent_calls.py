@@ -17,6 +17,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
@@ -55,6 +56,9 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     agent_message_peer_route,
 )
 from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
@@ -89,6 +93,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
     serve_host_sdk,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
     HostTurnInput,
@@ -216,11 +221,32 @@ async def _wire(
     http_timeout: float = 3.0,
 ) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
     receiver = AgentMessageDelivery(host)
+
+    class _Evidence:
+        def read_reply(self, query: ProjectedTurnQuery) -> str | None:
+            turn = query.turn  # type: ignore[attr-defined]
+            return "verified " + turn.result.provider_turn_id
+
+        def read_work(
+            self, query: ProjectedTurnQuery
+        ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+            del query
+            return None
+
+        def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
+            return None
+
+    projection = ProjectionReader(
+        host,
+        evidence=lambda _agent, _conn: _Evidence(),
+        now=_now,
+    )
     service = AgentPeerCalls(
         host,
         turns,
         _nonce_factory(),
         receiver,
+        projection=projection,
         read_attached_status=read_attached_status,
     )
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
@@ -324,7 +350,24 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
     async def resolve(_agent: UUID, result: HostTurnResult) -> str:
         return "verified " + result.provider_turn_id
 
+    class _Evidence:
+        def read_reply(self, query: ProjectedTurnQuery) -> str | None:
+            turn = query.turn  # type: ignore[attr-defined]
+            return "verified " + turn.result.provider_turn_id
+
+        def read_work(
+            self, query: ProjectedTurnQuery
+        ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+            del query
+            return None
+
+        def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
+            return None
+
     turns = HostTurnExecutor(host, execute, _now, resolve_reply=resolve)
+    ingress_projection = ProjectionReader(
+        ingress, evidence=lambda _agent, _conn: _Evidence(), now=_now
+    )
     async with _wire(host, turns, lose_ack=remote) as (exchange, server):
         calls = AgentPeerCalls(
             ingress,
@@ -333,6 +376,7 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
             AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
             exchange,
             read_attached_status=_no_attached_status,
+            projection=ingress_projection,
         )
         status = ReadAgentStatus(target=42)
         last = ReadAgentLastMessage(target=42)

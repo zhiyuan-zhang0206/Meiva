@@ -71,9 +71,9 @@ class TimelineCursor:
 class AttachedCursor:
     """The opaque continuation for an attached home's merged timeline.
 
-    `mmh_seq` is the last-seen MMH sequence (inclusive); rows with a greater
-    sequence are newer than this position. `upper` and `native` are the selected
-    record's complete end and next backward offset.
+    `mmh_seq` is the inclusive upper bound of the remaining MMH page, not the
+    last-seen position: a continuation returns rows at or below it. `upper` and
+    `native` are the selected record's complete end and next backward offset.
     """
 
     binding: str

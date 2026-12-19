@@ -29,6 +29,10 @@ from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import LoadedCommit
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,
@@ -70,10 +74,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.peer_worker i
     start_peer_worker,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_timeline_facts,
-    timeline_entries,
-)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
@@ -447,11 +447,18 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
             "Local ext msg",
         )
     )
-    turns = HostTurnExecutor(writes, execute, lambda: datetime(2026, 12, 15, tzinfo=UTC))
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        facts = read_timeline_facts(conn, AGENT, cursor=None, descending=False, limit=10)
-        page = timeline_entries(conn, facts, may_replay_work=False)
-    assert len(page) == 2
+    _ = HostTurnExecutor(writes, execute, lambda: datetime(2026, 12, 15, tzinfo=UTC))
+    reader = ProjectionReader(writes, now=lambda: datetime(2026, 12, 15, tzinfo=UTC))
+    page = reader.read_candidates(
+        AGENT,
+        cursor=None,
+        descending=False,
+        limit=10,
+        authorize=None,
+        replay_work=False,
+    )
+    entries = [item for item in page if isinstance(item, ProjectedTimelineEntry)]
+    assert len(page) == 2 and len(entries) == 2
 
     lookup = timeline_sender_lookup(
         lambda _agent: None,
@@ -461,9 +468,9 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
         external_lookup=lambda uid: ("Local Duet", 9002) if uid == ext_other else (None, None),
     )
     by_content: dict[str, dict[str, object]] = {}
-    for item in page:
+    for item in entries:
         rendered = await render_timeline_entry(
-            turns, AGENT, item, OriginPrincipal("operator:fixture"), None, sender_lookup=lookup
+            reader, AGENT, item, OriginPrincipal("operator:fixture"), None, sender_lookup=lookup
         )
         by_content[str(rendered["input"])] = rendered
 

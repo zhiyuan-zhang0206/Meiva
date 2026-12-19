@@ -378,7 +378,7 @@ class HostCapabilityService:
             host_node=lambda: self._peer_host(resolved),
             local_node=self._local_node,
             writes=self._peer.writes,
-            turns=self._peer.turns,
+            latest_reply=self._peer.latest_reply,
             agent_calls=self._peer.calls,
             source=source,
             authorize_source=authorize_source,

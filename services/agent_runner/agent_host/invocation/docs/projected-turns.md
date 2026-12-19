@@ -98,6 +98,10 @@ the turn's primary input, so merged or queued secondary inputs read the same wor
 - `host_turn_projection.py`: the identity-based read API (`ProjectedTurnEvidence`,
   `ProjectedTurnQuery`, `read_projected_reply`/`work`/`input_timestamp`). Callers import the store
   API directly from `settlement.projection_store`.
+- `external/host_projection_reads.py`: the live timeline, read-turn, handoff and latest-reply
+  reader. It joins `agent_timeline_row` with the projected-turn store, `host_cli_turns` and inline
+  publications; settled rows resolve reply, work replay and input timestamps through
+  `ProjectedTurnEvidence`, while queued and still-running rows read the live claim store.
 - `external/host_projection.py`: the Claude Code, Codex and Antigravity record follower
   (`follow_external_record`, `scan_external_record`) and record reader (`ExternalRecordReader`).
   The follower scans once and reuses that parsed context for work replay. `ExternalRecordReader`
@@ -108,6 +112,9 @@ the turn's primary input, so merged or queued secondary inputs read the same wor
 
 ## Sequencing
 
-This slice builds the store, followers and read API alongside the existing `host_turns` path. Live
-readers and writers stay on `host_turns`; the cutover in S9.2b switches them and deletes the old
-readers. No production path reads both stores.
+The timeline cutover (`S9.3`) writes each completed turn into the projected-turn store and the
+automatic reply publication in the settlement transaction, then serves the live timeline, read-turn,
+handoff and last-message readers from `external/host_projection_reads.py` over the stored sequence. The old
+`host_turns` timeline readers (`read_timeline_facts`, `timeline_entries`, `HostTimelineEntry`,
+`latest_turn_with_reply`) are deleted. The claim/steer store still records running turns and their
+live work until the delivery-service cutover.

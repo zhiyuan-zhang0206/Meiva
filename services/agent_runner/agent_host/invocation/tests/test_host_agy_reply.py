@@ -27,14 +27,18 @@ from base.cluster.authority.tests.hosting_fixture import record_host, record_loc
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.external.host_agy_writer import HostAgyWriter
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection import (
+    ExternalRecordSource,
+)
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    ProjectionReader,
+    record_evidence_factory,
+)
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    has_published_reply,
-    read_timeline_facts,
-    timeline_entries,
-)
+from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_HANDOFF_KIND,
     ExternalHarnessHandoff,
@@ -64,8 +68,8 @@ def _timeline_page(
     limit: int,
     replay_work: bool = False,
 ):
+    cursor: int | None = None
     with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        cursor: int | None = None
         if after_id:
             match object_of(
                 conn.execute(
@@ -76,18 +80,18 @@ def _timeline_page(
                     cursor = seq
                 case _:
                     raise ValueError("Inbox has no stored timeline sequence")
-        facts = read_timeline_facts(
-            conn,
+    return tuple(
+        entry
+        for entry in ProjectionReader(turns.writes, now=turns.now).read_candidates(
             AGENT,
             cursor=cursor,
             descending=False,
             limit=limit,
+            authorize=None,
+            replay_work=replay_work,
         )
-        return timeline_entries(
-            conn,
-            facts,
-            may_replay_work=replay_work and turns.resolve_work_steps is not None,
-        )
+        if isinstance(entry, ProjectedTimelineEntry)
+    )
 
 
 def _activate(home: Path) -> HostLocalWrites:
@@ -513,10 +517,29 @@ async def _assert_reopened_session(
     reply = await reopened.read_reply(AGENT, resumed.result)
     assert reply.startswith("reply 2: ") and reply.endswith("\n\nafter restart\n</system_note>")
     (legacy,) = _timeline_page(new_executor, limit=1)
-    assert legacy.turn is not None and legacy.received_at is None
+    assert legacy.projected is not None and legacy.received_at is None
     assert legacy.reply_created_at is not None
     assert datetime.fromisoformat(legacy.reply_created_at).utcoffset() == UTC.utcoffset(None)
-    assert await new_executor.replay_input_timestamp(AGENT, legacy.turn) == "2026-12-12T00:00:00Z"
+    sources: dict[str, ExternalRecordSource] = {
+        "antigravity": ExternalRecordSource("antigravity", config.provider_home, config.workspace)
+    }
+    codex_home = config.record_provider_home("codex")
+    if codex_home is not None:
+        sources["codex"] = ExternalRecordSource("codex", codex_home, config.workspace)
+    reader = ProjectionReader(
+        writes,
+        evidence=record_evidence_factory(lambda _agent: sources),
+        now=clock.now,
+    )
+    resolved = await reader.resolve_turn(
+        AGENT,
+        legacy.fact.receipt.inbox_id,
+        authorize=None,
+        replay_work=False,
+        need_reply=False,
+        need_timestamp=True,
+    )
+    assert resolved.input_timestamp == "2026-12-12T00:00:00Z"
     assert reopened.read_input_timestamp(AGENT, previous, "unbound") is None
 
 
@@ -696,7 +719,10 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
     assert turn is not None
     assert turn.after_inbox_id == first.inbox_id
     assert await adapter.read_reply(AGENT, turn.result) == "detached fixture reply"
-    assert _timeline_page(executor, after_id=0, limit=5)[-1].turn == first, "no inbox row"
+    latest = _timeline_page(executor, after_id=0, limit=5)[-1]
+    assert latest.projected is not None and latest.live is None, "no inbox row"
+    assert first.result is not None
+    assert latest.projected.result.provider_turn_id == first.result.provider_turn_id
 
 
 @pytest.mark.parametrize("reopen", [False, True])

@@ -13,9 +13,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from sqlite3 import Connection
-from uuid import UUID
 
-from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.to_user.delivery.timeline_row import TimelineRow, TimelineRowKind
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
@@ -224,58 +222,3 @@ def _timeline_row_kind(value: str) -> TimelineRowKind:
             return value
         case _:
             raise ValueError("Malformed timeline row kind")
-
-
-def read_timeline_facts(
-    conn: Connection,
-    agent: UUID,
-    *,
-    cursor: int | None,
-    descending: bool,
-    limit: int,
-) -> tuple[HostInboundFact, ...]:
-    """At most `limit` visible inbox facts on one side of `cursor` in sequence order.
-
-    Hidden legacy `harness_turn` rows are filtered in SQL before the limit is applied, so they
-    never consume a page slot.
-    """
-    rows = read_timeline_rows(
-        conn,
-        cursor=cursor,
-        descending=descending,
-        limit=limit,
-        include_cli=False,
-    )
-    facts: list[HostInboundFact] = []
-    for row in rows:
-        if row.inbox_id is None:
-            raise ValueError("Malformed timeline inbox candidate")
-        fact = read_inbound_fact(conn, agent, row.inbox_id)
-        if fact is None:
-            raise ValueError("Timeline inbox candidate disappeared in its snapshot")
-        facts.append(fact)
-    return tuple(facts)
-
-
-def timeline_sequences(
-    conn: Connection, column: str, identities: tuple[int, ...]
-) -> dict[int, int]:
-    if not identities:
-        return {}
-    if column not in ("inbox_id", "publication_id"):
-        raise ValueError("Unknown timeline sequence reference")
-    rows = object_sequence(
-        conn.execute(
-            f"SELECT {column}, seq FROM agent_timeline_row "  # noqa: S608
-            f"WHERE {column} IN (SELECT value FROM json_each(?))",
-            (json.dumps(identities),),
-        ).fetchall()
-    )
-    result: dict[int, int] = {}
-    for row in rows:
-        match row:
-            case (int() as identity, int() as seq):
-                result[identity] = seq
-            case _:
-                raise ValueError("Malformed timeline sequence row")
-    return result

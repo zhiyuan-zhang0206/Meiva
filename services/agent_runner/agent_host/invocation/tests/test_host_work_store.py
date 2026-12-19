@@ -14,7 +14,10 @@ from base.agents.inbox.sqlite_store import (
     insert_inbound,
     install_inbox_schema,
     read_inbound_fact,
-    read_inbound_facts,
+)
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    read_timeline_entries,
 )
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     accept_steered_turn,
@@ -23,7 +26,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     reserve_steered_turn,
     set_running,
     settle_turn,
-    timeline_entries,
     write_work_step,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -133,10 +135,20 @@ def test_timeline_entries_link_steered_cohorts_and_preserve_interrupted_work(
             id73, id75, id76, id77 = _seed_steered_and_interrupted_turns(conn, agent, operator)
         with conn:
             _ = conn.execute("BEGIN")
-            all_facts = read_inbound_facts(conn, agent, after_id=0, limit=10)
-            entries = timeline_entries(conn, all_facts, may_replay_work=False)
-            tail_facts = read_inbound_facts(conn, agent, after_id=0, limit=2, descending=True)
-            tail_entries = timeline_entries(conn, tail_facts, may_replay_work=False)
+            entries = tuple(
+                entry
+                for entry in read_timeline_entries(
+                    conn, agent, cursor=None, descending=False, limit=10, may_replay_work=False
+                )
+                if isinstance(entry, ProjectedTimelineEntry)
+            )
+            tail_entries = tuple(
+                entry
+                for entry in read_timeline_entries(
+                    conn, agent, cursor=None, descending=True, limit=2, may_replay_work=False
+                )
+                if isinstance(entry, ProjectedTimelineEntry)
+            )
         by_id = {entry.fact.receipt.inbox_id: entry for entry in entries}
         assert [item.item_id for item in by_id[id73].work_steps] == ["i1"]
         assert by_id[id75].foreground_inbox_id is None

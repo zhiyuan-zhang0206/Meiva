@@ -41,6 +41,7 @@ from base.host.net.peer_exchange import PeerHTTPStatusError
 from ...agent_message_delivery import AgentHome, AgentMessageDelivery, PeerMessageExchange
 from ...agent_message_http import NOT_HOME_STATUS
 from ...agent_message_wire import AgentMessagePacket
+from ...external.host_projection_reads import ProjectionReader
 from ...host_local import HostLocalWrites
 from ...host_turn import HostTurnExecutor
 from ...host_turn_store import has_turn_schema, latest_turn
@@ -110,6 +111,7 @@ class AgentPeerCalls:
     external_birth: ExternalBirthHandler | None = None
     on_remote_child: Callable[[UUID, int], None] | None = None
     read_attached_status: ReadAttachedStatus = field(kw_only=True)
+    projection: ProjectionReader | None = None
 
     async def call(
         self,
@@ -439,7 +441,9 @@ class AgentPeerCalls:
         if isinstance(operation, ReadStatus):
             return await self._read_target_status(query.target, authorize)
         if isinstance(operation, LastMessage):
-            text = await self.turns.read_latest_reply(query.target, authorize=authorize)
+            if self.projection is None:
+                raise RuntimeError("Agent peer last message requires the Host projection reader")
+            text = await self.projection.read_latest_reply(query.target, authorize=authorize)
             return LastMessageResult(text=text)
         key = sha256(operation.operation_key.encode()).hexdigest()
         request = InboundRequest(
