@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from cli import main as _main
 from cli.commands.harness import cmd_harness_verify_sessions
+from cli.database.runtime import CommandRuntime
+from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.parsers import build_parser
 
 
@@ -32,6 +36,33 @@ def test_verify_sessions_fails_naming_a_record_left_in_the_old_layout(
 
 def test_harness_status_is_registered() -> None:
     assert build_parser().parse_args(["harness", "status"]).harness_cmd == "status"
+
+
+def test_harness_status_runs_the_real_parser_handler(
+    tmp_path: Path, command_runtime: CommandRuntime, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("claude", "codex", "agy"):
+        binary = bin_dir / name
+        _ = binary.write_text(
+            "#!/bin/sh\nprintf '%s\\n' 'not logged in' >&2\nexit 1\n", encoding="utf-8"
+        )
+        binary.chmod(0o755)
+    runtime = replace(
+        command_runtime,
+        host=replace(command_runtime.host, environ={"PATH": str(bin_dir)}),
+    )
+    args = _main.parse_command_args(["harness", "status"])
+    args.runtime = runtime
+
+    assert args.func(args) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert (
+        lines[0] == "meiva  [available]  built in  built-in runtime; needs no external CLI or login"
+    )
+    assert len(lines) == 4
 
 
 def test_harness_status_renders_probe_results(capsys: pytest.CaptureFixture[str]) -> None:

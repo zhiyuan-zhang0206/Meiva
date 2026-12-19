@@ -18,7 +18,9 @@ def _h_harness_status(args: argparse.Namespace) -> int:
     runtime = runtime_of(args)
     return cmd_harness_status(
         probe_local_harnesses(
-            home=runtime.session.user_home, now=runtime.clock.now(), environ=runtime.host.environ
+            user_home=runtime.session.user_home,
+            now=runtime.clock.now(),
+            environ=runtime.host.environ,
         )
     )
 

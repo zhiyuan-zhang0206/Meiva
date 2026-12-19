@@ -3,9 +3,8 @@ exports = ["app.py", "chat_view.py", "live_chat.py", "notifications.py", "schedu
 [uses]
 "app.py" = ["chat_view.py", "live_chat.py", "notifications.py", "schedules.py", "session.py", "status.py", "web_proxy.py"]
 "chat_view.py" = ["session.py"]
-"notifications.py" = ["session.py"]
 "server.py" = ["app.py"]
-"tests" = ["app.py", "notifications.py", "server.py", "session.py", "web_proxy.py"]
+"tests" = ["app.py", "server.py", "session.py", "web_proxy.py"]
 
 [purity]
 "__init__.py" = "strict"
