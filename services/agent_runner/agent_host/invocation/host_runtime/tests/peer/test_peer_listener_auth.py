@@ -19,6 +19,7 @@ from base.agents.messages.inbound import InboxDelivery
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -460,6 +461,7 @@ async def test_node_config_deploy_and_peer_listener_routes(
         port=18281,
         uid=501,
         deploy_config=None,
+        supervisor=FakeProcessSupervisor(),
         clock=lambda: now,
     )
     routes = tuple(StreamPeerRoute(p, h, lim) for p, h, lim in build_deploy_route_table(svc))
@@ -515,6 +517,7 @@ async def test_deploy_routes_require_the_cluster_bearer_token(
         port=18281,
         uid=501,
         deploy_config=deploy_cfg,
+        supervisor=FakeProcessSupervisor(),
         clock=lambda: now,
     )
     routes = tuple(

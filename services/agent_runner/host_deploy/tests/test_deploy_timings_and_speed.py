@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
+from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD
 from services.agent_runner.host_deploy import deploy_prune, deploy_timings
 from services.agent_runner.host_deploy.contracts import (
@@ -37,10 +39,7 @@ from services.agent_runner.host_deploy.fs_ops import (
     read_deploy_status,
     write_deploy_status,
 )
-from services.agent_runner.host_deploy.launchd import (
-    graceful_restart_launchd_service,
-    reap_stale_deploy_plists,
-)
+from services.agent_runner.host_deploy.launchd import reap_stale_deploy_plists
 from services.agent_runner.host_deploy.plist import deploy_plist_label, sidecar_plist_label
 from services.agent_runner.host_deploy.updater import run_transient_update
 
@@ -283,35 +282,16 @@ def _activate_env(tmp_path: Path) -> HostLayout:
     return layout
 
 
-def _launchd_run(
-    calls: list[list[str]], layout: HostLayout, *, stale_web: bool = False
-) -> SubprocessRunner:
-    pids: dict[str, int] = {}
-    web_roots: dict[int, Path] = {}
-
+def _probe_commands(layout: HostLayout, *, stale_web: bool = False) -> SubprocessRunner:
     def run(
         args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        calls.append(list(args))
-        if args[:2] == ["launchctl", "print"]:
-            pid = pids.get(args[2])
-            return (0, f"state = running\npid = {pid}\n") if pid else (113, "")
-        if args[:2] == ["launchctl", "bootout"]:
-            _ = pids.pop(args[2], None)
-        if args[:2] == ["launchctl", "bootstrap"]:
-            label = Path(args[3]).stem
-            pid = len(calls)
-            pids[f"gui/501/{label}"] = pid
-            if label == "io.meiva.web.mini":
+        if args[0] == "/usr/sbin/lsof":
+            if "-d" in args:
                 release = layout.current_link.resolve()
                 if stale_web and release.name == "rel-new":
                     release = layout.releases_dir / "rel-old"
-                web_roots[pid] = release / "ui" / "web"
-        if args[0] == "kill":
-            return 1, ""
-        if args[0] == "/usr/sbin/lsof":
-            if "-d" in args:
-                return 0, f"n{web_roots[int(args[4])]}\n"
+                return 0, f"n{release / 'ui' / 'web'}\n"
             return 0, "n127.0.0.1:8290\n"
         return 0, ""
 
@@ -332,13 +312,14 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
         observed["stage_names"] = {x["name"] for x in _stages_of(doc)}
         return deploy_prune.prune_superseded(keep, lay)
 
-    calls: list[list[str]] = []
+    supervisor = FakeProcessSupervisor()
     res = run_transient_update(
         spec,
         clock=lambda: _NOW,
         monotonic=_Ticker(),
         sleep=lambda _s: None,
-        run_subprocess=_launchd_run(calls, layout),
+        supervisor=supervisor,
+        run_subprocess=_probe_commands(layout),
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
         prune=spying,
@@ -381,7 +362,8 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
         clock=lambda: _NOW,
         monotonic=_Ticker(),
         sleep=lambda _s: None,
-        run_subprocess=_launchd_run([], layout),
+        supervisor=FakeProcessSupervisor(),
+        run_subprocess=_probe_commands(layout),
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
         prune=explode,
@@ -390,31 +372,6 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert doc is not None and doc["status"] == "active"
     assert TypeAdapter(dict[str, object]).validate_python(doc["prune"])["status"] == "failed"
-
-
-def test_graceful_restart_reports_bootout_and_bootstrap_phases() -> None:
-    phases: list[str] = []
-    pids = iter(["\tpid = 11\n", "\tstate = not running\n"])
-
-    def run(args: Sequence[str], _env: dict[str, str] | None, **_k: object) -> tuple[int, str]:
-        if args[:2] == ["launchctl", "print"]:
-            return 0, next(pids)
-        return 0, ""
-
-    class _Scope:
-        def __init__(self, name: str) -> None:
-            phases.append(name)
-
-        def __enter__(self) -> None:
-            return None
-
-        def __exit__(self, *_a: object) -> None:
-            return None
-
-    graceful_restart_launchd_service(
-        "gui/501/x", run_subprocess=run, sleep=lambda _s: None, monotonic=_Ticker(), phase=_Scope
-    )
-    assert phases == ["bootout", "bootstrap"]
 
 
 def test_reap_skips_updater_that_is_still_pruning(tmp_path: Path) -> None:
@@ -427,13 +384,14 @@ def test_reap_skips_updater_that_is_still_pruning(tmp_path: Path) -> None:
     runs.mkdir(parents=True)
     _ = (runs / "rel-busy.json").write_text('{"status":"active","prune_pending":true}\n')
 
-    def run(args: Sequence[str], _env: dict[str, str] | None, **_k: object) -> tuple[int, str]:
-        if args[:2] == ["launchctl", "print"]:
-            return 0, "\tstate = running\n\tpid = 4242\n"
-        return 0, ""
-
+    service = ServiceRef(label, 501)
+    supervisor = FakeProcessSupervisor(initial={service: ProcessStatus(ServiceState.RUNNING, 4242)})
     reaped = reap_stale_deploy_plists(
-        host_home=host, user_home=tmp_path / "user", node="mini", uid=501, run_subprocess=run
+        host_home=host,
+        user_home=tmp_path / "user",
+        node="mini",
+        uid=501,
+        supervisor=supervisor,
     )
     assert reaped == ()
     assert (agents / f"{label}.plist").exists()
@@ -450,7 +408,7 @@ def _activate(
     stale_web: bool = False,
     post_body: dict[str, object] | None = None,
     fail_install: bool = False,
-) -> tuple[DeployResult, list[list[str]], dict[str, object], HostLayout]:
+) -> tuple[DeployResult, FakeProcessSupervisor, dict[str, object], HostLayout]:
     layout = _activate_env(tmp_path)
     if fail_install:
         entrypoint = (
@@ -465,7 +423,7 @@ def _activate(
         _ = entrypoint.write_text("# new entrypoint\n", encoding="utf-8")
         _ = (layout.host_home / "bin").write_text("blocked", encoding="utf-8")
     spec = _spec(tmp_path, force=force)
-    calls: list[list[str]] = []
+    supervisor = FakeProcessSupervisor()
     seen = [] if posts is None else posts
 
     def post(
@@ -479,7 +437,8 @@ def _activate(
         clock=lambda: _NOW,
         monotonic=_Ticker(),
         sleep=lambda _s: None,
-        run_subprocess=_launchd_run(calls, layout, stale_web=stale_web),
+        supervisor=supervisor,
+        run_subprocess=_probe_commands(layout, stale_web=stale_web),
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: probe_url_ok or layout.current_link.resolve().name == "rel-prev",
         http_post=post,
@@ -487,11 +446,11 @@ def _activate(
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert doc is not None
-    return res, calls, doc, layout
+    return res, supervisor, doc, layout
 
 
-def _launchctl_labels(calls: list[list[str]]) -> set[str]:
-    return {arg for c in calls if c[0] == "launchctl" for arg in c if "io.meiva" in arg}
+def _reloaded_labels(supervisor: FakeProcessSupervisor) -> list[str]:
+    return [call.service.label for call in supervisor.calls if call.action == "reload"]
 
 
 def test_update_refuses_browser_plist_without_machine_name_before_any_restart(
@@ -513,13 +472,14 @@ def test_update_refuses_browser_plist_without_machine_name_before_any_restart(
             }
         )
     )
-    calls: list[list[str]] = []
+    supervisor = FakeProcessSupervisor()
     res = run_transient_update(
         spec,
         clock=lambda: _NOW,
         monotonic=_Ticker(),
         sleep=lambda _s: None,
-        run_subprocess=_launchd_run(calls, layout),
+        supervisor=supervisor,
+        run_subprocess=_probe_commands(layout),
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
         http_post=lambda _u, _b, _t, _s: (200, {"ready_at": _NOW.timestamp() + 1.5}),
@@ -531,50 +491,45 @@ def test_update_refuses_browser_plist_without_machine_name_before_any_restart(
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
     assert doc["restarted_services"] == [] and doc["failed_service"] is None
-    assert not [
-        call
-        for call in calls
-        for arg in call
-        if "io.meiva.host.mini" in arg or "io.meiva.web.mini" in arg
-    ]
+    assert supervisor.status_calls == []
+    assert [call.action for call in supervisor.calls] == ["remove"]
 
 
 def test_release_marker_only_change_restarts_every_release_service(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
-    res, calls, doc, layout = _activate(tmp_path, changed=(".meiva-release.json",), posts=posts)
+    res, supervisor, doc, layout = _activate(
+        tmp_path, changed=(".meiva-release.json",), posts=posts
+    )
     assert res.status == "active"
     assert doc["restarted_services"] == ["host", "web", "browser"]
     assert doc["changed_paths_count"] == 1
-    for label in (
-        "host.mini",
-        "web.mini",
-        "host.mini.sidecar.browser",
-    ):
-        assert ["launchctl", "bootout", f"gui/501/io.meiva.{label}"] in calls
+    assert _reloaded_labels(supervisor) == [
+        "io.meiva.host.mini",
+        "io.meiva.web.mini",
+        "io.meiva.host.mini.sidecar.browser",
+    ]
     assert posts[0][0] == "http://127.0.0.1:18281/host-local/quiesce"
     assert layout.current_link.resolve() == layout.releases_dir / "rel-new"
 
 
 def test_stale_web_fails_the_update_even_if_http_would_return_200(tmp_path: Path) -> None:
-    res, calls, doc, layout = _activate(tmp_path, changed=(), stale_web=True)
+    res, supervisor, doc, layout = _activate(tmp_path, changed=(), stale_web=True)
     assert res.status == "failed" and doc["ok"] is False
     assert "did not serve /login from rel-new with HTTP 200" in res.message
     # The update stops where it is: nothing flips back and nothing after the web is restarted.
     assert layout.current_link.resolve() == layout.releases_dir / "rel-new"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-prev"
     assert doc["restarted_services"] == ["host", "web"] and doc["failed_service"] == "web"
-    assert ["launchctl", "bootout", "gui/501/io.meiva.web.mini"] in calls
-    assert calls.count(["launchctl", "bootout", "gui/501/io.meiva.web.mini"]) == 1
-    assert ["launchctl", "bootout", "gui/501/io.meiva.host.mini.sidecar.browser"] not in calls
+    assert _reloaded_labels(supervisor) == ["io.meiva.host.mini", "io.meiva.web.mini"]
 
 
 def test_host_change_quiesces_and_reports_internal_downtime(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
-    res, calls, doc, _layout = _activate(
+    res, supervisor, doc, _layout = _activate(
         tmp_path, changed=("services/agent_runner/x.py",), posts=posts
     )
     assert res.status == "active"
-    assert "gui/501/io.meiva.host.mini" in _launchctl_labels(calls)
+    assert "io.meiva.host.mini" in _reloaded_labels(supervisor)
     assert posts[0] == ("http://127.0.0.1:18281/host-local/quiesce", {"timeout_s": 120.0})
     assert posts[1][1] == {"status_only": True}
     assert doc["host_downtime_internal_s"] == 1.5

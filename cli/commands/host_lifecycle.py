@@ -21,6 +21,7 @@ from services.agent_runner.host_deploy import (
     host_plist_label,
     resolve_host_config_path,
     running_host_local_endpoint,
+    select_deployment,
 )
 
 _ARGS = TypeAdapter(list[str])
@@ -75,6 +76,12 @@ def cmd_host_lifecycle(runtime: CommandRuntime, *, start: bool) -> int:
             monotonic=runtime.timers.monotonic,
             sleep=runtime.timers.sleep,
             uid=runtime.host.uid,
+            supervisor=select_deployment(
+                platform=runtime.host.platform.system,
+                run_subprocess=run,
+                sleep=runtime.timers.sleep,
+                monotonic=runtime.timers.monotonic,
+            ),
             label=label,
             run_subprocess=run,
         )

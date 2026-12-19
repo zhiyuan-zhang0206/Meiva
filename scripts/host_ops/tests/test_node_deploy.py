@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
+from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from scripts.host_ops.host_deploy.node_deploy import NodeDeployer, activate_prepared_release
 from scripts.host_ops.host_deploy.node_entry import build_entry_env, resolve_entry_target
@@ -54,7 +56,13 @@ def test_render_plist_forwards_env_and_args(tmp_path: Path) -> None:
     config = home / "node.json"
     home.mkdir()
     _ = config.write_text("{}", encoding="utf-8")
-    deployer = NodeDeployer(home=home, config_path=config, user_home=user_home, port=18281)
+    deployer = NodeDeployer(
+        home=home,
+        config_path=config,
+        user_home=user_home,
+        port=18281,
+        supervisor=FakeProcessSupervisor(),
+    )
     entry_script = Path(__file__).resolve().parents[1] / "host_deploy" / "node_entry.py"
 
     raw_plist = deployer.render_plist(
@@ -121,6 +129,7 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
         config_path=config,
         user_home=user_home,
         port=18281,
+        supervisor=FakeProcessSupervisor(),
         run_subprocess=fail_preflight,
     )
     with pytest.raises(RuntimeError, match="Release preflight failed"):
@@ -141,6 +150,7 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
         user_home=user_home,
         port=18281,
         clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=UTC),
+        supervisor=FakeProcessSupervisor(),
         run_subprocess=pass_preflight,
     )
     res = passing.stage(src, release_id="v-good")
@@ -165,14 +175,15 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     src2 = _make_source(tmp_path, "repo-v2")
     src3 = _make_source(tmp_path, "repo-v3")
 
-    restarts: list[str] = []
     sleeps: list[float] = []
     mono = [0.0]
+    supervisor = FakeProcessSupervisor()
+    service = ServiceRef("com.meiva.agent-host", os.geteuid())
 
-    def fake_run(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    def fake_preflight(
+        args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        restarts.append(" ".join(args))
+        assert "-c" in args
         return 0, ""
 
     def fake_sleep(secs: float) -> None:
@@ -181,11 +192,6 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
         if len(sleeps) == 2:
             with sqlite3.connect(str(agent_db)) as conn:
                 _ = conn.execute("UPDATE host_turns SET status = 'completed' WHERE inbox_id = 1")
-
-    def fake_preflight_or_run(
-        args: Sequence[str], env: dict[str, str] | None = None, *, cwd: Path | None = None
-    ) -> tuple[int, str]:
-        return (0, "") if "-c" in args else fake_run(args, env, cwd=cwd)
 
     deployer = NodeDeployer(
         home=home,
@@ -196,7 +202,8 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
         clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=UTC),
         monotonic=lambda: mono[0],
         sleep=fake_sleep,
-        run_subprocess=fake_preflight_or_run,
+        supervisor=supervisor,
+        run_subprocess=fake_preflight,
         probe_url=lambda _url, _t: True,
     )
 
@@ -213,7 +220,7 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     assert (home / "previous").resolve() == (home / "releases" / "v1").resolve()
 
     _ = deployer.stage(src3, release_id="v3")
-    restarts.clear()
+    supervisor.calls.clear()
     probe_results = iter([False, False, False, True, True])
     mono[0] = 0.0
     unhealthy = NodeDeployer(
@@ -225,7 +232,8 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
         clock=lambda: datetime(2026, 12, 15, 12, 5, tzinfo=UTC),
         monotonic=lambda: mono[0],
         sleep=lambda secs: mono.__setitem__(0, mono[0] + secs),
-        run_subprocess=fake_run,
+        supervisor=supervisor,
+        run_subprocess=fake_preflight,
         probe_url=lambda _url, _t: next(probe_results, True),
     )
     with pytest.raises(RuntimeError, match="stays where it stopped"):
@@ -234,8 +242,8 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     # Nothing is restored: v3 stays current, v2 stays previous, and the host is restarted once.
     assert (home / "current").resolve() == (home / "releases" / "v3").resolve()
     assert (home / "previous").resolve() == (home / "releases" / "v2").resolve()
-    target = f"gui/{os.geteuid()}/com.meiva.agent-host"
-    assert restarts == [f"launchctl print {target}", f"launchctl kickstart {target}"]
+    assert [(call.action, call.service) for call in supervisor.calls] == [("restart", service)]
+    assert supervisor.current(service).state is ServiceState.RUNNING
     status_doc = _OBJ.validate_json((home / "state" / "deploy-runs" / "v3.json").read_bytes())
     assert status_doc["status"] == "failed"
 
@@ -266,6 +274,7 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
         config_path=config,
         user_home=user_home,
         port=18281,
+        supervisor=FakeProcessSupervisor(),
         run_subprocess=noop_run,
         probe_url=lambda _url, _t: True,
         spawn_detached=fake_spawn,
@@ -290,19 +299,13 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path, prepared_plists: b
     installed = user_home / "Library" / "LaunchAgents" / "io.meiva.host.mini.plist"
     installed.parent.mkdir(parents=True)
     installed.touch()
-    bootstraps: list[tuple[Path, Path]] = []
+    supervisor = FakeProcessSupervisor()
+    service = ServiceRef("io.meiva.host.mini", 501)
 
     def run(
         args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        if "-c" in args:
-            return 0, ""
-        if list(args) == ["launchctl", "print", "gui/501/io.meiva.host.mini"]:
-            return 113, "Could not find service"
-        assert list(args[:3]) == ["launchctl", "bootstrap", "gui/501"]
-        plist = Path(args[3])
-        assert plist.is_file()
-        bootstraps.append(((home / "current").resolve(), plist))
+        assert "-c" in args
         return 0, ""
 
     deployer = NodeDeployer(
@@ -312,6 +315,7 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path, prepared_plists: b
         port=18281,
         label="io.meiva.host.mini",
         uid=501,
+        supervisor=supervisor,
         run_subprocess=run,
         probe_url=lambda _url, _timeout: True,
     )
@@ -326,7 +330,9 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path, prepared_plists: b
 
     assert deployer.activate(v2.name, force=True).status == "active"
     new_plist = plists[0] if prepared_plists else installed
-    assert bootstraps == [(v2, new_plist)]
+    restarts = [call for call in supervisor.calls if call.action == "restart"]
+    assert len(restarts) == 1
+    assert restarts[0].service == service and restarts[0].unit_path == new_plist
 
 
 def test_start_loads_installed_job_and_stop_waits_for_its_pid(tmp_path: Path) -> None:
@@ -334,17 +340,9 @@ def test_start_loads_installed_job_and_stop_waits_for_its_pid(tmp_path: Path) ->
     user_home = tmp_path / "user"
     label = "io.meiva.host.mini"
     plist = user_home / "Library" / "LaunchAgents" / f"{label}.plist"
-    target = f"gui/501/{label}"
-    outputs = iter([(113, ""), (0, ""), (0, "pid = 123"), (0, ""), (0, ""), (1, "")])
-    calls: list[tuple[str, ...]] = []
     probes: list[str] = []
-    sleeps: list[float] = []
-
-    def run(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
-    ) -> tuple[int, str]:
-        calls.append(tuple(args))
-        return next(outputs)
+    supervisor = FakeProcessSupervisor()
+    service = ServiceRef(label, 501)
 
     def healthy(url: str, _timeout: float) -> bool:
         probes.append(url)
@@ -358,23 +356,19 @@ def test_start_loads_installed_job_and_stop_waits_for_its_pid(tmp_path: Path) ->
         uid=501,
         port=18281,
         browser_port=8280,
-        run_subprocess=run,
+        supervisor=supervisor,
         probe_url=healthy,
-        sleep=sleeps.append,
     )
     deployer.start()
+    assert supervisor.current(service).state is ServiceState.RUNNING
     deployer.stop()
 
     assert probes == ["http://127.0.0.1:18281/healthz", "http://127.0.0.1:8280/healthz"]
-    assert calls == [
-        ("launchctl", "print", target),
-        ("launchctl", "bootstrap", "gui/501", str(plist)),
-        ("launchctl", "print", target),
-        ("launchctl", "bootout", target),
-        ("kill", "-0", "123"),
-        ("kill", "-0", "123"),
+    assert [(call.action, call.unit_path) for call in supervisor.calls] == [
+        ("start", plist),
+        ("stop", None),
     ]
-    assert len(sleeps) == 1
+    assert supervisor.current(service).state is ServiceState.NOT_LOADED
 
 
 def test_drain_scopes_to_active_configured_agents(tmp_path: Path) -> None:
@@ -404,6 +398,7 @@ def test_drain_scopes_to_active_configured_agents(tmp_path: Path) -> None:
         config_path=config,
         user_home=user_home,
         port=18281,
+        supervisor=FakeProcessSupervisor(),
         run_subprocess=noop_run,
         probe_url=lambda _url, _t: True,
     )
@@ -426,27 +421,14 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
 
     src1 = _make_source(tmp_path, "repo-v1")
     src2 = _make_source(tmp_path, "repo-v2")
-    calls: list[list[str]] = []
-    running_pid: list[int | None] = [8801]
+    service = ServiceRef("com.meiva.agent-host", 501)
+    supervisor = FakeProcessSupervisor(initial={service: ProcessStatus(ServiceState.RUNNING, 8801)})
     mono = [0.0]
 
     def fake_run(
         args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        if "-c" in args:
-            return 0, ""
-        calls.append(list(args))
-        if args[:2] == ["launchctl", "print"]:
-            pid = running_pid[0]
-            return (
-                (0, f"\tstate = running\n\tpid = {pid}\n")
-                if pid
-                else (0, "\tstate = not running\n")
-            )
-        if args[:3] == ["launchctl", "kill", "SIGTERM"]:
-            running_pid[0] = None
-        elif args[:2] == ["launchctl", "kickstart"]:
-            running_pid[0] = (running_pid[0] or 8801) + 1
+        assert "-c" in args
         return 0, ""
 
     deployer = NodeDeployer(
@@ -457,6 +439,7 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
         uid=501,
         monotonic=lambda: mono[0],
         sleep=lambda secs: mono.__setitem__(0, mono[0] + secs),
+        supervisor=supervisor,
         run_subprocess=fake_run,
         probe_url=lambda _url, _t: True,
     )
@@ -465,17 +448,13 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
     _ = deployer.stage(src2, release_id="v2")
     _ = deployer.activate("v2", force=True)
     _ = deployer.stage(_make_source(tmp_path, "repo-v3"), release_id="v3")
-    calls.clear()
-    running_pid[0] = 9901
+    supervisor.calls.clear()
+    supervisor.set_running(service, 9901)
     _ = deployer.activate("v3", force=True)
 
-    assert calls == [
-        ["launchctl", "print", "gui/501/com.meiva.agent-host"],
-        ["launchctl", "kill", "SIGTERM", "gui/501/com.meiva.agent-host"],
-        ["launchctl", "print", "gui/501/com.meiva.agent-host"],
-        ["launchctl", "kickstart", "gui/501/com.meiva.agent-host"],
-    ]
-    assert not any("-k" in cmd for cmd in calls)
+    assert [(call.action, call.service) for call in supervisor.calls] == [("restart", service)]
+    assert supervisor.calls[0].old_pid == 9901
+    assert supervisor.current(service).state is ServiceState.RUNNING
 
 
 def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> None:
@@ -498,6 +477,7 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
         port=18281,
         uid=501,
         clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=UTC),
+        supervisor=FakeProcessSupervisor(),
         run_subprocess=noop_run,
         probe_url=lambda _url, _t: True,
     )
@@ -554,7 +534,13 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
         "web_port": 8291,
     }
     _ = config.write_text(json.dumps(doc))
-    deployer = NodeDeployer(home=home, config_path=config, user_home=tmp_path, port=18281)
+    deployer = NodeDeployer(
+        home=home,
+        config_path=config,
+        user_home=tmp_path,
+        port=18281,
+        supervisor=FakeProcessSupervisor(),
+    )
     calls: list[ActivateSpec] = []
 
     def update(spec: ActivateSpec) -> DeployResult:

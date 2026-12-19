@@ -25,16 +25,21 @@ from base.host.env.bootstrap import launcher_context
 from base.host.env.dotenv_boot import load_meiva_env
 from base.host.exit_codes import hard_exit
 from base.host.net.auth import new_session_id
+from base.host.system.process_supervisor import ProcessSupervisor
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.log import guard_default_logging, install_stdlib_intercept, prepare_process_logging
 from base.log.sinks import RotationPolicy, add_flat_json_sink
 from base.native_process.loaded_commit import LoadedCommit
-from base.native_process.os_platform import DAEMON_FD_LIMIT, raise_fd_limit
+from base.native_process.os_platform import DAEMON_FD_LIMIT, Platform, raise_fd_limit
 from base.paths import logs_dir
 from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
-from services.agent_runner.host_deploy import default_run_subprocess, reap_stale_deploy_plists
+from services.agent_runner.host_deploy import (
+    default_run_subprocess,
+    reap_stale_deploy_plists,
+    select_deployment,
+)
 
 from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot, release_of
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
@@ -273,7 +278,9 @@ def _browser_listener(
     )
 
 
-def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> None:
+def _reap_stale_deploys(
+    *, home: Path, user_home: Path, node: str, uid: int, supervisor: ProcessSupervisor
+) -> None:
     if sys.platform != "darwin":
         return
     try:
@@ -282,7 +289,7 @@ def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> 
             user_home=user_home,
             node=node,
             uid=uid,
-            run_subprocess=default_run_subprocess,
+            supervisor=supervisor,
         )
     except Exception:
         _log.warning("Failed to reap stale deploy launchd plists", exc_info=True)
@@ -455,7 +462,19 @@ def main() -> None:
                 allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
                 environ=os.environ,
             )
-        _reap_stale_deploys(home=home, user_home=user_home, node=config.node, uid=os.geteuid())
+        supervisor = select_deployment(
+            platform=Platform.current().system,
+            run_subprocess=default_run_subprocess,
+            sleep=clock.sleep,
+            monotonic=clock.monotonic,
+        )
+        _reap_stale_deploys(
+            home=home,
+            user_home=user_home,
+            node=config.node,
+            uid=os.geteuid(),
+            supervisor=supervisor,
+        )
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
         browser = _browser_listener(
             args,
@@ -514,6 +533,7 @@ def main() -> None:
                     runner_provider_environment=runner_keys,
                 )
             ),
+            supervisor=supervisor,
         )
         code = run_to_exit_code(_run(instance, process))
     finally:

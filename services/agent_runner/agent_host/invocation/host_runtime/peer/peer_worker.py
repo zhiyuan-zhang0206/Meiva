@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
+from base.host.system.process_supervisor import ProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentMessageDelivery,
@@ -137,9 +138,12 @@ def _deploy_peer_routes(
     home: Path,
     route_clock: Callable[[], datetime] | None,
     deploy_context: tuple[NodeConfig, Path | None, Path, int] | None,
+    supervisor: ProcessSupervisor | None,
 ) -> tuple[StreamPeerRoute, ...]:
     if deploy_context is None or route_clock is None:
         return ()
+    if supervisor is None:
+        raise ValueError("deploy peer routes require a ProcessSupervisor")
     node_cfg, cfg_path, u_home, u_uid = deploy_context
     deploy_svc = PeerDeployService(
         host_home=home,
@@ -149,6 +153,7 @@ def _deploy_peer_routes(
         port=node_cfg.port,
         uid=u_uid,
         deploy_config=node_cfg.deploy,
+        supervisor=supervisor,
         clock=route_clock,
         endpoints=dict(peer.endpoints or {}),
         resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
@@ -173,6 +178,7 @@ async def serve_peer_worker(
     clock: Callable[[], datetime] | None = None,
     extra_routes: tuple[PeerRoute, ...] = (),
     deploy_context: tuple[NodeConfig, Path | None, Path, int] | None = None,
+    supervisor: ProcessSupervisor | None = None,
 ) -> None:
     calls = peer.agent_calls
     handler = agent_message_peer_route(
@@ -202,7 +208,7 @@ async def serve_peer_worker(
         else PeerRoute(OPERATOR_AGENTS_PATH, operator.receive_agents, MAX_OPERATOR_REQUEST),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
-        *_deploy_peer_routes(peer, home, route_clock, deploy_context),
+        *_deploy_peer_routes(peer, home, route_clock, deploy_context, supervisor),
         *extra_routes,
     )
     cluster_token_digest = digest_local_token(peer.bearer_token)

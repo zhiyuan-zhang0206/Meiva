@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
@@ -31,6 +32,13 @@ HealthProbe = Callable[[str, float], tuple[bool, str | None]]
 DetachedSpawner = Callable[[Sequence[str], Path], int]
 PathLookup = Callable[[str], str | None]
 DiskFreeLookup = Callable[[Path], int]
+
+
+class DeploymentMode(StrEnum):
+    """How a host turns a release into running services."""
+
+    PROCESS = "process"
+    OCI = "oci"
 
 
 def resolve_host_config_path(home: Path) -> Path:

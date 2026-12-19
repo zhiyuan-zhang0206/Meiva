@@ -10,6 +10,8 @@ from typing import Literal
 
 import pytest
 
+from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
+from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
@@ -56,94 +58,72 @@ def _release(layout: HostLayout, release_id: str, commit: str) -> Path:
     return release
 
 
-class _Launchd:
-    """A fake launchctl: one running pid per label; bootout stops it, bootstrap starts it."""
+class _BridgeCommands:
+    """The non-launchd subprocesses the updater runs: bridge import checks and `/bin/ps`."""
 
-    def __init__(self, layout: HostLayout, bridge_startup: _BridgeStartup | None) -> None:
-        self.layout = layout
+    def __init__(
+        self,
+        supervisor: FakeProcessSupervisor,
+        bridge_startup: _BridgeStartup | None,
+        bridge_releases: dict[int, Path],
+    ) -> None:
+        self.supervisor = supervisor
         self.bridge_startup = bridge_startup
-        self.calls: list[list[str]] = []
-        self.pids: dict[str, int | None] = {f"gui/501/{_HOST}": 100}
-        self.bridge_releases: dict[int, Path] = {}
-        self.next_print: tuple[int, str] | None = None
-        self.unknown_prints = 0
-        self.inconclusive_samples = 0
-        self.initial_bridge_pids = {
-            f"gui/501/{label}": index for index, label in enumerate(_BRIDGES, start=101)
-        }
-        if bridge_startup is not None:
-            self.pids.update(self.initial_bridge_pids)
+        self.bridge_releases = bridge_releases
 
     def __call__(
         self, args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        self.calls.append(list(args))
-        if args[:2] == ["launchctl", "print"]:
-            if self.unknown_prints:
-                self.unknown_prints -= 1
-                self.inconclusive_samples += 1
-                return 1, "Transient launchctl failure"
-            if self.next_print is not None:
-                sample, self.next_print = self.next_print, None
-                self.inconclusive_samples += 1
-                return sample
-            if args[2] not in self.pids:
-                return 113, "Could not find service"
-            pid = self.pids[args[2]]
-            return (0, f"\tstate = running\n\tpid = {pid}\n") if pid else (0, "state = not running")
-        if args[:2] == ["launchctl", "bootout"]:
-            self.pids[args[2]] = None
-        elif args[:2] == ["launchctl", "bootstrap"]:
-            target = f"gui/501/{Path(args[3]).stem}"
-            if target in self.initial_bridge_pids:
-                self.start_bridge(target)
-            else:
-                self.pids[target] = 200
-        elif args[0] == "kill":
-            return 1, ""
-        elif args[0] == "/bin/ps":
+        if args[0] == "/bin/ps":
             release = self.bridge_releases[int(args[3])]
             return (
                 0,
                 f"{release}/.venv/bin/python -m services.external_bridge --provider antigravity",
             )
-        elif args[-1] == "import services.external_bridge.__main__":
+        if args[-1] == "import services.external_bridge.__main__":
             return self.import_bridge(cwd)
         return 0, ""
 
     def import_bridge(self, cwd: Path | None) -> tuple[int, str]:
-        if cwd != self.layout.releases_dir / "rel-new":
-            return 0, ""
         if self.bridge_startup == "import-error":
             return 1, "ImportError: bridge dependency is missing"
-        if self.bridge_startup == "print-error":
-            self.next_print = (1, "Transient launchctl failure")
-        if self.bridge_startup == "print-incomplete":
-            self.next_print = (0, "state = running")
-        if self.bridge_startup == "print-error-all":
-            self.unknown_prints = 3
-        if self.bridge_startup in ("app-exit", "app-disappears", "app-restart"):
-            for target in self.initial_bridge_pids:
-                pid = self.pids[target]
-                if pid is not None and self.bridge_releases.get(pid) == cwd:
-                    if self.bridge_startup == "app-restart":
-                        self.start_bridge(target)
-                    elif self.bridge_startup == "app-disappears":
-                        del self.pids[target]
-                    else:
-                        self.pids[target] = None
+        if self.bridge_startup in (
+            "app-exit",
+            "app-disappears",
+            "app-restart",
+            "print-error",
+            "print-incomplete",
+            "print-error-all",
+        ):
+            self._mutate_active_bridges(cwd)
         return 0, ""
 
-    def start_bridge(self, target: str) -> None:
-        release = self.layout.current_link.resolve()
-        pid = 200 + len(self.calls)
-        if release.name == "rel-new":
-            if self.bridge_startup == "old-release":
-                release = self.layout.releases_dir / "rel-old"
-            if self.bridge_startup == "old-pid":
-                pid = self.initial_bridge_pids[target]
-        self.pids[target] = pid
-        self.bridge_releases[pid] = release
+    def _mutate_active_bridges(self, cwd: Path | None) -> None:
+        for index, service in enumerate(ServiceRef(label, 501) for label in _BRIDGES):
+            pid = self.supervisor.current(service).pid
+            if pid is None or self.bridge_releases.get(pid) != cwd:
+                continue
+            self._mutate_bridge(service, index, cwd)
+
+    def _mutate_bridge(self, service: ServiceRef, index: int, cwd: Path | None) -> None:
+        if self.bridge_startup == "app-exit":
+            self.supervisor.set_status(service, ProcessStatus(ServiceState.STOPPED))
+        elif self.bridge_startup == "app-disappears":
+            self.supervisor.set_status(service, ProcessStatus(ServiceState.NOT_LOADED))
+        elif self.bridge_startup == "app-restart":
+            new_pid = 9000 + index
+            self.supervisor.set_running(service, new_pid)
+            if cwd is not None:
+                self.bridge_releases[new_pid] = cwd
+        elif self.bridge_startup in ("print-error", "print-incomplete"):
+            self.supervisor.script_status(service, ProcessStatus(ServiceState.UNKNOWN))
+        elif self.bridge_startup == "print-error-all":
+            self.supervisor.script_status(
+                service,
+                ProcessStatus(ServiceState.UNKNOWN),
+                ProcessStatus(ServiceState.UNKNOWN),
+                ProcessStatus(ServiceState.UNKNOWN),
+            )
 
 
 def _activate(
@@ -152,7 +132,7 @@ def _activate(
     healthy: bool,
     pruned: list[str] | None = None,
     bridge_startup: _BridgeStartup | None = None,
-) -> tuple[HostLayout, Path, _Launchd, DeployResult]:
+) -> tuple[HostLayout, Path, FakeProcessSupervisor, DeployResult]:
     home, user_home = tmp_path / "host", tmp_path / "user"
     agents = user_home / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
@@ -207,7 +187,32 @@ def _activate(
                     }
                 )
             )
-    launchd, mono = _Launchd(layout, bridge_startup), [0.0]
+    initial_services: dict[ServiceRef, ProcessStatus] = {
+        ServiceRef(_HOST, 501): ProcessStatus(ServiceState.RUNNING, 100),
+    }
+    if bridge_startup is not None:
+        for index, label in enumerate(_BRIDGES, start=101):
+            initial_services[ServiceRef(label, 501)] = ProcessStatus(ServiceState.RUNNING, index)
+    bridge_releases: dict[int, Path] = {}
+    bridge_services = [ServiceRef(bridge, 501) for bridge in _BRIDGES]
+
+    def on_start(service: ServiceRef, pid: int, _unit_path: Path | None) -> None:
+        if service not in bridge_services:
+            return
+        release = layout.current_link.resolve()
+        if bridge_startup == "old-release":
+            release = layout.releases_dir / "rel-old"
+        if bridge_startup == "old-pid":
+            old_pid = initial_services[service].pid
+            if old_pid is not None:
+                supervisor.set_running(service, old_pid)
+                bridge_releases[old_pid] = release
+            return
+        bridge_releases[pid] = release
+
+    supervisor = FakeProcessSupervisor(initial=initial_services, on_start=on_start)
+    mono = [0.0]
+    commands = _BridgeCommands(supervisor, bridge_startup, bridge_releases)
 
     def prune(_keep: int, prune_layout: HostLayout) -> dict[str, list[str]]:
         if pruned is not None:
@@ -219,27 +224,31 @@ def _activate(
         clock=lambda: _NOW,
         monotonic=lambda: mono[0],
         sleep=lambda s: mono.__setitem__(0, mono[0] + s),
-        run_subprocess=launchd,
+        supervisor=supervisor,
+        run_subprocess=commands,
         probe_health=lambda _u, _t: (True, _NEW if healthy else _OLD),
         probe_url=lambda _u, _t: True,
         prune=prune,
     )
-    return layout, agents / f"{_HOST}.plist", launchd, result
+    return layout, agents / f"{_HOST}.plist", supervisor, result
 
 
-def _bootstraps(launchd: _Launchd) -> list[list[str]]:
-    return [c for c in launchd.calls if c[:2] == ["launchctl", "bootstrap"]]
+def _reloads(supervisor: FakeProcessSupervisor, label: str | None = None) -> list[Path | None]:
+    return [
+        call.unit_path
+        for call in supervisor.calls
+        if call.action == "reload" and (label is None or call.service.label == label)
+    ]
 
 
 def test_activation_installs_the_derived_host_plist_and_entrypoints_and_reloads_the_host(
     tmp_path: Path,
 ) -> None:
-    layout, plist, launchd, result = _activate(tmp_path, healthy=True)
+    layout, plist, supervisor, result = _activate(tmp_path, healthy=True)
     assert result.status == "active"
     # The host is reloaded from its plist file, never restarted by a signal with cached arguments.
-    assert ["launchctl", "bootout", f"gui/501/{_HOST}"] in launchd.calls
-    assert _bootstraps(launchd) == [["launchctl", "bootstrap", "gui/501", str(plist)]]
-    assert not [c for c in launchd.calls if c[:3] == ["launchctl", "kill", "SIGTERM"]]
+    assert _reloads(supervisor, _HOST) == [plist]
+    assert not [call for call in supervisor.calls if call.action == "restart"]
     assert plist.read_bytes() == b"<derived plist/>"
     assert (layout.bin_dir / "node_entry.py").read_text(encoding="utf-8") == "# rel-new\n"
     assert (layout.bin_dir / "web_entry.py").is_file()
@@ -247,14 +256,14 @@ def test_activation_installs_the_derived_host_plist_and_entrypoints_and_reloads_
 
 def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:
     pruned: list[str] = []
-    layout, plist, launchd, result = _activate(tmp_path, healthy=False, pruned=pruned)
+    layout, plist, supervisor, result = _activate(tmp_path, healthy=False, pruned=pruned)
     assert result.status == "failed" and pruned == []
     # Nothing is restored: the pointers, the plist and the entrypoints keep the new release.
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-old").resolve()
     assert plist.read_bytes() == b"<derived plist/>"
     assert (layout.bin_dir / "node_entry.py").read_text(encoding="utf-8") == "# rel-new\n"
-    assert len(_bootstraps(launchd)) == 1
+    assert len(_reloads(supervisor, _HOST)) == 1
     assert (layout.releases_dir / "rel-old").is_dir()
     doc = json.loads((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
     assert doc["status"] == "failed" and doc["ok"] is False
@@ -293,11 +302,12 @@ def test_the_updater_loads_a_spec_without_any_decision_fields(tmp_path: Path) ->
 
 
 def test_bridge_startup_is_accepted_before_the_update_is_active(tmp_path: Path) -> None:
-    layout, _, launchd, result = _activate(tmp_path, healthy=True, bridge_startup="running")
+    layout, _, supervisor, result = _activate(tmp_path, healthy=True, bridge_startup="running")
     assert result.status == "active"
     for label in _BRIDGES:
-        assert sum(Path(call[3]).stem == label for call in _bootstraps(launchd)) == 1
-    assert set(launchd.bridge_releases.values()) == {layout.releases_dir / "rel-new"}
+        assert len(_reloads(supervisor, label)) == 1
+        assert supervisor.current(ServiceRef(label, 501)).state is ServiceState.RUNNING
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-new"
 
 
 @pytest.mark.parametrize(
@@ -323,17 +333,19 @@ def test_bridge_startup_failure_stops_where_it_is_without_pruning(
 def test_bridge_acceptance_retries_an_unknown_pid_sample(
     tmp_path: Path, bridge_startup: _BridgeStartup
 ) -> None:
-    _, _, launchd, result = _activate(tmp_path, healthy=True, bridge_startup=bridge_startup)
+    _, _, supervisor, result = _activate(tmp_path, healthy=True, bridge_startup=bridge_startup)
     assert result.status == "active"
-    assert launchd.inconclusive_samples == len(_BRIDGES)
+    assert supervisor.scripted_status_returns == len(_BRIDGES)
 
 
 def test_bridge_acceptance_logs_when_every_pid_recheck_sample_is_unknown(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.WARNING):
-        _, _, launchd, result = _activate(tmp_path, healthy=True, bridge_startup="print-error-all")
+        _, _, supervisor, result = _activate(
+            tmp_path, healthy=True, bridge_startup="print-error-all"
+        )
     assert result.status == "active"
-    assert launchd.inconclusive_samples == 3 * len(_BRIDGES)
+    assert supervisor.scripted_status_returns == 3 * len(_BRIDGES)
     for label in _BRIDGES:
         assert f"Could not recheck the startup PID of bridge {label}" in caplog.messages
