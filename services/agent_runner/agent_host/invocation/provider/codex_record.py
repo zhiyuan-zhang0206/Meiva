@@ -43,7 +43,7 @@ from .work_record import project_work_record
 
 _BOUNDARY_BYTES = 64
 _DISCARD_BYTES = 128 * 1024
-_MAX_RECOVERY_BYTES = 128 * 1024 * 1024
+MAX_RECOVERY_BYTES = 128 * 1024 * 1024
 
 
 class CodexHostRecordError(RuntimeError): ...
@@ -80,18 +80,18 @@ class CodexRecordFloor:
     boundary_digest: str
 
 
-def _canonical(path: Path | None) -> Path | None:
+def canonical_rollout_path(path: Path | None) -> Path | None:
     if path is not None and path.resolve() != path:
         raise CodexHostRecordError("Codex rollout is not at its canonical provider path")
     return path
 
 
-def _plain_rollout(home: Path, session_id: str) -> Path | None:
-    return _canonical(session_file({"CODEX_HOME": str(home)}, session_id))
+def plain_rollout_path(home: Path, session_id: str) -> Path | None:
+    return canonical_rollout_path(session_file({"CODEX_HOME": str(home)}, session_id))
 
 
 @contextmanager
-def _open_record(path: Path) -> Generator[tuple[BinaryIO, os.stat_result]]:
+def open_rollout(path: Path) -> Generator[tuple[BinaryIO, os.stat_result]]:
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as raw:
         opened = os.fstat(fd)
@@ -102,11 +102,11 @@ def _open_record(path: Path) -> Generator[tuple[BinaryIO, os.stat_result]]:
             raise CodexHostRecordError("Codex rollout changed while reading")
 
 
-def _head(stream: BinaryIO, session_id: str) -> bytes:
+def read_session_header(stream: BinaryIO, session_id: str) -> bytes:
     data = stream.readline(MAX_BLOCK_BYTES + 1)
     if len(data) > MAX_BLOCK_BYTES:
         raise CodexHostRecordError("Codex rollout header exceeds its read budget")
-    row = _rows(data)[0].fields
+    row = read_rollout_rows(data)[0].fields
     payload = row.get("payload")
     if (
         row.get("type") != "session_meta"
@@ -130,7 +130,7 @@ def capture_codex_record_floor(
     home: Path, session_id: str, *, opened_rollout_path: str | None = None
 ) -> CodexRecordFloor:
     if opened_rollout_path is None:
-        path = _plain_rollout(home, session_id)
+        path = plain_rollout_path(home, session_id)
         if path is None:
             raise CodexHostRecordError("Codex app-server did not restore the plain rollout")
     else:
@@ -140,8 +140,8 @@ def capture_codex_record_floor(
             raise CodexHostRecordError("Codex app-server did not open a unique rollout") from error
         if Path(opened_rollout_path) != path:
             raise CodexHostRecordError("Codex app-server opened a different rollout")
-    with _open_record(path) as (stream, info):
-        header = _head(stream, session_id)
+    with open_rollout(path) as (stream, info):
+        header = read_session_header(stream, session_id)
         return CodexRecordFloor(
             info.st_size,
             info.st_dev,
@@ -151,7 +151,7 @@ def capture_codex_record_floor(
         )
 
 
-def _stopped(row: RecordRow, turn_id: str) -> Mapping[str, object] | None:
+def stopped_payload(row: RecordRow, turn_id: str) -> Mapping[str, object] | None:
     payload = row.fields.get("payload")
     if (
         row.fields.get("type") == "event_msg"
@@ -163,7 +163,7 @@ def _stopped(row: RecordRow, turn_id: str) -> Mapping[str, object] | None:
     return None
 
 
-def _rows(data: bytes, *, start: int = 0) -> tuple[RecordRow, ...]:
+def read_rollout_rows(data: bytes, *, start: int = 0) -> tuple[RecordRow, ...]:
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
         raise CodexHostRecordError("Codex rollout has no complete record")
@@ -172,7 +172,7 @@ def _rows(data: bytes, *, start: int = 0) -> tuple[RecordRow, ...]:
     return tuple(RecordRow(start + row.offset, start + row.end, row.fields) for row in rows)
 
 
-def _verify(
+def verify_codex_turn(
     rows: Sequence[RecordRow],
     session_id: str,
     turn_id: str,
@@ -202,7 +202,7 @@ def _match_floor(
         floor.inode,
     ) or opened.st_size < floor.offset:
         raise CodexHostRecordError("Codex rollout was replaced after dispatch")
-    header = _head(stream, session_id)
+    header = read_session_header(stream, session_id)
     if (
         sha256(header).hexdigest() != floor.header_digest
         or _boundary(stream, floor.offset) != floor.boundary_digest
@@ -214,7 +214,7 @@ def _match_floor(
 def _read_append(
     path: Path, session_id: str, floor: CodexRecordFloor | None
 ) -> tuple[bytes, bytes]:
-    with _open_record(path) as (stream, opened):
+    with open_rollout(path) as (stream, opened):
         header = _match_floor(stream, opened, session_id, floor) if floor is not None else b""
         start = floor.offset if floor is not None else 0
         extent = opened.st_size - start
@@ -236,13 +236,13 @@ def prove_codex_host_turn(
     floor: CodexRecordFloor | None = None,
     input_keys: tuple[str, ...] = (),
 ) -> CodexHostRecord:
-    path = _plain_rollout(home, session_id)
+    path = plain_rollout_path(home, session_id)
     if path is None:
         raise CodexHostRecordError("Codex rollout is missing after turn completion")
     header, data = _read_append(path, session_id, floor)
     start = floor.offset if floor is not None else 0
-    rows = _rows(data, start=start)
-    stops = [row.end for row in rows if _stopped(row, turn_id) is not None]
+    rows = read_rollout_rows(data, start=start)
+    stops = [row.end for row in rows if stopped_payload(row, turn_id) is not None]
     if len(stops) != 1:
         raise CodexHostRecordError("Codex rollout has no unique stop for the submitted turn")
     stopped = tuple(row for row in rows if row.end <= stops[0])
@@ -250,8 +250,12 @@ def prove_codex_host_turn(
     if record_keys is None:
         raise CodexHostRecordError("Codex steering receipt sequence is invalid")
     sealed = stopped if len(record_keys) > 1 else rows
-    _verify(
-        (*_rows(header), *sealed) if header else sealed, session_id, turn_id, input_key, record_keys
+    verify_codex_turn(
+        (*read_rollout_rows(header), *sealed) if header else sealed,
+        session_id,
+        turn_id,
+        input_key,
+        record_keys,
     )
     return CodexHostRecord(
         session_id=session_id,
@@ -273,13 +277,13 @@ def recover_codex_host_turn(
     *,
     input_keys: tuple[str, ...] = (),
 ) -> CodexHostRecord:
-    path = _plain_rollout(home, session_id)
+    path = plain_rollout_path(home, session_id)
     if path is None:
         raise CodexHostRecordError("Codex rollout is missing from its provider home")
-    with _open_record(path) as (stream, opened):
-        if opened.st_size > _MAX_RECOVERY_BYTES:
+    with open_rollout(path) as (stream, opened):
+        if opened.st_size > MAX_RECOVERY_BYTES:
             raise CodexHostRecordError("Codex rollout exceeds its recovery read budget")
-        header = _head(stream, session_id)
+        header = read_session_header(stream, session_id)
         start = _recovery_start(stream, opened.st_size, turn_id, input_key)
         floor = CodexRecordFloor(
             start,
@@ -295,13 +299,13 @@ def recover_codex_host_turn(
 
 def find_codex_input_turn(home: Path, session_id: str, input_key: str) -> str | None:
     """The native turn whose submitted user message carries this input key, read from the rollout."""
-    path = _plain_rollout(home, session_id)
+    path = plain_rollout_path(home, session_id)
     if path is None:
         return None
-    with _open_record(path) as (stream, opened):
-        if opened.st_size > _MAX_RECOVERY_BYTES:
+    with open_rollout(path) as (stream, opened):
+        if opened.st_size > MAX_RECOVERY_BYTES:
             raise CodexHostRecordError("Codex rollout exceeds its recovery read budget")
-        _ = _head(stream, session_id)
+        _ = read_session_header(stream, session_id)
         while (offset := stream.tell()) < opened.st_size:
             payload = _read_recovery_event(stream, opened.st_size - offset)
             item = None if payload is None else payload.get("item")
@@ -348,7 +352,7 @@ def _read_recovery_event(stream: BinaryIO, remaining: int) -> Mapping[str, objec
     line = stream.readline(min(MAX_BLOCK_BYTES + 1, remaining))
     if len(line) > MAX_BLOCK_BYTES:
         raise CodexHostRecordError("Codex rollout row exceeds its read budget")
-    row = _rows(line)[0].fields
+    row = read_rollout_rows(line)[0].fields
     payload = row.get("payload")
     if (
         row.get("type") == "event_msg"
@@ -373,7 +377,7 @@ def _skip_to(stream: BinaryIO, offset: int, *, current: int) -> None:
 def _read_span(stream: BinaryIO, evidence: CodexHostRecord) -> tuple[bytes, bytes]:
     header = b""
     if evidence.header_digest is not None:
-        header = _head(stream, evidence.session_id)
+        header = read_session_header(stream, evidence.session_id)
         if len(header) > evidence.start or sha256(header).hexdigest() != evidence.header_digest:
             raise CodexHostRecordError("Codex rollout header changed")
         if len(header) < evidence.start:
@@ -384,15 +388,17 @@ def _read_span(stream: BinaryIO, evidence: CodexHostRecord) -> tuple[bytes, byte
 
 
 def _sealed_basis(home: Path, evidence: CodexHostRecord) -> tuple[bytes, bytes]:
-    if (path := _plain_rollout(home, evidence.session_id)) is not None:
-        with _open_record(path) as (raw, _info):
+    if (path := plain_rollout_path(home, evidence.session_id)) is not None:
+        with open_rollout(path) as (raw, _info):
             return _read_span(raw, evidence)
-    archive = _canonical(compressed_file({"CODEX_HOME": str(home)}, evidence.session_id))
+    archive = canonical_rollout_path(
+        compressed_file({"CODEX_HOME": str(home)}, evidence.session_id)
+    )
     if archive is None:
         raise CodexHostRecordError("Codex rollout is missing from its provider home")
     try:
         with (
-            _open_record(archive) as (raw, _info),
+            open_rollout(archive) as (raw, _info),
             zstandard.ZstdDecompressor().stream_reader(
                 raw, read_across_frames=True, closefd=False
             ) as decompressed,
@@ -437,15 +443,15 @@ def _sealed_reply(home: Path, evidence: CodexHostRecord) -> tuple[str, tuple[Rec
     header, data = _sealed_basis(home, evidence)
     if len(data) != evidence.end - evidence.start or sha256(data).hexdigest() != evidence.digest:
         raise CodexHostRecordError("Codex reply record no longer matches its sealed span")
-    rows = _rows(data, start=evidence.start)
-    _verify(
-        (*_rows(header), *rows) if header else rows,
+    rows = read_rollout_rows(data, start=evidence.start)
+    verify_codex_turn(
+        (*read_rollout_rows(header), *rows) if header else rows,
         evidence.session_id,
         evidence.turn_id,
         evidence.input_key,
         evidence.input_keys,
     )
-    stop = _stopped(rows[-1], evidence.turn_id)
+    stop = stopped_payload(rows[-1], evidence.turn_id)
     if stop is None:
         raise CodexHostRecordError("Codex rollout has an unexpected closing row")
     reply = stop.get("last_agent_message")

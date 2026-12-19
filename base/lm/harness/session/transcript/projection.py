@@ -428,35 +428,43 @@ class Projector:
     # nothing can say what it is.
     def _on_human(self, entry: HumanInput) -> None:
         sent, basis = self._recognise(entry)
-        if sent is None and entry.origin is not None:
+        matches: list[tuple[SentInput, MatchBasis | None]] = []
+        if sent is not None:
+            matches.append((sent, basis))
+        for wire in entry.merged_wire_ids:
+            merged = self._sent.get(wire)
+            if merged is not None and merged is not sent:
+                matches.append((merged, self._settle(merged, MatchBasis.WIRE_ID)))
+        if not matches and entry.origin is not None:
             self._on_origin(entry, entry.origin)
             return
         turn = self._turn(entry, opens=not entry.joined_running_turn)
-        if sent is None:
+        if not matches:
             self._out.unmatched.append(entry.key)
             self._draft(entry, DraftKind.INBOUND_CHAT, entry.text, _Extra(source="unmatched"))
             return
-        if basis is None:
-            self._out.redelivered.append(Redelivery(sent.key, turn, entry.key))
-            return
-        self._out.deliveries.append(
-            Delivery(sent.key, basis, entry.joined_running_turn, turn, entry.key)
-        )
-        for slot, part in enumerate(sent.parts):
-            self._emit(
-                TimelineDraft(
-                    key=f"{entry.key}#{part.ref}",
-                    kind=DraftKind.INBOUND_CHAT,
-                    payload=part.text,
-                    order=entry.order,
-                    slot=slot,
-                    record=entry.record,
-                    turn=turn,
-                    at=entry.at,
-                    part_ref=part.ref,
-                    images=part.images,
-                )
+        for matched, matched_basis in matches:
+            if matched_basis is None:
+                self._out.redelivered.append(Redelivery(matched.key, turn, entry.key))
+                continue
+            self._out.deliveries.append(
+                Delivery(matched.key, matched_basis, entry.joined_running_turn, turn, entry.key)
             )
+            for slot, part in enumerate(matched.parts):
+                self._emit(
+                    TimelineDraft(
+                        key=f"{entry.key}#{part.ref}",
+                        kind=DraftKind.INBOUND_CHAT,
+                        payload=part.text,
+                        order=entry.order,
+                        slot=slot,
+                        record=entry.record,
+                        turn=turn,
+                        at=entry.at,
+                        part_ref=part.ref,
+                        images=part.images,
+                    )
+                )
 
     def _on_origin(self, entry: HumanInput, origin: HumanOrigin) -> None:
         if origin.cause is HarnessCause.UNKNOWN:

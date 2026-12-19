@@ -24,8 +24,10 @@ from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_routing.settle_route import (
+    settle_unresolved,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_settle import settle_unresolved
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     read_timeline_facts,
     timeline_entries,
