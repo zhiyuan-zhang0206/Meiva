@@ -1,12 +1,12 @@
 """Rewrite the identity parts of a data-plane URL's netloc — stdlib only, so it
-is safe to import during the Settings load (base.config) and from
-base.cluster.
+is safe to import in a pure core module and from base.cluster.
 
 Names-as-data (path-only identity): the username / database a URL carries ARE
-the cluster's data-plane identifiers — they are never derived from a name, so
-Settings may re-apply the main Postgres owner password (`url_with_password`)
-on load. `url_with_userinfo` sets the full identity and is used at birth, when
-the identifier is chosen (`base.cluster.DATA_PLANE_IDENTITY`).
+the cluster's data-plane identifiers — they are never derived from a name.
+`url_with_userinfo` sets the full identity and is used at birth, when the
+identifier is chosen (`base.cluster.DATA_PLANE_IDENTITY`); `url_with_password`
+rotates only the password; `url_with_host` moves a URL to another host while
+carrying its userinfo verbatim.
 """
 
 from __future__ import annotations
@@ -96,9 +96,9 @@ def url_with_host(url: str, host: str) -> str:
     double-encode it and change the credential bytes before the dial). An IPv6
     replacement host is bracketed.
 
-    Used by the self-dial loopback rewrite (base.config.domains.storage.data_plane): when a
-    data-plane URL names this machine's own reachable address, the dial host is
-    swapped to loopback while identity/port/database stay exactly as derived."""
+    Used by the hosted-endpoint placement (`services.derived.embeddinggemma.placement`)
+    when it points a hosted endpoint at another host while identity/port/path stay
+    exactly as derived."""
     parts = urlsplit(url)
     if ":" in host and not host.startswith("["):  # IPv6 literal — netloc needs [...]
         host = f"[{host}]"

@@ -36,3 +36,15 @@ def test_scope_keeps_ordinary_code_and_docs_off_the_broad_gate() -> None:
     assert classify(["db/schema.sql"]) == (False, True, True)
     assert classify(["ui/web/src/lib/transport/host/live.ts"]) == (True, True, True)
     assert classify([".github/workflows/ci.yml"]) == (False, True, True)
+    assert classify(["scripts/structure/platform_lane_coverage.py"]) == (False, True, True)
+
+
+def test_removed_high_risk_paths_no_longer_force_the_broad_gate() -> None:
+    for retired in (
+        "base/toolchain/migrations/0001.py",
+        "migrations/0001.sql",
+        "gateway/routes.py",
+        "scripts/structure/platform_lane.py",
+    ):
+        assert classify([retired])[2] is False, retired
+    assert classify(["tests/integration/browser_http/fixtures/fixture.py"]) == (False, True, True)

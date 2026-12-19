@@ -133,7 +133,7 @@ W1_TARGETS = [
     ("scout-agent", REPO_ROOT / "agent", "agent/"),
     ("scout-meiva", REPO_ROOT / "meiva", "meiva/"),
     ("scout-base", REPO_ROOT / "base", "base/"),
-    ("scout-plugins", REPO_ROOT / "plugins", "plugins/"),
+    ("scout-builtins", REPO_ROOT / "meiva_builtins", "meiva_builtins/"),
 ]
 
 W1_FILES = [f"w1_{role}.json" for role, _, _ in W1_TARGETS]

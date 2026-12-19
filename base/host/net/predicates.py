@@ -1,8 +1,7 @@
-"""Config-free networking predicates.
+"""Dependency-free networking predicates.
 
-Kept dependency-free (no `base.config`, which instantiates Settings at import
-and requires configured values) so first-start identity preparation can validate
-network inputs before a host has a full config.
+Kept standard-library only so identity and address validation can run before a
+host has built its configuration.
 """
 
 from __future__ import annotations
@@ -42,10 +41,9 @@ def is_ipv4_literal(host: str) -> bool:
     IPv4 literal, routing the connection through the carrier's own NAT64
     gateway; when the literal is CGNAT/private space (this cluster's
     VPN-overlay 100.64.0.0/10 addresses), that gateway has no route back and
-    the dial hangs or times out. `base/host/net/http_dial.py` (httpx) and
-    `base/config/domains/storage/data_plane.py` (`hostaddr=`, for Postgres) use this
-    predicate to bypass resolution for exactly the hosts where it can never
-    be anything other than itself.
+    the dial hangs or times out. `base/host/net/http_dial.py` (httpx) uses this
+    predicate to bypass resolution for exactly the hosts where it can never be
+    anything other than itself.
 
     A hostname (including one that *resolves* to a single A record) is not a
     literal — this returns False for it, and its dial goes through the

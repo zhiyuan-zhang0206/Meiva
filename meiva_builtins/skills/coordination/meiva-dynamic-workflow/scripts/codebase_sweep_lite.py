@@ -310,7 +310,7 @@ def wave4():
         ),
         (
             "adversarial-missed",
-            "Scan base/config.py and agent/loop.py to see what the scouts missed",
+            "Scan services/ and cli/ to see what the scouts missed",
         ),
     ]:
         fname = f"w4_{role}.json"

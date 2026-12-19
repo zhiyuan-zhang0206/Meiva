@@ -7,9 +7,7 @@
 # `meiva init` and `meiva start` then initialize the cluster. Not required on a host that already
 # has the toolchain.
 #
-# Server binaries only, NO initdb: the test suite spins throwaway native clusters
-# (base/deploy/tests/containers.py), and a gateway unit's own per-cluster instance is
-# provisioned under $MEIVA_HOME/pg by `meiva start`.
+# Server binaries only, NO initdb: the test suite spins throwaway native clusters.
 #
 # Idempotent, runs as root (or via sudo). macOS prod is provisioned via brew.
 set -euo pipefail

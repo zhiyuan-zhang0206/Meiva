@@ -1,4 +1,4 @@
-"""`base/host/net/predicates.py` — the config-free loopback + IPv4-literal predicates."""
+"""`base/host/net/predicates.py` — the dependency-free loopback + IPv4-literal predicates."""
 
 from __future__ import annotations
 
@@ -25,9 +25,9 @@ def test_non_loopback_hosts(host: str) -> None:
     assert is_loopback_host(host) is False
 
 
-def test_predicates_import_without_config() -> None:
-    """predicates must not pull base.config (which builds Settings at import and
-    fails on a fresh host) — a first `meiva start` imports it before any settings."""
+def test_predicates_import_only_the_standard_library() -> None:
+    """predicates must stay dependency-free so address validation can run before a
+    host has built its configuration."""
     import ast
 
     src = Path(__file__).resolve().parents[4] / "base" / "host" / "net" / "predicates.py"
@@ -40,7 +40,7 @@ def test_predicates_import_without_config() -> None:
         if isinstance(node, ast.Import)
         for alias in node.names
     }
-    assert not any(m.startswith("base.config") for m in imported), imported
+    assert imported <= {"__future__", "ipaddress"}, imported
 
 
 @pytest.mark.parametrize(

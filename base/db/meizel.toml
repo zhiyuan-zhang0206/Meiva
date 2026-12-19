@@ -4,7 +4,3 @@ exports = [ "sqlite", "tests"]
 
 [uses]
 "__init__.py" = []
-
-
-[state]
-"__init__.py" = ["db"]

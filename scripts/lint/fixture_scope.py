@@ -86,10 +86,9 @@
 # mutations and separating them from the ordinary `shutil.rmtree(...)` /
 # `subprocess.run(...)` calls a fixture body is full of would take a deny-list of
 # method names, which is the polarity this file argues against. The surface covered is
-# the one this repo has declared its runtime-config surface — env vars and
-# process-global settings surfaces — plus every
-# `Store` / `Del` target and `global` declaration, which is exhaustive over the
-# syntactic forms.
+# the one this repo has declared its runtime-config surface — environment
+# variables — plus every `Store` / `Del` target and `global` declaration, which is
+# exhaustive over the syntactic forms.
 #
 # Error format `file:line: <reason>` + non-zero exit.
 from __future__ import annotations
@@ -138,12 +137,11 @@ _ENVIRON_READ_ONLY = frozenset(
 )
 
 # Modules a local can be bound to as a live VIEW rather than a copy, so writing
-# through the local reaches the global: `env = os.environ`, `dp =
-# settings.data_plane`. Only these two need tracking — they are the repo's declared
-# runtime-config surface (process-global settings plus the environment). A write
-# whose root is any other non-local name is already a finding on the general rule
-# below; this list exists only so the alias bypass is closed too.
-_ALIASABLE_GLOBAL_ROOTS = frozenset({"os", "settings"})
+# through the local reaches the global: `env = os.environ`. Only the environment
+# module needs tracking — it is the repo's declared process-global runtime-config
+# surface. A write whose root is any other non-local name is already a finding on
+# the general rule below; this list exists only so the alias bypass is closed too.
+_ALIASABLE_GLOBAL_ROOTS = frozenset({"os"})
 
 # Scopes whose teardown fires later than the directory the fixture is written for.
 _SESSION = "session"
@@ -151,8 +149,8 @@ _PACKAGE = "package"
 
 
 def _dotted(node: ast.expr) -> str | None:
-    """`os.environ` / `settings.data_plane.db_url` -> the dotted string; None if the
-    expression is not a plain attribute chain rooted at a bare name."""
+    """`os.environ` -> the dotted string; None if the expression is not a plain
+    attribute chain rooted at a bare name."""
     parts: list[str] = []
     cur: ast.expr = node
     while isinstance(cur, ast.Attribute):
@@ -208,10 +206,9 @@ def _bound_names(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[set[str], 
     body. Writing through one of those is a write to function-local state.
 
     `aliases_of_globals` are locals bound *directly* to a global attribute chain
-    (`env = os.environ`, `dp = settings.data_plane`). Writing through one of those
-    reaches the global, so they are excluded from `locals`. Only no-call chains are
-    treated as aliases: `conn = sqlite3.connect(...)` binds a fresh object, not a
-    view onto a module.
+    (`env = os.environ`). Writing through one of those reaches the global, so they
+    are excluded from `locals`. Only no-call chains are treated as aliases:
+    `conn = sqlite3.connect(...)` binds a fresh object, not a view onto a module.
     """
     args = fn.args
     params = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]

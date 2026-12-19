@@ -131,12 +131,12 @@ def test_independent_clock_without_lattice_vocabulary_is_allowed(scan_tmp: Path)
     assert errs == []
 
 
-def test_settings_field_in_class_body_is_not_scanned(scan_tmp: Path) -> None:
+def test_field_default_in_a_class_body_is_not_scanned(scan_tmp: Path) -> None:
     errs = _errors(
         scan_tmp,
-        "base/host/env/gateway.py",
+        "base/lint_fixture/config_model.py",
         """
-        class GatewaySettings(EnvSettings):
+        class ExampleConfig:
             launch_confirm_timeout_seconds: float = Field(
                 default=45.0, alias="MEIVA_LAUNCH_CONFIRM_TIMEOUT_SECONDS"
             )

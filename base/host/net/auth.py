@@ -1,17 +1,14 @@
-"""Cluster bearer auth + settings-free cookie helpers.
+"""Cluster bearer auth and session cookie helpers.
 
-Two auth methods for the gateway's human cluster secret:
-- Bearer token: `Authorization: Bearer <secret>` — operator SDK / scripts.
-- Session cookie: `meiva_session=<opaque-id>` — browser (login flow); the gateway
-  stores expiry and revocation state in Postgres.
+The cluster API authenticates every bearer as an HTTP `Authorization: Bearer <token>`
+header: an accepting side may compare the token in constant time (`verify_bearer`) or
+keep only SHA-256 digests and verify against those (`verify_bearer_digest`).
+`new_session_id` mints an opaque browser session token from the caller's generator and
+`session_cookie_header` builds its Set-Cookie header.
 
-The secret (`MEIVA_CLUSTER_SECRET`) stays on the gateway; an accepting side may
-also verify a bearer by digest (`verify_bearer_digest`). Every
-bearer is presented as an HTTP `Authorization: Bearer <token>` header and
-verified in constant time. Pure stdlib (no base.config import) so it is safe to use from
-base.host.env.bootstrap, which runs during the Settings import. Database-backed
-session creation, validation, and revocation live in ``gateway.http.auth.session_store``
-so this foundational module stays importable without application settings.
+Pure stdlib so this foundational module stays importable without host configuration.
+The browser HTTP transport owns its session records and revocation
+(`services.agent_runner.browser_http.session`).
 """
 
 from __future__ import annotations

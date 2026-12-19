@@ -27,14 +27,14 @@ def test_session_scoped_env_write_in_a_subdirectory_conftest_is_flagged() -> Non
     assert "os.environ['MEIVA_HOME']" in found[0]
 
 
-def test_session_scoped_settings_attribute_write_is_flagged() -> None:
+def test_session_scoped_global_attribute_write_is_flagged() -> None:
     src = (
         '@pytest.fixture(scope="session")\n'
         "def _channel():\n"
-        "    settings.data_plane.redis_url = 'x'\n"
+        "    runtime_state.redis_url = 'x'\n"
         "    yield\n"
     )
-    assert "settings.data_plane.redis_url" in _findings(src)[0]
+    assert "runtime_state.redis_url" in _findings(src)[0]
 
 
 def test_environ_pop_is_flagged_although_it_is_a_method_call_not_an_assignment() -> None:
@@ -83,7 +83,7 @@ def test_a_local_object_returned_by_a_call_is_not_an_alias() -> None:
     src = (
         '@pytest.fixture(scope="session")\n'
         "def _conn():\n"
-        "    conn = psycopg.connect(settings.data_plane.db_url)\n"
+        '    conn = psycopg.connect(os.environ["MEIVA_DB_URL"])\n'
         "    conn.autocommit = True\n"
         "    yield conn\n"
     )
@@ -132,7 +132,6 @@ _PROVISIONED_DB = (
     '@pytest.fixture(scope="session", autouse=True)\n'
     "def provisioned_db():\n"
     "    with postgres() as url:\n"
-    "        settings.data_plane.db_url = url\n"
     '        os.environ["MEIVA_DB_URL"] = url\n'
     "        yield url\n"
 )
@@ -151,7 +150,6 @@ def test_the_same_fixture_moved_into_a_subdirectory_conftest_is_flagged() -> Non
     found = _findings(_PROVISIONED_DB)
     assert len(found) == 1
     assert "os.environ['MEIVA_DB_URL']" in found[0]
-    assert "settings.data_plane.db_url" in found[0]
 
 
 _PACKAGE_FIXTURE = '@pytest.fixture(scope="package")\ndef _pkg():\n    yield\n'

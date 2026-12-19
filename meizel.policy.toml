@@ -87,27 +87,19 @@ usage-ledger-writer-owners = "names"
 # format); `python -m meizel policy diff` reports every change to any of them.
 # ---------------------------------------------------------------------------------------------
 
-# ambient (meizel.contracts.ambient_read): the kinds of state this repository keeps itself, and
-# the names through which each is reached. Each key below declares one kind (the checker has no
-# such kinds of its own): a manifest's [state] and [roots] may name it, and an [ambient-readers.<kind>]
-# table may list readers of it. A module declares under [state] in its meizel.toml that it holds
-# state of a kind; the names, resolved against those modules, are the points where a file acquires
-# it. A bare name acquires when imported or read as an attribute, `name()` only when called. The
-# kinds of the standard library (argv, environ, clock, home, cwd, platform, pid, random) are the
-# checker's and cannot be declared here.
-[ambient]
-db = [
-    "connect()",
-    "pool()",
-    "async_pool()",
-    "Database.from_settings()",
-]
+# ambient (meizel.contracts.ambient_read): the kinds of state this repository keeps itself, as a
+# table of kind -> names. No repository-owned kind is declared now: the kinds of the standard
+# library (argv, environ, clock, monotonic, home, cwd, platform, pid, random, filesystem, sleep)
+# are the checker's own and cannot be declared here. A manifest's [state] names the files that
+# hold a declared kind, and [roots] may name it beside the standard kinds; a kind's names resolve
+# against those modules, a bare name acquiring when imported or read as an attribute and `name()`
+# only when called.
 
 # ambient-readers (meizel.contracts.ambient_read): repository functions and objects that read the
 # world on their caller's behalf, by kind. A call to one (or, without parentheses, an import or
 # attribute read of one) is an acquisition of that kind at the use, so a wrapper around `os.environ`,
-# `Path.home()` or the process settings does not hide the read behind a root that may make it. Each
-# name is fully qualified, in the module that defines it (`pkg.module.name()`,
+# `Path.home()` or a repository-owned state reader does not hide the read behind a root that may
+# make it. Each name is fully qualified, in the module that defines it (`pkg.module.name()`,
 # `pkg.module.Class.method()`, `pkg.module.NAME`), with the reason it reads the world; a module that
 # re-exports it is followed. An entry whose function reads the world only when it is not handed the
 # value says which parameter carries it:

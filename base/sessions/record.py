@@ -130,8 +130,7 @@ class SessionRecord:
         write: `read` treats an unparseable record as absent, and the session
         listings (`list_sessions`) then unlink a record
         whose process is still alive — a live agent silently forgotten by
-        `meiva stop`'s no-DB reap (audit 2026-08-08 P1). Same shape
-        `base/deploy/lifecycle/launch_failures.py` uses for the same reason."""
+        `meiva stop`'s no-DB reap (audit 2026-08-08 P1)."""
         path.parent.mkdir(parents=True, exist_ok=True)
         _fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
         try:

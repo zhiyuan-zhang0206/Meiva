@@ -12,11 +12,8 @@ from base.toolchain.git.repo_change import classify_change
 _HIGH_RISK_PATHS = {
     "shared schema and fixtures": (
         "base/api_contracts/",
-        "base/toolchain/migrations/",
         "db/",
-        "migrations/",
         "tests/fixtures/",
-        "tests/integration/browser_http/fixtures/",
         "ui/web/src/app/live-conversation/fixtures/",
         "ui/web/src/components/content/fixtures/",
         "ui/web/openapi.json",
@@ -24,7 +21,6 @@ _HIGH_RISK_PATHS = {
         "conftest.py",
     ),
     "gateway and history ownership": (
-        "gateway/",
         "services/agent_runner/browser_http/",
         "services/agent_runner/agent_host/invocation/host_runtime/history/",
         "tests/integration/browser_http/",
@@ -40,7 +36,7 @@ _HIGH_RISK_PATHS = {
         "services/desktop/permissions_helper/",
         "scripts/ci/helper_smoke/",
         "scripts/host_ops/host_deploy/",
-        "scripts/structure/platform_lane.py",
+        "scripts/structure/platform_lane_coverage.py",
     ),
     "release and CI wiring": (
         ".github/actions/",

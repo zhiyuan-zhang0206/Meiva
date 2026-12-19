@@ -155,17 +155,16 @@ def session_name(service: str) -> str:
 # meiva:note
 # The `NEXT_PUBLIC_*` assignment prefix the frontend's `pnpm run build` needs.
 #
-# NEXT_PUBLIC_* are inlined into the JS bundle at build time, not read at runtime, and the
-# session env only forwards MEIVA_* + bootstrap secrets — so a NEXT_PUBLIC_GATEWAY_PORT placed in
-# a unit's `.env` never reaches the build subprocess. Instead derive it from the single source of
-# truth (MEIVA_GATEWAY_PORT == the gateway's `gateway_port` setting) and inject it directly on
-# the build command line. The browser then dials `${hostname}:${gateway_port}`
-# (ui/web/src/lib/transport/api.ts), correct on any host whose gateway is not on the default 8000
-# (e.g. the prod VPS on 8800, co-located with another service holding 8000).
+# NEXT_PUBLIC_* are inlined into the JS bundle at build time, not read at runtime, and the launch
+# environment does not carry them — so a NEXT_PUBLIC_GATEWAY_PORT set only on the service never
+# reaches the build subprocess. Instead derive it from the single source of truth (the cluster's
+# recorded gateway port) and inject it directly on the build command line. The browser then dials
+# `${hostname}:${gateway_port}` (ui/web/src/lib/transport/api.ts), correct on any host whose
+# gateway is not on the default 8000 (e.g. the prod VPS on 8800, co-located with another service
+# holding 8000).
 #
-# Single source for both build paths — the canonical ServiceSpec (cli/commands/_repo.py) AND the
-# frontend healthcheck respawn (services/supervision/healthchecks/frontend.py) — so a watchdog
-# restart can never bake a different (stale) gateway port than `meiva start` did.
+# Single source for the frontend build environment and serve command, so any caller that builds
+# or restarts the frontend bakes the same gateway port and browser origins.
 def fe_build_env_vars(*, gateway_port: int, browser_origins: Sequence[str]) -> dict[str, str]:
     env = {"NEXT_PUBLIC_GATEWAY_PORT": str(gateway_port)}
     if browser_origins:
