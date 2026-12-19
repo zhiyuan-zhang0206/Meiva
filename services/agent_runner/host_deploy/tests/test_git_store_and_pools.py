@@ -183,6 +183,7 @@ def test_installed_service_discovery(tmp_path: Path) -> None:
     agents.mkdir()
     label = sidecar_plist_label("n1", "browser")
     (agents / f"{label}.plist").write_bytes(b"x")
+    (agents / "io.meiva.host.n1.sidecar.browser-mcp.plist").write_bytes(b"x")
     (agents / "io.meiva.host.n1.plist").write_bytes(b"x")
     found = discover_installed_services(
         agents, "n1", host_label="io.meiva.host.n1", web_label="io.meiva.web.n1"

@@ -36,7 +36,6 @@ def host_plist_label(node_name: str) -> str:
 
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "services.desktop.browser.daemon",
-    "browser-mcp": "services.desktop.browser.mcp_daemon",
     "computer-mcp": "services.desktop.computer.mcp_daemon",
     "embeddinggemma": "services.derived.embeddinggemma.daemon",
     "memory-indexer": "services.derived.memory_indexer.daemon",

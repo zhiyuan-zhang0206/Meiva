@@ -3,7 +3,6 @@
 # the command line: the machine the unit serves. Every other tunable of these sidecars is a
 # constant in the module that uses it.
 #
-# Existing plists may still include the ignored collector flag during a release restart.
 # meiva:link services/desktop/browser/docs/operations.md
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ def add_launch_arguments(parser: argparse.ArgumentParser, *, required: bool) -> 
         default=None,
         help="The machine (host.json `node`) this unit serves",
     )
-    _ = parser.add_argument("--otlp-endpoint", default=None, help=argparse.SUPPRESS)
 
 
 def resolve_launch(*, machine_name: str) -> SidecarLaunch:

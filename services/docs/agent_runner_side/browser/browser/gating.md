@@ -16,6 +16,5 @@ changes Chrome profile data.
 
 ## Browser MCP
 
-`browser-mcp` requires the same browser prongs
-(`browser_incapability()`). The `chrome` MCP entry declares
-`requires: {display}`.
+The in-unit `browser-mcp` child of `browser` requires the same browser prongs
+(`browser_incapability()`). The `chrome` MCP entry declares `requires: {display}`.

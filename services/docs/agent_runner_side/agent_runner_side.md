@@ -16,7 +16,6 @@ Source of truth = services in `services/supervision/roster/composition.py` `buil
 | agent-host | Executes local agents as isolated asyncio turns in one daemon; its background loops run beside the turns | `services/agent_runner/agent_host/` |
 
 ## Also Under agent-runner Capability
-- **browser-mcp** — shared chrome-devtools-mcp upstream. Gate = browser's; see [Browser — Headed Chrome Reuse Service](browser/browser/browser.md)
 - **computer-mcp** — computer-use executor. Capability = permissions-helper; no code gate (governance removed 2026-08-10, peer trust model); see [Computer-mcp — computer-use executor (task #1101)](computer-mcp/computer-mcp.md)
 
 ## Notes

@@ -235,7 +235,6 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
         "io.meiva.host.mini",
         "io.meiva.web.mini",
         "io.meiva.host.mini.sidecar.browser",
-        "io.meiva.host.mini.sidecar.browser-mcp",
     ):
         _ = (agents / f"{label}.plist").write_text("", encoding="utf-8")
     cfg = home / "node.json"
@@ -489,13 +488,12 @@ def test_release_marker_only_change_restarts_every_release_service(tmp_path: Pat
     posts: list[tuple[str, dict[str, object]]] = []
     res, calls, doc, layout = _activate(tmp_path, changed=(".meiva-release.json",), posts=posts)
     assert res.status == "active"
-    assert doc["restarted_services"] == ["host", "web", "browser", "browser-mcp"]
+    assert doc["restarted_services"] == ["host", "web", "browser"]
     assert doc["changed_paths_count"] == 1
     for label in (
         "host.mini",
         "web.mini",
         "host.mini.sidecar.browser",
-        "host.mini.sidecar.browser-mcp",
     ):
         assert ["launchctl", "bootout", f"gui/501/io.meiva.{label}"] in calls
     assert posts[0][0] == "http://127.0.0.1:18281/host-local/quiesce"

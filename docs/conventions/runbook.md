@@ -185,8 +185,8 @@ infrastructure while per-agent model/runtime caches remain bounded.
 - **No database server to size** — every host (and each dev worktree) opens its own
   SQLite files in-process, so the data plane adds no daemon and no per-cluster
   memory tax that compounds with fleet size.
-- **Shared browser, not one Chrome per agent** — the `browser` /
-  `browser-mcp` services above own ONE headed Chrome + ONE
+- **Shared browser, not one Chrome per agent** — the `browser` service
+  above owns ONE headed Chrome + ONE
   `chrome-devtools-mcp` upstream, multiplexed to every agent over a Unix
   socket, instead of spawning a browser (and its CDP collector buffers) per
   agent that touches `meiva.mcps.chrome.*`.

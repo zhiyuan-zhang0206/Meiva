@@ -35,8 +35,13 @@ def test_the_cdp_port_comes_from_the_flag_not_the_environment() -> None:
 
 
 def test_the_launch_flags_parse() -> None:
-    args = daemon.parse_args(["--machine-name", "desk", "--otlp-endpoint", "http://h:4318"])
+    args = daemon.parse_args(["--machine-name", "desk"])
     assert args.machine_name == "desk"
+
+
+def test_the_retired_collector_flag_is_refused() -> None:
+    with pytest.raises(SystemExit):
+        _ = daemon.parse_args(["--machine-name", "desk", "--otlp-endpoint", "http://h:4318"])
 
 
 def test_a_unit_without_a_machine_name_does_not_start() -> None:
