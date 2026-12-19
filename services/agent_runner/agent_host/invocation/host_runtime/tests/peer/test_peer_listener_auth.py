@@ -303,7 +303,7 @@ async def test_operator_submit_accepts_queue_delivery_and_rejects_unknown(tmp_pa
 
     turns = HostTurnExecutor(writes, run_turn, lambda: now)
     routes = local_operator_routes(
-        LocalRoutes(writes, turns, {AGENT: Harness.CLAUDE_CODE}, operator, {}, 0, {}, {}),
+        LocalRoutes(writes, turns, {AGENT: Harness.CLAUDE_CODE}, operator),
         None,
         None,
     )
@@ -332,9 +332,25 @@ async def test_operator_submit_accepts_queue_delivery_and_rejects_unknown(tmp_pa
     default = OperatorSubmit.model_validate_json(
         json.dumps({key: value for key, value in payload.items() if key != "delivery"})
     )
-    assert default.delivery is InboxDelivery.STEER
+    assert default.delivery is None
     with pytest.raises(ValidationError):
         _ = OperatorSubmit.model_validate_json(json.dumps({**payload, "delivery": "later"}))
+
+    default_response = await routes["POST", "/host-local/inbox"](
+        json.dumps(
+            {
+                "agent": str(AGENT),
+                "operation_key": "queue-delivery-default",
+                "content": "default delivery",
+            }
+        ).encode()
+    )
+    assert default_response[0] == 200
+    default_id = _OBJECT.validate_json(default_response[1])["inbox_id"]
+    assert isinstance(default_id, int)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        default_fact = read_inbound_fact(conn, AGENT, default_id)
+    assert default_fact is not None and default_fact.delivery is InboxDelivery.STEER
 
 
 async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: Path) -> None:

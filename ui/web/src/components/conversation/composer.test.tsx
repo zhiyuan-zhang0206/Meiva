@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-support/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fakeBrowser } from "@/lib/browser/testing";
 import { pressEnter } from "@/test-support/enter-key";
 import { Composer } from "./composer";
 
@@ -483,6 +484,18 @@ describe("Composer delivery toggle", () => {
     renderComposerTree(<Composer {...baseProps} mode="idle" />);
     expect(screen.getByRole("button", { name: "Queue" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Steer" }).getAttribute("aria-pressed")).toBe("false");
+    expect(window.localStorage.getItem("meiva.composer.delivery")).toBe("queue");
     window.localStorage.clear();
+  });
+
+  it("falls back to Steer for an unknown stored value and unavailable storage", () => {
+    const malformed = fakeBrowser({ local: { "meiva.composer.delivery": "later" } });
+    const first = renderWithProviders(<Composer {...baseProps} mode="idle" />, { browser: malformed });
+    expect(screen.getByRole("button", { name: "Steer" }).getAttribute("aria-pressed")).toBe("true");
+    first.unmount();
+    const unavailable = fakeBrowser({ local: {} });
+    unavailable.refuseStorage(true);
+    renderWithProviders(<Composer {...baseProps} mode="idle" />, { browser: unavailable });
+    expect(screen.getByRole("button", { name: "Steer" }).getAttribute("aria-pressed")).toBe("true");
   });
 });

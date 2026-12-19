@@ -133,7 +133,13 @@ def test_request_for_another_agent_is_rejected() -> None:
 
 
 def test_delivery_defaults_to_steer_and_accepts_queue() -> None:
-    request = _request()
+    request = InboundRequest(
+        agent=uuid.UUID(AGENT),
+        principal=OriginPrincipal("user:u1"),
+        operation_key=OperationKey("op-1"),
+        kind="chat",
+        content="hello",
+    )
     assert request.delivery is InboxDelivery.STEER
     assert _request(delivery="queue").delivery is InboxDelivery.QUEUE
 

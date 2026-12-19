@@ -284,7 +284,7 @@ export function useLiveConversation(
     .sort((left, right) => left.id - right.id);
   const stopUnconfirmed = target?.isError === true && !requested;
 
-  async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote, delivery: InboxDelivery = "steer") {
+  async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote, delivery?: InboxDelivery) {
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
         (quote !== undefined && (!isHostQuote(quote) || quote.source_agent_id !== row.agent))) return false;
     const reference = quote && isHostQuote(quote) ? {

@@ -140,3 +140,126 @@ async def test_queue_delivery_when_idle_starts_the_turn(tmp_path: Path) -> None:
     assert settled is not None and settled.inbox_id == only
     assert settled.status is HostTurnStatus.COMPLETED
     assert seen == [only]
+
+
+async def test_queue_ahead_does_not_block_a_later_steer_and_stays_claimable(
+    tmp_path: Path,
+) -> None:
+    writes = _host(tmp_path.resolve())
+    first = _accept(writes, "running", InboxDelivery.STEER)
+    started, probe, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    reserved: list[int | None] = []
+    attempts: list[int] = []
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        attempts.append(turn.inbound.receipt.inbox_id)
+        if turn.inbound.receipt.inbox_id != first:
+            return _result(f"answered {turn.inbound.receipt.inbox_id}")
+        steering = turn.steering
+        assert steering is not None
+        started.set()
+        await probe.wait()
+        entry = steering.reserve()
+        reserved.append(None if entry is None else entry.inbound.receipt.inbox_id)
+        if entry is not None:
+            key = entry.inbound.receipt.inbox_operation_id
+            steering.acknowledge(key)
+            steering.results[key] = _result("joined")
+        release.set()
+        return _result("first answer")
+
+    turns = HostTurnExecutor(writes, execute, _now)
+    wake = asyncio.Event()
+    running = asyncio.create_task(turns.run_next(AGENT, wake=wake))
+    await started.wait()
+    queued = _accept(writes, "queued ahead", InboxDelivery.QUEUE)
+    steered = _accept(writes, "steer after queue", InboxDelivery.STEER)
+    probe.set()
+    await release.wait()
+    root = await running
+    assert root is not None and root.inbox_id == first
+    assert reserved == [steered]
+    child = turns.read(AGENT, steered)
+    assert child is not None and child.status is HostTurnStatus.COMPLETED
+    assert child.result == _result("joined")
+    assert turns.read(AGENT, queued) is None
+    following = await turns.run_next(AGENT, wake=wake)
+    assert following is not None and following.inbox_id == queued
+    assert following.status is HostTurnStatus.COMPLETED
+    assert attempts == [first, queued]
+    assert await turns.run_next(AGENT, wake=wake) is None
+
+
+async def test_steer_ahead_of_a_queue_joins_and_the_queue_runs_next(tmp_path: Path) -> None:
+    writes = _host(tmp_path.resolve())
+    first = _accept(writes, "running", InboxDelivery.STEER)
+    started, probe, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    reserved: list[int | None] = []
+    attempts: list[int] = []
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        attempts.append(turn.inbound.receipt.inbox_id)
+        if turn.inbound.receipt.inbox_id != first:
+            return _result(f"answered {turn.inbound.receipt.inbox_id}")
+        steering = turn.steering
+        assert steering is not None
+        started.set()
+        await probe.wait()
+        entry = steering.reserve()
+        reserved.append(None if entry is None else entry.inbound.receipt.inbox_id)
+        if entry is not None:
+            key = entry.inbound.receipt.inbox_operation_id
+            steering.acknowledge(key)
+            steering.results[key] = _result("joined")
+        release.set()
+        return _result("first answer")
+
+    turns = HostTurnExecutor(writes, execute, _now)
+    wake = asyncio.Event()
+    running = asyncio.create_task(turns.run_next(AGENT, wake=wake))
+    await started.wait()
+    steered = _accept(writes, "steer ahead", InboxDelivery.STEER)
+    queued = _accept(writes, "queue after steer", InboxDelivery.QUEUE)
+    probe.set()
+    await release.wait()
+    root = await running
+    assert root is not None and root.inbox_id == first
+    assert reserved == [steered]
+    assert turns.read(AGENT, queued) is None
+    following = await turns.run_next(AGENT, wake=wake)
+    assert following is not None and following.inbox_id == queued
+    assert following.status is HostTurnStatus.COMPLETED
+    assert attempts == [first, queued]
+    assert await turns.run_next(AGENT, wake=wake) is None
+
+
+async def test_two_queued_rows_are_claimed_in_inbox_order(tmp_path: Path) -> None:
+    writes = _host(tmp_path.resolve())
+    first = _accept(writes, "running", InboxDelivery.STEER)
+    started, release = asyncio.Event(), asyncio.Event()
+    attempts: list[int] = []
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        attempts.append(turn.inbound.receipt.inbox_id)
+        if turn.inbound.receipt.inbox_id == first:
+            started.set()
+            await release.wait()
+        return _result(f"answered {turn.inbound.receipt.inbox_id}")
+
+    turns = HostTurnExecutor(writes, execute, _now)
+    running = asyncio.create_task(turns.run_next(AGENT))
+    await started.wait()
+    first_queue = _accept(writes, "first queued", InboxDelivery.QUEUE)
+    second_queue = _accept(writes, "second queued", InboxDelivery.QUEUE)
+    release.set()
+    root = await running
+    assert root is not None and root.inbox_id == first
+    # The old executor runs waiting queue rows one per turn; step 9 batches them into one turn.
+    one = await turns.run_next(AGENT)
+    assert one is not None and one.inbox_id == first_queue
+    assert one.status is HostTurnStatus.COMPLETED
+    two = await turns.run_next(AGENT)
+    assert two is not None and two.inbox_id == second_queue
+    assert two.status is HostTurnStatus.COMPLETED
+    assert await turns.run_next(AGENT) is None
+    assert attempts == [first, first_queue, second_queue]

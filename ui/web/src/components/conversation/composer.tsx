@@ -61,13 +61,24 @@ const COMPOSER_BAND_CLASS = "border-t border-border pt-3 pb-6";
 const COMPOSER_BAND_ROW_CLASS = "min-h-9";
 
 const NO_COMMANDS: CommandItem[] = [];
-const DELIVERY_KEY = "composer-delivery";
+// meiva:note
+// `meiva.composer.delivery` is an ephemeral per-device selection (the last Steer / Queue
+// choice), not a durable preference. Each storage read state is handled explicitly: `found`
+// accepts a known choice, while `absent` (never chosen on this browser) and `unavailable` (no
+// storage in this frame) use the product default `steer`.
+// meiva:link ui/web/src/docs/frontend-state/frontend-state.md
+const DELIVERY_KEY = "meiva.composer.delivery";
 
 function readDelivery(browser: ReturnType<typeof useBrowser>): InboxDelivery {
   const stored = browser.local.read(DELIVERY_KEY);
-  return stored.state === "found" && (stored.value === "steer" || stored.value === "queue")
-    ? stored.value
-    : "steer";
+  switch (stored.state) {
+    case "found":
+      return stored.value === "steer" || stored.value === "queue" ? stored.value : "steer";
+    case "absent":
+      return "steer";
+    case "unavailable":
+      return "steer";
+  }
 }
 
 export type ComposerMode = "disabled" | "idle" | "busy";

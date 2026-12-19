@@ -84,13 +84,16 @@ def require_claim_receipt(conn: Connection, agent: UUID, claim: HostTurnRecord) 
         raise ValueError("host turn no longer matches its accepted inbox receipt")
 
 
-def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
+def _next_inbound(
+    conn: Connection, agent: UUID, *, after_id: int, existing: bool
+) -> HostInboundFact | None:
     while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=INBOX_PAGE_SIZE):
         for row in rows:
             if (
                 row.kind in _TURN_INBOUND_KINDS
                 and row.kind not in (QUOTA_RETRY_KIND, HARNESS_HANDOFF_KIND)
                 and not is_quota_warning(row)
+                and (not existing or read_turn(conn, row.receipt.inbox_id) is None)
             ):
                 return row
         after_id = rows[-1].receipt.inbox_id
@@ -100,8 +103,9 @@ def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboun
 def next_steering_input(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
     while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=INBOX_PAGE_SIZE):
         for row in rows:
-            if not is_quota_warning(row):
-                return row if row.kind == "chat" and row.delivery is InboxDelivery.STEER else None
+            if is_quota_warning(row) or row.delivery is InboxDelivery.QUEUE:
+                continue
+            return row if row.kind == "chat" else None
         after_id = rows[-1].receipt.inbox_id
     return None
 
@@ -122,7 +126,7 @@ def claim_input(
     if fact is None and existing:
         fact = _quota_retry(conn, agent, cursor)
     if fact is None:
-        fact = _next_inbound(conn, agent, after_id=cursor)
+        fact = _next_inbound(conn, agent, after_id=cursor, existing=existing)
     if fact is None:
         return None
     previous = latest_completed(conn) if existing else None
@@ -203,12 +207,21 @@ def _quota_retry(conn: Connection, agent: UUID, cursor: int) -> HostInboundFact 
 
 
 def _ordinary_cursor(conn: Connection) -> int:
+    steered = (
+        "AND NOT EXISTS (SELECT 1 FROM host_turn_steering WHERE inbox_id = host_turns.inbox_id)"
+        if conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_turn_steering'"
+        ).fetchone()
+        is not None
+        else ""
+    )
     row = object_of(
         conn.execute(
-            """
+            f"""
         SELECT COALESCE(MAX(inbox_id), 0) FROM host_turns
         WHERE NOT EXISTS (SELECT 1 FROM host_inbox WHERE id = inbox_id AND kind = ?)
-        """,
+        {steered}
+        """,  # noqa: S608
             (QUOTA_RETRY_KIND,),
         ).fetchone
     )

@@ -27,6 +27,7 @@ from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
     PriorChatPageUnavailableError,
 )
+from base.agents.messages.inbound import delivery_argument
 from base.agents.messages.quote import host_chat_payload
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.agents.upload_delivery.host_attachments import AttachmentConflictError
@@ -453,7 +454,7 @@ class LocalRoutes:
                 "chat",
                 message.content,
                 host_chat_payload(message.quote),
-                message.delivery,
+                **delivery_argument(message.delivery),
             )
             receipt = await asyncio.to_thread(
                 self.writes.peer_inbound_receipt,
@@ -482,7 +483,7 @@ class LocalRoutes:
                 "chat",
                 message.content,
                 host_chat_payload(message.quote),
-                message.delivery,
+                **delivery_argument(message.delivery),
             )
             result = (
                 self.writes.accept(request)

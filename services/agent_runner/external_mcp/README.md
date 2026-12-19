@@ -39,7 +39,8 @@ contracts, so unknown fields and wrong types fail at the boundary.
 - `set_label(caller, label)`
   - Sets or clears (`""`) the calling agent's human-readable label displayed in Meiva's sidebar and agent directory.
 - `get_inbox(caller, unread_only=True, after_id=0, limit=50)`
-  - Returns `{agent_uuid, messages}`. Each message keeps its ID, sender metadata, operation key, and timestamps. Its `content` is the text to deliver to the agent.
+  - Returns `{agent_uuid, messages}`. Each message keeps its ID, sender metadata, operation key, delivery choice (`steer` or `queue`), and timestamps. Its `content` is the text to deliver to the agent.
+  - A record-free home has no attached run state, so it returns `queue` rows and sends `inbox_message` immediately with the `delivery` field; the client holds a `queue` row while its own turn runs and settles it into the next turn in inbox order. A paired Antigravity home holds `queue` rows in the host while its bound Cascade reports `running` or `unavailable`, withholds `inbox_hint`, and releases them once the Cascade reports `idle`.
   - Free human chat is plain text. Question replies, peer messages, schedule fires, watcher and shell notices, and lifecycle updates use the [MMH system note envelope](../../../agent/messages/docs/message-format.md). The first line inside `<system_note>` identifies the input and sender, including a peer's UUID, alias, and label when available.
 - `ack_inbox(caller, inbox_ids)`
   - Acknowledges processed inbox message IDs for the calling agent so `unread_only=True` does not return them again.
@@ -127,7 +128,7 @@ contracts, so unknown fields and wrong types fail at the boundary.
 
 ## Event Subscriptions & Streaming Transport
 
-External clients can receive real-time `inbox_message` / `inbox.message_received` notifications without tight polling. Use the notification to wake the client and read the agent-facing text through `get_inbox`:
+External clients can receive real-time `inbox_message` / `inbox.message_received` notifications without tight polling. Use the notification to wake the client and read the agent-facing text through `get_inbox`; the payload carries the row's `delivery` choice:
 
 - **Streamable HTTP SSE Transport (`GET /mcp`)**:
   - Antigravity senders connect to `GET /mcp` with the agent UUID,

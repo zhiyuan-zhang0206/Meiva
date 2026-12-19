@@ -7,9 +7,10 @@ from base.agents.messages.inbound import InboxDelivery
 from services.agent_runner.browser_http.app import InboxSubmission
 
 
-def test_inbox_submission_delivery_defaults_to_steer_and_accepts_queue() -> None:
+def test_inbox_submission_accepts_optional_or_explicit_delivery() -> None:
     default = InboxSubmission.model_validate_json('{"operation_key":"k1","content":"hello"}')
-    assert default.delivery is InboxDelivery.STEER
+    assert default.delivery is None
+    assert "delivery" not in default.model_dump(mode="json", exclude_none=True)
     queued = InboxSubmission.model_validate_json(
         '{"operation_key":"k2","content":"hello","delivery":"queue"}'
     )

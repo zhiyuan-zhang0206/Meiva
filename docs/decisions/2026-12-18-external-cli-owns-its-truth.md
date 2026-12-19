@@ -76,12 +76,18 @@ it only as a `queued_command` attachment.
    - Every inbox row is written to the CLI's stdin as soon as it arrives, under its deterministic
      uuid (`key_uuid(operation id)`). The CLI queues and merges.
    - Each inbox row carries the sender's per-message `delivery` choice: `steer` (the default) or
-     `queue`. `steer` rows are written to stdin as soon as they arrive so the CLI may join them to a
-     running turn; a `queue` row that arrives while a turn is open stays in the host inbox and is
-     written only after that turn closes, as (part of) the next turn's input and then in normal
-     inbox order. With no open turn both behave alike. The old `HostTurnExecutor` applies the same
-     rule by never reserving a `queue` row for steering, and step 9's delivery loop must preserve
-     it when it replaces that executor.
+     `queue`.
+   - A `steer` row joins the running turn when the harness can steer, even if `queue` rows are
+     waiting ahead of it in the inbox. A `queue` row never joins a running turn.
+   - Queue rows that are waiting when the running turn ends start the next turn together, in
+     inbox order, as that one turn's input; they do not start one turn each. With no open turn
+     both choices start the same turn.
+   - The old `HostTurnExecutor` applies the steering rule: its steering reservation skips `queue`
+     rows and keeps an earlier unstarted queue row claimable. Its ordinary admission still runs
+     waiting queue rows one per turn while the inbox drains. Step 9's delivery loop must preserve
+     both rules when it replaces that executor: write `steer` rows to stdin as soon as they arrive
+     so the CLI may join them to a running turn, hold `queue` rows in the host inbox while a turn
+     is open, and deliver all held `queue` rows together in inbox order after that turn closes.
    - The host keeps the generation and freeze check at delivery time, and keeps the writer fence
      before it spawns a CLI.
    - Before any redelivery (a start, a restart, a resume) the host checks the record. An input is

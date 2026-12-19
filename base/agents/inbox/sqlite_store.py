@@ -180,7 +180,7 @@ class HostInboundFact:
     kind: str
     content: str
     payload_json: str | None
-    delivery: InboxDelivery = InboxDelivery.STEER
+    delivery: InboxDelivery
 
 
 def read_inbound_facts(
@@ -298,6 +298,7 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
                 raise ValueError("stored inbox operation identity does not match its receipt")
             if inbox_principal != principal:
                 raise ValueError("stored inbox principal does not match its receipt")
+            choice = InboxDelivery(delivery)
             request = InboundRequest(
                 agent,
                 receipt.principal,
@@ -305,10 +306,10 @@ def _inbound_fact(agent: UUID, row: object) -> HostInboundFact:
                 kind,
                 content,
                 payload,
-                InboxDelivery(delivery),
+                choice,
             )
             if request_digest(request) != digest:
                 raise ValueError("stored inbox request digest does not match its receipt")
-            return HostInboundFact(receipt, kind, content, payload, InboxDelivery(delivery))
+            return HostInboundFact(receipt, kind, content, payload, choice)
         case _:
             raise ValueError("incomplete or malformed committed inbox and receipt pair")
