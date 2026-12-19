@@ -13,6 +13,7 @@ from base.lm.harness.codex.tests.support import start
 from base.lm.harness.delivery.tests.sent import send
 from base.lm.harness.events import (
     AssistantText,
+    ContextUsage,
     ReasoningDelta,
     SessionBound,
     SessionStarted,
@@ -409,3 +410,61 @@ async def test_provider_turn_identity_survives_local_counter_restart(tmp_path: P
             await harness.stop()
     assert starts[0].turn_id == starts[1].turn_id
     assert starts[0].provider_turn_id != starts[1].provider_turn_id
+
+
+async def test_context_usage_follows_the_token_usage_notification(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    try:
+        ticket = await send(harness, "measure")
+        await harness.turn_started()
+        harness.server.usage(input_tokens=80, output_tokens=20, cached_input_tokens=40)
+        harness.server.complete()
+        _ = await asyncio.wait_for(ticket.outcome(), 2)
+        (usage,) = harness.of(ContextUsage)
+        started = harness.of(TurnStarted)[0]
+        assert usage == ContextUsage(
+            used_tokens=100,
+            window_tokens=200000,
+            turn_id=started.turn_id,
+            generation=harness.session.generation,
+        )
+        assert harness.session.context_usage() == usage
+    finally:
+        await harness.stop()
+
+
+async def test_context_usage_keeps_an_unreported_window_unknown(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    try:
+        ticket = await send(harness, "measure")
+        await harness.turn_started()
+        harness.server.usage(input_tokens=10, output_tokens=5, model_context_window=None)
+        harness.server.complete()
+        _ = await asyncio.wait_for(ticket.outcome(), 2)
+        (usage,) = harness.of(ContextUsage)
+        assert usage.used_tokens == 15 and usage.window_tokens is None
+    finally:
+        await harness.stop()
+
+
+async def test_compact_sends_thread_compact_start(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    try:
+        await harness.session.compact()
+        assert harness.server.methods()[-1] == "thread/compact/start"
+        assert harness.server.params_for("thread/compact/start") == [{"threadId": "thread-1"}]
+    finally:
+        await harness.stop()
+
+
+async def test_compact_names_the_minimum_codex_version_when_the_method_is_missing(
+    tmp_path: Path,
+) -> None:
+    server = FakeAppServer()
+    server.compact_error = JsonRpcError(-32601, "Method not found")
+    harness = await start(tmp_path, server=server)
+    try:
+        with pytest.raises(RuntimeError, match=r"codex app-server 0\.166\.0 or later"):
+            await harness.session.compact()
+    finally:
+        await harness.stop()

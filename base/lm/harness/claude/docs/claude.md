@@ -19,6 +19,7 @@ decides differently from another provider.
 | `options.py` | the keyword values handed to the SDK's option class, including the two that ride only when resolved or supported |
 | `settle.py` | how one result settles a turn: the stream event, the new session id and the running totals |
 | `mapping.py` | pure SDK-message → `BridgeEvent` translation, dispatched by class name |
+| `context.py` | per-message usage and result `model_usage` context-window extraction for `ContextUsage` |
 | `auth.py` | the credential boundary: subscription by default (the CLI's login or a configured `claude setup-token` token), API key only on request, secrets never returned |
 | `config.py` | `BridgeConfig` |
 
@@ -61,6 +62,22 @@ only those execution choices; authentication still follows the credential bounda
 A `Bash` command the model starts with `run_in_background=true` outlives its turn,
 and the CLI reports its end on its own:
 [background tasks in a Claude session](background-tasks.md).
+
+## Compaction and context usage
+
+`ClaudeSession.compact()` writes the stream-json user message
+`{"type":"user","message":{"role":"user","content":"/compact"},"parent_tool_use_id":null}`
+through the SDK client's `query()`. The session leaves the SDK's `verbatim_prompts` option
+off, so the SDK does not set `client_composed` and the CLI dispatches the leading slash
+command; completion arrives as the existing `system/compact_boundary` mapping to
+`ContextCompacted`.
+
+`ContextUsage` is emitted for each assistant message that carries usage: `used_tokens` is
+the whole prompt (uncached input plus cache read and cache creation, the same sum as
+`Usage.input_tokens`). When a `ResultMessage` reports `model_usage`, its
+`contextWindow` (the session model's entry when present, otherwise the largest reported
+window) fills `window_tokens` and emits a refreshed reading for the last used token count.
+`ClaudeSession.context_usage()` returns the last emitted reading.
 
 ## Claude-specific invariants
 

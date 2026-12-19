@@ -54,6 +54,20 @@ def user_message(item: HarnessInput) -> dict[str, object]:
 
 
 # meiva:note
+# The stream-json user message that asks the CLI to compact its own context. It carries no
+# input key or uuid: compaction is a session operation, not a caller input, so its echo must
+# not settle a ledger entry. The SDK's streaming `query()` leaves `client_composed` unset, so
+# the CLI dispatches the leading slash command instead of treating the text as a prompt.
+# meiva:link base/lm/harness/claude/docs/claude.md
+def compact_message() -> dict[str, object]:
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": "/compact"},
+        "parent_tool_use_id": None,
+    }
+
+
+# meiva:note
 # Why the CLI began a turn we did not ask for, read off the `origin` it reports. A finished background
 # task is `task-notification`; the names a timer or monitor wake-up carries have no sample in the
 # experiments, so any origin naming one of the scheduler words is read as a scheduled wake and every

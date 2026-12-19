@@ -43,6 +43,8 @@ class AssistantMessage:
     model: str = "claude-sonnet-5-5"
     parent_tool_use_id: str | None = None
     error: str | None = None
+    usage: dict[str, Any] | None = None
+    message_id: str | None = None
     stop_reason: str | None = None
     isApiErrorMessage: bool | None = None  # noqa: N815
     api_error_status: int | None = None

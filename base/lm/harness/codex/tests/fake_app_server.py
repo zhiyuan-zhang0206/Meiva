@@ -57,6 +57,7 @@ class FakeAppServer:
         self.turn_ids: list[str] = []
         self.forked_thread_ids: list[str] = []
         self.steer_error: JsonRpcError | None = None
+        self.compact_error: JsonRpcError | None = None
         self.on_interrupt: Callable[[], None] | None = None
         # meiva:note
         # A gate a test can hold shut to keep `turn/start` unanswered, so it can push a
@@ -114,6 +115,10 @@ class FakeAppServer:
         if method == "turn/interrupt":
             if self.on_interrupt is not None:
                 self.on_interrupt()
+            return {}
+        if method == "thread/compact/start":
+            if self.compact_error is not None:
+                raise self.compact_error
             return {}
         return {}
 
@@ -279,6 +284,7 @@ class FakeAppServer:
         input_tokens: int = 10,
         output_tokens: int = 5,
         cached_input_tokens: int = 0,
+        model_context_window: int | None = 200000,
         turn_id: str | None = None,
     ) -> None:
         self.emit(
@@ -296,7 +302,7 @@ class FakeAppServer:
                         "reasoningOutputTokens": 0,
                         "totalTokens": input_tokens + output_tokens,
                     },
-                    "modelContextWindow": 200000,
+                    "modelContextWindow": model_context_window,
                 },
             },
         )
