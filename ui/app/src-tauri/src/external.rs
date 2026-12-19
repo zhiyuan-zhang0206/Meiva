@@ -122,7 +122,7 @@ mod tests {
     fn external_links_are_confined_to_user_agent_schemes() {
         for allowed in [
             "https://example.com/path",
-            "http://box.local:3000/",
+            "http://box.local:8280/",
             "mailto:operator@example.com",
             "tel:+12025550123",
         ] {

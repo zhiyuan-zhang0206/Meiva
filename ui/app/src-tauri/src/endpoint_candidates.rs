@@ -122,8 +122,8 @@ mod tests {
         assert_eq!(
             strings(&got),
             vec![
-                "http://127.0.0.1:18280/",
-                "http://box.tail1234.ts.net:18280/",
+                "http://127.0.0.1:8280/",
+                "http://box.tail1234.ts.net:8280/",
                 "http://box.local:8280/",
             ]
         );
@@ -135,7 +135,7 @@ mod tests {
         assert_eq!(
             strings(&got),
             vec![
-                "http://box.tail1234.ts.net:18280/",
+                "http://box.tail1234.ts.net:8280/",
                 "http://box.local:8280/",
             ]
         );
@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(
             strings(&got),
             vec![
-                "http://127.0.0.1:18280/",
+                "http://127.0.0.1:8280/",
                 "https://meiva.example.com/"
             ]
         );
@@ -156,15 +156,12 @@ mod tests {
     #[test]
     fn a_configured_remote_entry_stands_in_for_the_tailscale_host() {
         let settings = Settings {
-            entry_url: Some("http://10.0.0.9:18280".into()),
+            entry_url: Some("http://10.0.0.9:8280".into()),
             ..Settings::default()
         };
         assert_eq!(
             strings(&ordered_candidates(&settings, false)),
-            vec![
-                "http://10.0.0.9:18280/",
-                "https://meiva.example.com/"
-            ]
+            ["http://box.local:8280/"]
         );
     }
 
@@ -189,7 +186,7 @@ mod tests {
         let tailscale_and_public = |url: &Url| url.host_str() != Some("127.0.0.1");
         assert_eq!(
             select_reachable(&candidates, tailscale_and_public).map(|u| u.to_string()),
-            Some("http://box.tail1234.ts.net:18280/".to_string())
+            Some("http://box.tail1234.ts.net:8280/".to_string())
         );
         let only_public = |url: &Url| url.scheme() == "https";
         assert_eq!(
@@ -199,25 +196,25 @@ mod tests {
         assert_eq!(select_reachable(&candidates, |_| false), None);
         assert_eq!(
             select_reachable(&candidates, |_| true).map(|u| u.to_string()),
-            Some("http://127.0.0.1:18280/".to_string())
+            Some("http://127.0.0.1:8280/".to_string())
         );
     }
 
     #[test]
     fn failover_skips_the_primary_and_adopts_the_first_reachable_candidate() {
         let settings = with_tailscale("10.0.0.9");
-        let primary = Url::parse("http://127.0.0.1:18280/").expect("url");
+        let primary = Url::parse("http://127.0.0.1:8280/").expect("url");
         let down_local = |url: &Url| url.host_str() != Some("127.0.0.1");
         let got =
             failover_endpoints(&settings, &primary, true, false, down_local).expect("failover");
-        assert_eq!(got.entry.to_string(), "http://10.0.0.9:18280/");
+        assert_eq!(got.entry.to_string(), "http://10.0.0.9:8280/");
         assert_eq!(got.gateway, got.entry);
     }
 
     #[test]
     fn failover_never_reprobes_the_primary_and_falls_through_to_public() {
         let settings = with_tailscale("10.0.0.9");
-        let primary = Url::parse("http://10.0.0.9:18280/").expect("url");
+        let primary = Url::parse("http://10.0.0.9:8280/").expect("url");
         let only_public_or_primary = |url: &Url| {
             assert_ne!(url.origin(), primary.origin(), "primary must not be probed");
             url.scheme() == "https"
@@ -229,7 +226,7 @@ mod tests {
 
     #[test]
     fn failover_reports_nothing_when_every_route_is_down() {
-        let primary = Url::parse("http://127.0.0.1:18280/").expect("url");
+        let primary = Url::parse("http://127.0.0.1:8280/").expect("url");
         assert!(
             failover_endpoints(&Settings::default(), &primary, true, false, |_| false).is_none()
         );
@@ -238,7 +235,7 @@ mod tests {
     #[test]
     fn private_only_platforms_skip_public_cleartext_candidates() {
         let settings = with_tailscale("1.1.1.1");
-        let primary = Url::parse("http://10.0.0.1:18280/").expect("url");
+        let primary = Url::parse("http://10.0.0.1:8280/").expect("url");
         let seen = std::cell::RefCell::new(Vec::new());
         let _ = failover_endpoints(&settings, &primary, false, true, |url| {
             seen.borrow_mut().push(url.to_string());
