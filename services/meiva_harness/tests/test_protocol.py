@@ -10,11 +10,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec, load_launch_spec
 from services.meiva_harness.protocol import (
     AcceptedFrame,
     ErrorFrame,
     InputFrame,
+    OpeningNote,
     ResultFrame,
     dump_frame,
     input_uuid,
@@ -91,6 +93,31 @@ def test_output_frames_validate_strictly() -> None:
         parse_harness_frame(b'{"type":"result"}')
 
 
+def test_opening_notes_are_closed_human_message_models() -> None:
+    key = "c" * 64
+    frame = InputFrame(
+        input_key=key,
+        input_uuid=input_uuid(key),
+        inbox_id=9,
+        text="hello",
+        source="user",
+        claimed_at=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+        opening_notes=(
+            OpeningNote(
+                content="A predecessor's letter",
+                additional_kwargs={"meiva_note_tag": "harness_switch"},
+            ),
+        ),
+    )
+    assert parse_host_frame(dump_frame(frame)) == frame
+    raw = json.loads(dump_frame(frame))
+    raw["opening_notes"][0]["extra"] = True
+    with pytest.raises(ValidationError):
+        parse_host_frame(json.dumps(raw).encode())
+    with pytest.raises(ValidationError):
+        OpeningNote(content=1)  # pyright: ignore[reportArgumentType]
+
+
 def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
     credentials = root / "credentials"
     credentials.write_text("ANTHROPIC_API_KEY=k\n", encoding="utf-8")
@@ -100,6 +127,7 @@ def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
         "agent": str(AGENT),
         "thread_id": THREAD,
         "workspace": str(root),
+        "user_home": str(root),
         "meiva_home": str(root),
         "database": str(root / "meiva_harness.db"),
         "executable": "/usr/bin/python3",
@@ -154,3 +182,17 @@ def test_launch_spec_rejects_unknown_fields(tmp_path: Path) -> None:
         load_launch_spec(path)
     with pytest.raises(ValidationError):
         HarnessLaunchSpec.model_validate_json(json.dumps(spec))
+
+
+def test_launch_spec_rejects_the_sdk_socket_in_its_environment(tmp_path: Path) -> None:
+    path = tmp_path / "spec.json"
+    spec = _spec_dict(
+        tmp_path.resolve(),
+        environment={
+            "PATH": "/usr/bin",
+            HOST_SDK_SOCKET_ENV: str(tmp_path / "host.sock"),
+        },
+    )
+    path.write_bytes(json.dumps(spec).encode())
+    with pytest.raises(ValueError, match="host_sdk_socket"):
+        load_launch_spec(path)

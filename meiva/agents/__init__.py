@@ -79,9 +79,7 @@ def list_agents(
         before_alias=coerce_typed(before_alias, "before_alias", int, allow_none=True),
         limit=coerce_typed(limit, "limit", int),
     )
-    host = attachment_transport.node_schedule_client() or (
-        attachment_transport.require_node_host_client("meiva.agents.list_agents")
-    )
+    host = attachment_transport.require_node_host_client("meiva.agents.list_agents")
     directory = host.read_agents(request)
     return AgentDirectoryPage(agents=list(directory.agents), next_cursor=directory.next_cursor)
 

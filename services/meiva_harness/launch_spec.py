@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.credentials import CREDENTIAL_NAMES
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 
 
 class LaunchSpecError(ValueError):
@@ -42,6 +43,10 @@ class HarnessLaunchSpec(BaseModel):
 
     @model_validator(mode="after")
     def validate_paths(self) -> Self:
+        if HOST_SDK_SOCKET_ENV in self.environment:
+            raise ValueError(
+                f"launch spec environment must not carry {HOST_SDK_SOCKET_ENV}; use host_sdk_socket"
+            )
         for name, path in (
             ("workspace", self.workspace),
             ("user_home", self.user_home),

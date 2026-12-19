@@ -306,7 +306,7 @@ async def run_in_subprocess(
     request_path = make_request_path(exec_dir, agent_id, request_id=request_id)
     result_path = make_result_path(exec_dir, agent_id, result_id=result_id)
 
-    launch = ExecLaunch(machine=parent.node, settings=settings)
+    launch = ExecLaunch(machine=parent.node, settings=dict(settings))
     request_error = _write_request_failure(
         request_path, code, context, timeout, state, launch, execution_identity
     )

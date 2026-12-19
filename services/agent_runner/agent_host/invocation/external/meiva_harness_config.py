@@ -9,7 +9,6 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from base.host.credentials import CREDENTIAL_NAMES
 from base.host.env.processes import ProcessKind, with_launch_facts
 from services.meiva_harness.launch_spec import HarnessLaunchSpec
 
@@ -39,56 +38,34 @@ class MeivaHarnessConfig:
     context_window: int | None = None
 
     def __post_init__(self) -> None:
-        for name, path in (
-            ("workspace", self.workspace),
-            ("user_home", self.user_home),
-            ("meiva_home", self.meiva_home),
-            ("database", self.database),
-            ("executable", self.executable),
-            ("credentials_file", self.credentials_file),
-        ):
-            if path is not None and not path.is_absolute():
-                raise ValueError(f"Meiva harness {name} must be an absolute path")
-        if (self.credentials_file is None) != (self.credentials_uid is None):
-            raise ValueError("Meiva harness requires credentials_file and credentials_uid together")
-        if self.credentials_uid is not None and self.credentials_uid < 0:
-            raise ValueError("Meiva harness credentials_uid must not be negative")
-        if self.model_unavailable_reason is None and self.credentials_file is None:
-            raise ValueError(
-                "Meiva harness requires a credentials file or an unavailable model reason"
-            )
-        leaked = sorted(set(self.environment) & CREDENTIAL_NAMES)
-        if leaked:
-            raise ValueError(f"Meiva harness environment carries credentials: {leaked}")
+        _ = self.launch_spec(host_sdk_socket=None)
 
     def launch_spec(self, *, host_sdk_socket: Path | None) -> HarnessLaunchSpec:
         environment = with_launch_facts(
             ProcessKind.MEIVA_HARNESS,
             self.environment,
-            {} if host_sdk_socket is None else {"MEIVA_HOST_SDK_SOCKET": str(host_sdk_socket)},
+            {},
         )
-        return HarnessLaunchSpec.model_validate(
-            {
-                "version": 1,
-                "agent": self.agent,
-                "thread_id": self.thread_id,
-                "workspace": self.workspace,
-                "user_home": self.user_home,
-                "meiva_home": self.meiva_home,
-                "database": self.database,
-                "executable": self.executable,
-                "node": self.node,
-                "darwin": self.darwin,
-                "environment": environment,
-                "settings": dict(self.settings),
-                "model": self.model,
-                "model_unavailable_reason": self.model_unavailable_reason,
-                "credentials_file": self.credentials_file,
-                "credentials_uid": self.credentials_uid,
-                "llm_override": self.llm_override,
-                "host_sdk_socket": host_sdk_socket,
-                "sdk_disable": self.sdk_disable,
-            }
+        return HarnessLaunchSpec(
+            version=1,
+            agent=self.agent,
+            thread_id=self.thread_id,
+            workspace=self.workspace,
+            user_home=self.user_home,
+            meiva_home=self.meiva_home,
+            database=self.database,
+            executable=self.executable,
+            node=self.node,
+            darwin=self.darwin,
+            environment=environment,
+            settings=dict(self.settings),
+            model=self.model,
+            model_unavailable_reason=self.model_unavailable_reason,
+            credentials_file=self.credentials_file,
+            credentials_uid=self.credentials_uid,
+            llm_override=self.llm_override,
+            host_sdk_socket=host_sdk_socket,
+            sdk_disable=self.sdk_disable,
         )
 
 

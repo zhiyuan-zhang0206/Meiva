@@ -177,22 +177,19 @@ def test_missing_request_writes_crashed_envelope_after_healthy_boot(tmp_path: Pa
 
 
 def test_stdlib_envelope_writer_produces_a_readable_crashed_result(tmp_path: Path) -> None:
-    from agent.execution import child as exec_child
+    from agent.execution.protocol import ResultPayload, write_result_stdlib
 
     result = tmp_path / "result.json"
-    envelope: dict[str, object] = {
-        "v": 1,
-        "kind": "crashed",
-        "lifecycle_type": None,
-        "exc_type": "ValueError",
-        "exc_msg": "fallback boom",
-        "full_traceback": "ValueError: fallback boom",
-        "code_reached": False,
-        "state_update_error": None,
-        "sdk_calls": None,
-    }
-
-    exec_child.write_stdlib_envelope(str(result), envelope)
+    write_result_stdlib(
+        result,
+        ResultPayload(
+            kind="crashed",
+            exc_type="ValueError",
+            exc_msg="fallback boom",
+            full_traceback="ValueError: fallback boom",
+            code_reached=False,
+        ),
+    )
 
     payload = read_result(result)
     assert payload.kind == "crashed"

@@ -13,7 +13,7 @@ from sqlite3 import Connection
 from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, messages_from_dict
+from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from agent.checkpoint import AgentGraph
@@ -38,6 +38,7 @@ from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.db.sqlite.write import read_transaction, write_transaction
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -126,8 +127,11 @@ def build_slices(settings: Mapping[str, object]) -> AgentSlices:
 
 
 def harness_environment(spec: HarnessLaunchSpec) -> dict[str, str]:
-    """The closed launch environment from the process table; credentials never ride it."""
-    return dict(spec.environment)
+    """The closed launch environment plus the SDK socket derived from the spec field."""
+    environment = dict(spec.environment)
+    if spec.host_sdk_socket is not None:
+        environment[HOST_SDK_SOCKET_ENV] = str(spec.host_sdk_socket)
+    return environment
 
 
 _BORN_FIELD_NAMES = tuple(BornAncestor.model_fields)
@@ -153,15 +157,16 @@ def _hosted_context(frame: InputFrame) -> HostedContext | None:
 
 
 def _opening_notes(frame: InputFrame) -> tuple[HumanMessage, ...]:
-    if not frame.opening_notes:
-        return ()
-    parsed = messages_from_dict([dict(item) for item in frame.opening_notes])
-    notes: list[HumanMessage] = []
-    for message in parsed:
-        if not isinstance(message, HumanMessage):
-            raise TypeError("input opening notes must be human messages")
-        notes.append(message)
-    return tuple(notes)
+    return tuple(
+        HumanMessage(
+            content=note.content,
+            additional_kwargs=dict(note.additional_kwargs),
+            response_metadata=dict(note.response_metadata),
+            name=note.name,
+            id=note.id,
+        )
+        for note in frame.opening_notes
+    )
 
 
 class HarnessRuntime:

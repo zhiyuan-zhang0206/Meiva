@@ -61,6 +61,16 @@ class HostedContextFrame(_Wire):
     ancestors: tuple[AncestorFrame, ...] = ()
 
 
+class OpeningNote(_Wire):
+    """One host-composed opening note, carried as a human message."""
+
+    content: str | list[str | dict[str, JsonValue]]
+    additional_kwargs: dict[str, JsonValue] = Field(default_factory=dict)
+    response_metadata: dict[str, JsonValue] = Field(default_factory=dict)
+    name: str | None = None
+    id: str | None = None
+
+
 class InputFrame(_Wire):
     type: Literal["input"] = "input"
     input_key: str = Field(min_length=1, max_length=1024)
@@ -75,7 +85,7 @@ class InputFrame(_Wire):
     attachment_notice: str | None = None
     label: str | None = None
     open_questions: tuple[OpenQuestion, ...] = ()
-    opening_notes: tuple[dict[str, JsonValue], ...] = ()
+    opening_notes: tuple[OpeningNote, ...] = ()
     hosted_context: HostedContextFrame | None = None
 
     @model_validator(mode="after")
@@ -140,12 +150,14 @@ __all__ = [
     "AcceptedFrame",
     "AncestorFrame",
     "ErrorFrame",
+    "HarnessFrame",
     "HostedContextFrame",
     "InboundPeerFrame",
     "InputEnvelope",
     "InputFrame",
     "InterruptFrame",
     "LaunchableFrame",
+    "OpeningNote",
     "ResultFrame",
     "dump_frame",
     "input_uuid",

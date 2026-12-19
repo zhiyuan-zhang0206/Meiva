@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
 import sys
 import time
@@ -14,6 +16,9 @@ import pytest
 
 from base.db.sqlite.schema import ensure_database
 from base.db.sqlite.schemas.host import HOST_DB
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
 from services.agent_runner.agent_host.invocation.host_schedules.engine import (
     LOG_FILE,
     HostScheduleEngine,
@@ -27,6 +32,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.plan import (
 )
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     NewSchedule,
+    RunRow,
     read_schedule,
     recent_runs,
     start_run,
@@ -226,6 +232,98 @@ def test_a_script_runs_in_its_directory_and_settles_by_exit_status(rig: _Rig) ->
     with rig.databases.host_transaction(write=False) as conn:
         [run] = recent_runs(conn, bad.id, limit=1)
     assert run.error == "exit status 3"
+
+
+def test_a_launched_script_binds_the_schedule_identity_and_socket_environment(
+    rig: _Rig, tmp_path: Path
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    socket = tmp_path / "host.sock"
+    launch = ScriptLaunch(
+        interpreter=Path(sys.executable),
+        source_root=Path(__file__).resolve().parents[6],
+        environment={
+            "PATH": os.environ.get("PATH", os.defpath),
+            "HOME": str(tmp_path),
+            "MEIVA_HOME": str(home),
+            "MEIVA_MACHINE_NAME": "mini",
+            "TZ": "UTC",
+            HOST_SCHEDULE_SDK_SOCKET_ENV: str(socket),
+        },
+        work_root=tmp_path / "node-schedules",
+    )
+    engine = HostScheduleEngine(rig.databases, rig.sink, launch, rig.clock)
+    engine.recover()
+    script = """
+import json
+import os
+import sys
+
+from base.paths.home import resolve_meiva_home
+from schedules.jobs.entry import open_schedule_entry
+from schedules.plans.schedule_identity import parse_scheduled_for
+
+with open_schedule_entry(home=resolve_meiva_home()) as inputs:
+    import meiva
+
+    identity = meiva.context.identity
+    errors = []
+    for call in (
+        lambda: meiva.agents.list_agents(limit=1),
+        lambda: meiva.schedules.list(),
+    ):
+        try:
+            call()
+        except RuntimeError as error:
+            errors.append(str(error))
+    print("CONTRACT " + json.dumps({
+        "agent_id": None if identity is None else identity.agent_id,
+        "owns_loop": None if identity is None else identity.owns_loop,
+        "actor": None if identity is None else identity.actor,
+        "scheduled_for": parse_scheduled_for(
+            os.environ.get("MEIVA_SCHEDULED_FOR")
+        ).isoformat(),
+        "socket": os.environ.get("MEIVA_HOST_SCHEDULE_SDK_SOCKET"),
+        "argv": sys.argv[1:],
+        "errors": errors,
+    }))
+"""
+    row = engine.create(None, _script(script))
+
+    def settle() -> RunRow:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            _ = engine.tick()
+            with rig.databases.host_transaction(write=False) as conn:
+                [run] = recent_runs(conn, row.id, limit=1)
+            if run.state is not RunState.RUNNING:
+                return run
+            time.sleep(0.02)
+        raise AssertionError("schedule script run did not settle")
+
+    run = settle()
+    assert run.state is RunState.SUCCEEDED, run.error
+    log = launch.work_root / str(row.id) / LOG_FILE
+    line = next(
+        line
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if line.startswith("CONTRACT ")
+    )
+    outcome = object_of(json.loads, line.removeprefix("CONTRACT "))
+    assert is_object_dict(outcome)
+    assert outcome == {
+        "agent_id": None,
+        "owns_loop": False,
+        "actor": f"schedule:{row.id}",
+        "scheduled_for": _T0.isoformat(),
+        "socket": str(socket),
+        "argv": [],
+        "errors": [
+            "meiva.agents.list_agents is not available to host schedule processes",
+            "meiva.schedules is not available to host schedule processes",
+        ],
+    }
 
 
 def test_a_failed_run_shows_what_its_script_printed(rig: _Rig) -> None:

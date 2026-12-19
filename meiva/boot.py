@@ -22,7 +22,7 @@ from typing import assert_never
 
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
-from base.agents.context.identity import AgentIdentity
+from base.agents.context.identity import SCHEDULE_ID_ENV, launched_identity
 from base.agents.messages.external_caller import external_caller
 from base.agents.sdk import call_policy
 from base.agents.sdk.call_policy import SamplingPolicyOwner
@@ -119,19 +119,13 @@ def process_clients(*, inputs: ClientInputs, home: Path | None = None) -> Client
     return ClientSet(factories={McpClients: mcp_clients})
 
 
-def launch_agent_id(env: Mapping[str, str]) -> int | None:
-    raw = env.get(AGENT_ID_ENV)
-    return None if raw is None else int(raw)
-
-
 # meiva:note
 # The context of a process the host launched, built from its launch environment `env` alone: its
 # identity, harness and machine read that mapping, and its clock is the system clock it names.
 def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     guard_default_logging()
-    agent_id = launch_agent_id(env)
-    schedule_id = env.get("MEIVA_SCHEDULE_ID")
-    if agent_id is None and schedule_id is None:
+    identity = launched_identity(env)
+    if identity is None:
         return None
     from base.paths.home import resolve_meiva_home
 
@@ -142,11 +136,7 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     clock = launched_clock(launch)
     rng = _new_rng()
     return MeivaContext(
-        identity=AgentIdentity(
-            agent_id=agent_id,
-            owns_loop=False,
-            actor=None if schedule_id is None else f"schedule:{int(schedule_id)}",
-        ),
+        identity=identity,
         harness=DEFAULT_HARNESS,
         clients=process_clients(inputs=ClientInputs.launched()),
         machine=machine,
@@ -179,7 +169,7 @@ def _launch_facts(context: MeivaContext | None, env: Mapping[str, str]) -> Launc
         context_bound=context is not None,
         identity=_identity_facts(context),
         env_has_agent_id=AGENT_ID_ENV in env,
-        env_has_schedule_id="MEIVA_SCHEDULE_ID" in env,
+        env_has_schedule_id=SCHEDULE_ID_ENV in env,
     )
 
 

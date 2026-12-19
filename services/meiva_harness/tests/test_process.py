@@ -48,8 +48,8 @@ from services.meiva_harness.record import (
     read_harness_turn_messages,
 )
 from services.meiva_harness.runtime import build_slices, harness_environment
-from services.meiva_harness.tests.fake_model import make_slow_model
-from services.meiva_harness.tests.spec_fixture import THREAD, make_launch_spec
+from services.meiva_harness.tests.fake_model import make_sdk_probe_model, make_slow_model
+from services.meiva_harness.tests.spec_fixture import MODEL, THREAD, make_launch_spec
 
 _FAST = "services.meiva_harness.tests.fake_model:make_model"
 _SLOW = "services.meiva_harness.tests.fake_model:make_slow_model"
@@ -391,7 +391,7 @@ async def test_real_process_self_stops_on_a_stall_with_a_stall_receipt(tmp_path:
         await _stop_real(process)
 
 
-async def test_real_process_sdk_request_reaches_the_host_socket_from_the_harness(
+async def test_harness_context_environment_reaches_the_host_sdk_socket(
     tmp_path: Path,
 ) -> None:
     root = tmp_path.resolve() / "sdk"
@@ -415,37 +415,38 @@ async def test_real_process_sdk_request_reaches_the_host_socket_from_the_harness
     with host_sdk_stub(answer) as stub:
         spec = _real_spec(
             root,
-            llm_override="services.meiva_harness.tests.fake_model:make_sdk_probe_model",
             credentials={
                 "ANTHROPIC_API_KEY": "test-model-key",
                 "GEMINI_API_KEY": "gemini-key",
             },
             host_sdk_socket=stub.path,
         )
-        spec = spec.model_copy(
-            update={
-                "environment": {
-                    **spec.environment,
-                    "MEIVA_HOST_SDK_SOCKET": str(stub.path),
-                }
-            }
+        output = io.BytesIO()
+
+        def binder(launch: HarnessLaunchSpec, _slices: object, _catalog: object) -> BoundModel:
+            environment = harness_environment(launch)
+            model = make_sdk_probe_model(MODEL, sdk_environ=environment)
+            return BoundModel(model, ProviderKeys({}))
+
+        code = await run_harness(
+            spec,
+            clock=_clock(),
+            rng=seeded_rng(),
+            reader=_reader(dump_frame(_input_frame("d" * 64)), eof=False),
+            output=output,
+            bind_model=binder,
         )
-        process = await _spawn_real(spec, tmp_path.resolve() / "sdk.json")
-        try:
-            await _write_frame(process, _input_frame("d" * 64))
-            accepted = await _read_real_frame(process)
-            assert isinstance(accepted, AcceptedFrame)
-            frame = await _read_real_frame(process, timeout=20.0)
-            assert isinstance(frame, ResultFrame)
-            assert frame.status == "completed"
-            assert await _wait_real_exit(process) == 0
-        finally:
-            await _stop_real(process)
+    assert code == 0
+    frames = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
+    assert isinstance(frames[-1], ResultFrame)
+    assert frames[-1].status == "completed"
     assert [request.purpose for request in seen] == ["recall"]
     assert seen[0].query == "sdk probe"
 
 
-def test_harness_environment_is_the_closed_spec_environment(tmp_path: Path) -> None:
+def test_harness_environment_derives_the_sdk_socket_from_the_spec_field(
+    tmp_path: Path,
+) -> None:
     root = tmp_path.resolve() / "env"
     socket = root / "host-sdk.sock"
     spec = _real_spec(
@@ -459,7 +460,8 @@ def test_harness_environment_is_the_closed_spec_environment(tmp_path: Path) -> N
     )
     assert spec.credentials_file is not None
     environment = harness_environment(spec)
-    assert environment == spec.environment
+    assert environment == {**spec.environment, "MEIVA_HOST_SDK_SOCKET": str(socket)}
+    assert "MEIVA_HOST_SDK_SOCKET" not in spec.environment
     assert environment["MEIVA_HOST_SDK_SOCKET"] == str(socket)
     for name in ("ANTHROPIC_API_KEY", "BRAVE_API_KEY", "JINA_API_KEY", "MEIVA_CLUSTER_SECRET"):
         assert name not in environment

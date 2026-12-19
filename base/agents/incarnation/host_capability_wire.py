@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
@@ -28,16 +28,33 @@ from base.api_contracts.schedule_capability import (
 # The most hits one memory search answers; `memory_recall_inject_max` is bounded by the same
 # number, so a recall request never outgrows it.
 MEMORY_SEARCH_MAX_K = 100
+# The socket frame limits and default request timeouts shared by the client and server.
+MAX_RESTART_LETTER_BYTES = 64 * 1024
+# JSON can escape each UTF-8 byte of a letter as six bytes, plus the request fields.
+RESTART_REQUEST_LIMIT = 512 * 1024
+HOST_SDK_FRAME_LIMIT = RESTART_REQUEST_LIMIT
+HOST_SDK_READ_LIMIT = 4 * 1024 * 1024
+SDK_DEFAULT_TIMEOUT_SECONDS = 6.0
+SDK_SLOW_TIMEOUT_SECONDS = 20.0
+SDK_RESTART_TIMEOUT_SECONDS = 45.0
 
 type ScheduleReadFields = dict[str, int | str | bool | None]
 type ScheduleCallOrdinal = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
 
-class _Wire(BaseModel):
+class SdkWire(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    sdk_timeout_seconds: ClassVar[float] = SDK_DEFAULT_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_FRAME_LIMIT
+
+    def sdk_timeout(self) -> float:
+        return self.sdk_timeout_seconds
+
+    def sdk_read_limit(self) -> int:
+        return self.sdk_read_limit_bytes
 
 
-class CreateSchedule(_Wire):
+class CreateSchedule(SdkWire):
     action: Literal["schedule_create"] = "schedule_create"
     name: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
     trigger_kind: ScheduleTriggerKind
@@ -52,25 +69,26 @@ class CreateSchedule(_Wire):
     enabled: bool = True
 
 
-class ManageSchedule(_Wire):
+class ManageSchedule(SdkWire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["schedule_manage"] = "schedule_manage"
     schedule_id: ScheduleId
     operation: ScheduleOperation
 
 
-class ReserveScheduleCall(_Wire):
+class ReserveScheduleCall(SdkWire):
     action: Literal["schedule_reserve"] = "schedule_reserve"
     target: LegacyAgentAlias
 
 
-class SendFromSchedule(_Wire):
+class SendFromSchedule(SdkWire):
     action: Literal["schedule_send"] = "schedule_send"
     target: LegacyAgentAlias
     ordinal: ScheduleCallOrdinal
     content: str
 
 
-class ScheduleWritten(_Wire):
+class ScheduleWritten(SdkWire):
     result: Literal["schedule_written"] = "schedule_written"
     row: ScheduleReadFields
 
@@ -78,7 +96,9 @@ class ScheduleWritten(_Wire):
 type PoolPath = Annotated[str, Field(min_length=1, max_length=MEMORY_SEARCH_MAX_PATH_CHARS)]
 
 
-class SearchMemory(_Wire):
+class SearchMemory(SdkWire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["memory_search"] = "memory_search"
     query: Annotated[str, Field(min_length=1, max_length=16_384, pattern=r"\S")]
     k: Annotated[int, Field(ge=1, le=MEMORY_SEARCH_MAX_K)] = 5
@@ -86,8 +106,14 @@ class SearchMemory(_Wire):
     exclude: tuple[PoolPath, ...] = Field(default=(), max_length=MEMORY_SEARCH_MAX_EXCLUDE)
     deadline_seconds: Annotated[float, Field(gt=0, le=15)] | None = None
 
+    def sdk_timeout(self) -> float:
+        if self.deadline_seconds is not None:
+            # The host stops at the deadline; the margin carries its answer back.
+            return self.deadline_seconds + 3
+        return self.sdk_timeout_seconds
 
-class MemoryHit(_Wire):
+
+class MemoryHit(SdkWire):
     path: PoolPath
     description: str
     tags: tuple[str, ...]
@@ -95,28 +121,30 @@ class MemoryHit(_Wire):
     chunk: str
 
 
-class MemorySearchRead(_Wire):
+class MemorySearchRead(SdkWire):
     result: Literal["memory_search"] = "memory_search"
     hits: tuple[MemoryHit, ...]
 
 
-class ReadBornChain(_Wire):
+class ReadBornChain(SdkWire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["born_chain"] = "born_chain"
 
 
-class BornAncestor(_Wire):
+class BornAncestor(SdkWire):
     agent_id: LegacyAgentAlias
     label: str | None
     host: str | None
     depth: Annotated[int, Field(ge=1)]
 
 
-class BornChainRead(_Wire):
+class BornChainRead(SdkWire):
     result: Literal["born_chain"] = "born_chain"
     ancestors: tuple[BornAncestor, ...]
 
 
-class ReservedScheduleCall(_Wire):
+class ReservedScheduleCall(SdkWire):
     result: Literal["schedule_reserved"] = "schedule_reserved"
     ordinal: ScheduleCallOrdinal
 

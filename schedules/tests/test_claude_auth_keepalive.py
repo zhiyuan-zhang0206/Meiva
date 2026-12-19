@@ -305,9 +305,9 @@ def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
 
     assert len(calls.envs) == 2
     for env in calls.envs:
-        assert not {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} & set(
-            env
-        )
+        assert env["ANTHROPIC_API_KEY"] == ""
+        assert env["ANTHROPIC_AUTH_TOKEN"] == ""
+        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
         assert env["KEEP_ME"] == "yes"
     assert calls.cwds == [tmp_path / "user", tmp_path / "user"]
 

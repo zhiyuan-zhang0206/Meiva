@@ -3,14 +3,27 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import UnionType
+from typing import TypeAliasType, get_args
 
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from base.agents.incarnation.host_capability_wire import ReserveScheduleCall, SendFromSchedule
+from base.agents.incarnation.host_capability_wire import (
+    HOST_SDK_FRAME_LIMIT,
+    HOST_SDK_READ_LIMIT,
+    SDK_DEFAULT_TIMEOUT_SECONDS,
+    SDK_RESTART_TIMEOUT_SECONDS,
+    SDK_SLOW_TIMEOUT_SECONDS,
+    ReserveScheduleCall,
+    SdkWire,
+    SearchMemory,
+    SendFromSchedule,
+)
 from base.agents.incarnation.host_sdk import (
     AskUser,
     CloseUserQuestion,
+    HostSDKRequest,
     IdentifyCaller,
     InterruptAgent,
     ReadAgentLastMessage,
@@ -240,6 +253,66 @@ def test_sdk_routes_mount_the_operation_rows() -> None:
         assert sdk_routes.SDK_BINDINGS[request] is operation
         binding = operation.sdk
         assert binding is not None
+
+
+def _union_members(alias: object) -> set[type[BaseModel]]:
+    if isinstance(alias, TypeAliasType):
+        return _union_members(alias.__value__)
+    if isinstance(alias, UnionType):
+        members: set[type[BaseModel]] = set()
+        for argument in get_args(alias):
+            members.update(_union_members(argument))
+        return members
+    assert isinstance(alias, type) and issubclass(alias, BaseModel)
+    return {alias}
+
+
+_READ_SDK_KEYS = frozenset(
+    {
+        "list_agents",
+        "get_last_message",
+        "list_schedules",
+        "get_schedule",
+        "memory_search",
+        "born_chain",
+        "shell_list",
+        "self_timeline",
+    }
+)
+_SLOW_SDK_KEYS = frozenset({"interrupt_agent", "spawn_agent", "manage_schedule"})
+
+
+def _expected_sdk_limits(key: str) -> tuple[float, int]:
+    if key in _READ_SDK_KEYS:
+        return SDK_SLOW_TIMEOUT_SECONDS, HOST_SDK_READ_LIMIT
+    if key in _SLOW_SDK_KEYS:
+        return SDK_SLOW_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
+    if key == "self_restart":
+        return SDK_RESTART_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
+    return SDK_DEFAULT_TIMEOUT_SECONDS, HOST_SDK_FRAME_LIMIT
+
+
+def test_every_sdk_binding_request_is_in_the_client_union_and_declares_its_limits() -> None:
+    union = _union_members(HostSDKRequest)
+    seen: set[type[BaseModel]] = set()
+    for operation in OPERATIONS:
+        binding = operation.sdk
+        if binding is None:
+            continue
+        request_type = binding.request
+        assert request_type in union, operation.key
+        assert request_type not in seen, operation.key
+        seen.add(request_type)
+        assert issubclass(request_type, SdkWire)
+        assert (
+            request_type.sdk_timeout_seconds,
+            request_type.sdk_read_limit_bytes,
+        ) == _expected_sdk_limits(operation.key), operation.key
+    assert seen == sdk_routes.SDK_BINDINGS.keys()
+    memory = SearchMemory(query="CI", purpose="search", deadline_seconds=2.5)
+    assert memory.sdk_timeout() == 5.5
+    assert memory.sdk_read_limit() == HOST_SDK_READ_LIMIT
+    assert SearchMemory(query="CI", purpose="search").sdk_timeout() == SDK_SLOW_TIMEOUT_SECONDS
 
 
 def test_mcp_tools_mount_the_operation_rows(tmp_path: Path) -> None:

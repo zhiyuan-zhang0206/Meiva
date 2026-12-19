@@ -8,8 +8,8 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
 from base.agents.context import MeivaContext
-from base.agents.context.identity import AgentIdentity
-from base.daemon.schedules.inputs import ScheduleInputs, schedule_entry
+from base.agents.context.identity import launched_identity
+from base.daemon.schedules.inputs import ScheduleInputs
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths.home import user_home
@@ -21,7 +21,7 @@ from meiva.boot import (
 )
 from meiva.sdk_surface import process_context
 
-__all__ = ["fresh_schedule_entry", "open_schedule_entry", "schedule_entry"]
+__all__ = ["fresh_schedule_entry", "open_schedule_entry"]
 
 
 # meiva:note
@@ -47,20 +47,9 @@ def fresh_schedule_entry(
     prior = getattr(meiva, "context", None)
     rng = random.SystemRandom()
     clients = process_clients(inputs=ClientInputs.launched(), home=home)
-    schedule_raw = process_env.get("MEIVA_SCHEDULE_ID")
-    owner_raw = process_env.get("MEIVA_AGENT_ID")
-    identity = None
-    if schedule_raw is not None:
-        schedule_id = int(schedule_raw)
-        owner_agent_id = int(owner_raw) if owner_raw is not None else None
-        identity = AgentIdentity(
-            agent_id=owner_agent_id,
-            owns_loop=owner_agent_id is None,
-            actor=f"schedule:{schedule_id}",
-        )
     process_context.bind_context(
         MeivaContext(
-            identity=identity,
+            identity=launched_identity(process_env),
             clients=clients,
             machine=machine,
             clock_factory=lambda: clock,
@@ -88,13 +77,8 @@ def fresh_schedule_entry(
 
 
 # meiva:note
-# A script's `__main__` hands over `MEIVA_SCHEDULE_INPUTS` (what the runner injected, or `None`
-# when the script is run by hand). Inputs from a runner are borrowed as they are; a hand run
-# opens process logging and owns a fresh entry for the image this process loaded.
-def open_schedule_entry(
-    borrowed: ScheduleInputs | None, *, home: Path
-) -> AbstractContextManager[ScheduleInputs]:
-    if borrowed is not None:
-        return schedule_entry(borrowed)
+# A script's `__main__` opens process logging and owns a fresh entry for the image this process
+# loaded and the home it resolved.
+def open_schedule_entry(*, home: Path) -> AbstractContextManager[ScheduleInputs]:
     prepare_process_logging()
     return fresh_schedule_entry(image=process_context.loaded_code_image(), home=home)

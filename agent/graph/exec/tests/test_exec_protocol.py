@@ -39,8 +39,10 @@ from agent.execution.protocol import (
     read_result,
     write_request,
     write_result,
+    write_result_stdlib,
 )
 from agent.execution.tests.launch import exec_launch
+from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -58,6 +60,10 @@ def _load_json(text: str) -> dict[str, object]:
     value = object_of(json.loads, text)
     assert is_object_dict(value)
     return value
+
+
+def _write_raw(path: Path, raw: dict[str, object]) -> None:
+    path.write_text(json.dumps(raw), encoding="utf-8")
 
 
 # ── typed blob: exact round-trip (the reason this codec was chosen) ──────
@@ -225,7 +231,7 @@ def test_request_envelope_without_a_launch_block_is_refused(tmp_path: Path) -> N
     raw = _load_json(path.read_text(encoding="utf-8"))
     del raw["launch"]
     path.write_text(json.dumps(raw), encoding="utf-8")
-    with pytest.raises(TypeError, match="launch"):
+    with pytest.raises(ValueError, match="launch"):
         read_request_deferring_report(path)
 
 
@@ -243,6 +249,51 @@ def test_request_envelope_rejects_version_drift(tmp_path: Path) -> None:
     raw["v"] = REQUEST_VERSION + 99
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match="version"):
+        read_request_deferring_report(path)
+
+
+def test_request_envelope_rejects_unknown_and_orphan_fields(tmp_path: Path) -> None:
+    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    write_request(
+        path,
+        code="x = 1",
+        context=_context_description(7),
+        timeout_s=1.0,
+        state=None,
+        launch=exec_launch(),
+        execution_identity=ExecutionIdentity(UUID(int=5), _NOW),
+    )
+    original = _load_json(path.read_text(encoding="utf-8"))
+    raw = _load_json(json.dumps(original))
+    raw["extra"] = True
+    _write_raw(path, raw)
+    with pytest.raises(ValueError, match="extra"):
+        read_request_deferring_report(path)
+
+    raw = _load_json(json.dumps(original))
+    launch = raw["launch"]
+    assert is_object_dict(launch)
+    launch["extra"] = True
+    _write_raw(path, raw)
+    with pytest.raises(ValueError, match="extra"):
+        read_request_deferring_report(path)
+
+    raw = _load_json(json.dumps(original))
+    del raw["launch"]
+    _write_raw(path, raw)
+    with pytest.raises(ValueError, match="launch"):
+        read_request_deferring_report(path)
+
+    raw = _load_json(json.dumps(original))
+    del raw["execution_uid"]
+    _write_raw(path, raw)
+    with pytest.raises(ValueError, match="execution_issued_at"):
+        read_request_deferring_report(path)
+
+    raw = _load_json(json.dumps(original))
+    raw["state_tag"] = "tag"
+    _write_raw(path, raw)
+    with pytest.raises(ValueError, match="state_tag"):
         read_request_deferring_report(path)
 
 
@@ -277,14 +328,15 @@ def test_result_envelope_minimal(tmp_path: Path) -> None:
     assert back.state_update is None
 
 
-def test_result_envelope_without_sdk_calls_reads_as_old_format(tmp_path: Path) -> None:
+def test_result_envelope_requires_sdk_calls(tmp_path: Path) -> None:
     path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
     write_result(path, ResultPayload(kind="done"))
     raw = _load_json(path.read_text(encoding="utf-8"))
     del raw["sdk_calls"]
     path.write_text(json.dumps(raw), encoding="utf-8")
 
-    assert read_result(path).sdk_calls is None
+    with pytest.raises(ValueError, match="sdk_calls"):
+        read_result(path)
 
 
 def test_result_envelope_rejects_unknown_kind(tmp_path: Path) -> None:
@@ -305,6 +357,47 @@ def test_result_envelope_rejects_version_drift(tmp_path: Path) -> None:
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match="version"):
         read_result(path)
+
+
+def test_result_envelope_rejects_unknown_fields_and_malformed_sdk_calls(tmp_path: Path) -> None:
+    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    write_result(path, ResultPayload(kind="done"))
+    original = _load_json(path.read_text(encoding="utf-8"))
+    raw = _load_json(json.dumps(original))
+    raw["extra"] = True
+    _write_raw(path, raw)
+    with pytest.raises(ValueError, match="extra"):
+        read_result(path)
+
+    raw = _load_json(json.dumps(original))
+    raw["sdk_calls"] = ["not-an-object"]
+    _write_raw(path, raw)
+    with pytest.raises(ValueError, match="sdk_calls"):
+        read_result(path)
+
+
+def test_the_stdlib_result_writer_round_trips_through_read_result(tmp_path: Path) -> None:
+    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    write_result_stdlib(
+        path,
+        ResultPayload(
+            kind="crashed",
+            exc_type="ValueError",
+            exc_msg="fallback boom",
+            full_traceback="ValueError: fallback boom",
+            code_reached=False,
+        ),
+    )
+    back = read_result(path)
+    assert back == ResultPayload(
+        kind="crashed",
+        exc_type="ValueError",
+        exc_msg="fallback boom",
+        full_traceback="ValueError: fallback boom",
+        code_reached=False,
+    )
+    assert _load_json(path.read_text(encoding="utf-8"))["v"] == RESULT_VERSION
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
 # ── file hygiene ──────────────────────────────────────────────────────────
@@ -459,6 +552,13 @@ def test_size_ceiling_enforced(tmp_path: Path) -> None:
     path.write_bytes(b"x" * (MAX_ENVELOPE_BYTES + 1))
     with pytest.raises(ValueError, match=r"ceiling.*compact the conversation"):
         read_request_deferring_report(path)
+
+
+def test_envelope_write_ceiling_is_enforced(tmp_path: Path) -> None:
+    path = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=1))
+    with pytest.raises(ValueError, match=r"ceiling.*compact the conversation"):
+        write_result(path, ResultPayload(kind="crashed", exc_msg="x" * MAX_ENVELOPE_BYTES))
+    assert not path.exists()
 
 
 def test_no_agent_dirname(tmp_path: Path) -> None:

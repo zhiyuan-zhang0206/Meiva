@@ -8,6 +8,7 @@ from uuid import UUID
 import pytest
 
 from base.agents.incarnation.host_capability_wire import CreateSchedule, MemoryHit
+from meiva import schedules
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.decisions import (
     ScheduleSpec,
     schedule_spec,
@@ -19,6 +20,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.reads
     ancestor_path,
     memory_hits,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.schedule_rows import (
+    schedule_wire,
+)
+from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from services.agent_runner.agent_host.invocation.host_schedules.store import ScheduleRow
 
 _A = UUID("0190a000-0000-7000-8000-00000000000a")
 _B = UUID("0190a000-0000-7000-8000-00000000000b")
@@ -61,6 +67,36 @@ def test_a_stored_row_reads_as_an_sdk_schedule_owned_by_its_creator() -> None:
     }
     with pytest.raises(TypeError, match="not a scalar"):
         _ = sdk_schedule_row({"id": 3, "tags": ["x"]})
+
+
+def test_a_schedule_wire_row_round_trips_into_the_sdk_schedule() -> None:
+    stamp = datetime(2026, 12, 17, tzinfo=UTC)
+    row = ScheduleRow(
+        id=7,
+        name="nightly",
+        description=None,
+        trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=60),
+        action="message",
+        target_agent_uuid=str(_A),
+        message="Check CI.",
+        script_ref=None,
+        script_text=None,
+        created_by=f"agent:{_B}",
+        timeout_seconds=600,
+        enabled=True,
+        next_fire_at=stamp,
+        last_fired_at=None,
+        last_error=None,
+        created_at=stamp,
+        updated_at=stamp,
+    )
+    wire = schedule_wire(row, owner=_B, node="mini", alias_for={_B: 406, _A: 405}.get)
+    schedule = schedules.Schedule.model_validate(sdk_schedule_row(wire))
+    assert schedule.id == 7
+    # domain-owner-ok: reads the public meiva.schedules.Schedule field.
+    assert (schedule.owner_agent_id, schedule.target_agent_id) == (406, 405)
+    assert schedule.name == "nightly" and schedule.message == "Check CI."
+    assert (schedule.trigger_kind, schedule.interval_seconds) == ("every", 60)
 
 
 def test_memory_rows_become_hits_capped_at_k_and_malformed_rows_raise() -> None:

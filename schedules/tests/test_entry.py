@@ -13,20 +13,12 @@ from pathlib import Path
 import pytest
 
 import meiva
-from base.api_contracts.agent_roster import AgentDirectoryRow
-from base.agents.incarnation.host_sdk import (
-    AgentDirectoryRead,
-    HostSDKRefusal,
-    HostSDKRequest,
-    HostSDKResult,
-    ReadAgentDirectory,
-)
+from base.agents.context.identity import AgentIdentity
+from base.agents.incarnation.host_sdk import HostSDKRefusal, HostSDKRequest, HostSDKResult
 from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
-from base.cluster.machine import MachineIdentityReader
 from base.host.env.tests.configuration import data_plane_environment
-from base.daemon.schedules.inputs import ScheduleInputs
 from base.native_process.loaded_commit import LoadedCommit
-from schedules.jobs.entry import fresh_schedule_entry, schedule_entry
+from schedules.jobs.entry import fresh_schedule_entry
 from schedules.plans.schedule_identity import parse_scheduled_for
 
 
@@ -55,28 +47,36 @@ def test_a_fresh_entry_binds_its_machine(tmp_path: Path) -> None:
         assert meiva.context.require_machine() is inputs.machine
 
 
-def _directory(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
-    if not isinstance(request, ReadAgentDirectory):
-        return HostSDKRefusal(reason="invalid_request")
-    row = AgentDirectoryRow(
-        uuid="0190a000-0000-7000-8000-000000000055", alias=55, label="schedule-probe"
-    )
-    return AgentDirectoryRead(agents=(row,), next_cursor=None)
+def _unreached(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+    raise AssertionError(f"a refused call reached the schedule socket: {request!r}")
 
 
-def test_fresh_entry_reaches_the_host_through_its_schedule_socket(tmp_path: Path) -> None:
+def test_a_schedule_process_refuses_agent_and_schedule_reads_before_dialing(
+    tmp_path: Path,
+) -> None:
     image = _repo_with_commits(tmp_path, 1)
-    with host_sdk_stub(_directory) as host:
+    with host_sdk_stub(_unreached) as host:
         environment = {
             **data_plane_environment(),
             "MEIVA_HOME": str(tmp_path / "home"),
+            "MEIVA_SCHEDULE_ID": "41",
             **host.schedule_environ,
         }
         with fresh_schedule_entry(image=image, home=tmp_path / "home", environment=environment):
-            page = meiva.agents.list_agents(query="schedule-probe", limit=1)
-            assert [agent.alias for agent in page.agents] == [55]
-            assert page.next_cursor is None
-        assert host.requests == [ReadAgentDirectory(query="schedule-probe", limit=1)]
+            assert meiva.context.identity == AgentIdentity(
+                agent_id=None, owns_loop=False, actor="schedule:41"
+            )
+            for operation, call in (
+                ("meiva.agents.list_agents", lambda: meiva.agents.list_agents(limit=1)),
+                ("meiva.schedules", meiva.schedules.list),
+                ("meiva.schedules", lambda: meiva.schedules.get(7)),
+            ):
+                with pytest.raises(
+                    RuntimeError,
+                    match=rf"^{operation} is not available to host schedule processes$",
+                ):
+                    call()
+        assert host.requests == []
 
 
 def test_a_declarative_payload_entry_binds_schedule_provenance(tmp_path: Path) -> None:
@@ -99,6 +99,57 @@ def test_a_declarative_payload_entry_binds_schedule_provenance(tmp_path: Path) -
         assert identity.owns_loop is False
 
 
+def test_a_machine_schedule_binds_schedule_provenance_without_owning_the_loop(
+    tmp_path: Path,
+) -> None:
+    image = _repo_with_commits(tmp_path, 1)
+    environment = {**data_plane_environment(), "MEIVA_SCHEDULE_ID": "41"}
+
+    with fresh_schedule_entry(
+        image=image,
+        home=tmp_path / "home",
+        environment=environment,
+    ):
+        assert meiva.context.identity == AgentIdentity(
+            agent_id=None, owns_loop=False, actor="schedule:41"
+        )
+
+
+def test_an_agent_only_launch_binds_the_shared_script_identity(tmp_path: Path) -> None:
+    image = _repo_with_commits(tmp_path, 1)
+    environment = {**data_plane_environment(), "MEIVA_AGENT_ID": "17"}
+
+    with fresh_schedule_entry(
+        image=image,
+        home=tmp_path / "home",
+        environment=environment,
+    ):
+        assert meiva.context.identity == AgentIdentity(agent_id=17, owns_loop=False, actor=None)
+
+
+@pytest.mark.parametrize(
+    ("environment", "message"),
+    [
+        ({"MEIVA_SCHEDULE_ID": "0"}, "schedule_id must be positive"),
+        ({"MEIVA_SCHEDULE_ID": "soon"}, "MEIVA_SCHEDULE_ID must be an integer"),
+        ({"MEIVA_AGENT_ID": "seven"}, "MEIVA_AGENT_ID must be an integer"),
+    ],
+)
+def test_a_fresh_entry_rejects_a_malformed_identity_environment(
+    tmp_path: Path, environment: dict[str, str], message: str
+) -> None:
+    image = _repo_with_commits(tmp_path, 1)
+    with (
+        pytest.raises(ValueError, match=message),
+        fresh_schedule_entry(
+            image=image,
+            home=tmp_path / "home",
+            environment={**data_plane_environment(), **environment},
+        ),
+    ):
+        pytest.fail("the malformed identity environment was accepted")
+
+
 def test_schedule_preserves_loop_error(tmp_path: Path) -> None:
     image = _repo_with_commits(tmp_path, 1)
     primary = RuntimeError("original schedule loop error")
@@ -115,25 +166,6 @@ def test_schedule_preserves_loop_error(tmp_path: Path) -> None:
 
     assert caught.value is primary
     assert getattr(meiva, "context", None) is prior
-
-
-def test_runner_inputs_are_borrowed_without_rebuilding_or_closing(
-    machine_identity: MachineIdentityReader,
-) -> None:
-    inputs = ScheduleInputs(
-        LoadedCommit(Path("/entry"), None),
-        machine=machine_identity,
-        home=Path("/entry-home"),
-    )
-    prior = getattr(meiva, "context", None)
-    primary = RuntimeError("borrowed loop failed")
-
-    with pytest.raises(RuntimeError) as caught, schedule_entry(inputs) as borrowed:
-        assert borrowed is inputs
-        assert getattr(meiva, "context", None) is prior
-        raise primary
-
-    assert caught.value is primary
 
 
 def test_scheduled_slot_requires_an_aware_iso_datetime() -> None:

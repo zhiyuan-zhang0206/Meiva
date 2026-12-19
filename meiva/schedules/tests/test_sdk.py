@@ -3,12 +3,12 @@ requests a real listener records; local validation fails before anything is sent
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -21,36 +21,40 @@ from base.agents.incarnation.host_sdk import HostSDKRefusal, HostSDKRequest, Hos
 from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from meiva import schedules
 
-_ROW: dict[str, int | str | bool | None] = {
-    "id": 7,
-    "name": "nightly",
-    "description": None,
-    "message": "Check CI.",
-    "enabled": True,
-    "status": "scheduled",
-    "last_error": None,
-    "created_at": "2026-12-17T00:00:00Z",
-    "updated_at": "2026-12-17T00:00:00Z",
-    "machine": "mini",
-    "owner_agent_id": 42,
-    "created_by_agent_id": 42,
-    "target_agent_id": 42,
-    "trigger_kind": "every",
-    "run_at": None,
-    "cron_expr": None,
-    "interval_seconds": 60,
-    "timezone": "UTC",
-    "timeout_seconds": 600,
-    "next_launch_at": "2026-12-17T00:01:00Z",
-}
-
-
 _CHILD = Path(__file__).with_name("child_schedule_calls.py")
+
+
+def _row() -> dict[str, int | str | bool | None]:
+    return cast(
+        dict[str, int | str | bool | None],
+        schedules.Schedule(
+            id=7,
+            name="nightly",
+            description=None,
+            message="Check CI.",
+            enabled=True,
+            status="scheduled",
+            last_error=None,
+            created_at=datetime(2026, 12, 17, tzinfo=UTC),
+            updated_at=datetime(2026, 12, 17, tzinfo=UTC),
+            machine="mini",
+            owner_agent_id=42,
+            created_by_agent_id=42,
+            target_agent_id=42,
+            trigger_kind="every",
+            run_at=None,
+            cron_expr=None,
+            interval_seconds=60,
+            timezone="UTC",
+            timeout_seconds=600,
+            next_launch_at=datetime(2026, 12, 17, 0, 1, tzinfo=UTC),
+        ).model_dump(mode="json"),
+    )
 
 
 def _answer(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     if isinstance(request, (CreateSchedule, ManageSchedule)):
-        return ScheduleWritten(row=_ROW)
+        return ScheduleWritten(row=_row())
     return HostSDKRefusal(reason="invalid_request")
 
 
@@ -98,9 +102,3 @@ def test_sdk_rejects_invalid_local_inputs_before_transport() -> None:
             name="naive",
             message="wake",
         )
-
-
-def test_a_stored_row_validates_as_a_schedule() -> None:
-    row = schedules.Schedule.model_validate(_ROW)
-    assert (row.owner_agent_id, row.target_agent_id, row.message) == (42, 42, "Check CI.")
-    assert json.loads(row.model_dump_json())["trigger_kind"] == "every"

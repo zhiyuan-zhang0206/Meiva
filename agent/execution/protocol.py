@@ -1,5 +1,5 @@
 # meiva:note
-# Exec-subprocess protocol — request/result envelopes and typed (de)serialization
+# Exec-subprocess protocol — closed request/result/launch envelopes and typed (de)serialization
 # shared by the parent (`agent/graph/exec/_subprocess.py`) and child (`agent/execution/child.py`).
 
 from __future__ import annotations
@@ -7,35 +7,35 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import os
+import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, TypeGuard
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import TypeAdapter
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 
 from agent.execution.result_kind import RESULT_KINDS, ResultKind
 from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.host.atomic_io import write_bytes_atomic
-from base.host.boundary.fields import (
-    optional_bool_field,
-    optional_float_field,
-    optional_int_field,
-    optional_list_field,
-    optional_object_field,
-    optional_str_field,
-    str_field,
-)
+from base.host.boundary.fields import optional_int_field, optional_object_field
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log import logger
 
 REQUEST_VERSION = 2
 RESULT_VERSION = 1
-
 
 MAX_ENVELOPE_BYTES = 64 * 1024 * 1024
 STALE_FILE_AGE_S = 3600.0
@@ -68,32 +68,90 @@ def loads_typed(data: tuple[str, bytes]) -> object:
     return object_of(serde.loads_typed, data)
 
 
+class _Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+def _is_none(value: object) -> bool:
+    return value is None
+
+
 # meiva:note
 # What the parent hands the child about the process it runs in, so the child reads no `.env` and
 # boots no configuration for these facts. `machine` is the node's name; `settings` is the
 # agent's resolved overlay (framework pins and plugin pins), the map that used to ride the
 # `MEIVA_AGENT_CONFIG_OVERLAY` environment variable. Secrets never ride here: the child reads the
 # host credentials file named by host.json through its SDK boot.
-@dataclass(frozen=True)
-class ExecLaunch:
+class ExecLaunch(_Wire):
     machine: str
-    settings: Mapping[str, object]
+    settings: dict[str, object]
 
-    def to_envelope(self) -> dict[str, object]:
-        return {
-            "machine": self.machine,
-            "settings": dict(self.settings),
-        }
 
+class RequestEnvelope(_Wire):
+    v: int
+    code: str
+    agent_id: int | None
+    context: dict[str, object]
+    timeout_s: float
+    launch: ExecLaunch
+    execution_uid: UUID | None = Field(default=None, exclude_if=_is_none)
+    execution_issued_at: datetime | None = Field(default=None, exclude_if=_is_none)
+    state_tag: str | None = Field(default=None, exclude_if=_is_none)
+    state_b64: str | None = Field(default=None, exclude_if=_is_none)
+
+    @field_validator("v")
     @classmethod
-    def from_envelope(cls, raw: Mapping[str, object]) -> ExecLaunch:
-        settings = optional_object_field(raw, "settings")
-        if settings is None:
-            raise TypeError("exec request launch settings must be an object")
-        return cls(
-            machine=str_field(raw, "machine"),
-            settings=settings,
-        )
+    def _version(cls, value: int) -> int:
+        if value != REQUEST_VERSION:
+            raise ValueError(
+                f"exec request envelope version {value!r} != {REQUEST_VERSION} "
+                "(stale file or version skew between agent and exec child)"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _optional_fields(self) -> Self:
+        if self.execution_issued_at is not None and self.execution_uid is None:
+            raise ValueError(
+                "exec request envelope carries execution_issued_at without execution_uid"
+            )
+        if (self.state_tag is None) != (self.state_b64 is None):
+            raise ValueError("exec request envelope requires state_tag and state_b64 together")
+        return self
+
+
+class ResultEnvelope(_Wire):
+    v: int
+    kind: ResultKind
+    lifecycle_type: str | None
+    exc_type: str | None
+    exc_msg: str | None
+    full_traceback: str | None
+    code_reached: bool | None
+    state_update_error: str | None
+    sdk_calls: list[dict[str, object]] | None
+    update_tag: str | None = Field(default=None, exclude_if=_is_none)
+    update_b64: str | None = Field(default=None, exclude_if=_is_none)
+
+    @field_validator("v")
+    @classmethod
+    def _version(cls, value: int) -> int:
+        if value != RESULT_VERSION:
+            raise ValueError(f"exec result envelope version {value!r} != {RESULT_VERSION}")
+        return value
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _kind(cls, value: object) -> object:
+        if not isinstance(value, str) or value not in RESULT_KINDS:
+            raise ValueError(f"exec result envelope has unknown kind {value!r}")
+        return value
+
+    @model_validator(mode="after")
+    def _update_pair(self) -> Self:
+        if (self.update_tag is None) != (self.update_b64 is None):
+            raise ValueError("exec result envelope requires update_tag and update_b64 together")
+        return self
 
 
 @dataclass
@@ -148,16 +206,6 @@ def _acting_agent_id(context: Mapping[str, object]) -> int | None:
 
 
 # meiva:note
-# The number `row[key]`; `base.host.boundary.fields` has `int_field` but no float twin, and a
-# timeout reads as a float.
-def _float_field(row: Mapping[str, object], key: str) -> float:
-    value = optional_float_field(row, key)
-    if value is None:
-        raise TypeError(f"{key} is {type(row.get(key)).__name__}, not a number")
-    return value
-
-
-# meiva:note
 # The request envelope path of one exec call; `request_id` is that call's own identity.
 def make_request_path(exec_dir: Path, agent_id: int | None, *, request_id: UUID) -> Path:
     return _agent_dir(exec_dir, agent_id) / f"req-{request_id.hex}.json"
@@ -205,24 +253,25 @@ def write_request(
 ) -> None:
     started_at = time.perf_counter()
     agent_id = _acting_agent_id(context)
-    envelope: dict[str, object] = {
-        "v": REQUEST_VERSION,
-        "code": code,
-        "agent_id": agent_id,
-        "context": context,
-        "timeout_s": timeout_s,
-        "launch": launch.to_envelope(),
-    }
-    if execution_identity is not None:
-        envelope["execution_uid"] = str(execution_identity.uid)
-        issued_at = execution_identity.issued_at
-        if issued_at is not None:
-            envelope["execution_issued_at"] = issued_at.isoformat()
+    state_tag = None
+    state_b64 = None
     if state is not None:
         tag, blob = dumps_typed(state)
-        envelope["state_tag"] = tag
-        envelope["state_b64"] = base64.b64encode(blob).decode("ascii")
-    _write_json(path, envelope)
+        state_tag = tag
+        state_b64 = base64.b64encode(blob).decode("ascii")
+    envelope = RequestEnvelope(
+        v=REQUEST_VERSION,
+        code=code,
+        agent_id=agent_id,
+        context=dict(context),
+        timeout_s=timeout_s,
+        launch=launch,
+        execution_uid=None if execution_identity is None else execution_identity.uid,
+        execution_issued_at=(None if execution_identity is None else execution_identity.issued_at),
+        state_tag=state_tag,
+        state_b64=state_b64,
+    )
+    _write_json(path, envelope.model_dump(mode="json"))
     _log_envelope_transfer("request", "write", path, started_at)
 
 
@@ -232,56 +281,36 @@ def write_request(
 # the event still carries the size and parse time measured at the read.
 def read_request_deferring_report(path: Path) -> tuple[RequestPayload, Callable[[], None]]:
     started_at = time.perf_counter()
-    envelope = _read_json(path)
-    version = optional_int_field(envelope, "v")
-    if version != REQUEST_VERSION:
-        raise ValueError(
-            f"exec request envelope version {version!r} != {REQUEST_VERSION} "
-            f"(stale file or version skew between agent and exec child)"
-        )
-    context = optional_object_field(envelope, "context")
-    if context is None:
-        raise TypeError("exec request envelope context must be a dict")
-    launch = optional_object_field(envelope, "launch")
-    if launch is None:
-        raise TypeError("exec request envelope launch must be a dict")
-    state_raw = None
-    state_b64 = optional_str_field(envelope, "state_b64")
-    if state_b64 is not None:
-        state_raw = (str_field(envelope, "state_tag"), base64.b64decode(state_b64))
+    envelope = RequestEnvelope.model_validate_json(_read_text(path))
+    context = envelope.context
     acting_agent_id = _acting_agent_id(context)
-    envelope_agent_id = optional_int_field(envelope, "agent_id")
-    if envelope_agent_id != acting_agent_id:
+    if envelope.agent_id != acting_agent_id:
         raise ValueError(
-            f"exec request envelope names agent {envelope_agent_id!r} but its context acts as "
+            f"exec request envelope names agent {envelope.agent_id!r} but its context acts as "
             f"{acting_agent_id!r}"
         )
-    execution_uid = optional_str_field(envelope, "execution_uid")
-    execution_issued_at = optional_str_field(envelope, "execution_issued_at")
+    state_raw = None
+    if envelope.state_b64 is not None:
+        if envelope.state_tag is None:
+            raise ValueError("exec request envelope requires state_tag and state_b64 together")
+        state_raw = (envelope.state_tag, base64.b64decode(envelope.state_b64))
+    execution_identity = None
+    if envelope.execution_uid is not None:
+        execution_identity = ExecutionIdentity(envelope.execution_uid, envelope.execution_issued_at)
     payload = RequestPayload(
-        code=str_field(envelope, "code"),
+        code=envelope.code,
         context=context,
-        timeout_s=_float_field(envelope, "timeout_s"),
+        timeout_s=envelope.timeout_s,
         state=None,
-        launch=ExecLaunch.from_envelope(launch),
+        launch=envelope.launch,
         state_raw=state_raw,
-        execution_identity=(
-            ExecutionIdentity(
-                UUID(execution_uid),
-                datetime.fromisoformat(execution_issued_at) if execution_issued_at else None,
-            )
-            if execution_uid is not None
-            else None
-        ),
+        execution_identity=execution_identity,
     )
     return payload, _transfer_report("request", "read", path, started_at)
 
 
-def write_result(path: Path, payload: ResultPayload) -> None:
-    if payload.kind not in RESULT_KINDS:
-        raise ValueError(f"unknown result kind {payload.kind!r}")
-    started_at = time.perf_counter()
-    envelope: dict[str, object] = {
+def _result_fields(payload: ResultPayload) -> dict[str, object]:
+    return {
         "v": RESULT_VERSION,
         "kind": payload.kind,
         "lifecycle_type": payload.lifecycle_type,
@@ -292,59 +321,79 @@ def write_result(path: Path, payload: ResultPayload) -> None:
         "state_update_error": payload.state_update_error,
         "sdk_calls": payload.sdk_calls,
     }
+
+
+def write_result(path: Path, payload: ResultPayload) -> None:
+    if payload.kind not in RESULT_KINDS:
+        raise ValueError(f"unknown result kind {payload.kind!r}")
+    started_at = time.perf_counter()
+    fields = _result_fields(payload)
     if payload.state_update is not None:
         tag, blob = dumps_typed(payload.state_update)
-        envelope["update_tag"] = tag
-        envelope["update_b64"] = base64.b64encode(blob).decode("ascii")
-    _write_json(path, envelope)
+        fields["update_tag"] = tag
+        fields["update_b64"] = base64.b64encode(blob).decode("ascii")
+    envelope = ResultEnvelope.model_validate(fields)
+    _write_json(path, envelope.model_dump(mode="json"))
     _log_envelope_transfer("result", "write", path, started_at)
 
 
-def _is_result_kind(value: object) -> TypeGuard[ResultKind]:
-    return isinstance(value, str) and value in RESULT_KINDS
+# meiva:note
+# The crash-path writer: stdlib only (no Pydantic validation, atomic replacement or logging), so a
+# failing primary writer still leaves a readable crashed envelope. It shares RESULT_VERSION and
+# the result field builder with `write_result`, and writes no state update.
+def write_result_stdlib(path: Path, payload: ResultPayload) -> None:
+    if payload.state_update is not None:
+        raise ValueError("the stdlib result writer cannot serialize a state update")
+    fd: int | None = None
+    try:
+        data = _envelope_bytes(path, _result_fields(payload))
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with contextlib.suppress(OSError):
+            path.chmod(0o600)
+        stream = os.fdopen(fd, "wb")
+        fd = None
+        with stream:
+            stream.write(data)
+    except BaseException as write_exc:
+        if fd is not None:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+        with contextlib.suppress(OSError):
+            path.unlink()
+        with contextlib.suppress(OSError, ValueError):
+            sys.stderr.write(
+                "exec child could not write crash result envelope: "
+                f"{type(write_exc).__name__}: {write_exc}\n"
+            )
+            sys.stderr.flush()
 
 
 def read_result(path: Path) -> ResultPayload:
     started_at = time.perf_counter()
-    envelope = _read_json(path)
-    version = optional_int_field(envelope, "v")
-    if version != RESULT_VERSION:
-        raise ValueError(f"exec result envelope version {version!r} != {RESULT_VERSION}")
-    kind_raw = envelope.get("kind")
-    if not _is_result_kind(kind_raw):
-        raise ValueError(f"exec result envelope has unknown kind {kind_raw!r}")
+    envelope = ResultEnvelope.model_validate_json(_read_text(path))
     state_update: dict[str, object] | None = None
-    update_b64 = optional_str_field(envelope, "update_b64")
-    if update_b64 is not None:
-        decoded = loads_typed((str_field(envelope, "update_tag"), base64.b64decode(update_b64)))
+    if envelope.update_b64 is not None:
+        if envelope.update_tag is None:
+            raise ValueError("exec result envelope requires update_tag and update_b64 together")
+        decoded = loads_typed((envelope.update_tag, base64.b64decode(envelope.update_b64)))
         if not is_object_dict(decoded):
             raise ValueError(
                 f"exec result update blob decoded to {type(decoded).__name__}, expected dict"
             )
         state_update = decoded
     payload = ResultPayload(
-        kind=kind_raw,
-        lifecycle_type=optional_str_field(envelope, "lifecycle_type"),
-        exc_type=optional_str_field(envelope, "exc_type"),
-        exc_msg=optional_str_field(envelope, "exc_msg"),
-        full_traceback=optional_str_field(envelope, "full_traceback"),
-        code_reached=optional_bool_field(envelope, "code_reached"),
+        kind=envelope.kind,
+        lifecycle_type=envelope.lifecycle_type,
+        exc_type=envelope.exc_type,
+        exc_msg=envelope.exc_msg,
+        full_traceback=envelope.full_traceback,
+        code_reached=envelope.code_reached,
         state_update=state_update,
-        state_update_error=optional_str_field(envelope, "state_update_error"),
-        sdk_calls=_sdk_calls(envelope),
+        state_update_error=envelope.state_update_error,
+        sdk_calls=envelope.sdk_calls,
     )
     _log_envelope_transfer("result", "read", path, started_at)
     return payload
-
-
-# meiva:note
-# The wire list `base.agents.sdk.telemetry.tally_entries` writes: one object per SDK call, or None
-# when the child wrote none. An entry that is not an object is dropped, as before.
-def _sdk_calls(envelope: Mapping[str, object]) -> list[dict[str, object]] | None:
-    entries = optional_list_field(envelope, "sdk_calls")
-    if entries is None:
-        return None
-    return [entry for entry in entries if is_object_dict(entry)]
 
 
 def _log_envelope_transfer(
@@ -383,20 +432,30 @@ def _emit_envelope_transfer(
     )
 
 
-def _write_json(path: Path, envelope: Mapping[str, object]) -> None:
-    data = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
-    write_bytes_atomic(path, data, mode=0o600, suppress_cleanup_error=True)
-
-
-def _read_json(path: Path) -> dict[str, object]:
-    size_bytes = path.stat().st_size
+def _check_ceiling(path: Path, size_bytes: int) -> None:
     if size_bytes > MAX_ENVELOPE_BYTES:
         raise ValueError(
             f"exec envelope {path} is {size_bytes} bytes, over the {MAX_ENVELOPE_BYTES} "
             "ceiling — this state snapshot or result delta is over the exec envelope limit; "
             "compact the conversation"
         )
-    data = object_of(json.loads, path.read_text(encoding="utf-8"))
-    if not is_object_dict(data):
-        raise TypeError(f"exec envelope {path} is {type(data).__name__}, expected object")
+
+
+def _envelope_bytes(path: Path, envelope: Mapping[str, object]) -> bytes:
+    data = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+    _check_ceiling(path, len(data))
     return data
+
+
+def _write_json(path: Path, envelope: Mapping[str, object]) -> None:
+    write_bytes_atomic(
+        path,
+        _envelope_bytes(path, envelope),
+        mode=0o600,
+        suppress_cleanup_error=True,
+    )
+
+
+def _read_text(path: Path) -> str:
+    _check_ceiling(path, path.stat().st_size)
+    return path.read_text(encoding="utf-8")

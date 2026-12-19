@@ -25,7 +25,7 @@ if __name__ == "__main__":
     home = resolve_meiva_home()
     account_home = user_home()
     env = {**os.environ, "HOME": str(account_home)}
-    with open_schedule_entry(globals().get("MEIVA_SCHEDULE_INPUTS"), home=home) as inputs:
+    with open_schedule_entry(home=home) as inputs:
         round_once = partial(
             execute_round,
             inputs=inputs,

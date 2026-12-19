@@ -10,7 +10,7 @@ exports = ["bindings.py", "callers.py", "directory.py", "handlers.py", "lifecycl
 "sdk_routes.py" = ["bindings.py", "callers.py", "service.py", "user"]
 "self_capability.py" = ["callers.py", "peer.py"]
 "service.py" = ["callers.py", "decisions.py", "directory.py", "lifecycle_capability.py", "memory.py", "user", "peer.py", "reads.py", "schedule_process.py", "schedule_rows.py", "self_capability.py"]
-"tests" = ["bindings.py", "callers.py", "decisions.py", "directory.py", "lifecycle_capability.py", "memory.py", "user", "peer.py", "reads.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "self_capability.py", "service.py"]
+"tests" = ["bindings.py", "callers.py", "decisions.py", "directory.py", "lifecycle_capability.py", "memory.py", "user", "peer.py", "reads.py", "schedule_engine.py", "schedule_process.py", "schedule_rows.py", "sdk_routes.py", "self_capability.py", "service.py"]
 
 "user" = ["callers.py", "mcp_caller.py"]
 

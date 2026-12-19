@@ -65,9 +65,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnContractError,
     HostTurnFailure,
     HostTurnInput,
     HostTurnInterruptedError,
+    HostTurnNotSubmittedError,
     HostTurnResult,
     HostTurnStatus,
     ProjectedTurnFailure,
@@ -81,6 +83,11 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_store impor
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
+)
+from services.meiva_harness.launch_spec import (
+    HarnessLaunchSpec,
+    dump_launch_spec,
+    load_launch_spec,
 )
 from services.meiva_harness.record import read_meiva_harness_checkpoint
 
@@ -367,6 +374,58 @@ async def _wait_batch(writes: HostLocalWrites, members: tuple[int, ...]) -> None
 
 async def _async_empty() -> str:
     return ""
+
+
+def test_the_host_built_launch_spec_round_trips_through_the_harness_loader(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    home.mkdir(exist_ok=True)
+    config = _config(home)
+    socket = home / "run" / "host-sdk.sock"
+    spec = config.launch_spec(host_sdk_socket=socket)
+    path = home / "spec.json"
+    path.write_bytes(dump_launch_spec(spec))
+    loaded = load_launch_spec(path)
+    assert loaded == spec
+    assert loaded.host_sdk_socket == socket
+    assert "MEIVA_HOST_SDK_SOCKET" not in loaded.environment
+    assert set(spec.model_dump()) == set(HarnessLaunchSpec.model_fields)
+
+
+async def test_a_malformed_harness_frame_is_a_turn_contract_error(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    home.mkdir(exist_ok=True)
+    script = home / "bad-harness"
+    script.write_text("#!/bin/sh\nread line\nprintf '%s\\n' 'not-json'\n", encoding="utf-8")
+    script.chmod(0o755)
+    writes = _host(home)
+    config = replace(_config(home), executable=script)
+    driver = MeivaHarnessDriver(lambda _agent: config, writes, clock=_clock())
+    inbox_id = _chat(writes, "Hello bad harness")
+    caught: list[HostTurnContractError] = []
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        request = HarnessTurn(
+            key=turn.inbound.receipt.inbox_operation_id,
+            members=(turn.inbound,),
+            sender_lookup=turn.sender_lookup,
+            opening_notes=compose_handoff(turn),
+        )
+        try:
+            _ = await driver.run_turn(request)
+        except HostTurnContractError as error:
+            caught.append(error)
+            raise HostTurnNotSubmittedError("contract error observed") from error
+        raise AssertionError("malformed harness output was accepted")
+
+    executor = HostTurnExecutor(writes, execute, fixed_now)
+    record = await executor.run_next(AGENT)
+    assert record is not None and record.inbox_id == inbox_id
+    assert len(caught) == 1
+    detail = str(caught[0])
+    assert detail.startswith("Meiva harness emitted an invalid frame:")
+    assert len(detail) < 4096
 
 
 def test_meiva_harness_uses_host_credentials_not_a_home_dotenv(tmp_path: Path) -> None:

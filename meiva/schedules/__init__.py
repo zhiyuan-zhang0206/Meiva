@@ -185,19 +185,13 @@ def every(
 
 def list() -> builtins.list[Schedule]:
     """List all schedules, including completed, cancelled, and disabled rows."""
-    host = (
-        attachment_transport.node_schedule_client()
-        or attachment_transport.require_node_host_client(_SDK)
-    )
+    host = attachment_transport.require_node_host_client(_SDK)
     return [Schedule.model_validate(row) for row in host.read_schedules()]
 
 
 def get(schedule_id: int) -> Schedule:
     """Get one schedule by id."""
-    host = (
-        attachment_transport.node_schedule_client()
-        or attachment_transport.require_node_host_client(_SDK)
-    )
+    host = attachment_transport.require_node_host_client(_SDK)
     return Schedule.model_validate(host.read_schedule(schedule_id))
 
 

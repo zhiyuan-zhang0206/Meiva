@@ -7,7 +7,6 @@ from __future__ import annotations
 import contextlib
 import importlib
 import io
-import json
 import os
 import random
 import signal
@@ -482,72 +481,27 @@ def _run_child_process(request_path: str, result_path: str, boot_started_at: flo
 def write_crashed_result(
     result_path: str, exc: BaseException, *, code_reached: bool | None = False
 ) -> None:
-    exc_type = type(exc).__name__
-    exc_msg = str(exc)[:2000]
-    full_traceback = _format_current_traceback(exc)
-    envelope: dict[str, object] = {
-        "v": 1,
-        "kind": "crashed",
-        "lifecycle_type": None,
-        "exc_type": exc_type,
-        "exc_msg": exc_msg,
-        "full_traceback": full_traceback,
-        "code_reached": code_reached,
-        "state_update_error": None,
-        "sdk_calls": None,
-    }
+    payload = ResultPayload(
+        kind="crashed",
+        exc_type=type(exc).__name__,
+        exc_msg=str(exc)[:2000],
+        full_traceback=_format_current_traceback(exc),
+        code_reached=code_reached,
+    )
     try:
-        from agent.execution.protocol import ResultPayload as RuntimeResultPayload
         from agent.execution.protocol import write_result as runtime_write_result
 
-        runtime_write_result(
-            Path(result_path),
-            RuntimeResultPayload(
-                kind="crashed",
-                exc_type=exc_type,
-                exc_msg=exc_msg,
-                full_traceback=full_traceback,
-                code_reached=code_reached,
-            ),
-        )
+        runtime_write_result(Path(result_path), payload)
         return
     except BaseException:
         try:
-            write_stdlib_envelope(result_path, envelope)
+            from agent.execution.protocol import write_result_stdlib
+
+            write_result_stdlib(Path(result_path), payload)
         finally:
             logger.opt(exception=True).warning(
                 "exec child: the result envelope writer failed; fell back to the stdlib writer"
             )
-
-
-def write_stdlib_envelope(result_path: str, envelope: dict[str, object]) -> None:
-    path = Path(result_path)
-    fd: int | None = None
-    try:
-        data = json.dumps(envelope, ensure_ascii=False).encode("utf-8")
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with contextlib.suppress(OSError):
-            path.chmod(0o600)
-        result_file = os.fdopen(fd, "wb")
-        fd = None
-        with result_file:
-            result_file.write(data)
-    except BaseException as write_exc:
-        if fd is not None:
-            with contextlib.suppress(OSError):
-                os.close(fd)
-        with contextlib.suppress(OSError):
-            path.unlink()
-
-        with contextlib.suppress(OSError, ValueError):
-            sys.stderr.write(
-                "exec child could not write crash result envelope: "
-                f"{type(write_exc).__name__}: {write_exc}\n"
-            )
-            sys.stderr.flush()
-        logger.opt(exception=True).warning(
-            "exec child: the stdlib crash envelope write failed; the parent sees no result envelope"
-        )
 
 
 def _format_current_traceback(exc: BaseException) -> str:

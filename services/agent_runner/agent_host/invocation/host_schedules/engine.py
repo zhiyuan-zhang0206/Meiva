@@ -14,6 +14,8 @@ from sqlite3 import Connection
 from typing import Final, Protocol
 from uuid import UUID
 
+from base.agents.context.identity import SCHEDULE_ID_ENV, SCHEDULED_FOR_ENV
+
 from .builtins import BUILTIN_PREFIX
 from .plan import FireDecision, RunObservation, RunState, decide_fire, settle_run
 from .store import (
@@ -308,8 +310,8 @@ class HostScheduleEngine:
             **self.launch.environment,
             "TZ": row.trigger.timezone,
             "PYTHONPATH": str(self.launch.source_root),
-            "MEIVA_SCHEDULE_ID": str(row.id),
-            "MEIVA_SCHEDULED_FOR": format_instant(nominal),
+            SCHEDULE_ID_ENV: str(row.id),
+            SCHEDULED_FOR_ENV: format_instant(nominal),
         }
         with (workdir / LOG_FILE).open("wb") as log:
             process = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed file name

@@ -513,7 +513,7 @@ def test_schedule_authority_requires_a_registered_capability_service(
         sdk.register_schedule_process(os.getpid(), 3, nominal)
 
 
-async def test_a_schedule_process_cannot_read_schedules_even_with_a_bridge(
+async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_with_a_bridge(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -541,6 +541,13 @@ async def test_a_schedule_process_cannot_read_schedules_even_with_a_bridge(
         caller = await lifetime.enter_async_context(_tool_process(path))
         sdk.register_schedule_process(caller.pid, 3, nominal)
         for wire in (
+            b'{"action":"read_agents"}',
+            b'{"action":"agent_status","target":42}',
+            b'{"action":"agent_last_message","target":42}',
+            b'{"action":"agent_interrupt","target":42,"message":"stop"}',
+            b'{"action":"send","target":42,"operation_key":"k","content":"hi"}',
+            b'{"action":"spawn","model":"m"}',
+            b'{"action":"shell_list"}',
             b'{"action":"read_schedules"}',
             b'{"action":"read_schedule","schedule_id":1}',
         ):

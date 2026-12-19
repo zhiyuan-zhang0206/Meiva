@@ -16,7 +16,8 @@ from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
 
-from langchain_core.messages import BaseMessage, message_to_dict
+from langchain_core.messages import BaseMessage, HumanMessage
+from pydantic import ValidationError
 
 from base.agents.context import HostedContext
 from base.agents.history.timeline_item import TimelineItem
@@ -66,10 +67,12 @@ from services.meiva_harness.protocol import (
     AcceptedFrame,
     AncestorFrame,
     ErrorFrame,
+    HarnessFrame,
     HostedContextFrame,
     InboundPeerFrame,
     InputFrame,
     InterruptFrame,
+    OpeningNote,
     ResultFrame,
     input_uuid,
     parse_harness_frame,
@@ -86,6 +89,7 @@ from services.meiva_harness.record import (
 
 _SQLITE_TIMEOUT_S = 5.0
 _PROCESS_EXIT_TIMEOUT_S = 5.0
+_FRAME_ERROR_DETAIL_CHARS = 2000
 
 
 class HarnessProcessSDK(Protocol):
@@ -551,7 +555,7 @@ class MeivaHarnessDriver:
             attachment_notice=notice,
             label=label,
             open_questions=tuple(questions),
-            opening_notes=tuple(message_to_dict(note) for note in opening_notes),
+            opening_notes=tuple(_opening_note(note) for note in opening_notes),
             hosted_context=_hosted_context_frame(request.hosted_context),
         )
 
@@ -710,7 +714,7 @@ async def _read_harness_frames(
         line = await running.process.stdout.readline()
         if not line:
             return result, failure
-        frame = parse_harness_frame(line)
+        frame = _parse_harness_line(line)
         match frame:
             case AcceptedFrame():
                 running.accepted = True
@@ -718,6 +722,30 @@ async def _read_harness_frames(
                 return None, frame
             case ResultFrame():
                 return frame, None
+
+
+def _parse_harness_line(line: bytes) -> HarnessFrame:
+    try:
+        return parse_harness_frame(line)
+    except ValidationError as exc:
+        detail = str(exc)
+        if len(detail) > _FRAME_ERROR_DETAIL_CHARS:
+            detail = detail[:_FRAME_ERROR_DETAIL_CHARS] + "..."
+        raise HostTurnContractError(f"Meiva harness emitted an invalid frame: {detail}") from exc
+
+
+def _opening_note(message: BaseMessage) -> OpeningNote:
+    if not isinstance(message, HumanMessage):
+        raise TypeError("input opening notes must be human messages")
+    return OpeningNote.model_validate(
+        {
+            "content": message.content,
+            "additional_kwargs": dict(message.additional_kwargs),
+            "response_metadata": dict(message.response_metadata),
+            "name": message.name,
+            "id": message.id,
+        }
+    )
 
 
 def _hosted_context_frame(context: HostedContext | None) -> HostedContextFrame | None:

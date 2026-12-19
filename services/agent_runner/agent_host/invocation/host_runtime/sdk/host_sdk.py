@@ -27,6 +27,7 @@ from base.agents.incarnation.host_sdk import (
     HOST_SDK_REQUEST,
     CompleteBackgroundShell,
     HostSDKRefusal,
+    HostSDKRequest,
     HostSDKResult,
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
@@ -231,7 +232,7 @@ class HostSDKServer:
         self,
         launch: LaunchSession | ScheduleProcess,
         peer: OwnedProcess,
-        request: sdk_routes.CapabilitySDKRequest,
+        request: HostSDKRequest,
     ) -> HostSDKResult | HostSDKRefusal:
         bridge = self._external_bridge
         caller: SdkCaller

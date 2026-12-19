@@ -23,7 +23,7 @@ from base.daemon.schedules.inputs import ScheduleInputs
 
 from base.host.env.harness.convergence import CommandResult
 from base.host.env.harness_binaries import locate_harness_binary, with_harness_path
-from base.lm.harness.claude import SECRET_ENV_NAMES
+from base.host.env.processes import closed_cli_environment
 from base.telemetry.process_logging import init_gateway_process
 from schedules.plans.harness.claude_keepalive import (
     KEEPALIVE_PROMPT,
@@ -102,11 +102,11 @@ def _decide(
     locate: Callable[[Path, Mapping[str, str]], str | None],
     run_command: CommandRunner,
 ) -> KeepaliveDecision:
-    env = {
-        name: value
-        for name, value in with_harness_path(base_env, home=user_home).items()
-        if name not in SECRET_ENV_NAMES
-    }
+    env = closed_cli_environment(
+        "claude_code",
+        parent=base_env,
+        recipe=with_harness_path(base_env, home=user_home),
+    )
     claude = locate(user_home, env)
     if claude is None:
         return decide_without_run("claude_not_found")

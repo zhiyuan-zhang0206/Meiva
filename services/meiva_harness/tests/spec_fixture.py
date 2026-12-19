@@ -100,7 +100,6 @@ def make_launch_spec(
             "MEIVA_HOME": str(home),
             "PATH": os.environ.get("PATH", os.defpath),
             "TZ": "UTC",
-            **({} if host_sdk_socket is None else {"MEIVA_HOST_SDK_SOCKET": str(host_sdk_socket)}),
         },
         "settings": default_settings(llm_override=llm_override),
         "model": MODEL,

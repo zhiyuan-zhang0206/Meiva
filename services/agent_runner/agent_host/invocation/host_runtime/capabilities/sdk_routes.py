@@ -14,31 +14,12 @@ from dataclasses import dataclass
 from functools import partial
 
 from pydantic import BaseModel
-from typing_extensions import TypeIs
 
-from base.agents.incarnation.host_capability_wire import HostCapabilityCall
 from base.agents.incarnation.host_sdk import (
-    AllocateShellSession,
-    AskUser,
-    CloseUserQuestion,
     CompleteBackgroundShell,
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
-    IdentifyCaller,
-    InterruptAgent,
-    ListShellSessions,
-    ReadAgentDirectory,
-    ReadAgentLastMessage,
-    ReadAgentStatus,
-    ReadScheduleDetails,
-    ReadScheduleDirectory,
-    ReadSelfTimeline,
-    ReleaseShellSession,
-    RenewShellSession,
-    RestartSelf,
-    SendToAgent,
-    SetSteps,
     SpawnAgent,
 )
 
@@ -49,35 +30,12 @@ from .user.table import AgentSdkBinding, OperationBinding, SdkBinding, ShellComp
 
 type SdkCaller = AgentCaller | ScheduleProcessCaller | DetachedShellCaller
 
-type CapabilitySDKRequest = (
-    HostCapabilityCall
-    | IdentifyCaller
-    | RestartSelf
-    | ReadSelfTimeline
-    | AllocateShellSession
-    | RenewShellSession
-    | ReleaseShellSession
-    | ListShellSessions
-    | CompleteBackgroundShell
-    | AskUser
-    | CloseUserQuestion
-    | SetSteps
-    | ReadAgentDirectory
-    | ReadAgentLastMessage
-    | ReadAgentStatus
-    | InterruptAgent
-    | ReadScheduleDirectory
-    | ReadScheduleDetails
-    | SendToAgent
-    | SpawnAgent
-)
-
 SDK_BINDINGS: dict[type[BaseModel], OperationBinding] = {
     operation.sdk.request: operation for operation in OPERATIONS if operation.sdk is not None
 }
 
 
-def is_capability_request(request: HostSDKRequest) -> TypeIs[CapabilitySDKRequest]:
+def is_capability_request(request: HostSDKRequest) -> bool:
     return type(request) in SDK_BINDINGS
 
 
@@ -179,7 +137,7 @@ def _admit(
 async def dispatch(
     service: HostCapabilityService | None,
     caller: SdkCaller,
-    request: CapabilitySDKRequest,
+    request: HostSDKRequest,
 ) -> HostSDKResult | HostSDKRefusal:
     binding = _binding_for(request)
     admitted = _admit(binding, service, caller, request)

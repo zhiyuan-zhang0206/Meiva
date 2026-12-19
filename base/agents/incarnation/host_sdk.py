@@ -2,15 +2,13 @@ import socket
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, NoReturn
+from typing import Annotated, ClassVar, Literal, NoReturn
 from uuid import UUID
 
 from pydantic import (
     UUID7,
     AfterValidator,
     AwareDatetime,
-    BaseModel,
-    ConfigDict,
     Field,
     TypeAdapter,
     ValidationError,
@@ -20,6 +18,11 @@ from pydantic import (
 from base.agents.history.live_cursor import LiveCursor
 from base.agents.history.live_timeline import LiveTimelinePage, PriorCursor
 from base.agents.incarnation.host_capability_wire import (
+    HOST_SDK_FRAME_LIMIT,
+    HOST_SDK_READ_LIMIT,
+    MAX_RESTART_LETTER_BYTES,
+    SDK_RESTART_TIMEOUT_SECONDS,
+    SDK_SLOW_TIMEOUT_SECONDS,
     BornAncestor,
     BornChainRead,
     CreateSchedule,
@@ -34,8 +37,12 @@ from base.agents.incarnation.host_capability_wire import (
     ScheduleCallOrdinal,
     ScheduleReadFields,
     ScheduleWritten,
+    SdkWire,
     SearchMemory,
     SendFromSchedule,
+)
+from base.agents.incarnation.host_capability_wire import (
+    RESTART_REQUEST_LIMIT as RESTART_REQUEST_LIMIT,
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import (
@@ -67,12 +74,6 @@ from base.api_contracts.user_delivery import (
 )
 from base.host.env.agent_env import host_sdk_socket_from
 
-MAX_RESTART_LETTER_BYTES = 64 * 1024
-# JSON can escape each UTF-8 byte of a letter as six bytes, plus the request fields.
-RESTART_REQUEST_LIMIT = 512 * 1024
-HOST_SDK_FRAME_LIMIT = RESTART_REQUEST_LIMIT
-HOST_SDK_READ_LIMIT = 4 * 1024 * 1024
-
 
 class HostSDKError(RuntimeError): ...
 
@@ -80,8 +81,8 @@ class HostSDKError(RuntimeError): ...
 class _HostSDKTransportError(HostSDKError): ...
 
 
-class _Wire(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+class _Wire(SdkWire):
+    pass
 
 
 class IdentifyCaller(_Wire):
@@ -104,6 +105,7 @@ type RestartLetter = Annotated[str, AfterValidator(_restart_letter)]
 
 
 class RestartSelf(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_RESTART_TIMEOUT_SECONDS
     action: Literal["self_restart"] = "self_restart"
     message: RestartLetter
     config_overlay: SelfRestartOverlay
@@ -114,6 +116,8 @@ class RestartQueued(_Wire):
 
 
 class ReadSelfTimeline(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["self_timeline"] = "self_timeline"
     before: LiveCursor | None = None
     before_prior_id: PriorCursor | None = None
@@ -126,6 +130,7 @@ class SelfTimelineRead(_Wire):
 
 
 class SpawnAgent(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["spawn"] = "spawn"
     prompt: SpawnPrompt | None = None
     label: SpawnLabel | None = None
@@ -217,6 +222,8 @@ class ReleaseShellSession(_Wire):
 
 
 class ListShellSessions(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["shell_list"] = "shell_list"
 
 
@@ -272,6 +279,8 @@ class BackgroundShellCompleted(_Wire):
 
 
 class ReadAgentDirectory(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["read_agents"] = "read_agents"
     display_to_user: bool | None = None
     query: DirectorySearch = ""
@@ -285,11 +294,14 @@ class ReadAgentStatus(_Wire):
 
 
 class ReadAgentLastMessage(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["agent_last_message"] = "agent_last_message"
     target: UUID7 | LegacyAgentAlias
 
 
 class InterruptAgent(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["agent_interrupt"] = "agent_interrupt"
     target: UUID7 | LegacyAgentAlias
     message: Annotated[str, Field(min_length=1, pattern=r"\S")]
@@ -324,10 +336,14 @@ type HostAgentResult = AgentStatusRead | AgentLastMessageRead | AgentInterruptRe
 
 
 class ReadScheduleDirectory(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["read_schedules"] = "read_schedules"
 
 
 class ReadScheduleDetails(_Wire):
+    sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
+    sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["read_schedule"] = "read_schedule"
     schedule_id: ScheduleCallOrdinal
 
@@ -653,27 +669,8 @@ class HostSDKClient:
         raw = request.model_dump_json().encode() + b"\n"
         if len(raw) > HOST_SDK_FRAME_LIMIT:
             raise HostSDKError("Node host SDK request is too large")
-        read = isinstance(
-            request,
-            (
-                ReadAgentDirectory,
-                ReadScheduleDirectory,
-                ReadScheduleDetails,
-                ReadAgentLastMessage,
-                ListShellSessions,
-                SearchMemory,
-                ReadBornChain,
-                ReadSelfTimeline,
-            ),
-        )
-        slow = (InterruptAgent, SpawnAgent, ManageSchedule)
-        timeout = 20 if read or isinstance(request, slow) else 6
-        if isinstance(request, RestartSelf):
-            timeout = 45
-        if isinstance(request, SearchMemory) and request.deadline_seconds is not None:
-            # The host stops at the deadline; the margin carries its answer back.
-            timeout = request.deadline_seconds + 3
-        limit = HOST_SDK_READ_LIMIT if read else HOST_SDK_FRAME_LIMIT
+        timeout = request.sdk_timeout()
+        limit = request.sdk_read_limit()
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
                 channel.settimeout(timeout)
