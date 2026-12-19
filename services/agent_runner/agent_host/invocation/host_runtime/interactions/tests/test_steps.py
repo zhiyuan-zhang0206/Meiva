@@ -111,7 +111,7 @@ def test_host_steps_clear_and_goal_validation(tmp_path: Path) -> None:
     assert cleared.steps == []
     assert cleared.updated_at is None
     status3, raw3, _ = apply_operator_steps(
-        steps, lambda a: a, agent=_AGENT, body=body, authorize=lambda _t, _s: None
+        steps, lambda a: a, agent=_AGENT, body=body, authorize=lambda _state: None
     )
     assert status3 == 200
     assert AgentStepsSnapshot.model_validate_json(raw3).goal is None
