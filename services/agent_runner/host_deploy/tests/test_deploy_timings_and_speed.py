@@ -491,7 +491,8 @@ def test_update_refuses_browser_plist_without_machine_name_before_any_restart(
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
     assert doc["restarted_services"] == [] and doc["failed_service"] is None
-    assert supervisor.calls == [] and supervisor.status_calls == []
+    assert supervisor.status_calls == []
+    assert [call.action for call in supervisor.calls] == ["remove"]
 
 
 def test_release_marker_only_change_restarts_every_release_service(tmp_path: Path) -> None:
