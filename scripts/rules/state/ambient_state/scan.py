@@ -20,7 +20,7 @@
 #   instance like any other.
 # - `contextvar` — `NAME = ContextVar(...)`.
 # - `host-fact` / `import-time-read` — a value that reads the host (`sys.platform`,
-#   `os.name`, `platform.*`) or the ambient environment (`settings`, `os.environ`,
+#   `os.name`, `platform.*`) or the ambient environment (`os.environ`,
 #   the clock, the filesystem, random ids) while the module imports.
 # - `import-time-call` — a bare call statement at import (`register_x(...)`);
 #   declarative wiring (`app.include_router`, `parser.add_argument`) is exempt.
@@ -186,12 +186,6 @@ def _is_exempt_callee(call: ast.Call, module: Module, callee: str, allow: Ambien
 # ── what a value reads at import time ──────────────────────────────────────
 
 
-def _settings_read(node: ast.Name, module: Module, allow: AmbientAllowlist) -> str | None:
-    origin = module.imports.get(node.id, ("", None))[0]
-    is_cfg = any(origin == cfg or origin.startswith(f"{cfg}.") for cfg in allow.config_modules)
-    return READ if is_cfg else None
-
-
 def _attribute_read(node: ast.Attribute | ast.Name, module: Module) -> str | None:
     full = module.full_name(node)
     if full in _HOST_READS:
@@ -211,9 +205,7 @@ def _call_read(node: ast.Call, module: Module) -> str | None:
 
 # meiva:note
 # The rule an expression node triggers by reading the environment, if any.
-def _read_of(node: ast.AST, module: Module, allow: AmbientAllowlist) -> str | None:
-    if isinstance(node, ast.Name) and node.id in allow.settings_names:
-        return _settings_read(node, module, allow)
+def _read_of(node: ast.AST, module: Module) -> str | None:
     if isinstance(node, ast.Attribute | ast.Name):
         return _attribute_read(node, module)
     return _call_read(node, module) if isinstance(node, ast.Call) else None
@@ -221,14 +213,14 @@ def _read_of(node: ast.AST, module: Module, allow: AmbientAllowlist) -> str | No
 
 # meiva:note
 # `host-fact`, `import-time-read` or None; a host read wins over another read.
-def import_time_read(value: ast.AST, module: Module, allow: AmbientAllowlist) -> str | None:
+def import_time_read(value: ast.AST, module: Module) -> str | None:
     found: str | None = None
     stack = [value]
     while stack:
         node = stack.pop()
         if isinstance(node, ast.Lambda):
             continue
-        rule = _read_of(node, module, allow)
+        rule = _read_of(node, module)
         if rule == HOST:
             return HOST
         found = found or rule
@@ -256,7 +248,7 @@ def _assigned_names(st: ast.Assign | ast.AnnAssign) -> list[str]:
 def _value_rule(
     value: ast.expr, names: list[str], module: Module, mutated: set[str], allow: AmbientAllowlist
 ) -> str | None:
-    read = import_time_read(value, module, allow)
+    read = import_time_read(value, module)
     if read == HOST:
         return HOST
     is_container, empty = container_kind(value)
@@ -264,7 +256,7 @@ def _value_rule(
     if is_container:
         rule = CONTAINER if empty or any(name in mutated for name in names) else None
     elif isinstance(value, ast.Call):
-        reads_itself = _call_read(value, module) or import_time_read(value.func, module, allow)
+        reads_itself = _call_read(value, module) or import_time_read(value.func, module)
         rule = READ if reads_itself else _call_hit(value, module, allow)
     return rule or read
 

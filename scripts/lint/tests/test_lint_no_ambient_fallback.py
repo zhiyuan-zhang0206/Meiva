@@ -306,8 +306,6 @@ def test_check_shallow_split_exempts_test_paths() -> None:
 
 
 def test_check_shallow_split_allows_clean_names() -> None:
-    assert (
-        lcs.check_shallow_split("services/supervision/healthchecks/permissions_helper.py") is None
-    )
+    assert lcs.check_shallow_split("services/desktop/permissions_helper/lifecycle.py") is None
     assert lcs.check_shallow_split("gateway/contracts.py") is None
     assert lcs.check_shallow_split("gateway/core.py") is None

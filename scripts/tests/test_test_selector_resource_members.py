@@ -8,12 +8,12 @@ import pytest
 from scripts.ci import test_impact, test_selector
 
 _READER = "tests/consumer/test_reader.py"
-_PLUGIN = "meiva_builtins/plugins/one"
+_PLUGIN = "meiva_builtins/mcps/one"
 _SOURCE = """from pathlib import Path
 
 def discover():
     paths = []
-    local = Path(__file__).resolve().parents[1] / "meiva_builtins" / "plugins"
+    local = Path(__file__).resolve().parents[1] / "meiva_builtins" / "mcps"
     for root in (local,):
         if not root.is_dir():
             continue
@@ -61,7 +61,7 @@ def test_membership_changes_query_both_base_and_head(tmp_path: Path, change: str
     if change == "rename-in":
         before, after = after, before
     if change == "rename-plugin":
-        after = "meiva_builtins/plugins/two/.mcp.json"
+        after = "meiva_builtins/mcps/two/.mcp.json"
     if change != "add":
         _write(root, before, "{}")
     _git(root, "init", "-q")

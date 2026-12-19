@@ -14,7 +14,7 @@ A baseline key is `path::rule:name`; the name is the assigned name, the callee (
 | `global-rebind` / `foreign-rebind` | a function that rebinds its module's global; an assignment to another first-party module's attribute | injected value |
 | `class-level-container` | a mutable container shared through a class attribute | per-instance state |
 | `hidden-singleton` / `hidden-cache` | a module-level `lru_cache` / `cache` function without / with parameters | injected value, or a reasoned `ALLOWED` entry when it is pure |
-| `import-time-call` / `import-time-read` / `host-fact` | a bare call at import; a read of settings, `os.environ`, the clock or the filesystem; a platform constant | register or read where used; inject a `Platform` |
+| `import-time-call` / `import-time-read` / `host-fact` | a bare call at import; a read of `os.environ`, the clock or the filesystem; a platform constant | register or read where used; inject a `Platform` |
 | `asyncio-task` / `thread` | `asyncio.create_task`, `ensure_future`, `<loop>.create_task`; `threading.Thread(...)` | a service loop |
 
 A new or grown site fails with the rule and the repair, why that rule exists, what the author of

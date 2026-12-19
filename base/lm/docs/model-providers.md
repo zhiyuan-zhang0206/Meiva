@@ -5,8 +5,8 @@
 > static registry (`base/lm/providers/registry.py`) lists them explicitly, and
 > they are the sole source of chat models, builders, API-key declarations,
 > effort vocabularies, vision fallbacks, stop vocabularies, and current prices.
-> They replace the former `meiva_builtins/plugins/lm_*` plugins: there is no
-> discovery, enable switch or manifest for providers.
+> They replace the former `lm_*` plugin providers: there is no discovery,
+> enable switch or manifest for providers.
 
 ## Constraint: a provider adds access, never routing
 
