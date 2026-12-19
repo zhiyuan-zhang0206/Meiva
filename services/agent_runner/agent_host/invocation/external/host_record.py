@@ -12,11 +12,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
-    AGY_BACKGROUND_TURN,
     AgyBackgroundRecord,
     read_agy_background_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
+    AGY_BACKGROUND_TURN,
     AgyHostRecord,
     prove_agy_host_turn,
     read_agy_reply_blocks,

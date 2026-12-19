@@ -13,14 +13,12 @@ from base.lm.harness.session.evidence.record import jsonl_rows
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 from .agy_record import (
+    AGY_BACKGROUND_TURN,
     AgyHostRecordError,
     agy_host_record_path,
     agy_row_role,
     read_agy_record_span,
 )
-
-# The turn id a result of Antigravity's own turn carries; a host turn's is `agy:<step>`.
-AGY_BACKGROUND_TURN = "agy-background:"
 
 
 def _omit_unset_mode(value: object) -> bool:
