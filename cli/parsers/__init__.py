@@ -34,7 +34,6 @@ from cli.parsers.host import add_host_lifecycle_parsers
 from cli.parsers.logs import add_logs_parser
 from cli.parsers.management import add_schedules_parser
 from cli.parsers.permissions import add_permissions_parser
-from cli.parsers.pty import add_pty_parser
 
 __all__ = ["build_parser", "command_options", "node_connection", "parse_args"]
 
@@ -50,7 +49,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     add_host_lifecycle_parsers(sub)
-    add_pty_parser(sub)
     add_harness_parser(sub)
     add_firewall_parser(sub)
     add_permissions_parser(sub)

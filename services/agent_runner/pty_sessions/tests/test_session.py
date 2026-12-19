@@ -329,7 +329,7 @@ def test_a_failed_callback_and_a_failed_close_keep_the_first_failure_and_log_the
     session._log_fd = transcript
 
 
-def test_closure_error_releases_the_allocation_fence(live_session: MakeSession) -> None:
+def test_closure_error_clears_the_closing_state(live_session: MakeSession) -> None:
     session = live_session("meiva-test-closure-error", 1024)
     control = FakeProcessControl(groups={session.pid: session.pid, os.getpid(): os.getpgrp()})
     control.refuse(session.pid, PermissionError("group signal denied"))
@@ -403,7 +403,7 @@ def test_a_session_transcript_is_opened_in_the_logs_of_the_service_home(tmp_path
     )
     service._loop = cast(asyncio.AbstractEventLoop, MagicMock())
 
-    created = service._spawn("meiva-test-home-1", str(tmp_path), dict(os.environ), None, None)
+    created = service._spawn("meiva-test-home-1", str(tmp_path), dict(os.environ), None)
     try:
         assert (served_home / "logs" / "meiva-test-home-1.out.log").is_file()
         assert not (meiva_home() / "logs" / "meiva-test-home-1.out.log").exists()

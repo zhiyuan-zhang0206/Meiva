@@ -19,7 +19,6 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeGuard
 
 from base.host.boundary.fields import (
     int_field,
@@ -90,7 +89,6 @@ class SessionInfo:
     cmd: str
     cwd: str
     started_at: float
-    generation: str | None
     initial_command: str | None = None
 
     def record(self) -> SessionRecord:
@@ -101,7 +99,6 @@ class SessionInfo:
             self.cwd,
             self.started_at,
             self.starttime,
-            self.generation,
         )
 
 
@@ -223,12 +220,6 @@ def _survivor_pids(data: Mapping[str, object]) -> tuple[int, ...]:
     return tuple(_pid(pid) for pid in survivors)
 
 
-def _is_int_list(value: object) -> TypeGuard[list[int]]:
-    return is_object_list(value) and all(
-        not isinstance(item, bool) and isinstance(item, int) for item in value
-    )
-
-
 def _pid(value: object) -> int:
     if not isinstance(value, int):
         raise TypeError(f"survivor pid is {type(value).__name__}, not int")
@@ -244,7 +235,7 @@ def _float_field(row: Mapping[str, object], key: str) -> float:
 
 # meiva:note
 # One row of a `list` answer. The service writes every key of `SessionInfo`; the nullable ones
-# (`starttime`, `generation`) are present as null, `initial_command` only when it was asked for.
+# (`starttime`) are present as null, `initial_command` only when it was asked for.
 def _session_info(row: object) -> SessionInfo:
     if not is_object_dict(row):
         raise TypeError("a listed session is not an object")
@@ -256,7 +247,6 @@ def _session_info(row: object) -> SessionInfo:
         cmd=str_field(row, "cmd"),
         cwd=str_field(row, "cwd"),
         started_at=_float_field(row, "started_at"),
-        generation=typed_optional_str_field(row, "generation"),
         initial_command=typed_optional_str_field(row, "initial_command"),
     )
 
@@ -269,14 +259,14 @@ def has_session(name: str, *, socket_path: Path) -> bool:
 
 
 # meiva:note
-# The service mints one generation id per process and reports it on ping; a restarted service always answers a different one. An absent service still answers queries as 'no sessions', so a consumer that acts on absence reads the generation first and treats None as unknown.
-# meiva:link base/sessions/pty/docs/pty_sessions/host-generation.md
-def host_generation(*, socket_path: Path) -> str | None:
+# An absent service still answers queries as 'no sessions', so a consumer that acts on absence
+# probes the service itself; only a service that is not listening answers unavailable.
+def service_available(*, socket_path: Path) -> bool:
     try:
-        gen = request("ping", socket_path=socket_path).get("host_generation")
-        return gen if isinstance(gen, str) else None
+        _ = request("ping", socket_path=socket_path)
     except ServiceDownError:
-        return None
+        return False
+    return True
 
 
 def list_sessions(
@@ -318,24 +308,6 @@ def create_session(
             "created"
         ]
     )
-
-
-# meiva:note
-# The terminal lifecycle writes its durable cutoff before it asks the service to
-# close PTYs. This call is the closure acknowledgement: unavailable transport is
-# unknown closure, so it propagates and the caller retains the TTL evidence for a
-# later retry rather than treating a missing socket as proof of absence.
-def fence_agent_shells(agent_id: int, before_session_index: int, *, socket_path: Path) -> list[int]:
-    data = request(
-        "fence_agent_shells",
-        socket_path=socket_path,
-        agent_id=agent_id,
-        before_session_index=before_session_index,
-    )
-    killed = data.get("killed")
-    if not _is_int_list(killed):
-        raise TypeError("fence_agent_shells killed is missing or not a list of integers")
-    return killed
 
 
 def send(name: str, data: bytes, *, socket_path: Path) -> None:

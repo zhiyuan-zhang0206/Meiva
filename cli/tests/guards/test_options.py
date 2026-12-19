@@ -21,7 +21,7 @@ class _Unbound:
 # meiva:note
 # A handler that declares an option its parser never produced raises before it acts: the mismatch
 # is a programming error, not a usage error.
-@pytest.mark.parametrize("argv", [["pty", "status"], ["firewall", "status"]])
+@pytest.mark.parametrize("argv", [["logs", "rotate"], ["firewall", "status"]])
 def test_a_handler_the_namespace_does_not_fit_raises(argv: list[str], unit_home: Path) -> None:
     def _fake(args: argparse.Namespace) -> int:
         return options(args, _Unbound).absent.count("x")

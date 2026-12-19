@@ -10,10 +10,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-import random
 import sys
 import time
-import uuid
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -94,9 +92,7 @@ def _run(run: Path, home: Path) -> int:
         process_control=SYSTEM_PROCESS_CONTROL,
         timers=SYSTEM_TIMERS,
         pid=os.getpid(),
-        host_generation=uuid.uuid4().hex,
         now=time.time,
-        rng=random.Random(),  # noqa: S311
     )
     ledger.sweep(
         ledger_path(run),

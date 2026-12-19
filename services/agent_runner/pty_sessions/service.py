@@ -6,8 +6,8 @@
 # agent and schedule processes, and is stopped and started with the
 # rest of the roster. A session therefore outlives an agent, an agent host or a
 # gateway restarting; it ends with its shell, a `kill`, a `close_all`, or this
-# service stopping. No database, no plugin: the allocation freeze is a file marker
-# and the ledger a file (`ledger`).
+# service stopping. No database, no plugin: the live session table is in memory
+# and the crash-sweep ledger is a file (`ledger`).
 #
 # One event loop does the I/O: it accepts requests, reads every master and feeds
 # its session's screen, ring and transcript, and ends sessions. Everything that can
@@ -16,15 +16,13 @@
 # them: the ownership probe times out at three seconds.
 #
 # Requests are `{"id", "method", ...}`. Methods: `ping`, `has`, `list`, `new`,
-# `send`, `capture`, `resize`, `kill`, `close_all`, `fence_agent_shells`.
+# `send`, `capture`, `resize`, `kill`, `close_all`.
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import datetime as dt
 import os
-import random
 import re
 import signal
 import threading
@@ -36,7 +34,6 @@ from typing import TypeGuard
 import psutil
 
 from base.clock import Timers
-from base.clock.ids import new_uuid
 from base.host.env.registry import session_credential_keys
 from base.log import logger
 from base.native_process.kernel_identity import pid_starttime_ticks
@@ -44,8 +41,7 @@ from base.native_process.os_platform import is_macos
 from base.native_process.ownership import stable_create_time
 from base.native_process.process_control import ProcessControl
 from base.paths import logs_dir, run_dir
-from base.sessions.pty import closure, process_groups, protocol, terminal_fence
-from base.sessions.pty.allocation_freeze import PtyAllocationFreeze, state_path
+from base.sessions.pty import closure, process_groups, protocol
 from base.sessions.pty.paths import (
     CAPTURE_MAX_LINES,
     DEFAULT_COLS,
@@ -60,7 +56,6 @@ from services.agent_runner.pty_sessions import ledger, session
 # Session names ride the transcript filename; keep the conservative slug shape
 # meiva/shell/sessions.py enforces for its names.
 _NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
-_AGENT_SHELL_RE = re.compile(r"meiva-agent-(\d+)-shell-(\d+)(?:-.+)?$")
 
 # Reading one request must not hold a connection forever.
 _REQUEST_READ_TIMEOUT_S = 30.0
@@ -161,8 +156,6 @@ class PtyService:
         timers: Timers,
         now: Callable[[], float],
         pid: int,
-        host_generation: str = "",
-        rng: random.Random | None = None,
     ) -> None:
         self._home = home
         self._base_environ = base_environ
@@ -172,18 +165,8 @@ class PtyService:
         self._now = now
         self._sessions: dict[str, session.PtySession] = {}
         self._lock = threading.Lock()
+        self._allocation_lock = threading.Lock()
         self._closing = False
-        self._host_generation = host_generation
-        self._freeze: PtyAllocationFreeze = PtyAllocationFreeze(status="inactive")
-        self._freeze_lock = threading.Lock()
-        # meiva:note
-        # An agent terminal transition owns a monotonically increasing session-index
-        # cutoff. It is restored before this service accepts allocations: a request
-        # held outside the old daemon can arrive after this generation starts.
-        terminal_fences = terminal_fence.read(home)
-        self._agent_shell_cutoffs = terminal_fences.cutoffs
-        self._terminal_fence_error = terminal_fences.error
-        self._rng = rng
         # Set once `serve` runs: the loop and its task group, and the stop request.
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: asyncio.TaskGroup | None = None
@@ -199,10 +182,6 @@ class PtyService:
             "resize": self._resize,
             "kill": self._kill,
             "close_all": self._close_all,
-            "fence_agent_shells": self._fence_agent_shells,
-            "freeze": self._freeze_op,
-            "resume": self._resume_op,
-            "freeze_status": self._freeze_status,
         }
 
     # -- table ---------------------------------------------------------------
@@ -242,7 +221,7 @@ class PtyService:
 
     def _ping(self, req: dict[str, object]) -> dict[str, object]:
         del req
-        return {"pid": self._pid, "host_generation": self._host_generation}
+        return {"pid": self._pid}
 
     def _has(self, req: dict[str, object]) -> dict[str, object]:
         return {"alive": self._live(_text(req, "name")) is not None}
@@ -265,137 +244,12 @@ class PtyService:
                 "cmd": s.record.cmd,
                 "cwd": s.record.cwd,
                 "started_at": s.record.started_at,
-                "generation": s.record.generation,
                 **({"initial_command": s.initial_command} if include_command else {}),
             }
             for s in candidates
             if not s.dead and s.pid_matches()
         ]
         return {"sessions": rows}
-
-    def _freeze_status(self, req: dict[str, object]) -> dict[str, object]:
-        del req
-        with self._freeze_lock:
-            return self._freeze_to_dict(self._freeze)
-
-    def _freeze_to_dict(self, freeze: PtyAllocationFreeze) -> dict[str, object]:
-        return {
-            "status": freeze.status,
-            "generation": freeze.generation,
-            "holder": freeze.holder,
-            "reason": freeze.reason,
-            "created_at": freeze.created_at.isoformat() if freeze.created_at else None,
-            "error": freeze.error,
-        }
-
-    def _freeze_op(self, req: dict[str, object]) -> dict[str, object]:
-        holder = _text(req, "holder")
-        reason = _text(req, "reason")
-        with self._freeze_lock:
-            if self._freeze.status == "frozen":
-                raise RequestError(
-                    protocol.ERROR,
-                    f"generation {self._freeze.generation!r} held by {self._freeze.holder!r} is already active",
-                )
-            if self._rng is None:
-                raise RequestError(protocol.ERROR, "PtyService requires rng for freeze operations")
-            self._freeze = PtyAllocationFreeze(
-                status="frozen",
-                generation=str(new_uuid(self._rng)),
-                holder=holder,
-                reason=reason,
-                created_at=dt.datetime.fromtimestamp(self._now(), tz=dt.UTC),
-            )
-            return self._freeze_to_dict(self._freeze)
-
-    def _resume_op(self, req: dict[str, object]) -> dict[str, object]:
-        generation = _text(req, "generation")
-        with self._freeze_lock:
-            if self._freeze.status != "frozen" or self._freeze.generation != generation:
-                return {"resumed": False}
-            self._freeze = PtyAllocationFreeze(
-                status="inactive",
-                generation=self._freeze.generation,
-                holder=self._freeze.holder,
-                reason=self._freeze.reason,
-                created_at=self._freeze.created_at,
-            )
-            return {"resumed": True}
-
-    @staticmethod
-    def _agent_shell_id(name: str, agent_id: int) -> int | None:
-        match = _AGENT_SHELL_RE.fullmatch(name)
-        if match is None or int(match.group(1)) != agent_id:
-            return None
-        return int(match.group(2))
-
-    # meiva:note
-    # The terminal cutoff is durable rather than transaction-local: a lost
-    # acknowledgement can let the owner resurrect before a delayed request
-    # reaches a later PTY service generation. Callers hold `_freeze_lock`.
-    def _assert_above_terminal_cutoffs(self, name: str) -> None:
-        match = _AGENT_SHELL_RE.fullmatch(name)
-        if match is None:
-            return
-        if self._terminal_fence_error is not None:
-            raise RequestError(
-                protocol.ERROR,
-                f"pty allocation refused: {self._terminal_fence_error}",
-            )
-        agent_id, session_id = (int(value) for value in match.group(1, 2))
-        cutoff = self._agent_shell_cutoffs.get(agent_id, 0)
-        if session_id < cutoff:
-            raise RequestError(
-                protocol.ERROR,
-                "pty allocation refused: agent shell "
-                f"{agent_id}/{session_id} is below terminal cutoff {cutoff}",
-            )
-
-    # meiva:note
-    # A malformed persisted allocation-freeze marker overrides the in-memory
-    # state so operators must repair the durable evidence before a new fork.
-    def _effective_freeze(self) -> PtyAllocationFreeze:
-        freeze = self._freeze
-        if not state_path(self._home).exists():
-            return freeze
-        from base.sessions.pty import allocation_freeze
-
-        disk_freeze = allocation_freeze.read(home=self._home)
-        return disk_freeze if disk_freeze.status == "invalid" else freeze
-
-    # meiva:note
-    # `_new` and this method share `_freeze_lock`. Thus the acknowledgement
-    # means either an in-flight old allocation was registered and selected for
-    # closure, or every later old allocation will see the cutoff and be refused.
-    def _fence_agent_shells(self, req: dict[str, object]) -> dict[str, object]:
-        agent_id = _count(req, "agent_id", 0, low=1, high=(1 << 63) - 1)
-        cutoff = _count(req, "before_session_index", 0, low=0, high=(1 << 63) - 1)
-        with self._freeze_lock:
-            try:
-                active_cutoff = terminal_fence.record(self._home, agent_id, cutoff)
-            except terminal_fence.TerminalFenceStateError as exc:
-                raise RequestError(protocol.ERROR, str(exc)) from exc
-            self._agent_shell_cutoffs[agent_id] = active_cutoff
-            self._terminal_fence_error = None
-            with self._lock:
-                targets = sorted(
-                    (session_id, name)
-                    for name in self._sessions
-                    if (session_id := self._agent_shell_id(name, agent_id)) is not None
-                    and session_id < active_cutoff
-                )
-        failed: list[int] = []
-        for session_id, name in targets:
-            try:
-                self._kill({"name": name, "graceful": False})
-            except RequestError:
-                failed.append(session_id)
-        if failed:
-            raise RequestError(
-                protocol.ERROR,
-                f"failed to close fenced shell session(s) {failed} of agent {agent_id}",
-            )
-        return {"killed": [session_id for session_id, _name in targets]}
 
     def _new(self, req: dict[str, object]) -> dict[str, object]:
         name = _text(req, "name")
@@ -410,44 +264,18 @@ class PtyService:
         if cmd is not None and not isinstance(cmd, str):
             raise RequestError(protocol.BAD_REQUEST, "cmd must be a string")
         env = child_env(req.get("env", {}), base_environ=self._base_environ)
-        with self._freeze_lock:
-            self._assert_above_terminal_cutoffs(name)
-            freeze = self._effective_freeze()
+        with self._allocation_lock:
             existing = self._live(name)
             if existing is not None:
-                if (
-                    freeze.status != "frozen"
-                    and freeze.generation is not None
-                    and existing.record.generation != freeze.generation
-                ):
-                    raise RequestError(
-                        protocol.ERROR,
-                        f"pty session {name} belongs to a prior generation; reap it before "
-                        "rebuilding desired state",
-                    )
-                # Already exists = idempotent no-op, including while frozen. A
-                # freeze protects absent -> live allocation, never use of an
-                # existing session.
+                # Already exists = idempotent no-op.
                 return {"pid": existing.pid, "created": False}
             if self._closing:
                 raise RequestError(protocol.ERROR, "pty allocation refused: sessions are closing")
-            if freeze.status == "frozen":
-                raise RequestError(
-                    protocol.ERROR,
-                    "pty allocation refused: host allocation is frozen by "
-                    f"{freeze.holder!r} (generation {freeze.generation!r}): {freeze.reason}",
-                )
-            if freeze.status == "invalid":
-                raise RequestError(
-                    protocol.ERROR,
-                    f"pty allocation refused: host freeze marker is invalid "
-                    f"({freeze.error}); repair it before allocating new sessions",
-                )
-            created = self._spawn(name, cwd, env, cmd, freeze.generation)
+            created = self._spawn(name, cwd, env, cmd)
         return {"pid": created.pid, "created": True}
 
     def _spawn(
-        self, name: str, cwd: str, env: dict[str, str], cmd: str | None, generation: str | None
+        self, name: str, cwd: str, env: dict[str, str], cmd: str | None
     ) -> session.PtySession:
         cols, rows = DEFAULT_COLS, DEFAULT_ROWS
         try:
@@ -465,7 +293,7 @@ class PtyService:
                 None if create_time == session.DEAD_CHILD_SENTINEL else pid_starttime_ticks(pid)
             )
             record = SessionRecord(
-                pid, create_time, session.SHELL_COMMAND, cwd, self._now(), starttime, generation
+                pid, create_time, session.SHELL_COMMAND, cwd, self._now(), starttime
             )
             created = session.PtySession(
                 name,

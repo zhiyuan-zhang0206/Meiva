@@ -49,10 +49,7 @@ class SessionRecord:
     `pid` + `starttime` are the liveness key on Linux; `create_time` is the
     fallback where `/proc` is unavailable. A matching process
     start-time defeats pid recycling. `cmd` / `cwd` / `started_at` are diagnostic
-    provenance. `generation` is the admitting allocation/runtime generation:
-    PTYs use their allocation, admitted agent records their runtime incarnation.
-    It is a derived observation, not permission to claim work or signal a PID.
-    Other service records leave it null.
+    provenance.
     """
 
     pid: int
@@ -61,7 +58,6 @@ class SessionRecord:
     cwd: str
     started_at: float
     starttime: int | None = None
-    generation: str | None = None
     control_mode: str | None = None
     # The session's process group at spawn (the reparent helper's
     # setsid pgid). The durable ownership proof for a leader that already died:
@@ -91,10 +87,6 @@ class SessionRecord:
             cwd=str(record.get("cwd", "")),
             started_at=_float_of(record.get("started_at", 0.0)),
             starttime=None if starttime is None else _int_of(starttime),
-            # meiva:note
-            # An empty generation is not a generation: `typed_optional_str_field` reads a wrong type
-            # as an error, and this `or None` keeps the older "`""` means none recorded" reading.
-            generation=typed_optional_str_field(record, "generation") or None,
             control_mode=typed_optional_str_field(record, "control_mode"),
             pgid=typed_optional_int_field(record, "pgid"),
         )

@@ -4,7 +4,7 @@ shells and watchers, a thin mapping over the pty-sessions service client.
 Observable behavior runs against a real service (the `pty_service` fixture: a
 subprocess under the test's home, real `bash -l -i` shells on real ptys): create,
 idempotent create, typing, key presses, capture, kill verdicts, listing, launch
-epochs, generations, the transcript path, and that the creator's environment
+epochs, the transcript path, and that the creator's environment
 travels in the request body rather than on an argv. The mapping of failures runs
 without a healthy service: a home with no service (queries read as empty, `kill` is
 a noop, mutating calls fail) and a wedged endpoint that accepts a connection and
@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import contextlib
 import inspect
-import re
 import socket
 import threading
 from collections.abc import Generator
@@ -26,19 +25,14 @@ import pytest
 
 import base.sessions.backend as sb
 from base.clock import SYSTEM_TIMERS
-from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
-from base.host.atomic_io import SYSTEM_FS, AtomicWriter
 from base.host.env.registry import process_environment
-from base.paths import meiva_home
 from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.backend import PosixProcSessionBackend, PtySessionBackend
 from base.sessions.env_forwarding import forward_env_dict
 from base.sessions.helperproc import HelperSettings
 from base.sessions.protocol import SessionBackend
-from base.sessions.pty import allocation_freeze, client, terminal_fence
+from base.sessions.pty import client
 from base.sessions.pty.client import PtyClientConfig
-from base.sessions.pty.tests.fence_error_service import fence_error_service
 from base.sessions.pty.tests.job_wait import wait_for_job
 from base.sessions.pty.tests.pty_service import PtyServiceProcess, service_socket
 from base.sessions.pty.tests.pty_service import pty_service as pty_service
@@ -100,6 +94,7 @@ def _wedged_service() -> Generator[None]:
 
 @pytest.mark.usefixtures("pty_service")
 def test_has_session_tracks_liveness(unit_home: Path) -> None:
+    assert _backend(unit_home).service_available() is True
     assert _backend(unit_home).has_session(_NAME) is False
     _new(_NAME, unit_home, home=unit_home)
     assert _backend(unit_home).has_session(_NAME) is True
@@ -287,7 +282,7 @@ def test_kill_session_with_verdict_reports_whether_work_was_cut_short(unit_home:
 
 
 # ---------------------------------------------------------------------------
-# list_sessions / launch epochs / generation / transcript path
+# list_sessions / launch epochs / transcript path
 # ---------------------------------------------------------------------------
 
 
@@ -320,27 +315,6 @@ def test_started_ats_answers_every_name_from_the_service_epochs(unit_home: Path)
     assert _backend(unit_home).session_started_at("meiva-agent-1-shell-1") == info.started_at
     assert _backend(unit_home).session_started_at("meiva-agent-1-shell-9") is None
     assert _backend(unit_home).session_started_ats([]) == {}
-
-
-@pytest.mark.usefixtures("pty_service")
-def test_session_generation_is_the_one_the_session_was_admitted_under(unit_home: Path) -> None:
-    _new("meiva-agent-1-shell-1", unit_home, home=unit_home)
-    assert _backend(unit_home).session_generation("meiva-agent-1-shell-1") is None
-    frozen = allocation_freeze.freeze(
-        holder="operator",
-        reason="generation flip",
-        writer=AtomicWriter(SYSTEM_FS),
-        home=meiva_home(),
-        clock=system_clock(),
-        rng=seeded_rng(),
-    )
-    assert frozen.generation is not None
-    assert allocation_freeze.resume(
-        frozen.generation, writer=AtomicWriter(SYSTEM_FS), home=meiva_home()
-    )
-    _new("meiva-agent-1-shell-2", unit_home, home=unit_home)
-    assert _backend(unit_home).session_generation("meiva-agent-1-shell-2") == frozen.generation
-    assert _backend(unit_home).session_generation("meiva-agent-1-shell-9") is None
 
 
 @pytest.mark.usefixtures("pty_service")
@@ -379,27 +353,6 @@ def test_new_session_refused_by_the_service_returns_false_and_warns(
     assert client.list_sessions(socket_path=service_socket()) == []
 
 
-@pytest.mark.usefixtures("pty_service")
-def test_new_session_under_an_allocation_freeze_returns_false_and_warns(
-    unit_home: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    frozen = allocation_freeze.freeze(
-        holder="operator",
-        reason="cleanup",
-        writer=AtomicWriter(SYSTEM_FS),
-        home=meiva_home(),
-        clock=system_clock(),
-        rng=seeded_rng(),
-    )
-    assert frozen.generation is not None
-    assert _backend(unit_home).new_session("s", "", unit_home, env={}) is False
-    assert "allocation refused" in caplog.text
-    assert allocation_freeze.resume(
-        frozen.generation, writer=AtomicWriter(SYSTEM_FS), home=meiva_home()
-    )
-    assert _backend(unit_home).new_session("s", "", unit_home, env={}) is True
-
-
 def test_a_home_without_a_service_holds_no_sessions(
     unit_home: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -408,12 +361,12 @@ def test_a_home_without_a_service_holds_no_sessions(
     backend = PtySessionBackend(
         config=PtyClientConfig(connect_wait_s=0.0, socket_path=service_socket()), home=unit_home
     )
+    assert backend.service_available() is False
     assert backend.has_session(_NAME) is False
     assert backend.list_sessions() == []
     assert backend.list_sessions(prefix="meiva-agent-1") == []
     assert backend.session_started_ats([_NAME]) == {_NAME: None}
     assert backend.session_started_at(_NAME) is None
-    assert backend.session_generation(_NAME) is None
     assert backend.kill_session(_NAME) == (True, "noop")
     assert backend.kill_session_with_verdict(_NAME, graceful=True) == (True, "noop", False)
 
@@ -434,6 +387,8 @@ def test_a_service_that_does_not_answer_fails_loudly_not_as_empty(
     is NOT confirmed (and counts as interrupting), creation fails, typing raises."""
     backend = _backend(unit_home)
     with _wedged_service():
+        with pytest.raises(client.ServiceUnavailableError):
+            backend.service_available()
         assert backend.kill_session(_NAME) == (False, "forced")
         assert backend.kill_session(_NAME, graceful=True) == (False, "graceful")
         assert backend.kill_session_with_verdict(_NAME) == (False, "forced", True)
@@ -446,25 +401,6 @@ def test_a_service_that_does_not_answer_fails_loudly_not_as_empty(
             backend.send(_NAME, "echo x")
         with pytest.raises(RuntimeError, match=rf"pty capture {_NAME!r} failed"):
             backend.capture_pane(_NAME)
-
-
-@pytest.mark.parametrize(
-    "error",
-    [
-        "unknown method 'fence_agent_shells'",
-        "unknown_method: fence_agent_shells",
-        "unknown method 'kill'",
-        "fence failed",
-    ],
-)
-def test_any_other_fence_refusal_propagates(unit_home: Path, error: str) -> None:
-    with (
-        fence_error_service(error) as calls,
-        pytest.raises(client.ServiceError, match=re.escape(error)),
-    ):
-        _backend(unit_home).fence_agent_shells(7, 10)
-    assert calls == ["fence_agent_shells"]
-    assert terminal_fence.read(unit_home).cutoffs == {7: 10}
 
 
 # ---------------------------------------------------------------------------

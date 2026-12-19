@@ -401,11 +401,5 @@ class HelperProcSessionBackend(SessionBackend):
     def session_started_ats(self, names: list[str]) -> dict[str, float | None]:
         return {name: self.session_started_at(name) for name in names}
 
-    def session_generation(self, name: str) -> str | None:
-        record = _read_record(name, self._home)
-        if record is None or not record_is_live(record, read=self._process_reader):
-            return None
-        return record.generation
-
     def session_log_path(self, name: str) -> Path | None:
         return session_log_path(name, home=self._home)

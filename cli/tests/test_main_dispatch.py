@@ -31,7 +31,6 @@ from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.parsers import build_parser
 from cli.parsers import firewall as _firewall
 from cli.parsers import logs as _logs
-from cli.parsers import pty as _pty
 from cli.startup.entry_plan import LAUNCHER_PROFILE_ENV_KEY
 
 
@@ -122,9 +121,6 @@ def test_import_defers_cli_logging_until_dispatch(tmp_path: Path) -> None:
 # Each top-level (and nested) meiva sub-command maps to a _h_* handler defined
 # in its owning settings-free parser module.
 _HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
-    (["pty", "freeze", "--holder", "operator", "--reason", "cleanup"], _pty, "_h_pty_freeze"),
-    (["pty", "status"], _pty, "_h_pty_status"),
-    (["pty", "resume", "generation"], _pty, "_h_pty_resume"),
     (["firewall", "status"], _firewall, "_h_firewall_status"),
     (["firewall", "sync"], _firewall, "_h_firewall_sync"),
     (["skill", "scan", "x"], _skill, "_h_skill_scan"),
@@ -284,7 +280,7 @@ def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime(
         homes.append(args.runtime.home)
         return 0
 
-    args = _main.parse_command_args(["pty", "status"])
+    args = _main.parse_command_args(["logs", "rotate"])
     args.func = _fake
     assert _main.dispatch_parsed(args, declared=declared) == 0
 
@@ -307,7 +303,7 @@ def test_settings_load_failure_prints_env_template(
     def _boom(_args: argparse.Namespace) -> int:
         raise err
 
-    args = _main.parse_command_args(["pty", "status"])
+    args = _main.parse_command_args(["logs", "rotate"])
     args.func = _boom
     rc = _main.dispatch_parsed(args, declared=tmp_path)
     captured = capsys.readouterr()
@@ -330,8 +326,9 @@ def test_foreign_checkout_is_admitted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _owned_home(tmp_path, monkeypatch)
-    assert _main.main(["pty", "status"]) == 0
+    home = _owned_home(tmp_path, monkeypatch)
+    (home / "logs").mkdir()
+    assert _main.main(["logs", "rotate", "--dry-run"]) == 0
 
 
 @pytest.mark.parametrize("flag", ["--help", "-h"])

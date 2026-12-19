@@ -4,7 +4,6 @@
     "test_cli_groups.py",
     "test_logs_rotate.py",
     "test_main_dispatch.py",
-    "test_pty_commands.py",
 ]
 "base.paths.tests.homes" = ["."]
 "meiva.tests.fixtures.sdk" = [
@@ -15,5 +14,4 @@
     "test_cli_groups.py",
     "test_logs_rotate.py",
     "test_main_dispatch.py",
-    "test_pty_commands.py",
 ]

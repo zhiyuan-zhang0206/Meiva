@@ -69,7 +69,7 @@ def _helper_socket_server(
             thread.join(timeout=5)
 
 
-def _current_process_record(*, generation: str | None = None) -> SessionRecord:
+def _current_process_record() -> SessionRecord:
     process = psutil.Process()
     return SessionRecord(
         pid=process.pid,
@@ -78,7 +78,6 @@ def _current_process_record(*, generation: str | None = None) -> SessionRecord:
         cwd="/test",
         started_at=123.0,
         starttime=pid_starttime_ticks(process.pid),
-        generation=generation,
     )
 
 
@@ -242,9 +241,9 @@ def test_spawn_failure_is_loud_and_has_no_fallback(
         ).new_session("meiva-service", "echo nope", unit_home, env={})
 
 
-def test_record_registry_drives_list_timestamps_and_generation(unit_home: Path) -> None:
+def test_record_registry_drives_list_timestamps_and_log_path(unit_home: Path) -> None:
     sessions = unit_home / "run" / "sessions"
-    live = _current_process_record(generation="generation-1")
+    live = _current_process_record()
     dead = SessionRecord(
         pid=999_999_999,
         create_time=-1.0,
@@ -268,7 +267,6 @@ def test_record_registry_drives_list_timestamps_and_generation(unit_home: Path) 
         "meiva-live": 123.0,
         "missing": None,
     }
-    assert backend.session_generation("meiva-live") == "generation-1"
     assert backend.session_log_path("meiva-live") == unit_home / "logs" / "meiva-live.out.log"
 
 

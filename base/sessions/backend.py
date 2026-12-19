@@ -17,7 +17,7 @@ from base.sessions.helperproc import (
     read_process_table,
 )
 from base.sessions.protocol import SessionBackend
-from base.sessions.pty import client, terminal_fence
+from base.sessions.pty import client
 from base.sessions.pty.keys import keys_to_bytes
 from base.sessions.pty.paths import service_socket_path
 from base.sessions.record import SessionRecord
@@ -141,19 +141,11 @@ class PtySessionBackend(SessionBackend):
             return False
         return True
 
-    # meiva:note
-    # The terminal lifecycle path asks the PTY service to retain an agent-local cutoff before it
-    # deletes TTL rows. Unlike a list followed by individual kills, this acknowledgement also
-    # fences a delayed `new` whose client already timed out.
-    def fence_agent_shells(self, agent_id: int, before_session_index: int) -> list[int]:
-        _ = terminal_fence.record(self._home, agent_id, before_session_index)
-        return client.fence_agent_shells(agent_id, before_session_index, socket_path=self._socket)
-
     def service_available(self) -> bool:
         # meiva:note
-        # The generation probe is the one question an absent service answers differently: `list` and `has` report an absent service as "no sessions", so a caller that read those would admit nothing and still call the service healthy. A live service always reports a generation.
+        # A ping is the one question an absent service answers differently: `list` and `has` report an absent service as "no sessions", so a caller that read those would admit nothing and still call the service healthy. A live service answers ping.
         # meiva:link base/sessions/docs/session-backend.md
-        return client.host_generation(socket_path=self._config.socket_path) is not None
+        return client.service_available(socket_path=self._config.socket_path)
 
     def send(self, name: str, text: str) -> None:
         self._call("send", name, client.send, name, text.encode(), socket_path=self._socket)
@@ -228,16 +220,6 @@ class PtySessionBackend(SessionBackend):
             info.name: info.started_at for info in client.list_sessions(socket_path=self._socket)
         }
         return {name: started.get(name) for name in names}
-
-    def session_generation(self, name: str) -> str | None:
-        for info in client.list_sessions(name, socket_path=self._socket):
-            if info.name == name:
-                return info.generation
-        return None
-
-    # meiva:link base/sessions/docs/host-generation.md
-    def host_generation(self) -> str | None:
-        return client.host_generation(socket_path=self._socket)
 
     def session_log_path(self, name: str) -> Path | None:
         return logs_path(self._home) / f"{name}.out.log"

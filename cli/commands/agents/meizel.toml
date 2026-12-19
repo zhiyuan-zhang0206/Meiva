@@ -1,4 +1,4 @@
-exports = ["computer.py", "node_client.py", "parsers.py", "pty.py", "tests"]
+exports = ["computer.py", "node_client.py", "parsers.py", "tests"]
 
 [uses]
 "host_parsers.py" = ["node_client.py"]
