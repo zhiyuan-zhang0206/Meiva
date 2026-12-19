@@ -33,9 +33,9 @@ from base.host.env.agent_env import WEB_CREDENTIAL_NAMES
 MAX_CREDENTIAL_FILE_BYTES: Final = 64 * 1024
 
 # meiva:note
-# The closed set of credential names the host and its sidecars may read. These are the
-# consumers' own variable names: provider keys, provider extras, web-search keys, and the
-# EmbeddingGemma bearer token.
+# The closed set of credential names the host, its sidecars and the desktop app may read. These
+# are the consumers' own variable names: provider keys, provider extras, web-search keys, the
+# EmbeddingGemma bearer token, and the desktop auto-login's local cluster secret.
 CREDENTIAL_NAMES: Final[frozenset[str]] = WEB_CREDENTIAL_NAMES | frozenset(
     {
         "ANTHROPIC_API_KEY",
@@ -47,6 +47,7 @@ CREDENTIAL_NAMES: Final[frozenset[str]] = WEB_CREDENTIAL_NAMES | frozenset(
         "GLM_API_KEY",
         "LIQUID_API_KEY",
         "LOCAL_DECISION_API_KEY",
+        "MEIVA_CLUSTER_SECRET",
         "MEIVA_EMBEDDINGGEMMA_API_KEY",
         "MIMO_API_KEY",
         "MOONSHOT_API_KEY",
@@ -55,6 +56,11 @@ CREDENTIAL_NAMES: Final[frozenset[str]] = WEB_CREDENTIAL_NAMES | frozenset(
         "TYPESAFE_API_KEY",
     }
 )
+
+# meiva:note
+# Credentials the host accepts in the file but never hands to a provider or child process. The
+# desktop app reads `MEIVA_CLUSTER_SECRET` from the same 0600 file itself for local auto-login.
+DESKTOP_CREDENTIAL_NAMES: Final[frozenset[str]] = frozenset({"MEIVA_CLUSTER_SECRET"})
 
 
 # meiva:note
@@ -75,6 +81,14 @@ class HostCredentials:
 
     def names(self) -> tuple[str, ...]:
         return tuple(sorted(self.secrets))
+
+    def delivered(self) -> Mapping[str, str]:
+        """The credentials the host may hand to a provider or child process."""
+        return {
+            name: value
+            for name, value in self.secrets.items()
+            if name not in DESKTOP_CREDENTIAL_NAMES
+        }
 
 
 NO_CREDENTIALS: Final = HostCredentials({})

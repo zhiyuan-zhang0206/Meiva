@@ -328,7 +328,7 @@ def native_graphs(
         return {}
     environment = native_child_environment(environ, node=config.node, timezone=timezone)
     catalog = build_model_catalog(home=home)
-    keys = ProviderKeys(credentials.secrets)
+    keys = ProviderKeys(credentials.delivered())
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
     models: dict[tuple[str, str | None], BaseChatModel | NativeModelUnavailable] = {}

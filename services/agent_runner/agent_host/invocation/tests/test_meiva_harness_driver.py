@@ -245,6 +245,7 @@ def test_meiva_harness_uses_host_credentials_not_a_home_dotenv(tmp_path: Path) -
                 "ANTHROPIC_CUSTOM_HEADERS": "x-fixture: enabled",
                 "GEMINI_API_KEY": "gemini-fixture",
                 "BRAVE_API_KEY": "brave-fixture",
+                "MEIVA_CLUSTER_SECRET": "cluster-fixture",
             }
         ),
     )

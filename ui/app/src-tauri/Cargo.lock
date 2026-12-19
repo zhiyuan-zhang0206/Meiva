@@ -2291,6 +2291,7 @@ name = "meiva-app"
 version = "1.0.0"
 dependencies = [
  "block2",
+ "libc",
  "log",
  "objc2",
  "objc2-foundation",
