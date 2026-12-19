@@ -51,8 +51,7 @@ from services.agent_runner.host_deploy.wire import (
     ReleaseAnnouncement,
 )
 
-# A legacy host.json roster: the deployer reads the active Agents from it before the import.
-_NODE_JSON = '{"node":"mini","agents":[{"agent":"0190a000-0000-7000-8000-000000000001"}]}'
+_NODE_JSON = '{"node":"mini"}'
 
 _OBJ = TypeAdapter(dict[str, object])
 _COMMIT_V1 = "1" * 40
@@ -83,6 +82,23 @@ def _seed_databases(host_home: Path) -> Path:
         with sqlite3.connect(str(state_dir / db_name)) as conn:
             _ = conn.execute("CREATE TABLE meta (v INTEGER)")
             _ = conn.execute("INSERT INTO meta VALUES (1)")
+    with sqlite3.connect(str(state_dir / "host.db")) as conn:
+        _ = conn.execute(
+            "CREATE TABLE host_registry_documents (name TEXT PRIMARY KEY, "
+            "body_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        _ = conn.execute(
+            "CREATE TABLE host_agent_registry (agent_uuid TEXT PRIMARY KEY, "
+            "kind TEXT NOT NULL, status TEXT NOT NULL, position INTEGER NOT NULL UNIQUE)"
+        )
+        _ = conn.execute(
+            "INSERT INTO host_registry_documents VALUES ('registry_import', ?, ?)",
+            ("0" * 64, "2026-01-01T00:00:00+00:00"),
+        )
+        _ = conn.execute(
+            "INSERT INTO host_agent_registry VALUES (?, 'configured', 'active', 0)",
+            ("0190a000-0000-7000-8000-000000000001",),
+        )
     agent_db = state_dir / "agents" / "0190a000-0000-7000-8000-000000000001" / "agent.db"
     agent_db.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(str(agent_db)) as conn:

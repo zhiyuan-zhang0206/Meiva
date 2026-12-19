@@ -31,7 +31,7 @@ from services.agent_runner.host_deploy import (
 )
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
-from ..config import NodeConfig, PeerConfig, read_local_token
+from ..config import HostConfig, PeerConfig, read_local_token
 from .agent_calls import AgentPeerCalls
 from .directory import PeerDirectory
 from .endpoint import peer_endpoint, resolve_peer_endpoint
@@ -137,7 +137,7 @@ def _deploy_peer_routes(
     peer: PeerWorker,
     home: Path,
     route_clock: Callable[[], datetime] | None,
-    deploy_context: tuple[NodeConfig, Path | None, Path, int] | None,
+    deploy_context: tuple[HostConfig, Path | None, Path, int] | None,
     supervisor: ProcessSupervisor | None,
 ) -> tuple[StreamPeerRoute, ...]:
     if deploy_context is None or route_clock is None:
@@ -177,7 +177,7 @@ async def serve_peer_worker(
     workers: OperatorWorkersPeer | None = None,
     clock: Callable[[], datetime] | None = None,
     extra_routes: tuple[PeerRoute, ...] = (),
-    deploy_context: tuple[NodeConfig, Path | None, Path, int] | None = None,
+    deploy_context: tuple[HostConfig, Path | None, Path, int] | None = None,
     supervisor: ProcessSupervisor | None = None,
 ) -> None:
     calls = peer.agent_calls

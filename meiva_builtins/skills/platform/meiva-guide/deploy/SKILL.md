@@ -41,9 +41,10 @@ starts no service. Package-manager mirrors are configured separately; see
 
 ## Configure the host
 
-Create the host home (the deployer's default is `~/.meiva/host`) and its `host.json`:
-the node name, its cluster and peer endpoints, its agents and their workspaces, the harness
-executables, the local API port and the private operator token file. The
+Create the host home (the deployer's default is `~/.meiva/host`) and its closed bootstrap `host.json`:
+the node name, its cluster and peer endpoints, the harness executables, the local API port and
+the private operator token file. The Agent registry lives in `state/host.db`; seed it on a fresh
+node with the registry seed command or the offline birth command. The
 `services/agent_runner/agent_host/lifecycle/docs/host-local.md` in the source checkout
 gives the minimal `host.json` shape, the foreground run command,
 and how to create a new local agent. Secret values belong in private files or
@@ -87,8 +88,9 @@ timing of a release; `host prune` lists old releases to remove and removes them 
 (`--source <checkout>`), `host activate --release <release_id>`, `host render-plist` and
 `host token-file migrate|finalize` remain for one host; see "Cutover steps" in
 `services/agent_runner/agent_host/lifecycle/docs/host-registry.md` in the source checkout
-for the token-file steps. No deploy command writes `state/host.db`: the host imports its
-Agent registry from a legacy `host.json` when it starts.
+for the token-file steps. No deploy command writes `state/host.db`: the host reads its seeded
+Agent registry from host.db, and a fresh node seeds it with the registry seed or offline birth
+command.
 
 Explicit user instructions and user-authorized maintenance or hotfix windows take
 precedence over generic cautions; a one-off operation the user authorized needs no PR or

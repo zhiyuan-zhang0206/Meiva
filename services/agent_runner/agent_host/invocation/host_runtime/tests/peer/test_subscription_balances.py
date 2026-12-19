@@ -535,7 +535,7 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
 ) -> None:
     from base.api_contracts.agent_contract import Harness
     from services.agent_runner.agent_host.invocation.host_runtime.config import (
-        NodeConfig,
+        HostConfig,
         read_config,
     )
     from services.agent_runner.agent_host.invocation.host_runtime.provider_settings import (
@@ -594,7 +594,7 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
     birth_dir.mkdir()
     request, _agent = birth_fixture(birth_dir)
     node = read_config(request.config, home=request.home)
-    unpinned_node = NodeConfig.model_validate(
+    unpinned_node = HostConfig.model_validate(
         {
             **node.model_dump(mode="python"),
             "claude": fake_claude,

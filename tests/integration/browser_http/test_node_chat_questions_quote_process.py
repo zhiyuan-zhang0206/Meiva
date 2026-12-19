@@ -18,6 +18,8 @@ from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
     operator_key,
+    read_node_document,
+    save_node_config,
     serve_fixture,
     start_host,
 )
@@ -58,7 +60,7 @@ async def _relay_fixture(
     origin, host = configure_operator_relay(source, target, ingress, local, relay, peer, peer)
     config = _OBJECT.validate_json(host.read_bytes())
     config["enable_sdk"] = True
-    _ = host.write_text(json.dumps(config))
+    save_node_config(target, host, config)
     async with (
         serve_fixture(
             source, "ingress.log", partial(start_host, source, origin, browser_port=gateway)
@@ -325,7 +327,7 @@ def _codex_fixture_head(home: Path, key: str) -> HostTurnResult:
 
 
 def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
-    config = _OBJECT.validate_json(host.read_bytes())
+    config = read_node_document(target, host)
     (agent,) = _ROWS.validate_python(config["agents"])
     agent["harness"] = "codex"
     config["agents"] = [agent]
@@ -347,7 +349,7 @@ def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
             "UPDATE host_turns SET result_json=? WHERE inbox_id=? AND publication_id IS NULL",
             (result.model_dump_json(), newest),
         )
-    _ = host.write_text(json.dumps(config))
+    save_node_config(target, host, config)
 
 
 def _compact_prior_reply(target: Path) -> None:

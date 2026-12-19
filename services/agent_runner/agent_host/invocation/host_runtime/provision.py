@@ -21,7 +21,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     record_free_home,
 )
 
-from .config import AgentConfig, NodeConfig
+from .config import AgentConfig, HostConfig
 from .history.resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ class ProvisionedHost:
 
 def provision(
     writes: HostLocalWrites,
-    config: NodeConfig,
+    config: HostConfig,
     *,
     home: Path,
     user_home: Path,
@@ -102,7 +102,7 @@ def _has_tables(conn: Connection, *names: str) -> bool:
 def _open_local_placement(
     writes: HostLocalWrites,
     entry: AgentConfig,
-    config: NodeConfig,
+    config: HostConfig,
     *,
     aliases: LegacyAgentAliases | None,
     home: Path,

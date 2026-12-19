@@ -18,8 +18,7 @@ from scripts.host_ops.host_deploy.node_deploy import NodeDeployer, activate_prep
 from scripts.host_ops.host_deploy.node_entry import build_entry_env, resolve_entry_target
 from services.agent_runner.host_deploy import ActivateSpec, DeployResult
 
-# A legacy host.json roster: the deployer reads the active Agents from it before the import.
-_NODE_JSON = '{"node":"mini","agents":[{"agent":"0190a000-0000-7000-8000-000000000001"}]}'
+_NODE_JSON = '{"node":"mini"}'
 
 _OBJ = TypeAdapter(dict[str, object])
 
@@ -42,6 +41,22 @@ def _seed_sqlite_databases(home: Path) -> None:
     with sqlite3.connect(str(state_dir / "host.db")) as conn:
         _ = conn.execute("CREATE TABLE host_schema_meta (version INTEGER PRIMARY KEY)")
         _ = conn.execute("INSERT INTO host_schema_meta VALUES (1)")
+        _ = conn.execute(
+            "CREATE TABLE host_registry_documents (name TEXT PRIMARY KEY, "
+            "body_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        _ = conn.execute(
+            "CREATE TABLE host_agent_registry (agent_uuid TEXT PRIMARY KEY, "
+            "kind TEXT NOT NULL, status TEXT NOT NULL, position INTEGER NOT NULL UNIQUE)"
+        )
+        _ = conn.execute(
+            "INSERT INTO host_registry_documents VALUES ('registry_import', ?, ?)",
+            ("0" * 64, "2026-01-01T00:00:00+00:00"),
+        )
+        _ = conn.execute(
+            "INSERT INTO host_agent_registry VALUES (?, 'configured', 'active', 0)",
+            ("0190a000-0000-7000-8000-000000000001",),
+        )
     agent_dir = state_dir / "agents" / "0190a000-0000-7000-8000-000000000001"
     agent_dir.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(str(agent_dir / "agent.db")) as conn:
@@ -382,10 +397,7 @@ def test_drain_scopes_to_active_configured_agents(tmp_path: Path) -> None:
         _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
         _ = conn.execute("INSERT INTO host_turns VALUES (1, 'running')")
     config = home / "node.json"
-    _ = config.write_text(
-        '{"agents":[{"agent":"0190a000-0000-7000-8000-000000000001","activate":true}]}',
-        encoding="utf-8",
-    )
+    _ = config.write_text(_NODE_JSON, encoding="utf-8")
     src = _make_source(tmp_path, "repo-scoped")
 
     def noop_run(
@@ -521,7 +533,6 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
     doc: dict[str, object] = {
         "node": "mini",
         "cluster": "c",
-        "agents": [],
         "port": 19281,
     }
     doc["deploy"] = {

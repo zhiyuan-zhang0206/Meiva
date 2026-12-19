@@ -14,7 +14,7 @@ from services.agent_runner.browser_http.server import BrowserListenerConfig
 from ...external.meiva_harness_config import MeivaHarnessConfig
 from ..capabilities.memory import EmbeddingLocator
 from ..capabilities.schedule_engine import ScheduleLaunch
-from ..config import AgentConfig, NodeConfig
+from ..config import AgentConfig, HostConfig
 
 
 @dataclass(slots=True)
@@ -32,7 +32,7 @@ class NativeFallbacks:
 
 @dataclass(frozen=True, slots=True)
 class HostProcess:
-    config: NodeConfig
+    config: HostConfig
     image: LoadedCommit
     local_token_digest: str
     environ: Mapping[str, str] = field(repr=False)

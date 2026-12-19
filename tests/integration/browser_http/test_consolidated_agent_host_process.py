@@ -1,5 +1,4 @@
 import asyncio
-import json
 import os
 import stat
 import sys
@@ -17,6 +16,7 @@ from tests.integration.browser_http.node_fixture import (
     configure_node,
     get_when,
     operator_key,
+    save_node_config,
     serve_fixture,
     write_cluster_token,
 )
@@ -34,7 +34,7 @@ def _configure_consolidated_host(home: Path, control_port: int, peer_port: int) 
         "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }
-    _ = config_path.write_text(json.dumps(data), encoding="utf-8")
+    save_node_config(home, config_path, data)
     return config_path
 
 

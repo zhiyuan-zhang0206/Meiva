@@ -25,6 +25,8 @@ from tests.integration.browser_http.node_fixture import (
     configure_node,
     get_when,
     lease_fixture_ports,
+    read_node_document,
+    save_node_config,
     serve_fixture,
     start_host,
 )
@@ -37,7 +39,7 @@ def _host_profile(
     home: Path, node: str, host_port: int, peer_port: int, endpoints: dict[str, str]
 ) -> Path:
     config = configure_node(home, host_port)
-    data = _PARAMETERS.validate_json(config.read_bytes())
+    data = read_node_document(home, config)
     data["node"] = node
     data["agents"] = []
     token_file = home / "cluster-token"
@@ -49,7 +51,7 @@ def _host_profile(
         "cluster_token_file": str(token_file),
         "endpoints": dict[str, JsonValue](endpoints),
     }
-    _ = config.write_bytes(_PARAMETERS.dump_json(data))
+    save_node_config(home, config, data)
     return config
 
 

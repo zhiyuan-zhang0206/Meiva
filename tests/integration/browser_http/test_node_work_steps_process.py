@@ -1,5 +1,4 @@
 import asyncio
-import json
 import sys
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
@@ -17,6 +16,8 @@ from tests.integration.browser_http.node_fixture import (
     get_when,
     lease_fixture_ports,
     operator_key,
+    read_node_document,
+    save_node_config,
     serve_fixture,
     start_host,
 )
@@ -120,7 +121,7 @@ def _settled(response: httpx.Response) -> bool:
     )
 
 
-def _agy_fixture(config: dict[str, JsonValue], target: Path, *, record_delayed: bool) -> Path:
+def _agy_fixture(config: dict[str, object], target: Path, *, record_delayed: bool) -> Path:
     home = target / "agy-home"
     home.mkdir()
     executable = home / "agy"
@@ -234,14 +235,14 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
     origin, host = configure_operator_relay(
         source, target, source_port, target_port, source_peer, target_peer, target_peer
     )
-    config = _OBJECT.validate_json(host.read_bytes())
+    config = read_node_document(target, host)
     delayed = provider == "agy-notification-first"
     agy_home = (
         _agy_fixture(config, target, record_delayed=delayed)
         if provider.startswith("agy-")
         else None
     )
-    _ = host.write_text(json.dumps(config))
+    save_node_config(target, host, config)
     ingress = f"http://127.0.0.1:{source_gateway}"
     local = f"http://127.0.0.1:{target_gateway}"
     receiver = partial(start_host, target, host, browser_port=target_gateway)

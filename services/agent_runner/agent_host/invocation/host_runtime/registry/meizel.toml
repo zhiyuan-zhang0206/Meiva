@@ -1,7 +1,10 @@
-exports = ["host_registry.py", "registry_import.py"]
+exports = ["host_registry.py", "seed.py"]
 
 [uses]
-"registry_import.py" = ["host_registry.py"]
+"seed.py" = ["host_registry.py"]
 
 [purity]
 "__init__.py" = "strict"
+
+[roots]
+"seed.py" = { kinds = ["argv", "clock", "platform"], why = "fresh-node registry seed command captures flags, the UTC clock and the platform for the host.db write mode" }

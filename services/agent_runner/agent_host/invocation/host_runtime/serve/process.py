@@ -44,7 +44,7 @@ from ..capabilities.schedule_engine import (
     run_schedule_engine,
     script_launch,
 )
-from ..config import AgentConfig, NodeConfig
+from ..config import AgentConfig, HostConfig
 from ..interactions.activity import (
     HOST_ACTIVITY_PATH,
     HOST_ATTENTION_FOCUS_PATH,
@@ -146,7 +146,7 @@ async def _provision_harnesses(
     process: HostProcess,
     writes: HostLocalWrites,
     runtime: RuntimeStore,
-    resume_config: NodeConfig,
+    resume_config: HostConfig,
     balances: HostBalanceHandles,
     home: Path,
 ) -> tuple[

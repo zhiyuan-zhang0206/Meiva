@@ -20,6 +20,7 @@ convention (`port`, `local_token_file`; see `base/host/host_bootstrap.py`) appea
 host differs from it. `credentials_file` names the 0600 host credentials file, relative to the
 host home; the host reads it once at boot (`base/host/credentials.py`).
 
-A new field goes into SQLite unless it meets one of the three bootstrap reasons above. See
-[the host.db Agent registry](../../../services/agent_runner/agent_host/lifecycle/docs/host-registry.md)
-for the startup import, moving the roster out of `host.json` and rollback.
+A new field goes into SQLite unless it meets one of the three bootstrap reasons above. The
+Agent registry is never a `host.json` field; a fresh node seeds `state/host.db` with the
+registry seed or offline birth command, and an existing home keeps its seeded registry. See
+[the host.db Agent registry](../../../services/agent_runner/agent_host/lifecycle/docs/host-registry.md).

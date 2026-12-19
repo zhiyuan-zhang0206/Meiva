@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Final
 
 from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
-from services.agent_runner.agent_host.invocation.host_runtime.config import read_deploy_config
+from services.agent_runner.agent_host.invocation.host_runtime.config import read_bootstrap_config
 from services.agent_runner.host_deploy import (
     LEGACY_STAGING_MARKERS as LEGACY_STAGING_MARKERS,
 )
@@ -165,7 +165,7 @@ def run_host_preflight(
 ) -> dict[str, object]:
     """Derive and validate the host plist and every unit spec, then write the host plist to `out`."""
     resolved = home.resolve()
-    config = read_deploy_config(resolve_host_config_path(resolved), home=resolved)
+    config = read_bootstrap_config(resolve_host_config_path(resolved), home=resolved)
     if config.deploy is None:
         raise ValueError(f"{resolved} host.json has no deploy section")
     plan = plan_installed_host(resolved, user_home, config.deploy, read=read)

@@ -17,21 +17,13 @@ from at least 32 random bytes. Restrict its mode to `0600`. Use a provider confi
 directory provisioned for this node and the intended workspace.
 
 Configure the node in `<node-home>/host.json`. The following fields are the minimal
-shape for a fresh single-node Agent. Replace every placeholder with paths for the
+shape for a fresh single-node node. Replace every placeholder with paths for the
 node being configured.
 
 ```json
 {
   "node": "preview-a",
   "cluster": "preview-cluster",
-  "agents": [
-    {
-      "agent": "<Agent UUIDv7>",
-      "host_node": "preview-a",
-      "workspace": "/absolute/node-home/workspace",
-      "activate": true
-    }
-  ],
   "claude": "/absolute/path/to/claude",
   "port": 6101,
   "local_token_file": "/absolute/node-home/node-gateway.token"
@@ -42,13 +34,14 @@ A peer-enabled node also has `peer` with `port`, `cluster_token_file` and
 `endpoints`; known hosts are `{node} ∪ peer.endpoints`. See the
 [peer contract](../../../../../base/cluster/docs/peer-contract.md).
 
-This full file is the initial input of the [host Agent registry](host-registry.md).
-The first host start imports `agents`, `routes`, `agent_numbering` and
-`legacy_aliases` into `state/host.db`, which is their source of truth from then on.
-The registry document describes how the roster keys leave `host.json` and what
-an older release put back by hand keeps.
+`host.json` is only the closed node bootstrap; unknown keys fail the load. The
+[host Agent registry](host-registry.md) (`agents`, `routes`, `agent_numbering`
+and `legacy_aliases`) lives in `state/host.db`. A fresh home seeds that registry
+with the registry seed command (for an empty registry) or the offline birth
+command below, which seeds it when absent; the host start reads the seeded
+registry and never imports a roster from a file.
 
-`activate: true` explicitly makes a configured local Agent eligible to run. An
+A configured local Agent row has `activate: true` to make it eligible to run. An
 imported migration starts inactive until the operator has reconciled the cut and
 fenced the legacy writer. Restarts reconcile previously running turns, and scan
 durable inbox entries. A provider turn whose outcome remains unknown is held for
@@ -195,8 +188,7 @@ Per-Agent settings an older release stored (`sdk_disable`, `eval_isolation`,
 the retired schedule keys (`machine_schedules`, `enable_schedules`,
 `schedule_script_digests`, `schedule_message_targets`), are not accepted: the
 strict configuration rejects them at load, so remove them by hand from the Agent
-registry rows and any full `host.json` before this release starts (`config.py`,
-`host_json.py`).
+registry rows in `state/host.db` before this release starts (`config.py`).
 
 Claude Code normally uses `bypassPermissions` for this profile. Claude's deny
 and ask rules, tool sandbox, and platform safeguards still apply. Meiva MCP
@@ -278,9 +270,8 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
 
 ## Creating a new local Agent
 
-A node configuration may begin with an empty `agents` list. While the host
-process is stopped, allocate an Agent using an existing workspace parent
-directory outside the node's authority and run directories.
+While the host process is stopped, allocate an Agent using an existing workspace
+parent directory outside the node's authority and run directories.
 
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
@@ -290,19 +281,21 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   --operation-key first-new-agent
 ```
 
-The command acquires the node's instance lock, allocates a UUIDv7 and creates a
-fresh child workspace. It records the new Agent as a row of the
-[host Agent registry](host-registry.md) in `state/host.db` and leaves `host.json`
-unchanged. The next startup activates the new Agent.
+The command acquires the node's instance lock. On a fresh home it first seeds the
+empty [host Agent registry](host-registry.md) in `state/host.db`; then it
+allocates a UUIDv7 and creates a fresh child workspace. It records the new Agent
+as a row of that registry and leaves `host.json` unchanged. The next startup
+activates the new Agent.
 
 Keep the same operation key and arguments if a creation is interrupted. The
 durable reservation in `state/host.db` owns the allocated UUID and binds the
 fresh workspace to the registry row. An interruption during directory allocation can leave an
 empty, unconfigured directory. The command prints the committed workspace and a
-`route` object (`agent`, `host_node`). An operator can add that object to the
-`routes` array on another node and restart it to list the new Agent in that
-node's configured collaboration roster. Message delivery does not need the
-route: peers find the Agent through the peer directory.
+`route` object (`agent`, `host_node`). An operator can add that object as a
+remote route row in another node's `state/host.db` registry while that node is
+stopped and restart it to list the new Agent in that node's configured
+collaboration roster. Message delivery does not need the route: peers find the
+Agent through the peer directory.
 
 ## Local API
 
@@ -657,8 +650,7 @@ registry carries `agent_numbering`, the greatest alias must fit within its
 Agents.
 
 The table is ordinary unsigned data. No signature, operator key or committed
-payload digest is involved. Provide the list as `legacy_aliases` in a full
-`host.json` for the startup import, or edit the `legacy_aliases` row of
+payload digest is involved. Edit the `legacy_aliases` row of
 `host_registry_documents` in `state/host.db` while the host is stopped. Adding,
 correcting or removing an entry and restarting applies the change, so the table
 can be maintained by hand.
@@ -714,8 +706,9 @@ operator can add another approved profile without changing prior reservations.
 
 ## Peer API
 
-Add `routes` with `agent` and `host_node` for each remote Agent the node needs
-to route to. The optional `peer` section has a separate `port`,
+The host.db registry holds a `route` row with `agent` and `host_node` for each
+remote Agent the node needs to route to. The optional `host.json` `peer` section
+has a separate `port`,
 `cluster_token_file` and `endpoints`. The cluster token file is required: it
 holds the one random bearer token every Node of the cluster shares (32 to 256
 URL-safe characters, mode `0600`, inside the node home). The peer listener

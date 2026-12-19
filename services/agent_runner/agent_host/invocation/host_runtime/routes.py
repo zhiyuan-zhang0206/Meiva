@@ -62,7 +62,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from .config import ManagedBirthFacts, NodeConfig
+from .config import HostConfig, ManagedBirthFacts
 from .history import HistoryUnavailableError, read_history
 from .interactions.file_routes import OperatorFiles
 from .interactions.mcp_ops.attached_chat import (
@@ -736,7 +736,7 @@ async def _no_runtime(_raw: bytes) -> JSONAnswer:
 
 
 def operator_worker_identities(
-    config: NodeConfig,
+    config: HostConfig,
     aliases: LegacyAgentAliases | None,
     roster: Mapping[UUID, Harness],
 ) -> dict[UUID, WorkerIdentity]:

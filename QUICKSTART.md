@@ -38,12 +38,12 @@ no host packages and starts no process.
 
 ## Step 2: Configure the agent host
 
-An agent host is configured by one file, `<node-home>/host.json`: the node name, its
-cluster and peer endpoints, its agents and their workspaces, the harness executables, the local
-API port and the private operator token file. The deployer's default node home is
+An agent host is configured by one closed bootstrap file, `<node-home>/host.json`: the node
+name, its cluster and peer endpoints, the harness executables, the local API port and the
+private operator token file. The Agent registry lives in `state/host.db`; a fresh node seeds it
+with the registry seed command or the offline birth command. The deployer's default node home is
 `~/.meiva/host`. [Host-local agent host](services/agent_runner/agent_host/lifecycle/docs/host-local.md#startup-configuration)
-gives the minimal shape of a fresh single-node configuration and how each field is
-produced.
+gives the minimal shape of a fresh single-node configuration and how each field is produced.
 
 > For provider configuration, see [`.env.example`](.env.example) and the
 > [secrets reference](meiva_builtins/skills/platform/meiva-guide/deploy/references/secrets.md).
@@ -60,8 +60,8 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   --home "$NODE_HOME" --config "$NODE_HOME/host.json"
 ```
 
-A node configuration may begin with an empty `agents` list; allocate a new
-agent while the host is stopped, as
+A fresh node seeds its `state/host.db` registry when you allocate a new agent while the host is
+stopped, as
 [creating a new local Agent](services/agent_runner/agent_host/lifecycle/docs/host-local.md#creating-a-new-local-agent)
 describes. The next start verifies it and activates it.
 

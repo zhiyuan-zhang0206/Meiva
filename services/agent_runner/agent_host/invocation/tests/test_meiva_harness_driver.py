@@ -36,8 +36,8 @@ from services.agent_runner.agent_host.invocation.external.meiva_harness_config i
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
+    HostConfig,
     NativeConfig,
-    NodeConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
     QuotaTransition,
@@ -118,10 +118,10 @@ def _host(home: Path) -> HostLocalWrites:
     return writes
 
 
-def _node_config(home: Path) -> NodeConfig:
+def _node_config(home: Path) -> HostConfig:
     workspace = home / "workspace"
     workspace.mkdir(exist_ok=True)
-    return NodeConfig(
+    return HostConfig(
         node="mini",
         cluster=CLUSTER,
         agents=[

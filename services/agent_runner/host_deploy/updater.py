@@ -282,8 +282,7 @@ class _Activation:
 
     def _wait_for_drain(self) -> None:
         deadline = self.monotonic() + max(0.0, self.spec.drain_timeout_s)
-        config = Path(self.spec.config_path)
-        while (running := count_running_turns(self.layout.host_home, config)) > 0:
+        while (running := count_running_turns(self.layout.host_home)) > 0:
             if self.monotonic() >= deadline:
                 raise TimeoutError(f"Drain timeout exceeded with {running} active turn(s) running")
             self.sleep(0.5)

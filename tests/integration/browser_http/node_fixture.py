@@ -1,16 +1,17 @@
 import asyncio
+import hashlib
 import json
 import os
 import random
 import shlex
 import sys
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from hashlib import blake2s
 from importlib.resources import files
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, cast
 from uuid import UUID
 
 import httpx
@@ -29,6 +30,25 @@ from base.cluster.authority.peer_contract.authority_store import AgentAuthorityS
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.db.sqlite.write import write_transaction
 from base.host.env.port_lease import lease_ports
+from services.agent_runner.agent_host.invocation.host_runtime.config import (
+    AgentConfig,
+    RouteConfig,
+    read_config,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.host_json import (
+    HOST_BOOTSTRAP_FIELDS,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+    agent_row,
+    route_row,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
+    REGISTRY_DOCUMENTS,
+    RegistryRow,
+    replace_documents,
+    upsert_rows,
+)
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 GATEWAY_TOKEN = "fixture-gateway-token-gateway-fixture-token"  # noqa: S105
@@ -79,32 +99,110 @@ def configure_node(
     del birth
     config = home / "host-config.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
+    agents_raw: list[dict[str, object]] = [
+        {
+            "agent": str(AGENT),
+            "host_node": "mini",
+            "workspace": str(workspace),
+            "activate": activate,
+        },
+        *sdk_agents,
+    ]
+    document: dict[str, object] = {
+        "node": "mini",
+        "cluster": CLUSTER,
+        "claude": str(_claude_executable(home)),
+        "local_token_file": str(home / "host-token"),
+        "port": port,
+        "poll_s": 0.05,
+        **sdk_scope,
+    }
     if legacy_aliases:
-        sdk_scope["legacy_aliases"] = legacy_alias_entries(((42, AGENT), (43, OTHER_AGENT)))
-    _ = config.write_text(
-        json.dumps(
-            {
-                "node": "mini",
-                "cluster": CLUSTER,
-                "agents": [
-                    {
-                        "agent": str(AGENT),
-                        "host_node": "mini",
-                        "workspace": str(workspace),
-                        "activate": activate,
-                    },
-                    *sdk_agents,
-                ],
-                **sdk_scope,
-                "claude": str(_claude_executable(home)),
-                "local_token_file": str(home / "host-token"),
-                "port": port,
-                "poll_s": 0.05,
-            }
-        ),
-        encoding="utf-8",
-    )
+        document["legacy_aliases"] = legacy_alias_entries(((42, AGENT), (43, OTHER_AGENT)))
+    document["agents"] = agents_raw
+    save_node_config(home, config, document, seed=True)
     return config
+
+
+def save_node_config(
+    home: Path, config_path: Path, document: Mapping[str, object], *, seed: bool = False
+) -> None:
+    """Write the closed host bootstrap and keep the test home's host.db registry in step."""
+    bootstrap = {key: value for key, value in document.items() if key in HOST_BOOTSTRAP_FIELDS}
+    registry_keys = {"agents", "routes", "legacy_aliases", "agent_numbering"}
+    unknown = set(document) - set(HOST_BOOTSTRAP_FIELDS) - registry_keys
+    if unknown:
+        raise ValueError(f"unknown host.json fixture keys: {sorted(unknown)}")
+    _ = config_path.write_text(json.dumps(bootstrap), encoding="utf-8")
+    registry = HostRegistry(
+        home.resolve(), darwin=False, now=lambda: datetime(2026, 1, 1, tzinfo=UTC)
+    )
+    if seed:
+        _seed_node_registry(registry, config_path.read_bytes(), document)
+    else:
+        _sync_node_registry(registry, document)
+
+
+def _seed_node_registry(registry: HostRegistry, raw: bytes, document: Mapping[str, object]) -> None:
+    agents = [
+        AgentConfig.model_validate_json(json.dumps(entry))
+        for entry in _object_list(document.get("agents", []))
+    ]
+    routes = [
+        RouteConfig.model_validate_json(json.dumps(entry))
+        for entry in _object_list(document.get("routes", []))
+    ]
+    documents = {
+        name: json.dumps(document[name])
+        for name in REGISTRY_DOCUMENTS
+        if document.get(name) is not None
+    }
+    registry.seed(
+        source_sha256=hashlib.sha256(raw).hexdigest(),
+        agents=agents,
+        routes=routes,
+        documents=documents,
+    )
+
+
+def _sync_node_registry(registry: HostRegistry, document: Mapping[str, object]) -> None:
+    with registry.write() as conn:
+        rows: list[RegistryRow] = []
+        if "agents" in document:
+            _ = conn.execute("DELETE FROM host_agent_registry WHERE kind = 'configured'")
+            for entry in _object_list(document["agents"]):
+                rows.append(
+                    agent_row(
+                        AgentConfig.model_validate_json(json.dumps(entry)),
+                        "configured",
+                    )
+                )
+        if "routes" in document:
+            _ = conn.execute("DELETE FROM host_agent_registry WHERE kind = 'route'")
+            for entry in _object_list(document["routes"]):
+                rows.append(route_row(RouteConfig.model_validate_json(json.dumps(entry))))
+        if rows:
+            _ = upsert_rows(conn, rows, recorded_at=registry.recorded_at())
+        for name in REGISTRY_DOCUMENTS:
+            if name in document:
+                value = document[name]
+                replace_documents(
+                    conn,
+                    {name: None if value is None else json.dumps(value)},
+                    recorded_at=registry.recorded_at(),
+                )
+
+
+def read_node_document(home: Path, config_path: Path) -> dict[str, object]:
+    """The bootstrap plus registry fields as one mutable fixture document."""
+    config = read_config(config_path, home=home.resolve())
+    return config.model_dump(mode="json", exclude_unset=True)
+
+
+def _object_list(value: object) -> list[object]:
+    if not isinstance(value, list):
+        raise TypeError(f"expected a list, got {type(value).__name__}")
+    return cast(list[object], value)
 
 
 CLUSTER_TOKEN = "fixture-relay-cluster-token-0123456789abcdef"  # noqa: S105

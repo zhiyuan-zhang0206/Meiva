@@ -38,8 +38,10 @@ check. `peer.node_key_file` and `peer.node_key_home` do not exist.
 ## Registry documents and Agent numbering
 
 The registry documents in `host_registry_documents` are `agent_numbering` and
-`legacy_aliases`, plus the internal `registry_import` digest of the last
-imported `host.json`.
+`legacy_aliases`, plus the internal `registry_import` marker. It marks a seeded
+registry: existing hosts carry the digest of the `host.json` roster imported
+before that shape was retired, and a fresh node records the digest of its
+`host.json` at seed time.
 
 `agent_numbering` is the plain object `{source_sha256, frozen_maximum, slots}`:
 it records the frozen alias source digest and maximum number and binds disjoint
@@ -71,4 +73,4 @@ domain literals, deploy `cluster`, controller list, nonce cache, issued/expiry
 times or clock-skew checks.
 
 See the [host registry](../../../services/agent_runner/agent_host/lifecycle/docs/host-registry.md)
-for the current host databases and startup import.
+for the current host databases and fresh-node seeding.

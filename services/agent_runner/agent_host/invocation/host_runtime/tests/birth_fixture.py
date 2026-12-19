@@ -44,6 +44,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
+    HostConfig,
     NodeConfig,
     PeerConfig,
 )
@@ -79,7 +80,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.provision import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
+    agent_row,
+    route_row,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.registry_store import upsert_rows
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -196,7 +200,7 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
         activate=True,
         host_node="mini",
     )
-    config = NodeConfig(
+    config = HostConfig(
         node="mini",
         cluster=CLUSTER,
         agents=[old_agent],
@@ -205,11 +209,33 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
         local_token_file=home / "local-token",
     )
     config_path = home / "node.json"
-    _ = config_path.write_text(config.model_dump_json(exclude_unset=True))
+    bootstrap = NodeConfig.model_validate(
+        {key: value for key, value in config.model_dump().items() if key in NodeConfig.model_fields}
+    )
+    _ = config_path.write_text(bootstrap.model_dump_json(exclude_unset=True))
+    fixture_registry(home).seed(source_sha256="0" * 64, agents=[old_agent])
     return BirthRequest(home, config_path, root, OperationKey("create-next"), None), old_agent
 
 
-def birth_writer(request: BirthRequest, config: NodeConfig) -> HostLocalWrites:
+def write_host_config(request: BirthRequest, config: HostConfig) -> None:
+    """Persist a test bootstrap `host.json` and refresh the configured registry rows."""
+    bootstrap = NodeConfig.model_validate(
+        {key: value for key, value in config.model_dump().items() if key in NodeConfig.model_fields}
+    )
+    _ = request.config.write_text(bootstrap.model_dump_json(exclude_unset=True))
+    registry = fixture_registry(request.home)
+    with registry.write() as conn:
+        _ = upsert_rows(
+            conn,
+            [
+                *(agent_row(entry, "configured") for entry in config.agents),
+                *(route_row(route) for route in config.routes),
+            ],
+            recorded_at=registry.recorded_at(),
+        )
+
+
+def birth_writer(request: BirthRequest, config: HostConfig) -> HostLocalWrites:
     agents = request.home / "state" / "agents"
     agents.mkdir(parents=True, exist_ok=True)
     node = HostLocalNode(
@@ -259,7 +285,7 @@ def _make_peer_config(
     now: datetime,
     include_parent: bool,
     harness: _BirthHarness = Harness.CLAUDE_CODE,
-) -> tuple[Path, NodeConfig]:
+) -> tuple[Path, HostConfig]:
     del now, harness
     home = root / name
     home.mkdir()
@@ -280,7 +306,7 @@ def _make_peer_config(
             )
         )
     executable = Path("/usr/bin/false").resolve()
-    config = NodeConfig(
+    config = HostConfig(
         node=name,
         cluster=CLUSTER,
         agent_numbering=_NUMBERING,

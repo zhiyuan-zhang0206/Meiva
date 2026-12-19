@@ -54,7 +54,7 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
 from ....external.host_projection_reads import runtime_projection
-from ...config import AgentConfig, NodeConfig, StrictJSON
+from ...config import AgentConfig, HostConfig, StrictJSON
 from ...peer.operator_activity import WorkerIdentity
 from ...peer.operator_wire import LiveHostModel
 from ..operator_contracts import (
@@ -91,7 +91,7 @@ _STORED_PIN: TypeAdapter[StoredRuntimePin | _QueuedRuntime] = TypeAdapter(
 class RuntimeConflictError(ValueError): ...
 
 
-def _entry(config: NodeConfig, base: AgentConfig, harness: Harness) -> AgentConfig:
+def _entry(config: HostConfig, base: AgentConfig, harness: Harness) -> AgentConfig:
     if harness is base.harness:
         return base
     if config.executable_for(harness) is None:
@@ -119,14 +119,14 @@ def _ensure_overrides_schema(conn: Connection) -> None:
 
 
 class RuntimeStore:
-    def __init__(self, writes: HostLocalWrites, config: NodeConfig) -> None:
+    def __init__(self, writes: HostLocalWrites, config: HostConfig) -> None:
         self.writes = writes
         self.config = config
         self.database = writes.node.host_db.with_name("runtime-overrides.sqlite3")
         self.entries = {entry.agent: entry for entry in config.agents}
         self.saved: dict[UUID, _Saved] = {}
 
-    def load(self) -> NodeConfig:
+    def load(self) -> HostConfig:
         node = self.writes.node
         os.close(open_private_file(str(self.database), os.O_RDWR | os.O_CREAT))
         with node.commit_gate, self._write() as conn:

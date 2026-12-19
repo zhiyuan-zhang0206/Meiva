@@ -146,7 +146,7 @@ def _activate(
     layout.deploy_runs_dir.mkdir(parents=True)
     _ = host_plist_path(layout, "rel-new").write_bytes(b"<derived plist/>")
     config = home / "host.json"
-    _ = config.write_text('{"node":"mini","agents":[]}', encoding="utf-8")
+    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
     label = deploy_plist_label("mini", "rel-new")
     spec = ActivateSpec(
         release_id="rel-new",

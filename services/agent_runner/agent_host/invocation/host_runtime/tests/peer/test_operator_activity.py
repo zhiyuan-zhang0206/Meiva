@@ -30,7 +30,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    NodeConfig,
+    HostConfig,
     read_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_label import write_label
@@ -374,7 +374,7 @@ def _birth_selection_config(
     parent_harness: Harness,
     *,
     enable_antigravity: bool = True,
-) -> NodeConfig:
+) -> HostConfig:
     executable = Path("/usr/bin/false").resolve()
     return original.config.model_copy(
         update={

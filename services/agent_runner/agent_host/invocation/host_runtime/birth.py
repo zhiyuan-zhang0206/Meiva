@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import hashlib
 import logging
 import secrets
 import stat
@@ -42,11 +43,13 @@ from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from .config import (
     AgentConfig,
     ChatBirthConfig,
+    HostConfig,
     ManagedBirthFacts,
-    NodeConfig,
     RouteConfig,
     StrictJSON,
+    read_bootstrap_config,
     read_config,
+    read_host_json,
     require_directory,
     require_executable,
     require_external_directory,
@@ -63,7 +66,7 @@ from .registry.host_registry import (
     HostRegistry,
     managed_birth_scope,
 )
-from .registry.registry_import import import_legacy_registry
+from .registry_store import read_stored_registry
 
 _log = logging.getLogger(__name__)
 
@@ -98,7 +101,10 @@ def configure_birth(
         locked = lock.claim_host_home()
         if registry.home != locked:
             raise ValueError("birth registry must belong to the locked home")
-        _ = import_legacy_registry(registry, request.config)
+        if read_stored_registry(registry.database) is None:
+            raw = read_host_json(request.config, home=locked)
+            _ = read_bootstrap_config(request.config, home=locked)
+            registry.seed(source_sha256=hashlib.sha256(raw).hexdigest())
         config = read_config(request.config, home=locked)
         agent = _configure_birth(
             request,
@@ -117,7 +123,7 @@ def configure_birth(
 
 def _configure_birth(
     request: BirthRequest,
-    config: NodeConfig,
+    config: HostConfig,
     scope: Path,
     allocate_agent: Callable[[], UUID],
     registry: HostRegistry,
@@ -259,7 +265,7 @@ def _fresh_workspace(root: Path, agent: UUID) -> Path:
 
 
 def _managed_child_can_start(
-    config: NodeConfig,
+    config: HostConfig,
     state: Path,
     profiles: Mapping[Harness, ChatBirthConfig],
     registry: HostRegistry,
@@ -296,7 +302,7 @@ def _managed_child_can_start(
 
 @dataclass(frozen=True, slots=True)
 class ManagedBirthState:
-    config: NodeConfig
+    config: HostConfig
     profiles: tuple[ChatBirthConfig, ...]
     path: Path
     registry: HostRegistry
@@ -307,7 +313,7 @@ class ManagedBirthState:
 
 
 def prepare_managed_birth(
-    config: NodeConfig,
+    config: HostConfig,
     *,
     registry: HostRegistry,
     user_home: Path,
@@ -329,7 +335,7 @@ def prepare_managed_birth(
         for entry in registry.managed_children()
         if _managed_child_can_start(config, state, by_harness, registry, entry)
     ]
-    combined = NodeConfig.model_validate(
+    combined = HostConfig.model_validate(
         {**config.model_dump(exclude_unset=True), "agents": [*config.agents, *children]}
     )
     return ManagedBirthState(combined, profiles, state, registry)

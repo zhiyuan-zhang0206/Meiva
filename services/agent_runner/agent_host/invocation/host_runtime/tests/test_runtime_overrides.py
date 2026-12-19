@@ -27,7 +27,7 @@ from base.db.sqlite.write import read_transaction
 from base.host.private_storage import write_private_bytes
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
 
-from .birth_fixture import birth_fixture, birth_writer
+from .birth_fixture import birth_fixture, birth_writer, write_host_config
 
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
 _RUNTIME = "/host-local/agents/runtime"
@@ -124,8 +124,8 @@ async def test_host_runtime_changes_live_and_survives_restart(
             "codex": raw.claude,
         }
     )
-    original = config.model_dump_json()
-    _ = request.config.write_text(original)
+    write_host_config(request, config)
+    original = request.config.read_text()
     agent = str(entry.agent)
 
     async with _host(request.home, request.config, config.port) as client:
@@ -248,7 +248,7 @@ while not Path("release-provider").exists():
             "agents": [entry.model_copy(update={"harness": Harness.CODEX})],
         }
     )
-    _ = request.config.write_text(config.model_dump_json())
+    write_host_config(request, config)
     agent = str(entry.agent)
 
     async with _host(request.home, request.config, config.port) as client:
@@ -486,7 +486,7 @@ async def test_quota_reading_switches_both_agents_on_the_account_and_survives_re
             "subscription_balances": (SubscriptionAccount(provider="claude", account=account),),
         }
     )
-    _ = request.config.write_text(config.model_dump_json())
+    write_host_config(request, config)
 
     expected = dict.fromkeys((str(entry.agent), str(other.agent)), "antigravity")
     reset = system_clock().now() + timedelta(hours=1)
@@ -542,7 +542,7 @@ async def _quota_host(
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)
     config = raw.model_copy(update={"agents": [entry], "claude": executable, "port": port})
-    _ = request.config.write_text(config.model_dump_json())
+    write_host_config(request, config)
     agent = str(entry.agent)
     _write_subscription_window(request.home, "claude", remaining, reset)
     async with _host(request.home, request.config, config.port) as client:
@@ -697,7 +697,7 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
             "antigravity": executable,
         }
     )
-    _ = request.config.write_text(config.model_dump_json())
+    write_host_config(request, config)
     writes = birth_writer(request, config)
     (writes.node.agent_state_dir / str(entry.agent)).mkdir()
     writes.activate(entry.agent)

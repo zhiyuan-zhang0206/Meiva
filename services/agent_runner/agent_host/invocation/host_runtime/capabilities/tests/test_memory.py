@@ -14,7 +14,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.memor
     search_memory,
     semantic_memory,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.config import NodeConfig
+from services.agent_runner.agent_host.invocation.host_runtime.config import HostConfig
 from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER
 from services.derived.memory_indexer.embeddings.embeddinggemma import (
     DIM,
@@ -105,7 +105,7 @@ def test_host_launch_environment_locator_and_host_json_uri_enable_semantic_recal
     tmp_path: Path,
 ) -> None:
     launch_env = _env(MEIVA_EMBEDDINGGEMMA_API_KEY="secret-fixture")
-    host = NodeConfig(
+    host = HostConfig(
         node="mini",
         cluster="cluster",
         agents=[],
