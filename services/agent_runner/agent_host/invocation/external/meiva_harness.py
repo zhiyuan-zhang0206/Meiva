@@ -8,9 +8,9 @@ its record read-only.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, suppress
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from typing import Protocol
@@ -20,7 +20,6 @@ from langchain_core.messages import BaseMessage, message_to_dict
 
 from base.agents.context import HostedContext
 from base.agents.inbox.host_write import NotCurrentHostError
-from base.agents.incarnation.host_capability_wire import BornAncestor
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.questions.model import OpenQuestion
 from base.agents.upload_delivery.host_attachments import attachment_notice, inbound_attachments
@@ -47,7 +46,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     inbound_source,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
-from services.meiva_harness.launch_spec import dump_launch_spec
+from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec
 from services.meiva_harness.protocol import (
     AcceptedFrame,
     AncestorFrame,
@@ -57,7 +56,6 @@ from services.meiva_harness.protocol import (
     InputFrame,
     InterruptFrame,
     ResultFrame,
-    dump_frame,
     input_uuid,
     parse_harness_frame,
 )
@@ -65,6 +63,7 @@ from services.meiva_harness.record import (
     HARNESS_DB_FILENAME,
     CheckpointReference,
     consumed_input_keys,
+    consumed_inputs_for_checkpoint,
     find_final_checkpoint_for_key,
     read_harness_result,
     read_harness_turn_messages,
@@ -86,11 +85,13 @@ class HarnessProcessSDK(Protocol):
 class _Running:
     agent: UUID
     process: asyncio.subprocess.Process
+    loop: asyncio.AbstractEventLoop
     stdin_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     accepted: bool = False
     steered: dict[str, HostTurnInput] = field(default_factory=dict)
     steering: HostChatSteering | None = None
     closed: bool = False
+    controls: asyncio.TaskGroup | None = None
 
     @property
     def alive(self) -> bool:
@@ -132,11 +133,37 @@ class MeivaHarnessDriver:
         running = self._running.get(agent)
         if running is None or not running.alive or running.process.stdin is None:
             return False
+
+        def schedule() -> None:
+            self._schedule_interrupt(running)
+
         try:
-            running.process.stdin.write(dump_frame(InterruptFrame()))
-        except (OSError, RuntimeError):
-            return False
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if current is running.loop:
+            schedule()
+        else:
+            try:
+                _ = running.loop.call_soon_threadsafe(schedule)
+            except RuntimeError:
+                return False
         return True
+
+    def _schedule_interrupt(self, running: _Running) -> None:
+        controls = running.controls
+        if not running.alive or controls is None:
+            return
+        try:
+            _ = controls.create_task(self._write_interrupt(running))
+        except RuntimeError:
+            return
+
+    async def _write_interrupt(self, running: _Running) -> None:
+        try:
+            await self._write_frame(running, InterruptFrame())
+        except (OSError, RuntimeError, ValueError):
+            logger.opt(exception=True).warning("Meiva harness interrupt frame could not be written")
 
     def stopped_work(self, agent: UUID) -> tuple[str, ...]:
         del agent
@@ -185,6 +212,7 @@ class MeivaHarnessDriver:
                 return read_harness_turn_messages(
                     conn,
                     session_id=result.session_id,
+                    provider_turn_id=result.provider_turn_id,
                     evidence_ref=result.evidence_ref,
                 )
         except (OSError, SQLiteError, ValueError):
@@ -207,7 +235,20 @@ class MeivaHarnessDriver:
                 if found is None:
                     return None
                 reference, turn = found
-                ref = reference.model_dump_json()
+                checked, _ = read_harness_result(
+                    conn,
+                    session_id=str(config.thread_id),
+                    provider_turn_id=str(turn),
+                    evidence_ref=reference.model_dump_json(),
+                )
+                consumed = consumed_inputs_for_checkpoint(conn, checked)
+                if not consumed:
+                    return None
+                keys = tuple(key for key, _inbox in consumed)
+                ref = CheckpointReference(
+                    checkpoint_id=reference.checkpoint_id,
+                    inbox_id=consumed[-1][1],
+                ).model_dump_json()
                 _, reply = read_harness_result(
                     conn,
                     session_id=str(config.thread_id),
@@ -222,6 +263,7 @@ class MeivaHarnessDriver:
             provider_turn_id=str(turn),
             evidence_ref=ref,
             reply_ref=ref if reply is not None else None,
+            input_keys=keys,
         )
 
     async def run_turn(
@@ -237,16 +279,54 @@ class MeivaHarnessDriver:
         if config is None:
             raise HostTurnNotSubmittedError("The configured Meiva fallback is unavailable")
         root = self._input_frame(config, request, opening_notes=request.opening_notes)
-        spec_path, key_path = self._materialize(config, root.input_key)
+        spec_path, spec = self._materialize(config, root.input_key)
         try:
-            process = await self._spawn(config, spec_path)
-        except BaseException:
-            _cleanup_files(spec_path, key_path)
+            return await self._run_harness_process(agent, config, request, root, spec_path, spec)
+        finally:
+            _cleanup_file(spec_path)
+
+    async def _run_harness_process(
+        self,
+        agent: UUID,
+        config: MeivaHarnessConfig,
+        request: HostTurnInput,
+        root: InputFrame,
+        spec_path: Path,
+        spec: HarnessLaunchSpec,
+    ) -> HostTurnResult:
+        try:
+            async with asyncio.TaskGroup() as controls:
+                return await self._run_registered(
+                    agent, config, request, root, spec_path, spec, controls
+                )
+        except BaseExceptionGroup as group:
+            if len(group.exceptions) == 1:
+                raise group.exceptions[0] from None
             raise
-        running = _Running(agent, process, steering=request.steering)
-        self._running[agent] = running
-        self._fence.record(agent, process.pid)
+
+    async def _run_registered(
+        self,
+        agent: UUID,
+        config: MeivaHarnessConfig,
+        request: HostTurnInput,
+        root: InputFrame,
+        spec_path: Path,
+        spec: HarnessLaunchSpec,
+        controls: asyncio.TaskGroup,
+    ) -> HostTurnResult:
+        process: asyncio.subprocess.Process | None = None
+        running: _Running | None = None
         try:
+            process = await self._spawn(config, spec_path, spec.environment)
+            running = _Running(
+                agent,
+                process,
+                asyncio.get_running_loop(),
+                steering=request.steering,
+                controls=controls,
+            )
+            self._running[agent] = running
+            self._fence.record(agent, process.pid)
             with ExitStack() as registrations:
                 if self._sdk is not None:
                     _ = registrations.enter_context(
@@ -260,13 +340,14 @@ class MeivaHarnessDriver:
                 await self._write_frame(running, root)
                 return await self._driven(running, config, request, root)
         finally:
-            _ = self._running.pop(agent, None)
-            await self._finish_process(running)
-            try:
-                self._fence.forget(agent, process.pid)
-            except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-                logger.warning("Could not clear the Meiva harness process record")
-            _cleanup_files(spec_path, key_path)
+            if running is not None:
+                _ = self._running.pop(agent, None)
+                await self._finish_process(running)
+            if process is not None:
+                try:
+                    self._fence.forget(agent, process.pid)
+                except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+                    logger.warning("Could not clear the Meiva harness process record")
 
     async def _driven(
         self,
@@ -293,7 +374,7 @@ class MeivaHarnessDriver:
             raise
 
     async def _spawn(
-        self, config: MeivaHarnessConfig, spec_path: Path
+        self, config: MeivaHarnessConfig, spec_path: Path, environment: Mapping[str, str]
     ) -> asyncio.subprocess.Process:
         argv = (
             str(config.executable),
@@ -312,25 +393,27 @@ class MeivaHarnessDriver:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 cwd=str(config.workspace),
-                env=dict(config.environment),
+                env=dict(environment),
             )
         except OSError as error:
             raise HostTurnNotSubmittedError(
                 f"Meiva harness could not start: {type(error).__name__}"
             ) from error
 
-    def _materialize(self, config: MeivaHarnessConfig, input_key: str) -> tuple[Path, Path | None]:
+    def _materialize(
+        self, config: MeivaHarnessConfig, input_key: str
+    ) -> tuple[Path, HarnessLaunchSpec]:
         run_dir = config.meiva_home / "run" / "meiva_harness"
         token = f"{config.agent}-{input_key}"
         spec_path = run_dir / f"{token}.json"
-        key_path = None
-        if config.model_key is not None:
-            key_path = run_dir / f"{token}.key"
-            write_private_bytes(key_path, config.model_key.encode("ascii"))
         socket = None if self._sdk is None else self._sdk.path
-        spec = config.launch_spec(host_sdk_socket=socket, model_key_file=key_path)
-        write_private_bytes(spec_path, dump_launch_spec(spec))
-        return spec_path, key_path
+        spec = config.launch_spec(host_sdk_socket=socket)
+        try:
+            write_private_bytes(spec_path, dump_launch_spec(spec))
+        except BaseException:
+            _cleanup_file(spec_path)
+            raise
+        return spec_path, spec
 
     def _database(self, agent: UUID) -> Path:
         return self._writes.node.agent_state_dir / str(agent) / HARNESS_DB_FILENAME
@@ -567,21 +650,13 @@ async def _read_harness_frames(
 def _hosted_context_frame(context: HostedContext | None) -> HostedContextFrame | None:
     if context is None:
         return None
-    hosted_host_field = next(
-        field.name
-        for field in fields(HostedContext)
-        if field.name not in {"workspace", "shared_memory", "ancestors", "extensions"}
-    )
-    ancestor_host_field = next(
-        name for name in BornAncestor.model_fields if name not in {"agent_id", "label", "depth"}
-    )
     rows = context.ancestors()
-    local_host = context.__dict__.get(hosted_host_field)
+    local_host = context.local_machine
     if not isinstance(local_host, str) or not local_host:
         raise ValueError("hosted context has no local host name")
     ancestors: list[AncestorFrame] = []
     for row, path in rows:
-        host = row.__dict__.get(ancestor_host_field)
+        host = row.machine
         if host is not None and not isinstance(host, str):
             raise ValueError("born ancestor host name is not a string")
         ancestors.append(
@@ -601,14 +676,30 @@ def _hosted_context_frame(context: HostedContext | None) -> HostedContextFrame |
     )
 
 
-def _cleanup_files(spec_path: Path, key_path: Path | None) -> None:
-    for path in (spec_path, key_path):
-        if path is not None:
-            with suppress(OSError):
-                path.unlink(missing_ok=True)
+def clean_stale_run_files(home: Path) -> tuple[Path, ...]:
+    """Remove spec files a host crash or restart left under ``run/meiva_harness``."""
+    run_dir = home / "run" / "meiva_harness"
+    if not run_dir.is_dir() or run_dir.is_symlink():
+        return ()
+    removed: list[Path] = []
+    for path in sorted(run_dir.iterdir()):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed.append(path)
+    return tuple(removed)
+
+
+def _cleanup_file(path: Path) -> None:
+    with suppress(OSError):
+        path.unlink(missing_ok=True)
 
 
 __all__ = [
     "HarnessProcessSDK",
     "MeivaHarnessDriver",
+    "clean_stale_run_files",
 ]

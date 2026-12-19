@@ -55,7 +55,6 @@ class CheckpointReference(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class ConsumedInput:
-    input_uuid: str
     inbox_id: int
     input_key: str
     claimed_at: datetime
@@ -74,26 +73,50 @@ def record_consumed_inputs(conn: Connection, records: Sequence[ConsumedInput]) -
         raise RuntimeError("consumed inputs require a harness write transaction")
     _ = conn.execute(_CONSUMED_SCHEMA)
     for record in records:
+        derived_uuid = input_uuid(record.input_key)
         stored = object_of(
             conn.execute(
-                "SELECT inbox_id, input_key, claimed_at FROM consumed_inputs WHERE input_uuid = ?",
-                (record.input_uuid,),
+                "SELECT inbox_id, input_key, claimed_at, checkpoint_id, consumed_at "
+                "FROM consumed_inputs WHERE input_uuid = ?",
+                (derived_uuid,),
             ).fetchone
         )
         if stored is not None:
-            if stored != (
+            match stored:
+                case (
+                    int() as inbox_id,
+                    str() as input_key,
+                    str() as claimed_at,
+                    str() as checkpoint_id,
+                    str(),
+                ):
+                    pass
+                case _:
+                    raise ValueError("malformed consumed input row")
+            if (inbox_id, input_key, claimed_at) != (
                 record.inbox_id,
                 record.input_key,
                 record.claimed_at.isoformat(),
             ):
                 raise ValueError("consumed input uuid names a different input")
+            if checkpoint_id == record.checkpoint_id:
+                continue
+            _ = conn.execute(
+                "UPDATE consumed_inputs SET checkpoint_id = ?, consumed_at = ? "
+                "WHERE input_uuid = ?",
+                (
+                    record.checkpoint_id,
+                    record.consumed_at.astimezone(UTC).isoformat(timespec="microseconds"),
+                    derived_uuid,
+                ),
+            )
             continue
         _ = conn.execute(
             "INSERT INTO consumed_inputs "
             "(input_uuid, inbox_id, input_key, claimed_at, checkpoint_id, consumed_at) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (
-                record.input_uuid,
+                derived_uuid,
                 record.inbox_id,
                 record.input_key,
                 record.claimed_at.isoformat(),
@@ -154,16 +177,19 @@ def read_harness_turn_messages(
     conn: Connection,
     *,
     session_id: str,
+    provider_turn_id: str,
     evidence_ref: str,
 ) -> list[BaseMessage]:
     reference = CheckpointReference.model_validate_json(evidence_ref)
+    turn = _turn(provider_turn_id)
     checkpoint = read_native_checkpoint(
         conn,
         thread_id=session_id,
         checkpoint_id=reference.checkpoint_id,
     )
     if checkpoint is None:
-        return []
+        raise ValueError("Native reply checkpoint is missing")
+    _ = _validated_seal(checkpoint, reference.inbox_id, turn)
     values = object_mapping(checkpoint.checkpoint.get("channel_values"))
     raw_messages = values.get("messages")
     return [] if raw_messages is None else as_messages(raw_messages)
@@ -216,6 +242,7 @@ def find_final_checkpoint(
                 for verdict in seal.verdicts
             )
         ):
+            _ = validate_final_seal(seal, inbox_id=inbox_id, turn=seal.turn)
             return CheckpointReference(checkpoint_id=checkpoint_id, inbox_id=inbox_id), seal.turn
     return None
 
@@ -233,6 +260,90 @@ def _seal(metadata: str) -> CheckpointSeal | None:
         return None
 
 
+def stop_seal_interrupted(seal: CheckpointSeal) -> bool:
+    """Whether a seal records a stopped interrupt or stall."""
+    return any(
+        receipt.state == "stopped" and receipt.request.kind in ("interrupt", "stall")
+        for receipt in seal.stop_receipts
+    )
+
+
+def validate_final_seal(
+    seal: CheckpointSeal, *, inbox_id: int, turn: int | None = None
+) -> CheckpointSeal:
+    """Validate one final checkpoint seal as a completed turn proof.
+
+    The shared check for ``read_harness_result``/``_verify_harness_result`` and
+    ``find_final_checkpoint_for_key``: a final interrupted or stalled seal is a
+    stopped turn, never a completed one.
+    """
+    if not seal.final:
+        raise ValueError("Native reply checkpoint is not final")
+    if turn is not None and seal.turn != turn:
+        raise ValueError("Native reply checkpoint belongs to a different turn")
+    if not any(
+        verdict.attempt.row_id == inbox_id and verdict.disposition is RowDisposition.CONSUME
+        for verdict in seal.verdicts
+    ):
+        raise ValueError("Native reply checkpoint does not settle the accepted chat")
+    if stop_seal_interrupted(seal):
+        raise ValueError("Native reply checkpoint records an interrupted or stalled turn")
+    return seal
+
+
+def consumed_inputs_for_checkpoint(
+    conn: Connection, checkpoint: CheckpointTuple
+) -> tuple[tuple[str, int], ...]:
+    """Every consumed ``(input_key, inbox_id)`` in a final checkpoint seal, in seal order."""
+    seal = _seal_from_checkpoint(checkpoint)
+    inbox_ids = sorted(
+        {
+            verdict.attempt.row_id
+            for verdict in seal.verdicts
+            if verdict.disposition is RowDisposition.CONSUME
+        }
+    )
+    if not inbox_ids:
+        return ()
+    rows = object_sequence(
+        conn.execute(
+            "SELECT inbox_id, input_key FROM consumed_inputs "
+            "WHERE inbox_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(inbox_ids),),
+        ).fetchall()
+    )
+    by_inbox: dict[int, str] = {}
+    for row in rows:
+        match row:
+            case (int() as inbox_id, str() as input_key):
+                if inbox_id in by_inbox:
+                    raise ValueError("checkpoint consumed the same inbox twice")
+                by_inbox[inbox_id] = input_key
+            case _:
+                raise ValueError("malformed consumed input row")
+    entries: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    for verdict in seal.verdicts:
+        if verdict.disposition is not RowDisposition.CONSUME:
+            continue
+        inbox_id = verdict.attempt.row_id
+        key = by_inbox.get(inbox_id)
+        if key is None:
+            raise ValueError("checkpoint seal is missing its consumed input row")
+        if key not in seen:
+            entries.append((key, inbox_id))
+            seen.add(key)
+    return tuple(entries)
+
+
+def _seal_from_checkpoint(checkpoint: CheckpointTuple) -> CheckpointSeal:
+    metadata = object_mapping(checkpoint.metadata)
+    raw = metadata.get(NATIVE_CHECKPOINT_METADATA)
+    if raw is None:
+        raise ValueError("Native reply checkpoint has no seal")
+    return CheckpointSeal.model_validate(raw)
+
+
 def _turn(provider_turn_id: str) -> int:
     try:
         turn = int(provider_turn_id)
@@ -246,21 +357,14 @@ def _turn(provider_turn_id: str) -> int:
 def _validated_reply(checkpoint: CheckpointTuple | None, inbox_id: int, turn: int) -> str | None:
     if checkpoint is None:
         raise ValueError("Native reply checkpoint is missing")
-    seal = CheckpointSeal.model_validate(
-        object_mapping(checkpoint.metadata).get(NATIVE_CHECKPOINT_METADATA)
-    )
-    if (
-        not seal.final
-        or seal.turn != turn
-        or not any(
-            row.attempt.row_id == inbox_id and row.disposition is RowDisposition.CONSUME
-            for row in seal.verdicts
-        )
-    ):
-        raise ValueError("Native reply checkpoint does not settle the accepted chat")
+    _ = _validated_seal(checkpoint, inbox_id, turn)
     values = object_mapping(checkpoint.checkpoint["channel_values"])
     messages = as_messages(values["messages"])
     return _chat_reply(messages, inbox_id)
+
+
+def _validated_seal(checkpoint: CheckpointTuple, inbox_id: int, turn: int) -> CheckpointSeal:
+    return validate_final_seal(_seal_from_checkpoint(checkpoint), inbox_id=inbox_id, turn=turn)
 
 
 def _chat_reply(messages: list[BaseMessage], inbox_id: int) -> str | None:
@@ -299,10 +403,13 @@ __all__ = [
     "CheckpointReference",
     "ConsumedInput",
     "consumed_input_keys",
+    "consumed_inputs_for_checkpoint",
     "ensure_harness_schema",
     "find_final_checkpoint",
     "find_final_checkpoint_for_key",
     "read_harness_result",
     "read_harness_turn_messages",
     "record_consumed_inputs",
+    "stop_seal_interrupted",
+    "validate_final_seal",
 ]

@@ -144,8 +144,9 @@ registration ends with the turn. The input is never replayed automatically.
   during the turn, and a running turn found on daemon startup, settle from the
   provider record by operation id: `completed` with the backfilled reply when
   the record holds the terminal result (Claude Code, and Codex when resuming a
-  known session), `failed / interrupted` otherwise. A Native admission settles
-  from a final checkpoint seal, else `failed / interrupted`.
+  known session), `failed / interrupted` otherwise. A Meiva Harness turn settles
+  from a valid completed final checkpoint seal (a final interrupt/stall seal is
+  interrupted), else `failed / interrupted`.
 - **Contract error.** When our own parser or contract rejects a provider
   outcome (a completed turn whose record cannot be verified), the turn settles
   `failed / interrupted` with an `ALERT` error log (`turn_unreadable`) and the
@@ -230,20 +231,25 @@ runtime directory.
 }
 ```
 
-Keep the positive thread ID unique on the node and stable across restarts. The
-host builds every Native agent's `ProviderKeys` from the host credentials file
-named by `host.json`, including the provider extras (`ANTHROPIC_WORKSPACE_ID`,
-`ANTHROPIC_CUSTOM_HEADERS`) and the keys skill recall and decision models use
-(`GEMINI_API_KEY`, ...). Agents with the same model and reasoning effort share a
-client. An unavailable client or a missing selected credential fails the affected
-Agent's new turn before model submission with a reason naming the missing
-variable; other configured Agents continue to work. The ordinary CodeAct exec
-child runs in the Agent workspace under the host account and receives only the
-web-search credentials it needs (`BRAVE_API_KEY`, `JINA_API_KEY`,
-`DEEPSEEK_API_KEY`) in its launch environment; model provider keys stay with
-the Native model client and out of its execution environment.
-Per-agent credential files and the runner-launcher credential switch are retired:
-`native.key_file` and `native.model_credentials_from_runner` are refused.
+Keep the positive thread ID unique on the node and stable across restarts. A
+Meiva Harness Agent runs its loop in the `meiva_harness` child process driven by
+`MeivaHarnessDriver`; the process owns
+`state/agents/<uuid>/meiva_harness.db` and the host only reads that database.
+The launch spec names the host credentials file from `host.json` (never a
+copied secret or per-turn key file); the harness reads it to build
+`ProviderKeys` for every catalog alias the graph uses, including provider extras
+(`ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_CUSTOM_HEADERS`) and the keys skill
+recall and decision models use (`GEMINI_API_KEY`, ...). Its launch environment
+is the non-secret host allowlist plus launch facts; the exec/SDK child
+environment adds `MEIVA_HOST_SDK_SOCKET` and only the web-search credentials
+(`BRAVE_API_KEY`, `JINA_API_KEY`, `DEEPSEEK_API_KEY`) read from the host
+credentials file. Model provider keys stay with the harness model client and
+out of its execution environment; provider CLIs keep their own default login. A missing selected
+credential fails the affected Agent's new turn before model submission with a
+reason naming the missing variable; other configured Agents continue to work.
+Per-agent credential files and the runner-launcher credential switch are
+retired: `native.key_file` and `native.model_credentials_from_runner` are
+refused.
 
 This profile accepts text chat, runs `execute_code` in a local subprocess, and
 commits prefix replies and cancellation evidence through SQLite. Node gateway
@@ -253,8 +259,9 @@ require separate host-local implementations. The profile disables SDK
 modules that depend on cluster or legacy workspace authority.
 
 An Agent with an existing identity keeps its `host_node` and stable numeric
-`native.thread_id`. Cold startup verifies its committed Native checkpoint
-evidence before resuming.
+`native.thread_id`. Cold startup verifies its committed Meiva Harness
+checkpoint evidence before resuming; the final-seal validator rejects
+interrupt/stall seals as completion proofs.
 
 Start from the selected checkout and pass the node home explicitly.
 
@@ -424,8 +431,11 @@ keep their existing identities and authority checks.
 ## Host SDK
 
 Set `enable_sdk` in Node configuration to grant tools launched by a Native,
-Claude, Codex, or Antigravity provider process a local SDK attachment. For Native,
-the host directly registers each `execute_code` process while it runs. Its supported SDK includes verified identity and Agent message sending.
+Claude, Codex, or Antigravity provider process a local SDK attachment. For a
+Meiva Harness Agent, the host registers the harness process at spawn and its
+`execute_code` children authenticate by ancestry through the
+`MEIVA_HOST_SDK_SOCKET` environment exposed to the harness context and exec
+children. Its supported SDK includes verified identity and Agent message sending.
 External harnesses receive a Unix socket address and the `MEIVA_PYTHON`
 launcher. Use CodeAct from the harness's command tool:
 

@@ -77,7 +77,10 @@ def native_checkpoint_needs_settlement(seal: CheckpointSeal) -> bool:
     return (
         seal.final
         or bool(seal.stop_receipts)
-        or any(row.disposition is RowDisposition.DEFER for row in seal.verdicts)
+        or any(
+            row.disposition in (RowDisposition.CONSUME, RowDisposition.DEFER)
+            for row in seal.verdicts
+        )
     )
 
 

@@ -10,7 +10,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.host.credentials import CREDENTIAL_NAMES
 
 
 class LaunchSpecError(ValueError):
@@ -32,9 +31,9 @@ class HarnessLaunchSpec(BaseModel):
     environment: dict[str, str]
     settings: dict[str, JsonValue]
     model: str = Field(min_length=1)
-    model_key_file: Path | None = None
     model_unavailable_reason: str | None = None
-    provider_keys: dict[str, str] = Field(default_factory=dict[str, str])
+    credentials_file: Path | None = None
+    credentials_uid: int | None = None
     llm_override: str = ""
     host_sdk_socket: Path | None = None
     sdk_disable: tuple[str, ...] = ()
@@ -46,17 +45,17 @@ class HarnessLaunchSpec(BaseModel):
             ("meiva_home", self.meiva_home),
             ("database", self.database),
             ("executable", self.executable),
-            ("model_key_file", self.model_key_file),
+            ("credentials_file", self.credentials_file),
             ("host_sdk_socket", self.host_sdk_socket),
         ):
             if path is not None and not path.is_absolute():
                 raise ValueError(f"launch spec {name} must be an absolute path")
-        if (self.model_unavailable_reason is None) == (self.model_key_file is None):
-            raise ValueError(
-                "launch spec requires exactly one of model_key_file or model_unavailable_reason"
-            )
-        if any(name not in CREDENTIAL_NAMES for name in self.provider_keys):
-            raise ValueError("launch spec provider_keys names an unknown credential")
+        if (self.credentials_file is None) != (self.credentials_uid is None):
+            raise ValueError("launch spec requires credentials_file and credentials_uid together")
+        if self.credentials_uid is not None and self.credentials_uid < 0:
+            raise ValueError("launch spec credentials_uid must not be negative")
+        if self.model_unavailable_reason is None and self.credentials_file is None:
+            raise ValueError("launch spec requires credentials_file or model_unavailable_reason")
         return self
 
 

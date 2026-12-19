@@ -13,6 +13,13 @@ from __future__ import annotations
 # stop claim and the hosted runtime's stall timing.
 CANCEL_UNWIND_TIMEOUT_S = 5.0
 
+# meiva:note
+# A turn whose per-agent progress clock has shown no activity for this long is
+# aborted by the no-progress stall guard. It covers the 1200 s exec node timeout
+# plus the LLM retry budget and margin. The Meiva Harness reads it as the
+# default `StallTiming.no_progress_timeout_s` unless its launch spec overrides it.
+TURN_NO_PROGRESS_TIMEOUT_S = 2400.0
+
 
 # meiva:note
 # Legacy graceful-exit drain bound (30 s) retained beside the stop clocks; no code in

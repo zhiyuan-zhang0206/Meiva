@@ -7,3 +7,4 @@ exports = ["fake_model.py", "spec_fixture.py", "test_forbidden_imports.py", "tes
 "test_process.py" = ["fake_model.py", "spec_fixture.py"]
 "test_protocol.py" = ["spec_fixture.py"]
 "test_records.py" = []
+"test_stop.py" = []

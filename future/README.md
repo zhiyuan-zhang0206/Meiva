@@ -26,7 +26,7 @@ lives with the current agent documentation; these rows track its remaining work.
 | [Compaction redesign](agent/compaction-redesign.md) | Forced / command / spontaneous compact mechanics |
 | [External agent timeline from the CLI transcript](agent/transcript-timeline-source.md) | **Complete in code across all three external harnesses** (`claude_code`, `codex`, `antigravity`). Kept open: offline / post-cleanup history, in-flight streaming overlay, sub-agent internal steps, and Insights support |
 | [Antigravity on ACP with a private injection RPC](agent/antigravity-acp-hybrid.md) | **All of it** — not started, gated on five message-semantics rulings: move the adapter from print mode to `agy acp`, keep the non-public local RPC only for mid-turn injection; verify image injection, per-session processes, resume reconnect |
-| [The native loop as its own process](agent/meiva-harness-process.md) | **All of it** (N1): the `meiva_harness` process and `meiva_harness.db`, the host driver, the boot-time checkpoint move, then deletion of `host_native*`. Blocked on gap G1 (native leaves `HostTurnExecutor` alone or with the other harnesses) |
+| [The native loop as its own process](agent/meiva-harness-process.md) | Process slice landed (#10266): `meiva_harness` process and `meiva_harness.db`, host driver. Remaining: `n1/delete-host-native` and `n1/rename-meiva-harness`; old table copy/drop and `consumed_inputs` backfill are in the one final migration note. Steered-group reconciliation waits for step 9 |
 | [Import an existing agent's history](agent/import-existing-agent-history.md) | Onboarding demo script — distil a new user's Claude Code / Codex history into the memory pool. Gated on going public |
 
 ## infra/
