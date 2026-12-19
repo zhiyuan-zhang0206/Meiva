@@ -20,6 +20,7 @@ from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPri
 from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -65,6 +66,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_o
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_inbox import (
     AttachedInbox,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
+    AttachedRunStatusReader,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
     ResolvedQuestions,
@@ -81,7 +85,6 @@ from services.agent_runner.external_mcp import (
     McpService,
     create_external_mcp_router,
 )
-from services.agent_runner.external_mcp.client_inbox import ClientScope
 
 _OBJ = TypeAdapter(dict[str, object])
 OBJ = _OBJ
@@ -92,6 +95,10 @@ _TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
 class _NoWake:
     def wake(self, agent: UUID) -> None:
         del agent
+
+
+async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
+    return "unavailable"
 
 
 def _make_bridge(
@@ -171,6 +178,7 @@ def _make_bridge(
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}) if node == "mini" else None,
         turns=HostTurnExecutor(writes, no_turn, lambda: now),
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )
     if record_free:
         _install_record_free(bridge)
@@ -555,43 +563,16 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
             ).fetchall() == [(ids[1],), (ids[2],)]
 
 
-async def _assert_scoped_run_status(mcp: httpx.AsyncClient) -> None:
-    arguments: dict[str, object] = {
-        "binding_id": _BINDING,
-        "cascade_id": _CASCADE,
-        "status": "running",
-    }
-    for invalid in (
-        {**arguments, "binding_id": "0" * 32},
-        {**arguments, "cascade_id": "another-cascade"},
-        {**arguments, "status": "unknown"},
-    ):
-        assert (await _client_call(mcp, "report_runtime_state", invalid))["isError"] is True
-    assert (await _client_call(mcp, "report_runtime_state", arguments, pairing=None))[
-        "isError"
-    ] is True
-    assert (await _client_call(mcp, "report_runtime_state", arguments))["isError"] is False
+def _status_reader(
+    writes: HostLocalWrites,
+) -> tuple[AttachedRunStatusReader, list[str]]:
+    reads: list[str] = []
 
+    async def provider_status(cascade_id: str) -> AttachedRunStatus:
+        reads.append(cascade_id)
+        return "running"
 
-@pytest.mark.parametrize("sweep_first", [False, True])
-async def test_expired_running_status_invalidates_once(tmp_path: Path, sweep_first: bool) -> None:
-    bridge, _ = _make_bridge(
-        tmp_path, node="mini", now=datetime(2026, 12, 19, tzinfo=UTC), attached=True
-    )
-    inbox = AttachedInbox(bridge.writes, {AGENT}, bridge.hub)
-    notifications: list[UUID] = []
-    inbox.notify = notifications.append
-    scope = ClientScope(str(AGENT), _BINDING, _PAIRING)
-    await inbox.report_runtime_state(scope, _CASCADE, "running")
-    assert notifications == [AGENT]
-
-    inbox._reported_status[AGENT, _BINDING] = ("running", asyncio.get_running_loop().time())
-    assert inbox.read_run_status(AGENT, _BINDING) == "unavailable"
-    if sweep_first:
-        inbox._expire_run_status()
-    await inbox.report_runtime_state(scope, _CASCADE, "unavailable")
-    inbox._expire_run_status()
-    assert notifications == [AGENT, AGENT]
+    return AttachedRunStatusReader(writes, provider_status), reads
 
 
 async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
@@ -605,6 +586,7 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
         tmp_path / "host", node="mini", now=now, attached=True, record_path=record
     )
     evaluate = AttachedInbox(bridge.writes, {AGENT}, bridge.hub)
+    status, reads = _status_reader(bridge.writes)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="http://isolated",
@@ -620,10 +602,6 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
                 },
             )
         )["isError"] is False
-        await _assert_scoped_run_status(mcp)
-    await evaluate.report_runtime_state(
-        ClientScope(str(AGENT), _BINDING, _PAIRING), _CASCADE, "running"
-    )
     _ = _inbound(bridge.writes, "history")
 
     async def page(after: str | None, *, authorized: bool, limit: int = 1) -> LiveTimelinePage:
@@ -635,12 +613,13 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
             operator="operator",
             authorize=(lambda _trust, _state: None) if authorized else None,
             clock=bridge.clock,
-            read_status=evaluate.read_run_status,
+            read_status=status.read_current,
         )
         return LiveTimelinePage.model_validate_json(json.dumps(payload))
 
     first = await page(None, authorized=True)
     assert first.attached_run_status == "running" and first.next_attached
+    assert reads == [_CASCADE]
     with pytest.raises(AttachedCursorStaleError):
         _ = await page(first.next_attached, authorized=False)
     cursor = first.next_attached

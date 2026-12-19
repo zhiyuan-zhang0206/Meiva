@@ -49,7 +49,10 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 
 `list_agents` returns `{agents, next_cursor, total}`. Each row has `uuid`, `alias`, and `label`. Filter by visibility or search by label substring, UUID, or alias. Use `before_alias` and `limit` for pagination.
 
-`get_status(agent)` adds `status` to the peer row. `get_last_message(agent)` adds `text`. An agent target accepts a numeric alias as a JSON integer or decimal string, or the full UUID. An ambiguous alias returns the matching UUIDs.
+`get_status(agent)` adds `status` (`running`, `idling`, or `unavailable` when it cannot be observed) to the peer row. `get_last_message(agent)` adds `text`. An agent target accepts a numeric alias as a JSON integer or decimal string, or the full UUID. An ambiguous alias returns the matching UUIDs.
+
+Status is read on demand. An attached Antigravity home publishes summary metadata
+only in its synced `agent_summary` event, with no status field.
 
 ### Cluster lifecycle (`spawn_agent`, `interrupt_agent`, `list_machines`)
 

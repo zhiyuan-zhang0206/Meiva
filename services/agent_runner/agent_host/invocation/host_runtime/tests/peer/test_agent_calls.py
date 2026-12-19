@@ -4,7 +4,7 @@ import os
 import sqlite3
 import sys
 from base64 import b64encode
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from itertools import count
@@ -37,6 +37,7 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
@@ -91,6 +92,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostScopeCheck,
     HostTurnInput,
     HostTurnResult,
 )
@@ -120,6 +122,10 @@ class _AirHostsTarget:
 class _Wake:
     def wake(self, agent: UUID) -> None:
         assert agent == OTHER_AGENT
+
+
+async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+    return None
 
 
 def _node(path: Path, name: str, source: PlacementLink, target: PlacementLink) -> HostLocalWrites:
@@ -169,10 +175,23 @@ async def _unexpected(_turn: HostTurnInput) -> HostTurnResult:
 
 @asynccontextmanager
 async def _wire(
-    host: HostLocalWrites, turns: HostTurnExecutor, *, lose_ack: bool
+    host: HostLocalWrites,
+    turns: HostTurnExecutor,
+    *,
+    lose_ack: bool,
+    read_attached_status: Callable[
+        [UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]
+    ] = _no_attached_status,
+    http_timeout: float = 3.0,
 ) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
     receiver = AgentMessageDelivery(host)
-    service = AgentPeerCalls(host, turns, _nonce_factory(), receiver)
+    service = AgentPeerCalls(
+        host,
+        turns,
+        _nonce_factory(),
+        receiver,
+        read_attached_status=read_attached_status,
+    )
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
     server = await start_daemon_http(
         host="127.0.0.1",
@@ -189,7 +208,7 @@ async def _wire(
         case _:
             raise AssertionError("fixture server did not bind IPv4")
 
-    async with server, httpx.AsyncClient(timeout=3, trust_env=False) as http:
+    async with server, httpx.AsyncClient(timeout=http_timeout, trust_env=False) as http:
         transmission = AgentMessagePeerExchange(http, lambda _node: url)
 
         async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
@@ -290,6 +309,7 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
             _nonce_factory(),
             AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
             exchange,
+            read_attached_status=_no_attached_status,
         )
         status = ReadAgentStatus(target=42)
         last = ReadAgentLastMessage(target=42)
@@ -677,6 +697,7 @@ async def test_agent_call_names_its_home(
         HostTurnExecutor(host, _unexpected, _now),
         _nonce_factory(),
         AgentMessageDelivery(host),
+        read_attached_status=_no_attached_status,
     )
     handler = agent_message_peer_route(
         AgentMessageDelivery(host), agent_call=(AGENT_CALL, service.receive)
@@ -724,6 +745,7 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
             _nonce_factory(),
             AgentMessageDelivery(ingress, locator=locator),
             exchange,
+            read_attached_status=_no_attached_status,
         )
         status = ReadAgentStatus(target=42)
         assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(

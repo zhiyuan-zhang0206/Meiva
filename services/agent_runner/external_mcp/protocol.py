@@ -42,7 +42,6 @@ _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
         "set_label",
         "get_inbox",
         "ack_inbox",
-        "report_runtime_state",
         "display_to_user",
         "ask",
         "close_question",
@@ -356,8 +355,6 @@ class McpService:
         if "binding_id" not in args and ctx.client_pairing is None:
             if inbox is not None and await inbox.selected(caller):
                 raise PermissionError("The client inbox requires its current binding")
-            if name == "report_runtime_state":
-                raise PermissionError("Runtime state requires an authenticated pairing")
             return None
         if inbox is None or ctx.principal is None or not ctx.client_pairing:
             raise PermissionError("The client inbox requires an authenticated pairing")
@@ -365,8 +362,6 @@ class McpService:
             return await self._publish_client(inbox, args, caller, ctx.client_pairing)
         scope = ClientScope(caller, McpArgs.req_str(args, "binding_id"), ctx.client_pairing)
         cascade = McpArgs.req_str(args, "cascade_id")
-        if name == "report_runtime_state":
-            return await self._report_client_status(inbox, args, scope, cascade)
         if name == "get_inbox":
             after, limit = McpArgs.opt_int(args, "after_id"), McpArgs.opt_int(args, "limit")
             items = await inbox.pull(
@@ -382,19 +377,6 @@ class McpService:
                 scope, cascade, _single_ack_id(args), native_key=McpArgs.opt_str(args, "native_key")
             ),
         }
-
-    @staticmethod
-    async def _report_client_status(
-        inbox: ClientInbox,
-        args: Mapping[str, object],
-        scope: ClientScope,
-        cascade: str,
-    ) -> dict[str, object]:
-        status = args.get("status")
-        if status not in ("running", "idle", "unavailable"):
-            raise ValueError("Invalid attached RunStatus")
-        await inbox.report_runtime_state(scope, cascade, status)
-        return {"agent_uuid": scope.agent_uuid}
 
     @staticmethod
     async def _publish_client(
@@ -545,7 +527,7 @@ class McpService:
         ctx: _CallerContext,
     ) -> dict[str, object]:
         caller_uuid = await self._require_caller_uuid(args, ctx)
-        if name in {"get_inbox", "ack_inbox", "display_to_user", "report_runtime_state"}:
+        if name in {"get_inbox", "ack_inbox", "display_to_user"}:
             result = await self._dispatch_client_inbox(name, args, caller_uuid, ctx)
             if result is not None:
                 return result

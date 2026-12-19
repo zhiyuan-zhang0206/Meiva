@@ -46,9 +46,6 @@ binding. While the app is closed, the sender stays up and discovers again
 every 30 seconds. It logs once per waiting period. The send slot belongs to
 the binding and Cascade and retains the original admission key.
 
-The sender reads RunStatus from the discovered endpoint and reports it to the
-home through paired MCP. Regular polls use a compact trajectory summary.
-When the Cascade reports idle with unfinished work, a steps-only request checks
-whether a step is still active. A failed status sample reports unavailable
-and rediscovers on the next sample while inbox work continues. The home wakes
-Chat watchers on status changes and expires old reports when reporting stops.
+The sender does not poll or report provider status. The home reads
+`GetCascadeTrajectory` once through its on-demand status path when a status or
+detail request needs the bound Cascade's live RunStatus.

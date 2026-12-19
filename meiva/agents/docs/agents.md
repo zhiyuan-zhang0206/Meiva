@@ -41,7 +41,9 @@ runtime. When using `interrupt` across an uncertain response, retain the same
 - `AgentDirectoryPage`: agents (`list[AgentRow]`), next_cursor (exclusive alias cursor or None). A cursor skips all rows with that alias and all rows with a null alias
 - `AgentRow` exposes the peer UUID, alias, and label.
   Relative-age display: [Agent and open-task relative ages](relative-age.md).
-  Status is `"running"` or `"idling"`. Legacy `"terminated"` rows read as `"idling"`. The Gateway API and CLI JSON carry the full operator metadata.
+  Status is `"running"`, `"idling"`, or `"unavailable"` when it cannot be observed.
+  Legacy `"terminated"` rows read as `"idling"`. The Gateway API and CLI JSON carry
+  the full operator metadata.
 
 ## Key Dependencies
 - [Agent State](../../../agent/docs/state.md) — agent state storage

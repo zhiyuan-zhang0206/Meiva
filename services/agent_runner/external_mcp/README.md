@@ -80,7 +80,10 @@ so unknown fields and wrong types fail at the boundary.
   - Search trims the query and matches an exact stored UUID or decimal alias or a case-insensitive label substring.
   - Use `next_cursor` as `before_alias` for the next page. `total` counts eligible rows after applying the cursor and before applying the limit. A cursor excludes rows tied at its alias and rows with a null alias. A truncated page ending at a null alias has no continuation.
 - `get_status(agent)`
-  - Returns the peer row and its status by numeric alias or UUID (fails with candidate UUIDs if a numeric alias is ambiguous).
+  - Returns the peer row and its status (`running`, `idling`, or `unavailable`)
+    by numeric alias or UUID (fails with candidate UUIDs if a numeric alias is
+    ambiguous). An attached Antigravity home reads its bound app's live status
+    once on demand; a failed or timed-out read returns `unavailable`.
 - `get_last_message(agent)`
   - Returns the peer row and its latest reply text by numeric alias or UUID (fails with candidate UUIDs if a numeric alias is ambiguous).
 - `send_message(caller, to, content, operation_key?)`
@@ -123,7 +126,10 @@ External clients can receive real-time `inbox_message` / `inbox.message_received
     `binding_id`, and the `X-Meiva-Client-Pairing` header. The stream hints that the
     ordinary inbox changed. Pull and ACK supply the same binding and the selected Cascade.
   - Record-free clients stream `inbox_message` via `GET /mcp` for a required `?agent_uuid=...` or `X-Meiva-Agent-UUID`. Both must agree when supplied together. Supports `Last-Event-ID` resume and `?once=1` for a snapshot drain.
-  - Agents wanting periodic monitoring of peers should use `create_schedule` + `get_status`.
+  - Agents wanting periodic monitoring of peers should use `create_schedule` + `get_status`;
+    each status read is on demand, not a stored or peer-synced status. An attached
+    Antigravity home publishes summary metadata only in `local_agent_summary` and its
+    `agent_summary` sync event, with no status field.
 - **ChatGPT MCP Events Protocol (JSON-RPC, `2026-07-28`)**:
   - `server/discover`: advertises `supportedVersions: ["2026-07-28"]` and `capabilities: {"tools": {}, "events": {}}` (`initialize` also advertises `capabilities.events = {}`).
   - `events/list`: lists `inbox.message_received` with its `delivery: ["webhook"]`, `inputSchema`, and `payloadSchema`.

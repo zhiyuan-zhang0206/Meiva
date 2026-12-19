@@ -1,7 +1,7 @@
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from sqlite3 import Connection
 from typing import Protocol
@@ -28,6 +28,11 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.live_chat import (
+    AgentRunStatus,
+    AttachedRunStatus,
+    agent_run_status_from_attached,
+)
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -53,16 +58,19 @@ from .agent_call_wire import (
     InterruptResult,
     LastMessage,
     LastMessageResult,
+    ReadStatus,
     RemoteSpawnCall,
     RemoteSpawnReply,
     Selection,
     Snapshot,
+    StatusResult,
     TurnSnapshot,
 )
 from .agent_interrupt import interrupt_intent
 
-type _Request = Snapshot | LastMessage | Interrupt
-type _Reply = TurnSnapshot | LastMessageResult | InterruptResult
+type _Request = Snapshot | ReadStatus | LastMessage | Interrupt
+type _Reply = TurnSnapshot | StatusResult | LastMessageResult | InterruptResult
+type ReadAttachedStatus = Callable[[UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]]
 type _SourceClaim = Callable[[Connection], None]
 # Who calls: an Agent hosted here, or `NODE_CALLER`, this node for a caller that is no Agent
 # (an external MCP client). A node call keeps its state in `host.db` and reaches the target as
@@ -101,6 +109,7 @@ class AgentPeerCalls:
     remote_birth: RemoteBirthHandler | None = None
     external_birth: ExternalBirthHandler | None = None
     on_remote_child: Callable[[UUID, int], None] | None = None
+    read_attached_status: ReadAttachedStatus = field(kw_only=True)
 
     async def call(
         self,
@@ -112,12 +121,10 @@ class AgentPeerCalls:
         if isinstance(request, InterruptAgent):
             return await self._interrupt(source, target, request, authorize_source)
         if isinstance(request, ReadAgentStatus):
-            reply = await self._call(source, target, Snapshot(), authorize_source)
-            if not isinstance(reply, TurnSnapshot):
-                raise PeerContractError("peer Agent status did not return a snapshot")
-            return AgentStatusRead(
-                status="idling" if reply.selection.inbox_id is None else "running"
-            )
+            reply = await self._call(source, target, ReadStatus(), authorize_source)
+            if not isinstance(reply, StatusResult):
+                raise PeerContractError("peer Agent status did not return a status result")
+            return AgentStatusRead(status=reply.status)
         reply = await self._call(source, target, LastMessage(), authorize_source)
         if not isinstance(reply, LastMessageResult):
             raise PeerContractError("peer Agent did not return its last message")
@@ -429,6 +436,8 @@ class AgentPeerCalls:
         operation = query.operation
         if isinstance(operation, Snapshot):
             return await asyncio.to_thread(self._snapshot, query.target, authorize)
+        if isinstance(operation, ReadStatus):
+            return await self._read_target_status(query.target, authorize)
         if isinstance(operation, LastMessage):
             text = await self.turns.read_latest_reply(query.target, authorize=authorize)
             return LastMessageResult(text=text)
@@ -449,6 +458,17 @@ class AgentPeerCalls:
         if record is not None:
             self.turns.signal_cancel(query.target, record)
         return InterruptResult(interrupted=interrupted)
+
+    async def _read_target_status(self, target: UUID, authorize: HostScopeCheck) -> StatusResult:
+        attached = await self.read_attached_status(target, authorize)
+        if attached is not None:
+            return StatusResult(status=agent_run_status_from_attached(attached))
+        status: AgentRunStatus = await asyncio.to_thread(self._turn_status, target, authorize)
+        return StatusResult(status=status)
+
+    def _turn_status(self, target: UUID, authorize: HostScopeCheck) -> AgentRunStatus:
+        selection = self._snapshot(target, authorize).selection
+        return "running" if selection.inbox_id is not None else "idling"
 
     def _snapshot(self, target: UUID, authorize: HostScopeCheck) -> TurnSnapshot:
         with self.writes.local_turn_transaction(target, write=False, authorize=authorize) as (

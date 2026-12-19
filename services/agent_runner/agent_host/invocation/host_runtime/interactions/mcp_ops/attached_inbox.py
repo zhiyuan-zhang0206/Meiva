@@ -18,7 +18,6 @@ from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -40,7 +39,6 @@ from services.agent_runner.external_mcp.client_inbox import ClientScope, client_
 from .attached_publications import anchored_replies, finalize, publish_explicit
 
 _log = logging.getLogger(__name__)
-_STATUS_TTL_S = 15
 
 
 def paired_binding(
@@ -73,42 +71,6 @@ class AttachedInbox:
     record_free_agents: frozenset[UUID] = frozenset()
     record_free_delivery: Callable[[UUID, int], None] | None = None
 
-    _reported_status: dict[tuple[UUID, str], tuple[AttachedRunStatus, float]] = field(
-        default_factory=dict[tuple[UUID, str], tuple[AttachedRunStatus, float]],
-        init=False,
-    )
-
-    def read_run_status(self, agent: UUID, binding_id: str) -> AttachedRunStatus:
-        sample = self._reported_status.get((agent, binding_id))
-        if sample is None or sample[1] <= asyncio.get_running_loop().time():
-            return "unavailable"
-        return sample[0]
-
-    async def report_runtime_state(
-        self, scope: ClientScope, cascade_id: str, status: AttachedRunStatus
-    ) -> None:
-        def verify() -> UUID:
-            with self._scoped(scope, write=False, cascade_id=cascade_id) as (agent, _, _):
-                return agent
-
-        agent = await asyncio.to_thread(verify)
-        key = (agent, scope.binding_id)
-        now = asyncio.get_running_loop().time()
-        previous, expires = self._reported_status.get(key, ("unavailable", now))
-        self._reported_status[key] = (status, now + _STATUS_TTL_S)
-        # An expired sample still owns its invalidation until a report or sweep replaces it.
-        changed = previous != status or (expires <= now and status != "unavailable")
-        if changed and self.notify is not None:
-            self.notify(agent)
-
-    def _expire_run_status(self) -> None:
-        now = asyncio.get_running_loop().time()
-        for key, (status, expiry) in tuple(self._reported_status.items()):
-            if expiry <= now:
-                del self._reported_status[key]
-                if status != "unavailable" and self.notify is not None:
-                    self.notify(key[0])
-
     def notify_delivery(self, agent: UUID, inbox_id: int) -> None:
         if agent in self.record_free_agents and self.record_free_delivery is not None:
             try:
@@ -119,7 +81,6 @@ class AttachedInbox:
     async def watch_records(self, stop: asyncio.Event) -> None:
         signatures: dict[UUID, tuple[object, ...]] = {}
         while not stop.is_set():
-            self._expire_run_status()
             forced = self.changed.is_set()
             self.changed.clear()
             for agent in self.active:

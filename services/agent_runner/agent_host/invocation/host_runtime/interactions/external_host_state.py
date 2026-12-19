@@ -240,6 +240,7 @@ class HostSyncMixin:
     __slots__ = ()
     host_db_path: Path
     local_node: str
+    writes: HostLocalWrites
     clock: Callable[[], datetime]
     hub: EventHub
     loop: asyncio.AbstractEventLoop | None
@@ -305,7 +306,13 @@ class HostSyncMixin:
             birth = self.managed_births.get(agent_uuid)
             disp = cfg_display.get(agent_uuid, True) if birth is None else birth.display_to_user
             status = (
-                "running" if self._read_cluster_running_inbox(agent_uuid) is not None else "idle"
+                None
+                if self.writes.client_owned(agent_uuid)
+                else (
+                    "running"
+                    if self._read_cluster_running_inbox(agent_uuid) is not None
+                    else "idle"
+                )
             )
             items.append(
                 AgentSummaryInput(

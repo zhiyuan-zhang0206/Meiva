@@ -579,6 +579,8 @@ summary in database order wins among summaries for the same UUID. Each row
 exposes `uuid`, `alias`, and `label`. This view uses the `agents.list_agents`
 SDK grant and checks the registered process and current placement both before
 and after collection. Schedule processes are refused.
+An attached Antigravity home publishes summary metadata only, with no status
+in `local_agent_summary` or its `agent_summary` sync event.
 
 Rows sort by descending alias (null sorts as zero), then descending UUID.
 `before_alias` excludes rows with that alias or higher, as well as rows with a
@@ -590,8 +592,11 @@ before applying the limit.
 Point reads and interrupts use the peer listener, membership, numeric aliases
 and the peer directory (see [peer requests between Nodes](#peer-requests-between-nodes)).
 The destination applies its Agent admission scope. Missing or unavailable
-hosts fail the call. A reachable Agent with no running claim is idling. A
-reachable Agent with no verified reply returns `None`. The last-message read
+hosts fail the call, except that a failed remote status read reports
+`unavailable`. A reachable Agent with no running claim is idling, except that
+an attached Antigravity home answers a status read with one bounded
+`GetCascadeTrajectory` read and reports unavailable when it fails. A reachable
+Agent with no verified reply returns `None`. The last-message read
 uses sealed host turn output, or the most recent imported assistant message
 if there has been no local reply. Provider drafts stay in the live Chat path.
 

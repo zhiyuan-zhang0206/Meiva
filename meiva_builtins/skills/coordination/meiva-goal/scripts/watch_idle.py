@@ -34,6 +34,8 @@ TARGET_AGENT_ID = 0
 # means it ended its turn and is waiting for the next message -- the moment to
 # check whether the goal is met.
 IDLE_STATUS = "idling"
+RUNNING_STATUS = "running"
+UNAVAILABLE_STATUS = "unavailable"
 
 # meiva:note
 # The host refuses a message without an operation key; one key per launch keeps the single
@@ -55,27 +57,38 @@ def _notify(target_id: int) -> None:
 # meiva:note
 # Poll the target's status until it idles, then remind once.
 #
-# A transient read error only skips one round; the 6h background shell TTL remains the outer
-# safety bound, so a persistently failing read also wakes the launching agent eventually (via the
-# watcher's own exit). The watch exits after one reminder; a later idle transition needs a fresh
-# launch.
+# A failed observation (an error or an "unavailable" status) prints once and retries on the next
+# poll; the 6h background shell TTL remains the outer safety bound, so a persistently failing read
+# also wakes the launching agent eventually (via the watcher's own exit). The watch exits after one
+# reminder; a later idle transition needs a fresh launch.
 def watch(target_id: int, interval_s: float = 5.0) -> None:
     failing = False
     while True:
         try:
-            idle = meiva.agents.get_status(target_id).status == IDLE_STATUS
+            status = meiva.agents.get_status(target_id).status
         except Exception as exc:
             if not failing:
                 failing = True
                 print(f"status read failed, retrying every {interval_s}s: {exc!r}", flush=True)
             time.sleep(interval_s)
             continue
+        if status == UNAVAILABLE_STATUS:
+            if not failing:
+                failing = True
+                print(
+                    f"status read failed, retrying every {interval_s}s: status unavailable",
+                    flush=True,
+                )
+            time.sleep(interval_s)
+            continue
         if failing:
             failing = False
             print("status read recovered", flush=True)
-        if idle:
+        if status == IDLE_STATUS:
             _notify(target_id)
             return
+        if status != RUNNING_STATUS:
+            raise ValueError(f"Unknown agent status: {status!r}")
         time.sleep(interval_s)
 
 

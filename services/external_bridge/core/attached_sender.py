@@ -13,7 +13,6 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.atomic_io import fsync_parent, write_text_atomic
 from base.lm.harness.antigravity.rpc import AgyPreSubmitError
 
@@ -25,7 +24,6 @@ _ADMISSION_WAIT_S = 55
 _ADMISSION_POLL_S = 1
 _APP_ERRORS = (OSError, RuntimeError, ValueError, httpx.HTTPError)
 _PRE_SUBMIT_ERRORS = (AgyPreSubmitError, httpx.ConnectError, httpx.ConnectTimeout)
-type ReadStatus = Callable[[], Awaitable[AttachedRunStatus]]
 
 
 class _InboxItem(BaseModel):
@@ -198,29 +196,6 @@ class AttachedSender:
                 if event.event == "keepalive" or event.data.get("event_type") == "inbox_hint":
                     yield None
 
-    async def _report_status(self, read_status: ReadStatus) -> None:
-        while True:
-            failure: Exception | None = None
-            try:
-                status: AttachedRunStatus = await read_status()
-            except Exception as error:
-                failure = error
-                status = "unavailable"
-            try:
-                await self.mcp.report_runtime_state(status)
-            except Exception as error:
-                failure = error
-            if isinstance(failure, _APP_ERRORS):
-                _log.debug("Attached status cycle failed (%s)", type(failure).__name__)
-            elif failure is not None:
-                # Keep the stack for diagnosis without logging provider response text.
-                diagnostic = RuntimeError(type(failure).__name__)
-                _log.warning(
-                    "Unexpected attached status cycle failure",
-                    exc_info=(type(diagnostic), diagnostic, failure.__traceback__),
-                )
-            await asyncio.sleep(2)
-
     async def _serve_inbox(self, agent: str) -> None:
         while True:
             try:
@@ -234,12 +209,10 @@ class AttachedSender:
             else:
                 await asyncio.sleep(1)
 
-    async def run(self, *, read_status: ReadStatus) -> None:
+    async def run(self) -> None:
         agent = self.mcp.agent_uuid
         if not agent:
             raise ValueError("The attached sender requires an ordinary Agent UUID")
         self.slot_path.parent.mkdir(parents=True, exist_ok=True)
         with _exclusive(self.lock_path):
-            async with asyncio.TaskGroup() as tasks:
-                _ = tasks.create_task(self._report_status(read_status))
-                await self._serve_inbox(agent)
+            await self._serve_inbox(agent)

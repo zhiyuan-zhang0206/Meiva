@@ -35,7 +35,8 @@ def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow
 
 - Returns the peer's `uuid`, `alias`, and `label` along with its last AI output in `text`.
 - `text` is `None` when no turn has produced text. Read your inbox for a reply delivered by `send_message`.
-- Use `meiva.agents.get_status(agent_id).status` to see whether the peer is running.
+- Use `meiva.agents.get_status(agent_id).status` to see whether the peer is running,
+  idling, or `"unavailable"` when its status cannot be observed.
 
 ### Typical Use
 

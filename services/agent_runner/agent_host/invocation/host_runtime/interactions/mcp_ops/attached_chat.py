@@ -1,7 +1,8 @@
 """A backwards Chat window over the ordinary ledger and the selected full record."""
 
 import asyncio
-from collections.abc import Callable, Iterator
+import logging
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -36,8 +37,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
 
 from ..timeline_turn import input_metadata_fields
 
-type ReadRunStatus = Callable[[UUID, str], AttachedRunStatus]
+type ReadRunStatus = Callable[[UUID, str], Awaitable[AttachedRunStatus]]
 
+_log = logging.getLogger(__name__)
 _POLICY = ReplyPolicy(explicit_visibility=False, delivery_mode=None)
 
 
@@ -338,7 +340,18 @@ async def attached_chat_page(
     if after is None:
         page["server_now"] = clock().astimezone(UTC).isoformat()
         if authorize is not None and binding_id is not None:
-            page["attached_run_status"] = (
-                read_status(agent, binding_id) if read_status is not None else "unavailable"
-            )
+            try:
+                status = (
+                    await read_status(agent, binding_id)
+                    if read_status is not None
+                    else "unavailable"
+                )
+            except Exception as error:
+                _log.warning(
+                    "Attached timeline status unavailable (%s)",
+                    type(error).__name__,
+                    exc_info=True,
+                )
+                status = "unavailable"
+            page["attached_run_status"] = status
     return page
