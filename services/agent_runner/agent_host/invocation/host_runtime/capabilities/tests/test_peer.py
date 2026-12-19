@@ -10,6 +10,7 @@ from sqlite3 import Connection
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
 from base.agents.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
@@ -182,7 +183,6 @@ async def test_an_inline_publication_read_does_not_resolve_the_peer_host(tmp_pat
         cluster_uuid=ROOT,
         host_node=unexpected_host,
         local_node="mini",
-        writes=host.writes,
         latest_reply=ProjectionReader(host.writes, now=lambda: NOW).read_latest_reply,
         agent_calls=None,
     )
@@ -500,10 +500,11 @@ async def test_external_spawn_resolves_the_fork_parent_and_records_the_spawner(
     assert result == SpawnAgentResult(
         alias=502,
         uuid=str(births.external_child),
-        harness="codex",
+        harness=Harness.CODEX,
         model="m",
         machine="mini",
     )
+    assert result.harness is Harness.CODEX
     assert "fork_from" not in result.model_dump()
     assert len(births.external_children) == 1
     parent, request, spawner = births.external_children[0]
@@ -565,6 +566,17 @@ async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) ->
     no_births = capability_host(tmp_path / "no-births-external")
     with pytest.raises(RuntimeError, match="Agent spawning is not configured"):
         _ = await no_births.service.spawn_agent(query, caller)
+
+
+def test_spawn_agent_result_rejects_invalid_harness_and_model() -> None:
+    with pytest.raises(ValidationError, match="harness"):
+        _ = SpawnAgentResult.model_validate(
+            {"alias": 1, "uuid": None, "harness": "bogus", "model": "m", "machine": "mini"}
+        )
+    with pytest.raises(ValidationError, match="model"):
+        _ = SpawnAgentResult.model_validate(
+            {"alias": 1, "uuid": None, "harness": None, "model": " ", "machine": "mini"}
+        )
 
 
 async def test_sdk_interrupt_uses_the_agent_peer_call_with_its_claim(tmp_path: Path) -> None:

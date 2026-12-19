@@ -5,7 +5,7 @@
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 import asyncio
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
@@ -254,7 +254,7 @@ class HostSDKServer:
                 agent=launch.agent,
                 allowed=partial(sdk_allowed, launch.disabled),
                 require_active=require_active,
-                authorize_source=partial(self._require_registered, launch),
+                authorize_source=self._claim_authorizer(launch, peer),
                 spawn_scope=partial(self._birth_scope, launch, peer),
                 workspace=launch.workspace,
                 alias_for=self._agent_number,
@@ -279,6 +279,16 @@ class HostSDKServer:
         """Admit a caller whose process is still registered; its agent's host is checked apart."""
         if self._launched.get(launch.process.pid) is not launch:
             raise UnverifiedCallerError("Provider process no longer has a live SDK registration")
+
+    def _claim_authorizer(
+        self, launch: LaunchSession, peer: OwnedProcess
+    ) -> Callable[[Connection], None]:
+        def authorize(conn: Connection) -> None:
+            if self._authenticate(peer) is not launch:
+                raise UnverifiedCallerError("SDK caller is no longer live")
+            self._require_registered(launch, conn)
+
+        return authorize
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

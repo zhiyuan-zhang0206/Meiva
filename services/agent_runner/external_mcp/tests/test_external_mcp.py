@@ -156,7 +156,7 @@ def _assert_caller_name_schema(tools: dict[str, dict[str, object]]) -> None:
             name in identity_tools
         )
     schema = OBJ.validate_python(tools["send_message"]["inputSchema"])
-    assert "register_agent" in str(schema)
+    assert "ask the operator" in str(schema)
 
 
 def _assert_set_steps_schema(tools: dict[str, dict[str, object]]) -> None:

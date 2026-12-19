@@ -1,7 +1,8 @@
 # meiva:note
 # The caller principals of the capability operation table: the SDK agent process, the SDK
-# schedule process, and the verified external MCP caller context. Kept apart from the service
-# so the table, routes and self-operation helpers can share them without a module cycle.
+# schedule process, the detached background-shell completion, the verified external MCP caller
+# context and the operator principal. Kept apart from the service so the table, routes and
+# self-operation helpers can share them without a module cycle.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations

@@ -1,5 +1,7 @@
 import asyncio
+import json
 import os
+import sqlite3
 import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
@@ -7,21 +9,31 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
+from typing import Protocol, cast
 from uuid import UUID
 
 import pytest
+from pydantic import TypeAdapter
 
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.host_sdk import (
+    AllocateShellSession,
     AskUser,
     CallerIdentity,
     CloseUserQuestion,
+    CompleteBackgroundShell,
     HostSDKRefusal,
+    HostSDKRequest,
     IdentifyCaller,
+    ListShellSessions,
     QuestionClosed,
     QuestionsAsked,
     ReadSelfTimeline,
+    ReleaseShellSession,
+    RenewShellSession,
+    RestartSelf,
+    SelfRestartOverlay,
     SetSteps,
     StepsUpdatedResult,
 )
@@ -36,6 +48,8 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
 )
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.system_note import unwrap_system_note
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -55,6 +69,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.opera
     QuotaFallbackEntry,
     QuotaTransition,
     StoredRuntimePin,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.host_shells import (
+    HostShells,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
@@ -94,6 +111,7 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import Proce
 from .birth_fixture import capability_bridge
 
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)
+_IDS = TypeAdapter(list[int])
 
 
 async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
@@ -109,11 +127,18 @@ class _Wake:
         assert agent == AGENT
 
 
-def _host(home: Path) -> HostLocalWrites:
+def _host(home: Path, *, timeout_s: float = 0) -> HostLocalWrites:
     (home / str(AGENT)).mkdir()
     (home / "run").mkdir()
     node = HostLocalNode(
-        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 0, Lock()
+        home,
+        home / "host.db",
+        CLUSTER,
+        frozenset({"mini", "air"}),
+        "mini",
+        False,
+        timeout_s,
+        Lock(),
     )
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.activate(AGENT)
@@ -173,6 +198,54 @@ async def _request(process: asyncio.subprocess.Process, action: bytes) -> str:
     process.stdin.write(action + b"\n")
     await process.stdin.drain()
     return (await asyncio.wait_for(process.stdout.readline(), 8)).decode().strip()
+
+
+def _wire(request: HostSDKRequest) -> bytes:
+    return ("wire:" + request.model_dump_json()).encode()
+
+
+def _reply_object(raw: str) -> dict[str, object]:
+    parsed = object_of(json.loads, raw)
+    assert is_object_dict(parsed)
+    return dict(parsed)
+
+
+class _Slots:
+    def __init__(self, running: dict[int, tuple[int, datetime]]) -> None:
+        self.running = running
+
+    def running_slot(self, pid: int) -> tuple[int, datetime] | None:
+        return self.running.get(pid)
+
+
+class _Gate(Protocol):
+    def acquire(self, blocking: bool = True) -> bool: ...
+
+    def release(self) -> None: ...
+
+
+async def _wait_for_write_transaction(gate: _Gate) -> None:
+    deadline = asyncio.get_running_loop().time() + 5
+    while asyncio.get_running_loop().time() < deadline:
+        if gate.acquire(blocking=False):
+            gate.release()
+        else:
+            await asyncio.sleep(0.05)
+            if not gate.acquire(blocking=False):
+                return
+            gate.release()
+        await asyncio.sleep(0.01)
+    raise AssertionError("request did not reach its write transaction")
+
+
+async def _wait_for_gate_release(gate: _Gate) -> None:
+    deadline = asyncio.get_running_loop().time() + 5
+    while asyncio.get_running_loop().time() < deadline:
+        if gate.acquire(blocking=False):
+            gate.release()
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("write transaction did not finish")
 
 
 def _config(home: Path) -> HostHarnessConfig:
@@ -395,6 +468,252 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
 
     assert _tables(writes) == tables_before
     await _verify_successor_delivery(writes, pins[AGENT].quota_transition, origin, target)
+
+
+async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refusals(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    now = datetime(2026, 12, 17, tzinfo=UTC)
+    shells = HostShells(writes, home, lambda: now, token_factory=lambda: "tok-1")
+    restarts: list[UUID] = []
+
+    async def restart(agent: UUID, request: RestartSelf, authorize: Callable[[], None]) -> None:
+        del request
+        authorize()
+        restarts.append(agent)
+
+    async def timeline(agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
+        del request
+        assert agent == AGENT
+        return LiveTimelinePage(entries=(), next_cursor=None)
+
+    executor = HostTurnExecutor(writes, _no_turn, lambda: now)
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={AGENT: Harness.CLAUDE_CODE},
+                aliases=None,
+                turns=executor,
+                clock=lambda: now,
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000991"),
+                lifecycle=LifecycleAccess(shells=shells, restart=restart, timeline=timeline),
+            )
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        schedule = await lifetime.enter_async_context(_caller(path, nested=True))
+        caller = await lifetime.enter_async_context(_caller(path, nested=True))
+        nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+        sdk.bind_schedules(_Slots({schedule.pid: (3, nominal)}))
+        sdk.register_schedule_process(schedule.pid, 3, nominal)
+        restart_request = RestartSelf(
+            message="m",
+            config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m"),
+        )
+        requests: tuple[HostSDKRequest, ...] = (
+            AllocateShellSession(cwd=str(home), ttl_seconds=60),
+            RenewShellSession(session_id=0, ttl_seconds=60),
+            ReleaseShellSession(session_id=0),
+            ListShellSessions(),
+            CompleteBackgroundShell(session_id=0, exit_code=0),
+            restart_request,
+            ReadSelfTimeline(),
+        )
+        for request in requests:
+            assert _reply_object(await _request(schedule, _wire(request))) == {
+                "result": "refused",
+                "reason": "unauthorized",
+            }, type(request).__name__
+
+        config = _config(home)
+        turns: list[HostTurnInput] = []
+        registration = await _settled_turn(writes, sdk, caller.pid, config, turns=turns)
+        registration.close()
+        for grant, request in (
+            ("self.restart", restart_request),
+            ("self.timeline", ReadSelfTimeline()),
+        ):
+            with sdk.register_native_child(turns[0], home, caller.pid, disabled=(grant,)):
+                assert _reply_object(await _request(caller, _wire(request))) == {
+                    "result": "refused",
+                    "reason": "unauthorized",
+                }, grant
+        with sdk.register_native_child(turns[0], home, caller.pid):
+            assert _reply_object(await _request(caller, _wire(restart_request))) == {
+                "result": "restart_queued"
+            }
+            timeline_reply = _reply_object(await _request(caller, _wire(ReadSelfTimeline())))
+            assert timeline_reply["result"] == "self_timeline_read"
+    assert restarts == [AGENT]
+
+
+async def test_socket_lifecycle_rows_report_missing_hooks(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    now = datetime(2026, 12, 17, tzinfo=UTC)
+    executor = HostTurnExecutor(writes, _no_turn, lambda: now)
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={AGENT: Harness.CLAUDE_CODE},
+                aliases=None,
+                turns=executor,
+                clock=lambda: now,
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000993"),
+                lifecycle=LifecycleAccess(),
+            )
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_caller(path, nested=True))
+        _ = await _settled_turn(writes, sdk, caller.pid, _config(home))
+        restart = RestartSelf(
+            message="m",
+            config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m"),
+        )
+        assert _reply_object(await _request(caller, _wire(restart))) == {
+            "result": "refused",
+            "reason": "unauthorized",
+        }
+        assert _reply_object(await _request(caller, _wire(ReadSelfTimeline()))) == {
+            "result": "refused",
+            "reason": "unavailable",
+        }
+
+
+async def test_socket_self_timeline_rechecks_the_live_claim_after_the_read(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    now = datetime(2026, 12, 17, tzinfo=UTC)
+    reads: list[UUID] = []
+
+    async def timeline(agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
+        del request
+        reads.append(agent)
+        record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
+        return LiveTimelinePage(entries=(), next_cursor=None)
+
+    executor = HostTurnExecutor(writes, _no_turn, lambda: now)
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={AGENT: Harness.CLAUDE_CODE},
+                aliases=None,
+                turns=executor,
+                clock=lambda: now,
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000995"),
+                lifecycle=LifecycleAccess(timeline=timeline),
+            )
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_caller(path, nested=True))
+        _ = await _settled_turn(writes, sdk, caller.pid, _config(home))
+        assert _reply_object(await _request(caller, _wire(ReadSelfTimeline()))) == {
+            "result": "refused",
+            "reason": "unavailable",
+        }
+    assert reads == [AGENT]
+
+
+async def test_socket_question_and_steps_writes_recheck_the_live_caller_inside_the_transaction(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, timeout_s=5.0)
+    now = _NOW
+    executor = HostTurnExecutor(writes, _no_turn, lambda: now)
+    questions = HostQuestions(writes, lambda: now)
+    steps = HostSteps(writes, lambda: now)
+    database = home / str(AGENT) / "agent.db"
+    gate = cast(_Gate, writes.node.commit_gate)
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={AGENT: Harness.CLAUDE_CODE},
+                aliases=None,
+                turns=executor,
+                clock=lambda: now,
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000996"),
+            )
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_caller(path, nested=True))
+        config = _config(home)
+        turns: list[HostTurnInput] = []
+        _ = await _settled_turn(writes, sdk, caller.pid, config, turns=turns)
+
+        async def fail_claim_after_death(request: HostSDKRequest) -> None:
+            dying = await lifetime.enter_async_context(_caller(path, nested=False))
+            with sdk.register_native_child(turns[0], home, dying.pid):
+                lock = sqlite3.connect(database, autocommit=True, timeout=5)
+                _ = lock.execute("BEGIN IMMEDIATE")
+                try:
+                    assert dying.stdin is not None
+                    dying.stdin.write(_wire(request) + b"\n")
+                    await dying.stdin.drain()
+                    await _wait_for_write_transaction(gate)
+                    dying.kill()
+                    _ = await dying.wait()
+                    _ = lock.execute("COMMIT")
+                finally:
+                    lock.close()
+                await _wait_for_gate_release(gate)
+
+        ask_request = AskUser(
+            body=parse_ask_items([{"title": "Which option?"}]), operation_key="claim-ask"
+        )
+        await fail_claim_after_death(ask_request)
+        assert questions.read(AGENT) == []
+
+        opened = _reply_object(
+            await _request(
+                caller,
+                _wire(
+                    AskUser(
+                        body=parse_ask_items([{"title": "Keep open?"}]),
+                        operation_key="open-ask",
+                    )
+                ),
+            )
+        )
+        assert opened["result"] == "questions_asked"
+        ids = _IDS.validate_python(opened["ids"])
+        assert len(ids) == 1
+        question_id = ids[0]
+        await fail_claim_after_death(CloseUserQuestion(id=question_id))
+        assert [question.id for question in questions.read(AGENT)] == [question_id]
+
+        steps_request = SetSteps(
+            goal="Ship the fix",
+            steps=parse_set_steps(
+                "Ship the fix", [{"title": "Phase 1", "status": "in_progress"}]
+            ).steps,
+            operation_key="claim-steps",
+        )
+        await fail_claim_after_death(steps_request)
+        assert steps.read(AGENT).steps == []
 
 
 async def _unexpected_turn(_turn: HostTurnInput) -> HostTurnResult:

@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from itertools import count
@@ -15,10 +15,17 @@ from uuid import UUID
 import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
-from base.agents.incarnation.host_sdk import AllocateShellSession
+from base.agents.incarnation.host_sdk import (
+    AllocateShellSession,
+    CompleteBackgroundShell,
+    HostSDKRequest,
+    RenewShellSession,
+)
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.paths import repo_root, run_dir
@@ -50,7 +57,75 @@ from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecut
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
+    HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
+
+
+def _wire(request: HostSDKRequest) -> bytes:
+    return ("wire:" + request.model_dump_json()).encode()
+
+
+def _reply_object(raw: str) -> dict[str, object]:
+    parsed = object_of(json.loads, raw)
+    assert is_object_dict(parsed)
+    return dict(parsed)
+
+
+async def _request(process: asyncio.subprocess.Process, action: bytes) -> str:
+    assert process.stdin is not None and process.stdout is not None
+    process.stdin.write(action + b"\n")
+    await process.stdin.drain()
+    return (await asyncio.wait_for(process.stdout.readline(), 8)).decode().strip()
+
+
+@asynccontextmanager
+async def _wire_caller(path: Path) -> AsyncGenerator[asyncio.subprocess.Process]:
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        str(Path(__file__).with_name("sdk_tool_child.py")),
+        str(path),
+        str(OTHER_AGENT),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        env={"PATH": os.defpath, "MEIVA_HOME": str(path.parent)},
+    )
+    try:
+        yield process
+    finally:
+        if process.stdin is not None:
+            process.stdin.close()
+        with suppress(ProcessLookupError):
+            _ = await asyncio.wait_for(process.wait(), 5)
+
+
+async def _settled_agent(
+    writes: HostLocalWrites,
+    sdk: HostSDKServer,
+    pid: int,
+    home: Path,
+    now: Callable[[], datetime],
+) -> ProcessSDKRegistration:
+    config = HostHarnessConfig(
+        Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+    )
+    registration = ProcessSDKRegistration()
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        registration.follow(sdk.tools(turn, config), pid)
+        return HostTurnResult(
+            harness="claude_code",
+            session_id="fixture-session",
+            provider_turn_id="fixture-turn",
+            evidence_ref="sealed:fixture",
+        )
+
+    executor = HostTurnExecutor(writes, execute, now)
+    record = await executor.run_next(AGENT)
+    assert record is not None and record.status is HostTurnStatus.COMPLETED
+    return registration
 
 
 class _Clock:
@@ -443,6 +518,117 @@ def test_background_notify_policies_and_sweep_fallback(tmp_path: Path) -> None:
     assert "exit code 2" in messages[0][2]
     assert "err line 2" in messages[0][2]
     assert AGENT in waker.woken
+
+
+async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_store(
+    tmp_path: Path,
+) -> None:
+    from services.agent_runner.agent_host.invocation.host_runtime.tests.birth_fixture import (
+        capability_bridge,
+    )
+
+    home = tmp_path.resolve()
+    writes = _host(home, _WakeRecorder())
+    now = [datetime(2026, 12, 17, tzinfo=UTC)]
+    proof = "tok-1"
+    other_proof = "wrong"
+    tokens = iter([proof])
+    shells = HostShells(writes, home, lambda: now[0], token_factory=lambda: next(tokens))
+
+    async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("shell capability tests run no turn")
+
+    executor = HostTurnExecutor(writes, no_turn, lambda: now[0])
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={AGENT: Harness.CLAUDE_CODE},
+                aliases=None,
+                turns=executor,
+                clock=lambda: now[0],
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000994"),
+                lifecycle=LifecycleAccess(shells=shells),
+            )
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_wire_caller(path))
+        outsider = await lifetime.enter_async_context(_wire_caller(path))
+        _ = await _settled_agent(writes, sdk, caller.pid, home, lambda: now[0])
+        assert _reply_object(
+            await _request(caller, _wire(RenewShellSession(session_id=42, ttl_seconds=60)))
+        ) == {"result": "refused", "reason": "shell_not_found"}
+
+        allocated = _reply_object(
+            await _request(
+                caller,
+                _wire(
+                    AllocateShellSession(
+                        cwd=str(home),
+                        ttl_seconds=60,
+                        label="expiring",
+                    )
+                ),
+            )
+        )
+        assert allocated["result"] == "shell_allocated"
+        session_id = allocated["session_id"]
+        assert isinstance(session_id, int)
+        now[0] += timedelta(seconds=61)
+        assert _reply_object(
+            await _request(caller, _wire(RenewShellSession(session_id=session_id, ttl_seconds=60)))
+        ) == {"result": "refused", "reason": "shell_expired"}
+
+        background = _reply_object(
+            await _request(
+                caller,
+                _wire(
+                    AllocateShellSession(
+                        cwd=str(home),
+                        ttl_seconds=60,
+                        label="bg",
+                        is_background=True,
+                        notify_policy="never",
+                    )
+                ),
+            )
+        )
+        assert background["result"] == "shell_allocated"
+        assert background["completion_token"] == proof
+        background_id = background["session_id"]
+        assert isinstance(background_id, int)
+        missing_token = CompleteBackgroundShell(agent=AGENT, session_id=background_id, exit_code=0)
+        assert _reply_object(await _request(outsider, _wire(missing_token))) == {
+            "result": "refused",
+            "reason": "unauthorized",
+        }
+        missing_agent = CompleteBackgroundShell(
+            session_id=background_id, exit_code=0, completion_token=proof
+        )
+        assert _reply_object(await _request(outsider, _wire(missing_agent))) == {
+            "result": "refused",
+            "reason": "unauthorized",
+        }
+        wrong_token = CompleteBackgroundShell(
+            agent=AGENT, session_id=background_id, exit_code=0, completion_token=other_proof
+        )
+        assert _reply_object(await _request(outsider, _wire(wrong_token))) == {
+            "result": "refused",
+            "reason": "unauthorized",
+        }
+        assert [row.session_id for row in shells.active_rows(AGENT)] == [background_id]
+        valid = CompleteBackgroundShell(
+            agent=AGENT, session_id=background_id, exit_code=0, completion_token=proof
+        )
+        assert _reply_object(await _request(outsider, _wire(valid))) == {
+            "result": "shell_background_completed",
+            "delivered": False,
+        }
+        assert shells.active_rows(AGENT) == ()
 
 
 def _emit(payload: dict[str, object]) -> None:

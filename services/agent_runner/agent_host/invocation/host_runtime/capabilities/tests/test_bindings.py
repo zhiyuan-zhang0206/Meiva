@@ -338,7 +338,16 @@ def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
     assert caller["type"] == "string"
     assert caller["format"] == "uuid"
     assert "default" not in caller
-    assert "register_agent" in str(caller["description"])
+    assert "ask the operator" in str(caller["description"])
+    assert "register_agent" not in str(caller["description"])
+
+
+def test_register_agent_description_matches_operator_provisioning(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
+    description = str(descriptors["register_agent"]["description"])
+    assert "operator provisions" in description
+    assert "Register a new" not in description
 
 
 def test_mcp_send_message_exposes_the_delivery_choice_schema(tmp_path: Path) -> None:
@@ -349,6 +358,20 @@ def test_mcp_send_message_exposes_the_delivery_choice_schema(tmp_path: Path) -> 
     assert "delivery" in properties
     defs = _OBJ.validate_python(schema["$defs"])
     assert _OBJ.validate_python(defs["InboxDelivery"])["enum"] == ["steer", "queue"]
+
+
+def test_mcp_spawn_result_schema_constrains_harness_and_model(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
+    schema = _OBJ.validate_python(descriptors["spawn_agent"]["outputSchema"])
+    defs = _OBJ.validate_python(schema["$defs"])
+    assert _OBJ.validate_python(defs["Harness"])["enum"] == [
+        "meiva",
+        "claude_code",
+        "codex",
+        "antigravity",
+    ]
+    assert _OBJ.validate_python(defs["SpawnModel"])["pattern"] == r"\S"
 
 
 def test_mcp_caller_rules_match_the_generated_schemas() -> None:

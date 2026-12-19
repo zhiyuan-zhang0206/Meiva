@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from base.api_contracts.inbox_delivery import parse_inbox_delivery
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.json_values import is_object_dict
 
 MCP_INBOX_EVENT_NAME: Final[str] = "inbox.message_received"
 DEFAULT_SUBSCRIPTION_TTL_MS: Final[int] = 24 * 60 * 60 * 1000
@@ -25,66 +25,6 @@ class McpArgs:
         if not isinstance(value, str) or not value.strip():
             raise ValueError(f"Expected non-empty string for {key!r}")
         return value
-
-    @staticmethod
-    def str_allow_empty(args: Mapping[str, object], key: str) -> str:
-        value = args.get(key)
-        if not isinstance(value, str):
-            raise TypeError(f"Expected string for {key!r}")
-        return value
-
-    @staticmethod
-    def opt_str(args: Mapping[str, object], key: str) -> str | None:
-        value = args.get(key)
-        if value is None:
-            return None
-        if not isinstance(value, str):
-            raise TypeError(f"Expected string for {key!r}")
-        return value
-
-    @staticmethod
-    def req_int(args: Mapping[str, object], key: str) -> int:
-        value = args.get(key)
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(f"Expected integer for {key!r}")
-        return value
-
-    @staticmethod
-    def opt_int(args: Mapping[str, object], key: str) -> int | None:
-        value = args.get(key)
-        if value is None:
-            return None
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise TypeError(f"Expected integer for {key!r}")
-        return value
-
-    @staticmethod
-    def opt_bool(args: Mapping[str, object], key: str) -> bool | None:
-        value = args.get(key)
-        if value is None:
-            return None
-        if not isinstance(value, bool):
-            raise TypeError(f"Expected boolean for {key!r}")
-        return value
-
-    @classmethod
-    def bool_val(cls, args: Mapping[str, object], key: str, *, default: bool) -> bool:
-        value = cls.opt_bool(args, key)
-        return default if value is None else value
-
-    @staticmethod
-    def opt_str_list(args: Mapping[str, object], key: str) -> tuple[str, ...] | None:
-        value = args.get(key)
-        if value is None:
-            return None
-        if not is_object_list(value):
-            raise TypeError(f"Expected array of strings for {key!r}")
-        out: list[str] = []
-        for item in value:
-            if not isinstance(item, str):
-                raise TypeError(f"{key!r} entries must be strings")
-            out.append(item)
-        return tuple(out)
 
 
 class McpEventParams:

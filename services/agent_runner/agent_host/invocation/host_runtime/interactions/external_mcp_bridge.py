@@ -218,14 +218,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         return await asyncio.to_thread(self.resolve_target, agent_uuid) is not None
 
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
-        def check() -> bool:
-            try:
-                with self._mailbox().open(UUID(agent_uuid), write=False):
-                    return True
-            except (NotCurrentHostError, PermissionError, ValueError):
-                return False
-
-        return await asyncio.to_thread(check)
+        return await self.capabilities.has_mcp_inbox(agent_uuid)
 
     def inbox_committed(self, agent: UUID, inbox_id: int) -> None:
         try:

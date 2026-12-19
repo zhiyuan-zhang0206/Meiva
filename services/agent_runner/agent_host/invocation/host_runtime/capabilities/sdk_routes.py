@@ -1,9 +1,9 @@
 # meiva:note
-# The Unix-socket transport of `HostCapabilityService`: one capability request of an agent or
-# schedule process the host runs, answered in the socket's wire shape. `HostSDKServer`
-# authenticates the caller and hands its principal here; the `/mcp` tools of an external agent
-# reach the same service through `HostExternalMcpBridge`. Both transports mount the operation
-# rows of `bindings.py`.
+# The Unix-socket transport of `HostCapabilityService`: one capability request of an agent,
+# schedule process or detached background-shell completion, answered in the socket's wire
+# shape. `HostSDKServer` authenticates the caller and hands its principal here; the `/mcp`
+# tools of an external agent reach the same service through `HostExternalMcpBridge`. Both
+# transports mount the operation rows of `bindings.py`.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations

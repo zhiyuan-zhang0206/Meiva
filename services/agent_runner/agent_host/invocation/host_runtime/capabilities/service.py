@@ -387,7 +387,6 @@ class HostCapabilityService(LifecycleOperations, OperatorOperations):
             cluster_uuid=resolved,
             host_node=lambda: self._peer_host(resolved),
             local_node=self._local_node,
-            writes=self._peer.writes,
             latest_reply=self._peer.latest_reply,
             agent_calls=self._peer.calls,
             source=source,
@@ -407,7 +406,7 @@ class HostCapabilityService(LifecycleOperations, OperatorOperations):
     # meiva:note
     # An SDK agent sends as itself through its agent outbox (`agent:<caller>`), while an external
     # MCP caller must carry a verified identity and sends as `agent:<caller>` through the
-    # node/external route (`_send_external_message`), returning the peer row and inbox receipt.
+    # node/external route (`send_external_message`), returning the peer row and inbox receipt.
     @overload
     async def send_message(
         self,
@@ -529,7 +528,7 @@ class HostCapabilityService(LifecycleOperations, OperatorOperations):
         births = self._peer.births
         if births is None:
             raise RuntimeError("Agent spawning is not configured on this host")
-        row = await spawn_external_agent(
+        return await spawn_external_agent(
             births=births,
             params=request.model_dump(mode="python", exclude={"caller"}),
             spawner_uuid=UUID(caller.caller),
@@ -538,7 +537,6 @@ class HostCapabilityService(LifecycleOperations, OperatorOperations):
             agent_calls=self._peer.calls,
             resolve_fork_parent=self._resolve_fork_parent,
         )
-        return SpawnAgentResult.model_validate(row)
 
     def _resolve_fork_parent(self, target: int | str) -> UUID:
         return self._cluster_agent(

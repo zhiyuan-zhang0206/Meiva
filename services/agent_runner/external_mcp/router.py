@@ -8,6 +8,7 @@ from typing import Final
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
@@ -215,7 +216,7 @@ def create_external_mcp_router(
         if scoped is not None:
             return scoped
         if not await service.backend.has_mcp_inbox(resolved_uuid):
-            raise HTTPException(403, "Unknown agent UUID. Reuse your UUID or call register_agent.")
+            raise HTTPException(403, f"Unknown agent UUID. {CALLER_IDENTITY_RECOVERY}")
         return _sse_stream_response(
             request,
             hub,

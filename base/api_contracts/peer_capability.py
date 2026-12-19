@@ -121,8 +121,8 @@ def _missing(value: object) -> bool:
 class SpawnAgentResult(_Strict):
     alias: LegacyAgentAlias
     uuid: str | None
-    harness: str | None
-    model: str
+    harness: AgentHarness | None
+    model: SpawnModel
     machine: str
     fork_from: AgentTarget | None = Field(default=None, exclude_if=_missing)
 

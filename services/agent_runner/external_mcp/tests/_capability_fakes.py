@@ -12,6 +12,7 @@ from typing import Protocol
 
 from pydantic import TypeAdapter
 
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
 from base.api_contracts.memory_search import (
     MemoryReadQuery,
@@ -218,7 +219,7 @@ async def _spawn_agent(
     return SpawnAgentResult(
         alias=406,
         uuid="u-406",
-        harness="antigravity" if query.harness is None else query.harness.value,
+        harness=Harness.ANTIGRAVITY if query.harness is None else query.harness,
         model=query.model,
         machine="mini",
         fork_from=query.fork_from,

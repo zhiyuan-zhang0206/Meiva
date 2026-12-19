@@ -54,7 +54,6 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
 
         discover_resp = await _rpc(client, 2, "server/discover", {}, hdrs)
         instructions = str(init_result["instructions"])
-        assert "caller" in instructions and "register_agent" in instructions
         assert discover_resp["result"] == {
             "resultType": "complete",
             "instructions": instructions,
@@ -81,6 +80,18 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
             "created_at",
             "delivery",
         }
+
+
+async def test_mcp_events_instructions_require_a_provisioned_caller() -> None:
+    app, _now, _backend = make_unit_app()
+    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        init_resp = await _rpc(client, 1, "initialize", {"protocolVersion": "2026-07-28"}, hdrs)
+        instructions = str(OBJ.validate_python(init_resp["result"])["instructions"])
+    assert "caller" in instructions and "operator" in instructions
+    assert "register_agent is unavailable" in instructions
 
 
 async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:

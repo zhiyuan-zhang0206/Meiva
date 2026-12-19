@@ -10,6 +10,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.self_capability import AskQuery, AskQuestionsResult
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import (
@@ -18,6 +19,7 @@ from base.lm.harness.antigravity.rpc import (
     HttpAgyConversationPort,
     read_trajectory,
 )
+from services.agent_runner.external_mcp.protocol import McpService, McpTool, McpToolContext
 from services.external_bridge.cli import read_submission_witness
 from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
@@ -198,7 +200,7 @@ async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:
         client.agent_uuid = "ext-uuid-1"
         _ = await client.set_label("Worker Updated")
         _ = await client.display_to_user("Done", inbox_id=5)
-        _ = await client.ask([{"title": "Proceed?"}], title="Confirm", description="Check")
+        _ = await client.ask([{"title": "Proceed?"}], operation_key="ask-1")
 
     assert client.agent_uuid == "ext-uuid-1"
     assert [name for name, _args, _hdr in calls] == [
@@ -214,6 +216,92 @@ async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:
             assert args == {"label": "Worker Alpha"}
         else:
             assert hdr == args["caller"] == "ext-uuid-1"
+    assert next(args for name, args, _hdr in calls if name == "ask") == {
+        "caller": "ext-uuid-1",
+        "questions": [{"title": "Proceed?"}],
+        "operation_key": "ask-1",
+    }
+
+
+class _AskBackend:
+    async def caller_exists(self, agent_uuid: str) -> bool:
+        return agent_uuid == "ext-uuid-1"
+
+    async def has_mcp_inbox(self, agent_uuid: str) -> bool:
+        return agent_uuid == "ext-uuid-1"
+
+    async def create_subscription(
+        self,
+        agent_uuid: str,
+        event_types: tuple[str, ...],
+        delivery_mode: str,
+        webhook_url: str | None,
+        hmac_secret: str | None,
+        *,
+        subscription_id: str | None = None,
+        expires_at: str | None = None,
+        prev_secret_until: str | None = None,
+    ) -> dict[str, object]:
+        del (
+            agent_uuid,
+            event_types,
+            delivery_mode,
+            webhook_url,
+            hmac_secret,
+            subscription_id,
+            expires_at,
+            prev_secret_until,
+        )
+        raise AssertionError("ask test does not subscribe to events")
+
+    async def delete_subscription(self, subscription_id: str) -> bool:
+        del subscription_id
+        return False
+
+
+async def test_mcp_client_ask_payload_passes_the_real_service_contract() -> None:
+    seen: list[AskQuery] = []
+
+    async def ask_handler(query: AskQuery, _context: McpToolContext) -> AskQuestionsResult:
+        seen.append(query)
+        return AskQuestionsResult(
+            agent_alias=1,
+            agent_uuid=query.caller,
+            question_ids=list(range(1, len(query.questions) + 1)),
+            operation_key=query.operation_key,
+        )
+
+    service = McpService(
+        _AskBackend(),
+        tools=(McpTool.bind("ask", "Ask", AskQuery, AskQuestionsResult, ask_handler),),
+    )
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
+        response = await service.handle_jsonrpc(body, principal="fixture")
+        assert response is not None
+        return httpx.Response(200, json=response)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        client = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_BEARER,
+            http_client=http,
+            agent_uuid="ext-uuid-1",
+        )
+        result = await client.ask(
+            [{"title": "Proceed?"}, {"title": "Note", "content": "details"}],
+            operation_key="ask-2",
+        )
+
+    assert result == {
+        "agent_alias": 1,
+        "agent_uuid": "ext-uuid-1",
+        "question_ids": [1, 2],
+        "operation_key": "ask-2",
+    }
+    assert len(seen) == 1
+    assert [item.title for item in seen[0].questions] == ["Proceed?", "Note"]
 
 
 async def test_mcp_client_clearing_steps_omits_goal() -> None:

@@ -43,6 +43,7 @@ from base.api_contracts.live_chat import (
     AttachedRunStatus,
     agent_run_status_from_attached,
 )
+from base.api_contracts.peer_capability import SpawnAgentResult
 from base.api_contracts.status import LiveHostPeerObservation
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     LatestReplyReader,
@@ -254,13 +255,11 @@ async def read_peer_message(
     cluster_uuid: UUID,
     host_node: Callable[[], str | None],
     local_node: str,
-    writes: HostLocalWrites,
     latest_reply: LatestReplyReader,
     agent_calls: PeerCalls | None,
     source: UUID | None = None,
     authorize_source: Callable[[Connection], None] = no_claim,
 ) -> str | None:
-    del writes
     try:
         local_reply = await latest_reply(cluster_uuid, authorize=lambda _state: None)
     except NotCurrentHostError:
@@ -437,7 +436,7 @@ async def spawn_external_agent(
     provider_roster: Mapping[UUID, Harness],
     agent_calls: PeerCalls | None,
     resolve_fork_parent: Callable[[int | str], UUID],
-) -> dict[str, object]:
+) -> SpawnAgentResult:
     raw = dict(params)
     fork_from = raw.pop("fork_from", None)
     if isinstance(raw.get("harness"), str):
@@ -454,25 +453,29 @@ async def spawn_external_agent(
             parent_uuid, request, spawner=spawner_uuid
         )
         harness = provider_roster.get(agent_uuid) or request.harness
-        return {
-            "alias": alias,
-            "uuid": str(agent_uuid),
-            "harness": None if harness is None else harness.value,
-            "model": request.model,
-            "machine": local_node,
-            **({"fork_from": fork_from} if fork_from is not None else {}),
-        }
+        return SpawnAgentResult.model_validate(
+            {
+                "alias": alias,
+                "uuid": str(agent_uuid),
+                "harness": harness,
+                "model": request.model,
+                "machine": local_node,
+                **({"fork_from": fork_from} if fork_from is not None else {}),
+            }
+        )
     if agent_calls is not None:
         alias = await agent_calls.spawn_remote_external(spawner_uuid, target_host, request)
         child_uuid = await asyncio.to_thread(births.lookup, alias)
-        return {
-            "alias": alias,
-            "uuid": None if child_uuid is None else str(child_uuid),
-            "harness": None if request.harness is None else request.harness.value,
-            "model": request.model,
-            "machine": target_host,
-            **({"fork_from": fork_from} if fork_from is not None else {}),
-        }
+        return SpawnAgentResult.model_validate(
+            {
+                "alias": alias,
+                "uuid": None if child_uuid is None else str(child_uuid),
+                "harness": request.harness,
+                "model": request.model,
+                "machine": target_host,
+                **({"fork_from": fork_from} if fork_from is not None else {}),
+            }
+        )
     raise RuntimeError(f"Remote spawn on {target_host} requires peer agent calls on this host")
 
 

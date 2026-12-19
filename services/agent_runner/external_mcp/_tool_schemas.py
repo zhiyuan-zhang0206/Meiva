@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import Final
 
 IDENTITY_INSTRUCTIONS: Final[str] = (
-    "Each conversation is its own Meiva agent. If you already have its UUID, reuse it. "
-    "New conversations call register_agent(label) once and remember the returned UUID. "
-    "Use the conversation title as the label. Pass the UUID as caller on every call that acts as you."
+    "Each conversation is its own Meiva agent. The operator provisions its UUID before connecting; "
+    "reuse that UUID, and pass it as caller on every call that acts as you. "
+    "register_agent is unavailable."
 )
 MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
     {
@@ -20,7 +20,7 @@ MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
             "properties": {
                 "agent_uuid": {
                     "type": "string",
-                    "description": "External agent UUID returned by register_agent.",
+                    "description": "External agent UUID provisioned for this conversation.",
                 }
             },
             "required": ["agent_uuid"],

@@ -433,8 +433,8 @@ REGISTER_AGENT = OperationBinding(
     key="register_agent",
     family="self",
     description=(
-        "Register a new Meiva agent for this conversation and return its UUID, alias, and label. "
-        "Returning conversations reuse their UUID."
+        "Refused: the operator provisions each external agent identity before connecting. "
+        "Returning conversations reuse their provisioned UUID."
     ),
     mcp=mcp_binding(RegisterAgentQuery, RegisterAgentResult, register_agent_mcp),
 )

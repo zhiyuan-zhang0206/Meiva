@@ -294,17 +294,11 @@ class McpStreamableClient:
         self,
         questions: Sequence[Mapping[str, object]],
         *,
-        title: str | None = None,
-        description: str | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]:
         args: dict[str, object] = {
             "questions": [dict(q) for q in questions],
         }
-        if title is not None:
-            args["title"] = title
-        if description is not None:
-            args["description"] = description
         if operation_key is not None:
             args["operation_key"] = operation_key
         return await self._call_as_self("ask", args)
