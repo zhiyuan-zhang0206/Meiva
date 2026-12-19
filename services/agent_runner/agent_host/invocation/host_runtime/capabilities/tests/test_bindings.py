@@ -9,13 +9,18 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from base.agents.incarnation.host_capability_wire import ReserveScheduleCall, SendFromSchedule
 from base.agents.incarnation.host_sdk import (
+    AskUser,
+    CloseUserQuestion,
+    IdentifyCaller,
     InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
     SendToAgent,
+    SetSteps,
     SpawnAgent,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.ask import parse_ask_items
 from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
@@ -37,11 +42,24 @@ from base.api_contracts.schedule_capability import (
     ListSchedulesQuery,
     ManageScheduleQuery,
 )
+from base.api_contracts.self_capability import (
+    AskQuestionsResult,
+    CloseQuestionResult,
+    DisplayToUserResult,
+    InboxAckResult,
+    InboxPageResult,
+    OpenQuestionsResult,
+    RegisterAgentResult,
+    SetLabelResult,
+    StepsResult,
+)
+from base.api_contracts.user_delivery import parse_set_steps
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities import (
     sdk_routes,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
+    AgentSdkBinding,
     McpBinding,
     OperationBinding,
     OperationTable,
@@ -78,6 +96,16 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "memory_search",
         "memory_read",
         "born_chain",
+        "identity",
+        "register_agent",
+        "set_label",
+        "get_inbox",
+        "ack_inbox",
+        "display_to_user",
+        "ask",
+        "close_question",
+        "list_open_questions",
+        "set_steps",
     ]
     assert len(set(keys)) == len(keys)
 
@@ -96,16 +124,26 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
         "list_schedules",
         "get_schedule",
         "memory_search",
+        "ask",
+        "close_question",
+        "set_steps",
     }
     assert {key for key, row in by_key.items() if row.sdk and row.mcp} == both
     assert {key for key, row in by_key.items() if row.sdk and not row.mcp} == {
         "born_chain",
         "schedule_reserve",
         "schedule_send",
+        "identity",
     }
     assert {key for key, row in by_key.items() if row.mcp and not row.sdk} == {
         "memory_read",
         "list_machines",
+        "register_agent",
+        "set_label",
+        "get_inbox",
+        "ack_inbox",
+        "display_to_user",
+        "list_open_questions",
     }
 
 
@@ -128,6 +166,28 @@ def test_peer_rows_use_agent_grants_and_schedule_rows_the_process_principal() ->
             "agents.interrupt",
             False,
         ),
+        ("identity", IdentifyCaller(), ("self.AGENT_ID", "self.AGENT_UUID"), False),
+        (
+            "ask",
+            AskUser(body=parse_ask_items([{"title": "q"}]), operation_key="k"),
+            "ui.ask",
+            False,
+        ),
+        (
+            "close_question",
+            CloseUserQuestion(id=1),
+            "ui.close_question",
+            False,
+        ),
+        (
+            "set_steps",
+            SetSteps(
+                goal="g",
+                steps=parse_set_steps("g", [{"title": "t", "status": "pending"}]).steps,
+            ),
+            "ui.set_steps",
+            False,
+        ),
     ):
         binding = by_key[key].sdk
         assert binding is not None
@@ -140,6 +200,17 @@ def test_peer_rows_use_agent_grants_and_schedule_rows_the_process_principal() ->
         binding = operation.sdk
         assert binding is not None and binding.principal == "schedule_process"
         assert operation.mcp is None
+
+
+def test_identity_row_does_not_require_the_capability_service() -> None:
+    by_key = {operation.key: operation for operation in OPERATIONS}
+    identity = by_key["identity"].sdk
+    assert isinstance(identity, AgentSdkBinding)
+    assert identity.service_required is False
+    for key in ("ask", "close_question", "set_steps"):
+        binding = by_key[key].sdk
+        assert isinstance(binding, AgentSdkBinding)
+        assert binding.service_required is True
 
 
 def test_sdk_routes_mount_the_operation_rows() -> None:
@@ -189,6 +260,15 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
         "get_schedule",
         "memory_search",
         "memory_read",
+        "register_agent",
+        "set_label",
+        "get_inbox",
+        "ack_inbox",
+        "display_to_user",
+        "ask",
+        "close_question",
+        "list_open_questions",
+        "set_steps",
     }
     for descriptor in descriptors.values():
         input_schema = _OBJ.validate_python(descriptor["inputSchema"])
@@ -200,12 +280,24 @@ def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
     host = capability_host(tmp_path)
     descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
     bound = OPERATIONS.mcp_bindings()
-    assert bound["get_status"][1].result is AgentStatusRow
-    assert bound["get_last_message"][1].result is AgentMessageRow
-    assert bound["list_machines"][1].result is HostListResult
-    assert bound["send_message"][1].result is SendMessageResult
-    assert bound["spawn_agent"][1].result is SpawnAgentResult
-    assert bound["interrupt_agent"][1].result is InterruptAgentResult
+    for key, result in (
+        ("get_status", AgentStatusRow),
+        ("get_last_message", AgentMessageRow),
+        ("list_machines", HostListResult),
+        ("send_message", SendMessageResult),
+        ("spawn_agent", SpawnAgentResult),
+        ("interrupt_agent", InterruptAgentResult),
+        ("register_agent", RegisterAgentResult),
+        ("set_label", SetLabelResult),
+        ("get_inbox", InboxPageResult),
+        ("ack_inbox", InboxAckResult),
+        ("display_to_user", DisplayToUserResult),
+        ("ask", AskQuestionsResult),
+        ("close_question", CloseQuestionResult),
+        ("list_open_questions", OpenQuestionsResult),
+        ("set_steps", StepsResult),
+    ):
+        assert bound[key][1].result is result
     create_input = _OBJ.validate_python(descriptors["create_schedule"]["inputSchema"])
     assert set(_STRS.validate_python(create_input["required"])) >= {
         "name",
@@ -246,6 +338,15 @@ def test_mcp_caller_rules_match_the_generated_schemas() -> None:
         "get_schedule": "none",
         "memory_search": "none",
         "memory_read": "none",
+        "register_agent": "none",
+        "set_label": "required",
+        "get_inbox": "required",
+        "ack_inbox": "required",
+        "display_to_user": "required",
+        "ask": "required",
+        "close_question": "required",
+        "list_open_questions": "required",
+        "set_steps": "required",
     }
     assert {operation.key: operation.mcp.caller for operation in OPERATIONS if operation.mcp} == (
         expected

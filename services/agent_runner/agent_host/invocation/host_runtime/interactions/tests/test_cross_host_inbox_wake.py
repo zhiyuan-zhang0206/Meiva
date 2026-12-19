@@ -91,7 +91,7 @@ async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
     return "unavailable"
 
 
-def _make_bridge(
+def make_bridge(
     root: Path,
     *,
     node: str,
@@ -256,7 +256,7 @@ class _Homes:
         return set()
 
 
-async def _client_call(
+async def client_call(
     http: httpx.AsyncClient, name: str, args: dict[str, object], *, pairing: str | None = _PAIRING
 ) -> dict[str, object]:
     headers = {} if pairing is None else {"X-Meiva-Client-Pairing": pairing}
@@ -276,7 +276,7 @@ async def _client_call(
 
 async def test_attached_identity_directory_is_connector_scoped(tmp_path: Path) -> None:
     now = datetime(2026, 12, 19, tzinfo=UTC)
-    _bridge, app = _make_bridge(tmp_path, node="mini", now=now, attached=True)
+    _bridge, app = make_bridge(tmp_path, node="mini", now=now, attached=True)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="https://mini.ts.net",
@@ -310,8 +310,8 @@ async def test_attached_identity_directory_is_connector_scoped(tmp_path: Path) -
 
 async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     now = datetime(2026, 12, 19, tzinfo=UTC)
-    mini, app = _make_bridge(tmp_path / "mini", node="mini", now=now, attached=True)
-    air, _ = _make_bridge(tmp_path / "air", node="air", now=now)
+    mini, app = make_bridge(tmp_path / "mini", node="mini", now=now, attached=True)
+    air, _ = make_bridge(tmp_path / "air", node="air", now=now)
     (air.writes.node.agent_state_dir / str(OTHER_AGENT)).mkdir()
     air.writes.activate(OTHER_AGENT)
     record_local(air.writes.node.host_db, "air", OTHER_AGENT)
@@ -351,10 +351,10 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
         httpx.AsyncClient(transport=httpx.MockTransport(fake_app)) as app_http,
     ):
         scope: dict[str, object] = {"binding_id": _BINDING, "cascade_id": _CASCADE}
-        assert (await _client_call(mcp, "get_inbox", {}, pairing=None))["isError"] is True
-        assert (await _client_call(mcp, "get_inbox", scope, pairing="wrong"))["isError"] is True
+        assert (await client_call(mcp, "get_inbox", {}, pairing=None))["isError"] is True
+        assert (await client_call(mcp, "get_inbox", scope, pairing="wrong"))["isError"] is True
         pulled = _OBJ.validate_python(
-            (await _client_call(mcp, "get_inbox", scope))["structuredContent"]
+            (await client_call(mcp, "get_inbox", scope))["structuredContent"]
         )
         (item,) = TypeAdapter(list[dict[str, str | int]]).validate_python(pulled["messages"])
         text = str(item["content"])
@@ -381,7 +381,7 @@ async def _assert_scoped_ack(
     ack = {**scope, "inbox_ids": [inbox_id]}
     for expected in (1, 0):
         result = _OBJ.validate_python(
-            (await _client_call(mcp, "ack_inbox", ack))["structuredContent"]
+            (await client_call(mcp, "ack_inbox", ack))["structuredContent"]
         )
         assert result["acked"] == expected
         assert result["already_acked"] is (expected == 0)
@@ -394,8 +394,8 @@ async def _assert_scoped_ack(
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         for replacement in ("b" * 32, "c" * 32):
             _ = conn.execute("UPDATE host_client_binding SET binding_id=?", (replacement,))
-    assert (await _client_call(mcp, "get_inbox", scope))["isError"] is True
-    assert (await _client_call(mcp, "ack_inbox", ack))["isError"] is True
+    assert (await client_call(mcp, "get_inbox", scope))["isError"] is True
+    assert (await client_call(mcp, "ack_inbox", ack))["isError"] is True
     gone = await mcp.get(
         "/mcp",
         params={"agent_uuid": str(AGENT), "binding_id": _BINDING},
@@ -443,7 +443,7 @@ def _record_row(kind: str, body: str, offset: int, *, native: str | None = None)
     return (json.dumps(row) + "\n").encode()
 
 
-def _inbound(writes: HostLocalWrites, key: str) -> int:
+def inbound(writes: HostLocalWrites, key: str) -> int:
     return writes.accept(
         InboundRequest(
             AGENT,
@@ -470,7 +470,7 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
         + _record_row("PLANNER_RESPONSE", "MEIVA_DISPLAY_TO_USER\nImported", 2)
     )
     now = datetime(2026, 12, 19, tzinfo=UTC)
-    bridge, app = _make_bridge(
+    bridge, app = make_bridge(
         tmp_path / "host", node="mini", now=now, attached=True, record_path=record
     )
     evaluate = AttachedInbox(
@@ -485,9 +485,9 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
         base_url="http://isolated",
         headers={"Authorization": f"Bearer {_TOKEN}"},
     ) as mcp:
-        ids = [_inbound(bridge.writes, f"case-{i}") for i in range(3)]
+        ids = [inbound(bridge.writes, f"case-{i}") for i in range(3)]
         for idx, native in zip(ids, (old, explicit, automatic), strict=True):
-            ack = await _client_call(
+            ack = await client_call(
                 mcp, "ack_inbox", {**scope, "inbox_ids": [idx], "native_key": native}
             )
             assert ack["isError"] is False
@@ -497,7 +497,7 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
             _ = stream.write(_record_row("USER_INPUT", "Identical text", 3, native=explicit))
         arguments = {**scope, "inbox_id": ids[1], "operation_key": "final-explicit"}
         assert (
-            await _client_call(
+            await client_call(
                 mcp,
                 "display_to_user",
                 {
@@ -507,7 +507,7 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
                 },
             )
         )["isError"] is True
-        accepted = await _client_call(
+        accepted = await client_call(
             mcp,
             "display_to_user",
             {
@@ -518,7 +518,7 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
         )
         assert accepted["isError"] is False
         assert (
-            await _client_call(
+            await client_call(
                 mcp,
                 "display_to_user",
                 {
@@ -529,7 +529,7 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
             )
             == accepted
         )
-        unrelated = await _client_call(
+        unrelated = await client_call(
             mcp,
             "display_to_user",
             {
@@ -548,7 +548,7 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
                 + _record_row("PLANNER_RESPONSE", "MEIVA_DISPLAY_TO_USER\nPrivate control", 8)
             )
         evaluate.publish_record_finals(AGENT)
-        late = await _client_call(
+        late = await client_call(
             mcp,
             "display_to_user",
             {
@@ -587,7 +587,7 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
         + _record_row("PLANNER_RESPONSE", "Native private note", 2)
     )
     now = datetime(2026, 12, 19, tzinfo=UTC)
-    bridge, app = _make_bridge(
+    bridge, app = make_bridge(
         tmp_path / "host", node="mini", now=now, attached=True, record_path=record
     )
     evaluate = AttachedInbox(
@@ -603,13 +603,13 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
         headers={"Authorization": f"Bearer {_TOKEN}"},
     ) as mcp:
         assert (
-            await _client_call(
+            await client_call(
                 mcp,
                 "display_to_user",
                 {"content": "Moved public body", "operation_key": "history"},
             )
         )["isError"] is False
-    history_id = _inbound(bridge.writes, "history")
+    history_id = inbound(bridge.writes, "history")
 
     async def page(before: str | None, *, authorized: bool, limit: int = 1) -> LiveTimelinePage:
         payload = await attached_chat_page(
@@ -682,7 +682,7 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         return httpx.Response(200)
 
     now = datetime(2026, 12, 19, tzinfo=UTC)
-    bridge, app = _make_bridge(
+    bridge, app = make_bridge(
         tmp_path,
         node="mini",
         now=now,
@@ -717,17 +717,17 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
                 {"title": "Confirm second", "type": "text"},
             ],
         }
-        first = await _client_call(mcp, "ask", args, pairing=None)
+        first = await client_call(mcp, "ask", args, pairing=None)
         assert first["isError"] is False
-        assert (await _client_call(mcp, "ask", args, pairing=None)) == first
+        assert (await client_call(mcp, "ask", args, pairing=None)) == first
         questions = _OBJ.validate_python(
-            (await _client_call(mcp, "list_open_questions", {}, pairing=None))["structuredContent"]
+            (await client_call(mcp, "list_open_questions", {}, pairing=None))["structuredContent"]
         )
         assert (
             len(TypeAdapter(list[dict[str, object]]).validate_python(questions["questions"])) == 2
         )
-        inbox_id = _inbound(bridge.writes, "record-free")
-        assert inbox_id == _inbound(bridge.writes, "record-free")
+        inbox_id = inbound(bridge.writes, "record-free")
+        assert inbox_id == inbound(bridge.writes, "record-free")
         stop = asyncio.Event()
         worker = asyncio.create_task(bridge.hub.run_webhook_worker(stop))
         try:
@@ -737,16 +737,16 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
             await worker
         assert "Ledger record-free" in json.dumps(body)
         assert webhooks.empty()
-        pending = await _client_call(mcp, "get_inbox", {}, pairing=None)
+        pending = await client_call(mcp, "get_inbox", {}, pairing=None)
         assert pending["isError"] is False
-        ack = await _client_call(mcp, "ack_inbox", {"inbox_ids": [inbox_id]}, pairing=None)
+        ack = await client_call(mcp, "ack_inbox", {"inbox_ids": [inbox_id]}, pairing=None)
         assert _OBJ.validate_python(ack["structuredContent"])["acked"] == 1
     assert await bridge.turns.run_next(AGENT) is None
 
 
 async def test_paired_question_answer_hints_once(tmp_path: Path) -> None:
     now = datetime(2026, 12, 19, tzinfo=UTC)
-    bridge, app = _make_bridge(tmp_path, node="mini", now=now, attached=True)
+    bridge, app = make_bridge(tmp_path, node="mini", now=now, attached=True)
     stream, queue = bridge.hub.subscribe_stream(f"{AGENT}:{_BINDING}", coalesce=True)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -757,8 +757,8 @@ async def test_paired_question_answer_hints_once(tmp_path: Path) -> None:
             "questions": [{"title": "Is the fixture ready?", "type": "text"}],
             "operation_key": "ask-once",
         }
-        assert (await _client_call(mcp, "ask", args, pairing=None))["isError"] is True
-        asked = await _client_call(mcp, "ask", args)
+        assert (await client_call(mcp, "ask", args, pairing=None))["isError"] is True
+        asked = await client_call(mcp, "ask", args)
         assert asked["isError"] is False
         ids = TypeAdapter(list[int]).validate_python(
             _OBJ.validate_python(asked["structuredContent"])["question_ids"]

@@ -16,15 +16,8 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from base.agents.inbox.host_write import NotCurrentHostError, OperationKey
-from base.agents.inbox.sqlite_store import read_inbound_fact
-from base.agents.to_user.delivery.inline import visible_inline_content
-from base.agents.to_user.delivery.sqlite_store import (
-    append_inline_publication,
-)
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.ask import parse_ask_items
-from base.api_contracts.user_delivery import parse_set_steps
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules import HostScheduleEngine
@@ -36,21 +29,23 @@ from services.agent_runner.external_mcp import (
     McpService,
     create_external_mcp_router,
 )
-from services.agent_runner.external_mcp.client_inbox import ClientInbox, ClientScope
+from services.agent_runner.external_mcp.client_inbox import ClientInbox
 
 from ..birth import ManagedBirthService
 from ..capabilities.bindings import mcp_tools
+from ..capabilities.callers import CapabilityRouting
 from ..capabilities.directory import DirectoryLabels
 from ..capabilities.memory import SemanticMemory
-from ..capabilities.peer import HostDeliverFn, PeerAccess, peer_row, spawn_op_key
-from ..capabilities.service import CapabilityRouting, HostCapabilityService, MemoryAccess
+from ..capabilities.peer import HostDeliverFn, PeerAccess, peer_row
+from ..capabilities.self_capability import SelfAccess
+from ..capabilities.service import HostCapabilityService, MemoryAccess
 from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     ensure_host_db,
     host_db_connection,
 )
 from ..peer.agent_calls import AgentPeerCalls
-from ..peer.agent_label import ShownLabels, birth_labels, write_label
+from ..peer.agent_label import ShownLabels, birth_labels
 from ..peer.host_status import HostStatusPeer
 from .external_host_state import (
     HostScheduleSubscriptionMixin,
@@ -59,22 +54,12 @@ from .external_host_state import (
     read_cluster_running_inbox,
     resolve_agent_target,
 )
-from .mcp_ops.attached_inbox import paired_binding
+from .mcp_ops.attached_inbox import client_claim
 from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.external_oauth import HostOAuthMixin
-from .mcp_ops.record_free import RecordFreeInbox, require_record_free
-from .questions import HostQuestions, QuestionClaimCheck
+from .mcp_ops.record_free import RecordFreeInbox
+from .questions import HostQuestions
 from .steps import HostSteps
-
-
-def _claim_client(client: ClientScope | None) -> QuestionClaimCheck:
-    if client is None:
-        return require_record_free
-
-    def check(conn: Connection) -> None:
-        _ = paired_binding(conn, client, allow_current=True)
-
-    return check
 
 
 @dataclass(slots=True)
@@ -128,6 +113,16 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             available_harnesses=self.available_harnesses,
             allocate_uuid=self.allocate_uuid,
         )
+        self_access = SelfAccess(
+            writes=self.writes,
+            inbox=self._mailbox(),
+            questions=HostQuestions(self.writes, self.clock),
+            steps=HostSteps(self.writes, self.clock),
+            client_claim=client_claim,
+            seed_sync_state=self.seed_sync_state,
+            publish_reply=self._publish_agent_reply,
+            notify=lambda agent: self._notify_watch(str(agent)),
+        )
         self.capabilities = HostCapabilityService(
             open_db=self.open_db,
             clock=self.clock,
@@ -144,6 +139,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             ),
             peer=peer,
             send_schedule_message=self.send_schedule_message,
+            self_access=self_access,
         )
 
     def now_iso(self) -> str:
@@ -155,6 +151,10 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     def _notify_watch(self, agent_uuid: str) -> None:
         if self.notify is not None:
             self.notify(UUID(agent_uuid))
+
+    async def _publish_agent_reply(self, agent_uuid: str, payload: dict[str, object]) -> None:
+        targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
+        _ = await self.hub.publish("agent_reply", agent_uuid, payload, targets)
 
     def _mailbox(self) -> RecordFreeInbox:
         return RecordFreeInbox(self.writes, self._sender)
@@ -197,10 +197,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     def _read_cluster_running_inbox(self, agent: UUID) -> int | None:
         return read_cluster_running_inbox(self.writes, agent)
 
-    async def register_agent(self, label: str, /) -> dict[str, object]:
-        del label
-        raise ValueError("Register this MCP identity with the operator before connecting")
-
     async def caller_exists(self, agent_uuid: str) -> bool:
         return await asyncio.to_thread(self.resolve_target, agent_uuid) is not None
 
@@ -214,41 +210,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
 
         return await asyncio.to_thread(check)
 
-    async def set_label(
-        self, agent_uuid: str, label: str, *, client: ClientScope | None = None
-    ) -> dict[str, object]:
-        def update() -> str | None:
-            with self.writes.local_turn_transaction(UUID(agent_uuid), write=True) as (conn, state):
-                if not state.writable:
-                    raise NotCurrentHostError("Labels require the current writable Home")
-                _claim_client(client)(conn)
-                return write_label(conn, label.strip())
-
-        shown = await asyncio.to_thread(update)
-        await asyncio.to_thread(self.seed_sync_state, (UUID(agent_uuid),))
-        return {
-            "agent_alias": self._cluster_alias_for(UUID(agent_uuid)),
-            "agent_uuid": agent_uuid,
-            "label": shown,
-        }
-
-    async def get_inbox(
-        self, agent_uuid: str, *, unread_only: bool, after_id: int, limit: int
-    ) -> list[dict[str, object]]:
-        return await asyncio.to_thread(
-            self._mailbox().pull,
-            UUID(agent_uuid),
-            unread_only=unread_only,
-            after_id=after_id,
-            limit=limit,
-        )
-
-    async def ack_inbox(self, agent_uuid: str, inbox_ids: Sequence[int]) -> int:
-        acked = await asyncio.to_thread(self._mailbox().ack, UUID(agent_uuid), inbox_ids)
-        if acked:
-            self._notify_watch(agent_uuid)
-        return acked
-
     def inbox_committed(self, agent: UUID, inbox_id: int) -> None:
         try:
             item = self._mailbox().message(agent, inbox_id)
@@ -259,127 +220,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             str(agent),
             {**item, "inbox_id": inbox_id, "agent_alias": self._cluster_alias_for(agent)},
         )
-
-    async def display_to_user(
-        self,
-        agent_uuid: str,
-        content: str,
-        *,
-        suggestions: Sequence[str] | None = None,
-        inbox_id: int | None = None,
-        operation_key: str | None = None,
-    ) -> dict[str, object]:
-        agent = UUID(agent_uuid)
-        visible = visible_inline_content(content)
-        if visible is None:
-            raise ValueError("The publication requires visible content")
-        key = operation_key or spawn_op_key(self.allocate_uuid, "mcp-display")
-
-        def commit() -> dict[str, object]:
-            with self._mailbox().open(agent, write=True) as conn:
-                if inbox_id is not None and read_inbound_fact(conn, agent, inbox_id) is None:
-                    raise ValueError("Publication inbox reference is unavailable")
-                item = append_inline_publication(
-                    conn,
-                    key,
-                    visible,
-                    created_at=self.clock(),
-                    suggestions=tuple(suggestions or ()),
-                )
-            return {
-                "id": item.id,
-                "display_id": item.id,
-                "agent_uuid": agent_uuid,
-                "agent_alias": self._cluster_alias_for(agent),
-                "inbox_id": inbox_id,
-                "content": item.content,
-                "suggestions": list(item.suggestions),
-                "operation_key": key,
-                "created_at": item.created_at.isoformat(),
-                "read_at": None,
-            }
-
-        wire = await asyncio.to_thread(commit)
-        targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
-        _ = await self.hub.publish("agent_reply", agent_uuid, wire, targets)
-        self._notify_watch(agent_uuid)
-        return wire
-
-    async def ask(
-        self,
-        agent_uuid: str,
-        questions: Sequence[Mapping[str, object]],
-        *,
-        operation_key: str | None = None,
-        client: ClientScope | None = None,
-    ) -> dict[str, object]:
-        agent = UUID(agent_uuid)
-        key = operation_key or spawn_op_key(self.allocate_uuid, "mcp-ask")
-        result = await asyncio.to_thread(
-            HostQuestions(self.writes, self.clock).ask,
-            agent,
-            parse_ask_items(list(questions)),
-            OperationKey(key),
-            _claim_client(client),
-        )
-        self._notify_watch(agent_uuid)
-        return {
-            "agent_alias": self._cluster_alias_for(agent),
-            "agent_uuid": agent_uuid,
-            "question_ids": result.ids,
-            "operation_key": key,
-        }
-
-    async def close_question(
-        self, agent_uuid: str, question_id: int, *, client: ClientScope | None = None
-    ) -> dict[str, object]:
-        agent = UUID(agent_uuid)
-        await asyncio.to_thread(
-            HostQuestions(self.writes, self.clock).close,
-            agent,
-            question_id,
-            _claim_client(client),
-        )
-        self._notify_watch(agent_uuid)
-        return {
-            "agent_alias": self._cluster_alias_for(agent),
-            "agent_uuid": agent_uuid,
-            "question_id": question_id,
-            "closed": True,
-        }
-
-    async def list_open_questions(
-        self, agent_uuid: str, *, client: ClientScope | None = None
-    ) -> list[dict[str, object]]:
-        agent = UUID(agent_uuid)
-        rows = await asyncio.to_thread(
-            HostQuestions(self.writes, self.clock).read, agent, claim=_claim_client(client)
-        )
-        return [q.model_dump(mode="json") for q in rows]
-
-    async def set_steps(
-        self,
-        agent_uuid: str,
-        steps: Sequence[Mapping[str, object]],
-        *,
-        goal: str | None = None,
-        client: ClientScope | None = None,
-    ) -> dict[str, object]:
-        agent = UUID(agent_uuid)
-        request = parse_set_steps(goal, list(steps))
-        snapshot = await asyncio.to_thread(
-            HostSteps(self.writes, self.clock).set,
-            agent,
-            request.steps,
-            _claim_client(client),
-            goal=request.goal,
-        )
-        self._notify_watch(agent_uuid)
-        return {
-            "agent_alias": self._cluster_alias_for(agent),
-            "agent_uuid": agent_uuid,
-            **snapshot.model_dump(mode="json"),
-        }
 
 
 def build_external_mcp_router(

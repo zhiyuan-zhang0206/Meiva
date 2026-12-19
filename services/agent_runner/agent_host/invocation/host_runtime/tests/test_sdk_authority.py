@@ -712,15 +712,15 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
         steps = HostSteps(writes, lambda: now)
         async with AsyncExitStack() as lifetime:
             path = host_sdk_socket_path(home, lifetime)
-            sdk = HostSDKServer(
-                path,
-                Path(sys.executable),
-                os.getpid(),
+            sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+            bridge = _sdk_test_bridge(
+                home,
                 writes,
-                None,
-                question_changed=lambda a: watch.publish(a, TimelineHead()),
-                steps=steps,
+                turns,
+                index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),)),
             )
+            bridge.notify = lambda a: watch.publish(a, TimelineHead())
+            sdk.register_external_bridge(bridge)
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
             with sdk.register_native_child(claim, home, caller.pid, disabled=("ui.set_steps",)):

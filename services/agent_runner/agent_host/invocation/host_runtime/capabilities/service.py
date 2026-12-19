@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -32,13 +32,18 @@ from base.agents.inbox.host_write import (
     PrincipalNotAuthorizedError,
 )
 from base.agents.incarnation.host_capability_wire import BornAncestor
-from base.agents.incarnation.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
+from base.agents.incarnation.host_sdk import (
+    AgentInterruptResult,
+    InterruptAgent,
+    SpawnAgent,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
     AgentDirectoryRow,
 )
+from base.api_contracts.ask import AskBatch
 from base.api_contracts.memory_search import MemorySearchPurpose
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
@@ -48,6 +53,26 @@ from base.api_contracts.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
+from base.api_contracts.self_capability import (
+    AckInboxQuery,
+    AskQuery,
+    AskQuestionsResult,
+    CloseQuestionQuery,
+    CloseQuestionResult,
+    DisplayToUserQuery,
+    DisplayToUserResult,
+    GetInboxQuery,
+    InboxAckResult,
+    InboxPageResult,
+    ListOpenQuestionsQuery,
+    OpenQuestionsResult,
+    RegisterAgentResult,
+    SetLabelQuery,
+    SetLabelResult,
+    SetStepsQuery,
+    StepsResult,
+)
+from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from base.native_process.ownership import OwnedProcess
 from services.agent_runner.agent_host.invocation.host_schedules import (
@@ -57,6 +82,7 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
 from services.agent_runner.agent_host.invocation.host_schedules.store import format_instant
 
 from ..config import ManagedBirthFacts
+from .callers import AgentCaller, CapabilityRouting, ExternalCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import DirectoryLabels, collect_agents_page
 from .memory import SemanticMemory, read_memory_note, search_memory, semantic_search
@@ -83,19 +109,11 @@ from .peer import (
 from .reads import ancestor_path, memory_fetch_count
 from .schedule_process import ScheduleProcess
 from .schedule_rows import new_message_schedule, schedule_wire
+from .self_capability import SelfAccess, SelfCapability
 
 
 class UnknownAgentError(LookupError):
     """A target alias does not resolve to one agent of the cluster."""
-
-
-# meiva:note
-# How the service reaches the host's agents: resolving a target an agent named and the agent
-# number of a cluster agent. The `/mcp` bridge owns that routing.
-@dataclass(frozen=True, slots=True)
-class CapabilityRouting:
-    resolve_target: Callable[[int | str], UUID | None]
-    alias_for: Callable[[UUID], int | None]
 
 
 # meiva:note
@@ -107,20 +125,6 @@ class MemoryAccess:
     search_uri: str | None = None
     semantic: SemanticMemory | None = None
     http_client: httpx.AsyncClient | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class AgentCaller:
-    agent: UUID
-    allowed: Callable[[str], bool]
-    require_active: Callable[[], None]
-    authorize_source: Callable[[Connection], None]
-    spawn_scope: Callable[[], AbstractContextManager[None]]
-
-
-@dataclass(frozen=True, slots=True)
-class ExternalCaller:
-    caller: str | None
 
 
 class HostCapabilityService:
@@ -140,6 +144,7 @@ class HostCapabilityService:
         directory_labels: DirectoryLabels,
         peer: PeerAccess,
         send_schedule_message: Callable[[UUID, str, str], None] | None = None,
+        self_access: SelfAccess,
     ) -> None:
         self._open_db = open_db
         self._clock = clock
@@ -154,6 +159,79 @@ class HostCapabilityService:
         self._directory_labels = directory_labels
         self._peer = peer
         self._send_schedule_message = send_schedule_message
+        self._self = SelfCapability(
+            self_access,
+            alias_for=routing.alias_for,
+            allocate_uuid=peer.allocate_uuid,
+            clock=clock,
+        )
+
+    @property
+    def supports_questions(self) -> bool:
+        return self._self.questions_available
+
+    @property
+    def supports_steps(self) -> bool:
+        return self._self.steps_available
+
+    async def register_agent(self, label: str) -> RegisterAgentResult:
+        return await self._self.register_agent(label)
+
+    async def has_mcp_inbox(self, agent_uuid: str) -> bool:
+        return await self._self.has_mcp_inbox(agent_uuid)
+
+    async def set_label(self, query: SetLabelQuery, caller: ExternalCaller) -> SetLabelResult:
+        return await self._self.set_label(query, caller)
+
+    async def get_inbox(self, query: GetInboxQuery, caller: ExternalCaller) -> InboxPageResult:
+        return await self._self.get_inbox(query, caller)
+
+    async def ack_inbox(self, query: AckInboxQuery, caller: ExternalCaller) -> InboxAckResult:
+        return await self._self.ack_inbox(query, caller)
+
+    async def display_to_user(
+        self, query: DisplayToUserQuery, caller: ExternalCaller
+    ) -> DisplayToUserResult:
+        return await self._self.display_to_user(query, caller)
+
+    async def ask(self, query: AskQuery, caller: ExternalCaller) -> AskQuestionsResult:
+        return await self._self.ask(query, caller)
+
+    async def close_question(
+        self, query: CloseQuestionQuery, caller: ExternalCaller
+    ) -> CloseQuestionResult:
+        return await self._self.close_question(query, caller)
+
+    async def list_open_questions(
+        self, query: ListOpenQuestionsQuery, caller: ExternalCaller
+    ) -> OpenQuestionsResult:
+        return await self._self.list_open_questions(query, caller)
+
+    async def set_steps(self, query: SetStepsQuery, caller: ExternalCaller) -> StepsResult:
+        return await self._self.set_steps(query, caller)
+
+    async def ask_user(
+        self,
+        agent: UUID,
+        body: AskBatch,
+        operation_key: str,
+        authorize: Callable[[Connection], None],
+    ) -> list[int]:
+        return await self._self.ask_user(agent, body, operation_key, authorize)
+
+    async def close_user_question(
+        self, agent: UUID, question_id: int, authorize: Callable[[Connection], None]
+    ) -> None:
+        await self._self.close_user_question(agent, question_id, authorize)
+
+    async def apply_steps(
+        self,
+        agent: UUID,
+        items: Sequence[StepItemIn],
+        goal: str | None,
+        authorize: Callable[[Connection], None],
+    ) -> AgentStepsSnapshot:
+        return await self._self.apply_steps(agent, items, goal, authorize)
 
     async def list_agents(self, query: AgentDirectoryQuery) -> AgentDirectoryPage[int]:
         return await asyncio.to_thread(

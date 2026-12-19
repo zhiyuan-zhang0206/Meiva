@@ -2,7 +2,7 @@ import asyncio
 import os
 import sys
 from collections.abc import AsyncGenerator, Callable
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,21 +13,45 @@ import pytest
 
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
-from base.agents.incarnation.host_sdk import ReadSelfTimeline
+from base.agents.incarnation.host_sdk import (
+    AskUser,
+    CallerIdentity,
+    CloseUserQuestion,
+    HostSDKRefusal,
+    IdentifyCaller,
+    QuestionClosed,
+    QuestionsAsked,
+    ReadSelfTimeline,
+    SetSteps,
+    StepsUpdatedResult,
+)
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.ask import parse_ask_items
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.status import SubscriptionAccount
+from base.api_contracts.user_delivery import parse_set_steps
+from base.cluster.authority.peer_contract.legacy_aliases import (
+    LegacyAliasEntry,
+    index_legacy_aliases,
+)
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.system_note import unwrap_system_note
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities import sdk_routes
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
+    AgentCaller,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
     QuotaTransition,
     StoredRuntimePin,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
+    HostQuestions,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
     compose_handoff,
@@ -187,9 +211,8 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
     writes = _host(home)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
-        steps = HostSteps(writes, lambda: _NOW)
         delivery = AgentMessageDelivery(writes)
-        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery, steps=steps)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
         turns = HostTurnExecutor(writes, _no_turn, lambda: _NOW)
         sdk.register_external_bridge(
             capability_bridge(
@@ -233,8 +256,20 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
     writes = _host(home)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
-        steps = HostSteps(writes, lambda: _NOW)
-        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None, steps=steps)
+        turns = HostTurnExecutor(writes, _no_turn, lambda: _NOW)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={AGENT: Harness.CLAUDE_CODE},
+                aliases=None,
+                turns=turns,
+                clock=lambda: _NOW,
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000999"),
+            )
+        )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         cli = await lifetime.enter_async_context(_caller(path, nested=True))
         registration = await _settled_turn(writes, sdk, cli.pid, _config(home))
@@ -484,3 +519,87 @@ async def test_quota_availability_rejects_an_exhausted_external_account(
     assert await fallback._available(AGENT, entry) is True
     await accounts.fault(harness, HarnessQuotaExhaustedError("fixture exhausted"))
     assert await fallback._available(AGENT, entry) is (harness is Harness.MEIVA)
+
+
+async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    now = datetime(2026, 12, 17, tzinfo=UTC)
+
+    async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("self rows do not run a turn")
+
+    turns = HostTurnExecutor(writes, no_turn, lambda: now)
+    bridge = capability_bridge(
+        state_dir=home / "state",
+        local_node="mini",
+        writes=writes,
+        provider_roster={AGENT: Harness.CLAUDE_CODE},
+        aliases=aliases,
+        turns=turns,
+        clock=lambda: now,
+        allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000017"),
+    )
+    notified: list[UUID] = []
+    bridge.notify = notified.append
+    service = bridge.capabilities
+
+    def caller(disabled: tuple[str, ...] = ()) -> AgentCaller:
+        return AgentCaller(
+            AGENT,
+            lambda name: name not in disabled,
+            lambda: None,
+            lambda _conn: None,
+            nullcontext,
+            workspace=home,
+            alias_for=aliases.by_agent.get,
+        )
+
+    identity = await sdk_routes.dispatch(service, caller(), IdentifyCaller())
+    assert identity == CallerIdentity(agent=AGENT, workspace=home, alias=42)
+    body = parse_ask_items([{"title": "Which option?"}])
+    asked = await sdk_routes.dispatch(
+        service, caller(), AskUser(body=body, operation_key="sdk-ask")
+    )
+    assert isinstance(asked, QuestionsAsked) and len(asked.ids) == 1
+    questions = HostQuestions(writes, lambda: now)
+    assert [q.id for q in questions.read(AGENT)] == asked.ids
+    closed = await sdk_routes.dispatch(service, caller(), CloseUserQuestion(id=asked.ids[0]))
+    assert closed == QuestionClosed()
+    assert questions.read(AGENT) == []
+    missing = await sdk_routes.dispatch(service, caller(), CloseUserQuestion(id=999))
+    assert missing == HostSDKRefusal(reason="question_not_found")
+    updated = await sdk_routes.dispatch(
+        service,
+        caller(),
+        SetSteps(
+            goal="Ship the fix",
+            steps=parse_set_steps(
+                "Ship the fix", [{"title": "Phase 1", "status": "in_progress"}]
+            ).steps,
+            operation_key="sdk-steps",
+        ),
+    )
+    assert isinstance(updated, StepsUpdatedResult)
+    assert updated.snapshot.goal == "Ship the fix"
+    snapshot = HostSteps(writes, lambda: now).read(AGENT)
+    assert snapshot.goal == "Ship the fix" and snapshot.steps[0].title == "Phase 1"
+    assert notified == [AGENT, AGENT, AGENT]
+
+    for grant, request in (
+        ("self.AGENT_ID", IdentifyCaller()),
+        ("self.AGENT_UUID", IdentifyCaller()),
+        ("ui.ask", AskUser(body=body, operation_key="sdk-ask-2")),
+        ("ui.close_question", CloseUserQuestion(id=1)),
+        (
+            "ui.set_steps",
+            SetSteps(
+                goal="g",
+                steps=parse_set_steps("g", [{"title": "t", "status": "pending"}]).steps,
+            ),
+        ),
+    ):
+        assert await sdk_routes.dispatch(service, caller((grant,)), request) == HostSDKRefusal(
+            reason="unauthorized"
+        )

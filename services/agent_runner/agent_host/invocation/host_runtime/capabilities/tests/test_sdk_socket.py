@@ -27,19 +27,25 @@ from base.agents.incarnation.host_capability_wire import (
 )
 from base.agents.incarnation.host_sdk import (
     HOST_SDK_REQUEST,
+    AskUser,
+    CloseUserQuestion,
     HostSDKClient,
     HostSDKError,
     HostSDKRefusal,
     HostSDKRequest,
+    IdentifyCaller,
     InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
     SendToAgent,
+    SetSteps,
     SpawnAgent,
 )
+from base.api_contracts.ask import parse_ask_items
 from base.api_contracts.peer_capability import AgentMessageRow, AgentStatusRow
+from base.api_contracts.user_delivery import parse_set_steps
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
@@ -61,6 +67,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
 )
 
 from .service_fixture import (
+    ALIASES,
     CHILD,
     GRANDCHILD,
     REMOTE,
@@ -104,7 +111,15 @@ async def _serving(
         try:
             answer = await sdk_routes.dispatch(
                 host.service,
-                AgentCaller(GRANDCHILD, lambda name: name not in disabled, active, claim, scope),
+                AgentCaller(
+                    GRANDCHILD,
+                    lambda name: name not in disabled,
+                    active,
+                    claim,
+                    scope,
+                    workspace=tmp_path,
+                    alias_for=ALIASES.get,
+                ),
                 request,
             )
         except PermissionError:
@@ -228,7 +243,7 @@ async def test_a_disabled_sdk_member_is_refused_and_the_born_chain_needs_no_gran
 
 
 def test_each_request_names_the_sdk_member_that_grants_it() -> None:
-    def grant(request: HostSDKRequest) -> str | None:
+    def grant(request: HostSDKRequest) -> str | tuple[str, ...] | None:
         for operation in OPERATIONS:
             binding = operation.sdk
             if binding is not None and binding.request is type(request):
@@ -669,3 +684,43 @@ async def test_peer_effect_claims_scope_and_active_checks_gate_the_call(tmp_path
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unauthorized"):
             _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m"))
+
+
+async def test_self_rows_enforce_agent_grants_and_refuse_schedule_processes(
+    tmp_path: Path,
+) -> None:
+    ask = parse_ask_items([{"title": "q"}])
+    steps = parse_set_steps("g", [{"title": "t", "status": "pending"}])
+    calls: tuple[tuple[str, Callable[[HostSDKClient], object]], ...] = (
+        ("self.AGENT_ID", lambda client: client.identity()),
+        ("self.AGENT_UUID", lambda client: client.identity()),
+        ("ui.ask", lambda client: client.ask(ask, operation_key="ask-1")),
+        ("ui.close_question", lambda client: client.close_question(1)),
+        ("ui.set_steps", lambda client: client.set_steps(steps.steps, goal=steps.goal)),
+    )
+    for grant, call in calls:
+        async with _serving(tmp_path / grant, disabled=(grant,)) as (path, _host):
+            client = HostSDKClient(path)
+            with pytest.raises(HostSDKError, match="unauthorized"):
+                _ = await asyncio.to_thread(call, client)
+    async with _serving(tmp_path / "enabled-identity") as (path, _host):
+        identity = await asyncio.to_thread(HostSDKClient(path).identity)
+        assert str(identity.agent) == str(GRANDCHILD)
+        assert identity.workspace == tmp_path / "enabled-identity"
+        assert identity.alias == 407
+    host = capability_host(tmp_path / "schedule")
+    process = ScheduleProcess(
+        OwnedProcess(pid=123, birth=1.0, starttime=7),
+        3,
+        datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+    )
+    caller = ScheduleProcessCaller(process, process.process, lambda: None)
+    for request in (
+        IdentifyCaller(),
+        AskUser(body=ask, operation_key="ask-1"),
+        CloseUserQuestion(id=1),
+        SetSteps(goal="g", steps=steps.steps),
+    ):
+        assert await sdk_routes.dispatch(host.service, caller, request) == HostSDKRefusal(
+            reason="unauthorized"
+        )
