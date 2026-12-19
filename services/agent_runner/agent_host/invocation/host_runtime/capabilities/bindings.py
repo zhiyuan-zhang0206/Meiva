@@ -7,10 +7,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass
-from typing import Literal
-
 from pydantic import BaseModel
 
 from base.agents.incarnation.host_capability_wire import (
@@ -22,18 +18,22 @@ from base.agents.incarnation.host_capability_wire import (
     SendFromSchedule,
 )
 from base.agents.incarnation.host_sdk import (
+    AllocateShellSession,
     AskUser,
     CloseUserQuestion,
-    HostSDKRefusal,
-    HostSDKRequest,
-    HostSDKResult,
+    CompleteBackgroundShell,
     IdentifyCaller,
     InterruptAgent,
+    ListShellSessions,
     ReadAgentDirectory,
     ReadAgentLastMessage,
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
+    ReadSelfTimeline,
+    ReleaseShellSession,
+    RenewShellSession,
+    RestartSelf,
     SendToAgent,
     SetSteps,
     SpawnAgent,
@@ -92,14 +92,16 @@ from base.api_contracts.self_capability import (
 )
 from services.agent_runner.external_mcp.protocol import McpTool, McpToolContext
 
-from .callers import AgentCaller, ExternalCaller, ScheduleProcessCaller
+from .callers import AgentCaller, DetachedShellCaller, ScheduleProcessCaller
 from .handlers import (
     ack_inbox_mcp,
+    allocate_shell_sdk,
     ask_mcp,
     ask_user_sdk,
     born_chain_sdk,
     close_question_mcp,
     close_user_question_sdk,
+    complete_background_shell_sdk,
     create_schedule_mcp,
     create_schedule_sdk,
     directory_mcp,
@@ -119,13 +121,18 @@ from .handlers import (
     list_open_questions_mcp,
     list_schedules_mcp,
     list_schedules_sdk,
+    list_shells_sdk,
     manage_schedule_mcp,
     manage_schedule_sdk,
     read_memory_mcp,
     register_agent_mcp,
+    release_shell_sdk,
+    renew_shell_sdk,
     reserve_schedule_sdk,
+    restart_self_sdk,
     search_memory_mcp,
     search_memory_sdk,
+    self_timeline_sdk,
     send_from_schedule_sdk,
     send_message_mcp,
     send_message_sdk,
@@ -135,179 +142,35 @@ from .handlers import (
     spawn_agent_mcp,
     spawn_agent_sdk,
 )
-from .mcp_caller import McpCallerRule, admit_mcp_caller, validate_mcp_caller_query
+from .mcp_caller import admit_mcp_caller
 from .service import HostCapabilityService
+from .table import (
+    AgentSdkBinding,
+    McpBinding,
+    OperationBinding,
+    OperationTable,
+    ScheduleSdkBinding,
+    SdkBinding,
+    ShellCompletionSdkBinding,
+    mcp_binding,
+    schedule_sdk_binding,
+    sdk_binding,
+)
 
-type SdkCaller = AgentCaller | ScheduleProcessCaller
-type _SdkOutcome = HostSDKResult | HostSDKRefusal
-type _Grant = str | tuple[str, ...]
+__all__ = [
+    "OPERATIONS",
+    "AgentSdkBinding",
+    "McpBinding",
+    "OperationBinding",
+    "OperationTable",
+    "ScheduleSdkBinding",
+    "SdkBinding",
+    "ShellCompletionSdkBinding",
+    "mcp_tools",
+    "provider_tools",
+]
 
-
-@dataclass(frozen=True, slots=True)
-class AgentSdkBinding:
-    request: type[BaseModel]
-    grant: Callable[[HostSDKRequest], _Grant | None]
-    call: Callable[
-        [HostCapabilityService | None, AgentCaller, HostSDKRequest], Awaitable[_SdkOutcome]
-    ]
-    recheck_active: bool = False
-    grant_before_service: bool = False
-    service_required: bool = True
-    unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
-    principal: Literal["agent"] = "agent"
-
-
-@dataclass(frozen=True, slots=True)
-class ScheduleSdkBinding:
-    request: type[BaseModel]
-    grant: Callable[[HostSDKRequest], None]
-    call: Callable[
-        [HostCapabilityService, ScheduleProcessCaller, HostSDKRequest], Awaitable[_SdkOutcome]
-    ]
-    recheck_active: bool = False
-    unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
-    principal: Literal["schedule_process"] = "schedule_process"
-
-
-type SdkBinding = AgentSdkBinding | ScheduleSdkBinding
-
-
-@dataclass(frozen=True, slots=True)
-class McpBinding:
-    query: type[BaseModel]
-    result: type[BaseModel]
-    call: Callable[[HostCapabilityService, BaseModel, ExternalCaller], Awaitable[BaseModel]]
-    caller: McpCallerRule = "none"
-
-
-@dataclass(frozen=True, slots=True)
-class OperationBinding:
-    key: str
-    description: str
-    sdk: SdkBinding | None = None
-    mcp: McpBinding | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class OperationTable:
-    rows: tuple[OperationBinding, ...]
-
-    def __post_init__(self) -> None:
-        keys: set[str] = set()
-        requests: set[type[BaseModel]] = set()
-        for operation in self.rows:
-            if operation.key in keys:
-                raise ValueError(f"Duplicate capability operation: {operation.key}")
-            keys.add(operation.key)
-            if operation.sdk is None and operation.mcp is None:
-                raise ValueError(f"Capability operation {operation.key} has no binding")
-            if operation.sdk is not None:
-                if operation.sdk.request in requests:
-                    raise ValueError(
-                        f"Duplicate SDK request binding: {operation.sdk.request.__name__}"
-                    )
-                requests.add(operation.sdk.request)
-            if operation.mcp is not None:
-                validate_mcp_caller_query(operation.key, operation.mcp.query, operation.mcp.caller)
-
-    def __iter__(self) -> Iterator[OperationBinding]:
-        return iter(self.rows)
-
-    def mcp_bindings(self) -> dict[str, tuple[OperationBinding, McpBinding]]:
-        bindings: dict[str, tuple[OperationBinding, McpBinding]] = {}
-        for operation in self.rows:
-            if operation.mcp is not None:
-                bindings[operation.key] = (operation, operation.mcp)
-        return bindings
-
-
-def _sdk_binding[Request: BaseModel](
-    request: type[Request],
-    *,
-    grant: _Grant | Callable[[Request], _Grant | None] | None,
-    call: Callable[[HostCapabilityService, AgentCaller, Request], Awaitable[_SdkOutcome]]
-    | None = None,
-    local_call: Callable[[AgentCaller, Request], Awaitable[_SdkOutcome]] | None = None,
-    recheck_active: bool = False,
-    grant_before_service: bool = False,
-    service_required: bool = True,
-    unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable",
-) -> AgentSdkBinding:
-    if (call is None) == (local_call is None):
-        raise TypeError("An SDK binding needs either a service call or a local call")
-
-    def grant_for(raw: HostSDKRequest) -> _Grant | None:
-        if not isinstance(raw, request):
-            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
-        return grant(raw) if callable(grant) else grant
-
-    async def dispatch(
-        service: HostCapabilityService | None, caller: AgentCaller, raw: HostSDKRequest
-    ) -> _SdkOutcome:
-        if not isinstance(raw, request):
-            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
-        if local_call is not None:
-            return await local_call(caller, raw)
-        if call is None or service is None:
-            raise RuntimeError("Capability service is unavailable")
-        return await call(service, caller, raw)
-
-    return AgentSdkBinding(
-        request=request,
-        grant=grant_for,
-        call=dispatch,
-        recheck_active=recheck_active,
-        grant_before_service=grant_before_service,
-        service_required=service_required,
-        unavailable=unavailable,
-    )
-
-
-def _schedule_sdk_binding[Request: BaseModel](
-    request: type[Request],
-    *,
-    call: Callable[[HostCapabilityService, ScheduleProcessCaller, Request], Awaitable[_SdkOutcome]],
-    recheck_active: bool = False,
-) -> ScheduleSdkBinding:
-    def grant_for(raw: HostSDKRequest) -> None:
-        if not isinstance(raw, request):
-            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
-
-    async def dispatch(
-        service: HostCapabilityService, caller: ScheduleProcessCaller, raw: HostSDKRequest
-    ) -> _SdkOutcome:
-        if not isinstance(raw, request):
-            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
-        return await call(service, caller, raw)
-
-    return ScheduleSdkBinding(
-        request=request,
-        grant=grant_for,
-        call=dispatch,
-        recheck_active=recheck_active,
-    )
-
-
-def _mcp_binding[Query: BaseModel, Result: BaseModel](
-    query: type[Query],
-    result: type[Result],
-    call: Callable[[HostCapabilityService, Query, ExternalCaller], Awaitable[Result]],
-    *,
-    caller: McpCallerRule = "none",
-) -> McpBinding:
-    async def dispatch(
-        service: HostCapabilityService, raw: BaseModel, external: ExternalCaller
-    ) -> BaseModel:
-        if not isinstance(raw, query):
-            raise TypeError(f"MCP query {type(raw).__name__} is not {query.__name__}")
-        return await call(service, raw, external)
-
-    return McpBinding(
-        query=query,
-        result=result,
-        call=dispatch,
-        caller=caller,
-    )
+type SdkCaller = AgentCaller | ScheduleProcessCaller | DetachedShellCaller
 
 
 AGENT_DIRECTORY = OperationBinding(
@@ -316,7 +179,7 @@ AGENT_DIRECTORY = OperationBinding(
         "List agents by UUID, alias, and label with optional filtering and cursor pagination. "
         "Returns {agents, next_cursor, total}."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         ReadAgentDirectory,
         grant="agents.list_agents",
         call=directory_sdk,
@@ -324,7 +187,7 @@ AGENT_DIRECTORY = OperationBinding(
         grant_before_service=True,
         unavailable="cluster_unavailable",
     ),
-    mcp=_mcp_binding(AgentDirectoryQuery, AgentDirectoryPage[int], directory_mcp),
+    mcp=mcp_binding(AgentDirectoryQuery, AgentDirectoryPage[int], directory_mcp),
 )
 
 GET_STATUS = OperationBinding(
@@ -334,14 +197,14 @@ GET_STATUS = OperationBinding(
         "running, idling, or unavailable when it cannot be observed. "
         "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         ReadAgentStatus,
         grant="agents.get_status",
         call=get_status_sdk,
         recheck_active=True,
         grant_before_service=True,
     ),
-    mcp=_mcp_binding(GetStatusQuery, AgentStatusRow, get_status_mcp),
+    mcp=mcp_binding(GetStatusQuery, AgentStatusRow, get_status_mcp),
 )
 
 GET_LAST_MESSAGE = OperationBinding(
@@ -350,14 +213,14 @@ GET_LAST_MESSAGE = OperationBinding(
         "Read the latest reply/message from an agent by numeric alias or UUID string. "
         "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         ReadAgentLastMessage,
         grant="agents.get_last_message",
         call=get_last_message_sdk,
         recheck_active=True,
         grant_before_service=True,
     ),
-    mcp=_mcp_binding(GetLastMessageQuery, AgentMessageRow, get_last_message_mcp),
+    mcp=mcp_binding(GetLastMessageQuery, AgentMessageRow, get_last_message_mcp),
 )
 
 HOST_INVENTORY = OperationBinding(
@@ -366,7 +229,7 @@ HOST_INVENTORY = OperationBinding(
         "List registered hosts available in the cluster for choosing spawn_agent placement and "
         "inspecting cluster health."
     ),
-    mcp=_mcp_binding(HostInventoryQuery, HostListResult, list_hosts_mcp),
+    mcp=mcp_binding(HostInventoryQuery, HostListResult, list_hosts_mcp),
 )
 
 SEND_MESSAGE = OperationBinding(
@@ -380,13 +243,13 @@ SEND_MESSAGE = OperationBinding(
         "Strictly for inter-agent communication; do NOT use this to talk to the human user "
         "(use display_to_user or ask instead)."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         SendToAgent,
         grant="agents.send_message",
         call=send_message_sdk,
         grant_before_service=True,
     ),
-    mcp=_mcp_binding(SendMessageQuery, SendMessageResult, send_message_mcp, caller="required"),
+    mcp=mcp_binding(SendMessageQuery, SendMessageResult, send_message_mcp, caller="required"),
 )
 
 SPAWN_AGENT = OperationBinding(
@@ -395,13 +258,13 @@ SPAWN_AGENT = OperationBinding(
         "Spawn a new worker agent (or fork from an existing agent) across any configured "
         "harness (meiva, claude_code, codex, antigravity)."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         SpawnAgent,
         grant="agents.spawn",
         call=spawn_agent_sdk,
         grant_before_service=True,
     ),
-    mcp=_mcp_binding(SpawnAgentQuery, SpawnAgentResult, spawn_agent_mcp, caller="required"),
+    mcp=mcp_binding(SpawnAgentQuery, SpawnAgentResult, spawn_agent_mcp, caller="required"),
 )
 
 INTERRUPT_AGENT = OperationBinding(
@@ -411,13 +274,13 @@ INTERRUPT_AGENT = OperationBinding(
         "optionally delivering a message. If the turn cannot be interrupted, the message is queued. "
         "Fails with candidate UUIDs if a numeric alias matches multiple agents."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         InterruptAgent,
         grant="agents.interrupt",
         call=interrupt_agent_sdk,
         grant_before_service=True,
     ),
-    mcp=_mcp_binding(InterruptAgentQuery, InterruptAgentResult, interrupt_agent_mcp),
+    mcp=mcp_binding(InterruptAgentQuery, InterruptAgentResult, interrupt_agent_mcp),
 )
 
 CREATE_SCHEDULE = OperationBinding(
@@ -428,12 +291,12 @@ CREATE_SCHEDULE = OperationBinding(
         "alias or UUID string (failing with candidate UUIDs if a numeric alias is ambiguous). "
         "timezone is an IANA name and defaults to this host's system timezone."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         CreateSchedule,
         grant=lambda request: f"schedules.{request.trigger_kind}",
         call=create_schedule_sdk,
     ),
-    mcp=_mcp_binding(
+    mcp=mcp_binding(
         CreateScheduleQuery, CapabilityScheduleRow, create_schedule_mcp, caller="optional"
     ),
 )
@@ -441,57 +304,57 @@ CREATE_SCHEDULE = OperationBinding(
 MANAGE_SCHEDULE = OperationBinding(
     key="manage_schedule",
     description="Manage a schedule lifecycle: enable, disable, cancel, or run_now.",
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         ManageSchedule,
         grant=lambda request: f"schedules.{request.operation}",
         call=manage_schedule_sdk,
     ),
-    mcp=_mcp_binding(ManageScheduleQuery, CapabilityScheduleActionRow, manage_schedule_mcp),
+    mcp=mcp_binding(ManageScheduleQuery, CapabilityScheduleActionRow, manage_schedule_mcp),
 )
 
 LIST_SCHEDULES = OperationBinding(
     key="list_schedules",
     description=("List this host's schedules, including completed, cancelled, and disabled rows."),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         ReadScheduleDirectory,
         grant="schedules.list",
         call=list_schedules_sdk,
     ),
-    mcp=_mcp_binding(ListSchedulesQuery, ScheduleListResult, list_schedules_mcp),
+    mcp=mcp_binding(ListSchedulesQuery, ScheduleListResult, list_schedules_mcp),
 )
 
 GET_SCHEDULE = OperationBinding(
     key="get_schedule",
     description="Get details of a single schedule by ID.",
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         ReadScheduleDetails,
         grant="schedules.get",
         call=get_schedule_sdk,
     ),
-    mcp=_mcp_binding(GetScheduleQuery, CapabilityScheduleRow, get_schedule_mcp),
+    mcp=mcp_binding(GetScheduleQuery, CapabilityScheduleRow, get_schedule_mcp),
 )
 
 MEMORY_SEARCH = OperationBinding(
     key="memory_search",
     description="Semantic search over the shared cluster memory vault.",
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         SearchMemory,
         grant="memory.search",
         call=search_memory_sdk,
     ),
-    mcp=_mcp_binding(MemorySearchQuery, MemorySearchResult, search_memory_mcp),
+    mcp=mcp_binding(MemorySearchQuery, MemorySearchResult, search_memory_mcp),
 )
 
 MEMORY_READ = OperationBinding(
     key="memory_read",
     description="Read a note or file inside the shared cluster memory vault by relative path.",
-    mcp=_mcp_binding(MemoryReadQuery, MemoryReadResult, read_memory_mcp),
+    mcp=mcp_binding(MemoryReadQuery, MemoryReadResult, read_memory_mcp),
 )
 
 BORN_CHAIN = OperationBinding(
     key="born_chain",
     description="Read the immutable birth chain above the calling agent, nearest first.",
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         ReadBornChain,
         grant=None,
         call=born_chain_sdk,
@@ -501,7 +364,7 @@ BORN_CHAIN = OperationBinding(
 IDENTITY = OperationBinding(
     key="identity",
     description="Read the calling agent's verified UUID, workspace and legacy alias.",
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         IdentifyCaller,
         grant=("self.AGENT_ID", "self.AGENT_UUID"),
         local_call=identity_sdk,
@@ -516,7 +379,7 @@ REGISTER_AGENT = OperationBinding(
         "Register a new Meiva agent for this conversation and return its UUID, alias, and label. "
         "Returning conversations reuse their UUID."
     ),
-    mcp=_mcp_binding(RegisterAgentQuery, RegisterAgentResult, register_agent_mcp),
+    mcp=mcp_binding(RegisterAgentQuery, RegisterAgentResult, register_agent_mcp),
 )
 
 SET_LABEL = OperationBinding(
@@ -525,7 +388,7 @@ SET_LABEL = OperationBinding(
         "Update the calling external agent's own role label in the cluster directory. "
         "Pass an empty string to clear the label."
     ),
-    mcp=_mcp_binding(SetLabelQuery, SetLabelResult, set_label_mcp, caller="required"),
+    mcp=mcp_binding(SetLabelQuery, SetLabelResult, set_label_mcp, caller="required"),
 )
 
 GET_INBOX = OperationBinding(
@@ -534,13 +397,13 @@ GET_INBOX = OperationBinding(
         "Read the caller's inbox. Message content is human chat or an MMH system note "
         "whose first line identifies the input and sender."
     ),
-    mcp=_mcp_binding(GetInboxQuery, InboxPageResult, get_inbox_mcp, caller="required"),
+    mcp=mcp_binding(GetInboxQuery, InboxPageResult, get_inbox_mcp, caller="required"),
 )
 
 ACK_INBOX = OperationBinding(
     key="ack_inbox",
     description="Acknowledge processed external inbox message IDs for the calling agent.",
-    mcp=_mcp_binding(AckInboxQuery, InboxAckResult, ack_inbox_mcp, caller="required"),
+    mcp=mcp_binding(AckInboxQuery, InboxAckResult, ack_inbox_mcp, caller="required"),
 )
 
 DISPLAY_TO_USER = OperationBinding(
@@ -553,7 +416,7 @@ DISPLAY_TO_USER = OperationBinding(
         "operation_key. A paired Antigravity caller can claim a proved final by supplying its "
         "native_key and the corresponding inbox_id."
     ),
-    mcp=_mcp_binding(
+    mcp=mcp_binding(
         DisplayToUserQuery, DisplayToUserResult, display_to_user_mcp, caller="required"
     ),
 )
@@ -565,33 +428,31 @@ ASK = OperationBinding(
         "(text, single_select, or multi_select) without ending your turn. Questions remain open "
         "until answered by the user or withdrawn with close_question."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         AskUser,
         grant="ui.ask",
         call=ask_user_sdk,
         grant_before_service=True,
     ),
-    mcp=_mcp_binding(AskQuery, AskQuestionsResult, ask_mcp, caller="required"),
+    mcp=mcp_binding(AskQuery, AskQuestionsResult, ask_mcp, caller="required"),
 )
 
 CLOSE_QUESTION = OperationBinding(
     key="close_question",
     description="Withdraw an open unanswered question previously asked via ask.",
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         CloseUserQuestion,
         grant="ui.close_question",
         call=close_user_question_sdk,
         grant_before_service=True,
     ),
-    mcp=_mcp_binding(
-        CloseQuestionQuery, CloseQuestionResult, close_question_mcp, caller="required"
-    ),
+    mcp=mcp_binding(CloseQuestionQuery, CloseQuestionResult, close_question_mcp, caller="required"),
 )
 
 LIST_OPEN_QUESTIONS = OperationBinding(
     key="list_open_questions",
     description="Inspect currently unanswered open questions for the calling external agent.",
-    mcp=_mcp_binding(
+    mcp=mcp_binding(
         ListOpenQuestionsQuery, OpenQuestionsResult, list_open_questions_mcp, caller="required"
     ),
 )
@@ -605,13 +466,13 @@ SET_STEPS = OperationBinding(
         "item has title and status ('pending', 'in_progress', 'done', 'skipped'). Describe "
         "waits in the title. Update at stage transitions, replans, completion, or external waits."
     ),
-    sdk=_sdk_binding(
+    sdk=sdk_binding(
         SetSteps,
         grant="ui.set_steps",
         call=set_steps_sdk,
         grant_before_service=True,
     ),
-    mcp=_mcp_binding(SetStepsQuery, StepsResult, set_steps_mcp, caller="required"),
+    mcp=mcp_binding(SetStepsQuery, StepsResult, set_steps_mcp, caller="required"),
 )
 
 SCHEDULE_RESERVE = OperationBinding(
@@ -619,7 +480,7 @@ SCHEDULE_RESERVE = OperationBinding(
     description=(
         "Reserve the next call ordinal of a running schedule process for a numeric Agent alias."
     ),
-    sdk=_schedule_sdk_binding(
+    sdk=schedule_sdk_binding(
         ReserveScheduleCall,
         call=reserve_schedule_sdk,
     ),
@@ -631,10 +492,86 @@ SCHEDULE_SEND = OperationBinding(
         "Send a message from a running schedule process to a numeric Agent alias using the call "
         "ordinal it reserved; a repeated ordinal and content delivers once."
     ),
-    sdk=_schedule_sdk_binding(
+    sdk=schedule_sdk_binding(
         SendFromSchedule,
         call=send_from_schedule_sdk,
         recheck_active=True,
+    ),
+)
+
+SHELL_ALLOCATE = OperationBinding(
+    key="shell_allocate",
+    description="Allocate a persistent shell session owned by the calling agent.",
+    sdk=sdk_binding(
+        AllocateShellSession,
+        grant=None,
+        call=allocate_shell_sdk,
+        grant_before_service=True,
+    ),
+)
+
+SHELL_RENEW = OperationBinding(
+    key="shell_renew",
+    description="Extend the expiry of the calling agent's active shell session.",
+    sdk=sdk_binding(
+        RenewShellSession,
+        grant=None,
+        call=renew_shell_sdk,
+        grant_before_service=True,
+    ),
+)
+
+SHELL_RELEASE = OperationBinding(
+    key="shell_release",
+    description="Release one of the calling agent's shell sessions.",
+    sdk=sdk_binding(
+        ReleaseShellSession,
+        grant=None,
+        call=release_shell_sdk,
+        grant_before_service=True,
+    ),
+)
+
+SHELL_LIST = OperationBinding(
+    key="shell_list",
+    description="List the calling agent's active shell sessions and their PTY socket.",
+    sdk=sdk_binding(
+        ListShellSessions,
+        grant=None,
+        call=list_shells_sdk,
+        grant_before_service=True,
+    ),
+)
+
+SHELL_COMPLETE_BACKGROUND = OperationBinding(
+    key="shell_complete_background",
+    description=(
+        "Complete a background shell session and deliver its completion notice; a detached "
+        "caller proves its own agent and completion token."
+    ),
+    sdk=ShellCompletionSdkBinding(CompleteBackgroundShell, complete_background_shell_sdk),
+)
+
+SELF_RESTART = OperationBinding(
+    key="self_restart",
+    description="Queue a harness switch for the calling agent at the end of its turn.",
+    sdk=sdk_binding(
+        RestartSelf,
+        grant="self.restart",
+        call=restart_self_sdk,
+        grant_before_service=True,
+    ),
+)
+
+SELF_TIMELINE = OperationBinding(
+    key="self_timeline",
+    description="Read the calling agent's live timeline page, newest first.",
+    sdk=sdk_binding(
+        ReadSelfTimeline,
+        grant="self.timeline",
+        call=self_timeline_sdk,
+        recheck_active=True,
+        grant_before_service=True,
     ),
 )
 
@@ -667,6 +604,13 @@ OPERATIONS = OperationTable(
         CLOSE_QUESTION,
         LIST_OPEN_QUESTIONS,
         SET_STEPS,
+        SHELL_ALLOCATE,
+        SHELL_RENEW,
+        SHELL_RELEASE,
+        SHELL_LIST,
+        SHELL_COMPLETE_BACKGROUND,
+        SELF_RESTART,
+        SELF_TIMELINE,
     )
 )
 

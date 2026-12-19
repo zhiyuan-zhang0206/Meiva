@@ -18,18 +18,25 @@ from typing_extensions import TypeIs
 
 from base.agents.incarnation.host_capability_wire import HostCapabilityCall
 from base.agents.incarnation.host_sdk import (
+    AllocateShellSession,
     AskUser,
     CloseUserQuestion,
+    CompleteBackgroundShell,
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
     IdentifyCaller,
     InterruptAgent,
+    ListShellSessions,
     ReadAgentDirectory,
     ReadAgentLastMessage,
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
+    ReadSelfTimeline,
+    ReleaseShellSession,
+    RenewShellSession,
+    RestartSelf,
     SendToAgent,
     SetSteps,
     SpawnAgent,
@@ -39,16 +46,25 @@ from .bindings import (
     OPERATIONS,
     AgentCaller,
     AgentSdkBinding,
+    DetachedShellCaller,
     OperationBinding,
     ScheduleProcessCaller,
     SdkBinding,
     SdkCaller,
+    ShellCompletionSdkBinding,
 )
 from .service import HostCapabilityService
 
 type CapabilitySDKRequest = (
     HostCapabilityCall
     | IdentifyCaller
+    | RestartSelf
+    | ReadSelfTimeline
+    | AllocateShellSession
+    | RenewShellSession
+    | ReleaseShellSession
+    | ListShellSessions
+    | CompleteBackgroundShell
     | AskUser
     | CloseUserQuestion
     | SetSteps
@@ -80,9 +96,9 @@ def _binding_for(request: HostSDKRequest) -> SdkBinding:
 
 @dataclass(frozen=True, slots=True)
 class _Admission:
-    caller: SdkCaller
     call: Callable[[HostSDKRequest], Awaitable[HostSDKResult | HostSDKRefusal]]
     recheck_active: bool
+    require_active: Callable[[], None] | None
 
 
 def _grant_allowed(caller: AgentCaller, grant: str | tuple[str, ...] | None) -> bool:
@@ -99,9 +115,9 @@ def _agent_admission(
     caller: AgentCaller,
 ) -> _Admission:
     return _Admission(
-        caller=caller,
         call=partial(binding.call, service, caller),
         recheck_active=binding.recheck_active,
+        require_active=caller.require_active,
     )
 
 
@@ -135,6 +151,24 @@ def _admit(
     caller: SdkCaller,
     request: HostSDKRequest,
 ) -> HostSDKRefusal | _Admission:
+    if isinstance(binding, ShellCompletionSdkBinding):
+        if not isinstance(caller, (AgentCaller, DetachedShellCaller)):
+            return HostSDKRefusal(reason="unauthorized")
+        if service is None:
+            return HostSDKRefusal(reason="unavailable")
+
+        async def call(raw: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+            if not isinstance(raw, CompleteBackgroundShell):
+                raise TypeError(
+                    f"SDK request {type(raw).__name__} is not {binding.request.__name__}"
+                )
+            return await binding.call(service, caller, raw)
+
+        return _Admission(
+            call=call,
+            recheck_active=False,
+            require_active=caller.require_active if isinstance(caller, AgentCaller) else None,
+        )
     if isinstance(binding, AgentSdkBinding):
         return _admit_agent(binding, service, caller, request)
     if not isinstance(caller, ScheduleProcessCaller):
@@ -142,9 +176,9 @@ def _admit(
     if service is None:
         return HostSDKRefusal(reason=binding.unavailable)
     return _Admission(
-        caller=caller,
         call=partial(binding.call, service, caller),
         recheck_active=binding.recheck_active,
+        require_active=caller.require_active,
     )
 
 
@@ -159,9 +193,9 @@ async def dispatch(
         return admitted
     # `spawn_agent` checks the caller inside its birth scope, preserving its
     # `unauthorized` refusal for a handed-off caller.
-    if not isinstance(request, SpawnAgent):
-        await asyncio.to_thread(admitted.caller.require_active)
+    if admitted.require_active is not None and not isinstance(request, SpawnAgent):
+        await asyncio.to_thread(admitted.require_active)
     result = await admitted.call(request)
-    if admitted.recheck_active:
-        await asyncio.to_thread(admitted.caller.require_active)
+    if admitted.recheck_active and admitted.require_active is not None:
+        await asyncio.to_thread(admitted.require_active)
     return result

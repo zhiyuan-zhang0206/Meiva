@@ -43,6 +43,7 @@ from ...host_turn_types import (
     HostTurnStatus,
     QuotaWarningNote,
 )
+from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..interactions.operator_contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
@@ -54,7 +55,6 @@ from ..peer.host_status import HostStatusService
 from ..peer.operator_activity import WorkerIdentity
 from ..peer.queue_workers import QueueWake
 from ..provider_settings import FallbackCatalogue
-from ..sdk.host_sdk import HostSDKServer
 from .host_process import HostProcess
 
 _USED_WARNING_THRESHOLD = 90
@@ -567,7 +567,7 @@ async def bind_quota_fallback(
     roster: dict[UUID, Harness],
     workers: dict[UUID, WorkerIdentity],
     status: HostStatusService,
-    sdk: HostSDKServer,
+    lifecycle: LifecycleAccess,
 ) -> QuotaFallback:
     config = process.config
     claude = config.claude_balance_source
@@ -616,5 +616,5 @@ async def bind_quota_fallback(
         self_restart=config.enable_sdk,
     )
     if config.enable_sdk:
-        sdk.restart = fallback.request_restart
+        lifecycle.restart = fallback.request_restart
     return fallback

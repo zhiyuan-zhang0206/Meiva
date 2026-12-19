@@ -26,6 +26,9 @@ from base.sessions.backend import PtySessionBackend
 from base.sessions.pty.client import PtyClientConfig
 from base.sessions.pty.paths import service_socket_path
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
+    LifecycleAccess,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
@@ -192,6 +195,35 @@ def _make_shells(writes: HostLocalWrites, home: Path, clock: _Clock) -> HostShel
     return HostShells(writes, home, clock.now, token_factory=lambda: f"tok-{next(counter)}")
 
 
+def _wire_shell_capabilities(
+    sdk: HostSDKServer,
+    writes: HostLocalWrites,
+    home: Path,
+    clock: _Clock,
+    shells: HostShells,
+) -> None:
+    from services.agent_runner.agent_host.invocation.host_runtime.tests.birth_fixture import (
+        capability_bridge,
+    )
+
+    async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("shell capability tests run no turn")
+
+    sdk.register_external_bridge(
+        capability_bridge(
+            state_dir=home / "state",
+            local_node="mini",
+            writes=writes,
+            provider_roster={AGENT: Harness.MEIVA},
+            aliases=None,
+            turns=HostTurnExecutor(writes, no_turn, clock.now),
+            clock=clock.now,
+            allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000901"),
+            lifecycle=LifecycleAccess(shells=shells),
+        )
+    )
+
+
 async def _assert_activity_shell_count(activity: OperatorActivity, expected: int) -> None:
     row = await activity.read(
         AGENT,
@@ -244,8 +276,8 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
             os.getpid(),
             writes,
             None,
-            shells=shells,
         )
+        _wire_shell_capabilities(sdk, writes, home, clock, shells)
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
         assert shells.active_count(AGENT) == 0
@@ -289,8 +321,8 @@ async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
             os.getpid(),
             writes,
             None,
-            shells=shells,
         )
+        _wire_shell_capabilities(sdk, writes, home, clock, shells)
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
         res = await _run_codeact_in_turn(sdk, turn, workspace, "ttl-create")
@@ -322,8 +354,8 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
             os.getpid(),
             writes,
             None,
-            shells=shells,
         )
+        _wire_shell_capabilities(sdk, writes, home, clock, shells)
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
         waker.woken.clear()

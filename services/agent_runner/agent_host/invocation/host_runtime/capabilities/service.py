@@ -86,6 +86,7 @@ from ..config import ManagedBirthFacts
 from .callers import AgentCaller, CapabilityRouting, ExternalCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import DirectoryLabels, collect_agents_page
+from .lifecycle_capability import LifecycleAccess, LifecycleCapability, LifecycleOperations
 from .memory import SemanticMemory, read_memory_note, search_memory, semantic_search
 from .peer import (
     HostSnapshot,
@@ -128,7 +129,7 @@ class MemoryAccess:
     http_client: httpx.AsyncClient | None = None
 
 
-class HostCapabilityService:
+class HostCapabilityService(LifecycleOperations):
     def __init__(
         self,
         *,
@@ -146,6 +147,7 @@ class HostCapabilityService:
         peer: PeerAccess,
         send_schedule_message: Callable[[UUID, str, str], None] | None = None,
         self_access: SelfAccess,
+        lifecycle: LifecycleAccess,
     ) -> None:
         self._open_db = open_db
         self._clock = clock
@@ -166,6 +168,7 @@ class HostCapabilityService:
             allocate_uuid=peer.allocate_uuid,
             clock=clock,
         )
+        self._lifecycle = LifecycleCapability(lifecycle, alias_for=routing.alias_for)
 
     @property
     def supports_questions(self) -> bool:

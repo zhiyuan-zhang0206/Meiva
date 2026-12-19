@@ -107,6 +107,13 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "close_question",
         "list_open_questions",
         "set_steps",
+        "shell_allocate",
+        "shell_renew",
+        "shell_release",
+        "shell_list",
+        "shell_complete_background",
+        "self_restart",
+        "self_timeline",
     ]
     assert len(set(keys)) == len(keys)
 
@@ -135,6 +142,13 @@ def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
         "schedule_reserve",
         "schedule_send",
         "identity",
+        "shell_allocate",
+        "shell_renew",
+        "shell_release",
+        "shell_list",
+        "shell_complete_background",
+        "self_restart",
+        "self_timeline",
     }
     assert {key for key, row in by_key.items() if row.mcp and not row.sdk} == {
         "memory_read",

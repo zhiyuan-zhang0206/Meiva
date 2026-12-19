@@ -47,6 +47,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities impor
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
     AgentCaller,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
+    LifecycleAccess,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
@@ -354,8 +357,22 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-        sdk.restart = fallback.request_restart
-        sdk.timeline.reader = timeline
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={AGENT: origin},
+                aliases=None,
+                turns=executor,
+                clock=lambda: _NOW,
+                allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000992"),
+                lifecycle=LifecycleAccess(
+                    restart=fallback.request_restart,
+                    timeline=timeline,
+                ),
+            )
+        )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_caller(path, nested=True))
         turns: list[HostTurnInput] = []

@@ -49,3 +49,9 @@ class ScheduleProcessCaller:
     process: ScheduleProcess
     peer: OwnedProcess
     require_active: Callable[[], None]
+
+
+@dataclass(frozen=True, slots=True)
+class DetachedShellCaller:
+    agent: UUID | None
+    completion_token: str | None

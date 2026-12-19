@@ -334,10 +334,7 @@ class HostShells:
         *,
         alias: int | None = None,
         workspace: Path | None = None,
-        authorize: Callable[[], None] | None = None,
     ) -> ShellSessionAllocated:
-        if authorize is not None:
-            authorize()
         created = self._now().astimezone(UTC)
         expires = created + timedelta(seconds=request.ttl_seconds)
         token = (
@@ -399,11 +396,7 @@ class HostShells:
         self,
         agent: UUID,
         request: RenewShellSession,
-        *,
-        authorize: Callable[[], None] | None = None,
     ) -> ShellSessionRenewed:
-        if authorize is not None:
-            authorize()
         current_time = self._now().astimezone(UTC)
         new_expiry = current_time + timedelta(seconds=request.ttl_seconds)
         with self._write_tx() as conn:
@@ -431,11 +424,7 @@ class HostShells:
         self,
         agent: UUID,
         session_id: int,
-        *,
-        authorize: Callable[[], None] | None = None,
     ) -> None:
-        if authorize is not None:
-            authorize()
         if not self._db_path.is_file():
             return
         now_iso = self._now().astimezone(UTC).isoformat()
@@ -450,11 +439,7 @@ class HostShells:
                 (now_iso, str(agent), session_id),
             )
 
-    def list_active(
-        self, agent: UUID, *, authorize: Callable[[], None] | None = None
-    ) -> ShellSessionsListed:
-        if authorize is not None:
-            authorize()
+    def list_active(self, agent: UUID) -> ShellSessionsListed:
         if not self._db_path.is_file():
             return ShellSessionsListed(sessions=(), pty_socket=self.pty_socket)
         with self._read_tx() as conn:
