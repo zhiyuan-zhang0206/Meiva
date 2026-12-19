@@ -41,6 +41,7 @@ from base.api_contracts.agent_roster import (
     DirectorySearch,
 )
 from base.api_contracts.ask import AskBatch
+from base.api_contracts.live_chat import AgentRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
 from base.api_contracts.user_delivery import MAX_AGENT_STEPS, AgentStepsSnapshot, StepItemIn
 from base.host.env.agent_env import host_sdk_socket_from
@@ -300,7 +301,7 @@ type HostAgentCall = ReadAgentStatus | ReadAgentLastMessage | InterruptAgent
 
 
 class AgentStatusRow(AgentDirectoryRow):
-    status: Literal["running", "idling"]
+    status: AgentRunStatus
 
 
 class AgentMessageRow(AgentDirectoryRow):
@@ -313,7 +314,7 @@ def _missing(value: object) -> bool:
 
 class AgentStatusRead(_Wire):
     result: Literal["agent_status"] = "agent_status"
-    status: Literal["running", "idling"]
+    status: AgentRunStatus
     agent: AgentDirectoryRow | None = Field(default=None, exclude_if=_missing)
 
 

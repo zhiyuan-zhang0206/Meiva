@@ -89,8 +89,6 @@ class _App:
                 self.on_send()
             self.received.set()
             return self.send_status, {}
-        if path.endswith("/GetAllCascadeTrajectories"):
-            return 200, {"trajectorySummaries": {_CASCADE: {"status": "CASCADE_RUN_STATUS_IDLE"}}}
         assert path.endswith("/GetCascadeTrajectorySteps")
         assert body["stepOffset"] == _ANCHOR
         return self.steps_response()
@@ -141,8 +139,6 @@ class _Home:
                 self.ack_keys.append(args["native_key"])
                 result["acked"] = 1
                 self.ready.set()
-            case "report_runtime_state":
-                assert args["status"] == "idle"
             case unexpected:
                 raise AssertionError(unexpected)
         return 200, {"result": {"structuredContent": result}}

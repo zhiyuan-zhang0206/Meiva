@@ -590,8 +590,10 @@ before applying the limit.
 Point reads and interrupts use the peer listener, membership, numeric aliases
 and the peer directory (see [peer requests between Nodes](#peer-requests-between-nodes)).
 The destination applies its Agent admission scope. Missing or unavailable
-hosts fail the call. A reachable Agent with no running claim is idling. A
-reachable Agent with no verified reply returns `None`. The last-message read
+hosts fail the call. A reachable Agent with no running claim is idling, except
+that an attached Antigravity home answers a status read with one bounded
+`GetCascadeTrajectory` read and reports unavailable when it fails. A reachable
+Agent with no verified reply returns `None`. The last-message read
 uses sealed host turn output, or the most recent imported assistant message
 if there has been no local reply. Provider drafts stay in the live Chat path.
 

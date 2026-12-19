@@ -25,6 +25,7 @@ from base.agents.to_user.delivery.sqlite_store import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryRow
 from base.api_contracts.ask import parse_ask_items
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.user_delivery import parse_steps_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -63,6 +64,7 @@ from .external_host_state import (
     resolve_agent_target,
 )
 from .mcp_ops.attached_inbox import paired_binding
+from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.external_mcp_ops import (
     HostDeliverFn,
     cluster_get_last_message,
@@ -118,6 +120,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     memory_search_uri: str | None = None
     memory_semantic: SemanticMemory | None = None
     notify: Callable[[UUID], None] | None = None
+    attached_run_status: AttachedRunStatusReader | None = None
     capabilities: HostCapabilityService = field(init=False)
     labels: ShownLabels = field(init=False)
 
@@ -396,10 +399,14 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             host_node=host_node,
             local_node=self.local_node,
             read_running=self._read_cluster_running_inbox,
+            read_attached=self._read_attached_status,
             agent_calls=self.agent_calls,
-            open_db=lambda: self.open_db(read_only=True),
         )
         return AgentStatusRow(uuid=row.uuid, alias=row.alias, label=row.label, status=status)
+
+    async def _read_attached_status(self, agent: UUID) -> AttachedRunStatus | None:
+        reader = self.attached_run_status or AttachedRunStatusReader(self.writes, None)
+        return await reader.read_if_attached(agent)
 
     async def get_status(self, target: int | str) -> dict[str, object]:
         return (await self.read_peer_status(target)).model_dump(mode="json")
@@ -553,6 +560,7 @@ def build_external_mcp_router(
     memory_semantic: SemanticMemory | None = None,
     hub: EventHub | None = None,
     client_inbox: ClientInbox | None = None,
+    attached_status: AttachedRunStatusReader | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin)
     hub = hub or EventHub(
@@ -582,6 +590,7 @@ def build_external_mcp_router(
         memory_root=memory_root,
         memory_search_uri=memory_search_uri,
         memory_semantic=memory_semantic,
+        attached_run_status=attached_status,
     )
     cfg = AuthConfig(
         gateway_token_digest=gateway_token_digest,

@@ -33,6 +33,11 @@ class AgentRow:
 |----|------|
 | `"running"` | Executing |
 | `"idling"` | Idle, waiting for wake-up |
+| `"unavailable"` | Live status could not be observed |
+
+An attached Antigravity home answers a status or detail read with one bounded
+`GetCascadeTrajectory` read at read time; failure or timeout reports
+`"unavailable"`.
 
 ## Typical Use
 
