@@ -69,7 +69,7 @@ class _Codex:
         settings = CodexConfig(cwd=config.workspace)
         return CodexSession(
             settings,
-            environ={"CODEX_HOME": str(config.provider_home)},
+            environ={"HOME": config.environ["HOME"]},
             binding=SessionBinding(),
             transport=self.server,
             probe=self.probe,
@@ -167,7 +167,7 @@ def _host(tmp_path: Path) -> _Codex:
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, _Wake())
     writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    workspace, provider = root / "work", root / "provider"
+    workspace, provider = root / "work", root / ".codex"
     workspace.mkdir()
     provider.mkdir()
     config = HostHarnessConfig(

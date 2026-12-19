@@ -399,12 +399,13 @@ def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
 def test_codex_background_probe_persists_to_disk_and_callback(tmp_path: Path) -> None:
     home = tmp_path.resolve() / "home"
     home.mkdir(mode=0o700)
-    codex_home = tmp_path.resolve() / "codex-home"
-    codex_home.mkdir(mode=0o755)
-    _ = (codex_home / "auth.json").write_text('{"tokens":{}}', encoding="utf-8")
+    user_home = tmp_path.resolve() / "user-home"
+    (user_home / ".codex").mkdir(parents=True, mode=0o755)
+    _ = (user_home / ".codex" / "auth.json").write_text('{"tokens":{}}', encoding="utf-8")
     fake_script = tmp_path.resolve() / "fake_codex.py"
     _ = fake_script.write_text(
-        "import json, sys\n"
+        "import json, os, sys\n"
+        "assert 'CODEX_HOME' not in os.environ\n"
         "for expected in ('initialize', 'account/rateLimits/read'):\n"
         "    call = json.loads(sys.stdin.readline())\n"
         "    assert call['method'] == expected\n"
@@ -427,7 +428,7 @@ def test_codex_background_probe_persists_to_disk_and_callback(tmp_path: Path) ->
         home.stat().st_uid,
         (account,),
         lambda: now,
-        codex=(fake_codex, codex_home),
+        codex=(fake_codex, user_home),
         on_persist=persisted.append,
     )
     assert store.refresh_codex_once() is True
@@ -546,12 +547,13 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
 
     home = tmp_path.resolve() / "home"
     home.mkdir(mode=0o700)
-    codex_home = tmp_path.resolve() / "codex-home"
-    codex_home.mkdir(mode=0o755)
-    _ = (codex_home / "auth.json").write_text('{"tokens":{}}', encoding="utf-8")
+    user_home = tmp_path.resolve() / "user-home"
+    (user_home / ".codex").mkdir(parents=True, mode=0o755)
+    _ = (user_home / ".codex" / "auth.json").write_text('{"tokens":{}}', encoding="utf-8")
     fake_script = tmp_path.resolve() / "fake_codex.py"
     _ = fake_script.write_text(
-        "import json, sys\n"
+        "import json, os, sys\n"
+        "assert 'CODEX_HOME' not in os.environ\n"
         "for expected in ('initialize', 'account/rateLimits/read'):\n"
         "    call = json.loads(sys.stdin.readline())\n"
         "    res = {'rateLimitsByLimitId': {'codex': {'primary': {'usedPercent': 10, 'windowDurationMins': 300}}}} if expected == 'account/rateLimits/read' else {}\n"
@@ -575,7 +577,7 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
         home.stat().st_uid,
         (),
         lambda: now,
-        codex=(fake_codex, codex_home),
+        codex=(fake_codex, user_home),
         claude=fake_claude,
     )
     assert store.refresh_codex_once() is True
@@ -600,8 +602,6 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
             "claude_balance_source": None,
         }
     )
-    user_home = tmp_path.resolve() / "user-home"
-    user_home.mkdir()
     harness_cfg = harness_config(
         unpinned_node,
         request.home,

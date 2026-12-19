@@ -94,15 +94,15 @@ def test_antigravity_retries_once_after_timeout_when_token_refreshes_on_first_ca
     )
 
 
-def test_probe_preserves_environ_home_path_and_auth_dirs_while_stripping_secrets(
+def test_probe_uses_default_login_paths_and_preserves_home_path_and_xdg(
     tmp_path: Path,
 ) -> None:
     custom_bin = tmp_path / "custom-bin"
     _ = _external_cli(tmp_path, "custom-bin", "claude")
     _ = _external_cli(tmp_path, ".local/bin", "codex")
-    claude_dir = tmp_path / "custom-claude"
-    claude_dir.mkdir()
-    _ = (claude_dir / ".credentials.json").write_text(
+    default_claude = tmp_path / ".claude"
+    default_claude.mkdir()
+    _ = (default_claude / ".credentials.json").write_text(
         json.dumps(
             {
                 "claudeAiOauth": {
@@ -115,6 +115,10 @@ def test_probe_preserves_environ_home_path_and_auth_dirs_while_stripping_secrets
         ),
         encoding="utf-8",
     )
+    custom_claude = tmp_path / "custom-claude"
+    custom_claude.mkdir()
+    custom_codex = tmp_path / "custom-codex"
+    custom_codex.mkdir()
     seen_envs: dict[str, dict[str, str]] = {}
 
     def inspecting_runner(
@@ -129,8 +133,8 @@ def test_probe_preserves_environ_home_path_and_auth_dirs_while_stripping_secrets
         environ={
             "HOME": str(tmp_path),
             "PATH": str(custom_bin),
-            "CLAUDE_CONFIG_DIR": str(claude_dir),
-            "CODEX_HOME": str(tmp_path / "custom-codex"),
+            "CLAUDE_CONFIG_DIR": str(custom_claude),
+            "CODEX_HOME": str(custom_codex),
             "XDG_CONFIG_HOME": str(tmp_path / "xdg-config"),
             "ANTHROPIC_API_KEY": "fixture-ant-secret",
             "OPENAI_API_KEY": "fixture-openai-secret",
@@ -146,8 +150,8 @@ def test_probe_preserves_environ_home_path_and_auth_dirs_while_stripping_secrets
 
     claude_env = seen_envs["claude"]
     assert claude_env["HOME"] == str(tmp_path)
-    assert claude_env["CLAUDE_CONFIG_DIR"] == str(claude_dir)
-    assert claude_env["CODEX_HOME"] == str(tmp_path / "custom-codex")
+    assert "CLAUDE_CONFIG_DIR" not in claude_env
+    assert "CODEX_HOME" not in claude_env
     assert claude_env["XDG_CONFIG_HOME"] == str(tmp_path / "xdg-config")
     assert str(custom_bin) in claude_env["PATH"].split(":")
     assert str(tmp_path / ".local" / "bin") in claude_env["PATH"].split(":")

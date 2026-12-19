@@ -108,7 +108,7 @@ def canonical_rollout_path(path: Path | None) -> Path | None:
 
 
 def plain_rollout_path(home: Path, session_id: str) -> Path | None:
-    return canonical_rollout_path(session_file({"CODEX_HOME": str(home)}, session_id))
+    return canonical_rollout_path(session_file(home, session_id))
 
 
 @contextmanager
@@ -412,9 +412,7 @@ def _sealed_basis(home: Path, evidence: CodexHostRecord) -> tuple[bytes, bytes]:
     if (path := plain_rollout_path(home, evidence.session_id)) is not None:
         with open_rollout(path) as (raw, _info):
             return _read_span(raw, evidence)
-    archive = canonical_rollout_path(
-        compressed_file({"CODEX_HOME": str(home)}, evidence.session_id)
-    )
+    archive = canonical_rollout_path(compressed_file(home, evidence.session_id))
     if archive is None:
         raise CodexHostRecordError("Codex rollout is missing from its provider home")
     try:
@@ -517,7 +515,7 @@ def _read_codex_rows(
             if len(data) != opened.st_size:
                 raise CodexHostRecordError("Codex rollout was truncated")
     else:
-        archive = canonical_rollout_path(compressed_file({"CODEX_HOME": str(home)}, session_id))
+        archive = canonical_rollout_path(compressed_file(home, session_id))
         if archive is None:
             return None
         try:
@@ -539,7 +537,7 @@ def _read_codex_rows(
 def codex_record_signature(home: Path, session_id: str) -> tuple[int, ...] | None:
     try:
         path = plain_rollout_path(home, session_id) or canonical_rollout_path(
-            compressed_file({"CODEX_HOME": str(home)}, session_id)
+            compressed_file(home, session_id)
         )
         if path is None:
             return None

@@ -17,8 +17,7 @@ from base.lm.harness.delivery import Reconciliation, home_in
 # because skipping it could turn a recorded input into a re-delivery.
 # meiva:link base/lm/harness/codex/docs/codex.md
 def codex_home(environ: Mapping[str, str]) -> Path:
-    configured = environ.get("CODEX_HOME")
-    return Path(configured) if configured else Path(home_in(environ)) / ".codex"
+    return Path(home_in(environ)) / ".codex"
 
 
 def rollout_path(codex_home: Path, thread_id: str) -> Path | None:

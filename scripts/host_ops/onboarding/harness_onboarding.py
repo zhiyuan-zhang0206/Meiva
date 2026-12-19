@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import re
 import sys
@@ -489,7 +488,7 @@ def sync_target(
     for path in harness.config:
         print(f"  {copy_file(source, target, path, backup_dir, dry_run=args.dry_run)}")
     for store in harness.stores:
-        print("  " + sync_store(source, target, harness, store, backup_dir, args))
+        print("  " + sync_store(source, target, store, backup_dir, args))
     return 0
 
 
@@ -536,7 +535,6 @@ def version_key(text: str) -> tuple[int, ...]:
 def sync_store(
     source: Host,
     target: Host,
-    harness: catalog.HarnessSpec,
     store: catalog.Store,
     backup_dir: str,
     args: SyncOptions,
@@ -546,30 +544,28 @@ def sync_store(
     if not described.get("exists"):
         return f"skip {store.path} (absent on {source})"
     if args.dry_run:
-        return f"[dry-run] credentials {store.path} -> {store.destination} ({store.rotation})"
+        return f"[dry-run] credentials {store.path} -> {store.path} ({store.rotation})"
     payload = source.python(hostfs_source(), {"op": "read", "path": store.path}).json_payload()
     if "error" in payload:
         return f"FAILED read {store.path}: {payload['error']}"
-    content = base64.b64decode(str(payload["b64"]))
-    rotation = catalog.credential_risk(harness, store.path, content)
-    if rotation != "static" and not args.accept_credential_risk:
+    if store.rotation != "static" and not args.accept_credential_risk:
         return (
-            f"WITHHELD {store.path}: rotation is '{rotation}' — {store.why} "
+            f"WITHHELD {store.path}: rotation is '{store.rotation}' — {store.why} "
             "Sign in on the target once, or pass --accept-credential-risk."
         )
-    target.python(hostfs_source(), {"op": "backup", "path": store.destination, "dir": backup_dir})
+    target.python(hostfs_source(), {"op": "backup", "path": store.path, "dir": backup_dir})
     written = target.python(
         hostfs_source(),
         {
             "op": "write",
-            "path": store.destination,
+            "path": store.path,
             "b64": payload["b64"],
             "mode": payload.get("mode", "600"),
         },
     ).json_payload()
     if "error" in written:
-        return f"FAILED write {store.destination}: {written['error']}"
-    return f"credentials {store.path} -> {store.destination} ({rotation}, backup in {backup_dir})"
+        return f"FAILED write {store.path}: {written['error']}"
+    return f"credentials {store.path} -> {store.path} ({store.rotation}, backup in {backup_dir})"
 
 
 # meiva:note

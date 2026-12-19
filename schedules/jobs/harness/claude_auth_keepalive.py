@@ -23,7 +23,7 @@ from base.daemon.schedules.inputs import ScheduleInputs
 
 from base.host.env.harness.convergence import CommandResult
 from base.host.env.harness_binaries import locate_harness_binary, with_harness_path
-from base.lm.harness.claude import OAUTH_TOKEN_ENV, SECRET_ENV_NAMES
+from base.lm.harness.claude import SECRET_ENV_NAMES
 from base.telemetry.process_logging import init_gateway_process
 from schedules.plans.harness.claude_keepalive import (
     KEEPALIVE_PROMPT,
@@ -102,8 +102,6 @@ def _decide(
     locate: Callable[[Path, Mapping[str, str]], str | None],
     run_command: CommandRunner,
 ) -> KeepaliveDecision:
-    if base_env.get(OAUTH_TOKEN_ENV):
-        return decide_without_run("oauth_token_configured")
     env = {
         name: value
         for name, value in with_harness_path(base_env, home=user_home).items()

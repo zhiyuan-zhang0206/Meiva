@@ -128,11 +128,10 @@ def _model_source(
 
 
 def _harness_provider_keys(credentials: HostCredentials) -> dict[str, str]:
-    excluded = {"CLAUDE_CODE_OAUTH_TOKEN"} | WEB_CREDENTIAL_NAMES
     return {
         name: value
         for name, value in credentials.secrets.items()
-        if name in CREDENTIAL_NAMES and name not in excluded and value
+        if name in CREDENTIAL_NAMES and name not in WEB_CREDENTIAL_NAMES and value
     }
 
 

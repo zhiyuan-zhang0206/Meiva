@@ -1,13 +1,6 @@
 from __future__ import annotations
 
-import pytest
-
-from base.lm.harness.claude.auth import (
-    AuthConfig,
-    AuthMode,
-    MissingApiKeyError,
-    build_env,
-)
+from base.lm.harness.claude.auth import SECRET_ENV_NAMES, build_env
 
 SAMPLE_KEY = "sk-ant-sample-value"
 
@@ -15,7 +8,7 @@ SAMPLE_KEY = "sk-ant-sample-value"
 SAMPLE_TOKEN = "fixture-claude-subscription-token"  # noqa: S105 — test fixture, not a real credential
 
 
-def test_oauth_blanks_every_credential_variable() -> None:
+def test_every_credential_variable_is_blanked() -> None:
     env = build_env(
         {
             "ANTHROPIC_API_KEY": SAMPLE_KEY,
@@ -23,7 +16,6 @@ def test_oauth_blanks_every_credential_variable() -> None:
             "CLAUDE_CODE_OAUTH_TOKEN": "tok",
             "PATH": "/bin",
         },
-        AuthConfig(),
         host={},
     )
     assert env["ANTHROPIC_API_KEY"] == ""
@@ -32,20 +24,20 @@ def test_oauth_blanks_every_credential_variable() -> None:
     assert env["PATH"] == "/bin", "the caller's environment view still rides along"
 
 
-# meiva:link base/lm/harness/claude/docs/claude.md
-def test_oauth_hands_the_configured_subscription_token_and_no_billing_key() -> None:
+def test_no_credential_from_the_host_is_restored() -> None:
     env = build_env(
         {"PATH": "/bin"},
-        AuthConfig(),
         host={
             "CLAUDE_CODE_OAUTH_TOKEN": SAMPLE_TOKEN,
             "ANTHROPIC_API_KEY": SAMPLE_KEY,
             "ANTHROPIC_AUTH_TOKEN": "bearer",
+            "CLAUDE_CONFIG_DIR": "/custom/claude",
         },
     )
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == SAMPLE_TOKEN
-    assert env["ANTHROPIC_API_KEY"] == ""
-    assert env["ANTHROPIC_AUTH_TOKEN"] == ""
+    assert set(SECRET_ENV_NAMES) <= env.keys()
+    for name in SECRET_ENV_NAMES:
+        assert env[name] == ""
+    assert env["CLAUDE_CONFIG_DIR"] == ""
 
 
 # meiva:note
@@ -61,7 +53,6 @@ def test_the_session_delivery_reaches_the_cli() -> None:
             "MEIVA_PYTHON": "/opt/meiva/base/host/env/harness/meiva_python.sh",
             "MEIVA_PYTHON_EXECUTABLE": "/opt/meiva/.venv/bin/python",
         },
-        AuthConfig(),
         host={},
     )
     assert env["MEIVA_HOST_SDK_SOCKET"] == "/run/meiva/sdk.sock"
@@ -76,24 +67,9 @@ def test_web_search_credentials_reach_the_cli_from_the_host_allowlist() -> None:
         "JINA_API_KEY": "jina-fixture",
         "DEEPSEEK_API_KEY": "deepseek-fixture",
     }
-    env = build_env(web, AuthConfig(), host=web)
+    env = build_env(web, host=web)
     for name, value in web.items():
         assert env[name] == value
-
-
-def test_api_key_mode_passes_exactly_one_secret() -> None:
-    env = build_env(
-        {"CLAUDE_CODE_OAUTH_TOKEN": "tok"},
-        AuthConfig(mode=AuthMode.API_KEY),
-        host={"ANTHROPIC_API_KEY": SAMPLE_KEY, "CLAUDE_CODE_OAUTH_TOKEN": SAMPLE_TOKEN},
-    )
-    assert env["ANTHROPIC_API_KEY"] == SAMPLE_KEY
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
-
-
-def test_api_key_mode_without_a_key_fails_fast() -> None:
-    with pytest.raises(MissingApiKeyError):
-        build_env({}, AuthConfig(mode=AuthMode.API_KEY), host={})
 
 
 # meiva:note
@@ -105,7 +81,6 @@ def test_api_key_mode_without_a_key_fails_fast() -> None:
 def test_a_host_credential_never_reaches_the_session() -> None:
     env = build_env(
         {},
-        AuthConfig(),
         host={"OPENAI_API_KEY": "sk-host-model-key", "GEMINI_API_KEY": "gm-host-model-key"},
     )
     assert env["OPENAI_API_KEY"] == ""
@@ -116,7 +91,6 @@ def test_a_host_credential_never_reaches_the_session() -> None:
 def test_only_allowlisted_keys_carry_a_value() -> None:
     env = build_env(
         {"HOME": "/home/user", "SOME_UNLISTED_KNOB": "value", "MEIVA_HOST_SDK_SOCKET": "/s"},
-        AuthConfig(),
         host={"MEIVA_AGENT_ID": "7007", "SOME_UNLISTED_KNOB": "value"},
     )
     assert env["HOME"] == "/home/user"
@@ -126,9 +100,7 @@ def test_only_allowlisted_keys_carry_a_value() -> None:
 
 
 def test_the_session_path_wins_over_the_host_path() -> None:
-    env = build_env(
-        {"PATH": "/opt/harness/bin:/usr/bin:/bin"}, AuthConfig(), host={"PATH": "/usr/bin:/bin"}
-    )
+    env = build_env({"PATH": "/opt/harness/bin:/usr/bin:/bin"}, host={"PATH": "/usr/bin:/bin"})
     assert env["PATH"] == "/opt/harness/bin:/usr/bin:/bin"
 
 
@@ -142,15 +114,21 @@ def test_the_session_path_wins_over_the_host_path() -> None:
 # makes them unusable).
 # meiva:link base/lm/harness/claude/docs/claude.md
 def test_no_spawned_value_carries_a_host_secret() -> None:
-    secrets = ("sk-host-openai-value", "host-codex-value", "sk-ant-host-value")
+    secrets = (
+        "sk-host-openai-value",
+        "host-codex-value",
+        "sk-ant-host-value",
+        "host-claude-token-value",
+    )
     host = {
         "OPENAI_API_KEY": secrets[0],
         "CODEX_API_KEY": secrets[1],
         "ANTHROPIC_API_KEY": secrets[2],
+        "CLAUDE_CODE_OAUTH_TOKEN": secrets[3],
         "SOME_UNLISTED_KNOB": f"wrapped-{secrets[0]}",
         "PATH": "/usr/bin:/bin",
     }
-    env = build_env({"HOME": "/home/user"}, AuthConfig(), host=host)
+    env = build_env({"HOME": "/home/user"}, host=host)
     spawned = {**host, **env}
     leaked = {
         key: value

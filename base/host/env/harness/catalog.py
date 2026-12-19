@@ -8,13 +8,10 @@
 
 from __future__ import annotations
 
-import json
 import re
 import shlex
 from dataclasses import dataclass
-from typing import Literal, TypeGuard
-
-from base.host.boundary.untyped import object_of
+from typing import Literal
 
 Rotation = Literal["static", "rotating", "unknown"]
 InstallKind = Literal["script", "npm"]
@@ -55,11 +52,6 @@ class Store:
     path: str
     rotation: Rotation
     why: str
-    target_path: str = ""
-
-    @property
-    def destination(self) -> str:
-        return self.target_path or self.path
 
 
 @dataclass(frozen=True)
@@ -129,9 +121,8 @@ CATALOG: dict[str, HarnessSpec] = {
                 path="~/.codex/auth.json",
                 rotation="unknown",
                 why=(
-                    "auth_mode='chatgpt' carries tokens.{id_token,access_token,refresh_token}; "
-                    "auth_mode='apikey' carries a static OPENAI_API_KEY. Only the first can go "
-                    "stale, which is why sync classifies this store by its content."
+                    "A ChatGPT login token set. The CLI writes it, and the file records no "
+                    "expiry for it."
                 ),
             ),
         ),
@@ -160,16 +151,6 @@ CATALOG: dict[str, HarnessSpec] = {
                     "a live agy process). Stores token.access_token / token.refresh_token / "
                     "token.expiry."
                 ),
-            ),
-            Store(
-                path="~/.gemini/jetski-standalone-oauth-token",
-                rotation="unknown",
-                why=(
-                    "Written by the Antigravity IDE, not by the CLI: a machine that carries only "
-                    "this file still answers 'authentication required'. It is a usable source "
-                    "for the CLI's own path, which is why the copy retargets it."
-                ),
-                target_path="~/.gemini/antigravity-cli/antigravity-oauth-token",
             ),
         ),
     ),
@@ -259,32 +240,3 @@ def staged_install_command(harness: HarnessSpec, staging_dir: str) -> str:
     if harness.installer.kind != "script" or harness.installer.pins:
         raise ValueError(f"staged install requires unpinned script installer; got {harness.cli}")
     return f"curl -fsSL {harness.installer.target} | bash -s -- --dir {shlex.quote(staging_dir)}"
-
-
-def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
-    return isinstance(value, dict)
-
-
-def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
-    return _is_raw_dict(value) and all(isinstance(key, str) for key in value)
-
-
-def credential_risk(harness: HarnessSpec, path: str, content: bytes) -> Rotation:
-    if harness.cli != "codex":
-        return _rotation_of(harness, path)
-    try:
-        parsed = object_of(json.loads, content.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        return _rotation_of(harness, path)
-    if not _is_object_dict(parsed):
-        return _rotation_of(harness, path)
-    if parsed.get("auth_mode") == "apikey" or parsed.get("OPENAI_API_KEY"):
-        return "static"
-    return _rotation_of(harness, path)
-
-
-def _rotation_of(harness: HarnessSpec, path: str) -> Rotation:
-    for store in harness.stores:
-        if store.path == path:
-            return store.rotation
-    raise ValueError(f"{harness.cli} has no store at {path!r}")

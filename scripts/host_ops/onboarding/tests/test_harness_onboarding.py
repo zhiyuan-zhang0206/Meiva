@@ -40,29 +40,6 @@ def test_spec_refuses_an_unknown_name() -> None:
         catalog.spec("cursor")
 
 
-def test_codex_api_key_store_counts_as_static() -> None:
-    harness = catalog.spec("codex")
-    payload = b'{"auth_mode": "apikey", "OPENAI_API_KEY": "sk-proj-x"}'
-    assert catalog.credential_risk(harness, harness.stores[0].path, payload) == "static"
-
-
-def test_codex_chatgpt_store_keeps_the_catalog_verdict() -> None:
-    harness = catalog.spec("codex")
-    payload = b'{"auth_mode": "chatgpt", "tokens": {"refresh_token": "r"}}'
-    assert (
-        catalog.credential_risk(harness, harness.stores[0].path, payload)
-        == harness.stores[0].rotation
-    )
-
-
-def test_an_unparseable_store_keeps_the_catalog_verdict() -> None:
-    harness = catalog.spec("claude")
-    assert (
-        catalog.credential_risk(harness, harness.stores[0].path, b"not json")
-        == harness.stores[0].rotation
-    )
-
-
 def test_deepseek_api_key_is_the_only_store_declared_static() -> None:
     static = [
         (harness, store.path)
@@ -78,11 +55,11 @@ def test_claude_login_is_declared_single_use() -> None:
     assert [store.rotation for store in harness.stores] == ["rotating"]
 
 
-def test_the_ide_token_is_retargeted_to_the_cli_path() -> None:
+def test_agy_login_is_the_cli_own_store_only() -> None:
     harness = catalog.spec("agy")
-    legacy = [store for store in harness.stores if "jetski" in store.path]
-    assert len(legacy) == 1
-    assert legacy[0].destination == "~/.gemini/antigravity-cli/antigravity-oauth-token"
+    assert [store.path for store in harness.stores] == [
+        "~/.gemini/antigravity-cli/antigravity-oauth-token"
+    ]
 
 
 def test_parse_version_reads_the_first_dotted_version() -> None:

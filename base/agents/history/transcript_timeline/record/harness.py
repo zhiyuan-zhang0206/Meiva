@@ -8,6 +8,7 @@ from base.api_contracts.agent_contract import Harness
 from base.lm.harness.antigravity.transcript import window as antigravity
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.claude.transcript import window as claude
+from base.lm.harness.codex.reconciliation.rollout import codex_home
 from base.lm.harness.codex.transcript import window as codex
 from base.lm.harness.session.transcript.entries import AnyEntry, InputRow
 from base.lm.harness.session.transcript.record_file import (
@@ -95,7 +96,7 @@ def session_file(
         case Harness.CLAUDE_CODE:
             return claude.session_file(environ, workspace, session_id)
         case Harness.CODEX:
-            return codex.session_file(environ, session_id)
+            return codex.session_file(codex_home(environ), session_id)
         case Harness.ANTIGRAVITY:
             return antigravity.session_file(_agy_root(agy_record_root), session_id)
         case other:
@@ -115,7 +116,7 @@ def record_location(
         case Harness.CLAUDE_CODE:
             return claude.record_location(environ, workspace)
         case Harness.CODEX:
-            return codex.record_location(environ)
+            return codex.record_location(codex_home(environ))
         case Harness.ANTIGRAVITY:
             return str(_agy_root(agy_record_root))
         case other:
@@ -133,7 +134,7 @@ def _agy_root(root: Path | None) -> Path:
 def compressed_file(harness: str, environ: Mapping[str, str], session_id: str) -> Path | None:
     match Harness(harness):
         case Harness.CODEX:
-            return codex.compressed_file(environ, session_id)
+            return codex.compressed_file(codex_home(environ), session_id)
         case _:
             return None
 
@@ -147,7 +148,9 @@ def unreadable_file(
 ) -> str | None:
     match Harness(harness):
         case Harness.CODEX:
-            return codex.unreadable_file(environ, session_id, packed_is_readable=packed_is_readable)
+            return codex.unreadable_file(
+                codex_home(environ), session_id, packed_is_readable=packed_is_readable
+            )
         case _:
             return None
 

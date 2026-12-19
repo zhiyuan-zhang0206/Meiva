@@ -69,9 +69,9 @@ __all__ = [
 ]
 
 # `MEIVA_CONFIG_FETCH` is the retired fetch opt-out that units rendered before its removal still
-# carry; it is stripped so a re-rendered unit does not inherit it. `CLAUDE_CODE_OAUTH_TOKEN` now
-# comes from the host credentials file named by host.json, so an installed plist copy is stripped
-# rather than carried forward.
+# carry; it is stripped so a re-rendered unit does not inherit it. The retired Claude subscription
+# token is a credential the CLI no longer accepts from Meiva (it uses the user's default login), so
+# an installed plist copy is stripped rather than carried forward.
 STRIPPED_ENV: Final[frozenset[str]] = frozenset(
     {"HOME", "PATH", "MEIVA_CONFIG_FETCH", "CLAUDE_CODE_OAUTH_TOKEN"}
 )

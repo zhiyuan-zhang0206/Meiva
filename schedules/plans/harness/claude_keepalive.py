@@ -70,11 +70,11 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     ),
 )
 
-Status = Literal["ok", "failed", "skipped"]
+Status = Literal["ok", "failed"]
 
 # meiva:note
 # The reasons a round ends without having run the keepalive command.
-WithoutRun = Literal["oauth_token_configured", "claude_not_found", "not_logged_in", "login_expired"]
+WithoutRun = Literal["claude_not_found", "not_logged_in", "login_expired"]
 
 
 @dataclass(frozen=True)
@@ -157,11 +157,6 @@ def _output_tail(text: str) -> str:
 
 
 _WITHOUT_RUN: dict[WithoutRun, tuple[Status, str]] = {
-    "oauth_token_configured": (
-        "skipped",
-        "skipped: sessions sign in with the configured CLAUDE_CODE_OAUTH_TOKEN, which does not "
-        "rotate and needs no refresh",
-    ),
     "claude_not_found": (
         "failed",
         "failed: the claude executable was not found on this machine; nothing to keep alive",
@@ -172,8 +167,7 @@ _WITHOUT_RUN: dict[WithoutRun, tuple[Status, str]] = {
     ),
     "login_expired": (
         "failed",
-        "failed: the claude login on this machine has expired; run `claude auth login`, or "
-        "configure a `claude setup-token` token as CLAUDE_CODE_OAUTH_TOKEN",
+        "failed: the claude login on this machine has expired; run `claude auth login`",
     ),
 }
 
@@ -218,8 +212,7 @@ def warn_on_expiry(
         log_line=(
             f"WARNING: the claude login on this machine expires at {expires_at.isoformat()} "
             f"(in {left.days}d {left.seconds // 3600}h) and no refresh extends it; run "
-            f"`claude auth login`, or configure a `claude setup-token` token as "
-            f"CLAUDE_CODE_OAUTH_TOKEN. {decision.log_line}"
+            f"`claude auth login`. {decision.log_line}"
         ),
         telemetry_payload={
             **decision.telemetry_payload,

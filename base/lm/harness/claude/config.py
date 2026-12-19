@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import tzinfo
 from pathlib import Path
-
-from base.lm.harness.claude.auth import AuthConfig
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
 
@@ -32,7 +30,6 @@ class BridgeConfig:
     cli_path: str | None = None
     tools: tuple[str, ...] | None = None
     permission_mode: str = "bypassPermissions"
-    auth: AuthConfig = field(default_factory=AuthConfig)
     cancel_settle_seconds: float = 5.0
     max_buffered_events: int = 256
     max_buffer_size: int = 64 * 1024 * 1024

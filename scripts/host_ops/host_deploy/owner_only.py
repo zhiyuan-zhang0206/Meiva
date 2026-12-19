@@ -1,8 +1,8 @@
 """Owner-only files on a deploy target: everything the deployer stages, backs up or installs.
 
 A rendered launchd plist keeps the installed one's `EnvironmentVariables`, so it can carry a
-credential (a host plist may hold `CLAUDE_CODE_OAUTH_TOKEN`); the staged host config and the
-cluster token are secrets of their own. So every file the deployer writes on a target through its
+credential (a host plist may hold a retired Claude subscription token); the staged host config and
+the cluster token are secrets of their own. So every file the deployer writes on a target through its
 shell, and every plist its scripts copy into place, into a backup or back from one, is born mode
 0600: `private_copy` writes a fresh `mktemp` file (created 0600) beside the destination and renames
 it over the target. A destination that was 0644 is replaced, never rewritten in place, and no file

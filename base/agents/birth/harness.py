@@ -230,13 +230,12 @@ def _claude_credentials(record: object, *, now: datetime) -> LoginEvidence:
 # `~/.claude.json` is not that evidence — the record outlives the login — so on its
 # own it reads `unknown`, as does a missing or unreadable store.
 # meiva:link base/agents/docs/harness/harness.md
-def _claude_code_login(home: Path, *, now: datetime, environ: Mapping[str, str]) -> LoginEvidence:
-    config_dir = environ.get("CLAUDE_CONFIG_DIR")
-    claude_dir = Path(config_dir) if config_dir else home / ".claude"
+def _claude_code_login(home: Path, *, now: datetime) -> LoginEvidence:
+    claude_dir = home / ".claude"
     credentials = claude_dir / ".credentials.json"
     if credentials.is_file():
         return _claude_credentials(read_credential_json(credentials), now=now)
-    claude_json = (claude_dir / ".claude.json") if config_dir else (home / ".claude.json")
+    claude_json = home / ".claude.json"
     account = read_credential_json(claude_json)
     if credential_value_present(account, "oauthAccount"):
         return LoginEvidence(
@@ -257,18 +256,15 @@ def _claude_code_login(home: Path, *, now: datetime, environ: Mapping[str, str])
 # age. A missing or unreadable file reads `unknown`; a file holding no token reads
 # `unavailable`.
 # meiva:link base/agents/docs/harness/harness.md
-def _codex_login(home: Path, *, environ: Mapping[str, str]) -> LoginEvidence:
-    codex_dir_env = environ.get("CODEX_HOME")
-    where = f"{codex_dir_env}/auth.json" if codex_dir_env else "~/.codex/auth.json"
-    auth = (Path(codex_dir_env) if codex_dir_env else home / ".codex") / "auth.json"
+def _codex_login(home: Path) -> LoginEvidence:
+    where = "~/.codex/auth.json"
+    auth = home / ".codex" / "auth.json"
     if not auth.is_file():
         return LoginEvidence(signed_in=None, detail=f"no {where}")
     record = read_credential_json(auth)
     if not is_object_dict(record):
         return LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
     data = record
-    if credential_value_present(data, "OPENAI_API_KEY"):
-        return LoginEvidence(signed_in=True, detail=f"an API key is stored in {where}")
     tokens = nested_credential(data, "tokens")
     holds_token = credential_value_present(tokens, "access_token") or credential_value_present(
         tokens, "refresh_token"
@@ -328,14 +324,12 @@ _EXTERNAL_HARNESSES = tuple(
 )
 
 
-def _stored_login(
-    harness: Harness, home: Path, *, now: datetime, environ: Mapping[str, str]
-) -> LoginEvidence:
+def _stored_login(harness: Harness, home: Path, *, now: datetime) -> LoginEvidence:
     match harness:
         case Harness.CLAUDE_CODE:
-            return _claude_code_login(home, now=now, environ=environ)
+            return _claude_code_login(home, now=now)
         case Harness.CODEX:
-            return _codex_login(home, environ=environ)
+            return _codex_login(home)
         case Harness.ANTIGRAVITY:
             return _antigravity_login(home)
         case Harness.MEIVA:
@@ -351,15 +345,14 @@ if _UNPROBED:
 
 
 # meiva:note
-# The variables a harness CLI reads its own credential from. The launcher passes the configured one
-# through (`base/lm/harness/claude/auth.py:build_env`), but the probe runs the CLI under
+# The variables a harness CLI reads its own credential from. The probe runs the CLI under
 # `child_env`, which blanks every credential — so a CLI that answers "no login" while one of these
 # is set in this process has answered a different question from the one the launch faces. Reading
 # that answer as "signed out" is a claim the probe cannot support; it reports `unknown` instead
 # (#6150: a claude_code agent ran a real turn with a key this probe had already declared absent).
-# Each CLI is judged only by the variables it reads: a Claude token says nothing about a codex login.
+# Each CLI is judged only by the variables it reads: a Claude key says nothing about a codex login.
 _CREDENTIAL_ENV_NAMES: dict[Harness, tuple[str, ...]] = {
-    Harness.CLAUDE_CODE: ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"),
+    Harness.CLAUDE_CODE: ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
     Harness.CODEX: ("OPENAI_API_KEY",),
     Harness.ANTIGRAVITY: (),
 }
@@ -377,7 +370,6 @@ def _login_evidence(
     *,
     home: Path,
     now: datetime,
-    environ: Mapping[str, str],
 ) -> LoginEvidence:
     if cli_evidence.signed_in is False and withheld:
         names = ", ".join(withheld)
@@ -386,11 +378,7 @@ def _login_evidence(
             detail=f"{names} is set in this process but the CLI probe does not see it, and "
             f"{cli_evidence.detail}",
         )
-    return (
-        _stored_login(harness, home, now=now, environ=environ)
-        if cli_evidence.signed_in is None
-        else cli_evidence
-    )
+    return _stored_login(harness, home, now=now) if cli_evidence.signed_in is None else cli_evidence
 
 
 def _withheld_credentials(
@@ -495,10 +483,10 @@ def _probe_external(
             harness, "unavailable", f"the {binary} command was not found on PATH or in {searched}"
         )
     installed = f"installed at {path}" if on_path else f"installed at {path} (not on PATH)"
-    env = cli_environment(harness, environ, home=home, path_env=path_env)
+    env = cli_environment(environ, home=home, path_env=path_env)
     withheld = _withheld_credentials(harness, environ, env)
     cli_evidence = cli_login(harness, path, runner=cli_runner, environment=env, now=now)
-    evidence = _login_evidence(harness, cli_evidence, withheld, home=home, now=now, environ=environ)
+    evidence = _login_evidence(harness, cli_evidence, withheld, home=home, now=now)
     if evidence.signed_in is True:
         probed = _probe_catalog_and_account(
             harness,

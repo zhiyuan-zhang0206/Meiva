@@ -299,9 +299,9 @@ def test_a_row_the_reader_does_not_know_is_skipped_and_reported_once(tmp_path: P
 def test_a_file_that_is_there_in_another_form_is_told_from_one_that_is_not(
     tmp_path: Path,
 ) -> None:
-    day = tmp_path / "sessions" / "2026" / "11" / "13"
+    day = tmp_path / ".codex" / "sessions" / "2026" / "11" / "13"
     day.mkdir(parents=True)
-    environ = {"CODEX_HOME": str(tmp_path)}
+    environ = {"HOME": str(tmp_path)}
     thread = "00000000-0000-7000-8000-000000000123"
     stem = f"rollout-2026-01-01T00-00-00-{thread}.jsonl"
     assert session_file(CODEX, environ, tmp_path, thread) is None

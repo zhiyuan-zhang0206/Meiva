@@ -10,7 +10,6 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 
 from base.agents.inbox.host_write import NotCurrentHostError
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import (
     LiveHostPeerObservation,
     LiveHostState,
@@ -371,16 +370,8 @@ def _merge_local_sources(
     return tuple(value for _, value in sorted(by_key.items()))
 
 
-def _balance_probe(
-    harness: Harness, executable: Path | None, user_home: Path
-) -> tuple[Path, Path] | None:
-    if executable is None:
-        return None
-    try:
-        return executable, NodeConfig.default_external_provider_home(harness.value, user_home)
-    except (OSError, RuntimeError) as exc:
-        _log.error("Cannot probe %s subscription balance: %s", harness.value, exc)
-        return None
+def _balance_probe(executable: Path | None, user_home: Path) -> tuple[Path, Path] | None:
+    return None if executable is None else (executable, user_home)
 
 
 def host_status(
@@ -402,8 +393,8 @@ def host_status(
         uid,
         config.subscription_balances,
         clock,
-        antigravity=_balance_probe(Harness.ANTIGRAVITY, config.antigravity, user_home),
-        codex=_balance_probe(Harness.CODEX, config.codex, user_home),
+        antigravity=_balance_probe(config.antigravity, user_home),
+        codex=_balance_probe(config.codex, user_home),
         claude=config.claude,
         environ={} if environ is None else environ,
         on_persist=on_persist_balance,
