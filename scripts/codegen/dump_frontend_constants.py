@@ -1,8 +1,12 @@
 # meiva:note
 # Generates ui/web/src/lib/contracts/constants-generated.ts from the backend owners of facts the
 # frontend also needs: the NoteTag value set (base/agents/messages/kwargs.py), the harness value
-# set (base/api_contracts/agent_contract.py) and the attention heartbeat the console keeps while
-# the user looks at an agent (base/agents/inbox/attention/model.py).
+# set (base/api_contracts/agent_contract.py), the attention heartbeat the console keeps while
+# the user looks at an agent (base/agents/inbox/attention/model.py), the browser route vocabulary
+# (base/api_contracts/web/routes.py), the usage windows (base/api_contracts/web/statistics.py and
+# base/api_contracts/status.py), the user operation-key prefix
+# (base/api_contracts/idempotency.py) and the live timeline cursor pattern
+# (base/agents/history/live_cursor.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
 # changing a source, or let pre-commit's `constants-codegen-fresh` hook fail on drift.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
@@ -11,6 +15,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 # Put project root on sys.path so `from base... import ...` finds this checkout's
@@ -23,9 +28,15 @@ if __name__ == "__main__":
     enter_scratch_home()
 
 
+from base.agents.history.live_cursor import LIVE_CURSOR_PATTERN
 from base.agents.inbox.attention.model import HEARTBEAT_SECONDS
 from base.agents.messages.kwargs import NoteTag
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.api_contracts.status import HOST_USAGE_WINDOWS
+from base.api_contracts.web import routes as web_routes
+from base.api_contracts.web.statistics import StatsWindowHours
+from base.host.boundary.untyped import object_mapping
 
 _OUT = Path("ui/web/src/lib/contracts/constants-generated.ts")
 
@@ -44,7 +55,36 @@ export const HARNESSES = [
 
 // meiva:link base/agents/inbox/attention/model.py
 export const ATTENTION_HEARTBEAT_MS = {attention_heartbeat_ms};
+
+// meiva:link base/api_contracts/web/routes.py
+{route_constants}
+
+// meiva:link base/api_contracts/web/statistics.py
+export const STATS_WINDOW_HOURS = [
+{stats_windows}
+] as const;
+
+// meiva:link base/api_contracts/status.py
+export const HOST_USAGE_WINDOWS = [
+{host_usage_windows}
+] as const;
+
+// meiva:link base/api_contracts/idempotency.py
+export const USER_SEND_OPERATION_PREFIX = {operation_prefix};
+
+// meiva:link base/agents/history/live_cursor.py
+export const LIVE_CURSOR_PATTERN = {live_cursor_pattern};
 """
+
+
+def _route_constants() -> str:
+    lines: list[str] = []
+    values: Mapping[str, object] = object_mapping(vars(web_routes))
+    for name, value in values.items():
+        if name.startswith("_") or not isinstance(value, str):
+            continue
+        lines.append(f"export const {name} = {json.dumps(value)};")
+    return "\n".join(lines)
 
 
 def main(out_dir: str | None = None) -> None:
@@ -54,6 +94,11 @@ def main(out_dir: str | None = None) -> None:
             note_tags="\n".join(f"  {json.dumps(tag.value)}," for tag in NoteTag),
             harnesses="\n".join(f"  {json.dumps(harness.value)}," for harness in Harness),
             attention_heartbeat_ms=HEARTBEAT_SECONDS * 1000,
+            route_constants=_route_constants(),
+            stats_windows="\n".join(f"  {int(hours)}," for hours in StatsWindowHours),
+            host_usage_windows="\n".join(f"  {hours}," for hours in HOST_USAGE_WINDOWS),
+            operation_prefix=json.dumps(USER_SEND_OPERATION_PREFIX),
+            live_cursor_pattern=json.dumps(LIVE_CURSOR_PATTERN),
         )
     )
     if not out_dir:

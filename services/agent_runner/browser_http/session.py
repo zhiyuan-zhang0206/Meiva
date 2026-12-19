@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from base.api_contracts.web.routes import AUTH_CHECK, AUTH_LOGIN, AUTH_LOGOUT
 from base.db.sqlite.write import write_transaction
 from base.host.net.auth import verify_bearer_digest
 
@@ -281,20 +282,20 @@ class NodeSessions:
         return reply
 
     def router(self) -> APIRouter:
-        router = APIRouter(prefix="/api/auth")
+        router = APIRouter()
 
-        @router.post("/login")
+        @router.post(AUTH_LOGIN)
         def login(request: Request) -> JSONResponse:
             return self._open(request, self._browser(request))
 
-        @router.get("/check")
+        @router.get(AUTH_CHECK)
         def check(request: Request) -> JSONResponse:
             return JSONResponse(
                 {"authenticated": self._is_valid(request, self._browser(request))},
                 headers=_NO_CACHE,
             )
 
-        @router.post("/logout")
+        @router.post(AUTH_LOGOUT)
         def logout(request: Request) -> JSONResponse:
             scope = self._browser(request)
             self._revoke(request, scope)

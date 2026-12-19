@@ -229,7 +229,7 @@ def _hook_selects(hook_id: str, path: str) -> bool:
         ("lint-async-no-sync-blocking", "gateway/agents/tests/test_x.py", False),
         ("lint-async-no-sync-blocking", "ops/tests/test_x.py", False),
         ("types-codegen-fresh", "gateway/routers/agents.py", False),
-        ("types-codegen-fresh", "scripts/codegen/web_schemas/agents.py", True),
+        ("types-codegen-fresh", "base/api_contracts/web/schedules.py", True),
         ("types-codegen-fresh", "gateway/agents/tests/test_x.py", False),
         ("types-codegen-fresh", "base/api_contracts/web/config.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),

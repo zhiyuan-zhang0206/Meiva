@@ -5,7 +5,7 @@ import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 it("decodes real UTF-8 chunks and only delivers complete SSE frames", async () => {
   const frame = { kind: "runtime_draft", inbox_id: "12", block: 0, index: 0, text: "reply: é" } as const;
   const data = new TextEncoder().encode(
-    `event: reset\ndata: {}\n\n: keepalive\n\nevent: steps_updated\ndata: {}\n\nevent: runtime_draft\ndata: ${JSON.stringify(frame)}\n\nevent: timeline_head`,
+    `event: reset\ndata: {}\n\n: keepalive\n\nevent: steps_updated\ndata: {"kind":"steps_updated"}\n\nevent: runtime_draft\ndata: ${JSON.stringify(frame)}\n\nevent: timeline_head\ndata: {"kind":"timeline_head"}`,
   );
   const stream = new ReadableStream({
     start(controller) {
@@ -67,7 +67,7 @@ it("resets the idle watchdog on keepalive comments", async () => {
     await vi.advanceTimersByTimeAsync(700);
     controller?.enqueue(encoder.encode(": keepalive\n\n"));
     await vi.advanceTimersByTimeAsync(700);
-    controller?.enqueue(encoder.encode("event: timeline_head\ndata: {}\n\n"));
+    controller?.enqueue(encoder.encode("event: timeline_head\ndata: {\"kind\":\"timeline_head\"}\n\n"));
     controller?.close();
     await reading;
     expect(frames).toEqual([{ kind: "timeline_head" }]);
@@ -84,4 +84,15 @@ it("reads the updating control comment without delivering it as a Chat event", a
   }), emit, undefined, updating);
   expect(updating).toHaveBeenCalledOnce();
   expect(emit).toHaveBeenCalledExactlyOnceWith({ kind: "reset" });
+});
+
+it("enforces the owner draft bounds and event kind through the generated validator", async () => {
+  const tooLong = { kind: "runtime_draft", inbox_id: "12", block: 0, index: 0, text: "x".repeat(2049) };
+  const wrongKind = { kind: "timeline_head", inbox_id: "12", block: 0, index: 0, text: "x" };
+  for (const frame of [tooLong, wrongKind]) {
+    await expect(readLiveChatStream(new Response(
+      `event: runtime_draft\ndata: ${JSON.stringify(frame)}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    ), () => undefined)).rejects.toThrow("Invalid live Chat draft.");
+  }
 });

@@ -159,6 +159,7 @@ def capability_bridge(
     birth_service: ManagedBirthService | None = None,
     agent_calls: AgentPeerCalls | None = None,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
+    steps_notify: Callable[[UUID], None] | None = None,
     lifecycle: LifecycleAccess | None = None,
     projection: ProjectionReader | None = None,
 ) -> HostExternalMcpBridge:
@@ -180,6 +181,7 @@ def capability_bridge(
         birth_service=birth_service,
         agent_calls=agent_calls,
         send_schedule_message=send_schedule_message,
+        steps_notify=steps_notify,
         lifecycle=LifecycleAccess() if lifecycle is None else lifecycle,
         projection=ProjectionReader(writes, now=clock) if projection is None else projection,
     )

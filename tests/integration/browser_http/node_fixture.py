@@ -25,7 +25,7 @@ from base.agents.to_user.delivery.timeline_row import (
     latest_publication_seq,
     record_publication_timeline_row,
 )
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
+from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.db.sqlite.write import write_transaction
@@ -61,7 +61,7 @@ def lease_fixture_ports(count: int) -> list[int]:
 
 def user_key(label: str) -> str:
     identifier = UUID(bytes=blake2s(label.encode(), digest_size=16).digest(), version=4)
-    return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
+    return f"{USER_SEND_OPERATION_PREFIX}{identifier}"
 
 
 def _claude_executable(home: Path) -> Path:

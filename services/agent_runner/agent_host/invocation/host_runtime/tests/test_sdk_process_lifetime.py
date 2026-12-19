@@ -980,7 +980,7 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
     assert updated.snapshot.goal == "Ship the fix"
     snapshot = HostSteps(writes, lambda: now).read(AGENT)
     assert snapshot.goal == "Ship the fix" and snapshot.steps[0].title == "Phase 1"
-    assert notified == [AGENT, AGENT, AGENT]
+    assert notified == [AGENT, AGENT]
 
     for grant, request in (
         ("self.AGENT_ID", IdentifyCaller()),

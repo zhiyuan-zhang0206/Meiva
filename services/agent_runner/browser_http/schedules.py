@@ -4,6 +4,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import UUID7
 
+from base.api_contracts.web.routes import (
+    SCHEDULES,
+    SCHEDULES_DELETE,
+    SCHEDULES_ITEM,
+    SCHEDULES_LOGS,
+    SCHEDULES_RUN_NOW,
+    SCHEDULES_RUNS,
+    SCHEDULES_START,
+    SCHEDULES_STOP,
+)
 from base.api_contracts.web.schedules import HostScheduleScope as NodeScheduleScope
 from base.api_contracts.web.schedules import HostScheduleTarget as NodeScheduleTarget
 from base.api_contracts.web.user_capability import HostLocalAction
@@ -52,15 +62,15 @@ def node_schedules_router(
     authenticate: Callable[..., Awaitable[None] | None],
     call_host: _CallHost,
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/schedules", dependencies=[Depends(authenticate)])
+    router = APIRouter(dependencies=[Depends(authenticate)])
 
-    @router.get("")
+    @router.get(SCHEDULES)
     async def list_schedules(request: Request) -> Response:
         if request.query_params:
             raise HTTPException(400, "Node schedules list takes no parameters", headers=_NO_CACHE)
         return _forward_reply(await call_host("host-schedules", {}))
 
-    @router.get("/item")
+    @router.get(SCHEDULES_ITEM)
     async def get_schedule(
         host: Annotated[str, Query(min_length=1, max_length=128)],
         scope: NodeScheduleScope,
@@ -70,31 +80,31 @@ def node_schedules_router(
         payload = _target_payload(host, scope, id, scope_agent)
         return _forward_reply(await call_host("host-schedules/item", payload))
 
-    @router.post("/start")
+    @router.post(SCHEDULES_START)
     async def start_schedule(target: NodeScheduleTarget) -> Response:
         return _forward_reply(
             await call_host("host-schedules/start", target.model_dump(mode="json"))
         )
 
-    @router.post("/stop")
+    @router.post(SCHEDULES_STOP)
     async def stop_schedule(target: NodeScheduleTarget) -> Response:
         return _forward_reply(
             await call_host("host-schedules/stop", target.model_dump(mode="json"))
         )
 
-    @router.post("/run-now")
+    @router.post(SCHEDULES_RUN_NOW)
     async def run_schedule_now(target: NodeScheduleTarget) -> Response:
         return _forward_reply(
             await call_host("host-schedules/run-now", target.model_dump(mode="json"))
         )
 
-    @router.post("/delete")
+    @router.post(SCHEDULES_DELETE)
     async def delete_schedule(target: NodeScheduleTarget) -> Response:
         return _forward_reply(
             await call_host("host-schedules/delete", target.model_dump(mode="json"))
         )
 
-    @router.get("/runs")
+    @router.get(SCHEDULES_RUNS)
     async def schedule_runs(
         host: Annotated[str, Query(min_length=1, max_length=128)],
         scope: NodeScheduleScope,
@@ -105,7 +115,7 @@ def node_schedules_router(
         payload = {**_target_payload(host, scope, id, scope_agent), "limit": limit}
         return _forward_reply(await call_host("host-schedules/runs", payload))
 
-    @router.get("/logs")
+    @router.get(SCHEDULES_LOGS)
     async def schedule_logs(
         host: Annotated[str, Query(min_length=1, max_length=128)],
         scope: NodeScheduleScope,

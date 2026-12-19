@@ -27,6 +27,37 @@ export const VALIDATORS = {
   validateLivePriorMessage: { schema: 'LivePriorMessage', rows: [] },
   validateNotification: { schema: 'Notification', rows: [] },
   validateNotificationSnapshot: { schema: 'NotificationSnapshot', rows: [] },
+  validateLiveChatEvent: { schema: 'LiveChatEvent', rows: [] },
+  validatePendingQuestion: { schema: 'PendingQuestion', rows: [] },
+  validateOpenQuestionsFeed: { schema: 'OpenQuestionsFeed', rows: [] },
+  validateQuestionsChanged: { schema: 'QuestionsChanged', rows: [] },
+  validateQuestionAnswerReceipt: { schema: 'QuestionAnswerReceipt', rows: [] },
+  validateSendReceipt: { schema: 'SendReceipt', rows: [] },
+  validateAttachedSendReceipt: { schema: 'AttachedSendReceipt', rows: [] },
+  validateCancelTurnReceipt: { schema: 'CancelTurnReceipt', rows: [] },
+  validateChatViewState: { schema: 'ChatViewState', rows: [] },
+  validateChatViewReceipt: { schema: 'ChatViewReceipt', rows: [] },
+  validateCommandItem: { schema: 'CommandItem', rows: [] },
+  validateAgentInspectStatistics: { schema: 'AgentInspectStatistics', rows: [] },
+  validateAgentCost: { schema: 'AgentCost', rows: [] },
+  validateQuote: { schema: 'Quote', rows: [] },
+  validateNodeStatusSnapshot: { schema: 'NodeStatusSnapshot', rows: [] },
+  validateLiveHostUsage: { schema: 'LiveHostUsage', rows: [] },
+  validateLiveSubscriptionBalances: { schema: 'LiveSubscriptionBalances', rows: [] },
+  validateHostScheduleEntry: { schema: 'HostScheduleEntry', rows: [] },
+  validateHostScheduleScopeIssue: { schema: 'HostScheduleScopeIssue', rows: [] },
+  validateHostSchedulesSnapshot: { schema: 'HostSchedulesSnapshot', rows: [] },
+  validateScheduleDeleteReply: { schema: 'ScheduleDeleteReply', rows: [] },
+  validateScheduleRunView: { schema: 'ScheduleRunView', rows: [] },
+  validateScheduleLogsView: { schema: 'ScheduleLogsView', rows: [] },
+  validateWorkspaceDirListing: { schema: 'WorkspaceDirListing', rows: [] },
+  validateWorkspaceFileResponse: { schema: 'WorkspaceFileResponse', rows: [] },
+  validateWorkspaceFileChunk: { schema: 'WorkspaceFileChunk', rows: [] },
+  validateWorkspaceDocumentResponse: { schema: 'WorkspaceDocumentResponse', rows: [] },
+  validateAttachmentInfo: { schema: 'AttachmentInfo', rows: [] },
+  validateAttachmentWindow: { schema: 'AttachmentWindow', rows: [] },
+  validateAttachmentStaged: { schema: 'AttachmentStaged', rows: [] },
+  validateAttachmentDiscarded: { schema: 'AttachmentDiscarded', rows: [] },
 };
 const FORMATS = {
   uuid4: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
@@ -34,7 +65,7 @@ const FORMATS = {
 };
 
 // Annotations do not validate; leaving them out keeps the shipped validators small.
-const ANNOTATIONS = new Set(['title', 'description', 'examples', 'default', 'deprecated']);
+const ANNOTATIONS = new Set(['title', 'description', 'examples', 'default', 'deprecated', 'discriminator']);
 
 function tolerant(schema, inProperties = false) {
   if (Array.isArray(schema)) return schema.map((item) => tolerant(item));
@@ -45,6 +76,7 @@ function tolerant(schema, inProperties = false) {
 }
 
 function withRows(schema, rows) {
+  if (rows.length === 0) return schema;
   const properties = { ...schema.properties };
   for (const field of rows) {
     if (!(field in properties)) throw new Error(`${field} is not a field of the schema`);

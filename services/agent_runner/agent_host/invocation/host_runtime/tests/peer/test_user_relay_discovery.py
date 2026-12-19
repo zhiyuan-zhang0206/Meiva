@@ -15,7 +15,7 @@ from pydantic import TypeAdapter
 from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
+from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.api_contracts.user_delivery import StepItemIn
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.peer_contract.trust import canonical_json
@@ -214,7 +214,7 @@ async def test_agent_spawned_on_another_host_is_readable_and_controllable_withou
 
         sent = await cluster.gateway.post(
             f"/api/agents/{_SPAWNED}/inbox",
-            json={"operation_key": f"{NODE_SEND_OPERATION_PREFIX}{_SEND_ID}", "content": "hi"},
+            json={"operation_key": f"{USER_SEND_OPERATION_PREFIX}{_SEND_ID}", "content": "hi"},
         )
         assert sent.status_code == 200, sent.text
         assert _JSON.validate_json(sent.content)["inserted"] is True

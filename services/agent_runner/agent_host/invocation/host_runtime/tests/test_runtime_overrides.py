@@ -18,7 +18,7 @@ from base.agents.history.live_timeline import LiveTimelineEntry, LiveTimelinePag
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentRoster
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
+from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import OTHER_AGENT
@@ -663,7 +663,7 @@ async def _send_quota_chat(client: httpx.AsyncClient, agent: str, text: str) -> 
         "/host-local/inbox",
         json={
             "agent": agent,
-            "operation_key": f"{NODE_SEND_OPERATION_PREFIX}{uuid4()}",
+            "operation_key": f"{USER_SEND_OPERATION_PREFIX}{uuid4()}",
             "content": text,
         },
     )

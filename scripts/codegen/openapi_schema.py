@@ -10,12 +10,20 @@ from base.agents.history.context_breakdown import (
     ContextSection,
 )
 from base.agents.history.live_timeline import LiveTimelinePage
-from base.agents.messages.quote import QuoteV2
 from base.agents.observation.snapshot import OpenQuestion
+from base.agents.questions.model import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
+from base.agents.to_user.host_workspace import WorkspaceFileChunk
 from base.agents.to_user.models import (
     ToUserDocument,
     WorkspaceDirListing,
+    WorkspaceDocumentResponse,
     WorkspaceFileResponse,
+)
+from base.agents.upload_delivery.host_attachments import (
+    AttachmentDiscarded,
+    AttachmentInfo,
+    AttachmentStaged,
+    AttachmentWindow,
 )
 from base.agents.upload_delivery.models import Acceptance, DeliveryStatus, Object, StagedFile
 from base.api_contracts.agent_contract import AgentStatus, Harness
@@ -25,6 +33,7 @@ from base.api_contracts.live_chat import (
     AgentRoster,
     ChatViewState,
     ChatViewWrite,
+    LiveChatEvent,
     LiveHostModel,
     LiveOperations,
     LiveRosterAgent,
@@ -71,69 +80,50 @@ from base.api_contracts.web.inventory import (
     SkillView,
 )
 from base.api_contracts.web.memory import MemoryNoteResponse
+from base.api_contracts.web.receipts import (
+    AttachedSendReceipt,
+    CancelTurnReceipt,
+    ChatViewReceipt,
+    QuestionAnswerReceipt,
+    Receipt,
+    SendReceipt,
+)
 from base.api_contracts.web.schedules import (
     HostScheduleEntry,
+    HostScheduleScopeIssue,
     HostSchedulesSnapshot,
     HostScheduleTarget,
+    ScheduleDeleteReply,
     ScheduleLogsView,
     ScheduleRunView,
 )
 from base.api_contracts.web.shell import ShellCaptureResponse
-from base.api_contracts.web.statistics import AgentCost, StatsTokens
+from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics, StatsTokens
 from base.api_contracts.web.suggestions import ReplySuggestionResponse
 from base.api_contracts.web.timeline import TimelinePage
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.resource.reading import ResourceSample
 from ops.cluster_status import ClusterStatus
-from scripts.codegen.web_schemas.agents import (
-    AgentMessageEnqueued,
-    AgentVisibilityResult,
-    AttentionCounts,
-    PendingInbound,
-    QuestionItem,
-    QuestionsFeed,
-    TokenUsageResponse,
-)
-from scripts.codegen.web_schemas.cluster import (
-    ClusterPanel,
-    ServiceItem,
-    ServicesStatus,
-    StatsAttention,
-    StatsDashboard,
-    SystemStatus,
-)
-from scripts.codegen.web_schemas.inspector import (
-    AgentInspectStatistics,
-    BackgroundTask,
-    BackgroundTaskUnavailable,
-    InspectorScheduleInfo,
-    ShellTaskDetail,
-)
-from scripts.codegen.web_schemas.models import (
-    HarnessAvailability,
-    HarnessModelOption,
-    ModelsResponse,
-)
-from scripts.codegen.web_schemas.uploads import UploadSendRequest
 
-_RESPONSE_MODELS: tuple[type[object], ...] = (
+_RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     Acceptance,
     ActiveSchedule,
     AgentCost,
     AgentInspectStatistics,
     AgentMachineRow,
-    AgentMessageEnqueued,
     AgentRoster,
     AgentStatus,
     AgentStepsSnapshot,
-    AgentVisibilityResult,
     AnswerQuestions,
-    AttentionCounts,
-    BackgroundTask,
-    BackgroundTaskUnavailable,
+    AttachmentDiscarded,
+    AttachmentInfo,
+    AttachmentStaged,
+    AttachmentWindow,
+    AttachedSendReceipt,
+    CancelTurnReceipt,
+    ChatViewReceipt,
     ChatViewState,
-    ClusterPanel,
     ClusterStatus,
     CommandItem,
     ConfigFieldWriteResult,
@@ -143,27 +133,25 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     ContextSection,
     DeliveryStatus,
     Harness,
-    HarnessAvailability,
-    HarnessModelOption,
     HostScheduleEntry,
     HostSchedulesSnapshot,
+    HostScheduleScopeIssue,
     HostTurnActivity,
     ImageDimensions,
-    InspectorScheduleInfo,
+    LiveChatEvent,
     LiveHostModel,
     LiveHostPeerObservation,
     LiveHostStatus,
     LiveHostUsage,
     LiveOperations,
-    LiveUserAgent,
     LiveRosterAgent,
-    LiveTimelinePage,
     LiveShell,
     LiveSubagent,
+    LiveTimelinePage,
+    LiveUserAgent,
     LiveSubscriptionBalances,
     MachineStatus,
     MemoryNoteResponse,
-    ModelsResponse,
     NodeStatusObservation,
     NodeStatusService,
     NodeStatusSnapshot,
@@ -171,38 +159,37 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     NotificationSnapshot,
     Object,
     OpenQuestion,
-    PendingInbound,
-    QuestionItem,
+    OpenQuestionsFeed,
+    PendingQuestion,
+    QuestionAnswerReceipt,
     QuestionResult,
-    QuestionsFeed,
+    QuestionsChanged,
+    Receipt,
     ReplySuggestionResponse,
     ResolvedConfigView,
     ResolvedFieldView,
     ResourceSample,
     RuntimeEventV2,
+    ScheduleDeleteReply,
     ScheduleLogsView,
     ScheduleRunView,
     SdkCall,
-    ServiceItem,
-    ServicesStatus,
+    SendReceipt,
     ShellCaptureResponse,
-    ShellTaskDetail,
     SkillView,
     SkillsView,
     StagedFile,
-    StatsAttention,
-    StatsDashboard,
     StatsTokens,
     SubscriptionBalance,
     SubscriptionWindow,
     SuggestionFeedback,
-    SystemStatus,
     TimelinePage,
     TimelineUploadFile,
     ToUserDocument,
-    TokenUsageResponse,
     WorkerObservation,
     WorkspaceDirListing,
+    WorkspaceDocumentResponse,
+    WorkspaceFileChunk,
     WorkspaceFileResponse,
 )
 _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
@@ -211,8 +198,6 @@ _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     HostScheduleTarget,
     QuestionAnswer,
     Quote,
-    QuoteV2,
-    UploadSendRequest,
 )
 
 

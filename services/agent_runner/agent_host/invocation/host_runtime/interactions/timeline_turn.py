@@ -19,7 +19,7 @@ from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.messages.quote import host_chat_quote
 from base.agents.upload_delivery.host_attachments import inbound_attachments
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
+from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX, browser_send_id
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -506,8 +506,8 @@ def input_metadata_fields(fact: HostInboundFact, *, user_chat: bool) -> dict[str
     if attachments:
         details["attachments"] = [file.model_dump(mode="json") for file in attachments]
     key = fact.receipt.operation_key.value
-    if user_chat and key.startswith(NODE_SEND_OPERATION_PREFIX):
-        send_id = browser_send_id(f"web-send:{key.removeprefix(NODE_SEND_OPERATION_PREFIX)}")
+    if user_chat and key.startswith(USER_SEND_OPERATION_PREFIX):
+        send_id = browser_send_id(f"web-send:{key.removeprefix(USER_SEND_OPERATION_PREFIX)}")
         if send_id is not None:
             details["browser_send_id"] = send_id
     return details

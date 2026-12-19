@@ -8,7 +8,7 @@ exports = ["birth", "context", "history", "inbox", "incarnation", "lifecycle.py"
 "inbox" = ["incarnation", "to_user"]
 "lifecycle.py" = ["incarnation"]
 "sdk" = ["messages"]
-"tests" = ["birth", "context", "lifecycle.py", "messages", "model", "to_user", "upload_delivery"]
+"tests" = ["birth", "context", "lifecycle.py", "messages", "model", "questions", "to_user", "upload_delivery"]
 "to_user/delivery/inline.py" = ["messages/reply_intent.py"]
 "upload_delivery" = ["messages", "to_user"]
 

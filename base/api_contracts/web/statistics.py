@@ -71,3 +71,22 @@ class AgentCost(BaseModel):
     tokens_cached: NonNegativeInt
     tokens_reasoning: NonNegativeInt
     cache_hit_pct: float | None = Field(ge=0, le=100)
+
+
+class AgentInspectStatistics(BaseModel):
+    model_config = ConfigDict(
+        frozen=True,
+        json_schema_extra={
+            "description": (
+                "Window-dependent usage of one agent, read from the usage ledger.\n"
+                "\n"
+                "``window_hours`` identifies the requested view; ``applied_window_hours`` echoes the "
+                "served hour window."
+            )
+        },
+    )
+
+    agent_id: int
+    window_hours: StatsWindowHours | None = None
+    applied_window_hours: int | None = None
+    cost: AgentCost

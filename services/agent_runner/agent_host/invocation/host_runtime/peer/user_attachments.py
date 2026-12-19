@@ -17,9 +17,11 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.messages.quote import HostChatQuote, host_chat_payload
 from base.agents.upload_delivery.host_attachments import (
+    AttachmentDiscarded,
     AttachmentIds,
     AttachmentPart,
     AttachmentRequest,
+    AttachmentStaged,
     AttachmentWindow,
     chat_attachment_info,
     commit_chat_attachments,
@@ -44,14 +46,6 @@ class AttachmentSend(BaseModel):
     delivery: StrictInboxDelivery | None = None
 
 
-class _Staged(BaseModel):
-    received: int
-
-
-class _Discarded(BaseModel):
-    discarded: Literal[True] = True
-
-
 @dataclass(frozen=True, slots=True)
 class AttachedReceipt:
     result: DeliveryResult
@@ -72,7 +66,7 @@ class UserAttachments:
 
     async def apply(
         self, raw: bytes, *, check_quote: Callable[[HostChatQuote], Awaitable[bool]]
-    ) -> AttachedReceipt | AttachmentWindow | _Staged | _Discarded:
+    ) -> AttachedReceipt | AttachmentWindow | AttachmentStaged | AttachmentDiscarded:
         mode = _VALUES.validate_json(raw).get("mode")
         if mode == "send":
             return await self._send(AttachmentSend.model_validate_json(raw), check_quote)
@@ -85,17 +79,17 @@ class UserAttachments:
 
     def _apply_file(
         self, query: AttachmentPart | AttachmentRequest
-    ) -> AttachmentWindow | _Staged | _Discarded:
+    ) -> AttachmentWindow | AttachmentStaged | AttachmentDiscarded:
         if query.agent != self.agent:
             raise ValueError("user attachment targets a different Agent")
         with self.writes.local_turn_transaction(
             self.agent, write=query.mode != "read", authorize=self.authorize
         ) as (conn, _):
             if isinstance(query, AttachmentPart):
-                return _Staged(received=stage_attachment(conn, query))
+                return AttachmentStaged(received=stage_attachment(conn, query))
             if query.mode == "discard":
                 discard_attachment(conn, query.id)
-                return _Discarded()
+                return AttachmentDiscarded()
             return read_attachment(conn, query)
 
     async def _send(

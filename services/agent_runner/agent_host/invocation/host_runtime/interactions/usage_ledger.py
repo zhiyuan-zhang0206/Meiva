@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -12,7 +11,11 @@ from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage
 
-from base.api_contracts.web.statistics import AgentCost, StatsWindowHours
+from base.api_contracts.web.statistics import (
+    AgentCost,
+    AgentInspectStatistics,
+    StatsWindowHours,
+)
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
@@ -542,7 +545,7 @@ class HostUsageLedgerService:
         *,
         hours: int | None,
         authorize: HostScopeCheck | None = None,
-    ) -> dict[str, object]:
+    ) -> AgentInspectStatistics:
         _ = self._lazy_backfill(agent, authorize=authorize)
         now = self.now()
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
@@ -552,13 +555,12 @@ class HostUsageLedgerService:
             created_at = earliest_activity_time(conn)
             cost, applied = query_usage_window(conn, now=now, hours=hours, created_at=created_at)
         alias = self.lookup_alias(agent) if self.lookup_alias is not None else None
-        return {
-            "agent": str(agent),
-            "agent_id": alias if alias is not None else 0,
-            "window_hours": hours,
-            "applied_window_hours": applied,
-            "cost": json.loads(cost.model_dump_json()),
-        }
+        return AgentInspectStatistics(
+            agent_id=alias if alias is not None else 0,
+            window_hours=None if hours is None else StatsWindowHours(hours),
+            applied_window_hours=applied,
+            cost=cost,
+        )
 
     def backfill_agent(self, agent: UUID, *, max_batches: int = 16) -> None:
         for _ in range(max_batches):
@@ -690,4 +692,4 @@ class HostUsageLedgerService:
             self.on_rows_indexed(agent, extracted)
 
 
-type ActivityReader = Callable[[UUID, int | None, HostScopeCheck | None], dict[str, object]]
+type ActivityReader = Callable[[UUID, int | None, HostScopeCheck | None], AgentInspectStatistics]

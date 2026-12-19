@@ -49,3 +49,71 @@ export const HARNESSES = [
 
 // meiva:link base/agents/inbox/attention/model.py
 export const ATTENTION_HEARTBEAT_MS = 300000;
+
+// meiva:link base/api_contracts/web/routes.py
+export const API = "/api";
+export const AUTH_LOGIN = "/api/auth/login";
+export const AUTH_CHECK = "/api/auth/check";
+export const AUTH_LOGOUT = "/api/auth/logout";
+export const AGENTS = "/api/agents";
+export const AGENT_HISTORY = "/api/agents/{agent}/history";
+export const AGENT_TIMELINE = "/api/agents/{agent}/timeline";
+export const AGENT_ACTIVITY = "/api/agents/{agent}/activity";
+export const AGENT_STREAM = "/api/agents/{agent}/stream";
+export const AGENT_WORKSPACE_DOCUMENT = "/api/agents/{agent}/workspace/{kind}";
+export const AGENT_QUESTIONS = "/api/agents/{agent}/questions";
+export const AGENT_QUESTION_ANSWERS = "/api/agents/{agent}/questions/answers";
+export const AGENT_STEPS = "/api/agents/{agent}/steps";
+export const AGENT_COMMANDS = "/api/agents/{agent}/commands";
+export const AGENT_FILES = "/api/agents/{agent}/files/{mode}";
+export const AGENT_ATTACHMENT_PARTS = "/api/agents/{agent}/attachments/{attachment}/parts";
+export const AGENT_ATTACHMENT = "/api/agents/{agent}/attachments/{attachment}";
+export const AGENT_ATTACHMENT_DISCARD = "/api/agents/{agent}/attachments/{attachment}/discard";
+export const AGENT_CANCEL = "/api/agents/{agent}/turns/{inbox_id}/cancel";
+export const AGENT_LABEL = "/api/agents/{agent}/label";
+export const AGENT_INBOX = "/api/agents/{agent}/inbox";
+export const AGENT_VIEW = "/api/agents/{agent}/view";
+export const COMMANDS = "/api/commands";
+export const CHAT_LIVE_AGENTS = "/api/chat/live/agents";
+export const NOTIFICATIONS = "/api/notifications";
+export const ATTENTION_FOCUS = "/api/attention/focus";
+export const STATUS_LIVE = "/api/status/live";
+export const STATUS_USAGE = "/api/status/usage";
+export const STATUS_BALANCES = "/api/status/balances";
+export const SCHEDULES = "/api/schedules";
+export const SCHEDULES_ITEM = "/api/schedules/item";
+export const SCHEDULES_START = "/api/schedules/start";
+export const SCHEDULES_STOP = "/api/schedules/stop";
+export const SCHEDULES_RUN_NOW = "/api/schedules/run-now";
+export const SCHEDULES_DELETE = "/api/schedules/delete";
+export const SCHEDULES_RUNS = "/api/schedules/runs";
+export const SCHEDULES_LOGS = "/api/schedules/logs";
+export const HEALTHZ = "/healthz";
+
+// meiva:link base/api_contracts/web/statistics.py
+export const STATS_WINDOW_HOURS = [
+  0,
+  1,
+  6,
+  24,
+  72,
+  168,
+  720,
+] as const;
+
+// meiva:link base/api_contracts/status.py
+export const HOST_USAGE_WINDOWS = [
+  0,
+  1,
+  6,
+  24,
+  72,
+  168,
+  720,
+] as const;
+
+// meiva:link base/api_contracts/idempotency.py
+export const USER_SEND_OPERATION_PREFIX = "node-send-v2:";
+
+// meiva:link base/agents/history/live_cursor.py
+export const LIVE_CURSOR_PATTERN = "^(?:seq1:(?:[1-9]|[1-9][0-9]{1}|[1-9][0-9]{2}|[1-9][0-9]{3}|[1-9][0-9]{4}|[1-9][0-9]{5}|[1-9][0-9]{6}|[1-9][0-9]{7}|[1-9][0-9]{8}|[1-9][0-9]{9}|[1-9][0-9]{10}|[1-9][0-9]{11}|[1-9][0-9]{12}|[1-9][0-9]{13}|[1-9][0-9]{14}|[1-9][0-9]{15}|[1-9][0-9]{16}|[1-9][0-9]{17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)|attached:[A-Za-z0-9_.-]{1,128}:(?::0:0:(?:0|[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15})|[^:]{1,128}:(?:[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15}):(?:0|[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15}):(?:0|[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15})))$";

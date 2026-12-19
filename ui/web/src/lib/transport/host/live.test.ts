@@ -4,6 +4,16 @@ import { describe, expect, it, vi } from "vitest";
 import type { HttpTransport } from "../transport";
 import { createHostApi } from "./api";
 import { isAgentStepsSnapshot } from "./live-steps-wire";
+import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
+import { readLiveWorkspaceDocument } from "./live-wire";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import {
+  validateAttachedSendReceipt, validateAttachmentWindow, validateCancelTurnReceipt,
+  validateChatViewReceipt, validateOpenQuestionsFeed, validateQuestionsChanged,
+  validateSendReceipt, validateWorkspaceDocumentResponse,
+} from "./wire-validators-generated.cjs";
 import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveInboxTurn, type LiveTurn } from "./live-wire";
 
 const readLiveRoster = (value: unknown) => readLiveRosterResult(value, ignore).agents;
@@ -130,9 +140,9 @@ describe("live Chat transport", () => {
       expect(current.reasoning_effort).toBe(effort ?? undefined);
     }
     for (const host_model of [{ model: "" }, { model: "current-model" }, { model: 5, reasoning_effort: null }]) {
-      const [current] = readLiveRoster({ agents: [{ ...row, host_model }] });
-      expect(current.llm_model).toBe(row.llm_model);
-      expect(current.reasoning_effort).toBe(row.reasoning_effort);
+      const report = vi.fn();
+      expect(readLiveRosterResult({ agents: [{ ...row, host_model }] }, report).agents).toEqual([]);
+      expect(report).toHaveBeenCalledWith(expect.stringContaining("malformed roster row"));
     }
   });
 
@@ -262,7 +272,7 @@ describe("live Chat transport", () => {
       if (path === rosterPath) return Promise.resolve(Response.json({ agents: [typed] }));
       if (path === `${base}/inbox`) {
         return Promise.resolve(Response.json({
-          agent: live.agent, operation_key: "node-send-v2:once", inbox_id: 37, inserted: true,
+          agent: live.agent, operation_key: "node-send-v2:once", digest: "fixture", inbox_operation_id: "fixture", inbox_id: 37, inserted: true,
         }));
       }
       if (path === `${base}/turns/37/cancel`) return Promise.resolve(Response.json({ ...turn, agent: live.agent, cancel_requested: true }));
@@ -291,6 +301,8 @@ describe("live Chat transport", () => {
       path === rosterPath ? { agents: [row] } : {
         agent: row.agent,
         operation_key: inboxReads++ === 0 ? "node-send-v2:combined" : "node-send-v2:queued",
+        digest: "fixture",
+        inbox_operation_id: "fixture",
         inbox_id: 37,
         inserted: true,
       },
@@ -329,7 +341,7 @@ describe("live Chat transport", () => {
       }
       const first = url.searchParams.get("offset") === "0";
       return Promise.resolve(Response.json({
-        content_base64: first ? "YQ==" : "Yg==", size: 2, content_type: "text/plain",
+        name: "draft.md", content_base64: first ? "YQ==" : "Yg==", size: 2, content_type: "text/plain",
         next_offset: first ? 1 : null, version,
       }));
     });
@@ -564,7 +576,7 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
     const found = [live, uuidOnly].find((row) => path === `/api/agents/${row.agent}/inbox`);
     if (!found) throw new Error("Unexpected route in live-only Chat.");
     return Promise.resolve(Response.json({
-      agent: found.agent, operation_key: key, inbox_id: 7, inserted: true,
+      agent: found.agent, operation_key: key, digest: "fixture", inbox_operation_id: "fixture", inbox_id: 7, inserted: true,
     }));
   });
   const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
@@ -777,4 +789,38 @@ it("gates live activity reads on capabilities.activity", async () => {
 
   await expect(client.activity(clusterRow, 24, signalled)).resolves.toEqual(stats);
   expect(fetch.mock.calls.filter(([path]) => path.includes("/activity"))).toHaveLength(1);
+});
+
+it("validates timeline cursors with the generated owner pattern", () => {
+  expect(readLiveTimeline({ entries: [turn], next_cursor: "seq1:37" }, null, ignore).next_cursor).toBe("seq1:37");
+  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "attached:bad" }, null, ignore)).toThrow("Invalid live Chat timeline");
+  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "attached:a:s:0:0:1" }, null, ignore)).toThrow("Invalid live Chat timeline");
+  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "seq1:9223372036854775808" }, null, ignore)).toThrow("Invalid live Chat timeline");
+});
+
+it("rejects the retired allow_other question flag through the feed validator", () => {
+  expect(() => readLiveQuestions({ open: [{
+    id: 1, title: "Ship?", content: null, created_at: "2026-12-16T00:00:00Z",
+    question: { type: "single_select", options: [{ id: "yes", label: "Yes" }], allow_other: true },
+  }] })).toThrow("Invalid live questions.");
+});
+
+
+it("consumes the shared wire fixture through the generated validators and owners", () => {
+  const cases = JSON.parse(readFileSync(resolve(process.cwd(), "../../base/api_contracts/tests/fixtures/web_wire_cases.json"), "utf8")) as {
+    open_questions_feed: unknown; questions_changed: unknown; send_receipt: unknown;
+    attached_send_receipt: unknown; cancel_turn_receipt: unknown; chat_view_receipt: unknown;
+    workspace_document: unknown; attachment_window: unknown;
+  };
+  expect(validateOpenQuestionsFeed(cases.open_questions_feed)).toBe(true);
+  expect(validateQuestionsChanged(cases.questions_changed)).toBe(true);
+  expect(validateSendReceipt(cases.send_receipt)).toBe(true);
+  expect(validateAttachedSendReceipt(cases.attached_send_receipt)).toBe(true);
+  expect(validateCancelTurnReceipt(cases.cancel_turn_receipt)).toBe(true);
+  expect(validateChatViewReceipt(cases.chat_view_receipt)).toBe(true);
+  expect(validateWorkspaceDocumentResponse(cases.workspace_document)).toBe(true);
+  expect(validateAttachmentWindow(cases.attachment_window)).toBe(true);
+  expect(readLiveQuestions(cases.open_questions_feed)).toHaveLength(1);
+  expect(readQuestionsChanged(cases.questions_changed)).toHaveLength(1);
+  expect(readLiveWorkspaceDocument(cases.workspace_document)).toEqual({ content: null, modified_at: null });
 });

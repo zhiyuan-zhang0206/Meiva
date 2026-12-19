@@ -14,7 +14,7 @@ import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import AttachedRunStatus, TimelineHead
+from base.api_contracts.live_chat import AttachedRunStatus, StepsUpdated, TimelineHead
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
@@ -226,6 +226,7 @@ def _sdk_test_bridge(
     aliases: LegacyAgentAliases,
     *,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
+    steps_notify: Callable[[UUID], None] | None = None,
     delivery: AgentMessageDelivery | None = None,
     births: ManagedBirthService | None = None,
 ) -> HostExternalMcpBridge:
@@ -251,6 +252,7 @@ def _sdk_test_bridge(
         birth_service=births,
         agent_calls=agent_calls,
         send_schedule_message=send_schedule_message,
+        steps_notify=steps_notify,
         projection=projection,
     )
 
@@ -735,6 +737,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
                 writes,
                 turns,
                 index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),)),
+                steps_notify=lambda a: watch.publish(a, StepsUpdated()),
             )
             bridge.notify = lambda a: watch.publish(a, TimelineHead())
             sdk.register_external_bridge(bridge)
@@ -750,7 +753,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
             with enabled.register(caller.pid):
                 assert await _request(caller, b"set_steps") == "1"
                 page = await asyncio.wait_for(listening, timeout=1)
-                assert page.events == (TimelineHead(),)
+                assert page.events == (StepsUpdated(),)
                 snap = steps.read(AGENT)
                 assert snap.goal == "Ship phase 1"
                 assert len(snap.steps) == 1

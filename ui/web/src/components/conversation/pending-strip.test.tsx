@@ -3,18 +3,17 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
 import { PendingStrip, userPending } from "./pending-strip";
-import type { PendingInbound, Quote } from "@/lib/contracts/types";
+import type { PendingChatMessage, Quote } from "@/lib/contracts/types";
 
 beforeAll(preloadChatMarkdown);
 afterEach(cleanup);
 
-function item(over: Partial<PendingInbound> & { id: number }): PendingInbound {
+function item(over: Partial<PendingChatMessage> & { id: number }): PendingChatMessage {
   return {
     source: "user",
     sender: "user",
     content: "hello",
     images: null,
-    created_at: "2026-05-28T00:00:00Z",
     ...over,
   };
 }
@@ -29,7 +28,7 @@ function quote(over: Partial<Quote> = {}): Quote {
   };
 }
 
-function mixedQueue(): PendingInbound[] {
+function mixedQueue(): PendingChatMessage[] {
   return [
     item({ id: 1, content: "check the logs" }),
     item({ id: 2, source: "agent:3", sender: "agent", content: "peer asks for a status" }),

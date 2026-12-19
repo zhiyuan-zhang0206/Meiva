@@ -17,7 +17,8 @@ from base.agents.to_user.host_workspace import (
     read_host_linked_file,
     read_host_workspace,
 )
-from base.agents.to_user.models import WorkspaceFileResponse
+from base.agents.to_user.models import WorkspaceDocumentResponse, WorkspaceFileResponse
+from base.api_contracts.web.receipts import AttachedSendReceipt
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 
 from ..capabilities.user.contracts import (
@@ -83,7 +84,9 @@ class UserFiles:
             return user_json(503, {"error": "workspace document is unavailable"})
         return user_json(
             200,
-            {"content": content, "modified_at": None if modified is None else modified.isoformat()},
+            WorkspaceDocumentResponse(content=content, modified_at=modified).model_dump(
+                mode="json"
+            ),
         )
 
     async def _workspace(self, raw: bytes) -> JSONAnswer:
@@ -186,13 +189,18 @@ class UserFiles:
         if isinstance(result, AttachedReceipt):
             if result.result.inserted and self.on_attachment_committed is not None:
                 self.on_attachment_committed()
+            receipt = user_receipt(result.result.receipt)
             return user_json(
                 200,
-                {
-                    **user_receipt(result.result.receipt).model_dump(mode="json"),
-                    "inserted": result.result.inserted,
-                    "attachment_payload": result.payload,
-                },
+                AttachedSendReceipt(
+                    agent=receipt.agent,
+                    operation_key=receipt.operation_key,
+                    digest=receipt.digest,
+                    inbox_id=receipt.inbox_id,
+                    inbox_operation_id=receipt.inbox_operation_id,
+                    inserted=result.result.inserted,
+                    attachment_payload=result.payload,
+                ).model_dump(mode="json"),
             )
         return 200, result.model_dump_json().encode(), "application/json"
 

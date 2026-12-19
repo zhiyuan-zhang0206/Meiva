@@ -1,11 +1,32 @@
-import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, ConversationAddress, CommandItem, HostQuoteInput, InboxDelivery, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import {
+  AGENT_ACTIVITY,
+  AGENT_ATTACHMENT,
+  AGENT_ATTACHMENT_DISCARD,
+  AGENT_ATTACHMENT_PARTS,
+  AGENT_CANCEL,
+  AGENT_COMMANDS,
+  AGENT_FILES,
+  AGENT_INBOX,
+  AGENT_QUESTION_ANSWERS,
+  AGENT_QUESTIONS,
+  AGENT_STEPS,
+  AGENT_STREAM,
+  AGENT_TIMELINE,
+  AGENT_VIEW,
+  AGENT_WORKSPACE_DOCUMENT,
+  CHAT_LIVE_AGENTS,
+  COMMANDS,
+  USER_SEND_OPERATION_PREFIX,
+} from "@/lib/contracts/constants-generated";
+import { isAgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AgentUuid, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
-import { record } from "./wire-values";
-import { readLiveQuestions } from "./live-question-wire";
+import { fillRoute, record } from "./wire-values";
+import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { parseAgentStepsSnapshot } from "./live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
-import { hostFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
+import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, workspaceFileBlob, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
+import { validateAgentInspectStatistics, validateCommandItem, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
   checkLiveSubmission,
   readLiveCancellation,
@@ -22,7 +43,7 @@ import { checkChatViewReceipt } from "./view-wire";
 export type { HostAttachmentUpload, HostWorkspace } from "./host-files";
 export type { LiveChatFrame } from "./live-stream";
 
-export const LIVE_ROSTER = "/api/chat/live/agents";
+export const LIVE_ROSTER = CHAT_LIVE_AGENTS;
 
 export const INBOX_REJECTED_BEFORE_ADMISSION = "rejected-before-admission";
 
@@ -50,9 +71,15 @@ function sameGrant(left: LiveChatAgent, right: LiveChatAgent): boolean {
     left.harness === right.harness && left.alias === right.alias;
 }
 
-function resource(row: LiveChatAgent, path: string, query = new URLSearchParams()): string {
+function resource(
+  row: LiveChatAgent,
+  template: string,
+  query = new URLSearchParams(),
+  params: Readonly<Record<string, string>> = {},
+): string {
+  const path = fillRoute(template, { agent: row.agent, ...params });
   const parameters = query.size === 0 ? "" : `?${query}`;
-  return `/api/agents/${row.agent}/${path}${parameters}`;
+  return `${path}${parameters}`;
 }
 
 function readLiveCommands(payload: unknown): CommandItem[] {
@@ -62,15 +89,8 @@ function readLiveCommands(payload: unknown): CommandItem[] {
   if (list === null) throw new ApiError(502, "Invalid command catalog.");
   const items: CommandItem[] = [];
   for (const entry of list) {
-    if (!record(entry) || typeof entry.name !== "string" ||
-        typeof entry.description !== "string" || typeof entry.instruction_hint !== "string") {
-      throw new ApiError(502, "Invalid command catalog entry.");
-    }
-    items.push({
-      name: entry.name,
-      description: entry.description,
-      instruction_hint: entry.instruction_hint,
-    });
+    if (!validateCommandItem(entry)) throw new ApiError(502, "Invalid command catalog entry.");
+    items.push(entry);
   }
   return items;
 }
@@ -98,10 +118,16 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
   function scopedFileRequest(row: LiveChatAgent, action: "workspace_files" | "attachments") {
     const session = authorize();
     requireGrant(row, action);
-    return async (path: string, signal?: AbortSignal, body?: unknown, query = new URLSearchParams()) => {
+    return async (
+      template: string,
+      signal?: AbortSignal,
+      body?: unknown,
+      query = new URLSearchParams(),
+      params: Readonly<Record<string, string>> = {},
+    ) => {
       requireScope(session, row);
       requireGrant(row, action);
-      const result = await request(resource(row, path, query), signal, body);
+      const result = await request(resource(row, template, query, params), signal, body);
       requireScope(session, row);
       requireGrant(row, action);
       return result;
@@ -112,32 +138,40 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     workspace(row: LiveChatAgent): HostWorkspace {
       return {
         list: async (path, signal) => readWorkspaceList(await scopedFileRequest(row, "workspace_files")(
-          "files/list", signal, undefined, new URLSearchParams(path ? { path } : {}),
+          AGENT_FILES, signal, undefined, new URLSearchParams(path ? { path } : {}), { mode: "list" },
         )),
         content: async (path, signal, sourceItemId, via) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
-          "files/content", signal, undefined, fileQuery(path, sourceItemId, via),
+          AGENT_FILES, signal, undefined, fileQuery(path, sourceItemId, via), { mode: "content" },
         ), sourceItemId !== undefined),
         file: (path, signal, sourceItemId, via) => {
           const scoped = scopedFileRequest(row, "workspace_files");
-          return hostFileBlob((offset, version) => {
+          return workspaceFileBlob((offset, version) => {
             const query = fileQuery(path, sourceItemId, via);
             query.set("offset", String(offset));
             if (version !== undefined) query.set("version", version);
-            return scoped("files/raw", signal, undefined, query);
+            return scoped(AGENT_FILES, signal, undefined, query, { mode: "raw" });
           });
         },
       };
     },
     attachmentUploads(row: LiveChatAgent, digest: Pick<SubtleCrypto, "digest">): HostAttachmentUpload {
       return {
-        stage: (file, progress, signal) => stageHostAttachment(scopedFileRequest(row, "attachments"), digest, file, progress, signal),
-        discard: async (id) => { await scopedFileRequest(row, "attachments")(`attachments/${encodeURIComponent(id)}/discard`, undefined, {}); },
+        stage: (file, progress, signal) => {
+          const scoped = scopedFileRequest(row, "attachments");
+          return stageHostAttachment(
+            (id, body, partSignal) => scoped(AGENT_ATTACHMENT_PARTS, partSignal, body, new URLSearchParams(), { attachment: encodeURIComponent(id) }),
+            digest, file, progress, signal,
+          );
+        },
+        discard: async (id) => {
+          await scopedFileRequest(row, "attachments")(AGENT_ATTACHMENT_DISCARD, undefined, {}, new URLSearchParams(), { attachment: encodeURIComponent(id) });
+        },
       };
     },
     readAttachment(row: LiveChatAgent, id: string, signal: AbortSignal) {
       const scoped = scopedFileRequest(row, "attachments");
-      return hostFileBlob((offset) => scoped(`attachments/${encodeURIComponent(id)}`, signal, undefined,
-        new URLSearchParams({ offset: String(offset) })));
+      return attachmentFileBlob((offset) => scoped(AGENT_ATTACHMENT, signal, undefined,
+        new URLSearchParams({ offset: String(offset) }), { attachment: encodeURIComponent(id) }));
     },
     hasIncompleteNodes(): boolean {
       try {
@@ -183,7 +217,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const query = new URLSearchParams({ order: "desc", limit: "32" });
       if (before !== null) query.set("before", before);
       if (prior !== undefined) query.set("before_prior_id", prior);
-      const payload = await request(resource(row, "timeline", query), signal);
+      const payload = await request(resource(row, AGENT_TIMELINE, query), signal);
       const signedIn = authorize();
       const current = signedIn.liveAgents.get(agent);
       if (signedIn !== session || !current || !sameGrant(current, row)) {
@@ -197,26 +231,26 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const query = new URLSearchParams({
         order: "desc", before_prior_id: before,
       });
-      const payload = await request(resource(row, "timeline", query), signal);
+      const payload = await request(resource(row, AGENT_TIMELINE, query), signal);
       requireScope(session, row);
       return readEarlierChatTimeline(payload, before, reportSkippedRow);
     },
     async questions(row: LiveChatAgent, signal: AbortSignal) {
       const session = authorize();
       requireScope(session, row);
-      const payload = await request(resource(row, "questions"), signal);
+      const payload = await request(resource(row, AGENT_QUESTIONS), signal);
       requireScope(session, row);
       return readLiveQuestions(payload);
     },
     async commands(signal?: AbortSignal): Promise<CommandItem[]> {
       authorize();
-      const payload = await request("/api/commands", signal);
+      const payload = await request(COMMANDS, signal);
       return readLiveCommands(payload);
     },
     async agentCommands(row: LiveChatAgent, signal?: AbortSignal): Promise<CommandItem[]> {
       const session = authorize();
       requireScope(session, row);
-      const payload = await request(resource(row, "commands"), signal);
+      const payload = await request(resource(row, AGENT_COMMANDS), signal);
       requireScope(session, row);
       return readLiveCommands(payload);
     },
@@ -224,7 +258,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const session = authorize();
       requireScope(session, row);
       try {
-        const payload = await request(resource(row, "steps"), signal);
+        const payload = await request(resource(row, AGENT_STEPS), signal);
         requireScope(session, row);
         return parseAgentStepsSnapshot(payload);
       } catch (error: unknown) {
@@ -238,17 +272,16 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async answerQuestions(row: LiveChatAgent, answers: AnswerQuestions, key: string) {
       const session = authorize();
       requireGrant(row, "submit");
-      const operationKey = `node-send-v2:${key}`;
-      const reply = await request(resource(row, "questions/answers"), undefined, {
+      const operationKey = `${USER_SEND_OPERATION_PREFIX}${key}`;
+      const reply = await request(resource(row, AGENT_QUESTION_ANSWERS), undefined, {
           operation_key: operationKey, answers,
       });
       requireScope(session, row);
       if (record(reply) && reply.code === "questions_changed") {
-        return { kind: "changed", open: readLiveQuestions(reply) } as const;
+        return { kind: "changed", open: readQuestionsChanged(reply) } as const;
       }
-      if (!record(reply) || reply.agent !== row.agent ||
-          reply.operation_key !== operationKey || typeof reply.inbox_id !== "number" ||
-          !Number.isSafeInteger(reply.inbox_id) || reply.inbox_id < 1) {
+      if (!validateQuestionAnswerReceipt(reply) || reply.agent !== row.agent ||
+          reply.operation_key !== operationKey) {
         throw new ApiError(502, "Invalid question response receipt.");
       }
       return { kind: "settled" } as const;
@@ -256,7 +289,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async workspaceDocument(row: LiveChatAgent, kind: LiveWorkspaceDocumentKind, signal: AbortSignal) {
       const session = authorize();
       requireScope(session, row);
-      const payload = await request(resource(row, `workspace/${kind}`), signal);
+      const payload = await request(resource(row, AGENT_WORKSPACE_DOCUMENT, new URLSearchParams(), { kind }), signal);
       requireScope(session, row);
       return readLiveWorkspaceDocument(payload);
     },
@@ -265,14 +298,17 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       requireGrant(row, "activity");
       const query = new URLSearchParams();
       if (hours !== null) query.set("hours", String(hours));
-      const payload = await request(resource(row, "activity", query), signal);
+      const payload = await request(resource(row, AGENT_ACTIVITY, query), signal);
       requireScope(session, row);
-      return parseLiveActivity(payload);
+      if (!validateAgentInspectStatistics(payload)) {
+        throw new ApiError(502, "Invalid agent activity statistics response.");
+      }
+      return payload;
     },
     async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) {
       const session = authorize();
       requireScope(session, row);
-      const url = resource(row, "stream");
+      const url = resource(row, AGENT_STREAM);
       await stream(url, signal, (frame) => {
         if (signal.aborted) return;
         requireScope(session, row);
@@ -286,7 +322,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         if (authorize() !== session) throw new ApiError(403, "The live Chat session changed.");
         const current = requireGrant(row, "submit");
         if (attachments.length > 0) requireGrant(row, "attachments");
-        const receipt = await request(resource(current, "inbox"), undefined, {
+        const receipt = await request(resource(current, AGENT_INBOX), undefined, {
           operation_key: operationKey, content, ...(delivery ? { delivery } : {}), ...(quote ? { quote } : {}), ...(attachments.length > 0 ? { attachment_ids: attachments } : {}),
         });
         return checkLiveSubmission(receipt, current, operationKey);
@@ -295,7 +331,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     async changeChatView(row: LiveChatAgent, change: LiveChatViewChange, key: string) {
       const session = authorize();
       const current = requireGrant(row, change.action);
-      const reply = await request(resource(current, "view"), undefined, {
+      const reply = await request(resource(current, AGENT_VIEW), undefined, {
         ...change, operation_key: key,
       });
       requireScope(session, row);
@@ -308,7 +344,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
           !Number.isSafeInteger(turn.inbox_id) || turn.inbox_id <= 0 || inbox !== String(turn.inbox_id)) {
         throw new ApiError(409, "The live turn cannot be stopped.");
       }
-      const reply = await request(resource(current, `turns/${inbox}/cancel`), undefined, {});
+      const reply = await request(resource(current, AGENT_CANCEL, new URLSearchParams(), { inbox_id: inbox }), undefined, {});
       return readLiveCancellation(reply, current, inbox);
     },
   };
@@ -321,76 +357,15 @@ function fileQuery(path: string, sourceItemId?: string, via?: readonly string[])
   return query;
 }
 
-function nonNegativeInt(value: unknown): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-function nonNegativeNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-function windowHours(value: unknown): AgentInspectStatistics["window_hours"] | undefined {
-  if (value === null || value === undefined) return null;
-  if (value === 0 || value === 1 || value === 6 || value === 24 || value === 72 || value === 168 || value === 720) {
-    return value;
-  }
-  return undefined;
-}
-
-function parseLiveActivity(payload: unknown): AgentInspectStatistics {
-  if (!record(payload) || !record(payload.cost)) {
-    throw new ApiError(502, "Invalid agent activity statistics response.");
-  }
-  const c = payload.cost;
-  const agentId = nonNegativeInt(payload.agent_id);
-  const reqWindow = windowHours(payload.window_hours);
-  const applied = payload.applied_window_hours === null || payload.applied_window_hours === undefined
-    ? null
-    : nonNegativeInt(payload.applied_window_hours);
-  const costUsd = nonNegativeNumber(c.cost_usd);
-  const costApi = nonNegativeNumber(c.cost_usd_api);
-  const costSub = nonNegativeNumber(c.cost_usd_subscription);
-  const unpriced = nonNegativeInt(c.unpriced_calls);
-  const unpricedApi = nonNegativeInt(c.unpriced_calls_api);
-  const unpricedSub = nonNegativeInt(c.unpriced_calls_subscription);
-  const llmCalls = nonNegativeInt(c.llm_calls);
-  const incomplete = c.incomplete_usage_reports === undefined ? 0 : nonNegativeInt(c.incomplete_usage_reports);
-  const tokensIn = nonNegativeInt(c.tokens_in);
-  const tokensOut = nonNegativeInt(c.tokens_out);
-  const tokensCached = nonNegativeInt(c.tokens_cached);
-  const tokensReasoning = nonNegativeInt(c.tokens_reasoning);
-  const cacheHit = c.cache_hit_pct === null ? null : nonNegativeNumber(c.cache_hit_pct);
-  if (
-    agentId === null || reqWindow === undefined ||
-    (payload.applied_window_hours != null && applied === null) ||
-    costUsd === null || costApi === null || costSub === null ||
-    unpriced === null || unpricedApi === null || unpricedSub === null ||
-    llmCalls === null || incomplete === null ||
-    tokensIn === null || tokensOut === null || tokensCached === null || tokensReasoning === null ||
-    (c.cache_hit_pct !== null && cacheHit === null)
-  ) {
-    throw new ApiError(502, "Invalid agent activity statistics response.");
-  }
-  return {
-    agent_id: agentId,
-    window_hours: reqWindow,
-    applied_window_hours: applied,
-    cost: {
-      cost_usd: costUsd,
-      cost_usd_api: costApi,
-      cost_usd_subscription: costSub,
-      unpriced_calls: unpriced,
-      unpriced_calls_api: unpricedApi,
-      unpriced_calls_subscription: unpricedSub,
-      llm_calls: llmCalls,
-      incomplete_usage_reports: incomplete,
-      tokens_in: tokensIn,
-      tokens_out: tokensOut,
-      tokens_cached: tokensCached,
-      tokens_reasoning: tokensReasoning,
-      cache_hit_pct: cacheHit,
-    },
-  };
-}
-
 export type LiveChatClient = ReturnType<typeof createLiveChatClient>;
+
+export function isChatQuote(value: unknown): value is ChatQuote {
+  if (validateQuote(value)) return true;
+  if (!record(value)) return false;
+  if (!("source_agent_id" in value) || !isAgentUuid(value.source_agent_id)) return false;
+  if (!("source_role" in value) || (value.source_role !== "user" && value.source_role !== "assistant")) return false;
+  return "source_item_id" in value && typeof value.source_item_id === "string" &&
+    "author" in value && typeof value.author === "string" &&
+    "text" in value && typeof value.text === "string" && value.text.trim().length > 0 &&
+    Array.from(value.text).length <= 4000;
+}

@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_roster import AgentRosterEnvelope, read_roster_rows
+from base.api_contracts.web.receipts import SendReceipt
 from base.host.boundary.options import options
 from base.host.host_bootstrap import (
     DEFAULT_HOST_PORT,
@@ -33,7 +34,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.
     RUNTIME_CONFIGURE_PATH,
     LabelBody,
     LabelResult,
-    SendReceipt,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_json import host_json_document
 from services.agent_runner.host_deploy import DEFAULT_BROWSER_PORT, LocalDeployConfig

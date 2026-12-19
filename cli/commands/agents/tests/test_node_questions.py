@@ -5,6 +5,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from cli.commands.agents.node_questions import (
     AnswerOptions,
@@ -88,7 +89,7 @@ def test_questions_print_each_open_question_with_how_to_reply(
     assert "Reply with your answer." in out
 
 
-def test_questions_accept_a_legacy_allow_other_choice(
+def test_questions_reject_a_legacy_allow_other_choice(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     legacy = {
@@ -111,8 +112,8 @@ def test_questions_accept_a_legacy_allow_other_choice(
         return httpx.Response(200, json=legacy)
 
     client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
-    print_questions(client, QuestionsOptions(agent_id=42))
-    assert "1. Yes" in capsys.readouterr().out
+    with pytest.raises(ValidationError):
+        print_questions(client, QuestionsOptions(agent_id=42))
 
 
 def test_answer_posts_the_open_set_it_read_with_one_outcome_each() -> None:

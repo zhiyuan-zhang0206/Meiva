@@ -28,6 +28,7 @@ from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import ConfirmedSeq, Seq
+from base.api_contracts.web.receipts import Receipt, SendReceipt
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.lm.effort import EFFORT_VOCAB
 
@@ -155,11 +156,6 @@ class UserAnswerQuestions(UserAgentTarget):
     answers: AnswerQuestions
 
 
-class QuestionAnswerReceipt(UserAgentTarget):
-    operation_key: str
-    inbox_id: InboxID
-
-
 class UserReadTurn(UserAgentTarget):
     inbox_id: InboxID
 
@@ -218,18 +214,6 @@ type JSONAnswer = tuple[int, bytes, str]
 
 def user_json(status: int, response: dict[str, object]) -> JSONAnswer:
     return status, json.dumps(response).encode(), "application/json"
-
-
-class Receipt(StrictJSON):
-    agent: UUID
-    operation_key: str
-    digest: str
-    inbox_id: InboxID
-    inbox_operation_id: str
-
-
-class SendReceipt(Receipt):
-    inserted: bool
 
 
 def user_receipt(receipt: DeliveryReceipt) -> Receipt:

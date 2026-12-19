@@ -23,6 +23,29 @@ _DECIMAL = re.compile(r"^(0|[1-9][0-9]*)$")
 _HEX = re.compile(r"^(0|[1-9a-f][0-9a-f]*)$")
 _BINDING = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 
+# One ECMA-262 regex for both cursor formats; the JSON Schema validator and the Python
+# decoder below share this shape. Numeric range checks stay in the decoder too.
+_SEQ_DECIMAL = (
+    r"(?:[1-9]|[1-9][0-9]{1}|[1-9][0-9]{2}|[1-9][0-9]{3}|[1-9][0-9]{4}|"
+    r"[1-9][0-9]{5}|[1-9][0-9]{6}|[1-9][0-9]{7}|[1-9][0-9]{8}|[1-9][0-9]{9}|"
+    r"[1-9][0-9]{10}|[1-9][0-9]{11}|[1-9][0-9]{12}|[1-9][0-9]{13}|"
+    r"[1-9][0-9]{14}|[1-9][0-9]{15}|[1-9][0-9]{16}|[1-9][0-9]{17}|"
+    r"[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|"
+    r"9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|"
+    r"92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|"
+    r"92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|"
+    r"9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|"
+    r"922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|"
+    r"922337203685477580[0-6]|9223372036854775807)"
+)
+_HEX_VALUE = r"(?:0|[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15})"
+_HEX_POSITIVE = r"(?:[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15})"
+LIVE_CURSOR_PATTERN = (
+    rf"^(?:seq1:{_SEQ_DECIMAL}|"
+    rf"attached:[A-Za-z0-9_.-]{{1,128}}:"
+    rf"(?::0:0:{_HEX_VALUE}|[^:]{{1,128}}:{_HEX_POSITIVE}:{_HEX_VALUE}:{_HEX_VALUE}))$"
+)
+
 
 def _bounded(value: int, *, name: str, minimum: int) -> int:
     if type(value) is not int or not minimum <= value <= MAX_SEQ:
@@ -131,6 +154,6 @@ def validate_timeline_cursor(value: str) -> str:
 
 LiveCursor = Annotated[
     str,
-    Field(min_length=1, max_length=MAX_TIMELINE_CURSOR_LENGTH),
+    Field(min_length=1, max_length=MAX_TIMELINE_CURSOR_LENGTH, pattern=LIVE_CURSOR_PATTERN),
     AfterValidator(validate_timeline_cursor),
 ]

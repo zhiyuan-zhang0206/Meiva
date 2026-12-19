@@ -3,6 +3,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from base.api_contracts.status import (
+    HOST_USAGE_WINDOWS,
     HostUsageRequest,
     LiveHostStatus,
     LiveHostUsage,
@@ -17,6 +18,7 @@ from base.api_contracts.status import (
 from base.api_contracts.status import (
     NodeServiceState as ReadState,
 )
+from base.api_contracts.web.routes import STATUS_BALANCES, STATUS_LIVE, STATUS_USAGE
 from base.api_contracts.web.user_capability import HostLocalAction
 
 __all__ = ["NodeStatusSnapshot", "ReadState", "ServiceName", "live_node_status_router"]
@@ -24,15 +26,16 @@ __all__ = ["NodeStatusSnapshot", "ReadState", "ServiceName", "live_node_status_r
 # The gateway edge for host status, usage and balances: the host capability table owns the
 # user bindings; this router authenticates the user session and shapes the public rows.
 _NO_CACHE = {"Cache-Control": "no-store"}
+_USAGE_WINDOWS = frozenset(str(hours) for hours in HOST_USAGE_WINDOWS)
 
 
 def live_node_status_router(
     authenticate: Callable[..., Awaitable[None] | None],
     call_host: Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/status", dependencies=[Depends(authenticate)])
+    router = APIRouter(dependencies=[Depends(authenticate)])
 
-    @router.get("/live")
+    @router.get(STATUS_LIVE)
     async def status(request: Request) -> Response:
         if request.query_params:
             raise HTTPException(400, "Live Node Status takes no parameters", headers=_NO_CACHE)
@@ -47,13 +50,13 @@ def live_node_status_router(
             ) from None
         return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
 
-    @router.get("/usage")
+    @router.get(STATUS_USAGE)
     async def usage(request: Request) -> Response:
         pairs = request.query_params.multi_items()
         if len(pairs) != 1 or pairs[0][0] != "hours":
             raise HTTPException(400, "An Agent Host usage window is required", headers=_NO_CACHE)
         raw = pairs[0][1]
-        if raw not in {"0", "1", "6", "24", "72", "168", "720"}:
+        if raw not in _USAGE_WINDOWS:
             raise HTTPException(400, "Invalid Agent Host usage window", headers=_NO_CACHE)
         query = HostUsageRequest.model_validate({"hours": int(raw)})
         reply = await call_host("usage", {"hours": query.hours})
@@ -71,7 +74,7 @@ def live_node_status_router(
             )
         return Response(result.model_dump_json(), media_type="application/json", headers=_NO_CACHE)
 
-    @router.get("/balances")
+    @router.get(STATUS_BALANCES)
     async def balances(request: Request) -> Response:
         if request.query_params:
             raise HTTPException(400, "Subscription balances take no parameters", headers=_NO_CACHE)

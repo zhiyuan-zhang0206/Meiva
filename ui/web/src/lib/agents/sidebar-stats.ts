@@ -1,11 +1,12 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import type { LiveHostUsage } from "../contracts/types";
+import { STATS_WINDOW_HOURS } from "../contracts/constants-generated";
+import type { LiveHostUsage, StatsWindowHours } from "../contracts/types";
 import { useApi } from "../transport/transport-context";
 
-export const STATS_WINDOWS = [0, 1, 6, 24, 72, 168, 720] as const;
-export type StatsWindowHours = (typeof STATS_WINDOWS)[number];
+export const STATS_WINDOWS = STATS_WINDOW_HOURS;
+export type { StatsWindowHours };
 export const STATS_WINDOW_LABELS: Record<StatsWindowHours, string> = {
   0: "5m",
   1: "1h",

@@ -15,7 +15,7 @@ import pytest
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
+from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
@@ -464,7 +464,7 @@ async def test_ordinary_turn_persists_no_skill_or_visibility_metadata(tmp_path: 
         InboundRequest(
             AGENT,
             OriginPrincipal("user:fixture"),
-            OperationKey(f"{NODE_SEND_OPERATION_PREFIX}0190a000-0000-44dc-8dae-a7cc4ecd6397"),
+            OperationKey(f"{USER_SEND_OPERATION_PREFIX}0190a000-0000-44dc-8dae-a7cc4ecd6397"),
             "chat",
             "A human input",
         )

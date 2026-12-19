@@ -11,7 +11,7 @@ from threading import Lock
 from uuid import UUID
 
 from base.agents.inbox.host_write import NotCurrentHostError
-from base.api_contracts.web.schedules import ScheduleLogsView, ScheduleRunView
+from base.api_contracts.web.schedules import ScheduleDeleteReply, ScheduleLogsView, ScheduleRunView
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from .contracts import (
@@ -380,7 +380,7 @@ class HostSchedulesService:
             return json_reply(200, await asyncio.to_thread(self._entry, scope, target.id))
         if action == "delete":
             await asyncio.to_thread(self.engine.delete, scope, target.id)
-            return json_reply(200, {"status": "deleted"})
+            return json_reply(200, ScheduleDeleteReply().model_dump(mode="json"))
         if action == "runs":
             return (
                 200,

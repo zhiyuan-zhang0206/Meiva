@@ -2,19 +2,19 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import type { QuestionItem } from "@/lib/contracts/types";
+import type { PendingQuestion } from "@/lib/contracts/types";
 import { QUESTION_REGION_MAX_HEIGHT_CLASS } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 import { renderWithProviders } from "@/test-support/render";
 import { QuestionPanel } from "./pending-questions";
 
-function PendingQuestions(props: { agentId: number; questions: QuestionItem[]; failed: boolean; maxWidthCss?: string }) {
+function PendingQuestions(props: { agentId: number; questions: PendingQuestion[]; failed: boolean; maxWidthCss?: string }) {
   return <QuestionPanel {...props} answer={() => Promise.resolve({ kind: "settled" as const })} onSettled={() => undefined} onChanged={() => undefined} />;
 }
 
-const questions: QuestionItem[] = [1, 2].map((id) => ({
-  id, agent_id: 7, agent_label: null, title: `Question ${id}`, content: null,
-  created_at: new Date(2026, 10, 7, 13, id * 5).toISOString(), resolved_at: null,
+const questions: PendingQuestion[] = [1, 2].map((id) => ({
+  id, title: `Question ${id}`, content: null,
+  created_at: new Date(2026, 10, 7, 13, id * 5).toISOString(),
   question: { type: "text", note_suggestion: `Suggested answer ${id}` },
 }));
 

@@ -99,6 +99,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     memory_semantic: SemanticMemory | None = None
     send_schedule_message: Callable[[UUID, str, str], None] | None = None
     notify: Callable[[UUID], None] | None = None
+    steps_notify: Callable[[UUID], None] | None = None
     lifecycle: LifecycleAccess = field(default_factory=LifecycleAccess)
     user: UserAccess = field(default_factory=UserAccess)
     capabilities: HostCapabilityService = field(init=False)
@@ -127,7 +128,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             writes=self.writes,
             inbox=self._mailbox(),
             questions=HostQuestions(self.writes, self.clock),
-            steps=HostSteps(self.writes, self.clock),
+            steps=HostSteps(self.writes, self.clock, self.steps_notify),
             client_claim=client_claim,
             seed_sync_state=self.seed_sync_state,
             publish_reply=self._publish_agent_reply,
@@ -262,6 +263,7 @@ def build_external_mcp_router(
     memory_search_uri: str | None = None,
     memory_semantic: SemanticMemory | None = None,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
+    steps_notify: Callable[[UUID], None] | None = None,
     hub: EventHub | None = None,
     client_inbox: ClientInbox | None = None,
     attached_status: AttachedRunStatusReader,
@@ -299,6 +301,7 @@ def build_external_mcp_router(
         memory_semantic=memory_semantic,
         attached_run_status=attached_status,
         send_schedule_message=send_schedule_message,
+        steps_notify=steps_notify,
         lifecycle=LifecycleAccess() if lifecycle is None else lifecycle,
         user=UserAccess() if user is None else user,
     )

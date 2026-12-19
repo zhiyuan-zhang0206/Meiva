@@ -1,0 +1,93 @@
+# meiva:note
+# The browser HTTP route vocabulary: path templates and methods owned once here. The FastAPI
+# routers import these constants, the frontend receives the same paths through
+# `dump_frontend_constants.py`, and the route-inventory test compares the mounted app to
+# `BROWSER_ROUTES` in both directions.
+# meiva:link docs/conventions/architecture/wire-contracts.md
+
+from __future__ import annotations
+
+API = "/api"
+
+AUTH_LOGIN = f"{API}/auth/login"
+AUTH_CHECK = f"{API}/auth/check"
+AUTH_LOGOUT = f"{API}/auth/logout"
+
+AGENTS = f"{API}/agents"
+AGENT_HISTORY = f"{AGENTS}/{{agent}}/history"
+AGENT_TIMELINE = f"{AGENTS}/{{agent}}/timeline"
+AGENT_ACTIVITY = f"{AGENTS}/{{agent}}/activity"
+AGENT_STREAM = f"{AGENTS}/{{agent}}/stream"
+AGENT_WORKSPACE_DOCUMENT = f"{AGENTS}/{{agent}}/workspace/{{kind}}"
+AGENT_QUESTIONS = f"{AGENTS}/{{agent}}/questions"
+AGENT_QUESTION_ANSWERS = f"{AGENTS}/{{agent}}/questions/answers"
+AGENT_STEPS = f"{AGENTS}/{{agent}}/steps"
+AGENT_COMMANDS = f"{AGENTS}/{{agent}}/commands"
+AGENT_FILES = f"{AGENTS}/{{agent}}/files/{{mode}}"
+AGENT_ATTACHMENT_PARTS = f"{AGENTS}/{{agent}}/attachments/{{attachment}}/parts"
+AGENT_ATTACHMENT = f"{AGENTS}/{{agent}}/attachments/{{attachment}}"
+AGENT_ATTACHMENT_DISCARD = f"{AGENTS}/{{agent}}/attachments/{{attachment}}/discard"
+AGENT_CANCEL = f"{AGENTS}/{{agent}}/turns/{{inbox_id}}/cancel"
+AGENT_LABEL = f"{AGENTS}/{{agent}}/label"
+AGENT_INBOX = f"{AGENTS}/{{agent}}/inbox"
+AGENT_VIEW = f"{AGENTS}/{{agent}}/view"
+
+COMMANDS = f"{API}/commands"
+CHAT_LIVE_AGENTS = f"{API}/chat/live/agents"
+NOTIFICATIONS = f"{API}/notifications"
+ATTENTION_FOCUS = f"{API}/attention/focus"
+
+STATUS_LIVE = f"{API}/status/live"
+STATUS_USAGE = f"{API}/status/usage"
+STATUS_BALANCES = f"{API}/status/balances"
+
+SCHEDULES = f"{API}/schedules"
+SCHEDULES_ITEM = f"{SCHEDULES}/item"
+SCHEDULES_START = f"{SCHEDULES}/start"
+SCHEDULES_STOP = f"{SCHEDULES}/stop"
+SCHEDULES_RUN_NOW = f"{SCHEDULES}/run-now"
+SCHEDULES_DELETE = f"{SCHEDULES}/delete"
+SCHEDULES_RUNS = f"{SCHEDULES}/runs"
+SCHEDULES_LOGS = f"{SCHEDULES}/logs"
+
+HEALTHZ = "/healthz"
+
+BROWSER_ROUTES: tuple[tuple[str, str], ...] = (
+    ("POST", AUTH_LOGIN),
+    ("GET", AUTH_CHECK),
+    ("POST", AUTH_LOGOUT),
+    ("GET", AGENTS),
+    ("GET", AGENT_HISTORY),
+    ("GET", AGENT_TIMELINE),
+    ("GET", AGENT_ACTIVITY),
+    ("GET", AGENT_STREAM),
+    ("GET", AGENT_WORKSPACE_DOCUMENT),
+    ("GET", AGENT_QUESTIONS),
+    ("POST", AGENT_QUESTION_ANSWERS),
+    ("GET", AGENT_STEPS),
+    ("GET", AGENT_COMMANDS),
+    ("GET", AGENT_FILES),
+    ("POST", AGENT_ATTACHMENT_PARTS),
+    ("GET", AGENT_ATTACHMENT),
+    ("POST", AGENT_ATTACHMENT_DISCARD),
+    ("POST", AGENT_CANCEL),
+    ("POST", AGENT_LABEL),
+    ("POST", AGENT_INBOX),
+    ("POST", AGENT_VIEW),
+    ("GET", COMMANDS),
+    ("GET", CHAT_LIVE_AGENTS),
+    ("GET", NOTIFICATIONS),
+    ("POST", ATTENTION_FOCUS),
+    ("GET", STATUS_LIVE),
+    ("GET", STATUS_USAGE),
+    ("GET", STATUS_BALANCES),
+    ("GET", SCHEDULES),
+    ("GET", SCHEDULES_ITEM),
+    ("POST", SCHEDULES_START),
+    ("POST", SCHEDULES_STOP),
+    ("POST", SCHEDULES_RUN_NOW),
+    ("POST", SCHEDULES_DELETE),
+    ("GET", SCHEDULES_RUNS),
+    ("GET", SCHEDULES_LOGS),
+    ("GET", HEALTHZ),
+)

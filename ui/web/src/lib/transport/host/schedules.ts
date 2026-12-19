@@ -1,5 +1,14 @@
+import {
+  SCHEDULES,
+  SCHEDULES_DELETE,
+  SCHEDULES_ITEM,
+  SCHEDULES_LOGS,
+  SCHEDULES_RUN_NOW,
+  SCHEDULES_RUNS,
+  SCHEDULES_START,
+  SCHEDULES_STOP,
+} from "@/lib/contracts/constants-generated";
 import type {
-  NodeScheduleScope,
   NodeScheduleScopeIssue,
   NodeSchedulesSnapshot,
   NodeScheduleTarget,
@@ -8,8 +17,14 @@ import type {
   ScheduleSummary,
 } from "../../contracts/types";
 import { ApiError } from "../api-error";
-
-const SCHEDULES = "/api/schedules";
+import {
+  validateHostScheduleEntry,
+  validateHostScheduleScopeIssue,
+  validateHostSchedulesSnapshot,
+  validateScheduleDeleteReply,
+  validateScheduleLogsView,
+  validateScheduleRunView,
+} from "./wire-validators-generated.cjs";
 
 export interface NodeSchedulesClient {
   list(signal?: AbortSignal): Promise<NodeSchedulesSnapshot>;
@@ -17,7 +32,7 @@ export interface NodeSchedulesClient {
   start(target: NodeScheduleTarget): Promise<ScheduleSummary>;
   stop(target: NodeScheduleTarget): Promise<ScheduleSummary>;
   runNow(target: NodeScheduleTarget): Promise<ScheduleSummary>;
-  delete(target: NodeScheduleTarget): Promise<{ status: string }>;
+  delete(target: NodeScheduleTarget): Promise<{ status: "deleted" }>;
   runs(target: NodeScheduleTarget, limit?: number, signal?: AbortSignal): Promise<ScheduleRunView[]>;
   logs(target: NodeScheduleTarget, lines?: number, signal?: AbortSignal): Promise<ScheduleLogsView>;
 }
@@ -26,177 +41,46 @@ function invalid(): never {
   throw new ApiError(502, "The node returned invalid Schedules data.");
 }
 
-function asObject(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return invalid();
-  return Object.fromEntries(Object.entries(value));
-}
-
-function asString(value: unknown): string {
-  return typeof value === "string" ? value : invalid();
-}
-
-function asNullableString(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  return asString(value);
-}
-
-function asInt(value: unknown): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return invalid();
+function readEntry(value: unknown): ScheduleSummary {
+  if (!validateHostScheduleEntry(value) || value.id < 1) return invalid();
   return value;
-}
-
-function asNullableInt(value: unknown): number | null {
-  if (value === null || value === undefined) return null;
-  return asInt(value);
-}
-
-function asBool(value: unknown): boolean {
-  return typeof value === "boolean" ? value : invalid();
-}
-
-function asInstant(value: unknown): string {
-  if (
-    typeof value !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
-    !Number.isFinite(Date.parse(value))
-  ) {
-    return invalid();
-  }
-  return value;
-}
-
-function asNullableInstant(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  return asInstant(value);
-}
-
-function asScope(value: unknown): NodeScheduleScope {
-  if (value === "machine" || value === "local_agent") return value;
-  return invalid();
-}
-
-function asAction(value: unknown): ScheduleSummary["action"] {
-  if (value === "message" || value === "script") return value;
-  return invalid();
-}
-
-function asTrigger(value: unknown): ScheduleSummary["trigger_kind"] {
-  if (value === "at" || value === "cron" || value === "every") return value;
-  return invalid();
-}
-
-function readEntry(value: unknown, fallbackObservedAt?: string): ScheduleSummary {
-  const row = asObject(value);
-  const id = asInt(row.id);
-  if (id < 1) return invalid();
-  const host = asString(row.host);
-  const scope = asScope(row.scope);
-  const scopeAgent = asNullableString(row.scope_agent);
-  if ((scope === "local_agent") !== (scopeAgent !== null)) return invalid();
-  const scheduleKey = asString(row.schedule_key);
-  if (!scheduleKey) return invalid();
-  const created = row.created_at === null || row.created_at === undefined
-    ? (fallbackObservedAt ?? "1970-01-01T00:00:00Z")
-    : asInstant(row.created_at);
-  const updated = row.updated_at === null || row.updated_at === undefined
-    ? (fallbackObservedAt ?? "1970-01-01T00:00:00Z")
-    : asInstant(row.updated_at);
-  return {
-    id,
-    schedule_key: scheduleKey,
-    host,
-    scope,
-    scope_agent: scopeAgent,
-    name: asString(row.name),
-    description: asNullableString(row.description),
-    action: asAction(row.action),
-    enabled: asBool(row.enabled),
-    status: asString(row.status),
-    last_error: asNullableString(row.last_error),
-    created_at: created,
-    updated_at: updated,
-    agent_id: asNullableInt(row.agent_id),
-    created_by_agent_id: asNullableInt(row.created_by_agent_id),
-    trigger_kind: asTrigger(row.trigger_kind),
-    run_at: asNullableInstant(row.run_at),
-    cron_expr: asNullableString(row.cron_expr),
-    interval_seconds: asNullableInt(row.interval_seconds),
-    timezone: asString(row.timezone),
-    timeout_seconds: asInt(row.timeout_seconds),
-    next_launch_at: asNullableInstant(row.next_launch_at),
-  };
 }
 
 function readScopeIssue(value: unknown): NodeScheduleScopeIssue {
-  const row = asObject(value);
-  const reason = asString(row.reason);
-  if (!reason.trim()) return invalid();
-  return {
-    host: asString(row.host),
-    scope: asScope(row.scope),
-    scope_agent: asNullableString(row.scope_agent),
-    agent_id: asNullableInt(row.agent_id),
-    reason,
-  };
+  if (!validateHostScheduleScopeIssue(value) || !value.reason.trim()) return invalid();
+  return value;
 }
 
 export function readNodeSchedulesSnapshot(value: unknown): NodeSchedulesSnapshot {
-  const data = asObject(value);
-  const observedAt = asInstant(data.observed_at);
-  if (
-    !Array.isArray(data.schedules) ||
-    !Array.isArray(data.unavailable_nodes) ||
-    !Array.isArray(data.unavailable_scopes)
-  ) {
-    return invalid();
-  }
-  const schedules = data.schedules.map((entry) => readEntry(entry, observedAt));
+  if (!validateHostSchedulesSnapshot(value)) return invalid();
+  const schedules = value.schedules.map(readEntry);
   if (new Set(schedules.map((entry) => entry.schedule_key)).size !== schedules.length) return invalid();
-  const unavailableNodes = data.unavailable_nodes.map((node: unknown) => {
-    const text = asString(node);
-    if (!text.trim()) return invalid();
-    return text;
+  const unavailableNodes = (value.unavailable_nodes ?? []).map((node) => {
+    if (typeof node !== "string" || !node.trim()) return invalid();
+    return node;
   });
   if (new Set(unavailableNodes).size !== unavailableNodes.length) return invalid();
-  const unavailableScopes = data.unavailable_scopes.map(readScopeIssue);
   return {
-    observed_at: observedAt,
+    observed_at: value.observed_at,
     schedules,
     unavailable_nodes: unavailableNodes,
-    unavailable_scopes: unavailableScopes,
+    unavailable_scopes: (value.unavailable_scopes ?? []).map(readScopeIssue),
   };
 }
 
 function readRuns(value: unknown): ScheduleRunView[] {
-  if (!Array.isArray(value)) return invalid();
-  return value.map((item) => {
-    const row = asObject(item);
-    const id = asInt(row.id);
-    if (id < 1) return invalid();
-    if (row.ok !== null && typeof row.ok !== "boolean") return invalid();
-    return {
-      id,
-      ran_at: asInstant(row.ran_at),
-      ok: row.ok,
-      agent_id: asNullableInt(row.agent_id),
-      note: asNullableString(row.note),
-      scheduled_for: asNullableInstant(row.scheduled_for),
-    };
-  });
+  if (!Array.isArray(value) || !value.every(validateScheduleRunView)) return invalid();
+  return value;
 }
 
 function readLogs(value: unknown): ScheduleLogsView {
-  const row = asObject(value);
-  if (!Array.isArray(row.lines)) return invalid();
-  return {
-    source: asString(row.source),
-    lines: row.lines.map(asString),
-  };
+  if (!validateScheduleLogsView(value)) return invalid();
+  return value;
 }
 
-function readDeleteReply(value: unknown): { status: string } {
-  const row = asObject(value);
-  return { status: asString(row.status) };
+function readDeleteReply(value: unknown): { status: "deleted" } {
+  if (!validateScheduleDeleteReply(value)) return invalid();
+  return { status: value.status };
 }
 
 function targetQuery(
@@ -232,27 +116,27 @@ export function createNodeSchedulesClient(requestLive: RequestLive): NodeSchedul
       return readNodeSchedulesSnapshot(await requestLive(SCHEDULES, signal));
     },
     async get(target, signal) {
-      return readEntry(await requestLive(`${SCHEDULES}/item?${targetQuery(target)}`, signal));
+      return readEntry(await requestLive(`${SCHEDULES_ITEM}?${targetQuery(target)}`, signal));
     },
     async start(target) {
-      return readEntry(await requestLive(`${SCHEDULES}/start`, undefined, targetBody(target)));
+      return readEntry(await requestLive(SCHEDULES_START, undefined, targetBody(target)));
     },
     async stop(target) {
-      return readEntry(await requestLive(`${SCHEDULES}/stop`, undefined, targetBody(target)));
+      return readEntry(await requestLive(SCHEDULES_STOP, undefined, targetBody(target)));
     },
     async runNow(target) {
-      return readEntry(await requestLive(`${SCHEDULES}/run-now`, undefined, targetBody(target)));
+      return readEntry(await requestLive(SCHEDULES_RUN_NOW, undefined, targetBody(target)));
     },
     async delete(target) {
-      return readDeleteReply(await requestLive(`${SCHEDULES}/delete`, undefined, targetBody(target)));
+      return readDeleteReply(await requestLive(SCHEDULES_DELETE, undefined, targetBody(target)));
     },
     async runs(target, limit = 50, signal) {
       const query = targetQuery(target, { limit: String(limit) });
-      return readRuns(await requestLive(`${SCHEDULES}/runs?${query}`, signal));
+      return readRuns(await requestLive(`${SCHEDULES_RUNS}?${query}`, signal));
     },
     async logs(target, lines = 200, signal) {
       const query = targetQuery(target, { lines: String(lines) });
-      return readLogs(await requestLive(`${SCHEDULES}/logs?${query}`, signal));
+      return readLogs(await requestLive(`${SCHEDULES_LOGS}?${query}`, signal));
     },
   };
 }

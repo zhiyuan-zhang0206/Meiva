@@ -1,5 +1,5 @@
 import type { ChatQuote, ConversationAddress } from "@/lib/contracts/types";
-import { isChatQuote } from "@/lib/contracts/types";
+import { isChatQuote } from "@/lib/transport/host/live";
 // meiva:note
 // One session owner retains the composer's drafts and quotes: the page's session storage when it has it, and this page view's memory when
 // it does not, so a refused storage costs the draft at the next visit rather than the

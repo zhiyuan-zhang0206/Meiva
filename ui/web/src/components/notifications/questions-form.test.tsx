@@ -7,21 +7,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QuestionBatchForm } from "./questions-form";
 import { pressEnter } from "@/test-support/enter-key";
-import type { AnswerQuestions, AnswerQuestionsResult, QuestionItem } from "@/lib/contracts/types";
+import type { AnswerQuestions, AnswerQuestionsResult, PendingQuestion } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { renderWithProviders } from "@/test-support/render";
 
-function q(id: number, overrides: Partial<QuestionItem> = {}): QuestionItem {
+function q(id: number, overrides: Partial<PendingQuestion> = {}): PendingQuestion {
   return {
-    id, agent_id: 7, agent_label: null, title: `Question ${id}`, content: null,
-    created_at: "2026-11-07T00:00:00Z", resolved_at: null, question: { type: "text" },
+    id, title: `Question ${id}`, content: null,
+    created_at: "2026-11-07T00:00:00Z", question: { type: "text" },
     ...overrides,
   };
 }
 
 const choice = (type: "single_select" | "multi_select") => ({
   type, options: [{ id: "web", label: "Web" }, { id: "cli", label: "CLI" }],
-}) as QuestionItem["question"];
+}) as PendingQuestion["question"];
 
 // meiva:note
 // The agent's answer call, recorded with the agent it was for so a test can tell two agents apart.
@@ -29,9 +29,9 @@ const answerCall = vi.fn<(agentId: number, body: AnswerQuestions, key: string) =
 
 function QuestionsForm({ agentId, questions, onSettled, onChanged }: {
   agentId: number;
-  questions: readonly QuestionItem[];
+  questions: readonly PendingQuestion[];
   onSettled: (ids: number[]) => void | Promise<void>;
-  onChanged: (open: QuestionItem[]) => void;
+  onChanged: (open: PendingQuestion[]) => void;
 }) {
   return (
     <QuestionBatchForm
@@ -44,7 +44,7 @@ function QuestionsForm({ agentId, questions, onSettled, onChanged }: {
   );
 }
 
-function renderForm(questions: QuestionItem[], handlers: { onSettled?: (ids: number[]) => void; onChanged?: (open: QuestionItem[]) => void } = {}) {
+function renderForm(questions: PendingQuestion[], handlers: { onSettled?: (ids: number[]) => void; onChanged?: (open: PendingQuestion[]) => void } = {}) {
   return renderWithProviders(
     <QuestionsForm agentId={7} questions={questions} onSettled={handlers.onSettled ?? vi.fn()} onChanged={handlers.onChanged ?? vi.fn()} />,
   );
@@ -281,7 +281,7 @@ describe("QuestionBatchForm", () => {
     fireEvent.change(article(1).getByRole("textbox"), { target: { value: "mine" } });
     first.unmount();
     renderWithProviders(
-      <QuestionsForm agentId={9} questions={[q(1, { agent_id: 9 })]} onSettled={vi.fn()} onChanged={vi.fn()} />,
+      <QuestionsForm agentId={9} questions={[q(1)]} onSettled={vi.fn()} onChanged={vi.fn()} />,
     );
     expect(article(1).getByRole<HTMLTextAreaElement>("textbox").value).toBe("");
   });

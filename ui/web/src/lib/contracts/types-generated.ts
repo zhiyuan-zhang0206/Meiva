@@ -69,11 +69,6 @@ export interface components {
             live: boolean;
             is_staging: boolean;
         };
-        AgentMessageEnqueued: {
-            status: components["schemas"]["AgentStatus"];
-            inbound_id?: number | null;
-            duplicate: boolean;
-        };
         AgentRoster: {
             agents: components["schemas"]["LiveRosterAgent"][];
             incomplete_nodes: string[];
@@ -85,13 +80,21 @@ export interface components {
             updated_at: string | null;
             max_visible_items: number;
         } & unknown;
-        AgentVisibilityResult: {
-            display_to_user: boolean;
-            supported: boolean;
-        };
         AnswerQuestions: {
             expected_ids: number[];
             results: components["schemas"]["QuestionResult"][];
+        };
+        AttachedSendReceipt: {
+            agent: string;
+            operation_key: string;
+            digest: string;
+            inbox_id: components["schemas"]["InboxId"];
+            inbox_operation_id: string;
+            inserted: boolean;
+            attachment_payload: string;
+        };
+        AttachmentDiscarded: {
+            discarded: true;
         };
         AttachmentId: string;
         AttachmentInfo: {
@@ -100,30 +103,31 @@ export interface components {
             size: number;
             content_type: string;
         };
-        AttentionCounts: {
-            unread_agents: number;
-            open_questions: number;
+        AttachmentStaged: {
+            received: number;
+        };
+        AttachmentWindow: {
+            id: components["schemas"]["AttachmentId"];
+            name: string;
+            size: number;
+            content_type: string;
+            data: string;
+            next_offset: number | null;
         };
         AttentionFocusIn: {
             client_id: string;
             agent_id: number | null;
         };
-        BackgroundTask: {
-            task_id: string;
-            kind: "shell";
-            source: "platform" | "harness";
-            harness?: components["schemas"]["Harness"] | null;
-            status: "running";
-            label: string | null;
-            started_at?: string | null;
-            inspectable: boolean;
-            uptime_seconds?: number | null;
-            shell_session_id?: number | null;
-            expires_at?: string | null;
+        CancelTurnReceipt: {
+            agent: string;
+            inbox_id_decimal: string;
+            status: "running" | "completed" | "failed" | "reconciliation_required";
+            cancel_requested: boolean;
         };
-        BackgroundTaskUnavailable: {
-            kind: "unavailable";
-            reason: "expired" | "offline";
+        ChatViewReceipt: {
+            agent: string;
+            operation_key: string;
+            chat_view: components["schemas"]["ChatViewState"];
         };
         ChatViewState: {
             hidden: boolean;
@@ -136,20 +140,12 @@ export interface components {
             note_suggestion?: string | null;
             type: "multi_select" | "single_select";
             options: components["schemas"]["QuestionOption"][];
-            allow_other: boolean;
+            allow_other: false;
         };
         ClearChatUnread: {
             operation_key: string;
             action: "clear_chat_unread";
             observed_revision: string;
-        };
-        ClusterPanel: {
-            current_machine: string;
-            current_serve_gateway: boolean;
-            current_serve_agent_runner: boolean;
-            current_serve_observability_station: boolean;
-            current_paused: boolean;
-            machines: components["schemas"]["MachineStatus"][];
         };
         ClusterStatus: {
             machine_name: string;
@@ -230,20 +226,6 @@ export interface components {
             agent_id: number | null;
         };
         Harness: "meiva" | "claude_code" | "codex" | "antigravity";
-        HarnessAvailability: {
-            harness: components["schemas"]["Harness"];
-            status: "available" | "unavailable" | "unknown";
-            reason: string;
-            launchable: boolean;
-            billing: components["schemas"]["HarnessBilling"];
-            models?: components["schemas"]["HarnessModelOption"][];
-        };
-        HarnessBilling: "api" | "subscription";
-        HarnessModelOption: {
-            id: string;
-            reasoning_effort_options?: string[];
-            reasoning_effort_default?: string | null;
-        };
         HostAttentionSummary: {
             switches: number;
             looks: number;
@@ -316,28 +298,13 @@ export interface components {
             height: number;
         };
         InboxDelivery: "steer" | "queue";
-        InspectorScheduleInfo: {
-            id?: number | null;
-            external_id?: string | null;
-            source: "platform" | "harness";
-            harness?: components["schemas"]["Harness"] | null;
-            name: string;
-            enabled: boolean;
-            status: string;
-            trigger_kind: "at" | "cron" | "every";
-            cron_expr?: string | null;
-            interval_seconds?: number | null;
-            run_at?: string | null;
-            next_launch_at?: string | null;
-            host_agent_id?: number | null;
-            created_by_agent_id?: number | null;
-            machine: string;
-        };
+        InboxId: number;
         LegacyAgentAlias: number;
         LiveAgentParent: {
             agent: string;
             alias?: string | null;
         };
+        LiveChatEvent: components["schemas"]["RuntimeDraft"] | components["schemas"]["TimelineHead"] | components["schemas"]["StepsUpdated"];
         LiveCliTurn: {
             timeline_key: string;
             timeline_seq: string;
@@ -600,32 +567,6 @@ export interface components {
             meiva_machine: string | null;
             body: string;
         };
-        ModelInfo: {
-            provider: string;
-            context_window: number;
-            pricing?: components["schemas"]["ModelPricing"] | null;
-            reference_tps?: components["schemas"]["ReferenceTps"] | null;
-            fast_of?: string | null;
-            reasoning_effort_options?: string[] | null;
-            reasoning_effort_default?: string | null;
-            superseded_by?: string | null;
-        };
-        ModelPricing: {
-            input: number;
-            cache_read: number;
-            output: number;
-            cache_write_5m?: number | null;
-            cache_write_1h?: number | null;
-            cache_write_30m?: number | null;
-        };
-        ModelsResponse: {
-            providers: {
-                [key: string]: string[];
-            };
-            models: {
-                [key: string]: components["schemas"]["ModelInfo"];
-            };
-        };
         NodeObservationState: "responding" | "unavailable" | "unverified";
         NodeServiceKind: "entry_gateway" | "local_agent_host" | "agent_host_peer";
         NodeServiceState: "responding" | "degraded" | "unavailable" | "unverified";
@@ -675,16 +616,15 @@ export interface components {
             created_at: string;
             question: components["schemas"]["ChoiceQuestion"] | components["schemas"]["TextQuestion"];
         };
-        PendingInbound: {
+        OpenQuestionsFeed: {
+            open: components["schemas"]["PendingQuestion"][];
+        };
+        PendingQuestion: {
             id: number;
-            source: string | null;
-            sender: "user" | "agent" | "automation" | "system";
-            content: string;
-            images: string[] | null;
-            files?: components["schemas"]["TimelineUploadFile"][] | null;
-            quote?: components["schemas"]["Quote"] | null;
+            title: string;
+            content: string | null;
+            question: components["schemas"]["ChoiceQuestion"] | components["schemas"]["TextQuestion"];
             created_at: string;
-            browser_send_id?: string | null;
         };
         QuestionAnswer: {
             option_ids?: string[];
@@ -692,19 +632,10 @@ export interface components {
             text?: string | null;
             comment?: string | null;
         };
-        QuestionItem: {
-            id: number;
-            agent_id: number;
-            agent_label: string | null;
-            title: string;
-            content: string | null;
-            created_at: string;
-            resolved_at?: string | null;
-            resolution?: string | null;
-            reply?: string | null;
-            question: components["schemas"]["ChoiceQuestion"] | components["schemas"]["TextQuestion"];
-            answer?: components["schemas"]["QuestionAnswer"] | null;
-            source_verified_by?: string | null;
+        QuestionAnswerReceipt: {
+            agent: string;
+            operation_key: string;
+            inbox_id: components["schemas"]["InboxId"];
         };
         QuestionOption: {
             id: string;
@@ -717,8 +648,9 @@ export interface components {
             reply?: string | null;
             skip?: boolean;
         };
-        QuestionsFeed: {
-            awaiting: components["schemas"]["QuestionItem"][];
+        QuestionsChanged: {
+            code: "questions_changed";
+            open: components["schemas"]["PendingQuestion"][];
         };
         Quote: {
             source_agent_id: number;
@@ -731,16 +663,12 @@ export interface components {
             text: string;
             source_seq?: string | null;
         };
-        QuoteV2: {
-            source_key: string;
-            seq?: string | null;
-            selection: string;
-        };
-        ReferenceTps: {
-            display: string;
-            source_url: string;
-            source_checked_at: string;
-            note: string;
+        Receipt: {
+            agent: string;
+            operation_key: string;
+            digest: string;
+            inbox_id: components["schemas"]["InboxId"];
+            inbox_operation_id: string;
         };
         ReplySuggestionResponse: {
             offer_id?: number | null;
@@ -798,6 +726,13 @@ export interface components {
             created_at?: string | null;
             compact_id?: string | null;
             compact_kind: "summary" | "request";
+        };
+        RuntimeDraft: {
+            kind: "runtime_draft";
+            inbox_id: string;
+            block: number;
+            index: number;
+            text: string;
         };
         RuntimeEventKind: "input" | "prompt" | "standing_note" | "system_return" | "reply" | "reasoning" | "tool_call" | "tool_result" | "attachment" | "timing_amendment" | "compact" | "harness_switch" | "input_ack" | "turn_opened" | "turn_ended" | "context_membership" | "fault" | "history_gap";
         RuntimeEventV2: {
@@ -895,6 +830,9 @@ export interface components {
             text: string;
             created_at?: string | null;
         };
+        ScheduleDeleteReply: {
+            status: "deleted";
+        };
         ScheduleLogsView: {
             source: string;
             lines: string[];
@@ -916,15 +854,13 @@ export interface components {
             method: string;
             count: number;
         };
-        ServiceItem: {
-            name: string;
-            label: string;
-            online: boolean | null;
-            pid: number | null;
-            detail: string | null;
-        };
-        ServicesStatus: {
-            items: components["schemas"]["ServiceItem"][];
+        SendReceipt: {
+            agent: string;
+            operation_key: string;
+            digest: string;
+            inbox_id: components["schemas"]["InboxId"];
+            inbox_operation_id: string;
+            inserted: boolean;
         };
         SetChatVisibility: {
             operation_key: string;
@@ -941,11 +877,6 @@ export interface components {
             expires_at?: string | null;
             renewals: number;
             last_renewed_at?: string | null;
-        };
-        ShellTaskDetail: {
-            kind: "shell";
-            task: components["schemas"]["BackgroundTask"];
-            shell_session_id: number;
         };
         SkillView: {
             name: string;
@@ -964,31 +895,6 @@ export interface components {
             content_type: string;
             sha256: string;
         };
-        StatsAttention: {
-            switches: number;
-            looks: number;
-            glances: number;
-            looks_without_message: number;
-            focused_seconds: number;
-            mean_look_seconds: number | null;
-            quiet_seconds: number | null;
-            messages: number;
-        };
-        StatsDashboard: {
-            working_count: number;
-            window_hours: components["schemas"]["StatsWindowHours"];
-            applied_window_hours?: number | null;
-            tokens: components["schemas"]["StatsTokens"];
-            cost_usd: number;
-            subscription_cost_usd: number;
-            usage_unpriced_calls: number;
-            usage_incomplete_reports: number;
-            openai_cost_usd?: number | null;
-            anthropic_cost_usd?: number | null;
-            google_cost_usd?: number | null;
-            attention: components["schemas"]["StatsAttention"];
-            as_of?: string | null;
-        };
         StatsTokens: {
             input: number;
             output: number;
@@ -1000,6 +906,9 @@ export interface components {
             title: string;
             status: "pending" | "in_progress" | "done" | "skipped";
             status_changed_at: string;
+        };
+        StepsUpdated: {
+            kind: "steps_updated";
         };
         SubscriptionAccountID: string;
         SubscriptionBalance: {
@@ -1024,13 +933,12 @@ export interface components {
             outcome: components["schemas"]["FeedbackOutcome"];
             sent_text?: string | null;
         };
-        SystemStatus: {
-            services: components["schemas"]["ServicesStatus"];
-            cluster: components["schemas"]["ClusterPanel"];
-        };
         TextQuestion: {
             note_suggestion?: string | null;
             type: "text";
+        };
+        TimelineHead: {
+            kind: "timeline_head";
         };
         TimelineItem: {
             item_id: string;
@@ -1106,24 +1014,10 @@ export interface components {
             markdown: boolean;
             version: string | null;
         };
-        TokenUsageResponse: {
-            input_tokens: number;
-            output_tokens: number;
-            reasoning_tokens: number;
-            max_input_tokens: number;
-            soft_compact_tokens: number;
-            hard_compact_tokens: number;
-        };
         TriggerKind: "at" | "cron" | "every";
         UnitIdentity: {
             machine: string;
             home: string;
-        };
-        UploadSendRequest: {
-            file_ids: string[];
-            text: string;
-            quote?: components["schemas"]["Quote"] | null;
-            quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
         UserDeliveryMode: "naive" | "prefix";
         WorkerObservation: {
@@ -1143,6 +1037,18 @@ export interface components {
             parent: string | null;
             entries: components["schemas"]["WorkspaceDirEntry"][];
             truncated: boolean;
+        };
+        WorkspaceDocumentResponse: {
+            content: string | null;
+            modified_at: string | null;
+        };
+        WorkspaceFileChunk: {
+            content_base64: string;
+            name: string;
+            size: number;
+            content_type: string;
+            version: string;
+            next_offset: number | null;
         };
         WorkspaceFileResponse: {
             path: string;

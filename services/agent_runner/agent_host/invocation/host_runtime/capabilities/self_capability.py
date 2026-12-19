@@ -409,7 +409,6 @@ class SelfCapability:
         snapshot = await asyncio.to_thread(
             steps.set, agent, query.steps, self._claim(scope), goal=query.goal
         )
-        self._notify(agent)
         return StepsResult.model_validate(
             {
                 "agent_alias": self._alias_for(agent),
@@ -453,6 +452,4 @@ class SelfCapability:
         steps = self._access.steps
         if steps is None:
             raise RuntimeError("Steps are not configured on this host")
-        snapshot = await asyncio.to_thread(steps.set, agent, items, authorize, goal=goal)
-        self._notify(agent)
-        return snapshot
+        return await asyncio.to_thread(steps.set, agent, items, authorize, goal=goal)

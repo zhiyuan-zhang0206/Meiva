@@ -77,6 +77,14 @@ class AttachmentWindow(AttachmentInfo):
     next_offset: int | None
 
 
+class AttachmentStaged(_Wire):
+    received: Annotated[int, Field(ge=0, le=MAX_UPLOAD_BYTES)]
+
+
+class AttachmentDiscarded(_Wire):
+    discarded: Literal[True] = True
+
+
 class AttachmentConflictError(ValueError):
     pass
 

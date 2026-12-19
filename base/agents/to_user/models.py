@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 DOCUMENT_FILENAME = "to_user.md"
 
@@ -111,3 +111,9 @@ class WorkspaceDirListing(BaseModel):
     parent: str | None
     entries: list[WorkspaceDirEntry]
     truncated: bool
+
+
+class WorkspaceDocumentResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str | None
+    modified_at: AwareDatetime | None

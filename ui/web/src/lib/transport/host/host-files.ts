@@ -1,9 +1,15 @@
 import type { WorkspaceDirListing, WorkspaceFileResponse } from "@/lib/contracts/types";
 
 import { HOST_FILE_LIMIT } from "./inbox-wire";
+import {
+  validateAttachmentStaged,
+  validateAttachmentWindow,
+  validateWorkspaceDirListing,
+  validateWorkspaceFileChunk,
+  validateWorkspaceFileResponse,
+} from "./wire-validators-generated.cjs";
 
 const CHUNK = 24 * 1024;
-const SHA = /^[0-9a-f]{64}$/;
 
 export type FileRequest = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
 
@@ -18,10 +24,6 @@ export interface HostAttachmentUpload {
     file_id: string; name: string; size: number; content_type: string;
   }>;
   discard(id: string): Promise<void>;
-}
-
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function hex(bytes: Uint8Array): string {
@@ -44,7 +46,13 @@ function base64(data: Uint8Array): string {
   return globalThis.btoa(binary);
 }
 
-export async function stageHostAttachment(request: FileRequest, digest: Pick<SubtleCrypto, "digest">, file: File, progress: (pct: number) => void, signal: AbortSignal) {
+export async function stageHostAttachment(
+  requestPart: (attachmentId: string, body: unknown, signal: AbortSignal) => Promise<unknown>,
+  digest: Pick<SubtleCrypto, "digest">,
+  file: File,
+  progress: (pct: number) => void,
+  signal: AbortSignal,
+) {
   if (file.size === 0 || file.size > HOST_FILE_LIMIT) throw new Error("Attachments must be between 1 byte and 50 MiB.");
   const data = new Uint8Array(await file.arrayBuffer());
   signal.throwIfAborted();
@@ -54,54 +62,43 @@ export async function stageHostAttachment(request: FileRequest, digest: Pick<Sub
   let offset = 0;
   while (offset < data.length) {
     const end = Math.min(offset + CHUNK, data.length);
-    const result = await request(`attachments/${id}/parts`, signal, {
+    const result = await requestPart(id, {
       name: file.name, size: file.size, sha256, offset, data: base64(data.subarray(offset, end)),
-    });
-    if (!object(result) || typeof result.received !== "number" || !Number.isSafeInteger(result.received) ||
-        result.received < end || result.received > file.size) throw new Error("Invalid attachment receipt.");
+    }, signal);
+    if (!validateAttachmentStaged(result) || result.received < end || result.received > file.size) {
+      throw new Error("Invalid attachment receipt.");
+    }
     offset = result.received;
     progress(Math.round(100 * offset / file.size));
   }
   return { file_id: id, name: file.name, size: file.size, content_type: file.type || "application/octet-stream" };
 }
 
-function root(value: unknown): value is WorkspaceFileResponse["root"] {
-  return object(value) && value.kind === "workspace" && value.path === "" && value.agent_id === null;
-}
-
-function date(value: unknown): value is string {
-  return typeof value === "string" && Number.isFinite(Date.parse(value));
-}
-
-function entry(value: unknown): value is WorkspaceDirListing["entries"][number] {
-  if (!object(value) || typeof value.name !== "string" || typeof value.path !== "string" || !date(value.modified_at)) return false;
-  return value.kind === "dir" ? value.size === null : value.kind === "file" && typeof value.size === "number";
+function workspaceRoot(value: WorkspaceFileResponse["root"], referenced: boolean): boolean {
+  if (value.kind === "workspace") {
+    return referenced
+      ? value.agent_id === null || (typeof value.agent_id === "number" && Number.isSafeInteger(value.agent_id) && value.agent_id > 0)
+      : value.path === "" && value.agent_id === null;
+  }
+  return referenced && value.agent_id === null;
 }
 
 export function readWorkspaceList(value: unknown): WorkspaceDirListing {
-  if (!object(value) || !root(value.root) || typeof value.path !== "string" ||
-      (value.parent !== null && typeof value.parent !== "string") ||
-      typeof value.truncated !== "boolean" || !Array.isArray(value.entries) ||
-      !value.entries.every(entry)) throw new Error("Invalid workspace directory.");
-  return { root: value.root, path: value.path, parent: value.parent, truncated: value.truncated, entries: value.entries };
-}
-
-function referencedFileRoot(value: unknown): value is WorkspaceFileResponse["root"] {
-  return object(value) && typeof value.path === "string" &&
-    ((value.kind === "machine" || value.kind === "home") && value.agent_id === null ||
-      value.kind === "workspace" && (value.agent_id === null ||
-        typeof value.agent_id === "number" && Number.isSafeInteger(value.agent_id) && value.agent_id > 0));
+  if (!validateWorkspaceDirListing(value) ||
+      value.root.kind !== "workspace" || value.root.path !== "" || value.root.agent_id !== null) {
+    throw new Error("Invalid workspace directory.");
+  }
+  return value;
 }
 
 export function readWorkspaceFile(value: unknown, referenced = false): WorkspaceFileResponse {
-  if (!object(value) || !referencedFileRoot(value.root) || (!referenced && !root(value.root)) || typeof value.name !== "string" || typeof value.path !== "string" ||
-      typeof value.extension !== "string" || typeof value.content !== "string" || typeof value.binary !== "boolean" ||
-      typeof value.size !== "number" || !date(value.modified_at)) throw new Error("Invalid workspace file.");
-  return { root: value.root, name: value.name, path: value.path, extension: value.extension, content: value.content,
-    binary: value.binary, size: value.size, modified_at: value.modified_at };
+  if (!validateWorkspaceFileResponse(value) || !workspaceRoot(value.root, referenced)) {
+    throw new Error("Invalid workspace file.");
+  }
+  return value;
 }
 
-export async function hostFileBlob(
+export async function workspaceFileBlob(
   fetchPart: (offset: number, version: string | undefined) => Promise<unknown>,
 ): Promise<Blob> {
   let offset = 0;
@@ -111,19 +108,41 @@ export async function hostFileBlob(
   const slices: Uint8Array<ArrayBuffer>[] = [];
   for (;;) {
     const part = await fetchPart(offset, version);
-    if (!object(part) || typeof part.size !== "number" || !Number.isSafeInteger(part.size) ||
-        part.size < 0 || part.size > HOST_FILE_LIMIT || typeof part.content_type !== "string") throw new Error("Invalid file window.");
-    const data = part.content_base64 ?? part.data;
-    if (typeof data !== "string" || data.length > 4 * 1024 * 1024) throw new Error("Invalid file data.");
-    const bytes = Uint8Array.from(globalThis.atob(data), (value) => value.charCodeAt(0));
+    if (!validateWorkspaceFileChunk(part) || part.size < 0 || part.size > HOST_FILE_LIMIT ||
+        part.content_base64.length > 4 * 1024 * 1024) throw new Error("Invalid file window.");
+    const bytes = Uint8Array.from(globalThis.atob(part.content_base64), (value) => value.charCodeAt(0));
     const end = offset + bytes.length;
-    const pin = part.version;
-    if ((pin !== undefined && (typeof pin !== "string" || !SHA.test(pin))) || (version !== undefined && version !== pin) ||
+    if ((version !== undefined && version !== part.version) ||
         (size !== undefined && size !== part.size) || (type !== undefined && type !== part.content_type) ||
         (part.next_offset === null ? end !== part.size : part.next_offset !== end || !bytes.length || end >= part.size)) {
       throw new Error("File changed during transfer.");
     }
-    version = pin;
+    version = part.version;
+    size = part.size;
+    type = part.content_type;
+    slices.push(bytes);
+    if (part.next_offset === null) return new Blob(slices, { type });
+    offset = end;
+  }
+}
+
+export async function attachmentFileBlob(
+  fetchPart: (offset: number) => Promise<unknown>,
+): Promise<Blob> {
+  let offset = 0;
+  let size: number | undefined;
+  let type: string | undefined;
+  const slices: Uint8Array<ArrayBuffer>[] = [];
+  for (;;) {
+    const part = await fetchPart(offset);
+    if (!validateAttachmentWindow(part) || part.size < 0 || part.size > HOST_FILE_LIMIT ||
+        part.data.length > 4 * 1024 * 1024) throw new Error("Invalid file window.");
+    const bytes = Uint8Array.from(globalThis.atob(part.data), (value) => value.charCodeAt(0));
+    const end = offset + bytes.length;
+    if ((size !== undefined && size !== part.size) || (type !== undefined && type !== part.content_type) ||
+        (part.next_offset === null ? end !== part.size : part.next_offset !== end || !bytes.length || end >= part.size)) {
+      throw new Error("File changed during transfer.");
+    }
     size = part.size;
     type = part.content_type;
     slices.push(bytes);

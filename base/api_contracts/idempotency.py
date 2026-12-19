@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-NODE_SEND_OPERATION_PREFIX = "node-send-v2:"
+USER_SEND_OPERATION_PREFIX = "node-send-v2:"
 
 
 _UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"

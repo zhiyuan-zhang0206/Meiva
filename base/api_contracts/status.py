@@ -1,12 +1,10 @@
 """Machine-status API contract — the roster row the gateway serves and the CLI
 renders.
 
-Downshifted from `gateway/cluster/schemas.py` so both sides of the wire can name
-one type: the gateway registers it on `/api/cluster/roster` + the status panel
-(so it keeps its OpenAPI schema name `MachineStatus`), and `cli` thin clients
-(`meiva cluster status`) validate the response against it without importing up
-into `gateway`. Gateway-only status models (ClusterPanel, SystemStatus,
-ServiceItem, ...) stay in `gateway.cluster.schemas`.
+The shared status contracts live here so both ends of the wire name one type:
+the browser Status panel and CLI thin clients validate against these models.
+Browser-specific usage and statistics rows live in
+`base.api_contracts.web.statistics`.
 """
 
 from datetime import datetime
@@ -183,6 +181,7 @@ class LiveHostStatus(BaseModel):
 
 
 type HostUsageWindow = Literal[0, 1, 6, 24, 72, 168, 720]
+HOST_USAGE_WINDOWS: tuple[int, ...] = (0, 1, 6, 24, 72, 168, 720)
 
 
 class HostUsageRequest(BaseModel):

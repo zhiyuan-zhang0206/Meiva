@@ -33,6 +33,12 @@ class ScheduleLogsView(BaseModel):
     lines: list[str]
 
 
+class ScheduleDeleteReply(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    status: Literal["deleted"] = "deleted"
+
+
 class HostScheduleEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 

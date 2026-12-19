@@ -100,9 +100,9 @@ def test_single_select_cannot_combine_answers(answer: dict[str, object]) -> None
         validate_answer(choice("single_select"), QuestionAnswer.model_validate(answer))
 
 
-def test_legacy_other_is_not_an_answer_option() -> None:
-    with pytest.raises(ValueError, match="Other is not an answer option"):
-        validate_answer(choice(other=True), QuestionAnswer(other_text="Alternative"))
+def test_legacy_allow_other_is_not_readable() -> None:
+    with pytest.raises(ValueError):
+        _ = choice(other=True)
 
 
 @pytest.mark.parametrize("kind", ["single_select", "multi_select"])
@@ -143,6 +143,7 @@ def test_open_answer_accepts_numbers_as_text() -> None:
         {"type": "text", "options": []},
         {"type": "multi_select", "options": [{"id": "x", "label": " "}]},
         {"type": "multi_select", "options": [{"id": "x", "label": "A"}, {"id": "x", "label": "B"}]},
+        {"type": "multi_select", "allow_other": True, "options": [{"id": "x", "label": "A"}]},
         {"type": "multi_select", "allow_other": "true", "options": [{"id": "x", "label": "A"}]},
     ],
 )

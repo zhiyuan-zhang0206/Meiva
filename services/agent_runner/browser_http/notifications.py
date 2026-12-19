@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Depends, Request, Response
 
+from base.api_contracts.web.routes import NOTIFICATIONS
 from base.api_contracts.web.user_capability import HostLocalAction
 
 
@@ -13,9 +14,9 @@ def node_notifications_router(
     authenticate: Callable[[Request], None],
     call_host: Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
-    router = APIRouter(prefix="/api", dependencies=[Depends(authenticate)])
+    router = APIRouter(dependencies=[Depends(authenticate)])
 
-    @router.get("/notifications")
+    @router.get(NOTIFICATIONS)
     async def notifications() -> Response:
         return await call_host("notifications", {})
 

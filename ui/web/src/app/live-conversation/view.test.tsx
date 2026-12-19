@@ -511,7 +511,7 @@ function renderPendingConversation({ upload = false } = {}) {
       if (path.endsWith("/steps")) return { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
       if (path.includes("/attachments/")) {
         attachmentReads.push(path);
-        return { size: 1, content_type: "image/png", content_base64: "AA==", next_offset: null };
+        return { id: imageId, name: "preview.png", size: 1, content_type: "image/png", data: "AA==", next_offset: null };
       }
       return { entries, next_cursor: null };
     },
@@ -580,7 +580,7 @@ it("spins the Send button until receipt and moves the pending card into the time
   await waitFor(() => expect(submissions).toHaveLength(1));
   const request = requests[0] as { operation_key: string };
   act(() => submissions[0].resolve({
-    ...request, agent: agent.agent, inbox_id: 2, inserted: true,
+    ...request, agent: agent.agent, digest: "fixture", inbox_operation_id: "fixture", inbox_id: 2, inserted: true,
     attachment_payload: JSON.stringify({ attachments: files }),
   }));
   const dock = within(screen.getByTestId("composer-bottom-dock"));
@@ -671,7 +671,7 @@ it("waits for the receipt when a timeline read sees the queued row first and pre
   expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy();
   expect(screen.queryByTestId("pending-strip")).toBeNull();
   fireEvent.change(composer, { target: { value: "Next draft" } });
-  act(() => submissions[0].resolve({ ...request, agent: agent.agent, inbox_id: 2, inserted: true }));
+  act(() => submissions[0].resolve({ ...request, agent: agent.agent, digest: "fixture", inbox_operation_id: "fixture", inbox_id: 2, inserted: true }));
   expect(await screen.findByText("1 pending")).toBeTruthy();
   expect(composer.value).toBe("Next draft");
   expect(screen.queryByRole("button", { name: "Sending" })).toBeNull();

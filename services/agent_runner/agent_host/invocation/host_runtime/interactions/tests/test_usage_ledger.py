@@ -557,17 +557,16 @@ def test_lazy_backfill_extracts_claude_codex_and_antigravity_transcripts(tmp_pat
     )
 
     payload = service.query_activity(_AGENT, hours=1)
-    assert (payload["agent"], payload["agent_id"], payload["window_hours"]) == (str(_AGENT), 405, 1)
-    cost = payload["cost"]
-    assert isinstance(cost, dict)
-    assert (cost["llm_calls"], cost["tokens_in"], cost["tokens_out"], cost["cache_hit_pct"]) == (
+    assert (payload.agent_id, payload.window_hours) == (405, 1)
+    cost = payload.cost
+    assert (cost.llm_calls, cost.tokens_in, cost.tokens_out, cost.cache_hit_pct) == (
         4,
         6_000,
         520,
         55.0,
     )
-    assert cost["cost_usd_subscription"] > 0 and cost["cost_usd_api"] == 0.0
-    assert cost["unpriced_calls_subscription"] >= 1
+    assert cost.cost_usd_subscription > 0 and cost.cost_usd_api == 0.0
+    assert cost.unpriced_calls_subscription >= 1
 
     claude_file.unlink()
     codex_file.unlink()

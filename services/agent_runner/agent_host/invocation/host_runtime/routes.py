@@ -33,6 +33,7 @@ from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
 from base.api_contracts.live_chat import TimelineHead
 from base.api_contracts.web.attention import AttentionFocusIn
+from base.api_contracts.web.receipts import CancelTurnReceipt, ChatViewReceipt
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler
@@ -430,11 +431,9 @@ class LocalRoutes(UserRouteActions):
             view = write_chat_view(conn, self.local_principal, request.command, born_displayed=born)
         return _json(
             200,
-            {
-                "agent": str(agent),
-                "operation_key": request.command.operation_key,
-                "chat_view": view.model_dump(mode="json"),
-            },
+            ChatViewReceipt(
+                agent=agent, operation_key=request.command.operation_key, chat_view=view
+            ).model_dump(mode="json"),
         )
 
     async def _watch_timeline(
@@ -579,12 +578,12 @@ class LocalRoutes(UserRouteActions):
         record = self.delivery.request_cancel(agent, int(query.inbox_id), authorize=authorize)
         return _json(
             200,
-            {
-                "agent": str(agent),
-                "inbox_id_decimal": str(record.inbox_id),
-                "status": record.status.value,
-                "cancel_requested": record.cancel_requested,
-            },
+            CancelTurnReceipt(
+                agent=agent,
+                inbox_id_decimal=str(record.inbox_id),
+                status=record.status.value,
+                cancel_requested=record.cancel_requested,
+            ).model_dump(mode="json"),
         )
 
     async def read_roster(self) -> LocalRoster:

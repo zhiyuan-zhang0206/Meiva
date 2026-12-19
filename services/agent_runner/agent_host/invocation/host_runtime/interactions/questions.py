@@ -17,7 +17,6 @@ from base.agents.messages.envelope import REPLY_SOURCE
 from base.agents.questions.model import PendingQuestion
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
 from base.api_contracts.question import (
-    ChoiceQuestion,
     answer_reply,
     parse_numbered_answer,
     validate_answer,
@@ -148,11 +147,6 @@ class HostQuestions:
     def ask(
         self, agent: UUID, body: AskBatch, key: OperationKey, authorize: QuestionClaimCheck
     ) -> AskResult:
-        if any(
-            isinstance(item.question, ChoiceQuestion) and item.question.allow_other
-            for item in body.questions
-        ):
-            raise ValueError("Every question has a Note; Other is not an option")
         digest = body_digest(canonical_json(body.model_dump(mode="json")))
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable:

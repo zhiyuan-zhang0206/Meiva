@@ -11,7 +11,7 @@ from uuid import UUID
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import TimelineHead
+from base.api_contracts.live_chat import StepsUpdated, TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.paths import repo_root
@@ -126,6 +126,17 @@ def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) ->
             _ = loop.call_soon_threadsafe(watch.publish, agent, TimelineHead())
 
     return observe
+
+
+def _steps_publisher(watch: LiveChatWatch | None) -> Callable[[UUID], None] | None:
+    if watch is None:
+        return None
+    loop = asyncio.get_running_loop()
+
+    def publish(agent: UUID) -> None:
+        _ = loop.call_soon_threadsafe(watch.publish, agent, StepsUpdated())
+
+    return publish
 
 
 def _prepare_meiva_harness_fallback(
@@ -565,6 +576,7 @@ async def _run_live_services(
             ),
             attached_status=attached_status,
             send_schedule_message=HostScheduleSink(writes, delivery).from_node,
+            steps_notify=_steps_publisher(watch),
             lifecycle=lifecycle,
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
@@ -596,7 +608,7 @@ async def _run_live_services(
             workspaces={entry.agent: entry.workspace for entry in config.agents},
             linked_files=process.linked_files,
             questions=HostQuestions(writes, process.clock.now),
-            steps=HostSteps(writes, process.clock.now),
+            steps=HostSteps(writes, process.clock.now, _steps_publisher(watch)),
             models=harness.models,
             usage_activity=usage.query_activity,
             on_user_send=usage.observe_user_send,

@@ -11,7 +11,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { QuoteCard, QuoteTarget } from "./view/quote/quote";
-import { isChatQuote } from "@/lib/contracts/types";
+import { isChatQuote } from "@/lib/transport/host/live";
 
 import { CopyButton } from "./buttons";
 import { ItemTimestamp } from "./timestamp";

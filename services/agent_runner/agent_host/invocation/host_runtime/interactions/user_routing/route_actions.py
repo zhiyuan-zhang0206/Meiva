@@ -20,6 +20,7 @@ from base.agents.questions.model import OpenQuestionsFeed, QuestionsChanged
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.web.attention import AttentionFocusIn
+from base.api_contracts.web.receipts import QuestionAnswerReceipt
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
@@ -29,7 +30,6 @@ from ...capabilities.user.capability import FilesAction, user_payload
 from ...capabilities.user.contracts import (
     AgentSend,
     JSONAnswer,
-    QuestionAnswerReceipt,
     UserActivityQuery,
     UserAgentTarget,
     UserAnswerQuestions,
@@ -114,7 +114,8 @@ class UserRouteActions:
         if self.usage_activity is None:
             return _json(404, {"error": "agent activity usage is unavailable"})
         hours = None if query.hours is None else int(query.hours)
-        return _json(200, await asyncio.to_thread(self.usage_activity, agent, hours, authorize))
+        activity = await asyncio.to_thread(self.usage_activity, agent, hours, authorize)
+        return _json(200, activity.model_dump(mode="json"))
 
     async def _user_history(self, query: UserHistory) -> JSONAnswer:
         agent = parse_agent_uuid(query.agent)

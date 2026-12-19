@@ -33,8 +33,8 @@ class ChoiceQuestion(BaseModel):
     type: Literal[QuestionType.SINGLE_SELECT, QuestionType.MULTI_SELECT]
     options: Annotated[list[QuestionOption], Field(min_length=1, max_length=20)]
     allow_other: Annotated[
-        bool,
-        Field(strict=True, description="Legacy stored flag; new questions cannot enable Other."),
+        Literal[False],
+        Field(description="Other is not an option."),
     ] = False
 
     @model_validator(mode="after")

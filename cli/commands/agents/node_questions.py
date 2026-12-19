@@ -22,11 +22,9 @@ from pydantic import ValidationError
 
 from base.agents.questions.model import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
 from base.api_contracts.ask import AnswerQuestions, QuestionResult
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
+from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.api_contracts.question import parse_question, question_instructions
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
-    QuestionAnswerReceipt,
-)
+from base.api_contracts.web.receipts import QuestionAnswerReceipt
 
 _AGENTS = "/api/agents"
 
@@ -50,7 +48,7 @@ def node_operation_key(identifier: UUID) -> str:
     """The key of a new user chat operation (a send or a question answer) the host admits."""
     if identifier.version != 4:
         raise ValueError("a Node user operation id must be a random (version 4) UUID")
-    return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
+    return f"{USER_SEND_OPERATION_PREFIX}{identifier}"
 
 
 def _open_questions(client: httpx.Client, agent: int | UUID) -> list[PendingQuestion]:

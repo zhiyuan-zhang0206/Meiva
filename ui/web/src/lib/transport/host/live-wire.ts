@@ -1,11 +1,12 @@
 import {
-  validateAgentRoster, validateLiveHostModel, validateLiveRosterAgent,
-  validateLiveCliTurn, validateLivePriorMessage, validateLiveTimelineEntry, validateLiveTimelinePage, type Validator,
+  validateAgentRoster, validateAttachedSendReceipt, validateCancelTurnReceipt,
+  validateLiveRosterAgent, validateLiveCliTurn, validateLivePriorMessage,
+  validateLiveTimelineEntry, validateLiveTimelinePage, validateSendReceipt,
+  validateWorkspaceDocumentResponse, validateAttachmentInfo, type Validator,
 } from "./wire-validators-generated.cjs";
 
 import type { AgentUuid, LiveCliTurnWire, LivePriorMessageWire, LiveTimelineEntryWire, LiveWorkItemWire, LiveConversationLink, LiveRosterAgentWire, LiveWorkspaceDocument } from "@/lib/contracts/types";
 
-import { isChatAttachment, type ChatAttachment } from "./inbox-wire";
 import { positiveInt64, record } from "./wire-values";
 
 export interface LiveChatAgent extends LiveConversationLink {
@@ -14,9 +15,6 @@ export interface LiveChatAgent extends LiveConversationLink {
   readonly alias: string | null;
   readonly capabilities: LiveRosterAgentWire["capabilities"];
 }
-
-const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
-type TurnStatus = (typeof STATUS)[number];
 
 type WireEntry = LiveTimelineEntryWire;
 type WireCliTurn = LiveCliTurnWire;
@@ -51,22 +49,12 @@ export interface LiveTimelinePage {
 }
 
 export function readLiveWorkspaceDocument(value: unknown): LiveWorkspaceDocument {
-  if (record(value)) {
-    if (value.content === null && value.modified_at === null) return { content: null, modified_at: null };
-    if (typeof value.content === "string" && typeof value.modified_at === "string" &&
-        /(?:Z|\+00:00)$/.test(value.modified_at) && Number.isFinite(Date.parse(value.modified_at))) {
-      return { content: value.content, modified_at: value.modified_at };
-    }
-  }
-  throw new Error("Invalid live workspace document.");
+  if (!validateWorkspaceDocumentResponse(value)) throw new Error("Invalid live workspace document.");
+  return { content: value.content, modified_at: value.modified_at };
 }
 
 function integer(value: unknown, minimum: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum;
-}
-
-function status(value: unknown): value is TurnStatus {
-  return STATUS.some((known) => known === value);
 }
 
 function acyclicLineage(agents: readonly LiveChatAgent[]): boolean {
@@ -105,8 +93,7 @@ function validRosterIdentity(row: LiveRosterAgentWire): boolean {
       : item.agent != null && item.external_id == null && (item.alias === null || positiveInt64(item.alias))) ?? true);
 }
 
-function liveAgent(row: LiveRosterAgentWire, hostModel: unknown): LiveChatAgent {
-  const settings = validateLiveHostModel(hostModel) ? hostModel : undefined;
+function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
   return {
     ...row,
     kind: row.kind ?? undefined,
@@ -114,8 +101,8 @@ function liveAgent(row: LiveRosterAgentWire, hostModel: unknown): LiveChatAgent 
     parent: row.parent ?? undefined,
     spawned_at: row.spawned_at ?? undefined,
     context_usage: row.context_usage ?? undefined,
-    llm_model: settings?.model ?? row.llm_model ?? undefined,
-    reasoning_effort: settings ? settings.reasoning_effort ?? undefined : row.reasoning_effort ?? undefined,
+    llm_model: row.host_model?.model ?? row.llm_model ?? undefined,
+    reasoning_effort: row.host_model ? row.host_model.reasoning_effort ?? undefined : row.reasoning_effort ?? undefined,
     active_schedules: row.active_schedules ?? undefined,
     active_workers_count: row.active_workers_count ?? undefined,
     shells: row.shells ?? undefined,
@@ -138,13 +125,12 @@ export function readLiveRosterResult(value: unknown, report: Report): {
   }
   const agents: LiveChatAgent[] = [];
   for (const [index, raw] of value.agents.entries()) {
-    const { host_model, ...row } = record(raw) ? raw : {};
-    if (!validateLiveRosterAgent(row)) {
+    if (!validateLiveRosterAgent(raw)) {
       report(`malformed roster row ${index + 1}: ${problem(validateLiveRosterAgent)}`);
-    } else if (!validRosterIdentity(row)) {
+    } else if (!validRosterIdentity(raw)) {
       report(`roster row ${index + 1} has inconsistent IDs or activity sources`);
     } else {
-      agents.push(liveAgent(row, host_model));
+      agents.push(liveAgent(raw));
     }
   }
   if (new Set(agents.map(({ agent }) => agent)).size !== agents.length || !acyclicLineage(agents)) {
@@ -188,17 +174,6 @@ function rowLabel(value: unknown): string {
     ? value.timeline_key : "a row without a timeline key";
 }
 
-function readTimelineCursor(value: unknown): string | null {
-  if (value === null) return null;
-  if (typeof value !== "string" ||
-      !(value.startsWith("seq1:") || value.startsWith("attached:"))) {
-    throw new Error("Invalid live Chat timeline cursor.");
-  }
-  if (value.startsWith("seq1:") && !positiveInt64(value.slice("seq1:".length))) {
-    throw new Error("Invalid live Chat timeline cursor.");
-  }
-  return value;
-}
 
 // meiva:note
 // A page is checked as an envelope and then row by row, each against the validator generated from
@@ -253,7 +228,7 @@ export function readLiveTimeline(value: unknown, before: string | null, report: 
     seen.add(row.timeline_key);
     entries.push(row);
   }
-  const cursor = readTimelineCursor(value.next_cursor);
+  const cursor = value.next_cursor;
   if (cursor !== null && (value.entries.length === 0 || (before !== null && cursor === before))) {
     throw new Error("Invalid live Chat timeline cursor.");
   }
@@ -285,25 +260,33 @@ export function readEarlierChatTimeline(
 }
 
 export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operationKey: string) {
-  if (!record(value) || value.agent !== agent.agent || value.operation_key !== operationKey ||
-      !integer(value.inbox_id, 1) || typeof value.inserted !== "boolean") {
-    throw new Error("Invalid live Chat delivery receipt.");
-  }
-  let attachments: ChatAttachment[] | undefined;
-  if (value.attachment_payload !== undefined) {
-    const payload: unknown = typeof value.attachment_payload === "string" ? JSON.parse(value.attachment_payload) : null;
-    if (!record(payload) || !Array.isArray(payload.attachments) || !payload.attachments.every(isChatAttachment)) {
+  if (!record(value)) throw new Error("Invalid live Chat delivery receipt.");
+  if ("attachment_payload" in value) {
+    if (!validateAttachedSendReceipt(value) || value.agent !== agent.agent ||
+        value.operation_key !== operationKey) {
+      throw new Error("Invalid live Chat delivery receipt.");
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(value.attachment_payload);
+    } catch {
       throw new Error("Invalid live Chat attachment receipt.");
     }
-    attachments = payload.attachments;
+    if (!record(payload) || !Array.isArray(payload.attachments) ||
+        !payload.attachments.every(validateAttachmentInfo)) {
+      throw new Error("Invalid live Chat attachment receipt.");
+    }
+    return { inboxId: value.inbox_id, inserted: value.inserted, attachments: payload.attachments };
   }
-  return { inboxId: value.inbox_id, inserted: value.inserted, attachments };
+  if (!validateSendReceipt(value) || value.agent !== agent.agent ||
+      value.operation_key !== operationKey) {
+    throw new Error("Invalid live Chat delivery receipt.");
+  }
+  return { inboxId: value.inbox_id, inserted: value.inserted, attachments: undefined };
 }
 
 export function readLiveCancellation(value: unknown, agent: LiveChatAgent, inbox: string) {
-  if (!record(value) || value.agent !== agent.agent || value.inbox_id_decimal !== inbox ||
-      !status(value.status) || value.status === "received" ||
-      typeof value.cancel_requested !== "boolean") {
+  if (!validateCancelTurnReceipt(value) || value.agent !== agent.agent || value.inbox_id_decimal !== inbox) {
     throw new Error("Invalid live Chat cancellation receipt.");
   }
   return { status: value.status, cancel_requested: value.cancel_requested };

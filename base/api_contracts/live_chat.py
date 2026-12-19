@@ -167,7 +167,13 @@ class TimelineHead(_Wire):
     kind: Literal["timeline_head"] = "timeline_head"
 
 
-type LiveChatEvent = Annotated[RuntimeDraft | TimelineHead, Field(discriminator="kind")]
+class StepsUpdated(_Wire):
+    kind: Literal["steps_updated"] = "steps_updated"
+
+
+type LiveChatEvent = Annotated[
+    RuntimeDraft | TimelineHead | StepsUpdated, Field(discriminator="kind")
+]
 
 
 class LiveWatchPage(_Wire):

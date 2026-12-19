@@ -21,6 +21,7 @@ type StepsClaimCheck = Callable[[Connection], None]
 class HostSteps:
     writes: HostLocalWrites
     now: Callable[[], datetime]
+    notify: Callable[[UUID], None] | None = None
 
     def read(self, agent: UUID, authorize: HostScopeCheck | None = None) -> AgentStepsSnapshot:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
@@ -41,4 +42,7 @@ class HostSteps:
             if not state.writable:
                 raise NotCurrentHostError("Steps require the current writable Host")
             authorize(conn)
-            return write_agent_steps(conn, items, goal=goal, now=self.now())
+            snapshot = write_agent_steps(conn, items, goal=goal, now=self.now())
+        if self.notify is not None:
+            self.notify(agent)
+        return snapshot

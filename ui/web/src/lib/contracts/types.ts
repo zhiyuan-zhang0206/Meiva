@@ -41,23 +41,37 @@ export type LivePriorMessageWire = Schemas["LivePriorMessage"];
 export type LiveWorkItemWire = Schemas["LiveWorkItem"];
 export type NotificationWire = Schemas["Notification"];
 export type NotificationSnapshotWire = Schemas["NotificationSnapshot"];
+export type LiveChatEventWire = Schemas["LiveChatEvent"];
 
-// meiva:note
-// QuestionItem is the standalone feed element; QuestionSpec is what one question asks.
-// AnswerQuestions is the one-shot submission body.
-export type QuestionItem = Schemas["QuestionItem"];
-export type QuestionDisplay = Pick<QuestionItem, "id" | "title" | "content" | "created_at" | "question">;
+export type PendingQuestion = Schemas["PendingQuestion"];
+export type PendingQuestionWire = Schemas["PendingQuestion"];
+export type OpenQuestionsFeedWire = Schemas["OpenQuestionsFeed"];
+export type QuestionsChangedWire = Schemas["QuestionsChanged"];
+export type QuestionDisplay = PendingQuestion;
 export type AnswerQuestions = Schemas["AnswerQuestions"];
 // meiva:note
 // What one submission came to: every open question settled, or the open set changed meanwhile and
 // nothing was settled (the latest set comes back).
-export type AnswerQuestionsResult = { kind: "settled" } | { kind: "changed"; open: QuestionItem[] };
-export type QuestionSpec = NonNullable<Schemas["OpenQuestion"]["question"]>;
+export type AnswerQuestionsResult = { kind: "settled" } | { kind: "changed"; open: PendingQuestion[] };
+export type QuestionSpec = PendingQuestion["question"];
 export type QuestionAnswer = Schemas["QuestionAnswer"];
-export type PendingInbound = Schemas["PendingInbound"];
-export type PendingChatMessage = Omit<PendingInbound, "created_at" | "quote"> & {
-  quote?: ChatQuote | null;
-};
+export type QuestionAnswerReceiptWire = Schemas["QuestionAnswerReceipt"];
+export type SendReceiptWire = Schemas["SendReceipt"];
+export type AttachedSendReceiptWire = Schemas["AttachedSendReceipt"];
+export type CancelTurnReceiptWire = Schemas["CancelTurnReceipt"];
+export type ChatViewStateWire = Schemas["ChatViewState"];
+export type ChatViewReceiptWire = Schemas["ChatViewReceipt"];
+
+export interface PendingChatMessage {
+  readonly id: number;
+  readonly source: string | null;
+  readonly sender: "user" | "agent" | "automation" | "system";
+  readonly content: string;
+  readonly images: string[] | null;
+  readonly browser_send_id?: string | null;
+  readonly quote?: ChatQuote | null;
+  readonly files?: readonly TimelineUploadFile[] | null;
+}
 
 export type AttentionFocusIn = Schemas["AttentionFocusIn"];
 
@@ -66,13 +80,27 @@ export type AttentionFocusIn = Schemas["AttentionFocusIn"];
 export const INSPECTOR_ACTIVITY_WINDOWS = [null, 0, 1, 24, 168] as const;
 
 export type AgentInspectStatistics = Schemas["AgentInspectStatistics"];
-export type InspectorScheduleInfo = Schemas["InspectorScheduleInfo"];
+export type AgentInspectStatisticsWire = Schemas["AgentInspectStatistics"];
 export type AgentCost = Schemas["AgentCost"];
+export type AgentCostWire = Schemas["AgentCost"];
+export type InspectorScheduleInfo = Schemas["ActiveSchedule"] & {
+  readonly enabled: boolean;
+  readonly harness?: Schemas["Harness"] | null;
+  readonly machine: string;
+};
 
 // --- Workspace files ---
 
 export type WorkspaceFileResponse = Schemas["WorkspaceFileResponse"];
 export type WorkspaceDirListing = Schemas["WorkspaceDirListing"];
+export type WorkspaceFileResponseWire = Schemas["WorkspaceFileResponse"];
+export type WorkspaceDirListingWire = Schemas["WorkspaceDirListing"];
+export type WorkspaceFileChunkWire = Schemas["WorkspaceFileChunk"];
+export type WorkspaceDocumentResponseWire = Schemas["WorkspaceDocumentResponse"];
+export type AttachmentInfoWire = Schemas["AttachmentInfo"];
+export type AttachmentWindowWire = Schemas["AttachmentWindow"];
+export type AttachmentStagedWire = Schemas["AttachmentStaged"];
+export type AttachmentDiscardedWire = Schemas["AttachmentDiscarded"];
 
 // --- File Upload ---
 
@@ -84,23 +112,49 @@ export type NodeScheduleScope = Schemas["HostScheduleScope"];
 export type NodeScheduleTarget = Schemas["HostScheduleTarget"];
 
 export type ScheduleSummary = Schemas["HostScheduleEntry"];
+export type ScheduleSummaryWire = Schemas["HostScheduleEntry"];
+export type HostScheduleEntryWire = Schemas["HostScheduleEntry"];
 
 export type NodeScheduleScopeIssue = Schemas["HostScheduleScopeIssue"];
+export type NodeScheduleScopeIssueWire = Schemas["HostScheduleScopeIssue"];
+export type HostScheduleScopeIssueWire = Schemas["HostScheduleScopeIssue"];
 
-export interface NodeSchedulesSnapshot {
-  readonly observed_at: string;
-  readonly schedules: readonly ScheduleSummary[];
-  readonly unavailable_nodes: readonly string[];
-  readonly unavailable_scopes: readonly NodeScheduleScopeIssue[];
-}
+export type NodeSchedulesSnapshot = Schemas["HostSchedulesSnapshot"];
+type HostSchedulesSnapshotSchema = Schemas["HostSchedulesSnapshot"];
+export type HostSchedulesSnapshotWire = Omit<HostSchedulesSnapshotSchema, "unavailable_nodes" | "unavailable_scopes"> & {
+  readonly unavailable_nodes?: HostSchedulesSnapshotSchema["unavailable_nodes"];
+  readonly unavailable_scopes?: HostSchedulesSnapshotSchema["unavailable_scopes"];
+};
+export type NodeSchedulesSnapshotWire = HostSchedulesSnapshotWire;
 
 export type ScheduleRunView = Schemas["ScheduleRunView"];
+export type ScheduleRunViewWire = Schemas["ScheduleRunView"];
 export type ScheduleLogsView = Schemas["ScheduleLogsView"];
+export type ScheduleLogsViewWire = Schemas["ScheduleLogsView"];
+export type ScheduleDeleteReplyWire = Schemas["ScheduleDeleteReply"];
+
+// --- Status / usage ---
+
+type NodeStatusSnapshotSchema = Schemas["NodeStatusSnapshot"];
+export type NodeStatusSnapshotWire = Omit<NodeStatusSnapshotSchema, "scope" | "full_cluster_status"> & {
+  readonly scope?: NodeStatusSnapshotSchema["scope"];
+  readonly full_cluster_status?: NodeStatusSnapshotSchema["full_cluster_status"];
+};
+type LiveHostUsageSchema = Schemas["LiveHostUsage"];
+export type LiveHostUsageWire = Omit<LiveHostUsageSchema, "scope"> & {
+  readonly scope?: LiveHostUsageSchema["scope"];
+};
+type LiveSubscriptionBalancesSchema = Schemas["LiveSubscriptionBalances"];
+export type LiveSubscriptionBalancesWire = Omit<LiveSubscriptionBalancesSchema, "unavailable_nodes"> & {
+  readonly unavailable_nodes?: LiveSubscriptionBalancesSchema["unavailable_nodes"];
+};
+export type StatsWindowHours = Schemas["StatsWindowHours"];
 
 // --- Composer commands (registered prompt templates) ---
 
 export type CommandItem = Schemas["CommandItem"];
+export type CommandItemWire = Schemas["CommandItem"];
 
-export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, isChatQuote, isHostQuote, quoteRequest } from "./types-quote";
+export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, type QuoteWire, isHostQuote } from "./types-quote";
 
 export { isAgentUuid, isExternalAgent, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveContextUsage, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

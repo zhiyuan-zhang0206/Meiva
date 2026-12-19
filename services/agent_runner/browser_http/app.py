@@ -26,6 +26,29 @@ from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.api_contracts.web.attention import AttentionFocusIn
+from base.api_contracts.web.routes import (
+    AGENT_ACTIVITY,
+    AGENT_ATTACHMENT,
+    AGENT_ATTACHMENT_DISCARD,
+    AGENT_ATTACHMENT_PARTS,
+    AGENT_CANCEL,
+    AGENT_COMMANDS,
+    AGENT_FILES,
+    AGENT_HISTORY,
+    AGENT_INBOX,
+    AGENT_LABEL,
+    AGENT_QUESTION_ANSWERS,
+    AGENT_QUESTIONS,
+    AGENT_STEPS,
+    AGENT_STREAM,
+    AGENT_TIMELINE,
+    AGENT_WORKSPACE_DOCUMENT,
+    AGENTS,
+    ATTENTION_FOCUS,
+    CHAT_LIVE_AGENTS,
+    COMMANDS,
+    HEALTHZ,
+)
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.user_capability import HostLocalAction, UserAction
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
@@ -134,19 +157,19 @@ def _unwrap_commands_response(response: Response) -> Response:
 
 
 def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) -> None:
-    @router.get("/{agent}/questions")
+    @router.get(AGENT_QUESTIONS)
     async def questions(agent: AgentRef) -> Response:
         return await invoke("questions", agent, {})
 
-    @router.get("/{agent}/steps")
+    @router.get(AGENT_STEPS)
     async def steps(agent: AgentRef) -> Response:
         return await invoke("steps", agent, {})
 
-    @router.get("/{agent}/commands")
+    @router.get(AGENT_COMMANDS)
     async def commands(agent: AgentRef) -> Response:
         return _unwrap_commands_response(await invoke("commands", agent, {}))
 
-    @router.post("/{agent}/questions/answers")
+    @router.post(AGENT_QUESTION_ANSWERS)
     async def answer_questions(agent: AgentRef, submission: QuestionSubmission) -> Response:
         return await invoke("answer_questions", agent, submission.model_dump(mode="json"))
 
@@ -154,7 +177,7 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
 def _agent_routes(
     sessions: NodeSessions, call_host: CallHost, updating: asyncio.Event
 ) -> APIRouter:
-    router = APIRouter(prefix="/api/agents", dependencies=[Depends(sessions.authenticate)])
+    router = APIRouter(dependencies=[Depends(sessions.authenticate)])
 
     # meiva:note
     # Every per-Agent call is a user call scoped to the Agent's host: the host that serves
@@ -165,11 +188,11 @@ def _agent_routes(
             "user-scoped", {"action": action, "agent": str(agent), "values": payload}
         )
 
-    @router.get("")
+    @router.get(AGENTS)
     async def roster() -> Response:
         return await call_host("roster", {})
 
-    @router.get("/{agent}/timeline")
+    @router.get(AGENT_TIMELINE)
     async def timeline(
         agent: AgentRef,
         after: Annotated[str | None, Query(max_length=MAX_TIMELINE_CURSOR_LENGTH)] = None,
@@ -191,18 +214,18 @@ def _agent_routes(
             payload["before_prior_id"] = before_prior_id
         return await invoke("timeline", agent, payload)
 
-    @router.get("/{agent}/activity")
+    @router.get(AGENT_ACTIVITY)
     async def activity(
         agent: AgentRef,
         hours: Annotated[StatsWindowHours | None, Query()] = None,
     ) -> Response:
         return await invoke("activity", agent, {} if hours is None else {"hours": int(hours)})
 
-    @router.get("/{agent}/stream")
+    @router.get(AGENT_STREAM)
     async def live_stream(request: Request, agent: AgentRef) -> Response:
         return await stream_live_chat(request, call_host, agent, sessions.authorized, updating)
 
-    @router.get("/{agent}/workspace/{kind}")
+    @router.get(AGENT_WORKSPACE_DOCUMENT)
     async def workspace_document(
         agent: AgentRef,
         kind: WorkspaceDocumentKind,
@@ -216,7 +239,7 @@ def _agent_routes(
 
     _register_question_and_display_routes(router, invoke)
 
-    @router.get("/{agent}/files/{mode}")
+    @router.get(AGENT_FILES)
     async def workspace_files(
         agent: AgentRef,
         mode: Literal["list", "content", "raw"],
@@ -245,7 +268,7 @@ def _agent_routes(
             )
         )
 
-    @router.post("/{agent}/attachments/{attachment}/parts")
+    @router.post(AGENT_ATTACHMENT_PARTS)
     async def stage_attachment(
         agent: AgentRef,
         attachment: AttachmentId,
@@ -261,7 +284,7 @@ def _agent_routes(
             },
         )
 
-    @router.get("/{agent}/attachments/{attachment}")
+    @router.get(AGENT_ATTACHMENT)
     async def read_attachment(
         agent: AgentRef,
         attachment: AttachmentId,
@@ -273,11 +296,11 @@ def _agent_routes(
             {"id": str(attachment), "mode": "read", "offset": offset},
         )
 
-    @router.post("/{agent}/attachments/{attachment}/discard")
+    @router.post(AGENT_ATTACHMENT_DISCARD)
     async def discard_attachment(agent: AgentRef, attachment: AttachmentId) -> Response:
         return await invoke("attachment", agent, {"id": str(attachment), "mode": "discard"})
 
-    @router.get("/{agent}/history")
+    @router.get(AGENT_HISTORY)
     async def history(
         agent: AgentRef,
         after_id: str | None = None,
@@ -290,15 +313,15 @@ def _agent_routes(
             payload["limit"] = limit
         return await call_host("history", payload)
 
-    @router.post("/{agent}/turns/{inbox_id}/cancel")
+    @router.post(AGENT_CANCEL)
     async def cancel(agent: AgentRef, inbox_id: ConfirmedSeq) -> Response:
         return await invoke("cancel", agent, {"inbox_id": inbox_id})
 
-    @router.post("/{agent}/label")
+    @router.post(AGENT_LABEL)
     async def label(agent: AgentRef, submission: LabelSubmission) -> Response:
         return await invoke("label", agent, submission.model_dump(mode="json"))
 
-    @router.post("/{agent}/inbox", name="agent_inbox")
+    @router.post(AGENT_INBOX, name="agent_inbox")
     async def inbox(agent: AgentRef, submission: InboxSubmission) -> Response:
         if submission.attachment_ids:
             return await invoke(
@@ -365,6 +388,38 @@ def create_browser_app(
     web_upstream_port: int | None = None,
     updating: asyncio.Event | None = None,
 ) -> ASGIApp:
+    app = build_browser_fastapi_app(
+        call_host,
+        gateway_token_digest=gateway_token_digest,
+        monotonic=monotonic,
+        wall_clock=wall_clock,
+        mint_session=mint_session,
+        browser_origins=browser_origins,
+        session_db_path=session_db_path,
+        lifespan=lifespan,
+        extra_routers=extra_routers,
+        commit_sha=commit_sha,
+        web_upstream_port=web_upstream_port,
+        updating=updating,
+    )
+    return _with_release_header(app, f"rel-{commit_sha}" if commit_sha is not None else "unknown")
+
+
+def build_browser_fastapi_app(
+    call_host: CallHost,
+    *,
+    gateway_token_digest: str,
+    monotonic: Callable[[], float],
+    wall_clock: Callable[[], float],
+    mint_session: Callable[[], str],
+    browser_origins: tuple[str, ...] = (),
+    session_db_path: Path | None = None,
+    lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
+    extra_routers: tuple[APIRouter, ...] = (),
+    commit_sha: str | None = None,
+    web_upstream_port: int | None = None,
+    updating: asyncio.Event | None = None,
+) -> FastAPI:
     sessions = NodeSessions(
         gateway_token_digest,
         browser_origins,
@@ -385,15 +440,15 @@ def create_browser_app(
     for extra in extra_routers:
         app.include_router(extra)
 
-    @app.get("/api/commands", dependencies=[Depends(sessions.authenticate)])
+    @app.get(COMMANDS, dependencies=[Depends(sessions.authenticate)])
     async def host_commands() -> Response:
         return _unwrap_commands_response(await call_host("commands", {}))
 
-    @app.get("/api/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
+    @app.get(CHAT_LIVE_AGENTS, dependencies=[Depends(sessions.authenticate)])
     async def user_live_agents(focus: LiveRosterFocus = None) -> Response:
         return await call_host("user-live-agents", {} if focus is None else {"focus": focus})
 
-    @app.post("/api/attention/focus", dependencies=[Depends(sessions.authenticate)])
+    @app.post(ATTENTION_FOCUS, dependencies=[Depends(sessions.authenticate)])
     async def attention_focus(submission: AttentionFocusIn) -> Response:
         reply = await call_host("attention-focus", submission.model_dump(mode="json"))
         if reply.status_code not in {200, 202}:
@@ -409,7 +464,7 @@ def create_browser_app(
             headers={"Cache-Control": "no-store"},
         )
 
-    @app.get("/healthz")
+    @app.get(HEALTHZ)
     async def healthz() -> dict[str, object]:
         if commit_sha is not None:
             return {"ok": True, "sha": commit_sha}
@@ -418,4 +473,4 @@ def create_browser_app(
     app.add_exception_handler(RequestValidationError, _invalid_request)
     if web_upstream_port is not None:
         install_web_proxy(app, web_upstream_port)
-    return _with_release_header(app, f"rel-{commit_sha}" if commit_sha is not None else "unknown")
+    return app

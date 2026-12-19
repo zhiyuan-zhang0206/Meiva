@@ -1,15 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type { PendingInbound } from "../contracts/types";
+import type { PendingChatMessage } from "../contracts/types";
 import { withoutTimelineDuplicates } from "./use-pending-messages";
 
-function pending(over: Partial<PendingInbound> & { id: number }): PendingInbound {
+function pending(over: Partial<PendingChatMessage> & { id: number }): PendingChatMessage {
   return {
     source: "user",
     sender: "user",
     content: "hello",
     images: null,
-    created_at: "2026-09-16T00:00:00Z",
     ...over,
   };
 }

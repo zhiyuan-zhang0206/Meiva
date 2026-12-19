@@ -8,3 +8,11 @@ export function positiveInt64(value: unknown): value is string {
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+export function fillRoute(template: string, params: Readonly<Record<string, string | undefined>>): string {
+  return template.replace(/\{([a-z_]+)\}/g, (_match, key: string) => {
+    const value = params[key];
+    if (value === undefined) throw new Error(`Missing route parameter: ${key}`);
+    return value;
+  });
+}

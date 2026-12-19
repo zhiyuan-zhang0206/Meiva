@@ -74,6 +74,24 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.usage(24)).rejects.toMatchObject({ status: 502 });
   });
 
+  it("accepts the owner's minimal status defaults and degraded service states", async () => {
+    const minimal = {
+      observed_at: observedAt,
+      nodes: [{
+        node: "node-a", state: "responding", observed_at: observedAt,
+        services: [{ service: "entry_gateway", state: "degraded", observed_at: observedAt }],
+      }],
+    };
+    const { api } = setup(() => Promise.resolve(Response.json(minimal)));
+    await api.login("fixture");
+    await expect(api.nodeStatus.read()).resolves.toMatchObject({
+      scope: "live_node_hosts",
+      full_cluster_status: "unavailable",
+      nodes: [{ node: "node-a", agent_count: null, up_since_at: null,
+        services: [{ service: "entry_gateway", state: "degraded", observed_at: observedAt }] }],
+    });
+  });
+
   it("reads live host status", async () => {
     const live = { ...observation, scope: "live_node_hosts",
       nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
@@ -186,12 +204,13 @@ describe("Node Schedules adapter", () => {
     const listed = await api.nodeSchedules.list();
     expect(listed.unavailable_nodes).toEqual(["main-mini"]);
     expect(listed.unavailable_scopes.map((issue) => issue.reason)).toEqual(["unreadable"]);
-    expect(listed.schedules[0]?.created_at).toBe(observedAt);
+    expect(listed.schedules[0]?.created_at).toBeNull();
     expect(listed.schedules[0]?.schedule_key).toBe("laptop-air:machine::1");
 
     await expect(api.nodeSchedules.get(target)).resolves.toMatchObject({
       id: 1,
-      created_at: "1970-01-01T00:00:00Z",
+      created_at: null,
+      updated_at: null,
     });
     const stopped = await api.nodeSchedules.stop(target);
     expect(stopped.enabled).toBe(false);

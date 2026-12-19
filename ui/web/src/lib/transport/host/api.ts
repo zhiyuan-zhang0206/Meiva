@@ -1,3 +1,13 @@
+import {
+  ATTENTION_FOCUS,
+  AUTH_CHECK,
+  AUTH_LOGIN,
+  AUTH_LOGOUT,
+  SCHEDULES as SCHEDULES_API,
+  STATUS_BALANCES,
+  STATUS_LIVE,
+  STATUS_USAGE,
+} from "@/lib/contracts/constants-generated";
 import type { AgentUuid, AttentionFocusIn, LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
 import { ApiError } from "../api-error";
 import type { DeployState } from "../deploy-state";
@@ -9,8 +19,6 @@ import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, typ
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 import type { LiveChatAgent } from "./live-wire";
 
-const STATUS = "/api/status";
-const AUTH = "/api/auth";
 const BROWSER_ORIGIN = "X-Meiva-Browser-Origin";
 const LIVE_ROSTER_TIMEOUT_MS = 12_000;
 
@@ -63,7 +71,7 @@ async function readSigned(
     const details = typeof issue === "object" && issue !== null && !Array.isArray(issue) ? issue : undefined;
     const code = details && "code" in details ? details.code : undefined;
     const files = /\/files\/(?:list|content|raw)\?/.test(path);
-    const schedules = path.startsWith("/api/schedules");
+    const schedules = path.startsWith(SCHEDULES_API);
     const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
       code === "file_outside_scope" ? "This file is outside the permitted access scope." :
       code === "file_source_unavailable" ? "The source of this file link is unavailable." :
@@ -164,7 +172,7 @@ export function createHostApi(
   const nodeSchedules = createNodeSchedulesClient(requestLive);
 
   async function resumeSession(origin: string, revision: number, signal?: AbortSignal): Promise<NodeSession | null> {
-    const reply = await readSigned(transport, `${AUTH}/check`, origin, signal);
+    const reply = await readSigned(transport, AUTH_CHECK, origin, signal);
     if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
     if (typeof reply !== "object" || reply === null || !("authenticated" in reply) ||
         typeof reply.authenticated !== "boolean") throw new ApiError(502, "The node returned an invalid session response.");
@@ -183,24 +191,24 @@ export function createHostApi(
     nodeSchedules,
     nodeStatus: {
       async read(signal) {
-        return readNodeStatus(await requestLive(`${STATUS}/live`, signal));
+        return readNodeStatus(await requestLive(STATUS_LIVE, signal));
       },
       async usage(hours, signal) {
         const query = new URLSearchParams({ hours: String(hours) });
-        return readNodeUsage(await requestLive(`${STATUS}/usage?${query}`, signal), hours);
+        return readNodeUsage(await requestLive(`${STATUS_USAGE}?${query}`, signal), hours);
       },
       async balances(signal) {
-        return readNodeBalances(await requestLive(`${STATUS}/balances`, signal));
+        return readNodeBalances(await requestLive(STATUS_BALANCES, signal));
       },
     },
     async recordAttentionFocus(body, options) {
-      await requestLive("/api/attention/focus", undefined, body, options?.keepalive);
+      await requestLive(ATTENTION_FOCUS, undefined, body, options?.keepalive);
     },
     async login(password) {
       if (password.length === 0) throw new ApiError(401, "Invalid credentials.");
       const origin = browserOrigin();
       const revision = ++sessionRevision;
-      await readSigned(transport, `${AUTH}/login`, origin, undefined, {}, password);
+      await readSigned(transport, AUTH_LOGIN, origin, undefined, {}, password);
       if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
       session = null;
       let loggedIn: NodeSession | null;
@@ -208,7 +216,7 @@ export function createHostApi(
         loggedIn = await resumeSession(origin, revision);
       } catch (error: unknown) {
         if (revision === sessionRevision) {
-          await readSigned(transport, `${AUTH}/logout`, origin, undefined, {}).catch(() => undefined);
+          await readSigned(transport, AUTH_LOGOUT, origin, undefined, {}).catch(() => undefined);
         }
         throw error;
       }
@@ -217,7 +225,7 @@ export function createHostApi(
     async logout() {
       sessionRevision += 1;
       session = null;
-      await readSigned(transport, `${AUTH}/logout`, browserOrigin(), undefined, {});
+      await readSigned(transport, AUTH_LOGOUT, browserOrigin(), undefined, {});
     },
     async checkAuth(signal) {
       await resumeSession(browserOrigin(), sessionRevision, signal);

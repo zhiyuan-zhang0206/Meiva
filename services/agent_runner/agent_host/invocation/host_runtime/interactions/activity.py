@@ -17,7 +17,7 @@ from base.api_contracts.status import (
     SubscriptionBalance,
 )
 from base.api_contracts.web.attention import AttentionFocusIn
-from base.api_contracts.web.statistics import StatsTokens
+from base.api_contracts.web.statistics import AgentInspectStatistics, StatsTokens
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.write import WriteConnectionRejectedError, read_transaction, write_transaction
@@ -741,7 +741,7 @@ class HostUsageServices:
 
     def query_activity(
         self, agent: UUID, hours: int | None, authorize: HostScopeCheck | None = None
-    ) -> dict[str, object]:
+    ) -> AgentInspectStatistics:
         return self.usage_ledger.query_activity(agent, hours=hours, authorize=authorize)
 
 
