@@ -36,6 +36,33 @@ path and what a rebuild does to them moved to their own node: [Permissions Helpe
   socket name limit before signing or native registration. The entry builds the `BuildEnv`/`InstallEnv`
   it runs in ([Permissions Helper — launchd ownership and a fixed signing identity](launchd-and-stable-signing.md)).
 
+## Child sessions across helper restarts
+
+The helper owns one durable child table at `<socket>.children.json` (mode
+0600): session name -> PID + kernel process start time. On startup it adopts an
+entry only when that PID is live with the exact same start time; a dead or
+recycled PID is dropped. `spawn` reuses an adopted child (returning
+`reused: true`, its PID and `create_time`), `session_list` and `session_has`
+report it, `signal` by name re-checks the recorded identity immediately before
+delivering, and `helper_shutdown` refuses while a live child remains.
+`helperproc` stores the helper-reported `create_time` in its `SessionRecord`
+and checks the same exact identity through its injected process-table reader,
+so the two sides agree on which child is live.
+
+An unreadable, malformed or invalid child table never stops the helper: on
+startup the helper logs the problem, renames the file to
+`<socket>.children.json.corrupt`, starts with an empty table and keeps
+serving. `spawn` succeeds only after the table was durably written; a persist
+failure returns an error and keeps the in-memory child so a same-helper retry
+reuses it. Removal-persist failures are logged loudly. Adopted entries are not
+the helper's direct `waitpid` children: only direct children are reaped with
+`waitpid`, and an adopted entry is dropped when liveness proves it gone.
+
+Production `agent_host` is still a sibling launchd job rendered by
+`host_deploy.plist.render_host_plist`, not a helper child; `MEIVA_PERMISSIONS_HELPER_SPAWN`
+defaults off and the helper-spawn backend is not on the production launch path.
+Wiring the host launch ancestry under the helper is a named follow-up, not part
+of the re-adoption change.
 
 ## Key Dependencies
 - [Tool Calls & Code Execution](../../../../agent/graph/docs/tool-calls.md) — skills that drive the desktop call this helper via `base.host.permissions_helper.client`

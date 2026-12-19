@@ -55,7 +55,7 @@
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
   "tests/components/services/test_helper_child_custody_contract.py": [
-    "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
+    "skipif(sys.platform != 'darwin' or shutil.which('swiftc') is None)"
   ],
   "tests/harness/test_ci_rerun_workflow.py": [
     "skipif(BASH is None and sys.platform == 'darwin')"

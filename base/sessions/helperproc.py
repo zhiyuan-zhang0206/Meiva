@@ -1,9 +1,14 @@
 """macOS process sessions spawned directly by the permissions helper.
 
-The helper's in-memory child table is intentionally not lifecycle state: it is
-lost whenever the helper restarts. The ordinary ``SessionRecord`` files under
-``$MEIVA_HOME/run/sessions`` remain the durable session registry, so liveness,
-enumeration, timestamps, and kills keep working across helper replacement.
+The helper owns a small durable child table beside its socket
+(``<socket>.children.json``): each entry is the session name plus the child's
+PID and kernel start time. A restarted helper adopts only entries whose process
+still has that exact identity, so ``spawn`` reuses the live child instead of
+duplicating it, and ``session_has`` / ``session_list`` / ``signal`` agree with
+it. The ordinary ``SessionRecord`` files under ``$MEIVA_HOME/run/sessions``
+remain this side's durable registry; the record stores the create time the
+helper reported for the spawn, so both sides apply the same PID + start-time
+identity.
 """
 
 from __future__ import annotations
@@ -12,6 +17,7 @@ import contextlib
 import os
 import signal
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -31,8 +37,6 @@ from base.sessions.protocol import SessionBackend
 from base.sessions.record import SessionRecord
 
 _GONE = (psutil.NoSuchProcess, psutil.AccessDenied, OSError)
-_CREATE_TIME_TOLERANCE_S = 2.0
-_DEAD_CHILD_SENTINEL = -1.0
 _KILL_POLL_S = 0.05
 _KILL_CONFIRM_TIMEOUT_S = 5.0
 
@@ -64,40 +68,66 @@ def _process_is_live(process: psutil.Process) -> bool:
         return False
 
 
-def _process_for_record(record: SessionRecord) -> psutil.Process | None:
-    """Resolve the live process identified by a persistent session record."""
-    macos = is_macos()
+@dataclass(frozen=True)
+class ProcessObservation:
+    """One process-table read: liveness and the identity values a record checks."""
+
+    live: bool
+    create_time: float
+    starttime: int | None
+
+
+ProcessReader = Callable[[int], ProcessObservation]
+
+
+def read_process_table(pid: int) -> ProcessObservation:
+    """Read `pid` from the live process table; raises when it is gone or unreadable."""
     try:
-        process = psutil.Process(record.pid)
-        if not _process_is_live(process):
-            return None
-        if record.starttime is not None:
-            return process if record.identifies(record.pid) is True else None
-        if (
-            abs(stable_create_time(process, macos=macos) - record.create_time)
-            > _CREATE_TIME_TOLERANCE_S
-        ):
-            return None
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
-        return None
-    return process
+        process = psutil.Process(pid)
+        return ProcessObservation(
+            live=_process_is_live(process),
+            create_time=stable_create_time(process, macos=is_macos()),
+            starttime=pid_starttime_ticks(pid),
+        )
+    except psutil.NoSuchProcess as exc:
+        raise ProcessLookupError(pid) from exc
+    except psutil.AccessDenied as exc:
+        raise PermissionError(pid) from exc
 
 
-def _record_reapable(record: SessionRecord) -> tuple[bool, str]:
+def record_matches_process(record: SessionRecord, observation: ProcessObservation) -> bool:
+    """Whether the observed live process is the one `record` names by PID + start time."""
+    if not observation.live:
+        return False
+    if record.starttime is not None:
+        return observation.starttime == record.starttime
+    return record.create_time >= 0 and observation.create_time == record.create_time
+
+
+def record_is_live(record: SessionRecord, *, read: ProcessReader) -> bool:
+    """Whether the process recorded by `record` is still live with the same identity."""
+    try:
+        observation = read(record.pid)
+    except OSError:
+        return False
+    return record_matches_process(record, observation)
+
+
+def record_reap_verdict(record: SessionRecord, *, read: ProcessReader) -> tuple[bool, str]:
     """Whether a failed identity check proves the record can be discarded."""
-    if _process_for_record(record) is not None:
-        return False, "process is still live"
     try:
-        process = psutil.Process(record.pid)
-        if not process.is_running() or not _process_is_live(process):
-            return True, "pid is no longer running"
-    except psutil.NoSuchProcess:
+        observation = read(record.pid)
+    except ProcessLookupError:
         return True, "pid is gone"
-    except (psutil.AccessDenied, OSError):
+    except OSError:
         return False, "pid could not be inspected"
-    if record.identifies(record.pid) is False:
-        return True, "pid was reused by another process"
-    return False, "live pid did not satisfy the identity check"
+    if not observation.live:
+        return True, "pid is no longer running"
+    if record_matches_process(record, observation):
+        return False, "process is still live"
+    if record.starttime is not None and observation.starttime is None:
+        return False, "live pid did not satisfy the identity check"
+    return True, "pid was reused by another process"
 
 
 # meiva:note
@@ -139,6 +169,14 @@ def helper_for(platform: Platform, *, home: Path, port: Callable[[], int]) -> He
     raise ValueError(f"no permissions-helper decision for platform {platform.system!r}")
 
 
+@dataclass(frozen=True)
+class HelperSpawn:
+    """The helper's answer for one named spawn: the child PID and its kernel start time."""
+
+    pid: int
+    create_time: float
+
+
 def spawn_via_helper(
     client: PermissionsHelperClient,
     name: str,
@@ -148,7 +186,7 @@ def spawn_via_helper(
     env: dict[str, str],
     stdout: Path,
     stderr: Path,
-) -> int:
+) -> HelperSpawn:
     """Ask the permissions helper to spawn one named direct child.
 
     Failure is deliberately loud. Falling back to ``base.native_process.reparent`` would
@@ -169,34 +207,44 @@ def spawn_via_helper(
             "run `meiva permissions status` and inspect the permissions helper log "
             f"before retrying: {exc}"
         ) from exc
-    return result["pid"]
+    return HelperSpawn(pid=result["pid"], create_time=float(result["create_time"]))
 
 
-def _wait_until_dead(process: psutil.Process, timeout: float, timers: Timers) -> bool:
-    """Wait at most ``timeout`` for the captured process identity to stop."""
-    if not _process_is_live(process):
+def _wait_until_dead(
+    record: SessionRecord, timeout: float, timers: Timers, read: ProcessReader
+) -> bool:
+    """Wait at most ``timeout`` for the recorded process identity to stop."""
+    if not record_is_live(record, read=read):
         return True
     deadline = timers.monotonic() + timeout
     while timers.monotonic() < deadline:
         timers.sleep(_KILL_POLL_S)
-        if not _process_is_live(process):
+        if not record_is_live(record, read=read):
             return True
-    return not _process_is_live(process)
+    return not record_is_live(record, read=read)
 
 
 class HelperProcSessionBackend(SessionBackend):
     """Named sessions whose processes are direct children of the macOS helper."""
 
-    def __init__(self, client_factory: HelperFactory, timers: Timers, home: Path) -> None:
+    def __init__(
+        self,
+        client_factory: HelperFactory,
+        timers: Timers,
+        home: Path,
+        *,
+        process_reader: ProcessReader,
+    ) -> None:
         # A factory, not a client: only a spawn dials the helper, and a process that merely
         # lists sessions (the gateway) must not read the helper port to build one.
         self._client_factory = client_factory
         self._timers = timers
         self._home = home
+        self._process_reader = process_reader
 
     def has_session(self, name: str) -> bool:
         record = _read_record(name, self._home)
-        return record is not None and _process_for_record(record) is not None
+        return record is not None and record_is_live(record, read=self._process_reader)
 
     def new_session(
         self,
@@ -230,7 +278,7 @@ class HelperProcSessionBackend(SessionBackend):
         stdout_path = session_log_path(name, home=self._home)
         stderr_path = stderr_append if stderr_append is not None else stdout_path
         logs_path(self._home).mkdir(parents=True, exist_ok=True)
-        child_pid = spawn_via_helper(
+        spawned = spawn_via_helper(
             self._client_factory(),
             name,
             argv,
@@ -241,18 +289,16 @@ class HelperProcSessionBackend(SessionBackend):
         )
 
         try:
-            proc = psutil.Process(child_pid)
-            create_time = stable_create_time(proc, macos=is_macos())
+            proc = psutil.Process(spawned.pid)
             started_at = proc.create_time()
-        except psutil.NoSuchProcess:
-            create_time = _DEAD_CHILD_SENTINEL
+            same_birth = stable_create_time(proc, macos=is_macos()) == spawned.create_time
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             started_at = 0.0
-            starttime = None
-        else:
-            starttime = pid_starttime_ticks(child_pid)
+            same_birth = False
+        starttime = pid_starttime_ticks(spawned.pid) if same_birth else None
         SessionRecord(
-            pid=child_pid,
-            create_time=create_time,
+            pid=spawned.pid,
+            create_time=spawned.create_time,
             cmd=command_text,
             cwd=str(cwd),
             started_at=started_at,
@@ -273,8 +319,7 @@ class HelperProcSessionBackend(SessionBackend):
         record = _read_record(name, self._home)
         if record is None:
             return True, "noop"
-        process = _process_for_record(record)
-        if process is None:
+        if not record_is_live(record, read=self._process_reader):
             _record_path(name, self._home).unlink(missing_ok=True)
             return True, "noop"
 
@@ -282,14 +327,14 @@ class HelperProcSessionBackend(SessionBackend):
         if graceful:
             with contextlib.suppress(*_GONE):
                 os.kill(record.pid, signal.SIGTERM)
-            ended_gracefully = _wait_until_dead(process, timeout, self._timers)
+            ended_gracefully = _wait_until_dead(record, timeout, self._timers, self._process_reader)
         if not ended_gracefully:
             with contextlib.suppress(*_GONE):
                 os.kill(record.pid, signal.SIGKILL)
         mode = "graceful" if ended_gracefully else "forced"
 
         if not ended_gracefully and not _wait_until_dead(
-            process, _KILL_CONFIRM_TIMEOUT_S, self._timers
+            record, _KILL_CONFIRM_TIMEOUT_S, self._timers, self._process_reader
         ):
             logger.error(
                 "helperproc kill {name}: pid {pid} is still running after the kill — leaving "
@@ -302,22 +347,13 @@ class HelperProcSessionBackend(SessionBackend):
         return True, mode
 
     def graceful_signal(self, name: str, *, expected: SessionRecord | None = None) -> bool:
-        macos = is_macos()
         record = _read_record(name, self._home)
         if record is None or (expected is not None and record != expected):
             return False
-        process = _process_for_record(record)
-        if process is None:
+        if not record_is_live(record, read=self._process_reader):
             return False
         with contextlib.suppress(*_GONE):
-            # Mirror posixproc: the start-time comparison carries the
-            # record-resolution tolerance, so a drifted reading never refuses
-            # the process it resolved.
-            if expected is not None and (
-                abs(stable_create_time(process, macos=macos) - expected.create_time)
-                > _CREATE_TIME_TOLERANCE_S
-                or _read_record(name, self._home) != expected
-            ):
+            if expected is not None and _read_record(name, self._home) != expected:
                 return False
             os.kill(record.pid, signal.SIGTERM)
             return True
@@ -332,10 +368,10 @@ class HelperProcSessionBackend(SessionBackend):
             record = SessionRecord.read(record_file)
             if record is None:
                 record_file.unlink(missing_ok=True)
-            elif _process_for_record(record) is not None:
+            elif record_is_live(record, read=self._process_reader):
                 live.append(name)
             else:
-                reapable, reason = _record_reapable(record)
+                reapable, reason = record_reap_verdict(record, read=self._process_reader)
                 if not reapable:
                     logger.warning(
                         "helperproc retaining live session record {name}: {reason}",
@@ -348,7 +384,7 @@ class HelperProcSessionBackend(SessionBackend):
 
     def session_started_at(self, name: str) -> float | None:
         record = _read_record(name, self._home)
-        if record is None or _process_for_record(record) is None:
+        if record is None or not record_is_live(record, read=self._process_reader):
             return None
         return record.started_at
 
@@ -357,7 +393,7 @@ class HelperProcSessionBackend(SessionBackend):
 
     def session_generation(self, name: str) -> str | None:
         record = _read_record(name, self._home)
-        if record is None or _process_for_record(record) is None:
+        if record is None or not record_is_live(record, read=self._process_reader):
             return None
         return record.generation
 

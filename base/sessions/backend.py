@@ -14,6 +14,7 @@ from base.sessions.helperproc import (
     HelperServices,
     helper_client,
     helper_spawn_configured,
+    read_process_table,
 )
 from base.sessions.protocol import SessionBackend
 from base.sessions.pty import client, terminal_fence
@@ -257,7 +258,10 @@ def get_backend(
 ) -> SessionBackend:
     if helper_spawn_enabled(services, macos=macos):
         return HelperProcSessionBackend(
-            partial(helper_client, home=home, port=services.permissions_helper_port), timers, home
+            partial(helper_client, home=home, port=services.permissions_helper_port),
+            timers,
+            home,
+            process_reader=read_process_table,
         )
     return PosixProcSessionBackend(timers, home)
 

@@ -77,20 +77,20 @@ class FakeHelper:
             # the folder and writes what happened where the gate reads it.
             self.children.append(list(argv))
             subprocess.run(argv, check=True)  # noqa: S603
-            return {"pid": 1, "reused": False}
+            return {"pid": 1, "reused": False, "create_time": 123.5}
         if child == "apple_event.py":
             # meiva:note
             # An Automation child needs osascript and a person at a macOS dialog, which a test
             # host has neither of: the helper reports the dialog as accepted.
             self.children.append(list(argv))
             Path(argv[3]).write_text("granted")
-            return {"pid": 1, "reused": False}
+            return {"pid": 1, "reused": False, "create_time": 123.5}
         self.spawns.append(list(argv))
         services = json.loads(argv[2])
         Path(argv[3]).write_text(
             json.dumps({service: {"code": self.codes[service]} for service in services})
         )
-        return {"pid": 1, "reused": False}
+        return {"pid": 1, "reused": False, "create_time": 123.5}
 
 
 class DeadHelper:
