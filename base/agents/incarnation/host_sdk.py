@@ -46,6 +46,7 @@ from base.api_contracts.agent_roster import (
     DirectorySearch,
 )
 from base.api_contracts.ask import AskBatch
+from base.api_contracts.inbox_delivery import InboxDelivery, StrictInboxDelivery
 from base.api_contracts.live_chat import AgentRunStatus
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
@@ -147,6 +148,7 @@ class SendToAgent(_Wire):
     target: UUID7 | LegacyAgentAlias
     operation_key: str
     content: str
+    delivery: StrictInboxDelivery | None = None
 
 
 class AskUser(_Wire):
@@ -452,9 +454,18 @@ class HostSDKClient:
             raise HostSDKError("Agent Host SDK returned another response")
         return reply.page
 
-    def send(self, target: UUID | int, content: str, *, operation_key: str) -> None:
+    def send(
+        self,
+        target: UUID | int,
+        content: str,
+        *,
+        operation_key: str,
+        delivery: InboxDelivery | None = None,
+    ) -> None:
         reply = self._request(
-            SendToAgent(target=target, operation_key=operation_key, content=content)
+            SendToAgent(
+                target=target, operation_key=operation_key, content=content, delivery=delivery
+            )
         )
         if not isinstance(reply, SendAccepted):
             raise HostSDKError("Node host SDK returned another response")

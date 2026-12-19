@@ -60,7 +60,9 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
   guarantees that: its outbox freezes the target agent when it first records the key, and every retry
   goes to that same target. The receiver rejects a request for any other agent (`WrongTargetError`).
 - **Delivery choice**: every inbox row stores `delivery: steer | queue` (default `steer`, strict
-  enum). A `steer` row joins the running turn when the harness can steer, even when `queue` rows
+  enum). Peer `send_message` paths (SDK outbox and peer packet, external `/mcp` local acceptance
+  and host-deliver) carry an optional choice into the same `InboundRequest`. A `steer` row joins
+  the running turn when the harness can steer, even when `queue` rows
   are waiting ahead of it in the inbox. A `queue` row never joins a running turn. Queue rows that
   are waiting when the running turn ends start the next turn together, in inbox order, as that
   one turn's input (one turn, not one turn each). With no running turn both choices behave alike.

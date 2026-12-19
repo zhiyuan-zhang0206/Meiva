@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 from base.agents.incarnation.host_sdk import (
@@ -37,6 +38,7 @@ from base.api_contracts.agent_contract import MachineNotRegistered as MachineNot
 from base.api_contracts.agent_contract import SpawnTargetNotAgentRunner as SpawnTargetNotAgentRunner
 from base.api_contracts.agent_roster import DEFAULT_DIRECTORY_LIMIT
 from base.api_contracts.agent_roster import AgentDirectoryRow as AgentRow
+from base.api_contracts.inbox_delivery import InboxDelivery, parse_inbox_delivery
 from meiva.agents import schedule_capability
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
@@ -208,7 +210,11 @@ def interrupt(
 
 
 def send_message(
-    agent_id: int | UUID | str, content: str, *, operation_key: str | None = None
+    agent_id: int | UUID | str,
+    content: str,
+    *,
+    operation_key: str | None = None,
+    delivery: Literal["steer", "queue"] | None = None,
 ) -> None:
     """Send a message to a peer and wake it if idle.
 
@@ -217,15 +223,24 @@ def send_message(
     The message is accepted by the machine's durable outbox before returning.
     A registered Node schedule uses an approved legacy Agent number and returns
     after its local inbox commits the message.
+    `delivery` chooses whether the message joins the peer's running turn
+    ("steer", the default) or waits for its next turn ("queue"); an idle peer
+    starts a turn either way. A registered schedule refuses `delivery`.
     """
     content = coerce_str(content, "content", allow_types=(list,))
-    if attachment_transport.send_schedule_message(agent_id, content, operation_key=operation_key):
+    raw_delivery = coerce_str(delivery, "delivery", allow_none=True)
+    choice: InboxDelivery | None = (
+        None if raw_delivery is None else parse_inbox_delivery(raw_delivery)
+    )
+    if attachment_transport.send_schedule_message(
+        agent_id, content, operation_key=operation_key, delivery=choice
+    ):
         return
     host = attachment_transport.require_node_host_client("meiva.agents.send_message")
     if operation_key is None:
         raise ValueError("Node messages require an operation_key")
     target = _peer_target(agent_id)
-    host.send(target, content, operation_key=operation_key)
+    host.send(target, content, operation_key=operation_key, delivery=choice)
 
 
 def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow:

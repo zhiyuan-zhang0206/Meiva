@@ -17,7 +17,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.tests.fake_host_writer import FakeHostInboxWriter, RecordingWake
 from base.agents.incarnation.identity import InvalidAgentIdentityError
-from base.agents.messages.inbound import InboxDelivery
+from base.api_contracts.inbox_delivery import InboxDelivery
 
 AGENT = "01939f3e-7c1a-7d4b-8a52-3f1c9e0b6a11"
 

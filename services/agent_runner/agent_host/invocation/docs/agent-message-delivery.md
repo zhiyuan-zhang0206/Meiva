@@ -5,10 +5,15 @@ and an operation key allocated before the first send. The daemon calls
 `AgentMessageDelivery.enqueue` for that source. It commits a row in the source
 Agent's `agent.db` while the source has active local authority. The operation
 key is scoped to the source's outbox. Reuse with the same target, kind, content
-and payload returns the existing entry and any committed receipt. Reuse with
+payload and delivery returns the existing entry and any committed receipt. Reuse with
 different data raises a conflict. A queued result means sender custody, and a
 receipt means host acceptance. The sender needs no live connection or known
 target host to queue.
+
+An outbox row records the sender's optional `delivery` choice (`steer` or
+`queue`) alongside the message. The peer packet and the in-process acceptance
+forward it into the target's `InboundRequest`, which is the single place an
+omitted choice defaults to `steer`; the accepted inbox row stores the result.
 
 The node has an outbox of its own, in `host.db` (`NODE_OUTBOX`). A node schedule
 (a message schedule or a schedule script's `send_message`) queues there through

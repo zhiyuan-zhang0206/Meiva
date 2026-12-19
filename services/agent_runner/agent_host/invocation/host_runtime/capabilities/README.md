@@ -22,7 +22,7 @@ connector mount those same rows.
 | Read a peer's status | `read_peer_status(target, caller)` | `ReadAgentStatus` | `get_status` | `meiva.agents.get_status` |
 | Read a peer's last message | `read_peer_message(target, caller)` | `ReadAgentLastMessage` | `get_last_message` | `meiva.agents.get_last_message` |
 | List cluster machines | `list_machines()` | (none) | `list_machines` | (none) |
-| Send an agent-to-agent message | `send_message(target, content, caller, operation_key=...)` | `SendToAgent` | `send_message` | `meiva.agents.send_message` |
+| Send an agent-to-agent message | `send_message(target, content, caller, operation_key=..., delivery=...)` | `SendToAgent` | `send_message` | `meiva.agents.send_message` |
 | Spawn or fork a worker | `spawn_agent(request, caller)` | `SpawnAgent` | `spawn_agent` | `meiva.agents.spawn` |
 | Interrupt a peer turn | `interrupt_agent(target, caller, message=..., operation_key=...)` | `InterruptAgent` | `interrupt_agent` | `meiva.agents.interrupt` |
 | List the caller's / node's schedules | `list_schedules(caller)` | `ReadScheduleDirectory` | `list_schedules` | `meiva.schedules.list` |
@@ -178,7 +178,10 @@ sessions) remain direct SDK rows for the next cut.
   their delivery routes by local summaries and route snapshots, not a locator.
   `send_message` enqueues through the agent outbox as `agent:<caller>` for an
   SDK agent, while the MCP external path accepts locally or delivers through the
-  node/remote route with a generated key when absent. `spawn_agent` uses the
+  node/remote route with a generated key when absent. Both paths accept the
+  optional strict `delivery` choice (`steer` joins a running turn, `queue`
+  waits for the next turn) and carry it into the target's `InboundRequest`;
+  an omitted choice is normalized only there, to `steer`. `spawn_agent` uses the
   live birth scope for SDK local children and remote spawn authorization; the
   external path resolves `fork_from`, records the spawner and returns the
   strict result fields (remote `uuid` may be null, absent `fork_from` omitted).

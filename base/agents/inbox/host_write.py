@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.agents.messages.inbound import InboxDelivery
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [

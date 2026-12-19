@@ -18,6 +18,7 @@ from base.agents.inbox.host_write import (
     PrincipalNotAuthorizedError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.inbox_delivery import InboxDelivery, StrictInboxDelivery, delivery_argument
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import post_peer_bytes
@@ -47,6 +48,7 @@ class HostDeliverEnvelope(BaseModel):
     kind: str
     content: str
     payload_json: str | None = None
+    delivery: StrictInboxDelivery | None = None
 
 
 def _error_json(message: str) -> bytes:
@@ -86,6 +88,7 @@ def _handle_host_deliver_sync(
             env.kind,
             env.content,
             env.payload_json,
+            **delivery_argument(env.delivery),
         )
     except ValueError:
         return 400, _error_json("invalid host-deliver inbound fields"), _JSON
@@ -130,6 +133,7 @@ class HostDeliverClient:
         content: str,
         kind: str = "chat",
         payload_json: str | None = None,
+        delivery: InboxDelivery | None = None,
     ) -> dict[str, object]:
         endpoint = self.endpoints.get(target_node)
         if endpoint is None:
@@ -144,6 +148,7 @@ class HostDeliverClient:
             kind=kind,
             content=content,
             payload_json=payload_json,
+            delivery=delivery,
         )
         payload_bytes = envelope.model_dump_json().encode("utf-8")
         if len(payload_bytes) > MAX_HOST_DELIVER_BYTES:

@@ -17,9 +17,9 @@ from base.agents.history.live_cursor import (
     LiveCursor,
 )
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.messages.inbound import StrictInboxDelivery
 from base.agents.messages.quote import HostChatQuote
 from base.agents.upload_delivery.host_attachments import AttachmentInfo
+from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 

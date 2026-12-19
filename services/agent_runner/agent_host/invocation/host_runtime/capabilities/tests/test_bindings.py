@@ -21,6 +21,7 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import parse_ask_items
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
@@ -323,6 +324,16 @@ def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
     assert "register_agent" in str(caller["description"])
 
 
+def test_mcp_send_message_exposes_the_delivery_choice_schema(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
+    schema = _OBJ.validate_python(descriptors["send_message"]["inputSchema"])
+    properties = _OBJ.validate_python(schema["properties"])
+    assert "delivery" in properties
+    defs = _OBJ.validate_python(schema["$defs"])
+    assert _OBJ.validate_python(defs["InboxDelivery"])["enum"] == ["steer", "queue"]
+
+
 def test_mcp_caller_rules_match_the_generated_schemas() -> None:
     expected = {
         "list_agents": "none",
@@ -517,6 +528,7 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
         (SendMessageQuery, {"caller": ROOT, "to": 405, "content": ""}),
         (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "   "}),
         (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "hi", "operation_key": 1}),
+        (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "hi", "delivery": "later"}),
         (SendMessageQuery, {"caller": ROOT, "to": 405, "content": "hi", "extra": True}),
         (SpawnAgentQuery, {}),
         (SpawnAgentQuery, {"model": "m"}),
@@ -595,7 +607,15 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
     assert last.agent == "0190a000-0000-7000-8000-000000000001"
     assert ListMachinesQuery.model_validate({}).model_dump() == {}
     sent = SendMessageQuery.model_validate({"caller": "u-1", "to": " 405 ", "content": " hi "})
-    assert (sent.caller, sent.to, sent.content) == ("u-1", "405", " hi ")
+    assert (sent.caller, sent.to, sent.content, sent.delivery) == ("u-1", "405", " hi ", None)
+    queued = SendMessageQuery.model_validate(
+        {"caller": "u-1", "to": 405, "content": "hi", "delivery": "queue"}
+    )
+    assert queued.delivery is InboxDelivery.QUEUE
+    with pytest.raises(ValidationError):
+        _ = SendMessageQuery.model_validate(
+            {"caller": "u-1", "to": 405, "content": "hi", "delivery": 1}
+        )
     spawned = SpawnAgentQuery.model_validate(
         {
             "caller": "u-1",
@@ -648,6 +668,26 @@ def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
         (SendToAgent, {"action": "send", "target": 405, "content": "x"}),
         (
             SendToAgent,
+            {
+                "action": "send",
+                "target": 405,
+                "operation_key": "k",
+                "content": "x",
+                "delivery": "later",
+            },
+        ),
+        (
+            SendToAgent,
+            {
+                "action": "send",
+                "target": 405,
+                "operation_key": "k",
+                "content": "x",
+                "delivery": 1,
+            },
+        ),
+        (
+            SendToAgent,
             {"action": "send", "target": 405, "operation_key": "k", "content": "x", "extra": True},
         ),
         (SpawnAgent, {"action": "spawn"}),
@@ -682,6 +722,7 @@ def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
         "target": 405,
         "operation_key": "op-1",
         "content": "hi",
+        "delivery": None,
     }
     assert spawn.model_dump(mode="json") == {
         "action": "spawn",

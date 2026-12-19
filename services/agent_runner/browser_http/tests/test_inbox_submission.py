@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from base.agents.messages.inbound import InboxDelivery
+from base.api_contracts.inbox_delivery import InboxDelivery
 from services.agent_runner.browser_http.app import InboxSubmission
 
 

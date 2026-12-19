@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError, host_sdk_client
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import host_schedule_sdk_socket_from
 from base.lm.catalog import ModelCatalog
@@ -146,11 +147,19 @@ def node_schedule_client() -> HostSDKClient | None:
     return HostSDKClient(Path(configured))
 
 
-def send_schedule_message(target: object, content: str, *, operation_key: str | None) -> bool:
+def send_schedule_message(
+    target: object,
+    content: str,
+    *,
+    operation_key: str | None,
+    delivery: InboxDelivery | None = None,
+) -> bool:
     client = node_schedule_client()
     if client is None:
         return False
     if operation_key is not None or type(target) is not int:
         raise ValueError("schedule messages require an approved numeric Agent destination")
+    if delivery is not None:
+        raise ValueError("schedule messages do not choose delivery")
     client.send_from_schedule(target, content)
     return True
