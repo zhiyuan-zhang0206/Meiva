@@ -292,21 +292,7 @@ class HostNativeTurn:
         self._record_checkpoint_stops(conn, checkpoint_id, seal, record)
         if not seal.final:
             return
-        checkpoint = read_native_checkpoint(
-            conn, thread_id=self._thread, checkpoint_id=checkpoint_id, serde=self.serde
-        )
-        reply = _reply(checkpoint, self.attempt.row_id, self.turn)
-        ref = _CheckpointReference(
-            checkpoint_id=checkpoint_id, inbox_id=self.attempt.row_id
-        ).model_dump_json()
-        result = HostTurnResult(
-            harness="meiva",
-            session_id=self._thread,
-            provider_turn_id=str(self.turn),
-            evidence_ref=ref,
-            reply_ref=ref if reply else None,
-        )
-        self.executor.commit_native_checkpoint(conn, self.request, result)
+        raise RuntimeError("Native host turns now run in the Meiva Harness process")
 
     def _record_checkpoint_stops(
         self, conn: Connection, checkpoint_id: str, seal: CheckpointSeal, record: HostTurnRecord

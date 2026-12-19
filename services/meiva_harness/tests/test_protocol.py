@@ -1,0 +1,143 @@
+"""The Agent Runtime Protocol frames and launch-spec validation at their boundaries."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec, load_launch_spec
+from services.meiva_harness.protocol import (
+    AcceptedFrame,
+    ErrorFrame,
+    InputFrame,
+    ResultFrame,
+    dump_frame,
+    input_uuid,
+    parse_harness_frame,
+    parse_host_frame,
+)
+from services.meiva_harness.tests.spec_fixture import AGENT, MODEL, THREAD, default_settings
+
+
+def test_input_uuid_is_deterministic_per_key() -> None:
+    assert input_uuid("a" * 64) == input_uuid("a" * 64)
+    assert input_uuid("a" * 64) != input_uuid("b" * 64)
+    with pytest.raises(ValueError, match="input key"):
+        input_uuid("   ")
+
+
+def test_input_frame_round_trip_is_strict() -> None:
+    key = "c" * 64
+    frame = InputFrame(
+        input_key=key,
+        input_uuid=input_uuid(key),
+        inbox_id=9,
+        text="hello",
+        source="user",
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        claimed_at=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+    )
+    parsed = parse_host_frame(dump_frame(frame))
+    assert parsed == frame
+    with pytest.raises(ValidationError):
+        parse_host_frame(b'{"type":"unknown"}')
+    with pytest.raises(ValidationError):
+        parse_host_frame(dump_frame(frame).replace(b'"inbox_id":9', b'"inbox_id":9,"extra":1'))
+    with pytest.raises(ValidationError):
+        InputFrame(
+            input_key=key,
+            input_uuid="not-a-uuid",
+            inbox_id=9,
+            text="hello",
+            source="user",
+            claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
+
+
+def test_output_frames_validate_strictly() -> None:
+    accepted = parse_harness_frame(dump_frame(AcceptedFrame(input_keys=("key",))))
+    assert isinstance(accepted, AcceptedFrame)
+    result = parse_harness_frame(
+        dump_frame(
+            ResultFrame(
+                status="completed",
+                checkpoint_id="cp",
+                inbox_id=1,
+                turn=1,
+                input_keys=("key",),
+            )
+        )
+    )
+    assert isinstance(result, ResultFrame)
+    error = parse_harness_frame(
+        dump_frame(ErrorFrame(phase="before_accept", detail="missing credential"))
+    )
+    assert isinstance(error, ErrorFrame)
+    with pytest.raises(ValidationError):
+        parse_harness_frame(b'{"type":"result"}')
+
+
+def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
+    key = root / "key"
+    key.write_text("k", encoding="ascii")
+    key.chmod(0o600)
+    spec: dict[str, object] = {
+        "version": 1,
+        "agent": str(AGENT),
+        "thread_id": THREAD,
+        "workspace": str(root),
+        "meiva_home": str(root),
+        "database": str(root / "meiva_harness.db"),
+        "executable": "/usr/bin/python3",
+        "node": "mini",
+        "darwin": False,
+        "environment": {"PATH": "/usr/bin"},
+        "settings": default_settings(),
+        "model": MODEL,
+        "model_key_file": str(key),
+        "model_unavailable_reason": None,
+        "llm_override": "",
+        "host_sdk_socket": None,
+        "sdk_disable": [],
+    }
+    spec.update(overrides)
+    return spec
+
+
+def test_launch_spec_loads_strict_json_and_validates_paths(tmp_path: Path) -> None:
+    import json
+
+    root = tmp_path.resolve()
+    path = root / "spec.json"
+    path.write_bytes(json.dumps(_spec_dict(root)).encode())
+    parsed = load_launch_spec(path)
+    assert parsed.agent == AGENT and parsed.model == MODEL
+    path.write_bytes(dump_launch_spec(parsed))
+    assert load_launch_spec(path) == parsed
+    bad = _spec_dict(root, workspace="relative/workspace")
+    path.write_bytes(json.dumps(bad).encode())
+    with pytest.raises(ValueError, match="absolute"):
+        load_launch_spec(path)
+    both = _spec_dict(root, model_unavailable_reason="no key")
+    path.write_bytes(json.dumps(both).encode())
+    with pytest.raises(ValueError, match="exactly one"):
+        load_launch_spec(path)
+    missing = _spec_dict(root, model_key_file=None)
+    path.write_bytes(json.dumps(missing).encode())
+    with pytest.raises(ValueError, match="exactly one"):
+        load_launch_spec(path)
+
+
+def test_launch_spec_rejects_unknown_fields(tmp_path: Path) -> None:
+    import json
+
+    path = tmp_path / "spec.json"
+    spec = _spec_dict(tmp_path.resolve(), extra_field=True)
+    path.write_bytes(json.dumps(spec).encode())
+    with pytest.raises(ValueError):
+        load_launch_spec(path)
+    with pytest.raises(ValidationError):
+        HarnessLaunchSpec.model_validate_json(json.dumps(spec))

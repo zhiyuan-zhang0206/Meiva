@@ -132,7 +132,7 @@ def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
 
 def test_native_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
     from base.clock.system_zone import zone_name as child_timezone_name
-    from services.agent_runner.agent_host.invocation.host_runtime.native import (
+    from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
         native_child_environment,
     )
 

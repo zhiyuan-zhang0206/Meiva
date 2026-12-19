@@ -91,6 +91,12 @@ class WriterFence:
                 (identity.pid, identity.birth, identity.starttime),
             )
 
+    def forget(self, agent: UUID, pid: int) -> None:
+        """Drop a provider process record after its process exited."""
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            if _has_table(conn):
+                _ = conn.execute("DELETE FROM host_provider_processes WHERE pid = ?", (pid,))
+
     def isolate(self, agent: UUID) -> bool:
         """Reap the Agent's recorded provider processes; True once none of them is alive."""
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):

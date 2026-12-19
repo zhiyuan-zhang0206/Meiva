@@ -10,15 +10,20 @@ from base.api_contracts.agent_contract import (
 )
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 
+from ...external.host_writer_fence import WriterFence
+from ...external.meiva_harness import MeivaHarnessDriver
+from ...external.meiva_harness_config import MeivaHarnessConfig
 from ...host_local import HostLocalWrites
 from ...host_turn import HostTurnExecutor
 from ...host_turn_types import HostTurnInput, HostTurnNotSubmittedError, HostTurnResult
 from ..interactions.activity import HostUsageServices
+from ..interactions.questions import HostQuestions
 from ..interactions.runtime_overrides import RuntimeHarnesses, compose_handoff
+from ..peer.agent_label import shown_labels
 from ..peer.live_chat import LiveChatWatch
 from ..quiesce import QuiesceGate
 from ..sdk.host_sdk import HostSDKServer
-from .host_process import HostProcess, MeivaHarnessTurn
+from .host_process import HostProcess
 
 
 def host_turns(
@@ -31,16 +36,32 @@ def host_turns(
     watch: LiveChatWatch | None,
     usage: HostUsageServices,
 ) -> tuple[HostTurnExecutor, dict[UUID, Harness], QuiesceGate]:
-    native = {agent: graph for agent, graph in process.native.items() if agent in active}
-    configured_native = {agent for agent in active if is_built_in(harness.active_harness(agent))}
-    if not active <= harness.settings.keys() | configured_native:
+    del home
+    configured = {
+        agent: config for agent, config in process.meiva_harness.items() if agent in active
+    }
+    configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
+    if not active <= harness.settings.keys() | configured_meiva:
         raise RuntimeError("An active agent is missing its configured runtime")
 
-    def native_graph(agent: UUID) -> MeivaHarnessTurn | None:
-        if not is_built_in(harness.active_harness(agent)):
-            return None
+    def meiva_config(agent: UUID) -> MeivaHarnessConfig | None:
         fallback = process.native_fallbacks
-        return (None if fallback is None else fallback.graphs.get(agent)) or native.get(agent)
+        if fallback is not None and agent in fallback.configs:
+            return fallback.configs[agent]
+        return configured.get(agent)
+
+    def meiva_label(agent: UUID, config: MeivaHarnessConfig) -> str | None:
+        return shown_labels(writes, (agent,), lambda _agent: config.birth_label)[agent]
+
+    driver = MeivaHarnessDriver(
+        meiva_config,
+        writes,
+        clock=process.clock,
+        questions=lambda agent: HostQuestions(writes, process.clock.now).read(agent),
+        label_for=meiva_label,
+        sdk=sdk if process.config.enable_sdk else None,
+        fence=WriterFence(writes),
+    )
 
     async def execute(request: HostTurnInput) -> HostTurnResult:
         agent = request.inbound.receipt.agent
@@ -52,44 +73,50 @@ def host_turns(
             if harness.standing_context is None
             else harness.standing_context(agent),
         )
-        graph = native_graph(request.inbound.receipt.agent)
-        if graph is None:
-            if is_built_in(harness.active_harness(request.inbound.receipt.agent)):
+        if is_built_in(harness.active_harness(agent)):
+            if meiva_config(agent) is None:
                 raise HostTurnNotSubmittedError("The configured Meiva fallback is unavailable")
-            if watch is None:
-                return await harness.run_turn(request)
-            receipt = request.inbound.receipt
-            publish = watch.publish
+            return await driver.run_turn(request)
+        if watch is None:
+            return await harness.run_turn(request)
+        receipt = request.inbound.receipt
+        publish = watch.publish
 
-            def draft(block: int, index: int, text: str) -> None:
-                publish(
-                    receipt.agent,
-                    RuntimeDraft(
-                        inbox_id=str(receipt.inbox_id), block=block, index=index, text=text
-                    ),
-                )
-
-            return await harness.run_turn(
-                request,
-                draft=draft,
-                on_work_step=lambda: timeline_changed(receipt.agent),
+        def draft(block: int, index: int, text: str) -> None:
+            publish(
+                receipt.agent,
+                RuntimeDraft(inbox_id=str(receipt.inbox_id), block=block, index=index, text=text),
             )
-        return await graph.execute(
-            turns,
+
+        return await harness.run_turn(
             request,
-            home=home,
-            clock=process.clock,
-            sdk=sdk if process.config.enable_sdk else None,
+            draft=draft,
+            on_work_step=lambda: timeline_changed(receipt.agent),
         )
 
     async def read_reply(agent: UUID, result: HostTurnResult) -> str:
         if is_built_in(result.harness):
-            from services.agent_runner.agent_host.invocation.host_native import (
-                read_native_host_reply,
-            )
-
-            return await asyncio.to_thread(read_native_host_reply, writes, agent, result)
+            return await asyncio.to_thread(driver.read_reply, agent, result)
         return await harness.read_reply(agent, result)
+
+    def consumed_inputs(
+        agent: UUID, previous: HostTurnResult | None, keys: tuple[str, ...]
+    ) -> frozenset[str] | None:
+        found = driver.consumed_inputs(agent, previous, keys)
+        return found if found is not None else harness.consumed_inputs(agent, previous, keys)
+
+    def prove_completion(
+        agent: UUID, previous: HostTurnResult | None, key: str
+    ) -> HostTurnResult | None:
+        if driver.configured(agent) or (previous is not None and previous.harness == "meiva"):
+            return driver.prove_completion(agent, previous, key)
+        return harness.prove_startup_completion(agent, previous, key)
+
+    def interrupt(agent: UUID) -> bool:
+        return driver.interrupt(agent) or harness.interrupt(agent)
+
+    def stopped_work(agent: UUID) -> tuple[str, ...]:
+        return driver.stopped_work(agent) or harness.stopped_work(agent)
 
     loop = asyncio.get_running_loop()
 
@@ -105,16 +132,15 @@ def host_turns(
         resolve_reply=read_reply,
         resolve_work_steps=harness.read_work_steps,
         resolve_input_timestamp=harness.read_input_timestamp,
-        cooperative_cancel=lambda agent: native_graph(agent) is not None,
-        interrupt=harness.interrupt,
-        stopped_work=harness.stopped_work,
-        consumed_inputs=harness.consumed_inputs,
+        interrupt=interrupt,
+        stopped_work=stopped_work,
+        consumed_inputs=consumed_inputs,
         active_handoff=harness.active_handoff,
         quota_retry=harness.quota_retry,
         admit_steering=harness.quota_steering_allowed,
         isolate_writer=harness.isolate_writer,
         isolate_startup_writer=harness.isolate_startup_writer,
-        prove_completion=harness.prove_startup_completion,
+        prove_completion=prove_completion,
         on_timeline_head=timeline_changed,
         observe_activity=usage.observe_turn,
         block_new_claims=quiesce.is_quiescing,

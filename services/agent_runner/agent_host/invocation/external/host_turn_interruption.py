@@ -20,7 +20,6 @@ from base.agents.runtime_events.host_provider_writer import (
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, require_managed
-from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnNotFoundError
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     finish_steered_group,
@@ -165,11 +164,7 @@ def _require_interruption_target(
     conn: Connection, interruption: AgyTurnInterruption
 ) -> HostTurnRecord:
     current = latest_turn(conn) if has_turn_schema(conn) else None
-    if (
-        current is None
-        or not _matches_turn(interruption, current)
-        or has_native_admission(conn, current.inbox_id)
-    ):
+    if current is None or not _matches_turn(interruption, current):
         raise ValueError("Antigravity interruption must match the latest unresolved turn")
     _require_chat_receipt(conn, interruption.agent, current)
     previous = latest_completed(conn)

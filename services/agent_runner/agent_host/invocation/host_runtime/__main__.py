@@ -60,7 +60,8 @@ from .peer.peer_worker import digest_local_token
 from .provider_settings import linked_file_policy
 from .registry.host_registry import HostRegistry
 from .registry.registry_import import import_legacy_registry
-from .serve.host_process import HostProcess, MeivaHarnessTurn, NativeFallbacks
+from .serve.host_process import HostProcess, NativeFallbacks
+from .serve.meiva_harness import MeivaHarnessConfig
 from .serve.process import serve_host
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
@@ -206,7 +207,7 @@ def _native_model_keys(config: HostConfig, home: Path) -> dict[str, str | None]:
         entry.activate and entry.native is not None and entry.native.model_credentials_from_runner
         for entry in config.agents
     ):
-        from .native import managed_model_keys
+        from .serve.meiva_harness import managed_model_keys
 
         return managed_model_keys(config, home=home)
     return {}
@@ -295,18 +296,18 @@ def _reap_stale_deploys(
         _log.warning("Failed to reap stale deploy launchd plists", exc_info=True)
 
 
-def _native_turn_graphs(
+def _meiva_harness_configs(
     config: HostConfig,
     home: Path,
     schedule_environment: Mapping[str, str],
     runner_provider_environment: Mapping[str, str],
     timezone: str,
-) -> Mapping[UUID, MeivaHarnessTurn]:
+) -> Mapping[UUID, MeivaHarnessConfig]:
     if not any(entry.activate and entry.native is not None for entry in config.agents):
         return {}
-    from .native import native_graphs
+    from .serve.meiva_harness import meiva_harness_configs
 
-    return native_graphs(
+    return meiva_harness_configs(
         config,
         home=home,
         executable=sys.executable,
@@ -314,10 +315,11 @@ def _native_turn_graphs(
         rng=random.SystemRandom(),
         runner_provider_environment=runner_provider_environment,
         timezone=timezone,
+        darwin=sys.platform == "darwin",
     )
 
 
-def _build_native_fallback(
+def _build_meiva_fallback(
     entry: AgentConfig,
     *,
     config: HostConfig,
@@ -325,10 +327,10 @@ def _build_native_fallback(
     schedule_environment: Mapping[str, str],
     timezone: str,
     runner_provider_environment: Mapping[str, str],
-) -> MeivaHarnessTurn | None:
-    from .native import NativeModelUnavailable, native_graphs
+) -> MeivaHarnessConfig | None:
+    from .serve.meiva_harness import meiva_harness_configs
 
-    graph = native_graphs(
+    built = meiva_harness_configs(
         config.model_copy(update={"agents": [entry]}),
         home=home,
         executable=sys.executable,
@@ -336,8 +338,9 @@ def _build_native_fallback(
         rng=random.SystemRandom(),
         runner_provider_environment=runner_provider_environment,
         timezone=timezone,
+        darwin=sys.platform == "darwin",
     ).get(entry.agent)
-    return None if graph is None or isinstance(graph.llm, NativeModelUnavailable) else graph
+    return None if built is None or built.model_unavailable_reason is not None else built
 
 
 def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
@@ -492,7 +495,7 @@ def main() -> None:
         )
         schedule_environment = build_schedule_environment(environment, home=home, node=config.node)
         runner_keys = projection if managed else _runner_provider_environment(config, os.environ)
-        native = _native_turn_graphs(
+        meiva_harness = _meiva_harness_configs(
             config,
             home,
             schedule_environment,
@@ -512,7 +515,7 @@ def main() -> None:
             ScheduleLaunch(Path(sys.executable), schedule_environment, image.source_root),
             os.geteuid(),
             os.getpid(),
-            native,
+            meiva_harness,
             lambda: secrets.token_hex(32),
             managed_claude_credentials=managed,
             linked_files=linked_file_policy(
@@ -525,7 +528,7 @@ def main() -> None:
             input_environ=input_environ,
             native_fallbacks=NativeFallbacks(
                 partial(
-                    _build_native_fallback,
+                    _build_meiva_fallback,
                     config=config,
                     home=home,
                     schedule_environment=schedule_environment,

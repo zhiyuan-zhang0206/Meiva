@@ -1,0 +1,79 @@
+"""The closed launch spec the host writes for one ``meiva_harness`` process."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated, Literal, Self
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+from base.api_contracts.runtime_event import MAX_SEQ
+
+
+class LaunchSpecError(ValueError):
+    """The launch spec file is missing, malformed or names unusable inputs."""
+
+
+class HarnessLaunchSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    version: Literal[1] = 1
+    agent: UUID
+    thread_id: Annotated[int, Field(gt=0, le=MAX_SEQ)]
+    workspace: Path
+    meiva_home: Path
+    database: Path
+    executable: Path
+    node: str = Field(min_length=1)
+    darwin: bool
+    environment: dict[str, str]
+    settings: dict[str, JsonValue]
+    model: str = Field(min_length=1)
+    model_key_file: Path | None = None
+    model_unavailable_reason: str | None = None
+    llm_override: str = ""
+    host_sdk_socket: Path | None = None
+    sdk_disable: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_paths(self) -> Self:
+        for name, path in (
+            ("workspace", self.workspace),
+            ("meiva_home", self.meiva_home),
+            ("database", self.database),
+            ("executable", self.executable),
+            ("model_key_file", self.model_key_file),
+            ("host_sdk_socket", self.host_sdk_socket),
+        ):
+            if path is not None and not path.is_absolute():
+                raise ValueError(f"launch spec {name} must be an absolute path")
+        if (self.model_unavailable_reason is None) == (self.model_key_file is None):
+            raise ValueError(
+                "launch spec requires exactly one of model_key_file or model_unavailable_reason"
+            )
+        return self
+
+
+def load_launch_spec(path: Path) -> HarnessLaunchSpec:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise LaunchSpecError(f"cannot read launch spec {path}: {exc}") from exc
+    try:
+        return HarnessLaunchSpec.model_validate_json(raw)
+    except ValueError as exc:
+        raise LaunchSpecError(f"invalid launch spec {path}: {exc}") from exc
+
+
+def dump_launch_spec(spec: HarnessLaunchSpec) -> bytes:
+    return json.dumps(spec.model_dump(mode="json"), sort_keys=True, allow_nan=False).encode("utf-8")
+
+
+__all__ = [
+    "HarnessLaunchSpec",
+    "LaunchSpecError",
+    "dump_launch_spec",
+    "load_launch_spec",
+]
