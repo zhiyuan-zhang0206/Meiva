@@ -45,6 +45,7 @@ class ScriptedHarnessModel(FakeMessagesListChatModel):
     ) -> ChatResult:
         if not self.requests:
             if self.gate_file is not None:
+                _ = Path(f"{self.gate_file}.waiting").write_text("waiting", encoding="ascii")
                 deadline = asyncio.get_running_loop().time() + 15.0
                 while not Path(self.gate_file).exists():
                     if asyncio.get_running_loop().time() > deadline:
@@ -84,3 +85,59 @@ def make_slow_model(model: str, *, agent_id: int | None = None) -> ScriptedHarne
 
 
 OVERRIDE = f"{__name__}:make_model"
+
+
+class SdkProbeModel(ScriptedHarnessModel):
+    probe_count: int = Field(default=0)
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> ChatResult:
+        if self.probe_count == 0:
+            self.probe_count = 1
+            _ = await asyncio.to_thread(_probe_host_sdk)
+        return await super()._agenerate(messages, stop, run_manager, **kwargs)
+
+
+def _probe_host_sdk() -> str:
+    from base.agents.incarnation.host_capability_wire import SearchMemory
+    from base.agents.incarnation.host_sdk import host_sdk_client
+
+    client = host_sdk_client(os.environ)
+    if client is None:
+        raise RuntimeError("Meiva harness process has no MEIVA_HOST_SDK_SOCKET")
+    hits = client.search_memory(SearchMemory(query="sdk probe", k=1, purpose="recall"))
+    return ",".join(hit.path for hit in hits)
+
+
+def make_sdk_probe_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    return SdkProbeModel(responses=[_response("Meiva harness reply")])
+
+
+class TwoStepGatedModel(ScriptedHarnessModel):
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> ChatResult:
+        gate = os.environ.get("MEIVA_HARNESS_TEST_GATE")
+        if gate is not None:
+            stage = Path(f"{gate}.{len(self.requests)}")
+            deadline = asyncio.get_running_loop().time() + 15.0
+            while not stage.exists():
+                if asyncio.get_running_loop().time() > deadline:
+                    raise TimeoutError(f"steering gate {stage.name} was not opened")
+                await asyncio.sleep(0.02)
+        return self._generate(messages, stop, None, **kwargs)
+
+
+def make_two_step_gated_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    return TwoStepGatedModel(responses=[_response("First reply"), _response("Merged reply")])

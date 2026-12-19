@@ -59,6 +59,8 @@ def make_launch_spec(
     *,
     llm_override: str = "",
     model_unavailable_reason: str | None = None,
+    credentials: Mapping[str, str] | None = None,
+    host_sdk_socket: Path | None = None,
 ) -> HarnessLaunchSpec:
     root = root.resolve()
     home = root / "home"
@@ -67,13 +69,20 @@ def make_launch_spec(
     workspace.mkdir(parents=True, exist_ok=True)
     database = home / "state" / "agents" / str(AGENT) / "meiva_harness.db"
     database.parent.mkdir(parents=True, exist_ok=True)
-    key_file = home / "model-key"
+    credentials_path: str | None = None
+    credentials_uid: int | None = None
     if model_unavailable_reason is None:
-        _ = key_file.write_text("test-model-key", encoding="ascii")
-        key_file.chmod(0o600)
-        key = str(key_file)
-    else:
-        key = None
+        file = home / "credentials"
+        values = (
+            {"ANTHROPIC_API_KEY": "test-model-key"} if credentials is None else dict(credentials)
+        )
+        _ = file.write_text(
+            "".join(f"{name}={value}\n" for name, value in sorted(values.items())),
+            encoding="utf-8",
+        )
+        file.chmod(0o600)
+        credentials_path = str(file)
+        credentials_uid = os.geteuid()
     spec: dict[str, object] = {
         "version": 1,
         "agent": str(AGENT),
@@ -92,10 +101,11 @@ def make_launch_spec(
         },
         "settings": default_settings(llm_override=llm_override),
         "model": MODEL,
-        "model_key_file": key,
         "model_unavailable_reason": model_unavailable_reason,
+        "credentials_file": credentials_path,
+        "credentials_uid": credentials_uid,
         "llm_override": llm_override,
-        "host_sdk_socket": None,
+        "host_sdk_socket": None if host_sdk_socket is None else str(host_sdk_socket),
         "sdk_disable": [],
     }
     return HarnessLaunchSpec.model_validate_json(json.dumps(spec))

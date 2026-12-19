@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, aclosing, contextmanager
@@ -15,6 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, messages_from_dict
 from langchain_core.runnables import RunnableConfig
 
+from agent.checkpoint import AgentGraph
 from agent.execution.parent_facts import HostExecAttachment, ParentFacts
 from agent.graph import build_graph
 from agent.graph.node_log import flush_node_exit_aggregate
@@ -22,7 +24,9 @@ from agent.runtime.native.graph_hooks import CompleteAbort
 from agent.runtime.native.session import TurnCheckpoints
 from agent.runtime.native.sqlite_checkpoint import InvalidNativeCheckpointError
 from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
+from agent.runtime.native.turn import native_checkpoint_config
 from agent.runtime.native_contract import StallTiming
+from agent.runtime.native_faults import TurnStallTimeoutError
 from agent.turn.runloop import graph_config
 from base.agents.context import HostedContext, MeivaContext, NativeHostPrompt
 from base.agents.context.clients import ClientSet
@@ -35,17 +39,27 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.db.sqlite.write import read_transaction, write_transaction
+from base.host.credentials import HostCredentials
+from base.host.env.agent_env import (
+    HOST_SDK_SOCKET_ENV,
+    WEB_CREDENTIAL_NAMES,
+)
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.native_process.runtime_incarnation import (
     HOSTED_WRITE_ACTIVATION_VERSION,
+    NATIVE_CHECKPOINT_CHANNEL,
     CheckpointSeal,
     RowDisposition,
     RuntimeIncarnation,
     RuntimeWriteLease,
 )
-from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S, INTERRUPT_POLL_S
+from base.native_process.stop_timing import (
+    CANCEL_UNWIND_TIMEOUT_S,
+    INTERRUPT_POLL_S,
+    TURN_NO_PROGRESS_TIMEOUT_S,
+)
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill
@@ -54,7 +68,11 @@ from meiva import skills as meiva_skills
 from meiva_builtins.features.registry import builtin_registry, native_memory_context
 from services.meiva_harness.launch_spec import HarnessLaunchSpec
 from services.meiva_harness.protocol import AncestorFrame, InputFrame
-from services.meiva_harness.record import ConsumedInput, record_consumed_inputs
+from services.meiva_harness.record import (
+    ConsumedInput,
+    record_consumed_inputs,
+    stop_seal_interrupted,
+)
 from services.meiva_harness.stop import LocalStopAuthority
 
 _SQLITE_TIMEOUT_S = 5.0
@@ -115,6 +133,19 @@ def build_slices(settings: Mapping[str, object]) -> AgentSlices:
     return AgentSlices.resolve(dict(settings), default_reader=missing)
 
 
+def harness_environment(spec: HarnessLaunchSpec, credentials: HostCredentials) -> dict[str, str]:
+    """The non-secret launch environment plus the allowlisted credentials read from the file."""
+    environment = dict(spec.environment)
+    delivered = credentials.delivered()
+    for name in sorted(WEB_CREDENTIAL_NAMES):
+        value = delivered.get(name)
+        if value is not None:
+            environment[name] = value
+    if spec.host_sdk_socket is not None:
+        environment[HOST_SDK_SOCKET_ENV] = str(spec.host_sdk_socket)
+    return environment
+
+
 _BORN_FIELD_NAMES = tuple(BornAncestor.model_fields)
 
 
@@ -159,6 +190,7 @@ class HarnessRuntime:
         slices: AgentSlices,
         llm: BaseChatModel,
         provider_keys: ProviderKeys,
+        credentials: HostCredentials,
         rng: random.Random,
         first: InputFrame,
         claim_provider: Callable[[], list[DeliveredInput]],
@@ -171,6 +203,7 @@ class HarnessRuntime:
         self._slices = slices
         self._llm = llm
         self._provider_keys = provider_keys
+        self._credentials = credentials
         self._rng = rng
         self._first = first
         self._claim_provider = claim_provider
@@ -216,7 +249,6 @@ class HarnessRuntime:
                 raise ValueError("Meiva harness checkpoint seals an unknown input verdict")
             records.append(
                 ConsumedInput(
-                    item.frame.input_uuid,
                     item.frame.inbox_id,
                     item.frame.input_key,
                     verdict.attempt.claimed_at,
@@ -242,13 +274,32 @@ class HarnessRuntime:
     async def _open_questions(self) -> Sequence[OpenQuestion]:
         return tuple(self._questions_provider())
 
+    def _environment(self) -> dict[str, str]:
+        return harness_environment(self._spec, self._credentials)
+
+    def _no_progress_timeout(self) -> float:
+        value: object = self._spec.settings.get(
+            "host_turn_no_progress_timeout_seconds", TURN_NO_PROGRESS_TIMEOUT_S
+        )
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError(
+                "launch spec host_turn_no_progress_timeout_seconds must be a positive number"
+            )
+        return float(value)
+
     def _context(self, resources: HostedTurnResources) -> MeivaContext:
         spec = self._spec
         hosted = _hosted_context(self._first)
+        environment = self._environment()
         skills: Callable[[], Sequence[Skill]] = (
             _no_skills
             if "skills" in self._slices.prompt.sdk_disable
-            else _skills_reader(spec.meiva_home, spec.environment)
+            else _skills_reader(spec.meiva_home, environment)
         )
         return MeivaContext(
             clock_factory=lambda: self._clock,
@@ -276,20 +327,21 @@ class HarnessRuntime:
             clients=ClientSet(),
             meiva_home=spec.meiva_home,
             user_home=spec.meiva_home,
-            environ=spec.environment,
+            environ=environment,
             rng=self._rng,
             llm=self._llm,
         )
 
     def _parent(self) -> ParentFacts:
         spec = self._spec
+        environment = self._environment()
         attachment = (
             None
             if spec.host_sdk_socket is None
             else HostExecAttachment(spec.host_sdk_socket, _no_process_registration)
         )
         return ParentFacts(
-            spec.environment,
+            environment,
             spec.workspace,
             str(spec.executable),
             current_interpreter_source_root(str(spec.executable)),
@@ -320,7 +372,7 @@ class HarnessRuntime:
             ctx,
             StallTiming(
                 scan_interval_s=INTERRUPT_POLL_S,
-                no_progress_timeout_s=None,
+                no_progress_timeout_s=self._no_progress_timeout(),
                 unwind_timeout_s=CANCEL_UNWIND_TIMEOUT_S,
             ),
             stops=self._stops.authority,
@@ -329,8 +381,11 @@ class HarnessRuntime:
             await session.start()
             async with aclosing(session.updates()) as updates:
                 _ = await session.submit(1)
-                observation = await anext(updates)
-                _ = await session.reconcile(observation, planned_stop=False)
+                try:
+                    observation = await anext(updates)
+                    _ = await session.reconcile(observation, planned_stop=False)
+                except TurnStallTimeoutError:
+                    await self._seal_stall_checkpoint(graph, ctx, hooks)
         finally:
             try:
                 _ = await session.close()
@@ -341,10 +396,7 @@ class HarnessRuntime:
                 "checkpoints", (str(spec.thread_id), "", ""), "no final settlement checkpoint"
             )
         checkpoint_id, seal, keys = self._final
-        interrupted = any(
-            receipt.state == "stopped" and receipt.request.kind in ("interrupt", "stall")
-            for receipt in seal.stop_receipts
-        )
+        interrupted = stop_seal_interrupted(seal)
         return HarnessOutcome(
             "interrupted" if interrupted else "completed",
             checkpoint_id,
@@ -352,6 +404,26 @@ class HarnessRuntime:
             seal.turn,
             keys,
             detail="The turn was interrupted" if interrupted else None,
+        )
+
+    async def _seal_stall_checkpoint(
+        self,
+        graph: AgentGraph,
+        ctx: MeivaContext,
+        hooks: _GraphHooks,
+    ) -> None:
+        turn = ctx.native_turn
+        if turn is None:
+            raise InvalidNativeCheckpointError(
+                "checkpoints", (str(self._spec.thread_id), "", ""), "stall had no native turn"
+            )
+        config = native_checkpoint_config(hooks.configure(self._spec.thread_id, ctx))
+        _ = await graph.aupdate_state(
+            config,
+            {
+                NATIVE_CHECKPOINT_CHANNEL: turn.checkpoint(final=True, publish_deferrals=True),
+                "messages": [],
+            },
         )
 
 
@@ -368,4 +440,5 @@ __all__ = [
     "HarnessOutcome",
     "HarnessRuntime",
     "build_slices",
+    "harness_environment",
 ]

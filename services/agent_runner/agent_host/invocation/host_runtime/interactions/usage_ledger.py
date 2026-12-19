@@ -292,7 +292,10 @@ def extract_native_turn_usage(
     if result is None or result.harness != "meiva":
         return ()
     messages = read_harness_turn_messages(
-        conn, session_id=result.session_id, evidence_ref=result.evidence_ref
+        conn,
+        session_id=result.session_id,
+        provider_turn_id=result.provider_turn_id,
+        evidence_ref=result.evidence_ref,
     )
     if not messages:
         return ()

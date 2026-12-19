@@ -18,6 +18,7 @@ from pydantic import (
     Field,
     JsonValue,
     TypeAdapter,
+    model_validator,
 )
 
 from base.agents.questions.model import OpenQuestion
@@ -76,6 +77,12 @@ class InputFrame(_Wire):
     open_questions: tuple[OpenQuestion, ...] = ()
     opening_notes: tuple[dict[str, JsonValue], ...] = ()
     hosted_context: HostedContextFrame | None = None
+
+    @model_validator(mode="after")
+    def validate_input_uuid(self) -> InputFrame:
+        if self.input_uuid != input_uuid(self.input_key):
+            raise ValueError("input_uuid does not match the deterministic input_key uuid")
+        return self
 
 
 class InterruptFrame(_Wire):

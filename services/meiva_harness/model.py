@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import os
-import stat
 from dataclasses import dataclass
-from pathlib import Path
 
 from langchain_core.language_models import BaseChatModel
 
+from base.host.credentials import (
+    NO_CREDENTIALS,
+    HostCredentials,
+    read_credentials_file,
+)
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -39,21 +41,15 @@ def _model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
     )
 
 
-def _read_private_key(path: Path) -> str:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-            raise ValueError("credential file must be private to its owner")
-        raw = os.read(fd, 1025)
-    finally:
-        os.close(fd)
-    if len(raw) > 1024:
-        raise ValueError("credential file is too large")
-    key = raw.decode("ascii").strip()
-    if not key or not key.isprintable() or any(character.isspace() for character in key):
-        raise ValueError("credential file must contain one private credential")
-    return key
+def read_spec_credentials(spec: HarnessLaunchSpec) -> HostCredentials:
+    """Read the host credentials file named by the launch spec."""
+    path = spec.credentials_file
+    if path is None:
+        return NO_CREDENTIALS
+    uid = spec.credentials_uid
+    if uid is None:
+        raise ValueError("launch spec credentials_uid is missing")
+    return read_credentials_file(path, uid=uid)
 
 
 def bind_harness_model(
@@ -66,18 +62,18 @@ def bind_harness_model(
         raise HarnessModelUnavailableError(
             f"native model {spec.model} is not in the configured catalog"
         )
-    key_file = spec.model_key_file
-    if key_file is None:
-        raise HarnessModelUnavailableError(f"missing model credential {alias} for {spec.model}")
     try:
-        key = _read_private_key(key_file)
+        delivered = read_spec_credentials(spec).delivered()
     except (OSError, ValueError) as error:
         raise HarnessModelUnavailableError(
             f"native model profile {spec.model} is unavailable ({type(error).__name__})"
         ) from error
+    key = delivered.get(alias)
     if not key:
         raise HarnessModelUnavailableError(f"missing model credential {alias} for {spec.model}")
-    keys = ProviderKeys({**spec.provider_keys, alias: key})
+    keys = ProviderKeys(
+        {name: value for name in catalog.key_envs if (value := delivered.get(name)) is not None}
+    )
     try:
         llm, _ = build_chat_model_bound(
             spec.model,
@@ -94,4 +90,9 @@ def bind_harness_model(
     return BoundModel(llm, keys)
 
 
-__all__ = ["BoundModel", "HarnessModelUnavailableError", "bind_harness_model"]
+__all__ = [
+    "BoundModel",
+    "HarnessModelUnavailableError",
+    "bind_harness_model",
+    "read_spec_credentials",
+]

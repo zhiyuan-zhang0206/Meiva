@@ -5,16 +5,36 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 
+import pytest
+
+from agent.runtime.native.sqlite_checkpoint import read_native_checkpoint
+from base.agents.incarnation.host_capability_wire import (
+    MemoryHit,
+    MemorySearchRead,
+    SearchMemory,
+)
+from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db.sqlite.write import read_transaction
+from base.host.credentials import read_credentials_file
 from base.lm.catalog.provider_keys import ProviderKeys
-from services.meiva_harness.model import BoundModel
+from base.lm.providers.registry import build_model_catalog
+from base.native_process.runtime_incarnation import (
+    NATIVE_CHECKPOINT_METADATA,
+    CheckpointSeal,
+)
+from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec
+from services.meiva_harness.model import BoundModel, bind_harness_model
 from services.meiva_harness.process import run_harness
 from services.meiva_harness.protocol import (
+    AcceptedFrame,
     ErrorFrame,
     InputFrame,
     InterruptFrame,
@@ -23,9 +43,18 @@ from services.meiva_harness.protocol import (
     input_uuid,
     parse_harness_frame,
 )
-from services.meiva_harness.record import consumed_input_keys, read_harness_result
+from services.meiva_harness.record import (
+    consumed_input_keys,
+    find_final_checkpoint_for_key,
+    read_harness_result,
+    read_harness_turn_messages,
+)
+from services.meiva_harness.runtime import build_slices, harness_environment
 from services.meiva_harness.tests.fake_model import make_slow_model
 from services.meiva_harness.tests.spec_fixture import THREAD, make_launch_spec
+
+_FAST = "services.meiva_harness.tests.fake_model:make_model"
+_SLOW = "services.meiva_harness.tests.fake_model:make_slow_model"
 
 
 def _clock() -> Clock:
@@ -61,7 +90,7 @@ def _binder(_spec: object, _slices: object, _catalog: object) -> BoundModel:
 async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Path) -> None:
     spec = make_launch_spec(tmp_path)
     key = "d" * 64
-    reader = _reader(dump_frame(_input_frame(key)))
+    reader = _reader(dump_frame(_input_frame(key)), eof=False)
     output = io.BytesIO()
     code = await run_harness(
         spec,
@@ -82,15 +111,30 @@ async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Pa
     assert result.input_keys == (key,)
     with read_transaction(spec.database, timeout_s=1) as conn:
         assert consumed_input_keys(conn, (key,)) == frozenset({key})
+        evidence_ref = json.dumps(
+            {"checkpoint_id": result.checkpoint_id, "inbox_id": result.inbox_id}
+        )
         _, reply = read_harness_result(
             conn,
             session_id=str(THREAD),
             provider_turn_id="1",
-            evidence_ref=json.dumps(
-                {"checkpoint_id": result.checkpoint_id, "inbox_id": result.inbox_id}
-            ),
+            evidence_ref=evidence_ref,
         )
+        messages = read_harness_turn_messages(
+            conn,
+            session_id=str(THREAD),
+            provider_turn_id="1",
+            evidence_ref=evidence_ref,
+        )
+        with pytest.raises(ValueError, match="different turn"):
+            _ = read_harness_turn_messages(
+                conn,
+                session_id=str(THREAD),
+                provider_turn_id="2",
+                evidence_ref=evidence_ref,
+            )
     assert reply == "Meiva harness reply"
+    assert any("Meiva harness reply" in str(message.content) for message in messages)
 
 
 async def test_process_reports_unavailable_model_before_accepting(tmp_path: Path) -> None:
@@ -158,3 +202,394 @@ async def test_process_exits_without_work_on_empty_stdin(tmp_path: Path) -> None
     )
     assert code == 0
     assert output.getvalue() == b""
+
+
+def _real_spec(
+    root: Path,
+    *,
+    llm_override: str = _FAST,
+    credentials: dict[str, str] | None = None,
+    host_sdk_socket: Path | None = None,
+    settings: dict[str, object] | None = None,
+) -> HarnessLaunchSpec:
+    spec = make_launch_spec(
+        root,
+        llm_override=llm_override,
+        credentials=credentials,
+        host_sdk_socket=host_sdk_socket,
+    )
+    if settings is not None:
+        spec = spec.model_copy(update={"settings": {**spec.settings, **settings}})
+    return spec
+
+
+async def _spawn_real(spec: HarnessLaunchSpec, spec_path: Path) -> asyncio.subprocess.Process:
+    _ = spec_path.write_bytes(dump_launch_spec(spec))
+    return await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "services.meiva_harness",
+        "--spec",
+        str(spec_path),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=str(spec.workspace),
+        env=dict(spec.environment),
+    )
+
+
+async def _read_real_frame(process: asyncio.subprocess.Process, *, timeout: float = 15.0):
+    assert process.stdout is not None
+    line = await asyncio.wait_for(process.stdout.readline(), timeout=timeout)
+    assert line, await _stderr(process)
+    return parse_harness_frame(line)
+
+
+async def _stderr(process: asyncio.subprocess.Process) -> str:
+    if process.stderr is None:
+        return ""
+    return (await process.stderr.read()).decode("utf-8", errors="replace")
+
+
+async def _wait_real_exit(process: asyncio.subprocess.Process, timeout: float = 10.0) -> int:
+    try:
+        return await asyncio.wait_for(process.wait(), timeout=timeout)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            _ = await process.wait()
+
+
+async def _stop_real(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        process.kill()
+        _ = await process.wait()
+
+
+async def _write_frame(process: asyncio.subprocess.Process, frame: object) -> None:
+    assert process.stdin is not None
+    process.stdin.write(dump_frame(frame))  # pyright: ignore[reportArgumentType]
+    await process.stdin.drain()
+
+
+def _seal(spec: HarnessLaunchSpec) -> CheckpointSeal:
+    with read_transaction(spec.database, timeout_s=2) as conn:
+        checkpoint = read_native_checkpoint(conn, thread_id=str(THREAD))
+    assert checkpoint is not None
+    raw = checkpoint.metadata.get(NATIVE_CHECKPOINT_METADATA)
+    return CheckpointSeal.model_validate(raw)
+
+
+async def test_real_process_rejects_unknown_frame_before_accept(tmp_path: Path) -> None:
+    spec = _real_spec(tmp_path.resolve() / "before")
+    process = await _spawn_real(spec, tmp_path.resolve() / "before.json")
+    try:
+        assert process.stdin is not None
+        process.stdin.write(b'{"type":"unknown"}\n')
+        await process.stdin.drain()
+        frame = await _read_real_frame(process)
+        assert isinstance(frame, ErrorFrame)
+        assert frame.phase == "before_accept"
+        assert await _wait_real_exit(process) != 0
+    finally:
+        await _stop_real(process)
+
+
+async def test_real_process_rejects_unknown_frame_after_accept(tmp_path: Path) -> None:
+    root = tmp_path.resolve() / "after"
+    spec = _real_spec(root, llm_override=_SLOW)
+    process = await _spawn_real(spec, tmp_path.resolve() / "after.json")
+    try:
+        await _write_frame(process, _input_frame("a" * 64))
+        accepted = await _read_real_frame(process)
+        assert isinstance(accepted, AcceptedFrame)
+        assert process.stdin is not None
+        process.stdin.write(b'{"type":"unknown"}\n')
+        await process.stdin.drain()
+        failure = await _read_real_frame(process)
+        assert isinstance(failure, ErrorFrame)
+        assert failure.phase == "after_accept"
+        assert await _wait_real_exit(process) != 0
+    finally:
+        await _stop_real(process)
+
+
+async def test_real_process_stdin_eof_mid_turn_writes_a_clean_interrupted_checkpoint(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve() / "eof"
+    spec = _real_spec(root, llm_override=_SLOW)
+    key = "b" * 64
+    process = await _spawn_real(spec, tmp_path.resolve() / "eof.json")
+    try:
+        await _write_frame(process, _input_frame(key))
+        accepted = await _read_real_frame(process)
+        assert isinstance(accepted, AcceptedFrame)
+        assert process.stdin is not None
+        process.stdin.close()
+        await process.stdin.wait_closed()
+        frame = await _read_real_frame(process)
+        assert isinstance(frame, ResultFrame)
+        assert frame.status == "interrupted"
+        assert await _wait_real_exit(process) == 0
+        seal = _seal(spec)
+        assert seal.final
+        assert [
+            receipt.request.kind for receipt in seal.stop_receipts if receipt.state == "stopped"
+        ] == ["interrupt"]
+        with read_transaction(spec.database, timeout_s=2) as conn:
+            assert consumed_input_keys(conn, (key,)) == frozenset({key})
+            with pytest.raises(ValueError, match="interrupted or stalled"):
+                _ = read_harness_result(
+                    conn,
+                    session_id=str(THREAD),
+                    provider_turn_id=str(frame.turn),
+                    evidence_ref=json.dumps(
+                        {"checkpoint_id": frame.checkpoint_id, "inbox_id": frame.inbox_id}
+                    ),
+                )
+            with pytest.raises(ValueError, match="interrupted or stalled"):
+                _ = find_final_checkpoint_for_key(conn, session_id=str(THREAD), input_key=key)
+            with pytest.raises(ValueError, match="interrupted or stalled"):
+                _ = read_harness_turn_messages(
+                    conn,
+                    session_id=str(THREAD),
+                    provider_turn_id=str(frame.turn),
+                    evidence_ref=json.dumps(
+                        {"checkpoint_id": frame.checkpoint_id, "inbox_id": frame.inbox_id}
+                    ),
+                )
+    finally:
+        await _stop_real(process)
+
+
+async def test_real_process_self_stops_on_a_stall_with_a_stall_receipt(tmp_path: Path) -> None:
+    root = tmp_path.resolve() / "stall"
+    spec = _real_spec(
+        root,
+        llm_override=_SLOW,
+        settings={"host_turn_no_progress_timeout_seconds": 0.1},
+    )
+    process = await _spawn_real(spec, tmp_path.resolve() / "stall.json")
+    try:
+        await _write_frame(process, _input_frame("c" * 64))
+        accepted = await _read_real_frame(process)
+        assert isinstance(accepted, AcceptedFrame)
+        frame = await _read_real_frame(process, timeout=20.0)
+        assert isinstance(frame, ResultFrame)
+        assert frame.status == "interrupted"
+        assert await _wait_real_exit(process) == 0
+        seal = _seal(spec)
+        assert seal.final
+        assert [
+            receipt.request.kind for receipt in seal.stop_receipts if receipt.state == "stopped"
+        ] == ["stall"]
+    finally:
+        await _stop_real(process)
+
+
+async def test_real_process_sdk_request_reaches_the_host_socket_from_the_harness(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve() / "sdk"
+    seen: list[SearchMemory] = []
+
+    def answer(request: object) -> MemorySearchRead:
+        assert isinstance(request, SearchMemory)
+        seen.append(request)
+        return MemorySearchRead(
+            hits=(
+                MemoryHit(
+                    path="note.md",
+                    description="recall fixture",
+                    tags=(),
+                    score=0.9,
+                    chunk="remember fixture",
+                ),
+            )
+        )
+
+    with host_sdk_stub(answer) as stub:
+        spec = _real_spec(
+            root,
+            llm_override="services.meiva_harness.tests.fake_model:make_sdk_probe_model",
+            credentials={
+                "ANTHROPIC_API_KEY": "test-model-key",
+                "GEMINI_API_KEY": "gemini-key",
+            },
+            host_sdk_socket=stub.path,
+        )
+        spec = spec.model_copy(
+            update={
+                "environment": {
+                    **spec.environment,
+                    "MEIVA_HOST_SDK_SOCKET": str(stub.path),
+                }
+            }
+        )
+        process = await _spawn_real(spec, tmp_path.resolve() / "sdk.json")
+        try:
+            await _write_frame(process, _input_frame("d" * 64))
+            accepted = await _read_real_frame(process)
+            assert isinstance(accepted, AcceptedFrame)
+            frame = await _read_real_frame(process, timeout=20.0)
+            assert isinstance(frame, ResultFrame)
+            assert frame.status == "completed"
+            assert await _wait_real_exit(process) == 0
+        finally:
+            await _stop_real(process)
+    assert [request.purpose for request in seen] == ["recall"]
+    assert seen[0].query == "sdk probe"
+
+
+def test_harness_environment_adds_web_credentials_and_sdk_socket_only(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve() / "env"
+    socket = root / "host-sdk.sock"
+    spec = _real_spec(
+        root,
+        credentials={
+            "ANTHROPIC_API_KEY": "model-secret",
+            "BRAVE_API_KEY": "brave-secret",
+            "JINA_API_KEY": "jina-secret",
+            "MEIVA_CLUSTER_SECRET": "desktop-secret",
+        },
+        host_sdk_socket=socket,
+    )
+    assert spec.credentials_file is not None
+    credentials = read_credentials_file(spec.credentials_file, uid=os.geteuid())
+    environment = harness_environment(spec, credentials)
+    assert environment["BRAVE_API_KEY"] == "brave-secret"
+    assert environment["JINA_API_KEY"] == "jina-secret"
+    assert environment["MEIVA_HOST_SDK_SOCKET"] == str(socket)
+    assert "ANTHROPIC_API_KEY" not in environment
+    assert "MEIVA_CLUSTER_SECRET" not in environment
+    dumped = dump_launch_spec(spec).decode()
+    for secret in ("model-secret", "brave-secret", "jina-secret", "desktop-secret"):
+        assert secret not in dumped
+
+
+async def test_real_process_consumed_inputs_are_written_before_the_final_checkpoint(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve() / "mid"
+    spec = _real_spec(root, llm_override=_SLOW)
+    key = "e" * 64
+    process = await _spawn_real(spec, tmp_path.resolve() / "mid.json")
+    try:
+        await _write_frame(process, _input_frame(key))
+        accepted = await _read_real_frame(process)
+        assert isinstance(accepted, AcceptedFrame)
+        seen = False
+        for _ in range(200):
+            if spec.database.is_file():
+                try:
+                    with read_transaction(spec.database, timeout_s=2) as conn:
+                        seen = consumed_input_keys(conn, (key,)) == frozenset({key})
+                except (OSError, SQLiteError, ValueError):
+                    seen = False
+            if seen:
+                break
+            await asyncio.sleep(0.02)
+        assert seen, "the non-final claim seal did not record consumed_inputs"
+        assert process.returncode is None
+        assert process.stdin is not None
+        process.stdin.close()
+        await process.stdin.wait_closed()
+        frame = await _read_real_frame(process)
+        assert isinstance(frame, ResultFrame)
+        assert frame.status == "interrupted"
+        assert await _wait_real_exit(process) == 0
+    finally:
+        await _stop_real(process)
+
+
+def test_model_binding_carries_every_catalog_alias_from_the_credentials_file(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve() / "keys"
+    spec = _real_spec(
+        root,
+        credentials={
+            "ANTHROPIC_API_KEY": "model-secret",
+            "ANTHROPIC_CUSTOM_HEADERS": "x-fixture: enabled",
+            "GEMINI_API_KEY": "gemini-secret",
+            "LOCAL_DECISION_API_KEY": "decision-secret",
+            "BRAVE_API_KEY": "web-only-secret",
+        },
+    )
+    catalog = build_model_catalog(home=spec.meiva_home)
+    bound = bind_harness_model(spec, build_slices(spec.settings), catalog)
+    assert bound.provider_keys.get("ANTHROPIC_API_KEY") == "model-secret"
+    assert bound.provider_keys.get("ANTHROPIC_CUSTOM_HEADERS") == "x-fixture: enabled"
+    assert bound.provider_keys.get("GEMINI_API_KEY") == "gemini-secret"
+    assert bound.provider_keys.get("LOCAL_DECISION_API_KEY") == "decision-secret"
+    assert bound.provider_keys.get("BRAVE_API_KEY") == ""
+    assert set(bound.provider_keys.secrets) <= set(catalog.key_envs)
+
+
+async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_checkpoint(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve() / "steered"
+    gate = root / "step-gate"
+    spec = _real_spec(
+        root,
+        llm_override="services.meiva_harness.tests.fake_model:make_two_step_gated_model",
+    )
+    spec = spec.model_copy(
+        update={
+            "environment": {
+                **spec.environment,
+                "MEIVA_HARNESS_TEST_GATE": str(gate),
+            }
+        }
+    )
+    first, second = "f" * 64, "a" * 64
+    process = await _spawn_real(spec, tmp_path.resolve() / "steered.json")
+    try:
+        await _write_frame(
+            process,
+            _input_frame(first, inbox_id=1),
+        )
+        accepted = await _read_real_frame(process)
+        assert isinstance(accepted, AcceptedFrame)
+        first_seen = False
+        for _ in range(200):
+            if spec.database.is_file():
+                try:
+                    with read_transaction(spec.database, timeout_s=2) as conn:
+                        first_seen = consumed_input_keys(conn, (first,)) == frozenset({first})
+                except (OSError, SQLiteError, ValueError):
+                    first_seen = False
+            if first_seen:
+                break
+            await asyncio.sleep(0.02)
+        assert first_seen, "the first input was not recorded as consumed"
+        await _write_frame(process, _input_frame(second, inbox_id=2))
+        Path(f"{gate}.0").touch()
+        seen_both = False
+        for _ in range(300):
+            try:
+                with read_transaction(spec.database, timeout_s=2) as conn:
+                    seen_both = consumed_input_keys(conn, (first, second)) == frozenset(
+                        {first, second}
+                    )
+            except (OSError, SQLiteError, ValueError):
+                seen_both = False
+            if seen_both:
+                break
+            await asyncio.sleep(0.02)
+        assert seen_both, "the steered input was not recorded before the final checkpoint"
+        assert process.returncode is None
+        process.kill()
+        _ = await process.wait()
+        assert not Path(f"{gate}.1").exists()
+    finally:
+        await _stop_real(process)

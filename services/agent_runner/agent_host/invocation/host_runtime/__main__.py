@@ -39,6 +39,7 @@ from services.agent_runner.host_deploy import (
 from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot, release_of
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ...lifecycle.stdio import rotate_stderr_file
+from ..external.meiva_harness import clean_stale_run_files
 from ..provider.host_turn import build_harness_environment
 from .capabilities.memory import embedding_locator
 from .capabilities.schedule_engine import ScheduleLaunch
@@ -220,6 +221,7 @@ def _meiva_harness_configs(
         environ=schedule_environment,
         rng=random.SystemRandom(),
         credentials=credentials,
+        credentials_uid=os.geteuid(),
         timezone=timezone,
         darwin=sys.platform == "darwin",
     )
@@ -243,6 +245,7 @@ def _build_meiva_fallback(
         environ=schedule_environment,
         rng=random.SystemRandom(),
         credentials=credentials,
+        credentials_uid=os.geteuid(),
         timezone=timezone,
         darwin=sys.platform == "darwin",
     ).get(entry.agent)
@@ -327,6 +330,7 @@ def main() -> None:
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)
     try:
+        _ = clean_stale_run_files(home)
         imported = import_legacy_registry(
             HostRegistry(home, darwin=sys.platform == "darwin", now=clock.now), args.config
         )

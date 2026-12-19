@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -55,6 +57,15 @@ def test_input_frame_round_trip_is_strict() -> None:
             source="user",
             claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
+    with pytest.raises(ValidationError, match="deterministic input_key uuid"):
+        InputFrame(
+            input_key=key,
+            input_uuid=input_uuid("b" * 64),
+            inbox_id=9,
+            text="hello",
+            source="user",
+            claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
+        )
 
 
 def test_output_frames_validate_strictly() -> None:
@@ -81,9 +92,9 @@ def test_output_frames_validate_strictly() -> None:
 
 
 def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
-    key = root / "key"
-    key.write_text("k", encoding="ascii")
-    key.chmod(0o600)
+    credentials = root / "credentials"
+    credentials.write_text("ANTHROPIC_API_KEY=k\n", encoding="utf-8")
+    credentials.chmod(0o600)
     spec: dict[str, object] = {
         "version": 1,
         "agent": str(AGENT),
@@ -97,8 +108,9 @@ def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
         "environment": {"PATH": "/usr/bin"},
         "settings": default_settings(),
         "model": MODEL,
-        "model_key_file": str(key),
         "model_unavailable_reason": None,
+        "credentials_file": str(credentials),
+        "credentials_uid": os.geteuid(),
         "llm_override": "",
         "host_sdk_socket": None,
         "sdk_disable": [],
@@ -108,8 +120,6 @@ def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
 
 
 def test_launch_spec_loads_strict_json_and_validates_paths(tmp_path: Path) -> None:
-    import json
-
     root = tmp_path.resolve()
     path = root / "spec.json"
     path.write_bytes(json.dumps(_spec_dict(root)).encode())
@@ -121,19 +131,22 @@ def test_launch_spec_loads_strict_json_and_validates_paths(tmp_path: Path) -> No
     path.write_bytes(json.dumps(bad).encode())
     with pytest.raises(ValueError, match="absolute"):
         load_launch_spec(path)
-    both = _spec_dict(root, model_unavailable_reason="no key")
-    path.write_bytes(json.dumps(both).encode())
-    with pytest.raises(ValueError, match="exactly one"):
+    credentials_missing = _spec_dict(
+        root,
+        model_unavailable_reason=None,
+        credentials_file=None,
+        credentials_uid=None,
+    )
+    path.write_bytes(json.dumps(credentials_missing).encode())
+    with pytest.raises(ValueError, match="requires credentials_file or"):
         load_launch_spec(path)
-    missing = _spec_dict(root, model_key_file=None)
-    path.write_bytes(json.dumps(missing).encode())
-    with pytest.raises(ValueError, match="exactly one"):
+    half = _spec_dict(root, credentials_uid=None)
+    path.write_bytes(json.dumps(half).encode())
+    with pytest.raises(ValueError, match="together"):
         load_launch_spec(path)
 
 
 def test_launch_spec_rejects_unknown_fields(tmp_path: Path) -> None:
-    import json
-
     path = tmp_path / "spec.json"
     spec = _spec_dict(tmp_path.resolve(), extra_field=True)
     path.write_bytes(json.dumps(spec).encode())

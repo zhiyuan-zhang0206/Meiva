@@ -12,8 +12,12 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
-from base.host.credentials import CREDENTIAL_NAMES, WEB_CREDENTIAL_NAMES, HostCredentials
-from base.host.env.agent_env import ModelOverrides
+from base.host.credentials import HostCredentials
+from base.host.env.agent_env import (
+    HARNESS_LAUNCH_ENV_KEYS,
+    MEIVA_HOME_ENV,
+    ModelOverrides,
+)
 from base.host.env.agent_slices import (
     SETTING_DOMAINS,
     AgentKernel,
@@ -76,11 +80,18 @@ class _HostConfig(Protocol):
     @property
     def enable_sdk(self) -> bool: ...
 
+    @property
+    def credentials_file(self) -> Path | None: ...
+
 
 def native_child_environment(
     environ: Mapping[str, str], *, node: str, timezone: str
 ) -> dict[str, str]:
-    return {**environ, "MEIVA_MACHINE_NAME": node, "TZ": timezone}
+    allowed = HARNESS_LAUNCH_ENV_KEYS | {MEIVA_HOME_ENV}
+    environment = {key: value for key, value in environ.items() if key in allowed}
+    environment["MEIVA_MACHINE_NAME"] = node
+    environment["TZ"] = timezone
+    return environment
 
 
 _SETTINGS = TypeAdapter(dict[str, JsonValue])
@@ -117,22 +128,80 @@ def _model_source(
     model: str,
     catalog: ModelCatalog,
     credentials: HostCredentials,
-) -> tuple[str | None, str | None]:
+) -> str | None:
     alias = _model_key_alias(model, catalog)
     if alias is None:
-        return None, f"native model {model} is not in the configured catalog"
+        return f"native model {model} is not in the configured catalog"
     key = credentials.get(alias)
     if not key:
-        return None, f"missing model credential {alias} for {model}"
-    return key, None
+        return f"missing model credential {alias} for {model}"
+    return None
 
 
-def _harness_provider_keys(credentials: HostCredentials) -> dict[str, str]:
-    return {
-        name: value
-        for name, value in credentials.delivered().items()
-        if name in CREDENTIAL_NAMES and name not in WEB_CREDENTIAL_NAMES and value
-    }
+def _absolute_executable(executable: str) -> Path:
+    path = Path(executable)
+    if not path.is_absolute():
+        raise ValueError("Meiva harness executable must be an absolute path")
+    return path
+
+
+def _credentials_path(config: _HostConfig, home: Path) -> Path | None:
+    if config.credentials_file is None:
+        return None
+    path = home / config.credentials_file
+    if not path.is_absolute():
+        raise ValueError("Meiva harness credentials file must be an absolute path")
+    return path
+
+
+def _entry_harness_config(
+    entry: AgentConfig,
+    *,
+    config: _HostConfig,
+    home: Path,
+    executable: Path,
+    environment: Mapping[str, str],
+    credentials: HostCredentials,
+    credentials_path: Path | None,
+    credentials_uid: int,
+    catalog: ModelCatalog,
+    profiles: dict[tuple[str, str | None], AgentSlices],
+    disabled_sdk: tuple[str, ...],
+    darwin: bool,
+) -> MeivaHarnessConfig:
+    native, model = entry.native, entry.model
+    if native is None or model is None:
+        raise ValueError("Native requires its explicit prefix profile and model")
+    slices = _entry_slices(
+        entry,
+        model=model,
+        profiles=profiles,
+        disabled_sdk=disabled_sdk,
+    )
+    workspace = require_external_directory(entry.workspace, home=home)
+    unavailable = _model_source(model, catalog=catalog, credentials=credentials)
+    if unavailable is None and credentials_path is None:
+        alias = _model_key_alias(model, catalog)
+        unavailable = f"missing model credential {alias} for {model}"
+    return MeivaHarnessConfig(
+        agent=entry.agent,
+        thread_id=native.thread_id,
+        workspace=workspace,
+        meiva_home=home,
+        database=home / "state" / "agents" / str(entry.agent) / HARNESS_DB_FILENAME,
+        executable=executable,
+        node=config.node,
+        darwin=darwin,
+        environment=dict(environment),
+        settings=_resolved_settings(slices),
+        model=model,
+        model_unavailable_reason=unavailable,
+        credentials_file=credentials_path,
+        credentials_uid=None if credentials_path is None else credentials_uid,
+        llm_override="",
+        sdk_disable=disabled_sdk,
+        birth_label=entry.birth_label(),
+    )
 
 
 def meiva_harness_configs(
@@ -143,6 +212,7 @@ def meiva_harness_configs(
     environ: Mapping[str, str],
     rng: random.Random,
     credentials: HostCredentials,
+    credentials_uid: int,
     timezone: str,
     darwin: bool,
 ) -> dict[UUID, MeivaHarnessConfig]:
@@ -156,42 +226,23 @@ def meiva_harness_configs(
     disabled_sdk = _UNAVAILABLE_SDK + (
         _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")
     )
-    executable_path = Path(executable)
-    if not executable_path.is_absolute():
-        raise ValueError("Meiva harness executable must be an absolute path")
-    configs: dict[UUID, MeivaHarnessConfig] = {}
-    for entry in entries:
-        native, model = entry.native, entry.model
-        if native is None or model is None:
-            raise ValueError("Native requires its explicit prefix profile and model")
-        slices = _entry_slices(
+    return {
+        entry.agent: _entry_harness_config(
             entry,
-            model=model,
+            config=config,
+            home=home,
+            executable=_absolute_executable(executable),
+            environment=environment,
+            credentials=credentials,
+            credentials_path=_credentials_path(config, home),
+            credentials_uid=credentials_uid,
+            catalog=catalog,
             profiles=profiles,
             disabled_sdk=disabled_sdk,
-        )
-        workspace = require_external_directory(entry.workspace, home=home)
-        key, unavailable = _model_source(model, catalog=catalog, credentials=credentials)
-        configs[entry.agent] = MeivaHarnessConfig(
-            agent=entry.agent,
-            thread_id=native.thread_id,
-            workspace=workspace,
-            meiva_home=home,
-            database=home / "state" / "agents" / str(entry.agent) / HARNESS_DB_FILENAME,
-            executable=executable_path,
-            node=config.node,
             darwin=darwin,
-            environment=dict(environment),
-            settings=_resolved_settings(slices),
-            model=model,
-            model_key=key,
-            model_unavailable_reason=unavailable,
-            provider_keys=_harness_provider_keys(credentials),
-            llm_override="",
-            sdk_disable=disabled_sdk,
-            birth_label=entry.birth_label(),
         )
-    return configs
+        for entry in entries
+    }
 
 
 __all__ = [

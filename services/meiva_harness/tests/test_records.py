@@ -19,7 +19,6 @@ from services.meiva_harness.record import (
 
 def _record(key: str, inbox_id: int, *, checkpoint: str = "cp-1") -> ConsumedInput:
     return ConsumedInput(
-        input_uuid=input_uuid(key),
         inbox_id=inbox_id,
         input_key=key,
         claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
@@ -39,9 +38,16 @@ def test_consumed_inputs_are_durable_and_idempotent(tmp_path: Path) -> None:
         assert consumed_input_keys(conn, (first, second)) == frozenset({first})
         assert consumed_input_keys(conn, ()) == frozenset()
         row = conn.execute(
-            "SELECT inbox_id, input_key, checkpoint_id FROM consumed_inputs"
+            "SELECT input_uuid, inbox_id, input_key, checkpoint_id FROM consumed_inputs"
         ).fetchall()
-        assert row == [(1, first, "cp-1")]
+        assert row == [(input_uuid(first), 1, first, "cp-1")]
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        record_consumed_inputs(conn, (_record(first, 1, checkpoint="cp-2"),))
+    with read_transaction(database, timeout_s=1) as conn:
+        row = conn.execute(
+            "SELECT input_uuid, inbox_id, input_key, checkpoint_id FROM consumed_inputs"
+        ).fetchall()
+        assert row == [(input_uuid(first), 1, first, "cp-2")]
     with (
         write_transaction(database, darwin=False, timeout_s=1) as conn,
         pytest.raises(ValueError, match="different input"),

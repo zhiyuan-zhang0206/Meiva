@@ -13,6 +13,7 @@ __all__ = [
     "AGENT_ID_ENV",
     "CHROME_MCP_SOCKET_ENV",
     "COMPUTER_MCP_SOCKET_ENV",
+    "HARNESS_LAUNCH_ENV_KEYS",
     "HOMEBREW_PREFIXES",
     "HOST_PASSTHROUGH_KEYS",
     "HOST_SCHEDULE_SDK_SOCKET_ENV",
@@ -73,6 +74,24 @@ NETWORK_PROXY_KEYS = frozenset(
         "https_proxy",
         "all_proxy",
         "no_proxy",
+    }
+)
+# meiva:note
+# The closed environment allowlist the host hands its harness children: basic process and proxy
+# facts, never credentials. Harness-specific launch facts (`MEIVA_HOME`, `MEIVA_MACHINE_NAME`,
+# `TZ`, `MEIVA_HOST_SDK_SOCKET`) are added by the launcher that knows them; credentials are read
+# from the host credentials file named by `host.json`.
+HARNESS_LAUNCH_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
+    {
+        "HOME",
+        "PATH",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "TMPDIR",
     }
 )
 # meiva:note
