@@ -4,11 +4,13 @@ The bridge drives one Google Antigravity CLI conversation through
 [Agent Client Protocol v1](https://agentclientprotocol.com/protocol/v1/overview).
 It requires `agy` 1.5.14 or later. The minimum version is the first verified
 here to keep a running tool and both inputs through a mid-turn prompt.
+Forking a conversation with ACP `session/fork` requires `agy` 1.5.23 or later
+and the `agentCapabilities.sessionCapabilities.fork` capability.
 
 ## Conversation and delivery
 
 `agy acp` exchanges newline-delimited JSON-RPC over stdio. The adapter sends
-`initialize` and either `session/new` or `session/load`. The protocol ends history playback at the load response. The adapter queues
+`initialize` and either `session/new`, `session/load`, or `session/fork`. The protocol ends history playback at the load response. The adapter queues
 later frames, including while it reapplies the configured model and reasoning effort
 with the combined model ID in `session/set_model`. The first prompt after a
 load verifies output against the newly recorded input row and planner rows.
@@ -71,6 +73,22 @@ identifies the provider output. It does not confirm delivery of the input.
 Application visibility must still be evaluated for that block.
 Restored foreground text can be displayed from the record. Publication after
 admission requires separate reply evidence or a verified record opening.
+
+## Forking
+
+A fork of a local Antigravity source starts its first session with ACP
+`session/fork` instead of `session/new` or `session/load`. `initialize` must
+report `agentCapabilities.sessionCapabilities.fork` and an `agy` version of
+1.5.23 or later; an older CLI fails with an error naming the minimum version.
+The request carries the source conversation `sessionId` with the new session's
+`cwd`, `mcpServers` and `_meta` setup, and the response's new `sessionId`
+becomes the active child conversation immediately, with no replay of inherited
+history. Before publishing the child binding the adapter records a receipt
+with the child conversation ID, verifies that the child transcript exists and
+parses as complete JSONL rows, and anchors the effect floor at its bytes. A
+retry after sealing resumes the child; a reserved attempt without a receipt
+refuses another fork. As with the other external harnesses, the first clone
+must start on the source's machine because the conversation record is local.
 
 ## Interrupt and permission handling
 
@@ -366,7 +384,7 @@ The CLI supplies no price.
 ## Startup timing
 
 The `agy_acp_startup` event reports milliseconds for process spawn, ACP initialization,
-session opening (`session/new` or `session/load`), and model selection. `total_ms` sums
+session opening (`session/new`, `session/load`, or `session/fork`), and model selection. `total_ms` sums
 those stages and `resumed` identifies a load. Timing starts at process launch and covers
 successful transport setup. Before loading a saved conversation, the session counts
 complete, valid rows from the open transcript in chunks. The idle replay fence uses that

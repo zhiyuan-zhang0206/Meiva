@@ -1,10 +1,10 @@
 # Forking an external harness agent
 
-[Provider harness](harness.md) supports same-machine forks of Claude Code and
-Codex sessions through `meiva.agents.spawn(fork_from=...)`. The child resumes
-an independent provider session in its own workspace. Antigravity rejects
-forks during birth. Native Meiva forks pin and seed a root checkpoint and keep
-the normal interrupted-tool repair when the copied checkpoint is mid-turn.
+[Provider harness](harness.md) supports same-machine forks of Claude Code,
+Codex and Antigravity sessions through `meiva.agents.spawn(fork_from=...)`. The
+child resumes an independent provider session in its own workspace. Native
+Meiva forks pin and seed a root checkpoint and keep the normal interrupted-tool
+repair when the copied checkpoint is mid-turn.
 
 ## Birth
 
@@ -52,13 +52,17 @@ can be inherited when it is present at copy time.
 |---|---|---|
 | Claude Code | The pinned Claude Agent SDK runs its offline fork transform through its file-backed staging store. The host checks new UUIDs, `forkedFrom`, parent and compact pointers, retained content and replacement records against a complete parent prefix. | The verified complete child transcript is installed under the child's actual workspace project in the Claude store. Its length and digest anchor the floor before opening the client by child session ID. |
 | Codex | `thread/fork` returns the child's ID and source ID. The full paginated child history proves ordered parent turns and items and supplies the child snapshot for the digest. An active source may grow past the end of that snapshot. | In paginated mode, the floor covers the child's verified structural rows. In legacy mode, the copied records must match the normalized, ordered parent rollout prefix and inherited turn anchors through the child's structural settings record. Both modes require explicit child attribution for any rows already beyond the floor. |
+| Antigravity | ACP `session/fork` names the source conversation and the child `cwd`, MCP servers and metadata. It returns the new active child conversation ID, which is immediately ready for prompts without replaying inherited history; the source is unchanged. The adapter requires `agy` 1.5.23 or later and an advertised `agentCapabilities.sessionCapabilities.fork`. | The verified child transcript (`transcript_full.jsonl`, or the lite transcript when only it exists) must exist, end on a complete row and parse as JSONL. Its bytes anchor the floor before the child binding is published; the session's first prompt fences the inherited transcript at that startup prefix. |
 
 Codex legacy rewrites the outer rollout timestamps and drops ordinals. Its
 replay also omits turn context, item-completed events and additional-tool
 response rows. The prefix comparison accounts for those omissions and the
 provider's serialized defaults while matching the retained payloads in order.
 Unproven, partly written or parent-attributed rows beyond the floor block
-the first resume and leave the original intent pending.
+the first resume and leave the original intent pending. Antigravity records a
+receipt with the child conversation ID before verifying the transcript, so a
+retry after a lost reply verifies the same child instead of forking again; a
+reserved attempt without a receipt refuses another fork.
 
 Codex defers automatic goal continuation on the fork request so a copied goal
 cannot initiate a call before proof. A complete provider reply can be recovered

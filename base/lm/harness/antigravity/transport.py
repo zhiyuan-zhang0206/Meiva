@@ -18,6 +18,7 @@ from base.lm.harness.antigravity.config import (
     AntigravityConfig,
     agent_version,
     require_compact_version,
+    require_fork_support,
     require_steering_version,
 )
 from base.lm.harness.antigravity.rpc import (
@@ -128,6 +129,7 @@ class AgyTransport:
         self._clock = clock
         self._mcp_scopes = mcp_scopes
         self._accepts_prompt_images = True
+        self._initialized: dict[str, object] | None = None
         self._environ = dict(environ)
         self._process_marker = ("MEIVA_AGY_GEN_ID", generation_id)
         self._csrf_token = (
@@ -246,10 +248,9 @@ class AgyTransport:
             raise ValueError("Antigravity does not accept an image-only prompt")
         return text
 
-    async def open_session(
-        self, *, resume: str | None, mcp_servers: tuple[StdioMcpServer, ...] = ()
-    ) -> str:
-        opening = self._clock.monotonic()
+    async def initialize(self) -> dict[str, object]:
+        if self._initialized is not None:
+            return self._initialized
         try:
             initialized = await self.acp.initialize()
         except (TransportClosedError, OSError) as exc:
@@ -259,7 +260,21 @@ class AgyTransport:
         caps = initialized.get("agentCapabilities")
         prompt = caps.get("promptCapabilities") if is_object_dict(caps) else None
         self._accepts_prompt_images = not (is_object_dict(prompt) and prompt.get("image") is False)
-        initialized_at = self._clock.monotonic()
+        self._initialized = initialized
+        return initialized
+
+    @property
+    def provider_version(self) -> str | None:
+        return None if self._initialized is None else agent_version(self._initialized)
+
+    def require_fork(self) -> str:
+        if self._initialized is None:
+            raise RuntimeError("agy ACP initialize has not completed")
+        return require_fork_support(self._initialized)
+
+    def _session_setup(
+        self, mcp_servers: tuple[StdioMcpServer, ...]
+    ) -> tuple[tuple[StdioMcpServer, ...], dict[str, object] | None]:
         scopes = self._mcp_scopes
         metadata: dict[str, object] | None = None
         if scopes:
@@ -267,27 +282,67 @@ class AgyTransport:
                 raise ValueError("An Antigravity MCP tool scope owns the session server list")
             mcp_servers = tuple(dict.fromkeys(scope.server for scope in scopes))
             metadata = {"antigravity": {"eagerMcpServers": [server.name for server in mcp_servers]}}
-        session_id = await self.acp.open_session(
-            resume=resume, mcp_servers=mcp_servers, metadata=metadata
-        )
-        opened_at = self._clock.monotonic()
-        _ = await self.acp.request(
-            "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
-        )
-        configured_at = self._clock.monotonic()
+        return mcp_servers, metadata
+
+    def _log_startup(
+        self,
+        opening: float,
+        initialized_at: float,
+        opened_at: float,
+        configured_at: float,
+        *,
+        resumed: bool,
+    ) -> None:
         logger.info(
             "Antigravity ACP startup completed",
             event="agy_acp_startup",
             agent_id=self._agent_id if self._agent_id is not None else "-",
             harness="antigravity",
-            resumed=resume is not None,
+            resumed=resumed,
             spawn_ms=self._spawn_ms,
             initialize_ms=(initialized_at - opening) * 1000,
             open_session_ms=(opened_at - initialized_at) * 1000,
             set_model_ms=(configured_at - opened_at) * 1000,
             total_ms=self._spawn_ms + (configured_at - opening) * 1000,
         )
+
+    async def open_session(
+        self, *, resume: str | None, mcp_servers: tuple[StdioMcpServer, ...] = ()
+    ) -> str:
+        opening = self._clock.monotonic()
+        _ = await self.initialize()
+        initialized_at = self._clock.monotonic()
+        mcp_servers, metadata = self._session_setup(mcp_servers)
+        session_id = await self.acp.open_session(
+            resume=resume, mcp_servers=mcp_servers, metadata=metadata
+        )
+        opened_at = self._clock.monotonic()
+        _ = await self._set_model(session_id)
+        configured_at = self._clock.monotonic()
+        self._log_startup(
+            opening, initialized_at, opened_at, configured_at, resumed=resume is not None
+        )
         return session_id
+
+    async def fork_session(self, *, source: str) -> str:
+        opening = self._clock.monotonic()
+        _ = await self.initialize()
+        _ = self.require_fork()
+        initialized_at = self._clock.monotonic()
+        mcp_servers, metadata = self._session_setup(())
+        session_id = await self.acp.fork_session(
+            source=source, mcp_servers=mcp_servers, metadata=metadata
+        )
+        opened_at = self._clock.monotonic()
+        _ = await self._set_model(session_id)
+        configured_at = self._clock.monotonic()
+        self._log_startup(opening, initialized_at, opened_at, configured_at, resumed=False)
+        return session_id
+
+    async def _set_model(self, session_id: str) -> None:
+        _ = await self.acp.request(
+            "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
+        )
 
     async def _startup_error(self, error: BaseException) -> TransportClosedError:
         await self.acp.wait_for_exit()

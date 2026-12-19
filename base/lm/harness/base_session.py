@@ -3,9 +3,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from types import TracebackType
-from typing import ClassVar, Self
+from typing import ClassVar, Self, TypeVar
 
 from base.lm.harness.delivery import (
     DeliveryLedger,
@@ -61,6 +62,9 @@ from base.lm.harness.session.evidence.fork import (
 # delta dropping, background task-group lifecycle,
 # and `SessionRegistry` binding/resumption.
 # meiva:link base/lm/harness/docs/harness.md
+
+
+_T = TypeVar("_T")
 
 
 class ForkSourceUnavailableError(RuntimeError):
@@ -539,6 +543,28 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             epoch = await asyncio.to_thread(read_clone_epoch, self._clone_path())
             if epoch is not None:
                 await self._record_creation(evidence.context.child_session_id, epoch)
+
+    async def _fork_route(self, resume: str | None) -> tuple[str | None, SessionRecord | None]:
+        evidence = await self._known_clone(resume)
+        if evidence is None:
+            return resume, self._fork_origin(resume)
+        if resume is None:
+            resume = await self._bind_clone(evidence)
+        return resume, None
+
+    async def _bind_installed(self, evidence: CloneEvidence | None) -> None:
+        if evidence is None:
+            await self._bind()
+        else:
+            _ = await self._bind_clone(evidence)
+
+    def _clone_fork(
+        self,
+        origin: SessionRecord,
+        clone: Callable[[CloneJournal, Path | None, SessionRecord, _T], Awaitable[CloneEvidence]],
+        home: Path | None,
+    ) -> Callable[[_T], Awaitable[CloneEvidence]]:
+        return partial(clone, self._clone_journal(origin), home, origin)
 
     async def _bind_clone(self, evidence: CloneEvidence) -> str:
         if self._registry is None or self.agent_id is None:

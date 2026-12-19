@@ -10,10 +10,11 @@ supports; admission, slash-command exposure and SDK help all read the same facts
 - `can_compact` and `can_attach` are true for `meiva` and false for the external
   CLIs. `meiva.self.compact` and `meiva.self.attach` are refused at call time and
   hidden from `meiva.help()` by the same capability facts.
-- `can_fork` is true for `meiva`, `claude_code` and `codex` and false for
-  `antigravity` ([how](../../../base/lm/harness/docs/fork.md)). A fork keeps its
-  source's harness, and a forkable external source's clone must run on its own
-  machine because the CLI session is a local file.
+- `can_fork` is true for every harness (`meiva`, `claude_code`, `codex` and
+  `antigravity`; [how](../../../base/lm/harness/docs/fork.md)). A fork keeps its
+  source's harness, and an external CLI source's clone must run on its own
+  machine because the CLI session is a local file. Antigravity forks through ACP
+  `session/fork` on `agy` 1.5.23 or later.
 - A harness switch, running self-restart and quota fallback keep the agent UUID,
   workspace and session records. A switch shares no conversation; the successor
   receives the handoff letter and mechanical note. Running self-restart is distinct

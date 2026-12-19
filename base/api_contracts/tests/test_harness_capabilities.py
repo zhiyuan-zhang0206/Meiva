@@ -57,7 +57,7 @@ def test_harness_capabilities_covers_every_harness() -> None:
         (
             Harness.ANTIGRAVITY,
             HarnessCapabilities(
-                can_fork=False,
+                can_fork=True,
                 can_compact=False,
                 can_attach=False,
                 can_restart_while_running=True,
@@ -91,7 +91,7 @@ def test_harness_adapter_facts_cover_every_harness() -> None:
         (Harness.MEIVA, HarnessAdapterKind.BUILT_IN, True, False),
         (Harness.CLAUDE_CODE, HarnessAdapterKind.EXTERNAL_CLI, True, True),
         (Harness.CODEX, HarnessAdapterKind.EXTERNAL_CLI, True, True),
-        (Harness.ANTIGRAVITY, HarnessAdapterKind.EXTERNAL_CLI, True, False),
+        (Harness.ANTIGRAVITY, HarnessAdapterKind.EXTERNAL_CLI, True, True),
     ],
 )
 def test_harness_adapter_fact_matrix(
