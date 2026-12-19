@@ -44,36 +44,18 @@ def _stub_model_prober(
     return CatalogProbeResult(models=(model,))
 
 
-def test_antigravity_retries_once_after_timeout_when_token_refreshes_on_first_call(
+def test_antigravity_probe_times_out_after_one_bounded_attempt(
     tmp_path: Path,
 ) -> None:
     _ = _external_cli(tmp_path, ".local/bin", "agy")
-    token_path = tmp_path / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
-    token_path.parent.mkdir(parents=True, exist_ok=True)
-    _ = token_path.write_text(
-        json.dumps(
-            {
-                "token": {
-                    "access_token": "fixture-access",
-                    "refresh_token": "fixture-refresh",
-                    "expiry": (_NOW + timedelta(minutes=-5)).isoformat(),
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
     calls: list[float] = []
 
-    def refreshing_cli(
+    def timing_out_cli(
         argv: list[str], *, capture_output: bool, text: bool, timeout: float, env: dict[str, str]
     ) -> subprocess.CompletedProcess[str]:
         del capture_output, text, env
         calls.append(timeout)
-        if len(calls) == 1:
-            raise subprocess.TimeoutExpired(cmd=argv, timeout=timeout)
-        return subprocess.CompletedProcess(
-            argv, 0, stdout="gemini-4-argon-high\tGemini 4 Argon (High)\n", stderr=""
-        )
+        raise subprocess.TimeoutExpired(cmd=argv, timeout=timeout)
 
     rows = probe_local_harnesses(
         tmp_path,
@@ -81,21 +63,15 @@ def test_antigravity_retries_once_after_timeout_when_token_refreshes_on_first_ca
         _BIN_DIRS,
         now=_NOW,
         environ={"HOME": str(tmp_path)},
-        cli_runner=refreshing_cli,
+        cli_runner=timing_out_cli,
         model_prober=probe_cli_models,
     )
     row = {candidate.harness: candidate for candidate in rows}[Harness.ANTIGRAVITY]
 
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert calls[0] >= 18.0
-    assert row.status == "available"
-    assert row.models == (
-        ProbedHarnessModel(
-            id="gemini-4-argon",
-            reasoning_effort_options=("high",),
-            reasoning_effort_default="high",
-        ),
-    )
+    assert row.status == "unknown"
+    assert "did not answer in time" in row.reason
 
 
 def _inspecting_runner(

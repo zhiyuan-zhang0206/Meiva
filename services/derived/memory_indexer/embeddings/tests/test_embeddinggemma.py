@@ -10,7 +10,6 @@ import httpx
 import numpy as np
 import pytest
 
-from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.catalog import ModelCatalog
 from services.derived.memory_indexer.embeddings import embeddinggemma, factory
 from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
@@ -132,12 +131,10 @@ def test_factory_preserves_metadata_and_uses_local_auth_only(model_catalog: Mode
         now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
         embeddinggemma_config=_config(),
         transport=httpx.MockTransport(respond),
-        rng=seeded_rng(),
     )
-    provider.embed_query("find")
+    provider.embed_batch(["find"])
     assert "Authorization" not in calls[0].headers
     assert "x-goog-api-key" not in calls[0].headers
-    assert factory.worst_case_batch_seconds("embeddinggemma", timeout_seconds=3) == 3
 
 
 def test_missing_or_mutable_revision_is_rejected_before_network() -> None:

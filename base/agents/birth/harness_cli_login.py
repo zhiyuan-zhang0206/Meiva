@@ -6,11 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from base.agents.birth.harness_model_probe import (
-    AGY_MODELS_TIMEOUTS,
-    ProbeTimeouts,
-    retry_once_on_timeout,
-)
+from base.agents.birth.harness_model_probe import AGY_MODELS_TIMEOUT_S
 from base.api_contracts.agent_contract import (
     Harness,
 )
@@ -41,10 +37,10 @@ _CLI_STATUS_ARGS: dict[Harness, tuple[str, ...]] = {
 }
 
 # meiva:link base/agents/docs/harness/availability.md
-_LOGIN_TIMEOUTS: dict[Harness, ProbeTimeouts] = {
-    Harness.CLAUDE_CODE: ProbeTimeouts(first=8.0),
-    Harness.CODEX: ProbeTimeouts(first=8.0),
-    Harness.ANTIGRAVITY: AGY_MODELS_TIMEOUTS,
+_LOGIN_TIMEOUTS: dict[Harness, float] = {
+    Harness.CLAUDE_CODE: 8.0,
+    Harness.CODEX: 8.0,
+    Harness.ANTIGRAVITY: AGY_MODELS_TIMEOUT_S,
 }
 
 
@@ -129,16 +125,15 @@ def cli_login(
 ) -> LoginEvidence:
     args = _CLI_STATUS_ARGS[harness]
     env = dict(environment)
-
-    def attempt(budget: float) -> subprocess.CompletedProcess[str]:
-        try:
-            return runner([binary, *args], capture_output=True, text=True, timeout=budget, env=env)
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError from exc
-
     try:
-        done = retry_once_on_timeout(_LOGIN_TIMEOUTS[harness], attempt)
-    except TimeoutError:
+        done = runner(
+            [binary, *args],
+            capture_output=True,
+            text=True,
+            timeout=_LOGIN_TIMEOUTS[harness],
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
         return LoginEvidence(
             signed_in=None, detail=f"`{binary} {' '.join(args)}` did not answer in time"
         )

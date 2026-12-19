@@ -130,7 +130,7 @@ async def test_a_changed_note_waits_for_the_next_patrol_without_a_file_event(
     assert status.pending == 0
 
 
-async def test_a_failed_pass_retries_with_backoff_then_marks_over_limit(
+async def test_a_failed_pass_retries_with_fixed_backoff_then_marks_over_limit(
     tmp_path: Path,
     store_backend: StoreBackend,
     watched_root: Path,
@@ -153,9 +153,9 @@ async def test_a_failed_pass_retries_with_backoff_then_marks_over_limit(
     assert timers.passes == [
         (1.0, False),
         (61.0, False),
+        (121.0, False),
         (181.0, False),
-        (421.0, False),
-        (1321.0, False),
+        (1081.0, False),
     ]
     index = status.lag()
     assert index["pending_paths"] == 1

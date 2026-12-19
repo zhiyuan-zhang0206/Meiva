@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import random
 import sys
 import time
 from collections.abc import Callable, Coroutine, Sequence
@@ -363,7 +362,7 @@ async def patrol_loop(
     root: Path,
 ) -> None:
     _log.info(
-        "[indexer] patrol every %ss (retry %ss doubling, limit %s)",
+        "[indexer] patrol every %ss (retry %ss, limit %s)",
         config.patrol_interval_s,
         config.retry_backoff_s,
         config.retry_limit,
@@ -384,7 +383,6 @@ async def patrol_loop(
             status.failed()
         verdict = next_patrol(
             complete=complete,
-            failures=status.consecutive_failures,
             over_limit=status.over_limit,
             retry_backoff_s=config.retry_backoff_s,
             patrol_interval_s=config.patrol_interval_s,
@@ -473,7 +471,6 @@ async def run(
     root: Path,
     tuning: MemoryIndexerConfig,
     now: Callable[[], datetime],
-    rng: random.Random,
 ) -> None:
     endpoint.pidfile.parent.mkdir(parents=True, exist_ok=True)
     if _endpoint_running(endpoint):
@@ -494,18 +491,13 @@ async def run(
             api_key=inputs.api_key,
             embeddinggemma_config=inputs.embeddinggemma_config,
             now=now,
-            rng=rng,
         )
     except ValueError as exc:
         _log.critical("[indexer] embedding provider config invalid: %s", exc)
         sys.stderr.write(f"[memory_indexer] FATAL: {exc}\n")
         sys.exit(1)
 
-    liveness = Liveness(
-        indexer_config.liveness_timeout_seconds(
-            inputs.embedding_name, timeout_seconds=inputs.embed_timeout_s
-        )
-    )
+    liveness = Liveness(indexer_config.liveness_timeout_seconds(inputs.embed_timeout_s))
     status = PatrolStatus(retry_limit=tuning.retry_limit)
     health = await start_health_server(
         "memory_indexer",
@@ -601,7 +593,6 @@ def _main_explicit(launch: ExplicitLaunch) -> None:
             root=launch.memory_dir,
             tuning=MemoryIndexerConfig(),
             now=lambda: datetime.now(UTC),
-            rng=random.Random(),  # noqa: S311
         ),
         endpoint=launch.endpoint,
     )

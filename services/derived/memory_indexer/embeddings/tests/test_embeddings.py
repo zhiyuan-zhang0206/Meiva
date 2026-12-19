@@ -1,8 +1,8 @@
 """Embedding provider contract tests — the abstraction's hard gate.
 
 The Gemini adapter's wire behavior is pinned exactly as it was before the
-abstraction (endpoint, payload shape, auth header, per-site retry
-policies, dim, shape validation) — these tests ARE the statement that
+abstraction (endpoint, payload shape, auth header, single attempt under the
+timeout, dim, shape validation) — these tests ARE the statement that
 "Gemini adapter behavior is unchanged". The HTTP call is mocked
 (`httpx.AsyncClient`), with a dummy API key. Deadline guards additionally
 use a local trickling HTTP server.
@@ -22,7 +22,6 @@ import threading
 import time
 from collections.abc import (
     AsyncGenerator,
-    Awaitable,
     Callable,
     Generator,
     Iterator,
@@ -40,9 +39,6 @@ import httpx
 import numpy as np
 import pytest
 
-from base.clock.tests.manual_timers import ManualTimers
-from base.clock.tests.seeded_rng import seeded_rng
-from base.host.net.resilience import retry_asleep, retry_sleep
 from base.host.proc import run_bounded
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import ProviderBinding
@@ -52,10 +48,8 @@ from services.derived.memory_indexer.embeddings import gemini
 from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings.gemini import (
     DIM,
-    EMBED_POLICY,
     ENDPOINT,
     MODEL_ID,
-    QUERY_EMBED_POLICY,
     GeminiEmbeddingProvider,
 )
 
@@ -74,8 +68,6 @@ def build_provider(
     api_key: str | None = API_KEY,
     endpoint: str = ENDPOINT,
     transport: httpx.AsyncBaseTransport | None = None,
-    sleep: Callable[[float], None] = retry_sleep,
-    asleep: Callable[[float], Awaitable[None]] = retry_asleep,
     now: Callable[[], datetime] = _now,
 ) -> GeminiEmbeddingProvider:
     active_catalog = build_model_catalog(home=meiva_home()) if catalog is None else catalog
@@ -85,10 +77,7 @@ def build_provider(
         api_key=api_key,
         endpoint=endpoint,
         transport=transport,
-        sleep=sleep,
-        asleep=asleep,
         now=now,
-        rng=seeded_rng(),
     )
 
 
@@ -107,7 +96,7 @@ class _FakeResponse(httpx.Response):
 
 
 class AsyncClient(httpx.AsyncBaseTransport):
-    """Records attempts across client instances, including sync retry loops."""
+    """Records requests across client instances."""
 
     def __init__(
         self,
@@ -240,14 +229,6 @@ def test_embed_batch_shape() -> None:
     assert [r["taskType"] for r in body["requests"]] == ["RETRIEVAL_DOCUMENT"] * 2
 
 
-def test_embed_query_shape() -> None:
-    fake = AsyncClient(vectors=[[1.0] * DIM])
-    result = _provider(transport=fake).embed_query("hello")
-    assert result.shape == (DIM,)
-    body = fake.calls[-1]["json"]
-    assert body["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
-
-
 def test_embed_batch_emits_priced_usage(tmp_path: Path) -> None:
     result = run_bounded(
         [
@@ -314,41 +295,6 @@ def test_embed_batch_emits_priced_accounting_without_usage_metadata(tmp_path: Pa
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_embed_query_async_shape() -> None:
-    """Async queries use the same client seam and query payload as sync queries."""
-    fake = AsyncClient(vectors=[[1.0] * DIM])
-    result = asyncio.run(_provider(transport=fake).embed_query_async("hello"))
-    assert result.shape == (DIM,)
-    call = fake.calls[-1]
-    assert call["url"] == ENDPOINT
-    assert call["headers"]["x-goog-api-key"]
-    body = call["json"]
-    assert body["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
-    assert body["requests"][0]["outputDimensionality"] == DIM
-
-
-def test_embed_query_async_emits_priced_billing_span(tmp_path: Path) -> None:
-    result = run_bounded(
-        [
-            sys.executable,
-            "-I",
-            str(Path(__file__).with_name("billing_child.py")),
-            "async",
-            str(tmp_path / "requests"),
-        ],
-        env={
-            "HOME": str(tmp_path),
-            "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_BOOT": "eager",
-            "MEIVA_PROCESS_PROFILE": "agent",
-        },
-        timeout=90,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
 def test_embed_request_payload_and_auth() -> None:
     """Wire contract: endpoint, api-key header, per-text request shape."""
     fake = AsyncClient(vectors=[[1.0] * DIM])
@@ -384,29 +330,7 @@ def test_embed_batch_empty_short_circuit(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_embed_retries_then_succeeds(tmp_path: Path) -> None:
-    result = run_bounded(
-        [
-            sys.executable,
-            "-I",
-            str(Path(__file__).with_name("billing_child.py")),
-            "retry",
-            str(tmp_path / "requests"),
-        ],
-        env={
-            "HOME": str(tmp_path),
-            "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_BOOT": "eager",
-            "MEIVA_PROCESS_PROFILE": "agent",
-        },
-        timeout=90,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_embed_raises_after_max_retries(tmp_path: Path) -> None:
+def test_embed_failure_raises_without_retry(tmp_path: Path) -> None:
     result = run_bounded(
         [
             sys.executable,
@@ -428,9 +352,8 @@ def test_embed_raises_after_max_retries(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("mode", ["batch", "query", "async_query"])
 @pytest.mark.parametrize("error_type", [RuntimeError, TypeError])
-def test_embed_usage_failure_propagates(mode: str, error_type: type[Exception]) -> None:
+def test_embed_usage_failure_propagates(error_type: type[Exception]) -> None:
     """Accounting fails after one successful provider call, without replaying it."""
     fake = AsyncClient(vectors=[[1.0] * DIM], prompt_token_count=123)
     failure = error_type("billing exploded")
@@ -441,17 +364,12 @@ def test_embed_usage_failure_propagates(mode: str, error_type: type[Exception]) 
     )
     provider = _provider(catalog=catalog, transport=fake)
     with pytest.raises(error_type) as caught:
-        if mode == "batch":
-            provider.embed_batch(["hello"])
-        elif mode == "query":
-            provider.embed_query("hello")
-        else:
-            asyncio.run(provider.embed_query_async("hello"))
+        provider.embed_batch(["hello"])
     assert caught.value is failure
     assert len(fake.calls) == 1
 
 
-def test_factory_passes_same_catalog_to_all_embedding_paths() -> None:
+def test_factory_passes_catalog_to_embedding_path() -> None:
     from services.derived.memory_indexer.embeddings import factory
 
     base_catalog = build_model_catalog(home=meiva_home())
@@ -466,75 +384,37 @@ def test_factory_passes_same_catalog_to_all_embedding_paths() -> None:
         api_key=API_KEY,
         now=_now,
         transport=fake,
-        rng=seeded_rng(),
     )
     provider.embed_batch(["hello"])
-    provider.embed_query("hello")
-    asyncio.run(provider.embed_query_async("hello"))
-    assert len(seen) == 3
+    assert len(seen) == 1
     assert all(received is bindings for received in seen)
-    assert len(fake.calls) == 3
+    assert len(fake.calls) == 1
 
 
-def test_embed_http_error_status_retries_then_raises() -> None:
-    """Non-2xx (raise_for_status) is a retryable failure; exhausting retries raises."""
-    timers = ManualTimers()
+def test_embed_http_error_status_fails_on_first_attempt() -> None:
+    """A non-2xx response fails the single attempt without retrying."""
     fake = AsyncClient(vectors=[[1.0] * DIM], status_code=500)
-    with pytest.raises(EmbeddingAPIError, match="failed after"):
-        _provider(transport=fake, sleep=timers.sleep).embed_query("hello")
-
-    assert len(fake.calls) == QUERY_EMBED_POLICY.max_attempts
-    assert len(timers.sleeps) == QUERY_EMBED_POLICY.max_attempts - 1
+    with pytest.raises(EmbeddingAPIError, match="Gemini embed failed"):
+        _provider(transport=fake).embed_batch(["hello"])
+    assert len(fake.calls) == 1
 
 
-def test_query_embed_policy_is_lighter_than_document_policy() -> None:
-    """Query embeds and indexer document embeds answer to different masters
-    (an earlier task/B): a search query sits inside the gateway's own search
-    deadline, so the indexer's 4-attempt schedule (1->2->4->8s) could spend
-    the whole budget retrying
-    a 429 the caller (passive recall / an explicit meiva.memory.search) would
-    simply watch expire — and the caller retries the *search*, not the embed."""
-    assert QUERY_EMBED_POLICY.max_attempts < EMBED_POLICY.max_attempts
-
-
-def test_embed_query_async_uses_the_query_policy() -> None:
-    """The gateway's async query embed retries on the lighter query schedule
-    (2 attempts), not the indexer's 4: a 429 during a fleet wake must not burn
-    the search deadline on retries."""
-
-    timers = ManualTimers()
-    fake = AsyncClient(raises_times=100)
-    with pytest.raises(EmbeddingAPIError, match="failed after 2 attempts"):
-        asyncio.run(_provider(transport=fake, asleep=timers.asleep).embed_query_async("hello"))
-    assert len(fake.calls) == QUERY_EMBED_POLICY.max_attempts
-    assert len(timers.sleeps) == QUERY_EMBED_POLICY.max_attempts - 1
-
-
-def test_embed_4xx_fails_immediately() -> None:
-    """A deterministic 4xx is permanent: one attempt, then EmbeddingAPIError
-    (R2-D classify; the pre-R2 loop wasted its whole budget retrying 400/403 —
-    audit 06 Q4)."""
-
+def test_embed_4xx_preserves_status() -> None:
     fake = AsyncClient(status_code=400)
     with pytest.raises(EmbeddingAPIError, match="Gemini embed HTTP 400"):
-        _provider(transport=fake).embed_query("hello")
-    assert len(fake.calls) == 1  # 4xx -> permanent -> single attempt
+        _provider(transport=fake).embed_batch(["hello"])
+    assert len(fake.calls) == 1
 
 
 # meiva:note
 # The per-request timeout is the value the service root read from config
-# (MEIVA_EMBED_TIMEOUT_SECONDS, an earlier task G8); the retry policy is a module
-# constant (R2-D).
+# (--embed-timeout).
 def test_embed_timeout_is_the_value_the_provider_was_given() -> None:
-    timers = ManualTimers()
-    fake = AsyncClient(vectors=[[1.0] * DIM], raises_times=1)
+    fake = AsyncClient(vectors=[[1.0] * DIM])
 
-    _provider(timeout_s=12.5, transport=fake, sleep=timers.sleep).embed_batch(["hello"])
+    _provider(timeout_s=12.5, transport=fake).embed_batch(["hello"])
 
-    # meiva:note
-    # 1 failure + 1 retry
-    assert len(fake.calls) == 2
-    assert len(timers.sleeps) == 1
+    assert len(fake.calls) == 1
     for call in fake.calls:
         assert call["timeout"] == 12.5
 
@@ -545,7 +425,7 @@ def test_embed_no_api_key_raises() -> None:
     # No key must mean no network attempt — this makes that observable.
     fake = AsyncClient(enter_error=AssertionError("must not enter client without an API key"))
     with pytest.raises(EmbeddingAPIError) as exc_info:
-        _provider(api_key=None, transport=fake).embed_query("hello")
+        _provider(api_key=None, transport=fake).embed_batch(["hello"])
     message = str(exc_info.value)
     assert "GEMINI_API_KEY" in message
     assert "credentials file" in message
@@ -554,10 +434,10 @@ def test_embed_no_api_key_raises() -> None:
     assert fake.calls == []
 
 
-def test_embed_async_client_construction_failure_wraps() -> None:
+def test_embed_client_construction_failure_wraps() -> None:
     """A modelled client transport failure becomes EmbeddingAPIError.
 
-    Client construction remains outside the async request retry loop.
+    Client construction failure is one failed call, not a programming error.
     """
     calls: list[str] = []
     fake = AsyncClient(
@@ -565,15 +445,14 @@ def test_embed_async_client_construction_failure_wraps() -> None:
         stage_calls=calls,
     )
     with pytest.raises(EmbeddingAPIError, match="client init failed"):
-        asyncio.run(_provider(transport=fake).embed_query_async("hello"))
+        _provider(transport=fake).embed_batch(["hello"])
     assert calls == ["client"]
 
 
-@pytest.mark.parametrize("mode", ["batch", "query", "async_query"])
 @pytest.mark.parametrize("phase", ["client", "request"])
 @pytest.mark.parametrize("error_type", [TypeError, ValueError, RuntimeError])
 def test_unknown_http_stage_failure_propagates_without_retry(
-    mode: str, phase: str, error_type: type[Exception]
+    phase: str, error_type: type[Exception]
 ) -> None:
     failure = error_type("local invariant failed")
     calls: list[str] = []
@@ -584,12 +463,7 @@ def test_unknown_http_stage_failure_propagates_without_retry(
     )
     provider = _provider(transport=fake)
     with pytest.raises(error_type) as caught:
-        if mode == "batch":
-            provider.embed_batch(["hello"])
-        elif mode == "query":
-            provider.embed_query("hello")
-        else:
-            asyncio.run(provider.embed_query_async("hello"))
+        provider.embed_batch(["hello"])
     assert caught.value is failure
     assert calls == [phase]
 
@@ -605,7 +479,7 @@ def test_embed_malformed_response_raises() -> None:
 
     fake = AsyncClient(response_body={"embeddings": [{"nope": []}]})
     with pytest.raises(EmbeddingAPIError, match="malformed"):
-        _provider(transport=fake).embed_query("hello")
+        _provider(transport=fake).embed_batch(["hello"])
 
 
 # meiva:note
@@ -613,7 +487,7 @@ def test_embed_malformed_response_raises() -> None:
 def test_embed_malformed_usage_raises() -> None:
     fake = AsyncClient(response_body={"usageMetadata": "nope"})
     with pytest.raises(EmbeddingAPIError, match="malformed"):
-        _provider(transport=fake).embed_query("hello")
+        _provider(transport=fake).embed_batch(["hello"])
 
 
 def test_sync_embed_rejects_running_loop() -> None:
@@ -632,7 +506,6 @@ def test_sync_embed_rejects_running_loop() -> None:
                 api_key=API_KEY,
                 transport=fake,
                 now=_now,
-                rng=seeded_rng(),
             )
         assert type(error.value) is RuntimeError
         assert error.value.__cause__ is None

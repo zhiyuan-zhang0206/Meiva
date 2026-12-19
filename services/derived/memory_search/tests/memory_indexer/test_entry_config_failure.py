@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from base.clock.tests.seeded_rng import seeded_rng
 from base.daemon.endpoints import ServiceEndpoint
 from base.host.env import port_lease
 from base.native_process.loaded_commit import LoadedCommit
@@ -45,7 +44,6 @@ async def test_run_unknown_provider_fails_before_health_server(
             tuning=MemoryIndexerConfig(),
             home=meiva_home(),
             now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
-            rng=seeded_rng(),
         )
 
     assert exc.value.code == 1

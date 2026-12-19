@@ -24,12 +24,12 @@ from typing import cast
 import numpy as np
 import pytest
 
-from base.clock.tests.seeded_rng import seeded_rng
 from base.daemon.health import Liveness
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 from services.derived.memory_indexer import config, daemon
 from services.derived.memory_indexer.backends.base import (
+    BATCH_COMMIT_TIMEOUT_S,
     ChunkHit,
     MemorySearchBackend,
     content_hash,
@@ -49,7 +49,7 @@ EMBED_TIMEOUT_S = 60.0
 
 
 def liveness_timeout() -> float:
-    return config.liveness_timeout_seconds(PROVIDER, timeout_seconds=EMBED_TIMEOUT_S)
+    return config.liveness_timeout_seconds(EMBED_TIMEOUT_S)
 
 
 @pytest.fixture
@@ -432,18 +432,14 @@ def test_process_paths_beats_per_embed_batch(tmp_path: Path, *, watched_root: Pa
 
 
 @pytest.mark.parametrize("fail_last_batch", [False, True])
-@pytest.mark.parametrize("provider_name", [PROVIDER, "embeddinggemma"])
 def test_process_paths_beats_during_commit(
     tmp_path: Path,
     fail_last_batch: bool,
-    provider_name: str,
     watched_root: Path,
 ) -> None:
     """The final embed, cleanup and upsert cannot share a beat-free interval."""
     now = 0.0
-    liveness = _manual_liveness(
-        config.liveness_timeout_seconds(provider_name, timeout_seconds=EMBED_TIMEOUT_S), lambda: now
-    )
+    liveness = _manual_liveness(config.liveness_timeout_seconds(EMBED_TIMEOUT_S), lambda: now)
     durations = {"delete_stale_rows": 5.0, "upsert_many": 300.0}
 
     def spend(op: str) -> None:
@@ -455,7 +451,7 @@ def test_process_paths_beats_during_commit(
     class SlowFinalProvider(FakeProvider):
         def embed_batch(self, texts: list[str]) -> np.ndarray:
             nonlocal now
-            now += factory.worst_case_batch_seconds(provider_name, timeout_seconds=EMBED_TIMEOUT_S)
+            now += EMBED_TIMEOUT_S
             assert liveness.is_alive()
             if fail_last_batch and self.embed_batch_count == 1:
                 raise EmbeddingAPIError("last batch failed")
@@ -505,25 +501,21 @@ def test_process_paths_beats_per_delete(tmp_path: Path, *, watched_root: Path) -
     assert provider.embed_batch_count == 0
 
 
-def test_factory_worst_case_registry_complete() -> None:
-    for name in factory.PROVIDERS:
-        budget = factory.worst_case_batch_seconds(name, timeout_seconds=EMBED_TIMEOUT_S)
-        assert budget > 0, name
-        assert config.liveness_timeout_seconds(name, timeout_seconds=EMBED_TIMEOUT_S) > budget, name
-
+def test_factory_unknown_provider_fails_fast() -> None:
     unknown = "unknown-provider"
-    with pytest.raises(ValueError, match="unknown embedding provider") as provider_error:
+    with pytest.raises(ValueError, match="unknown embedding provider"):
         factory.get_provider(
             unknown,
             catalog=build_model_catalog(home=meiva_home()),
             timeout_s=EMBED_TIMEOUT_S,
             api_key=None,
             now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
-            rng=seeded_rng(),
         )
-    with pytest.raises(ValueError) as budget_error:
-        factory.worst_case_batch_seconds(unknown, timeout_seconds=EMBED_TIMEOUT_S)
-    assert str(budget_error.value) == str(provider_error.value)
+
+
+def test_liveness_timeout_covers_one_request_and_the_commit_budget() -> None:
+    assert config.liveness_timeout_seconds(EMBED_TIMEOUT_S) > BATCH_COMMIT_TIMEOUT_S
+    assert config.liveness_timeout_seconds(EMBED_TIMEOUT_S * 10) > EMBED_TIMEOUT_S * 10
 
 
 def test_cold_start_reconcile_beats_liveness_across_chunks(

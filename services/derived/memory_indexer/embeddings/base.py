@@ -3,9 +3,9 @@
 #
 # One protocol (`EmbeddingProvider`), N implementations (Gemini and EmbeddingGemma HTTP), one
 # switch (`embeddings.factory.get_provider()` receiving
-# `MEIVA_EMBEDDING_BACKEND`). The indexer daemon (document batch path) and the
-# gateway search endpoint (async query path) both take their provider from
-# the factory; neither imports a concrete provider directly.
+# `MEIVA_EMBEDDING_BACKEND`). The indexer daemon takes its document-batch provider
+# from the factory; the gateway's semantic recall constructs `EmbeddingGemmaProvider`
+# directly for its async query path.
 #
 # The provider is the single source of truth for the vector space. `dim`
 # declares the row width (what every storage backend's schema must fit) and
@@ -30,7 +30,7 @@ from base.host.boundary.untyped import object_of
 
 class EmbeddingAPIError(RuntimeError):
     # meiva:note
-    # An embedding provider call failed after its bounded attempt policy.
+    # An embedding provider call failed.
     #
     # The indexer daemon records the failure; a follow-up reconcile pass
     # retries the remaining dirty paths while keeping liveness beating.
@@ -61,20 +61,15 @@ class EmbeddingProvider(Protocol):
     """Embedding contract behind the memory index.
 
     Every implementation declares the vector space it produces (`dim`,
-    `fingerprint`) and implements exactly these call shapes — aligned with
-    the real usage the abstraction was carved out of:
+    `fingerprint`) and implements the indexer's document batch call:
 
     - `embed_batch` — the indexer daemon's document embeds
       (`RETRIEVAL_DOCUMENT` semantics); returns (N, dim) float32.
-    - `embed_query_async` — the gateway's per-query embeds inside the
-      search deadline (`RETRIEVAL_QUERY` semantics); returns (dim,) float32.
-    - `embed_query` — single sync query ("RETRIEVAL_QUERY" semantics) for
-      ops tooling that embeds one query.
 
     A provider may distinguish document vs query task types internally
-    (Gemini uses different projections for retrieval); the contract
+    (EmbeddingGemma uses its query prefix in its query methods); the contract
     leaves the mapping to the implementation as long as the batch path
-    embeds documents and the query paths embed queries.
+    embeds documents.
 
     The factory owns construction; callers only call.
     """
@@ -84,5 +79,3 @@ class EmbeddingProvider(Protocol):
     fingerprint: str
 
     def embed_batch(self, texts: list[str]) -> np.ndarray: ...
-    def embed_query(self, text: str) -> np.ndarray: ...
-    async def embed_query_async(self, text: str) -> np.ndarray: ...

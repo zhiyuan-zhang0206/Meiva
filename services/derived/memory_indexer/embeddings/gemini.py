@@ -5,8 +5,8 @@
 # a thin wrapper over the
 # Gemini Developer API `batchEmbedContents` endpoint, moved verbatim from
 # the pre-abstraction `services/derived/memory_indexer/embedder.py` — the wire
-# contract (endpoint, payload, auth header, retry policies, dim, shape
-# validation) is unchanged, pinned by `services/derived/memory_indexer/embeddings/tests/test_embeddings.py`.
+# contract (endpoint, payload, auth header, dim, shape validation) is
+# pinned by `services/derived/memory_indexer/embeddings/tests/test_embeddings.py`.
 #
 # Deliberately does NOT use the `google-genai` SDK: importing it eagerly
 # pulls an MCP + ASGI (starlette / uvicorn) + aiohttp stack into the
@@ -27,20 +27,17 @@
 #
 # No module-level httpx client: AsyncClient belongs to its event loop, and this
 # module runs in the daemon, gateway and per-test loops. The sync path runs its
-# own loop per attempt via asyncio.run with a fresh AsyncClient; it requires a
-# thread without a running event loop. Async callers use embed_query_async where
-# available, or a worker thread for the sync batch API. Both paths share the
-# same cancellation deadline for each attempt, including headers and compressed
-# body/framing reads. Sync loop shutdown leaves stalled DNS threads to finish in
-# the background. Error statuses are classified at headers, before reading the
-# body, preserving permanent failures and Retry-After.
+# own loop per call via run_sync with a fresh AsyncClient; it requires a thread
+# without a running event loop. The call runs under one cancellation deadline,
+# including headers and compressed body/framing reads. Loop shutdown leaves
+# stalled DNS threads to finish in the background. Error statuses are raised at
+# headers, before reading the body, preserving the status and Retry-After.
 
 from __future__ import annotations
 
 import asyncio
 import json
-import random
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime
 
 import httpx
@@ -48,18 +45,8 @@ import numpy as np
 from pydantic import BaseModel, Field, ValidationError
 
 from base.host.boundary.untyped import object_of
-from base.host.net.resilience import (
-    MAX_RETRY_AFTER_RESPECT_S,
-    ExponentialBackoff,
-    Policy,
-    aretry_jittered,
-    http_classifier,
-    retry_asleep,
-    retry_jittered,
-    retry_sleep,
-)
 from base.lm.catalog import ModelCatalog
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError, row_vectors
+from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings.sync_call import run_sync
 
 MODEL_ID = "gemini-embedding-2"
@@ -71,56 +58,9 @@ DIM = 3072
 # host / version / endpoint for an api-key client; this replicates that
 # wire call. `models/<id>` is the resource name the endpoint expects.
 ENDPOINT = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_ID}:batchEmbedContents"
-# Per-request timeout is configurable (`--embed-timeout`, an earlier task G8).
-# The daemon derives its liveness ceiling from the full document-batch
-# retry budget below, including Retry-After and jitter, so legitimate retries
-# do not trip the healthcheck. The retry policies are module constants (R2-D) —
-# two of them, split by call site, see `EMBED_POLICY` / `QUERY_EMBED_POLICY`.
-
-
-# R2-D shared retry primitives (idempotent read; http_classifier makes
-# 4xx permanent and 429/5xx / transport retryable; Retry-After respected).
-# Two policies deliberately split by call site (an earlier task/B): the two embed
-# paths answer to different masters.
-#
-# `EMBED_POLICY` — the indexer daemon's document embeds. The daemon embeds
-# once per batch and has no caller deadline, so its resilience IS the retry:
-# 4 attempts, backoff 1→2→4→8s.
-#
-# `QUERY_EMBED_POLICY` — search query embeds on the gateway. They run inside
-# the search endpoint's own deadline (memory_search_deadline_seconds, default
-# 15s), so the 4-attempt schedule could spend the whole budget retrying a 429
-# the caller (passive recall / an explicit meiva.memory.search) would simply
-# watch expire — and the caller retries the *search*, not the embed. One
-# retry with a 1s backoff still rides out a transient blip, and the caller is
-# the one that decides how long a persistent outage is worth waiting for.
-EMBED_POLICY = Policy(
-    max_attempts=4,
-    backoff=ExponentialBackoff(base=1.0, factor=2.0, cap=8.0),
-    classify=http_classifier,
-)
-QUERY_EMBED_POLICY = Policy(
-    max_attempts=2,
-    backoff=ExponentialBackoff(base=1.0, factor=2.0, cap=2.0),
-    classify=http_classifier,
-)
-
-
-# meiva:note
-# Budget for one embed_batch call under `policy` (the document schedule by default).
-#
-# Each sync or async attempt runs under an asyncio cancellation deadline equal
-# to the configured timeout. Inter-attempt sleeps allow the greater of the
-# last backoff and the shared Retry-After cap, plus both jitter terms (phase
-# and random span).
-def worst_case_batch_seconds(timeout_seconds: float, policy: Policy = EMBED_POLICY) -> float:
-    attempts = policy.max_attempts
-    request_seconds = attempts * timeout_seconds
-    if attempts < 2:
-        return request_seconds
-    last_backoff = policy.backoff(attempts - 2)
-    per_sleep = max(MAX_RETRY_AFTER_RESPECT_S, last_backoff) + 2 * policy.jitter_span
-    return request_seconds + (attempts - 1) * per_sleep
+# Per-call timeout is configurable (`--embed-timeout`, an earlier task G8). Each call
+# makes one HTTP attempt under that deadline; the indexer's patrol retries the
+# remaining dirty paths on its next pass.
 
 
 def _api_key(api_key: str | None) -> str:
@@ -246,14 +186,10 @@ def embed(
     timeout_s: float,
     api_key: str | None,
     endpoint: str = ENDPOINT,
-    policy: Policy = EMBED_POLICY,
     transport: httpx.AsyncBaseTransport | None = None,
-    sleep: Callable[[float], None] = retry_sleep,
     now: Callable[[], datetime],
-    rng: random.Random,
 ) -> np.ndarray:
-    """Single batched `batchEmbedContents` call with retry; returns
-    (N, DIM) float32. Raises after retries.
+    """Single batched `batchEmbedContents` call; returns (N, DIM) float32.
 
     `task_type` is RETRIEVAL_DOCUMENT or RETRIEVAL_QUERY — Gemini uses
     different internal projections for docs vs queries to improve
@@ -262,12 +198,6 @@ def embed(
     Each text becomes its own request in the batch (`requests[].content`
     = a single text part), so N texts yield N independent embeddings in
     order.
-
-    Retry semantics (R2-D): `policy` is the caller's retry schedule —
-    `EMBED_POLICY` for indexer documents, `QUERY_EMBED_POLICY` for search
-    queries (see those constants). Backoff + jitter; 4xx is permanent
-    (fails immediately), 429/5xx and transport failures retry; Retry-After
-    is respected.
     """
     if not texts:
         return np.empty((0, DIM), dtype=np.float32)
@@ -285,70 +215,16 @@ def embed(
         return run_sync(_attempt)
 
     try:
-        body = retry_jittered(policy, rng=rng, sleep=sleep)(_call)
+        body = _call()
     except httpx.HTTPError as exc:
-        raise EmbeddingAPIError(
-            f"Gemini embed failed after {policy.max_attempts} attempts: {exc!r}"
-        ) from exc
-    return _vectors_from_body(body, texts)
-
-
-async def embed_async(
-    texts: list[str],
-    task_type: str,
-    *,
-    catalog: ModelCatalog,
-    timeout_s: float,
-    api_key: str | None,
-    endpoint: str = ENDPOINT,
-    policy: Policy = EMBED_POLICY,
-    transport: httpx.AsyncBaseTransport | None = None,
-    asleep: Callable[[float], Awaitable[None]] = retry_asleep,
-    now: Callable[[], datetime],
-    rng: random.Random,
-) -> np.ndarray:
-    """Async twin of ``embed`` — native non-blocking I/O over
-    ``httpx.AsyncClient`` with ``asyncio.sleep`` backoff. Same timeout /
-    retry / validation contract. The gateway's ``/api/memory/search`` uses
-    this so a slow Gemini API can never freeze the event loop (2026-08-03:
-    the sync version blocked the whole gateway for up to ~4.5 min per call,
-    causing 13 restarts in 8h). ``policy`` carries the same call-site split
-    as ``embed``: query embeds pass ``QUERY_EMBED_POLICY``."""
-    if not texts:
-        return np.empty((0, DIM), dtype=np.float32)
-    headers = {"x-goog-api-key": _api_key(api_key)}
-    payload = _payload(texts, task_type)
-
-    def bill(body: object) -> None:
-        _emit_billing(_billing_tokens(body), catalog=catalog, now=now())
-
-    try:
-        client = httpx.AsyncClient(timeout=timeout_s, transport=transport)
-    except httpx.HTTPError as exc:
-        # Only a modelled transport failure becomes EmbeddingAPIError;
-        # invalid local setup and programming errors retain their identity.
-        raise EmbeddingAPIError(f"embed HTTP client init failed: {exc!r}") from exc
-    try:
-        async with client:
-
-            async def _call() -> object:
-                return await post_attempt_once(client, endpoint, timeout_s, headers, payload, bill)
-
-            body = await aretry_jittered(policy, rng=rng, asleep=asleep)(_call)
-    except EmbeddingAPIError:
-        raise
-    except httpx.HTTPError as exc:
-        raise EmbeddingAPIError(
-            f"Gemini embed failed after {policy.max_attempts} attempts: {exc!r}"
-        ) from exc
+        raise EmbeddingAPIError(f"Gemini embed failed: {exc!r}") from exc
     return _vectors_from_body(body, texts)
 
 
 class GeminiEmbeddingProvider:
     """`EmbeddingProvider` for Gemini Embedding 2 (text mode).
 
-    Owns the endpoint, payload, auth, per-site network retry policies,
-    dim and shape validation. The service
+    Owns the endpoint, payload, auth, dim and shape validation. The service
     root supplies the catalog used by accounting.
     """
 
@@ -368,20 +244,14 @@ class GeminiEmbeddingProvider:
         api_key: str | None,
         endpoint: str = ENDPOINT,
         transport: httpx.AsyncBaseTransport | None = None,
-        sleep: Callable[[float], None] = retry_sleep,
-        asleep: Callable[[float], Awaitable[None]] = retry_asleep,
         now: Callable[[], datetime],
-        rng: random.Random,
     ) -> None:
         self._catalog = catalog
         self._timeout_s = timeout_s
         self._api_key = api_key
         self._endpoint = endpoint
         self._transport = transport
-        self._sleep = sleep
-        self._asleep = asleep
         self._now = now
-        self.rng = rng
 
     def embed_batch(self, texts: list[str]) -> np.ndarray:
         """Batch embed markdown file contents for indexing. (N, DIM) float32."""
@@ -393,41 +263,5 @@ class GeminiEmbeddingProvider:
             api_key=self._api_key,
             endpoint=self._endpoint,
             transport=self._transport,
-            sleep=self._sleep,
             now=self._now,
-            rng=self.rng,
         )
-
-    def embed_query(self, text: str) -> np.ndarray:
-        """Embed single query for search. (DIM,) float32."""
-        embedded = embed(
-            [text],
-            task_type="RETRIEVAL_QUERY",
-            catalog=self._catalog,
-            timeout_s=self._timeout_s,
-            api_key=self._api_key,
-            endpoint=self._endpoint,
-            policy=QUERY_EMBED_POLICY,
-            transport=self._transport,
-            sleep=self._sleep,
-            now=self._now,
-            rng=self.rng,
-        )
-        return row_vectors(embedded)[0]
-
-    async def embed_query_async(self, text: str) -> np.ndarray:
-        """Async embed of a single query for search. (DIM,) float32."""
-        embedded = await embed_async(
-            [text],
-            task_type="RETRIEVAL_QUERY",
-            catalog=self._catalog,
-            timeout_s=self._timeout_s,
-            api_key=self._api_key,
-            endpoint=self._endpoint,
-            policy=QUERY_EMBED_POLICY,
-            transport=self._transport,
-            asleep=self._asleep,
-            now=self._now,
-            rng=self.rng,
-        )
-        return row_vectors(embedded)[0]

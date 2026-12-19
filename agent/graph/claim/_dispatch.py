@@ -14,10 +14,7 @@ from langchain_core.messages import BaseMessage
 
 from agent import state as _state
 from agent.graph.hooks import compact
-from agent.graph.hooks.compact import (
-    COMPACT_MAX_ATTEMPTS,
-    conversation_messages,
-)
+from agent.graph.hooks.compact import conversation_messages
 from agent.messages import NoteTag, system_note_message
 from agent.nodes import BEFORE_TURN, CLAIM, END
 from agent.preparation.inbound import (
@@ -112,7 +109,8 @@ async def _handle_compact_request(
     st: BatchState,
 ) -> None:
     assert ctx.llm is not None, "_handle_compact_request requires ctx.llm"  # noqa: S101
-    if not conversation_messages(state.messages):
+    content_count = len(conversation_messages(state.messages))
+    if not content_count:
         logger.info(
             "[{label}] {body}",
             label="compact-request",
@@ -120,35 +118,29 @@ async def _handle_compact_request(
             event="compact_request",
         )
         return
-    failure: Exception | None = None
-    summary = ""
-    for attempt in range(1, COMPACT_MAX_ATTEMPTS + 1):
-        try:
-            summary = await compact.generate_summary(
-                state.messages,
-                ctx.llm,
-                ctx.require_agent(),
-                inputs=ctx.timestamp_policy(),
-                agent_id=agent_id,
-                catalog=ctx.require_catalog(),
-                now=ctx.require_clock().now,
-            )
-        except Exception as e:
-            if not compact.compaction_failure(e):
-                raise
-            failure = e
-            if not compact.compaction_retryable(e):
-                break
-            logger.warning(
-                "[{label}] {body}",
-                label="compact-request",
-                event="compact_request",
-                body=f"attempt {attempt}/{COMPACT_MAX_ATTEMPTS}: {compact.describe_failure(e)}",
-            )
-            continue
-        failure = None
-        break
-    if failure is not None:
+    try:
+        summary = await compact.summarize_with_retries(
+            state.messages,
+            ctx.llm,
+            ctx.require_agent(),
+            inputs=ctx.timestamp_policy(),
+            agent_id=agent_id,
+            catalog=ctx.require_catalog(),
+            now=ctx.require_clock().now,
+            label="compact-request",
+            event="compact_request",
+            minimum_chars=0,
+            content_count=content_count,
+        )
+    except Exception as e:
+        cause = e.__cause__
+        failure = (
+            cause
+            if isinstance(e, compact.CompactionFailedError) and isinstance(cause, Exception)
+            else e
+        )
+        if not compact.compaction_failure(failure):
+            raise
         _record_compact_request_failure(ctx, failure, st)
         return
     logger.info(

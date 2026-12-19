@@ -35,15 +35,18 @@ async def test_compaction_programming_error_stops_once_without_history_change(
     )
 
     with pytest.raises(TypeError) as raised:
-        await compact.auto_compact_summary(
+        await compact.summarize_with_retries(
             messages,
             llm,
-            content_count=1,
             slices=fixture_slices(default_reader=defaults()),
             agent_id=228,
             catalog=model_catalog,
             now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
             inputs=TimestampPolicy.off(),
+            label="auto-compact",
+            event="auto_compact",
+            minimum_chars=compact.COMPACT_MIN_SUMMARY_CHARS,
+            content_count=1,
         )
 
     assert raised.value is error
@@ -62,15 +65,18 @@ async def test_compaction_keeps_explicit_empty_and_short_summary_recovery(
     )
     slices = fixture_slices(default_reader=defaults())
 
-    result = await compact.auto_compact_summary(
+    result = await compact.summarize_with_retries(
         messages,
         llm,
-        1,
         slices,
         agent_id=228,
         catalog=build_model_catalog(home=meiva_home()),
         now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
         inputs=TimestampPolicy.off(),
+        label="auto-compact",
+        event="auto_compact",
+        minimum_chars=compact.COMPACT_MIN_SUMMARY_CHARS,
+        content_count=1,
     )
 
     assert result == expected

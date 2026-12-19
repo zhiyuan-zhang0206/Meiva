@@ -245,17 +245,25 @@ def auto_compact_will_fire(state: AgentState, agent: AgentSlices, *, catalog: Mo
     return bool(conversation_messages(state.messages))
 
 
+# meiva:note
+# Run the compaction summary call up to COMPACT_MAX_ATTEMPTS times while a retryable failure
+# occurs (or the reply is shorter than `minimum_chars`). A non-retryable failure propagates
+# unchanged so the caller applies its own failure policy; exhaustion raises CompactionFailedError
+# carrying the last retryable failure as its cause.
 # meiva:link agent/graph/docs/context-window/replacement.md
-async def auto_compact_summary(
+async def summarize_with_retries(
     messages: list[AnyMessage],
     llm: BaseChatModel,
-    content_count: int,
     slices: AgentSlices,
     *,
     inputs: TimestampPolicy,
     agent_id: int,
     catalog: ModelCatalog,
     now: Callable[[], datetime],
+    label: str,
+    event: str,
+    minimum_chars: int,
+    content_count: int,
 ) -> str:
     summary: str = ""
     last_error: Exception | None = None
@@ -270,30 +278,27 @@ async def auto_compact_summary(
             last_error = e
             logger.warning(
                 "[{label}] {body}",
-                label="auto-compact",
-                event="auto_compact",
+                label=label,
+                event=event,
                 body=f"attempt {attempt}/{COMPACT_MAX_ATTEMPTS}: {describe_failure(e)}; retrying",
             )
             continue
         logger.info(
             "[{label}] {body}",
-            label="auto-compact",
-            event="auto_compact",
+            label=label,
+            event=event,
             body=f"attempt {attempt}/{COMPACT_MAX_ATTEMPTS}: summary {len(summary)} chars",
         )
-        if len(summary) >= COMPACT_MIN_SUMMARY_CHARS:
-            break
+        if len(summary) >= minimum_chars:
+            return summary
         last_error = None
-    else:
-        detail = f"error: {describe_failure(last_error)}" if last_error else f"{len(summary)} chars"
-        raise CompactionFailedError(
-            f"Compaction produced no usable summary across {COMPACT_MAX_ATTEMPTS}"
-            f" attempts (last: {detail}); the model is not following the"
-            f" compaction template — refusing to overwrite {content_count} messages"
-            f" with a non-summary"
-        ) from last_error
-
-    return summary
+    detail = f"error: {describe_failure(last_error)}" if last_error else f"{len(summary)} chars"
+    raise CompactionFailedError(
+        f"Compaction produced no usable summary across {COMPACT_MAX_ATTEMPTS}"
+        f" attempts (last: {detail}); the model is not following the"
+        f" compaction template — refusing to overwrite {content_count} messages"
+        f" with a non-summary"
+    ) from last_error
 
 
 # meiva:link agent/graph/docs/context-window/replacement.md
@@ -336,15 +341,18 @@ async def auto_compact_for_llm(
             resources=runtime.context.hosted_resources,
         ) as interrupted:
             summary = await interruptible_model(
-                auto_compact_summary(
+                summarize_with_retries(
                     list(state.messages),
                     llm,
-                    len(content_msgs),
                     runtime.context.require_agent(),
                     agent_id=agent_id,
                     catalog=catalog,
                     now=runtime.context.require_clock().now,
                     inputs=runtime.context.timestamp_policy(),
+                    label="auto-compact",
+                    event="auto_compact",
+                    minimum_chars=COMPACT_MIN_SUMMARY_CHARS,
+                    content_count=len(content_msgs),
                 ),
                 interrupted,
             )

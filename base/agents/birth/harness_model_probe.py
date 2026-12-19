@@ -4,7 +4,6 @@ import asyncio
 import json
 import subprocess
 from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard
 
@@ -30,25 +29,8 @@ StdinRunner = Callable[..., "subprocess.CompletedProcess[str]"]
 ModelProber = Callable[..., CatalogProbeResult]
 
 _CLAUDE_INITIALIZE_TIMEOUT_S = 12.0
-
-
-@dataclass(frozen=True)
-class ProbeTimeouts:
-    first: float
-    retry: float | None = None
-
-
-CODEX_APP_SERVER_TIMEOUTS = ProbeTimeouts(first=10.0, retry=10.0)
-AGY_MODELS_TIMEOUTS = ProbeTimeouts(first=18.0, retry=8.0)
-
-
-def retry_once_on_timeout[T](budget: ProbeTimeouts, attempt: Callable[[float], T]) -> T:
-    try:
-        return attempt(budget.first)
-    except TimeoutError:
-        if budget.retry is None:
-            raise
-        return attempt(budget.retry)
+_CODEX_APP_SERVER_TIMEOUT_S = 10.0
+AGY_MODELS_TIMEOUT_S = 18.0
 
 
 def _decode_timeout_stdout(raw: str | bytes | None) -> str:
@@ -112,10 +94,7 @@ def _run_cli(
 
 
 def _codex_timeout_error() -> str:
-    return (
-        f"codex app-server model probe timed out after {CODEX_APP_SERVER_TIMEOUTS.first:.0f}s "
-        f"and again after {CODEX_APP_SERVER_TIMEOUTS.retry:.0f}s"
-    )
+    return f"codex app-server model probe timed out after {_CODEX_APP_SERVER_TIMEOUT_S:.0f}s"
 
 
 # meiva:note
@@ -131,11 +110,13 @@ def probe_codex_status(
     session: CodexSession = probe_codex_account_and_models,
 ) -> CatalogProbeResult:
     try:
-        probe = retry_once_on_timeout(
-            CODEX_APP_SERVER_TIMEOUTS,
-            lambda budget: asyncio.run(
-                session(binary, cwd=user_home, environ=environment, timeout=budget)
-            ),
+        probe = asyncio.run(
+            session(
+                binary,
+                cwd=user_home,
+                environ=environment,
+                timeout=_CODEX_APP_SERVER_TIMEOUT_S,
+            )
         )
     except TimeoutError:
         return CatalogProbeResult(error=_codex_timeout_error())

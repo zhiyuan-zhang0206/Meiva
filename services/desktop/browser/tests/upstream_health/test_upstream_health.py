@@ -18,9 +18,6 @@ from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
 from base.clock.tests.manual_timers import ManualTimers
 from services.desktop.browser.mcp_upstream import (
-    CALL_TIMEOUT_LIMIT,
-    CALL_TIMEOUT_WINDOW_S,
-    READ_TIMEOUT,
     UPSTREAM_DOWN_MSG,
     UPSTREAM_PROBE,
     DeathReason,
@@ -85,15 +82,6 @@ def test_the_production_policy_recovers_a_wedged_upstream_within_80_seconds() ->
     # 30 s to the next ping + 10 s timeout, then two retries 10 s apart, each 10 s to time out.
     assert ProbePolicy(30.0, 10.0, 10.0, 3) == UPSTREAM_PROBE
     assert UPSTREAM_PROBE.worst_case_s == 80.0
-
-
-def test_repeated_call_timeouts_recover_within_three_read_timeouts_and_three_probes() -> None:
-    assert (CALL_TIMEOUT_LIMIT, CALL_TIMEOUT_WINDOW_S) == (3, 1800.0)
-    worst = CALL_TIMEOUT_LIMIT * (READ_TIMEOUT.total_seconds() + UPSTREAM_PROBE.timeout_s)
-    assert worst == 570.0
-    # meiva:note
-    # a pattern that survives (limit - 1 timeouts per window) blocks everyone this long per window
-    assert (CALL_TIMEOUT_LIMIT - 1) * (READ_TIMEOUT.total_seconds() + 10.0) == 380.0
 
 
 def test_the_probe_after_a_timeout_is_bounded_by_the_watchdogs_policy() -> None:
@@ -236,29 +224,12 @@ async def test_three_silent_probes_after_a_timeout_end_the_generation_within_the
     assert timers.sleeps == [10.0, 10.0]
 
 
-async def test_timeouts_within_the_window_end_the_generation_though_calls_succeed_between() -> None:
-    errors: list[Exception | None] = [timeout_error(), None, timeout_error(), None, timeout_error()]
-    guard = guard_of(Session(["ok"], calls=errors))
+async def test_repeated_call_timeouts_with_answered_pings_fail_alone() -> None:
+    guard = guard_of(Session(["ok"], calls=[timeout_error()] * 4))
 
-    for _ in range(2):
+    for _ in range(4):
         with pytest.raises(UpstreamCallTimeoutError):
             await ask(guard)
-        await ask(guard)
-    assert not guard.dead.is_set()
-    with pytest.raises(RuntimeError, match=UPSTREAM_DOWN_MSG):
-        await ask(guard)
-
-    assert guard.reason is DeathReason.CALL_TIMEOUTS_REPEATED
-
-
-async def test_timeouts_older_than_the_window_do_not_count() -> None:
-    timers = ManualTimers()
-    guard = guard_of(Session(["ok"], calls=[timeout_error()] * 5), timers)
-
-    for _ in range(5):
-        with pytest.raises(UpstreamCallTimeoutError):
-            await ask(guard)
-        timers.advance(CALL_TIMEOUT_WINDOW_S / (CALL_TIMEOUT_LIMIT - 1) + 1)
 
     assert not guard.dead.is_set()
 

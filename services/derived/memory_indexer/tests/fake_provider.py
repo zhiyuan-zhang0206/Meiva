@@ -16,9 +16,3 @@ class FakeProvider:
     def embed_batch(self, texts: list[str]) -> np.ndarray:
         self.embed_batch_count += 1
         return np.array([[float(len(t))] * self.dim for t in texts], dtype=np.float32)
-
-    def embed_query(self, text: str) -> np.ndarray:
-        return np.zeros(self.dim, dtype=np.float32)
-
-    async def embed_query_async(self, text: str) -> np.ndarray:
-        return np.zeros(self.dim, dtype=np.float32)

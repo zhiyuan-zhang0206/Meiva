@@ -259,14 +259,12 @@ UPSTREAM_DOWN_MSG = "chrome upstream session is down; restart browser-mcp before
 # Why a daemon generation ended (the `reason` of the `browser_mcp_exit` event): `stopped` is
 # a service stop or update, not a death; `upstream_exited` the upstream process or its
 # connection is gone; `probes_unanswered` the watchdog's pings went unanswered in a row;
-# `call_timeout_unanswered` a call timed out and the probe after it was silent;
-# `call_timeouts_repeated` calls keep timing out though pings answer.
+# `call_timeout_unanswered` a call timed out and the probe after it was silent.
 class DeathReason(StrEnum):
     STOPPED = "stopped"
     UPSTREAM_EXITED = "upstream_exited"
     PROBES_UNANSWERED = "probes_unanswered"
     CALL_TIMEOUT_UNANSWERED = "call_timeout_unanswered"
-    CALL_TIMEOUTS_REPEATED = "call_timeouts_repeated"
 
 
 # meiva:note
@@ -309,18 +307,7 @@ UPSTREAM_PROBE = ProbePolicy()
 # A call that reaches the read timeout is followed by probes (the watchdog's `ProbePolicy`:
 # up to `max_unanswered` pings `retry_s` apart, so a node event loop briefly stalled by the
 # call's own heavy work gets the same grace as in the watchdog); it fails alone when one is
-# answered. Such a call holds the serial lock for the whole read timeout, so slow-but-ending
-# calls must not be able to block every agent again and again: `CALL_TIMEOUT_LIMIT` read
-# timeouts within `CALL_TIMEOUT_WINDOW_S` end the generation, a success in between does not
-# reset the count (a tool stuck while holding the upstream's tool mutex looks the same as a
-# tool that always runs just over the limit). Blocked time: one timeout costs at most
-# `READ_TIMEOUT` + 10 s while the first probe answers, so a pattern that survives (at most
-# `CALL_TIMEOUT_LIMIT - 1` timeouts per window) blocks all agents at most 380 s per 30 min,
-# and the call that would be the third ends the generation: back-to-back timeouts end it
-# within 3 x (180 + 10) = 570 s of the first. The window is long enough to catch a repeating
-# offender and short enough that a timeout from yesterday does not count.
-CALL_TIMEOUT_LIMIT = 3
-CALL_TIMEOUT_WINDOW_S = 1800.0
+# answered; the upstream stays in service and the caller sees the error.
 
 
 # meiva:note
@@ -356,7 +343,6 @@ class UpstreamGuard:
         self.policy = policy
         self.dead = asyncio.Event()
         self.reason: DeathReason | None = None
-        self._timeouts_at: list[float] = []
 
     def mark_dead(self, reason: DeathReason) -> None:
         if self.dead.is_set():
@@ -418,16 +404,11 @@ class UpstreamGuard:
         return result
 
     async def _after_timeout(self, what: str, cause: MCPError) -> NoReturn:
-        now = self.timers.monotonic()
-        self._timeouts_at = [t for t in self._timeouts_at if now - t < CALL_TIMEOUT_WINDOW_S]
-        self._timeouts_at.append(now)
         outcome = await self.probe_with_retries()
         if outcome is ProbeOutcome.EXITED:
             self.mark_dead(DeathReason.UPSTREAM_EXITED)
         elif outcome is ProbeOutcome.UNANSWERED:
             self.mark_dead(DeathReason.CALL_TIMEOUT_UNANSWERED)
-        elif len(self._timeouts_at) >= CALL_TIMEOUT_LIMIT:
-            self.mark_dead(DeathReason.CALL_TIMEOUTS_REPEATED)
         if self.dead.is_set():
             raise RuntimeError(UPSTREAM_DOWN_MSG) from cause
         raise UpstreamCallTimeoutError(

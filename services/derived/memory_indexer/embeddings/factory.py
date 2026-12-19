@@ -10,14 +10,12 @@
 # provider while the user believes the switch happened).
 #
 # Each call returns a fresh provider holding the root's captured inputs; construction does no
-# network I/O. Gemini alone uses the model catalog for accounting. Every registry entry pairs its constructor with a document-batch
-# retry budget, exposed by `worst_case_batch_seconds()` for daemon liveness.
+# network I/O. Gemini alone uses the model catalog for accounting.
 # `get_descriptor()` exposes dim/fingerprint for storage and health probes without
 # constructing a billing-capable provider or loading a catalog.
 
 from __future__ import annotations
 
-import random
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -49,11 +47,9 @@ _ProviderEntry = tuple[
             httpx.AsyncBaseTransport | None,
             embeddinggemma.EmbeddingGemmaConfig | None,
             Callable[[], datetime],
-            random.Random,
         ],
         EmbeddingProvider,
     ],
-    Callable[[float], float],
     Callable[[str | None], EmbeddingDescriptor],
 ]
 
@@ -68,17 +64,13 @@ def _require_gemma(
 
 PROVIDERS: dict[str, _ProviderEntry] = {
     gemini.GeminiEmbeddingProvider.name: (
-        lambda catalog, timeout_s, api_key, transport, _config, now, rng: (
-            gemini.GeminiEmbeddingProvider(
-                catalog,
-                timeout_s=timeout_s,
-                api_key=api_key,
-                transport=transport,
-                now=now,
-                rng=rng,
-            )
+        lambda catalog, timeout_s, api_key, transport, _config, now: gemini.GeminiEmbeddingProvider(
+            catalog,
+            timeout_s=timeout_s,
+            api_key=api_key,
+            transport=transport,
+            now=now,
         ),
-        gemini.worst_case_batch_seconds,
         lambda _revision: EmbeddingDescriptor(
             gemini.GeminiEmbeddingProvider.name,
             gemini.GeminiEmbeddingProvider.dim,
@@ -86,12 +78,11 @@ PROVIDERS: dict[str, _ProviderEntry] = {
         ),
     ),
     embeddinggemma.NAME: (
-        lambda _catalog, timeout_s, _api_key, transport, config, _now, _rng: (
+        lambda _catalog, timeout_s, _api_key, transport, config, _now: (
             embeddinggemma.EmbeddingGemmaProvider(
                 _require_gemma(config), timeout_s=timeout_s, transport=transport
             )
         ),
-        lambda timeout_s: timeout_s,
         lambda revision: EmbeddingDescriptor(
             embeddinggemma.NAME,
             embeddinggemma.DIM,
@@ -118,12 +109,11 @@ def get_provider(
     catalog: ModelCatalog,
     timeout_s: float,
     api_key: str | None,
-    rng: random.Random,
     transport: httpx.AsyncBaseTransport | None = None,
     embeddinggemma_config: embeddinggemma.EmbeddingGemmaConfig | None = None,
     now: Callable[[], datetime],
 ) -> EmbeddingProvider:
-    ctor, _, _ = _provider_entry(name)
+    ctor, _ = _provider_entry(name)
     return ctor(
         catalog,
         timeout_s,
@@ -131,19 +121,12 @@ def get_provider(
         transport,
         embeddinggemma_config,
         now,
-        rng,
     )
-
-
-def worst_case_batch_seconds(name: str, *, timeout_seconds: float) -> float:
-    """Return the configured provider's full document-batch retry budget."""
-    _, batch_seconds, _ = _provider_entry(name)
-    return batch_seconds(timeout_seconds)
 
 
 def get_descriptor(name: str, *, revision: str | None = None) -> EmbeddingDescriptor:
     """Read the configured provider's metadata without constructing a provider."""
-    _, _, descriptor = _provider_entry(name)
+    _, descriptor = _provider_entry(name)
     return descriptor(revision)
 
 

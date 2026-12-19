@@ -6,7 +6,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from services.derived.memory_indexer.backends.base import BATCH_COMMIT_TIMEOUT_S
-from services.derived.memory_indexer.embeddings import factory
 from services.derived.memory_indexer.embeddings.embeddinggemma import EmbeddingGemmaConfig
 from services.derived.memory_indexer.patrol_plan import liveness_ceiling_s
 
@@ -60,11 +59,6 @@ class MemoryIndexerInputs:
     embeddinggemma_config: EmbeddingGemmaConfig | None = None
 
 
-def liveness_timeout_seconds(name: str, *, timeout_seconds: float) -> float:
-    """Cover one selected provider batch plus local scheduling and commit slack."""
-    return liveness_ceiling_s(
-        max(
-            factory.worst_case_batch_seconds(name, timeout_seconds=timeout_seconds),
-            BATCH_COMMIT_TIMEOUT_S,
-        )
-    )
+def liveness_timeout_seconds(timeout_seconds: float) -> float:
+    """Cover one provider request plus local scheduling and commit slack."""
+    return liveness_ceiling_s(max(timeout_seconds, BATCH_COMMIT_TIMEOUT_S))

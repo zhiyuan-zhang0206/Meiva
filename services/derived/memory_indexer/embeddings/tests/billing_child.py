@@ -1,9 +1,8 @@
 # meiva:note
 # This process owns the real SDK and a local Gemini HTTP endpoint. The provider's production
-# transport, response parsing and retry policy produce the observed usage records.
+# transport and response parsing produce the observed usage records.
 from __future__ import annotations
 
-import asyncio
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +14,6 @@ from typing import Any, cast
 
 import loguru
 
-from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.pricing import PriceBook, quote
 from base.lm.providers.registry import build_model_catalog
 from base.log import logger
@@ -23,7 +21,6 @@ from base.paths import meiva_home
 from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings.gemini import (
     DIM,
-    EMBED_POLICY,
     MODEL_ID,
     GeminiEmbeddingProvider,
 )
@@ -73,19 +70,17 @@ def exercise_provider(provider: GeminiEmbeddingProvider, name: str) -> None:
         try:
             provider.embed_batch(["hello"])
         except EmbeddingAPIError as exc:
-            assert "failed after" in str(exc)
+            assert "Gemini embed failed" in str(exc)
         else:
             raise AssertionError("the failed provider call returned normally")
     elif name == "empty":
         assert provider.embed_batch([]).shape == (0, DIM)
-    elif name == "async":
-        assert asyncio.run(provider.embed_query_async("hello")).shape == (DIM,)
     else:
         assert provider.embed_batch(["hello"]).shape == (1, DIM)
 
 
 def verify_receipts(receipts: list[dict[str, Any]], name: str) -> None:
-    expected_count = {"empty": 0, "failed": EMBED_POLICY.max_attempts, "retry": 3}.get(name, 1)
+    expected_count = {"empty": 0, "failed": 1}.get(name, 1)
     assert len(receipts) == expected_count
     for receipt in receipts:
         assert receipt["path"] == "/embed" and receipt["key"] == "fixture-gemini-key"
@@ -95,7 +90,7 @@ def verify_receipts(receipts: list[dict[str, Any]], name: str) -> None:
 
 
 def verify_usage_event(messages: list[loguru.Message], name: str, prices: PriceBook) -> None:
-    tok_in = 0 if name in ("missing", "retry") else 123
+    tok_in = 0 if name == "missing" else 123
     priced = quote(MODEL_ID, tok_in, 0, 0, prices=prices)
     cost = 0.0 if priced is None else priced.cost_usd
     [event] = [m.record for m in messages if m.record["extra"].get("event") == "llm_usage"]
@@ -109,9 +104,9 @@ def scenario(name: str, directory: Path) -> None:
     catalog = build_model_catalog(home=meiva_home())
     if name == "unpriced":
         catalog = replace(catalog, prices=PriceBook({}, {}))
-    statuses = (503, 503, 200) if name == "retry" else ((503,) if name == "failed" else (200,))
+    statuses = (503,) if name == "failed" else (200,)
     with (
-        EmbeddingWire(directory, statuses, with_usage=name not in ("missing", "retry")) as server,
+        EmbeddingWire(directory, statuses, with_usage=name != "missing") as server,
         ThreadPoolExecutor(1) as pool,
     ):
         serving = pool.submit(server.serve_forever, poll_interval=0.01)
@@ -124,7 +119,6 @@ def scenario(name: str, directory: Path) -> None:
                 api_key="fixture-gemini-key",
                 endpoint=f"http://127.0.0.1:{server.server_port}/embed",
                 now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
-                rng=seeded_rng(),
             )
             exercise_provider(provider, name)
         finally:
@@ -139,6 +133,6 @@ def scenario(name: str, directory: Path) -> None:
 
 if __name__ == "__main__":
     name = sys.argv[1]
-    if name not in ("priced", "unpriced", "missing", "async", "empty", "retry", "failed"):
+    if name not in ("priced", "unpriced", "missing", "empty", "failed"):
         raise ValueError(f"Unknown embedding billing scenario: {name!r}")
     scenario(name, Path(sys.argv[2]))
