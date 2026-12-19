@@ -214,6 +214,13 @@ staged and activated by the agent-host deployer; see
 `python -m scripts.host_ops.host_deploy status` prints a host's current and previous
 host and web releases.
 
+The installed `io.meiva.host.<node>.sidecar.browser` LaunchAgent plist must carry
+`--machine-name <node>` in its `ProgramArguments`. `host_deploy` refuses to
+prepare or activate a release when that installed plist lacks a non-blank
+`--machine-name`, naming the plist and the missing flag before restarting any
+service; add the flag to the installed plist first. The repository has no
+sidecar plist renderer yet.
+
 ### Updating a networked cluster
 
 Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`.

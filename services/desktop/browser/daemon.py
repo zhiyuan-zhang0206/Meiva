@@ -267,8 +267,7 @@ def run_browser_daemon(
     )
     # meiva:note
     # Fail loud BEFORE the log redirect so the reason is visible in the
-    # session log — this also guards healthcheck-triggered respawns, not just the first
-    # launch (the converge preflight only runs at `meiva start`).
+    # session log — this also guards launchd respawns, not just the first launch.
     assert_browser_capable(host=host, chrome_binary=chrome_binary)
     occupancy, holder = probe_occupancy(cdp_port, profile)
     if occupancy == "adopt":
@@ -311,8 +310,8 @@ def run_browser_daemon(
     # On macOS a detached process can see a display while lacking the active GUI
     # login session and Keychain context Chrome needs for encrypted profile data.
     # Wait in this supervised process instead of launching an unusable browser;
-    # the matching marker lets the healthcheck report degraded state without
-    # killing and respawning this deliberate wait.
+    # the daemon stays alive and logs DEGRADED while waiting instead of exiting
+    # into a launchd respawn loop.
     macos_readiness.wait_for_browser_startup_readiness(
         timers=clock, readiness_sequence=readiness_sequence
     )

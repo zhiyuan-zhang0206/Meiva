@@ -9,6 +9,7 @@ from pathlib import Path
 
 import psutil
 import pytest
+from loguru import logger
 
 import services.desktop.browser.daemon as bd
 from base.clock.tests.fakes import system_clock
@@ -72,6 +73,23 @@ def test_a_dead_companion_never_reports_a_clean_exit(tmp_path: Path) -> None:
     assert companion._proc is not None
     _ = companion._proc.wait(timeout=10)
     assert companion.exit_code() == 1
+
+
+def test_start_logs_the_companion_socket(tmp_path: Path) -> None:
+    sock = tmp_path / "m.sock"
+    companion = McpCompanion(
+        [sys.executable, str(_CHILD), "exit", "--socket", str(sock), "--machine-name", "desk"]
+    )
+    messages: list[str] = []
+    sink_id = logger.add(messages.append, level="INFO", format="{message}")
+    try:
+        companion.start()
+        assert companion._proc is not None
+        _ = companion._proc.wait(timeout=10)
+    finally:
+        logger.remove(sink_id)
+    assert any(f"--socket {sock}" in message for message in messages)
+    assert not any("desk" in message for message in messages)
 
 
 def test_watch_chrome_exits_nonzero_and_cleans_up_when_the_companion_dies(tmp_path: Path) -> None:

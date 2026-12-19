@@ -35,8 +35,9 @@ its encryption material.
 
 The macOS permissions helper is the permission-carrying parent of root. Browser
 launch occurs under that established ancestry. The daemon records no readiness
-state: the browser healthcheck runs the same bounded read-only probe to name a
-wait in its verdict, and no probe can kickstart a GUI-domain job, stop a
-session, or replace the helper. Unavailable GUI or Keychain prerequisites remain
-visible as degraded readiness until an authorized external transition or changed
-host state resolves them.
+state: while readiness is absent it stays alive, retries every five seconds and
+periodically logs the **DEGRADED** reason. No probe can kickstart a GUI-domain
+job, stop a session, or replace the helper; launchd restarts the `browser` unit
+when the daemon exits non-zero, and host_deploy reloads it on a release update.
+Unavailable GUI or Keychain prerequisites remain visible in the daemon log until
+an authorized external transition or changed host state resolves them.

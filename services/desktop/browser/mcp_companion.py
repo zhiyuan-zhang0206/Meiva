@@ -20,6 +20,13 @@ from .shutdown_budget import SHUTDOWN_CEILING_S
 MCP_MODULE = "services.desktop.browser.mcp_daemon"
 
 
+def _socket_log_value(argv: Sequence[str]) -> str:
+    for index, arg in enumerate(argv):
+        if arg == "--socket" and index + 1 < len(argv):
+            return argv[index + 1]
+    return " ".join(argv)
+
+
 def companion_argv(
     *, python: str, home: Path, cdp_port: int, socket: Path, launch: Sequence[str] = ()
 ) -> list[str]:
@@ -48,7 +55,10 @@ class McpCompanion:
         self._proc: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
-        logger.info("meiva-browser: starting in-unit browser-mcp ({})", self._argv[-1])
+        logger.info(
+            "meiva-browser: starting in-unit browser-mcp (--socket {})",
+            _socket_log_value(self._argv),
+        )
         self._proc = subprocess.Popen(self._argv, stdin=subprocess.DEVNULL, close_fds=True)  # noqa: S603
 
     def exit_code(self) -> int | None:

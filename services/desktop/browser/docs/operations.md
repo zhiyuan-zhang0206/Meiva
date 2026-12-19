@@ -163,6 +163,14 @@ required and must be non-blank: a `browser` or `computer-mcp` unit without it
 fails at argument parsing before anything spawns, and `browser` hands the same
 flag on to its `browser-mcp` child.
 
+The installed `io.meiva.host.<node>.sidecar.browser` LaunchAgent plist must
+carry `--machine-name <node>` in its `ProgramArguments`. `host_deploy` preflight
+and activation refuse an installed `browser` plist missing a non-blank
+`--machine-name`, naming the plist and the missing flag before restarting any
+service, instead of letting launchd respawn a unit that exits at argument
+parsing. Add the flag to the installed plist by hand; this repository has no
+sidecar plist renderer yet.
+
 The units are long-lived: a deploy flips `<host_home>/current` and restarts
 them with the arguments their plist already carries.
 
