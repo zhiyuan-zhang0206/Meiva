@@ -207,16 +207,11 @@ _CASCADE = "fixture-cascade"
 
 def _install_record_free(bridge: HostExternalMcpBridge) -> None:
     schema = Path(__file__).resolve().parents[7] / "db" / "schema.sql"
-    per_agent, for_host = schema.read_text(encoding="utf-8").split(
-        "-- Host-level webhook subscriptions"
-    )
     with bridge.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        for ddl in per_agent.split(";"):
+        for ddl in schema.read_text(encoding="utf-8").split(";"):
             if ddl.strip():
                 _ = conn.execute(ddl)
         _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
-    with bridge.open_db() as conn:
-        _ = conn.execute(for_host.split("\n", 1)[1])
 
 
 def _install_binding(writes: HostLocalWrites, *, record_path: Path | None) -> None:

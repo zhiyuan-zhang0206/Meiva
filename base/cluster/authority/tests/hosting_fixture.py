@@ -9,55 +9,48 @@ same rows.
 from __future__ import annotations
 
 from pathlib import Path
+from sqlite3 import Connection
 from uuid import UUID
 
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.host import HOST_DB
 
-_REGISTRY = """
-    CREATE TABLE IF NOT EXISTS host_agent_registry (
-        agent_uuid TEXT PRIMARY KEY,
-        kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
-        status TEXT NOT NULL CHECK (status IN ('active', 'inactive', 'directory', 'remote')),
-        parent_uuid TEXT,
-        harness TEXT,
-        model TEXT,
-        reasoning_effort TEXT,
-        workspace_path TEXT,
-        display_to_user INTEGER NOT NULL CHECK (display_to_user IN (0, 1)),
-        entry_json TEXT NOT NULL,
-        position INTEGER NOT NULL UNIQUE,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        host_node TEXT
-    ) STRICT
-"""
+
+def _ensure(database: Path) -> None:
+    ensure_database(database, HOST_DB, darwin=False, timeout_s=5.0)
+
+
+def _record_host(conn: Connection, agent: UUID, host_node: str | None, *, local_node: str) -> None:
+    local = host_node == local_node
+    _ = conn.execute(
+        "INSERT INTO host_agent_registry (agent_uuid, kind, status, display_to_user, "
+        "entry_json, position, created_at, updated_at, host_node) "
+        "VALUES (?, ?, ?, 1, '{}', "
+        "(SELECT COALESCE(MAX(position), -1) + 1 FROM host_agent_registry), '', '', ?) "
+        "ON CONFLICT (agent_uuid) DO UPDATE SET kind = excluded.kind, "
+        "status = excluded.status, host_node = excluded.host_node",
+        (
+            str(agent),
+            "configured" if local else "route",
+            "active" if local else "remote",
+            host_node,
+        ),
+    )
 
 
 def record_host(database: Path, agent: UUID, host_node: str | None, *, local_node: str) -> None:
     """Record (or replace) one agent's host; a local agent is an active configured row."""
-    local = host_node == local_node
-    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute(_REGISTRY)
-        _ = conn.execute(
-            "INSERT INTO host_agent_registry (agent_uuid, kind, status, display_to_user, "
-            "entry_json, position, created_at, updated_at, host_node) "
-            "VALUES (?, ?, ?, 1, '{}', "
-            "(SELECT COALESCE(MAX(position), -1) + 1 FROM host_agent_registry), '', '', ?) "
-            "ON CONFLICT (agent_uuid) DO UPDATE SET kind = excluded.kind, "
-            "status = excluded.status, host_node = excluded.host_node",
-            (
-                str(agent),
-                "configured" if local else "route",
-                "active" if local else "remote",
-                host_node,
-            ),
-        )
+    _ensure(database)
+    with HOST_DB.write(database, darwin=False, timeout_s=5.0) as conn:
+        _record_host(conn, agent, host_node, local_node=local_node)
 
 
 def record_hosts(database: Path, local_node: str, *routes: tuple[UUID, str]) -> None:
     """Record each configured Agent or route host."""
-    for agent, host_node in routes:
-        record_host(database, agent, host_node, local_node=local_node)
+    _ensure(database)
+    with HOST_DB.write(database, darwin=False, timeout_s=5.0) as conn:
+        for agent, host_node in routes:
+            _record_host(conn, agent, host_node, local_node=local_node)
 
 
 def record_local(database: Path, local_node: str, *agents: UUID) -> None:

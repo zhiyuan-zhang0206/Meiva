@@ -5,9 +5,24 @@ from uuid import UUID
 from base.agents.inbox.host_write import (
     OperationKeyConflictError,
 )
+from base.db.sqlite.schemas.shared import HOST_INTERRUPT_INTENTS_DDL
 from base.host.boundary.untyped import object_of
 
 from .agent_call_wire import Selection
+
+
+def install_interrupt_intent_schema(conn: Connection) -> None:
+    if not has_interrupt_intent_schema(conn):
+        _ = conn.execute(HOST_INTERRUPT_INTENTS_DDL)
+
+
+def has_interrupt_intent_schema(conn: Connection) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_interrupt_intents'"
+        ).fetchone()
+        is not None
+    )
 
 
 def interrupt_intent(
@@ -15,27 +30,12 @@ def interrupt_intent(
 ) -> Selection | None:
     digest = sha256(message.encode()).hexdigest()
     if selection is not None:
-        _ = conn.execute("""
-            CREATE TABLE IF NOT EXISTS host_interrupt_intents (
-                operation_key TEXT PRIMARY KEY,
-                target TEXT NOT NULL,
-                digest TEXT NOT NULL,
-                inbox_id INTEGER
-            ) STRICT
-            """)
         _ = conn.execute(
             "INSERT INTO host_interrupt_intents "
             "(operation_key, target, digest, inbox_id) VALUES (?, ?, ?, ?) "
             "ON CONFLICT(operation_key) DO NOTHING",
             (key, str(target), digest, selection.inbox_id),
         )
-    elif (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_interrupt_intents'"
-        ).fetchone()
-        is None
-    ):
-        return None
     row = object_of(
         conn.execute(
             "SELECT target, digest, inbox_id FROM host_interrupt_intents WHERE operation_key=?",

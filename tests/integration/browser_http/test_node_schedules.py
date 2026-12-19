@@ -1,7 +1,6 @@
 import asyncio
-import sqlite3
 from collections.abc import Callable
-from contextlib import AsyncExitStack, closing, suppress
+from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -11,6 +10,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.web.schedules import ScheduleLogsView
 from base.daemon.schedules.builtin_schedules import load_manifest
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
@@ -41,7 +41,8 @@ def _seed_machine_schedule(
     now: datetime,
 ) -> None:
     trigger = ScheduleTrigger(kind="cron", timezone="UTC", cron_expr="0 12 * * *")
-    with closing(sqlite3.connect(ensure_host_db(home / "state", darwin=False))) as conn:
+    host_db = ensure_host_db(home / "state", darwin=False)
+    with HOST_DB.write(host_db, darwin=False, timeout_s=5.0) as conn:
         _ = insert_schedule(
             conn,
             NewSchedule(
@@ -57,7 +58,6 @@ def _seed_machine_schedule(
             now=now,
             created_at=now - timedelta(days=1),
         )
-        conn.commit()
 
 
 def _host_profile(

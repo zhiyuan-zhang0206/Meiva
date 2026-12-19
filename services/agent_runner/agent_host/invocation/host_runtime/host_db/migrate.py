@@ -5,13 +5,11 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.host_local import (
     HOST_DB_BUSY_TIMEOUT_MS,
     HOST_DB_FILENAME,
 )
-
-from .schema import ensure_host_schema
 
 
 @contextmanager
@@ -25,11 +23,11 @@ def host_db_connection(
     effective_timeout_s = max(timeout_s, HOST_DB_BUSY_TIMEOUT_MS / 1000.0)
     busy_timeout_ms = max(HOST_DB_BUSY_TIMEOUT_MS, int(effective_timeout_s * 1000))
     if read_only:
-        with read_transaction(host_db, timeout_s=effective_timeout_s) as conn:
+        with HOST_DB.read(host_db, timeout_s=effective_timeout_s) as conn:
             _ = conn.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
             yield conn
         return
-    with write_transaction(host_db, darwin=darwin, timeout_s=effective_timeout_s) as conn:
+    with HOST_DB.write(host_db, darwin=darwin, timeout_s=effective_timeout_s) as conn:
         _ = conn.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
         yield conn
 
@@ -42,7 +40,6 @@ def ensure_host_db(
 ) -> Path:
     state_dir.mkdir(parents=True, exist_ok=True)
     host_db = state_dir / HOST_DB_FILENAME
-    with host_db_connection(host_db, darwin=darwin, timeout_s=timeout_s) as conn:
-        host_db.chmod(0o600)
-        ensure_host_schema(conn)
+    effective_timeout_s = max(timeout_s, HOST_DB_BUSY_TIMEOUT_MS / 1000.0)
+    HOST_DB.ensure(host_db, darwin=darwin, timeout_s=effective_timeout_s)
     return host_db

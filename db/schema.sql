@@ -46,18 +46,3 @@ CREATE TABLE host_client_display_receipt (
 CREATE TABLE host_record_free_client (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1)
 ) STRICT;
-
--- Host-level webhook subscriptions, kept at the subscribing client's home.
-CREATE TABLE mcp_event_subscriptions (
-    id TEXT PRIMARY KEY,
-    agent_uuid TEXT NOT NULL,
-    event_types_json TEXT NOT NULL,
-    delivery_mode TEXT NOT NULL,
-    webhook_url TEXT,
-    hmac_secret TEXT,
-    created_at TEXT NOT NULL,
-    last_cursor INTEGER NOT NULL DEFAULT 0,
-    expires_at TEXT,
-    prev_hmac_secret TEXT,
-    prev_secret_until TEXT
-) STRICT;

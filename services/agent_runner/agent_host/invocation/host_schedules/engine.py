@@ -26,7 +26,6 @@ from .store import (
     finish_run,
     format_instant,
     insert_schedule,
-    install_node_schedule_schema,
     install_schedule_schema,
     next_due,
     read_schedule,
@@ -147,7 +146,6 @@ class HostScheduleEngine:
     def recover(self) -> None:
         now = self.now()
         with self.databases.host_transaction(write=True) as conn:
-            install_node_schedule_schema(conn)
             for run in running_runs(conn):
                 with suppress(ProcessLookupError, PermissionError):
                     os.killpg(run.pgid, signal.SIGKILL)
@@ -418,9 +416,7 @@ class HostScheduleEngine:
         if scope is not None and new.action != "message":
             raise ValueError("an agent schedule only delivers a message")
         with self._lock, self._transaction(scope) as conn:
-            if scope is None:
-                install_node_schedule_schema(conn)
-            else:
+            if scope is not None:
                 install_schedule_schema(conn)
             schedule_id = insert_schedule(conn, new, now=self.now())
             self._due[scope] = next_due(conn)

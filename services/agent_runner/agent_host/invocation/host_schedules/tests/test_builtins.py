@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.host_schedules.builtins import (
     Builtin,
     BuiltinsReconciled,
@@ -22,7 +24,9 @@ _POLL = Builtin("poll", "Poll", "every", None, 600, 60)
 
 @pytest.fixture
 def conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
-    connection = sqlite3.connect(tmp_path / "host.db", isolation_level=None)
+    database = tmp_path / "host.db"
+    ensure_database(database, HOST_DB, darwin=False, timeout_s=0)
+    connection = sqlite3.connect(database, isolation_level=None)
     try:
         yield connection
     finally:

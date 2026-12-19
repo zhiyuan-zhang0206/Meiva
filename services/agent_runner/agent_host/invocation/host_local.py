@@ -52,6 +52,7 @@ from base.cluster.authority.peer_contract.authority import AuthorityState, Autho
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.daemon.health import RouteHandler
+from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -486,7 +487,7 @@ class HostLocalWrites:
         return HostRoute(target, hosting.host_node)
 
     def read_hosting(self, agents: Sequence[UUID]) -> dict[UUID, Hosting]:
-        with read_transaction(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
+        with HOST_DB.read(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return read_hosting(conn, agents)
 
     def read_roster_placements(

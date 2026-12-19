@@ -12,6 +12,8 @@ from uuid import UUID
 
 import pytest
 
+from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
     HostSchedulePeerRequest,
     HostSchedulesSnapshot,
@@ -28,7 +30,6 @@ from services.agent_runner.agent_host.invocation.host_schedules.service import (
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     ScheduleRow,
-    install_node_schedule_schema,
 )
 
 _OWNER = UUID("01936f7e-0000-7000-8000-000000000001")
@@ -76,8 +77,7 @@ class _Sink:
 
 @pytest.fixture
 def service(tmp_path: Path) -> HostSchedulesService:
-    with closing(sqlite3.connect(tmp_path / "host.db")) as conn:
-        install_node_schedule_schema(conn)
+    ensure_database(tmp_path / "host.db", HOST_DB, darwin=False, timeout_s=0)
     engine = HostScheduleEngine(
         _Databases(tmp_path),
         _Sink(),

@@ -54,11 +54,8 @@ PREFLIGHT_SCRIPT: Final[str] = (
 )
 
 
-# The Agent registry tables belong to host_runtime's `registry_store.py`; this package cannot
-# import host_runtime, and `test_host_registry.py` checks that both read the same Agents.
-_REGISTRY_IMPORTED_SQL: Final[str] = (
-    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_registry_documents'"
-)
+# The Agent registry tables belong to the host.db schema owner; this package cannot import
+# host_runtime, and `test_host_registry.py` checks that both read the same Agents.
 _REGISTRY_MARKER_SQL: Final[str] = (
     "SELECT 1 FROM host_registry_documents WHERE name = 'registry_import'"
 )
@@ -74,15 +71,12 @@ class AgentRegistryMissingError(RuntimeError):
 
 def read_active_agent_ids(home: Path) -> tuple[str, ...]:
     """The active local Agents from the seeded host.db registry."""
-    from base.db.sqlite.write import read_transaction
+    from base.db.sqlite.schemas.host import HOST_DB
 
     database = home / "state" / "host.db"
     if database.is_file():
-        with read_transaction(database, timeout_s=2.0) as conn:
-            if (
-                conn.execute(_REGISTRY_IMPORTED_SQL).fetchone() is not None
-                and conn.execute(_REGISTRY_MARKER_SQL).fetchone() is not None
-            ):
+        with HOST_DB.read(database, timeout_s=2.0) as conn:
+            if conn.execute(_REGISTRY_MARKER_SQL).fetchone() is not None:
                 rows = object_of(conn.execute(_REGISTRY_ACTIVE_SQL).fetchall)
                 return tuple(_text_column(row) for row in _rows(rows))
     raise AgentRegistryMissingError(f"{database} has no Agent registry; seed the host registry")

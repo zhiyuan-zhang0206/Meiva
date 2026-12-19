@@ -29,6 +29,12 @@ from base.api_contracts.inbox_delivery import (
 )
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.db.sqlite.schemas.host import HOST_DB
+from base.db.sqlite.schemas.shared import (
+    AGENT_MESSAGE_DEAD_LETTER_TABLE_DDL,
+    AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL,
+    AGENT_MESSAGE_OUTBOX_TABLE_DDL,
+)
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -98,40 +104,11 @@ class AgentMessage:
 
 
 def install_outbox(conn: Connection) -> None:
-    _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS agent_message_outbox (
-            queue_id INTEGER PRIMARY KEY,
-            operation_key TEXT NOT NULL UNIQUE,
-            target TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            content TEXT NOT NULL,
-            payload_json TEXT,
-            delivery TEXT CHECK (delivery IN ('steer', 'queue')),
-            digest TEXT NOT NULL,
-            last_attempt INTEGER NOT NULL DEFAULT 0,
-            inbox_id INTEGER CHECK (inbox_id > 0),
-            ack_digest TEXT,
-            CHECK ((inbox_id IS NULL) = (ack_digest IS NULL))
-        ) STRICT
-    """)
-    _ = conn.execute("""
-        CREATE INDEX IF NOT EXISTS agent_message_outbox_pending
-        ON agent_message_outbox (last_attempt, queue_id) WHERE inbox_id IS NULL
-    """)
-    # A message no host or external agent can take: moved here with its reason, never retried.
-    # It stays listed until a user deletes the row.
-    _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS agent_message_dead_letter (
-            operation_key TEXT PRIMARY KEY,
-            target TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            content TEXT NOT NULL,
-            payload_json TEXT,
-            delivery TEXT CHECK (delivery IN ('steer', 'queue')),
-            digest TEXT NOT NULL,
-            reason TEXT NOT NULL
-        ) STRICT
-    """)
+    if not _has_table(conn, "agent_message_outbox"):
+        _ = conn.execute(AGENT_MESSAGE_OUTBOX_TABLE_DDL)
+        _ = conn.execute(AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL)
+    if not _has_table(conn, "agent_message_dead_letter"):
+        _ = conn.execute(AGENT_MESSAGE_DEAD_LETTER_TABLE_DDL)
 
 
 def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessage:
@@ -616,13 +593,11 @@ class AgentMessageDelivery:
         node = self.writes.node
         with node.commit_gate:
             transaction = (
-                self._write(node.host_db)
+                HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
                 if write
-                else read_transaction(node.host_db, timeout_s=node.timeout_s)
+                else HOST_DB.read(node.host_db, timeout_s=node.timeout_s)
             )
             with transaction as conn:
-                if write:
-                    install_outbox(conn)
                 yield conn
 
     def _database(self, agent: UUID) -> Path:

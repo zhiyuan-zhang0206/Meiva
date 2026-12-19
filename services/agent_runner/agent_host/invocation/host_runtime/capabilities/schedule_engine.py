@@ -25,7 +25,7 @@ from base.agents.inbox.host_write import (
     machine_schedule_principal,
 )
 from base.daemon.schedules.builtin_schedules import BuiltinSchedule, load_manifest
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.host import HOST_DB
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -114,7 +114,7 @@ def reconcile_builtins_at_start(
     node = writes.node
     with (
         node.commit_gate,
-        write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
+        HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
     ):
         done = reconcile_builtins(conn, declared, timezone=timezone, now=now)
     if done.kept:
@@ -147,12 +147,12 @@ class HostScheduleDatabases:
         node = self.writes.node
         with node.commit_gate:
             if write:
-                with write_transaction(
+                with HOST_DB.write(
                     node.host_db, darwin=node.darwin, timeout_s=node.timeout_s
                 ) as conn:
                     yield conn
             else:
-                with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
+                with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
                     yield conn
 
     def agent_transaction(

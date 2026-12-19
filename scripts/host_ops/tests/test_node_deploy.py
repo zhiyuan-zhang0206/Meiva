@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.host import HOST_DB
 from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
@@ -38,23 +40,17 @@ def _make_source(root: Path, name: str) -> Path:
 def _seed_sqlite_databases(home: Path) -> None:
     state_dir = home / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(state_dir / "host.db")) as conn:
-        _ = conn.execute("CREATE TABLE host_schema_meta (version INTEGER PRIMARY KEY)")
-        _ = conn.execute("INSERT INTO host_schema_meta VALUES (1)")
-        _ = conn.execute(
-            "CREATE TABLE host_registry_documents (name TEXT PRIMARY KEY, "
-            "body_json TEXT NOT NULL, updated_at TEXT NOT NULL)"
-        )
-        _ = conn.execute(
-            "CREATE TABLE host_agent_registry (agent_uuid TEXT PRIMARY KEY, "
-            "kind TEXT NOT NULL, status TEXT NOT NULL, position INTEGER NOT NULL UNIQUE)"
-        )
+    host_db = state_dir / "host.db"
+    ensure_database(host_db, HOST_DB, darwin=False, timeout_s=0)
+    with HOST_DB.write(host_db, darwin=False, timeout_s=0) as conn:
         _ = conn.execute(
             "INSERT INTO host_registry_documents VALUES ('registry_import', ?, ?)",
             ("0" * 64, "2026-01-01T00:00:00+00:00"),
         )
         _ = conn.execute(
-            "INSERT INTO host_agent_registry VALUES (?, 'configured', 'active', 0)",
+            "INSERT INTO host_agent_registry (agent_uuid, kind, status, display_to_user, "
+            "entry_json, position, created_at, updated_at, host_node) "
+            "VALUES (?, 'configured', 'active', 1, '{}', 0, '', '', 'mini')",
             ("0190a000-0000-7000-8000-000000000001",),
         )
     agent_dir = state_dir / "agents" / "0190a000-0000-7000-8000-000000000001"

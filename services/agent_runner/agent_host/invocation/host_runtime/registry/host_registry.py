@@ -11,7 +11,7 @@ from sqlite3 import Connection
 from typing import Literal
 from uuid import UUID
 
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.host import HOST_DB
 
 from ..config import (
     AgentConfig,
@@ -96,7 +96,7 @@ class HostRegistry:
         if not self._ready:
             _ = ensure_host_db(self.database.parent, darwin=self.darwin, timeout_s=self.timeout_s)
             self._ready = True
-        with write_transaction(self.database, darwin=self.darwin, timeout_s=self.timeout_s) as conn:
+        with HOST_DB.write(self.database, darwin=self.darwin, timeout_s=self.timeout_s) as conn:
             yield conn
 
     def seed(

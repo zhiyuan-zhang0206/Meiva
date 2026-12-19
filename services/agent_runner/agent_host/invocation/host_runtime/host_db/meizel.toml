@@ -5,7 +5,6 @@ exports = [
     "migrate.py",
     "oauth_store.py",
     "outbox.py",
-    "schema.py",
     "summaries.py",
     "sync_client.py",
     "sync_route.py",
@@ -15,9 +14,8 @@ exports = [
 [uses]
 "__init__.py" = ["attention.py", "migrate.py", "outbox.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]
 "attention.py" = ["migrate.py", "outbox.py", "usage_balances.py"]
-"migrate.py" = ["schema.py"]
 "summaries.py" = ["outbox.py"]
 "sync_client.py" = ["migrate.py", "outbox.py", "sync_route.py"]
 "sync_route.py" = ["migrate.py", "outbox.py"]
 "usage_balances.py" = ["outbox.py"]
-"tests" = ["attention.py", "migrate.py", "outbox.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]
+"tests" = ["__init__.py", "attention.py", "mcp_subscriptions.py", "migrate.py", "outbox.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]

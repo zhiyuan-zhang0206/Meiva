@@ -8,6 +8,7 @@ from typing import Final, Literal
 
 from pydantic import TypeAdapter
 
+from base.db.sqlite.schemas.shared import SCHEDULES_DDL
 from base.host.boundary.untyped import object_of, object_sequence
 
 from .plan import RunState, ScheduleTrigger
@@ -16,55 +17,8 @@ from .plan import RunState, ScheduleTrigger
 # The HostScheduleEngine tables (docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md).
 # One `schedules` shape lives in two databases: an AgentSchedule in its owner's `agent.db`
 # (message only) and a NodeSchedule in `host.db` (message or script). Script runs exist only in
-# `host.db`. Every statement is `IF NOT EXISTS`, so installing is idempotent and `agent.db` needs
-# no version marker. The host is the only writer of both.
+# `host.db`, where `state/host.db`'s schema owner creates it. The host is the only writer of both.
 # meiva:link docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md
-_SCHEDULES: Final = """
-    CREATE TABLE IF NOT EXISTS schedules (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        description TEXT,
-        trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('at', 'cron', 'every')),
-        run_at TEXT,
-        cron_expr TEXT,
-        interval_seconds INTEGER CHECK (interval_seconds IS NULL OR interval_seconds >= 30),
-        timezone TEXT NOT NULL CHECK (length(timezone) > 0),
-        action TEXT NOT NULL CHECK (action IN ('message', 'script')),
-        target_agent_uuid TEXT,
-        message TEXT,
-        script_ref TEXT,
-        script_text TEXT,
-        created_by TEXT,
-        timeout_seconds INTEGER NOT NULL CHECK (timeout_seconds > 0),
-        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-        next_fire_at TEXT,
-        last_fired_at TEXT,
-        last_error TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        CHECK ((trigger_kind = 'at') = (run_at IS NOT NULL)),
-        CHECK ((trigger_kind = 'cron') = (cron_expr IS NOT NULL)),
-        CHECK ((trigger_kind = 'every') = (interval_seconds IS NOT NULL)),
-        CHECK ((action = 'message') = (message IS NOT NULL AND target_agent_uuid IS NOT NULL)),
-        CHECK ((action = 'script') = (script_ref IS NOT NULL OR script_text IS NOT NULL)),
-        CHECK (script_ref IS NULL OR (script_text IS NULL AND script_ref LIKE 'builtin:%')),
-        CHECK (enabled = (next_fire_at IS NOT NULL))
-    ) STRICT
-"""
-
-_SCHEDULE_RUNS: Final = """
-    CREATE TABLE IF NOT EXISTS schedule_runs (
-        schedule_id INTEGER NOT NULL,
-        nominal_fire_at TEXT NOT NULL,
-        state TEXT NOT NULL CHECK (state IN ('running', 'succeeded', 'failed', 'interrupted')),
-        pgid INTEGER NOT NULL CHECK (pgid > 1),
-        started_at TEXT NOT NULL,
-        finished_at TEXT,
-        error TEXT,
-        CHECK ((state = 'running') = (finished_at IS NULL)),
-        PRIMARY KEY (schedule_id, nominal_fire_at)
-    ) STRICT, WITHOUT ROWID
-"""
 
 # The runs kept per schedule; older ones are pruned when a run starts.
 RUNS_KEPT: Final[int] = 50
@@ -79,12 +33,8 @@ _COLUMNS: Final = (
 
 
 def install_schedule_schema(conn: sqlite3.Connection) -> None:
-    _ = conn.execute(_SCHEDULES)
-
-
-def install_node_schedule_schema(conn: sqlite3.Connection) -> None:
-    _ = conn.execute(_SCHEDULES)
-    _ = conn.execute(_SCHEDULE_RUNS)
+    if not has_schedule_table(conn):
+        _ = conn.execute(SCHEDULES_DDL)
 
 
 def has_schedule_table(conn: sqlite3.Connection) -> bool:

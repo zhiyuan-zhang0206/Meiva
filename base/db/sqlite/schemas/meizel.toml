@@ -1,0 +1,4 @@
+exports = ["host.py", "shared.py"]
+
+[uses]
+"host.py" = ["shared.py"]

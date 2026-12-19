@@ -14,6 +14,7 @@ from base.cluster.authority.peer_contract.authority_store import AgentAuthorityS
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_hosts
+from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
@@ -91,7 +92,7 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
     writes = _seed_roster(home, _ROSTER_SIZE, darwin=False)
     candidates = [_agent(index) for index in range(_ROSTER_SIZE + 3)]
     with (
-        write_transaction(writes.node.host_db, darwin=False, timeout_s=0),
+        HOST_DB.write(writes.node.host_db, darwin=False, timeout_s=0),
         write_transaction(home / str(candidates[0]) / "agent.db", darwin=False, timeout_s=0),
     ):
         roster = list(writes.read_roster_placements(candidates))

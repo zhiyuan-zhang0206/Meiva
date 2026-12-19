@@ -29,7 +29,7 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberStore
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.host import HOST_DB
 from base.host.atomic_io import fsync_parent
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
@@ -315,20 +315,20 @@ class ManagedBirthService:
 
     def _number_write(self) -> AbstractContextManager[Connection]:
         node = self._writes.node
-        return write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
+        return HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
 
     def lookup(self, alias: int) -> UUID | None:
         if self._numbers is None:
             return None
         node = self._writes.node
-        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
+        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
             return self._numbers.agent(conn, alias)
 
     def number(self, agent: UUID) -> int | None:
         if self._numbers is None:
             return None
         node = self._writes.node
-        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
+        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
             return self._numbers.number(conn, agent)
 
     def resolve_host(self, target: str | None) -> str:
@@ -391,7 +391,7 @@ class ManagedBirthService:
 
     def _next_alias(self, numbers: AgentNumberStore) -> int:
         node = self._writes.node
-        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
+        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
             return numbers.next_alias(conn)
 
     def _prepare_child(

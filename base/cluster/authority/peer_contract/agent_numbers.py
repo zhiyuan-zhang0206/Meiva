@@ -29,25 +29,6 @@ class AgentNumberStore:
         _ = self.source.alias(self.node, 0)
 
     def initialize(self, conn: Connection) -> None:
-        _ = conn.execute("""
-            CREATE TABLE IF NOT EXISTS host_agent_number_head (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                namespace TEXT NOT NULL,
-                next_ordinal INTEGER NOT NULL CHECK (next_ordinal >= 0)
-            ) STRICT
-        """)
-        _ = conn.execute("""
-            CREATE TABLE IF NOT EXISTS host_agent_numbers (
-                agent TEXT UNIQUE NOT NULL,
-                alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
-            ) STRICT
-        """)
-        _ = conn.execute("""
-            CREATE TABLE IF NOT EXISTS host_remote_agent_numbers (
-                agent TEXT PRIMARY KEY,
-                alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
-            ) STRICT
-        """)
         namespace = body_digest(
             f"{self.node}:{self.source.source_sha256}:{self.source.alias(self.node, 0)}".encode()
         )

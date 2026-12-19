@@ -9,6 +9,7 @@ from pydantic import TypeAdapter
 
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.write import write_transaction
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
@@ -205,7 +206,7 @@ async def test_archived_agent_history_is_unavailable_with_a_malformed_row(
 
 
 def _move_to_another_host(home: Path) -> None:
-    with write_transaction(home / "state" / "host.db", darwin=False, timeout_s=3) as conn:
+    with HOST_DB.write(home / "state" / "host.db", darwin=False, timeout_s=3) as conn:
         moved = conn.execute(
             "UPDATE host_agent_registry SET host_node = 'air' WHERE agent_uuid = ?",
             (str(AGENT),),

@@ -19,6 +19,7 @@ from base.api_contracts.status import (
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.statistics import StatsTokens
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.write import WriteConnectionRejectedError, read_transaction, write_transaction
 from base.host.boundary.untyped import object_of, object_sequence
 from base.host.private_storage import open_private_file
@@ -447,7 +448,7 @@ def make_balance_reader(
         if not host_db.is_file():
             return ()
         try:
-            with read_transaction(host_db, timeout_s=_TIMEOUT_S) as conn:
+            with HOST_DB.read(host_db, timeout_s=_TIMEOUT_S) as conn:
                 return read_subscription_balances(conn, source_host=source_host)
         except (OSError, SQLiteError, WriteConnectionRejectedError):
             return ()

@@ -1,3 +1,4 @@
 exports = ["hosting_fixture.py"]
 
 [uses]
+"test_hosting.py" = ["hosting_fixture.py"]

@@ -22,6 +22,8 @@ from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.health import RouteHandler
+from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
@@ -41,9 +43,6 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
     HostSchedulesSnapshot,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from services.agent_runner.agent_host.invocation.host_schedules.store import (
-    install_node_schedule_schema,
-)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
@@ -101,8 +100,7 @@ class _ScheduleSink:
 def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
     schedules = tmp_path / "schedules"
     schedules.mkdir()
-    with closing(sqlite3.connect(schedules / "host.db")) as conn:
-        install_node_schedule_schema(conn)
+    ensure_database(schedules / "host.db", HOST_DB, darwin=False, timeout_s=0)
     engine = HostScheduleEngine(
         _ScheduleDatabases(schedules),
         _ScheduleSink(),

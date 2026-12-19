@@ -17,7 +17,7 @@ from uuid import UUID
 
 from pydantic import UUID7, TypeAdapter
 
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.host import HOST_DB
 from base.host.boundary.untyped import object_of
 
 type RegistryKind = Literal["configured", "managed", "route"]
@@ -29,34 +29,6 @@ REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("agent_numbering", "legacy_aliases
 # a fresh node writes it when its registry is seeded. Its presence marks a seeded registry.
 _IMPORT_MARKER: Final[str] = "registry_import"
 
-_SCHEMA: Final[tuple[str, ...]] = (
-    """
-    CREATE TABLE IF NOT EXISTS host_agent_registry (
-        agent_uuid TEXT PRIMARY KEY,
-        kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
-        status TEXT NOT NULL CHECK (status IN ('active', 'inactive', 'directory', 'remote')),
-        parent_uuid TEXT,
-        harness TEXT,
-        model TEXT,
-        reasoning_effort TEXT,
-        workspace_path TEXT,
-        display_to_user INTEGER NOT NULL CHECK (display_to_user IN (0, 1)),
-        entry_json TEXT NOT NULL,
-        position INTEGER NOT NULL UNIQUE,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        host_node TEXT
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_host_agent_registry_kind ON host_agent_registry(kind, position)",
-    """
-    CREATE TABLE IF NOT EXISTS host_registry_documents (
-        name TEXT PRIMARY KEY,
-        body_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
-)
 _ROWS = TypeAdapter(list[tuple[str, str, str]])
 _DOCUMENTS = TypeAdapter(list[tuple[str, str]])
 _TEXT = TypeAdapter(tuple[str])
@@ -92,16 +64,11 @@ def registry_database(home: Path) -> Path:
     return home / "state" / "host.db"
 
 
-def ensure_registry_schema(conn: sqlite3.Connection) -> None:
-    for statement in _SCHEMA:
-        _ = conn.execute(statement)
-
-
 def read_stored_registry(database: Path, *, timeout_s: float = 5.0) -> StoredRegistry | None:
     """The seeded registry, or None while this home has no Agent registry in host.db."""
     if not database.is_file():
         return None
-    with read_transaction(database, timeout_s=timeout_s) as conn:
+    with HOST_DB.read(database, timeout_s=timeout_s) as conn:
         return read_registry(conn)
 
 
@@ -138,7 +105,7 @@ def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
 
 def read_archived_parents(database: Path, *, timeout_s: float) -> dict[UUID, UUID]:
     """Read original edges for legacy Agents omitted from the live registry import."""
-    with read_transaction(database, timeout_s=timeout_s) as conn:
+    with HOST_DB.read(database, timeout_s=timeout_s) as conn:
         row = object_of(
             conn.execute(
                 "SELECT body_json FROM host_registry_documents WHERE name = 'archived_agent_parents'"
@@ -150,13 +117,6 @@ def read_archived_parents(database: Path, *, timeout_s: float) -> dict[UUID, UUI
 
 
 def import_marker(conn: sqlite3.Connection) -> str | None:
-    table = object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_registry_documents'"
-        ).fetchone
-    )
-    if table is None:
-        return None
     row = object_of(
         conn.execute(
             "SELECT body_json FROM host_registry_documents WHERE name = ?", (_IMPORT_MARKER,)

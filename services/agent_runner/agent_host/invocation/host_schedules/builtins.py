@@ -21,7 +21,6 @@ from .store import (
     ScheduleRow,
     delete_schedule,
     insert_schedule,
-    install_node_schedule_schema,
     read_schedules,
     recent_runs,
     resync_schedule,
@@ -79,7 +78,6 @@ def reconcile_builtins(
 
     `timezone` is the host's system zone, used for a built-in created now.
     """
-    install_node_schedule_schema(conn)
     rows = {
         row.script_ref: row
         for row in read_schedules(conn)

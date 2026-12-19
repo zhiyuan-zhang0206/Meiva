@@ -13,7 +13,7 @@ from base.agents.incarnation.host_sdk import SpawnAgent
 from base.cluster.authority.peer_contract.legacy_aliases import index_legacy_aliases
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.peer_contract.trust import AgentNumbering
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -360,7 +360,7 @@ async def test_managed_birth_commits_registry_and_number_together(
         _ = await birth.create_child(parent, SpawnAgent(model="child-model"), nullcontext)
     assert not (tmp_path / "child-workspaces" / str(_CHILD)).exists()
     assert not registered
-    with read_transaction(registry.database, timeout_s=2) as conn:
+    with HOST_DB.read(registry.database, timeout_s=2) as conn:
         assert conn.execute(
             "SELECT kind FROM host_agent_registry WHERE agent_uuid = ?", (str(_CHILD),)
         ).fetchone() == ("route",)
@@ -376,7 +376,7 @@ async def test_managed_birth_commits_registry_and_number_together(
     (child,) = registered
     assert child.agent == _CHILD
     assert child.managed_birth is not None and child.managed_birth.alias == alias
-    with read_transaction(registry.database, timeout_s=2) as conn:
+    with HOST_DB.read(registry.database, timeout_s=2) as conn:
         assert conn.execute("SELECT agent, alias FROM host_agent_numbers").fetchone() == (
             str(_CHILD),
             alias,

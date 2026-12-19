@@ -12,6 +12,8 @@ from uuid import UUID
 
 import pytest
 
+from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.host_schedules.engine import (
     LOG_FILE,
     HostScheduleEngine,
@@ -25,7 +27,6 @@ from services.agent_runner.agent_host.invocation.host_schedules.plan import (
 )
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     NewSchedule,
-    install_node_schedule_schema,
     read_schedule,
     recent_runs,
     start_run,
@@ -103,6 +104,7 @@ class _Rig:
 @pytest.fixture
 def rig(tmp_path: Path) -> _Rig:
     databases = _Databases(tmp_path)
+    ensure_database(tmp_path / "host.db", HOST_DB, darwin=False, timeout_s=0)
     sink = _Sink()
     clock = _Clock()
     release = tmp_path / "release.py"
@@ -291,7 +293,6 @@ def test_a_slot_due_while_the_run_is_running_is_skipped(rig: _Rig) -> None:
 def test_recover_interrupts_a_run_left_by_a_previous_host(rig: _Rig) -> None:
     row = rig.engine.create(None, _script("print('x')"))
     with rig.databases.host_transaction(write=True) as conn:
-        install_node_schedule_schema(conn)
         start_run(conn, row.id, _T0, pgid=2**30, now=_T0)
     rig.engine.recover()
     with rig.databases.host_transaction(write=False) as conn:

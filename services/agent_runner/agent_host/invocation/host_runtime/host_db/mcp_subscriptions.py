@@ -176,20 +176,9 @@ def create_subscription(
     )
 
 
-def _installed(conn: sqlite3.Connection) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mcp_event_subscriptions'"
-        ).fetchone()
-        is not None
-    )
-
-
 def list_subscriptions(
     conn: sqlite3.Connection, *, agent_uuid: str | None = None
 ) -> tuple[McpSubscription, ...]:
-    if not _installed(conn):
-        return ()
     if agent_uuid is None:
         rows = object_sequence(
             conn.execute(
@@ -217,8 +206,6 @@ def list_subscriptions(
 
 
 def delete_subscription(conn: sqlite3.Connection, subscription_id: str) -> bool:
-    if not _installed(conn):
-        return False
     cursor = conn.execute(
         "DELETE FROM mcp_event_subscriptions WHERE id = ?",
         (subscription_id,),

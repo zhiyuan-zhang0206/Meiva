@@ -9,7 +9,7 @@ import pytest
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAliasEntry
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
@@ -30,7 +30,7 @@ def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None
         port=1,
         local_token_file=home / "not-used",
     )
-    with write_transaction(writes.node.host_db, darwin=False, timeout_s=0) as conn:
+    with HOST_DB.write(writes.node.host_db, darwin=False, timeout_s=0) as conn:
         _ = conn.execute(
             "CREATE TABLE legacy_agent_alias_head ("
             "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), digest TEXT NOT NULL) STRICT"

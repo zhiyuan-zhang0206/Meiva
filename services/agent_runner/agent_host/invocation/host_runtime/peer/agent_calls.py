@@ -34,7 +34,7 @@ from base.api_contracts.live_chat import (
 )
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.host import HOST_DB
 from base.host.net.peer_exchange import PeerHTTPStatusError
 
 from ...agent_message_delivery import AgentHome, AgentMessageDelivery, PeerMessageExchange
@@ -64,7 +64,11 @@ from .agent_call_wire import (
     StatusResult,
     TurnSnapshot,
 )
-from .agent_interrupt import interrupt_intent
+from .agent_interrupt import (
+    has_interrupt_intent_schema,
+    install_interrupt_intent_schema,
+    interrupt_intent,
+)
 
 type _Request = Snapshot | ReadStatus | LastMessage | Interrupt
 type _Reply = TurnSnapshot | StatusResult | LastMessageResult | InterruptResult
@@ -148,6 +152,11 @@ class AgentPeerCalls:
 
         def intent(selection: Selection | None = None) -> Selection | None:
             with self._source(source, authorize_source, write=selection is not None) as conn:
+                if source is not None:
+                    if selection is not None:
+                        install_interrupt_intent_schema(conn)
+                    elif not has_interrupt_intent_schema(conn):
+                        return None
                 return interrupt_intent(conn, key, target, request.message, selection=selection)
 
         selected = await asyncio.to_thread(intent)
@@ -176,9 +185,9 @@ class AgentPeerCalls:
         if source is None:
             node = self.writes.node
             transaction = (
-                write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
+                HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
                 if write
-                else read_transaction(node.host_db, timeout_s=node.timeout_s)
+                else HOST_DB.read(node.host_db, timeout_s=node.timeout_s)
             )
             with node.commit_gate, transaction as conn:
                 authorize_source(conn)
