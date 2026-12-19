@@ -15,6 +15,7 @@ from base.host.env.agent_env import MEIVA_HOME_ENV, NETWORK_PROXY_KEYS
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
+    ContextCompacted,
     HarnessInput,
     SessionFailed,
     TurnCompleted,
@@ -379,7 +380,10 @@ class HostAgyResident:
             self._identity = opened_identity(self._session, self._resume)
             self._ready.set()
             async for event in self._session.events():
-                await self._window.observe(event)
+                # Antigravity's standing-context refresh is keyed by the transcript checkpoint
+                # boundary read during prepare; its live event must not advance it again.
+                if not isinstance(event, ContextCompacted):
+                    await self._window.observe(event)
                 if isinstance(event, SessionFailed):
                     self._unconfirmed_isolation = True
                 if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
