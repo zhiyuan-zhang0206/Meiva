@@ -5,8 +5,6 @@ from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
-from hashlib import sha256
-from itertools import chain
 from sqlite3 import Connection
 from typing import Literal, Self
 from uuid import UUID
@@ -16,14 +14,13 @@ from langgraph.checkpoint.base import CheckpointTuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent.runtime.native.sqlite_checkpoint import (
+    as_messages,
     ensure_native_checkpoint_schema,
     read_native_checkpoint,
 )
 from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
 from agent.runtime.native_contract import NativeStopAuthority, RuntimeOwnershipLostError
-from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
-from base.agents.history.delta_read_compat import as_messages
 from base.agents.history.timeline import build_timeline_items
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.inbox.sqlite_store import read_inbound_fact
@@ -382,39 +379,6 @@ def verify_native_host_checkpoint(conn: Connection, result: HostTurnResult) -> N
     reply = _read_native_result(conn, result, ref)
     if result.reply_ref != (result.evidence_ref if reply else None):
         raise ValueError("Native result does not match its checkpoint reply")
-
-
-def native_import_head_digest(conn: Connection, thread_id: int, checkpoint_id: str) -> str:
-    checkpoint = read_native_checkpoint(conn, thread_id=str(thread_id))
-    if checkpoint is None or checkpoint.checkpoint["id"] != checkpoint_id:
-        raise ValueError("Native import head differs from its verified cut")
-    values = object_mapping(checkpoint.checkpoint["channel_values"])
-    if (
-        checkpoint.pending_writes
-        or values.get("halted") is not True
-        or any(
-            values.get(key, False) is not False
-            for key in ("turn_active", "exit_requested", "restart_requested")
-        )
-    ):
-        raise ValueError("Native import head is not a settled idle checkpoint")
-    header = (
-        checkpoint.config,
-        checkpoint.parent_config,
-        checkpoint.metadata,
-        {name: value for name, value in checkpoint.checkpoint.items() if name != "channel_values"},
-        {name: value for name, value in values.items() if name != "messages"},
-        "messages" in values,
-    )
-    messages = as_messages(values["messages"]) if "messages" in values else ()
-    codec = CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
-    digest = sha256(b"meiva.native-import-head.v1\0")
-    for part in chain((header,), messages):
-        tag, data = codec.dumps_typed(part)
-        digest.update(tag.encode("ascii") + b"\0")
-        digest.update(len(data).to_bytes(8, "big"))
-        digest.update(data)
-    return digest.hexdigest()
 
 
 def _read_native_result(

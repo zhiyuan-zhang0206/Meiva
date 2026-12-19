@@ -22,18 +22,16 @@ from langgraph.checkpoint.base import (
 from langgraph.checkpoint.serde.types import TASKS, _DeltaSnapshot
 from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
 
-from agent.runtime.native.frozen_absences import (
-    FrozenNativeAbsenceLookup,
-    FrozenNativeAbsenceRef,
-    verify_frozen_native_absences,
-)
-from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
-from base.agents.history.checkpoint_serializer import CheckpointSerializer
-from base.agents.history.delta_read_compat import (
+from agent.runtime.native.checkpoint_messages import (
     DELTA_COUNTERS_KEY,
     DeltaHistoryReader,
     reconstruct_delta_messages,
 )
+from agent.runtime.native.checkpoint_messages import (
+    as_messages as as_messages,
+)
+from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
+from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 
 _SCHEMA = (
@@ -242,15 +240,12 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         self,
         conn: Connection,
         serde: CheckpointSerializer | None,
-        *,
-        frozen_absences: FrozenNativeAbsenceLookup | None = None,
     ) -> None:
         super().__init__(
             serde=serde
             or CheckpointSerializer(allowed_msgpack_modules=STATIC_CHECKPOINT_MSGPACK_TYPES)
         )
         self._conn = conn
-        self._frozen_absences = frozen_absences
 
     def get_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
         thread_id, namespace, checkpoint_id = checkpoint_coordinates(config)
@@ -459,7 +454,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
                 values.append((channel.encode(), tag.encode(), blob))
                 continue
             if blob is None and self._allows_absence(
-                scope, channel, version, tag, checkpoint["channel_values"], counters
+                channel, tag, checkpoint["channel_values"], counters
             ):
                 continue
             raise InvalidNativeCheckpointError(
@@ -471,23 +466,15 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
 
     def _allows_absence(
         self,
-        scope: tuple[str, ...],
         channel: str,
-        version: str,
         tag: str | None,
         inline: Mapping[str, object],
         counters: object,
     ) -> bool:
         if tag is not None:
             return tag == "empty"
-        if channel in inline or (
+        return channel in inline or (
             channel == "messages" and isinstance(counters, Mapping) and channel in counters
-        ):
-            return True
-        evidence = self._frozen_absences
-        thread, namespace = scope
-        return evidence is not None and evidence.contains(
-            self._conn, thread, namespace, channel, version
         )
 
     def _writes(self, key: tuple[str, str, str]) -> list[tuple[str, str, str, bytes]]:
@@ -525,21 +512,6 @@ def read_native_checkpoint(
     _require_transaction(conn)
     reader = SQLiteCheckpointStore(conn, serde)
     return _read_checkpoint(reader, _config(thread_id, checkpoint_ns, checkpoint_id))
-
-
-# meiva:link services/docs/agent_runner_side/checkpoint-writes.md
-def read_frozen_native_checkpoint(
-    data: Connection,
-    proof: Connection,
-    *,
-    expected: FrozenNativeAbsenceRef,
-    checkpoint_ns: str = "",
-    checkpoint_id: str | None = None,
-    serde: CheckpointSerializer | None = None,
-) -> CheckpointTuple | None:
-    absences = verify_frozen_native_absences(data, proof, expected=expected)
-    reader = SQLiteCheckpointStore(data, serde, frozen_absences=absences)
-    return _read_checkpoint(reader, _config(expected.thread_id, checkpoint_ns, checkpoint_id))
 
 
 def _read_checkpoint(

@@ -249,10 +249,6 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         operator,
-        {},
-        0,
-        {},
-        {},
         prove_reconciliation=prove,
     )
     route_map = local_operator_routes(local_routes, None, None)

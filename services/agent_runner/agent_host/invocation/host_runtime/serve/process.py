@@ -186,7 +186,6 @@ async def _provision_harnesses(
         resume_config,
         home=home,
         user_home=process.user_home,
-        euid=process.euid,
         prepare_agent=prepare_agent,
     )
     return provisioned, harness_configs, make_settings
@@ -426,10 +425,8 @@ async def _run_live_services(
     worker_identities = await asyncio.to_thread(
         operator_worker_identities,
         config,
-        writes,
         provisioned.aliases,
         provider_roster,
-        euid=process.euid,
     )
     async with asyncio.TaskGroup() as tasks, AsyncExitStack() as listeners:
         workers = BirthWorkers(
@@ -554,10 +551,7 @@ async def _run_live_services(
             turns,
             provider_roster,
             operator,
-            config.history_receipts(),
-            process.euid,
-            config.history_reference_receipts(),
-            config.blocked_history_receipts(),
+            inactive_agents=frozenset(entry.agent for entry in config.agents if not entry.activate),
             aliases=provisioned.aliases,
             managed_births=usage.births,
             lookup_number=mcp_bridge.resolve_alias,

@@ -5,7 +5,6 @@ exports = ["items.py", "project.py", "record", "sent.py"]
 "items.py" = []
 "project.py" = ["identity.py", "items.py"]
 "record" = ["items.py", "project.py"]
-"sent.py" = ["record"]
 "tests" = ["items.py", "project.py", "record", "sent.py"]
 
 [purity]
@@ -14,4 +13,4 @@ exports = ["items.py", "project.py", "record", "sent.py"]
 "identity.py" = "strict"
 "items.py" = "strict"
 "project.py" = "strict"
-"sent.py" = { mode = "off", why = "the one inbox query that names the inputs a record's rows were sent as; what a row shows is decided by the pure functions beside it" }
+"sent.py" = { mode = "off", why = "names the inputs a record's rows were sent as; what a row shows is decided by the pure functions beside it, while the unmatched-input warning logs" }

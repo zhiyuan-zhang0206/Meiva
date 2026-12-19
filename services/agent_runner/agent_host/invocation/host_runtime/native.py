@@ -113,7 +113,6 @@ class NativeGraph:
     llm: BaseChatModel | NativeModelUnavailable
     rng: random.Random
     provider_keys: ProviderKeys
-    imported: bool = False
 
     async def execute(
         self,
@@ -215,10 +214,6 @@ class NativeGraph:
             stops=binding.stop_authority(),
         )
         try:
-            if self.imported and request.previous is None:
-                boundary = await graph.aget_state(hooks.configure(self.thread_id, ctx))
-                if boundary.next:
-                    raise ValueError("Native import still has executable tasks at its head")
             await session.start()
             async with aclosing(session.updates()) as updates:
                 _ = await session.submit(binding.turn)
@@ -397,6 +392,5 @@ def native_graphs(
             models[model_profile],
             rng,
             keys,
-            imported=entry.migration_receipt_sha256 is not None,
         )
     return graphs

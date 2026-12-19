@@ -64,10 +64,6 @@ send an explicit effort to the provider. Later turns resume from the most recent
 proved local result.
 An activation request with a configured initial session stays outside the
 active roster until the session is verified against the Agent's own binding.
-Claude and Codex legacy record checks use the claimed input keys preserved in
-the frozen migration archive. The host verifies the original fact digests and
-uses the same provider wire IDs as the legacy transcript reader. These archived
-facts supply historical attribution and do not enter the live inbox.
 `poll_s` defaults to one second. An admitted Claude Code, Codex, Antigravity,
 or Native turn has no host wall-clock deadline. host-local Native also leaves
 turn-level no-progress cancellation disabled so a quiet model or tool step
@@ -248,17 +244,9 @@ open questions, heartbeat, and central usage accounting
 require separate host-local implementations. The profile disables SDK
 modules that depend on cluster or legacy workspace authority.
 
-For an imported Agent, configure its local `host_node`, the original
-numeric thread, and `migration_receipt_sha256`. The pinned migration receipt
-must include `native_resume.checkpoint_id`, `native_resume.head_sha256`,
-`native_resume.source_inventory_sha256`, and
-`native_resume.absence_keys_sha256`. Prepare these from the frozen import
-and its reviewed [checkpoint evidence](../../../../docs/agent_runner_side/checkpoint-writes.md).
-The Node checks the receipt against its pinned SHA-256, Agent UUID, owner and
-scope and its original alias. The first turn requires the exact latest strict checkpoint,
-an idle graph with no pending writes, and an empty executable frontier.
-After the first local turn, cold startup also checks its committed Native
-checkpoint evidence.
+An Agent with an existing identity keeps its `host_node` and stable numeric
+`native.thread_id`. Cold startup verifies its committed Native checkpoint
+evidence before resuming.
 
 Start from the selected checkout and pass the node home explicitly.
 
@@ -384,22 +372,14 @@ attached home) when another row remains or the byte budget cut the page. A turn
 larger than this target occupies its own page with its work items intact.
 Earlier imported messages become available when the last live page is reached.
 
-For an offline import, place its reviewed reconciled receipt at
-\`state/agents/<agent>/migration-receipt.json\` within the Node home. Use a private
-regular file owned by the service account and pin its SHA-256 as
-\`migration_receipt_sha256\` in the local Agent configuration. The history reader
-checks the receipt against its pinned SHA-256, Agent UUID, owner equal to this local Node, and
-scope. Moving an imported Agent to another host requires reissuing its migration receipt (and
-any blocked-history receipt) for that host, outside the repository; do not copy the old receipt.
-
 The local \`/host-local/history\` POST accepts \`agent\`, an optional decimal
-string \`after_id\` and an optional integer \`limit\`. It returns the imported
-publication IDs, timestamps, available inline text and seen flags, with
-\`next_after_id\` when another page exists. It reads the reconciled publication
-ledger and its import audit in a read-only snapshot. Publications whose provider
-body is unavailable retain their IDs. Opening history leaves the seen cursor
-and inbox untouched. A locally owned Agent configured with \`activate: false\`
-can serve history with its receipt and cannot accept new operator messages.
+string \`after_id\` and an optional integer \`limit\`. It returns publication
+IDs, timestamps, inline text and seen flags, with \`next_after_id\` when another
+page exists. It reads the Agent's committed publications in a read-only
+snapshot. Publications without inline text retain their IDs and report
+\`reply_unavailable\`. Opening history leaves the seen cursor and inbox
+untouched. A locally owned Agent configured with \`activate: false\` can serve
+history and cannot accept new operator messages.
 
 The Node UI reads the claimed turn's `inbox_id_decimal` from the timeline. The default ascending view uses the opaque `after` cursor and
 `next_cursor`. The original Chat opens the latest page using `order=desc`
@@ -451,54 +431,6 @@ New operator chats require `node-send-v2:<uuid4>`. A committed operation keeps
 its original key and receipt across host changes. Peer Agent operations
 keep their existing identities and authority checks.
 
-
-### Verified imported provider replies
-
-To allow reference-only replies for a reconciled local Agent, create a
-private `migration-references.json` next to its migration receipt and pin the
-file's SHA-256 as `migration_references_sha256` in the Agent configuration.
-Create this sidecar from the same frozen cut by matching each publication to
-its visible reply in the original active stream, its provider binding, and the
-original file containing the sealed locator. Keep references whose binding
-belongs to the frozen Agent's host and pinned import.
-
-The sidecar contains version `1`, the `agent_uuid`, the
-`migration_receipt_sha256`, and the frozen Agent placement row's
-`placement_fact_sha256`. Its `records` object maps approved binding UUIDs to the
-absolute canonical paths of the service account's local provider records.
-Each object in `entries` contains the original `publication_id`,
-`event_seq`, `event_sha256`, and `binding_id`. Exact event digests and
-coordinates match the imported evidence. The caller continues to supply only
-the Agent identity and decimal publication cursor.
-
-This optional resolver opens only the configured local records for the original
-committed import. It verifies the sealed span and matching reply, applies
-the original publication's visibility mode, and bounds the bytes read by the
-page. Missing, moved, invalid, or over-budget evidence leaves that reference's
-body unavailable while preserving the publication ID, timestamp and seen flag.
-The existing inline history remains readable. Provider file checks do not
-require a provider login or a legacy gateway connection.
-
-For an execution-blocked import, keep the original migration receipt and its
-`inactive_blocked` status. Configure `activate: false`, the existing migration
-receipt digest, the legacy Agent alias, and a separate
-`blocked_history_receipt_sha256` for the private `blocked-history-receipt.json`
-in that Agent's staged directory. The node serves this profile for an inactive
-local Agent: its registry `host_node` is this node, its configuration pins both
-receipts and the legacy alias table, and the pinned receipts verify against the
-committed scope, this node as `owner`, and the Agent directory. This follows the
-same authenticated Node history API. The archive appears outside the execution
-roster.
-
-The separate version-1 receipt contains `agent_uuid`, `alias`, `owner`,
-`scope_sha256`, `migration_receipt_sha256`, and `publication_facts`; it does not
-carry `origin_sha256`. The latter maps canonical decimal publication IDs to
-the frozen source-row SHA-256. Review the complete map against the frozen
-source, including an explicitly proven empty map. A protected provider
-reference still needs the ordinary pinned `migration-references.json` and
-its original sealed file proof. Missing or changed body evidence preserves
-the publication marker with unavailable content. The blocked migration
-receipt continues to govern execution, retries, schedules and Native resume.
 
 ## Host SDK
 
@@ -613,11 +545,8 @@ existing independent lifecycle.
 A schedule is not part of any cluster read: it belongs to one host or Agent and is listed through
 that owner (`meiva schedules ls`; `meiva.schedules.list()` answers the calling Agent's own).
 
-For Agent directory rows, install reviewed `directory_facts` or pin the reviewed `agents` and
-`agents_meta` row digests with `directory_source_sha256` and the migration receipt. The source pin
-is the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys and their
-respective row digests as values. The current host reads activity from the committed turn
-journal.
+For Agent directory rows, configure the reviewed `directory_facts`. The current host reads
+activity from the committed turn journal.
 
 The registry `host_node` identifies the custodian. `meiva.agents.list_agents()` returns
 peer UUIDs, aliases, and labels. Filter by visibility or search by label, UUID,
@@ -975,8 +904,8 @@ cursor. Reusing the original operation key still returns its original receipt.
 A Chat file request carries the original Markdown
 link destination, and its source item ID. The operator relay requires workspace
 file permission and permission to read the source. Sources include visible
-imported assistant replies, committed live publications, and the current
-workspace documents. The source must contain the requested link. A nested
+assistant publications and the current workspace documents. The source must
+contain the requested link. A nested
 Markdown file resolves its own relative links, and each download window
 rechecks the full chain.
 

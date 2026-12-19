@@ -81,8 +81,8 @@ the parent's inbounds.
 
 ## Host SQLite checkpoint transactions
 
-`SQLiteNativeSaver` operates on the same checkpoint, blob, and pending-write
-tables as the frozen native importer. It takes read and write transactions
+`SQLiteNativeSaver` operates on the Native checkpoint, blob, and pending-write
+tables. It takes read and write transactions
 from the host and checks the original writer before each durable mutation in
 the write transaction. Bind it to one checkpoint thread and carry the original
 invocation token in the graph configuration. The host callback checks the
@@ -99,8 +99,8 @@ writes for Native settlement stage until the corresponding new checkpoint can
 commit them with receipt and projection work supplied through the settlement
 port. A failed settlement rolls back all writes in that transaction. A replay of
 an identical checkpoint reuses the completed transaction; a conflicting ID or
-channel version fails. Delta reads use the same typed codecs and parent walk as
-the importer.
+channel version fails. Plain readers materialize delta-written `messages`
+through the typed codecs and the parent write chain.
 
 `HostNativeTurn.admit` binds this saver to an existing `HostTurnExecutor`
 claim and exposes it through the Native graph's inbox port. Admission checks
@@ -131,10 +131,8 @@ final settlement pending reconciliation and blocks later turns on that agent.
 An admitted Native claim requires checkpoint reconciliation before later work
 can run. Deferrals and SDK delivery require their own settlement support.
 
-`TurnCheckpoints` supplies a saver and an optional read scope to the same
-Native session that drives the Hosted graph. The Hosted PostgreSQL factory
-opens its retained reconstruction scope and keeps its buffered flush. An
-explicit SQLite binding reads the durable checkpoint through its saver on
+`TurnCheckpoints` supplies the saver, graph and hooks a Native session runs.
+The explicit SQLite binding reads the durable checkpoint through its saver on
 the next session open. The integration fixture uses that Native session to
 invoke the claim node, seal the final checkpoint and read a second turn
 after reopening the database.
@@ -152,40 +150,3 @@ its exact thread, namespace and input checkpoint. It writes that batch in the
 transaction that creates the matching input checkpoint. Other writes still
 require a persisted checkpoint. A missing or conflicting checkpoint cannot
 produce an orphan pending-write row.
-
-## Frozen PostgreSQL absence evidence
-
-The historical PostgreSQL saver joins a checkpoint's channel versions to the
-blob rows it actually has. A version with no row can therefore be absent in
-the original reconstructed state. The standard SQLite reader requires the
-blob except for its existing inline and delta cases.
-
-`read_frozen_native_checkpoint` reads a historical checkpoint with a pinned
-source receipt and the corresponding separate omission proof. The operator
-authenticates the expected receipt from the frozen migration manifest before
-passage to the reader. The reader checks the snapshot and thread, both
-digests, and each distinct omission in read-only SQLite transactions. It
-applies an omission to the same thread, namespace, channel and version.
-A proved omission that now has a stored value invalidates the proof. The
-ordinary reader and live writer still use the strict checkpoint path. The
-proof leaves the three frozen row sets and their import receipts intact.
-
-The read path can be used to compare a historical checkpoint to its
-PostgreSQL source. A missing parent, unrecognized codec, malformed stored
-blob or unproven missing version still fails. Live admission requires its
-own authority and pending-work reconciliation.
-
-For live continuation, retain the raw frozen checkpoint tables and their
-proof. The offline conversion can materialize each verified absent key as
-the existing typed `empty` value in a separate writable copy. Verify the
-strict reader's resulting checkpoint tuple against the original PostgreSQL
-reader before publishing the derived data. Pin the source table inventory,
-absence-key digest, and exact idle checkpoint ID and head digest in the
-reviewed migration receipt. The head digest covers all decoded checkpoint
-state, metadata and ancestry coordinates, including reconstructed messages.
-
-Choose the actual quiesced source head. A newer row, missing ancestry, an
-active turn, pending writes, or an executable graph frontier prevents the
-first online turn. Settle uncertain effects at source before marking a cut
-runnable. A historical checkpoint that reads successfully is insufficient
-evidence of a safe live continuation.

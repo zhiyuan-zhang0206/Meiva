@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Mapping
-from contextlib import AbstractContextManager, ExitStack
-from dataclasses import dataclass, replace
+from collections.abc import AsyncGenerator, Mapping
+from dataclasses import dataclass
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
@@ -11,17 +10,10 @@ from agent.checkpoint import AgentGraph, flush_checkpoint
 from agent.runtime.native_contract import (
     NativeCompletion,
     NativeObservation,
-    NativeResume,
     NativeStopAuthority,
     StallTiming,
 )
 from base.agents.context import MeivaContext
-from base.agents.history.delta_read_compat import (
-    retained_reconstruction,
-    seed_checkpoint_messages,
-    seed_latest_checkpoint_messages,
-)
-from base.api_contracts.agent_contract import ReconstructionScope
 from base.lm.harness import BackgroundWork
 from base.native_process.runtime_incarnation import (
     NATIVE_CHECKPOINT_CHANNEL,
@@ -37,28 +29,11 @@ def restart_resumes_turn(result: Mapping[str, object]) -> bool:
     return bool(result["restart_requested"]) and not bool(result["halted"])
 
 
-type NativeReadScope = ReconstructionScope[BaseCheckpointSaver[str]]
-type OpenNativeReadScope = Callable[[str], AbstractContextManager[NativeReadScope | None]]
-
-
 @dataclass(frozen=True)
 class TurnCheckpoints:
     saver: BaseCheckpointSaver[str]
     graph: AgentGraph
     hooks: NativeGraphHooks
-    reconstruction: NativeReadScope | None = None
-    open_read_scope: OpenNativeReadScope | None = None
-
-    def bind(self, scope: NativeReadScope | None) -> TurnCheckpoints:
-        if scope is None:
-            return self
-        reader = scope.reader()
-        return replace(
-            self,
-            saver=reader,
-            graph=self.graph.copy({"checkpointer": reader}),
-            reconstruction=scope,
-        )
 
     def session(
         self,
@@ -93,10 +68,8 @@ class MeivaRuntimeSession:
         self._ctx = ctx
         self._timing = timing
         self._stops = stops
-        self._resources = ExitStack()
         self._opened = False
         self._closed = False
-        self._retained: NativeResume | None = None
         self._reader = False
         self._submission: _Submission | None = None
         self._next_submission = asyncio.Event()
@@ -107,23 +80,9 @@ class MeivaRuntimeSession:
     async def start(self) -> None:
         self._open()
 
-    async def resume(self, state: NativeResume) -> None:
-        self._open()
-        seed_checkpoint_messages(
-            self._checkpoints.reconstruction, state.checkpoint_id, state.messages
-        )
-
     def _open(self) -> None:
         if self._closed or self._opened:
             raise RuntimeError("Native session can only be opened once")
-        opener = self._checkpoints.open_read_scope
-        if opener is not None:
-            try:
-                scope = self._resources.enter_context(opener(str(self._agent_id)))
-                self._checkpoints = self._checkpoints.bind(scope)
-            except BaseException:
-                self._resources.close()
-                raise
         self._opened = True
 
     async def submit(self, sequence: int) -> NativeObservation | None:
@@ -219,7 +178,7 @@ class MeivaRuntimeSession:
         if callable(result):
             completion = await result(planned_stop=planned_stop)
         else:
-            await self._flush(result)
+            await self._flush()
             restart = bool(result["restart_requested"])
             completion = NativeCompletion(
                 lifecycle_requested=bool(result["exit_requested"]) or restart,
@@ -229,11 +188,10 @@ class MeivaRuntimeSession:
         submission.completion = completion
         return completion
 
-    async def _flush(self, result: dict[str, object]) -> None:
+    async def _flush(self) -> None:
         await flush_checkpoint(
             self._checkpoints.saver, self._agent_id, incarnation=self._ctx.original_incarnation
         )
-        seed_latest_checkpoint_messages(self._checkpoints.reconstruction, result.get("messages"))
 
     def interrupt(self, request: StopRequest) -> bool:
         turn = self._ctx.native_turn
@@ -242,13 +200,9 @@ class MeivaRuntimeSession:
     def background_work(self) -> BackgroundWork:
         return BackgroundWork()
 
-    async def close(self) -> NativeResume | None:
+    async def close(self) -> None:
         if self._closed:
-            return self._retained
+            return
         if self._reader:
             raise RuntimeError("close requires the Native update reader to have unwound")
         self._closed = True
-        retained = retained_reconstruction(self._checkpoints.reconstruction)
-        self._retained = NativeResume(*retained) if retained is not None else None
-        self._resources.close()
-        return self._retained

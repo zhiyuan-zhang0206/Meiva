@@ -115,10 +115,6 @@ async def _host(tmp_path: Path) -> tuple[HostLocalWrites, HostTurnExecutor, Loca
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("o:f"),
-        {},
-        0,
-        {},
-        {},
         sender_lookup=lambda sender: ("Peer" if sender == PEER else None, None),
     )
     return writes, turns, routes

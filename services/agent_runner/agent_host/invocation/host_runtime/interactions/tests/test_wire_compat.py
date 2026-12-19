@@ -207,18 +207,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             "VALUES (42, '4.0', 'prefix', 'Imported assistant reply', ?)",
             (_NOW.isoformat(),),
         )
-        _ = conn.execute(
-            "CREATE TABLE IF NOT EXISTS legacy_offline_facts ("
-            "source_table TEXT, source_key TEXT, source_sha256 TEXT, source_json TEXT)"
-        )
-        _ = conn.execute(
-            "INSERT INTO legacy_offline_facts VALUES ('agent_runtime_events', '[1,1]', 'sha', ?)",
-            ('{"source_key":"hist-in-1","kind":"input"}',),
-        )
-        _ = conn.execute(
-            "INSERT INTO legacy_offline_facts VALUES ('agent_runtime_events', '[1,2]', 'sha', ?)",
-            ('{"source_key":"hist-code-1","kind":"agent_code"}',),
-        )
 
     # Inter-agent inbound message is quotable as user
     assert (
@@ -295,7 +283,7 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
         is False
     )
 
-    # Imported history items (agent_publications + legacy_offline_facts) are admitted with role match
+    # Published history items are admitted as assistant publications
     assert (
         await valid_host_quote(
             writes,
@@ -321,27 +309,7 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
             writes,
             _OPERATOR,
             AGENT,
-            HostChatQuote(source_item_id="hist-in-1", role="user", text="Old user prompt"),
-            _authorize,
-        )
-        is True
-    )
-    assert (
-        await valid_host_quote(
-            writes,
-            _OPERATOR,
-            AGENT,
-            HostChatQuote(source_item_id="hist-code-1", role="assistant", text="Old code"),
-            _authorize,
-        )
-        is True
-    )
-    assert (
-        await valid_host_quote(
-            writes,
-            _OPERATOR,
-            AGENT,
-            HostChatQuote(source_item_id="hist-in-1", role="assistant", text="Wrong role"),
+            HostChatQuote(source_item_id="4.0", role="user", text="Wrong role"),
             _authorize,
         )
         is False
