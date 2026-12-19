@@ -224,16 +224,3 @@ def delete_subscription(conn: sqlite3.Connection, subscription_id: str) -> bool:
         (subscription_id,),
     )
     return cursor.rowcount > 0
-
-
-def advance_subscription_cursor(
-    conn: sqlite3.Connection, subscription_id: str, cursor_val: int
-) -> None:
-    _ = conn.execute(
-        """
-        UPDATE mcp_event_subscriptions
-        SET last_cursor = MAX(last_cursor, ?)
-        WHERE id = ?
-        """,
-        (cursor_val, subscription_id),
-    )

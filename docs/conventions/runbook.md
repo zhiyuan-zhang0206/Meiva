@@ -265,7 +265,10 @@ restore `bin/*_entry.py` and the derived host plist (`state/deploy-runs/<previou
 from that release, reload each unit with `launchctl bootout` and `bootstrap`, and restart the host
 process (a failed update can leave the old host quiesced). A schema-changing release needs
 the matching database copy taken before the update; see
-[disaster recovery](data/disaster-recovery.md).
+[disaster recovery](data/disaster-recovery.md). When going back to a release from before the
+attached-home bridge pairing change, also put back the bridge LaunchAgent plist saved before the
+update: the current plist passes `--binding-id` and `--pairing-file`, which older bridge CLIs
+reject.
 
 **Do not re-prepare a SHA that is already running on any selected host.** The
 prepare step replaces that release directory in place. Resolve a failed host before

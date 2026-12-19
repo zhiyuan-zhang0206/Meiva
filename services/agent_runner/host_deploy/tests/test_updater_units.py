@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import plistlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ _BridgeStartup = Literal[
     "app-restart",
     "print-error",
     "print-incomplete",
+    "print-error-all",
 ]
 _ENTRY_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
 
@@ -64,6 +66,7 @@ class _Launchd:
         self.pids: dict[str, int | None] = {f"gui/501/{_HOST}": 100}
         self.bridge_releases: dict[int, Path] = {}
         self.next_print: tuple[int, str] | None = None
+        self.unknown_prints = 0
         self.inconclusive_samples = 0
         self.initial_bridge_pids = {
             f"gui/501/{label}": index for index, label in enumerate(_BRIDGES, start=101)
@@ -76,6 +79,10 @@ class _Launchd:
     ) -> tuple[int, str]:
         self.calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
+            if self.unknown_prints:
+                self.unknown_prints -= 1
+                self.inconclusive_samples += 1
+                return 1, "Transient launchctl failure"
             if self.next_print is not None:
                 sample, self.next_print = self.next_print, None
                 self.inconclusive_samples += 1
@@ -113,6 +120,8 @@ class _Launchd:
             self.next_print = (1, "Transient launchctl failure")
         if self.bridge_startup == "print-incomplete":
             self.next_print = (0, "state = running")
+        if self.bridge_startup == "print-error-all":
+            self.unknown_prints = 3
         if self.bridge_startup in ("app-exit", "app-disappears", "app-restart"):
             for target in self.initial_bridge_pids:
                 pid = self.pids[target]
@@ -317,3 +326,14 @@ def test_bridge_acceptance_retries_an_unknown_pid_sample(
     _, _, launchd, result = _activate(tmp_path, healthy=True, bridge_startup=bridge_startup)
     assert result.status == "active"
     assert launchd.inconclusive_samples == len(_BRIDGES)
+
+
+def test_bridge_acceptance_logs_when_every_pid_recheck_sample_is_unknown(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        _, _, launchd, result = _activate(tmp_path, healthy=True, bridge_startup="print-error-all")
+    assert result.status == "active"
+    assert launchd.inconclusive_samples == 3 * len(_BRIDGES)
+    for label in _BRIDGES:
+        assert f"Could not recheck the startup PID of bridge {label}" in caplog.messages

@@ -13,11 +13,6 @@ PublicationMode = Literal["naive", "prefix"]
 _KEY_BYTES: Final = 32
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_PUBLICATION_ID: Final = 2**63 - 1
-_INSERT: Final = (
-    "INSERT INTO agent_publications "
-    "(id, source_key, runtime_source_key, mode, content, suggestions, created_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?)"
-)
 _INSERT_AUTO: Final = (
     "INSERT INTO agent_publications "
     "(source_key, runtime_source_key, mode, content, suggestions, created_at) "

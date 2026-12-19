@@ -68,7 +68,9 @@ _log = logging.getLogger(__name__)
 
 DiffFn = Callable[..., tuple[str, ...] | None]
 
+# Bounds the wait before the first bridge PID recheck; two 0.25s retry samples follow.
 _BRIDGE_PID_RECHECK_S = 1.0
+
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
 

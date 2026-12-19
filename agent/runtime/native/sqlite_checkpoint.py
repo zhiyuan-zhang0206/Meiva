@@ -103,18 +103,6 @@ class CheckpointBlobRow(NamedTuple):
     blob: bytes | None
 
 
-class CheckpointWriteRow(NamedTuple):
-    thread_id: str
-    checkpoint_ns: str
-    checkpoint_id: str
-    task_id: str
-    task_path: str
-    idx: int
-    channel: str
-    type: str | None
-    blob: bytes
-
-
 class InvalidNativeCheckpointError(ValueError):
     def __init__(self, table: str, key: tuple[object, ...], detail: str) -> None:
         self.table = table

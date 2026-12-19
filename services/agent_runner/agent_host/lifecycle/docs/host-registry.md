@@ -121,6 +121,9 @@ The repository has no rollback; an operator who puts an older release back by ha
   carries the roster, it reads the legacy files, which hold every Agent from before the import.
   Births made since the import exist only in host.db, and no tool renders them back; a
   `host.json` without a roster cannot start such a release.
+- **A release from before the unsigned Agent number table:** it cannot read the unsigned
+  `legacy_aliases` list in `host.db`; restore `host.db` from the operator's copy taken before the
+  update.
 - **Forward again:** start the new release. The import merges a changed `host.json` roster;
   the managed-births file and `state/births/` an older release wrote are no longer read.
 
