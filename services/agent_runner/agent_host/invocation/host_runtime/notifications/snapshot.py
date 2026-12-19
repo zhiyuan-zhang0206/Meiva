@@ -47,6 +47,12 @@ _log = logging.getLogger(__name__)
 type RemoteSnapshotReader = Callable[[], Awaitable[Sequence[NotificationSnapshot]]]
 
 
+@dataclass(slots=True)
+class _SnapshotFlight:
+    lock: Lock = field(default_factory=Lock)
+    waiter: asyncio.Future[NotificationSnapshot] | None = None
+
+
 def _local_scope(state: AuthorityState) -> None:
     if not state.writable:
         raise NotCurrentHostError("Notifications require the Agent's writable local host")
@@ -83,8 +89,39 @@ class HostNotifications:
         default_factory=dict[UUID, tuple[int, str]], init=False
     )
     _cache_lock: Lock = field(default_factory=Lock, init=False)
+    _flight: _SnapshotFlight = field(default_factory=_SnapshotFlight, init=False, repr=False)
 
     async def snapshot(self) -> NotificationSnapshot:
+        """The merged snapshot; concurrent readers share one local-plus-peer computation."""
+        flight = self._flight
+        loop = asyncio.get_running_loop()
+        leader = False
+        with flight.lock:
+            waiter = flight.waiter
+            if waiter is None or waiter.done() or waiter.get_loop() is not loop:
+                waiter = loop.create_future()
+                flight.waiter = waiter
+                leader = True
+        if not leader:
+            return await asyncio.shield(waiter)
+        try:
+            result = await self._compute_snapshot()
+        except BaseException as error:
+            with flight.lock:
+                if flight.waiter is waiter:
+                    flight.waiter = None
+                if not waiter.done():
+                    waiter.set_exception(error)
+                    _ = waiter.exception()
+            raise
+        with flight.lock:
+            if flight.waiter is waiter:
+                flight.waiter = None
+            if not waiter.done():
+                waiter.set_result(result)
+        return result
+
+    async def _compute_snapshot(self) -> NotificationSnapshot:
         local = await self.local_snapshot()
         remote = self.remote_snapshots
         if remote is None:
@@ -187,9 +224,20 @@ class HostNotifications:
 def merge_snapshots(
     local: NotificationSnapshot, peers: Sequence[NotificationSnapshot]
 ) -> NotificationSnapshot:
-    """Merge peer snapshots after the local one; the first snapshot owning a tag wins."""
+    """Merge peer snapshots after the local one; the first snapshot owning a tag wins.
+
+    Peers reach this function in stable node order, so a tag conflict resolves to the local
+    host first and then the first node in sorted node order; the conflict is logged.
+    """
     merged: dict[str, Notification] = {}
     for snapshot in (local, *peers):
         for item in snapshot.notifications:
-            _ = merged.setdefault(item.tag, item)
+            previous = merged.get(item.tag)
+            if previous is None:
+                merged[item.tag] = item
+            elif previous != item:
+                _log.warning(
+                    "Notification tag %s conflicts across snapshots; keeping the earlier one",
+                    item.tag,
+                )
     return NotificationSnapshot(notifications=tuple(merged[tag] for tag in sorted(merged)))

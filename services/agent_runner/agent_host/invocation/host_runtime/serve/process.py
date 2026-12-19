@@ -2,7 +2,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import AsyncExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
@@ -12,8 +12,10 @@ from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import StepsUpdated, TimelineHead
+from base.api_contracts.notification import NotificationSnapshot
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
+from base.daemon.schedules.builtin_schedules import BuiltinSchedule
 from base.paths import repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
@@ -109,6 +111,50 @@ async def _warm_rosters(routes: LocalRoutes, relay: UserRelay) -> None:
         await relay.warm()
     except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
         _log.warning("Roster warm-up stopped: %s", type(error).__name__)
+
+
+@dataclass(slots=True)
+class _NotificationRelayLink:
+    relay: UserRelay | None = None
+
+    async def read(self) -> tuple[NotificationSnapshot, ...]:
+        relay = self.relay
+        return () if relay is None else (await relay.peer_notifications()).snapshots
+
+
+def _host_notifications(
+    writes: HostLocalWrites,
+    provider_roster: dict[UUID, Harness],
+    displays: Callable[[UUID], bool],
+    birth_labels: Callable[[UUID], str | None],
+    alias_for: Callable[[UUID], int | None],
+    projection: ProjectionReader,
+) -> tuple[HostNotifications, _NotificationRelayLink]:
+    link = _NotificationRelayLink()
+    notifications = HostNotifications(
+        writes,
+        lambda: tuple(provider_roster),
+        displays,
+        birth_labels,
+        alias_for,
+        projection,
+        remote_snapshots=link.read,
+    )
+    return notifications, link
+
+
+async def _reconcile_builtins(
+    process: HostProcess, writes: HostLocalWrites
+) -> tuple[BuiltinSchedule, ...]:
+    builtins = await asyncio.to_thread(release_builtins, process.schedules)
+    await asyncio.to_thread(
+        reconcile_builtins_at_start,
+        writes,
+        builtins,
+        timezone=process.system_timezone if isinstance(process.system_timezone, str) else None,
+        now=process.clock.now(),
+    )
+    return builtins
 
 
 def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) -> CliTurnObserver:
@@ -522,14 +568,7 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
-        builtins = await asyncio.to_thread(release_builtins, process.schedules)
-        await asyncio.to_thread(
-            reconcile_builtins_at_start,
-            writes,
-            builtins,
-            timezone=process.system_timezone if isinstance(process.system_timezone, str) else None,
-            now=process.clock.now(),
-        )
+        builtins = await _reconcile_builtins(process, writes)
         engine = HostScheduleEngine(
             HostScheduleDatabases(writes, lambda: tuple(active)),
             HostScheduleSink(writes, delivery),
@@ -537,12 +576,13 @@ async def _run_live_services(
             process.clock.now,
             register_process=sdk.register_schedule_process,
         )
-        b = process.browser
         mcp_bridge, mcp_router = build_external_mcp_router(
             state_dir=home / "state",
             local_node=config.node,
             darwin=process.darwin,
-            gateway_token_digest=b.token_digest if b else process.local_token_digest,
+            gateway_token_digest=(
+                process.browser.token_digest if process.browser else process.local_token_digest
+            ),
             clock=process.clock.now,
             allocate_uuid=partial(fresh_agent, process.clock),
             mint_secret=attached_inbox.hub.mint_secret or (lambda: str(fresh_agent(process.clock))),
@@ -593,6 +633,14 @@ async def _run_live_services(
         _bind_client_services(attached_inbox, provisioned, mcp_bridge, sender_lookup, watch)
         _ = tasks.create_task(attached_inbox.watch_records(stop))
         displays = birth_displays(config.agents, usage.births)
+        notifications, notifications_link = _host_notifications(
+            writes,
+            provider_roster,
+            displays,
+            mcp_bridge.labels.birth,
+            lambda agent: agent_alias(agent, provisioned.aliases, usage.births),
+            harness.projection,
+        )
         local_routes = LocalRoutes(
             writes,
             delivery_service,
@@ -621,16 +669,8 @@ async def _run_live_services(
             attached_run_status=attached_status.read_current,
             user_access=mcp_bridge.user,
             attention_focus=usage.activity.record_focus,
-            notifications=HostNotifications(
-                writes,
-                lambda: tuple(provider_roster),
-                displays,
-                mcp_bridge.labels.birth,
-                lambda agent: agent_alias(agent, provisioned.aliases, usage.births),
-                harness.projection,
-            ),
+            notifications=notifications,
         )
-        lifecycle.timeline = local_routes.read_self_timeline
         user_activity = UserActivity(
             writes,
             provider_roster,
@@ -655,7 +695,10 @@ async def _run_live_services(
             directory=None if peer is None else peer.directory,
             now=process.clock.now,
             agent_rows=local_routes.read_agent_rows,
+            local_notifications=notifications.local_snapshot,
         )
+        notifications_link.relay = op_relay
+        lifecycle.timeline = local_routes.read_self_timeline
 
         sched_service, sched_peer = build_schedule_service(
             writes,

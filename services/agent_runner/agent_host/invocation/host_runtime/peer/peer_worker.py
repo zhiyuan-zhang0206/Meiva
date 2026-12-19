@@ -45,6 +45,7 @@ from .user_wire import (
     USER_AGENTS_PATH,
     USER_DIRECTORY_PATH,
     USER_LINEAGE_PATH,
+    USER_NOTIFICATIONS_PATH,
     USER_PEER_PATH,
     USER_ROSTER_PATH,
 )
@@ -204,6 +205,9 @@ async def serve_peer_worker(
         None
         if user is None
         else PeerRoute(USER_AGENTS_PATH, user.receive_agents, MAX_USER_REQUEST),
+        None
+        if user is None
+        else PeerRoute(USER_NOTIFICATIONS_PATH, user.receive_notifications, MAX_USER_REQUEST),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
         *_deploy_peer_routes(peer, home, route_clock, deploy_context, supervisor),

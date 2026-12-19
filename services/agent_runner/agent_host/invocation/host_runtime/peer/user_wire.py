@@ -15,6 +15,7 @@ from base.api_contracts.live_chat import (
 from base.api_contracts.live_chat import (
     LiveNodeID as NodeID,
 )
+from base.api_contracts.notification import Notification
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.api_contracts.web.user_capability import UserAction
 from base.cluster.authority.peer_contract.trust import canonical_json
@@ -24,6 +25,7 @@ USER_DIRECTORY_PATH = "/host-local/user-peer-directory"
 USER_ROSTER_PATH = "/host-local/user-peer-roster"
 USER_LINEAGE_PATH = "/host-local/user-peer-lineage"
 USER_AGENTS_PATH = "/host-local/user-peer-agents"
+USER_NOTIFICATIONS_PATH = "/host-local/user-peer-notifications"
 MAX_USER_REQUEST = 64 << 10
 MAX_USER_REPLY = 8 << 20
 
@@ -33,6 +35,7 @@ __all__ = [
     "USER_AGENTS_PATH",
     "USER_DIRECTORY_PATH",
     "USER_LINEAGE_PATH",
+    "USER_NOTIFICATIONS_PATH",
     "USER_PEER_PATH",
     "USER_ROSTER_PATH",
     "ActiveSchedule",
@@ -49,6 +52,8 @@ __all__ = [
     "PeerHostedAgent",
     "PeerLineageReply",
     "PeerLineageRequest",
+    "PeerNotificationsReply",
+    "PeerNotificationsRequest",
     "PeerRosterReply",
     "PeerUserRequest",
     "ReplyStatus",
@@ -62,6 +67,7 @@ __all__ = [
 
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type ReplyStatus = Literal[200, 400, 404, 409, 503]
+type HostID = NodeID
 
 
 class _Wire(BaseModel):
@@ -74,7 +80,7 @@ class _Wire(BaseModel):
 class PeerUserRequest(_Wire):
     """One user call from the node that serves the frontend to the node that hosts the Agent."""
 
-    ingress: NodeID
+    ingress: HostID
     agent: UUID7
     action: UserAction
     values: dict[str, JsonValue]
@@ -106,7 +112,7 @@ def _no_focus(value: RosterFocus | None) -> bool:
 
 
 class _PeerRosterRequest(_Wire):
-    ingress: NodeID
+    ingress: HostID
 
 
 class PeerDirectoryRequest(_PeerRosterRequest):
@@ -118,7 +124,7 @@ class PeerHostedAgent(_Wire):
 
 
 class PeerDirectoryReply(_Wire):
-    node: NodeID
+    node: HostID
     agents: tuple[PeerHostedAgent, ...]
 
 
@@ -127,12 +133,12 @@ class PeerDirectoryReply(_Wire):
 # (`PeerRosterReply`) cannot carry these: it lists only Agents shown in Chat and computes full
 # activity for each, while `ls` needs every Agent's identity and no activity.
 class PeerAgentsReply[Row](_Wire):
-    node: NodeID
+    node: HostID
     agents: tuple[Row, ...]
 
 
 class PeerRosterReply[Row](_Wire):
-    node: NodeID
+    node: HostID
     agents: tuple[Row, ...]
 
 
@@ -142,6 +148,15 @@ class PeerLineageRequest(_PeerRosterRequest):
 
 class PeerLineageReply(_Wire):
     parents: dict[UUID7, UUID7]
+
+
+class PeerNotificationsRequest(_PeerRosterRequest):
+    """One host's request for another known host's local notification snapshot."""
+
+
+class PeerNotificationsReply(_Wire):
+    node: HostID
+    notifications: tuple[Notification, ...]
 
 
 class ScopedUserCall(_Wire):
