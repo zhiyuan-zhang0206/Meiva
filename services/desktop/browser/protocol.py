@@ -1,11 +1,10 @@
 """Wire types for the browser-mcp line protocol (one JSON object per line).
 
-Three processes speak this protocol and used to each hand-write its shape in a
-docstring: the per-machine daemon (`mcp_daemon`, server), the per-agent bridge
-(`mcp_wrapper`, client), and the healthcheck probe (`healthchecks.browser_mcp`).
-These TypedDicts are its single definition so the three stay in lockstep — a
-producer that builds a malformed envelope is caught at construction rather than
-on the wire.
+The per-machine daemon (`mcp_daemon`, server), the per-agent bridge
+(`mcp_wrapper`, client), and the shared MCP daemon's in-process line client
+(`meiva/mcps/_browser.py`) speak this protocol. These TypedDicts are its single
+definition so they stay in lockstep — a producer that builds a malformed envelope
+is caught at construction rather than on the wire.
 
   Request:  {"id": 1, "method": "list_tools"}
             {"id": 2, "method": "call_tool", "tool": "click", "args": {...},

@@ -7,9 +7,9 @@ an unusable profile process. This module only observes those prerequisites; it
 never unlocks a Keychain, changes the login session, or touches Chrome data.
 
 While readiness is absent the daemon waits and logs the reason. The browser
-healthcheck reads the same prerequisites with a direct probe
-(``degraded_wait_reason``) to name the wait in its verdict; it records no
-state, and no probe relaunches the service. One wait is diagnosed as
+probe can read the same prerequisites with a direct probe
+(``degraded_wait_reason``) to name the wait; the daemon records no state, and no
+probe relaunches the service. One wait is diagnosed as
 unfixable in place: ``launchctl managername`` says whether the process chain
 runs inside the GUI login session ("Aqua") or outside it ("Background" — an
 agent or SSH chain, or a respawn from one), where no amount of waiting makes
@@ -242,9 +242,7 @@ def degraded_wait_reason() -> str | None:
     """
     try:
         outcome: StartupReadiness | Exception = probe_startup_readiness()
-    except (
-        Exception
-    ) as exc:  # Healthchecks must not turn an unknown readiness state into a crash loop.
+    except Exception as exc:  # An unknown readiness state must not turn into a crash loop.
         _log.exception("meiva-browser: startup readiness probe failed")
         outcome = exc
     return degraded_reason_from_outcome(outcome, macos=is_macos())

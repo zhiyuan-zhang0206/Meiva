@@ -1,7 +1,7 @@
 # MCP Daemon
 
 ## What it is
-MCP (Model Context Protocol) server manager. A single per-machine daemon process (`python -m services.entrypoints.mcp_daemon`, ops roster session **mcp-daemon**, watchdog-managed like browser-mcp) owns the lifecycle of all MCP server sessions on the host and serves every agent over one Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`).
+MCP (Model Context Protocol) server manager. A single per-machine daemon process (`python -m services.entrypoints.mcp_daemon`, built on `meiva/mcps/_daemon.py`) owns the lifecycle of all MCP server sessions on the host and serves every agent over one Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`).
 
 This replaced the previous design where each agent spawned its own ~12MB daemon child (15 agents = 15 processes). Sharing the process shares no state: **session isolation is per client connection** — each agent's connection gets its own session cache, and when a connection closes its MCP server subprocesses are released.
 
@@ -10,12 +10,11 @@ This replaced the previous design where each agent spawned its own ~12MB daemon 
 - **Per-connection session isolation**: sessions/stacks/locks are created inside `handle_connection`; agent A can never reach agent B's chrome/x sessions; connection close cleans up its MCP server children
 - **Server subprocess sharing** (`"shared"` spec, `meiva/mcps/_daemon.py`): a `.mcp.json` entry may declare `"shared": "browser"` (dial the browser-mcp service's line protocol directly — no stdio child at all, replacing the ~63MB per-agent `mcp_wrapper`) or `"shared": true` (one daemon-wide stdio child serves every connection, serialized per server, for stateless servers like x). Only `"shared": true` sessions live in the daemon-wide buckets (the `DaemonWide.shared` buckets `run_daemon` builds once and hands to every connection's `Scope`), released at daemon shutdown, not on connection close; `"shared": "browser"` sessions are per-connection — each agent connection keeps its own socket, so the browser-mcp service's page affinity isolates agents and no connection can corrupt another's request-id stream
 - **Remote (`url`) servers**: `connect_server` plans the transport from the entry (`meiva/mcps/_plan.py:plan_connect`) and routes a `url` entry to `connect_http` — Streamable HTTP (`streamable_http_client`), no child process. Static auth rides in `headers`; `"oauth": true` builds the OAuth 2.1 client (`meiva/mcps/_oauth.py`, browser flow) and stretches the connect envelope to 600 s (`OAUTH_FLOW_TIMEOUT_S`); failures close the local stack and fail fast, same discipline as stdio
-- **JSON-line protocol over Unix socket**: `{"id", "method": "list_tools"|"call_tool"|"ping", "params": {...}}` — `ping` is the lock-free liveness probe the watchdog healthcheck uses — result payloads keep camelCase (`inputSchema` / `isError` / `structuredContent`): SDK v2 field names are snake_case, re-serialized `by_alias=True`, so this agent-facing contract never changed with the SDK upgrade
+- **JSON-line protocol over Unix socket**: `{"id", "method": "list_tools"|"call_tool"|"ping", "params": {...}}` — `ping` is the lock-free liveness probe a starting daemon uses to detect a live occupant — result payloads keep camelCase (`inputSchema` / `isError` / `structuredContent`): SDK v2 field names are snake_case, re-serialized `by_alias=True`, so this agent-facing contract never changed with the SDK upgrade
 - **Transport-error retry**: discovery and connection selection may retry known transport failures with a finite budget before a tool starts (`meiva/mcps/_policy.py:retry_delay`: three tries, the wait doubling from 1 s and capped at 8 s). Once a tool starts, a lost reply is UNKNOWN and is not replayed. The SDK requires this daemon and never falls back to a local server.
 - **Daemon required**: an absent or stale shared socket fails the call; the SDK does not own local MCP subprocesses.
 
 ## Key Dependencies
-- `services/supervision/roster/spec.py` — ServiceSpec "mcp-daemon" (agent-runner capability, `requires_db=False`, healthcheck `services.supervision.healthchecks.mcp_daemon`)
 - [SDK Surface — meiva.* Tool Overview (Index)](../../meiva/docs/sdk-surface/sdk-surface.md) — `meiva.mcps` SDK connects to the shared socket
 - [MCP OAuth 2.1 Flow](../../docs/mcps/oauth.md) — OAuth 2.1 authorization-code + PKCE flow for remote servers
 
@@ -24,7 +23,6 @@ This replaced the previous design where each agent spawned its own ~12MB daemon 
 - `meiva/mcps/_daemon.py:run_daemon(socket_path, config)` — bind + serve; per-connection `handle_connection`. `config` is the frozen `meiva/mcps/_policy.py:DaemonConfig` that `main` reads from the process once (connect timeout, display availability, home, retry policy)
 - `meiva/mcps/_browser.py:connect_browser_direct(home, cdp_port)` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` path; no subprocess)
 - `meiva/mcps/_daemon.py:connect_http` — remote Streamable HTTP / OAuth connect (no child process)
-- `services/supervision/healthchecks/mcp_daemon.py` — 60s watchdog probe (ping) + `respawn_service` restart
 
 ## Notes
 - Session cache lives per connection for non-shared servers: two agents listing the same server each spawn their own MCP server child (isolation for stateful servers). `"shared"` servers opt into one child for everyone: `"browser"` (chrome — process-less direct dial to the browser-mcp service, keeping per-connection page affinity) or `true` (x — one daemon-wide stdio child, serialized; safe because that server keeps no per-connection state)

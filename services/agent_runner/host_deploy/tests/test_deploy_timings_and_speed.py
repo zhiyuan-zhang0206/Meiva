@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import plistlib
 import re
 import threading
 from collections.abc import Sequence
@@ -40,7 +41,7 @@ from services.agent_runner.host_deploy.launchd import (
     graceful_restart_launchd_service,
     reap_stale_deploy_plists,
 )
-from services.agent_runner.host_deploy.plist import deploy_plist_label
+from services.agent_runner.host_deploy.plist import deploy_plist_label, sidecar_plist_label
 from services.agent_runner.host_deploy.updater import run_transient_update
 
 # A legacy host.json roster: the deployer reads the active Agents from it before the import.
@@ -231,13 +232,21 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
     agents.mkdir(parents=True, exist_ok=True)
     plist = agents / "deploy.plist"
     _ = plist.write_bytes(b"<plist/>")
-    for label in (
-        "io.meiva.host.mini",
-        "io.meiva.web.mini",
-        "io.meiva.host.mini.sidecar.browser",
-        "io.meiva.host.mini.sidecar.browser-mcp",
-    ):
+    for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
         _ = (agents / f"{label}.plist").write_text("", encoding="utf-8")
+    browser_label = sidecar_plist_label("mini", "browser")
+    _ = (agents / f"{browser_label}.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "Label": browser_label,
+                "ProgramArguments": [
+                    "/usr/bin/browser-unit",
+                    "--machine-name",
+                    "mini",
+                ],
+            }
+        )
+    )
     cfg = home / "node.json"
     _ = cfg.write_text(_NODE_JSON, encoding="utf-8")
     return ActivateSpec(
@@ -485,17 +494,61 @@ def _launchctl_labels(calls: list[list[str]]) -> set[str]:
     return {arg for c in calls if c[0] == "launchctl" for arg in c if "io.meiva" in arg}
 
 
+def test_update_refuses_browser_plist_without_machine_name_before_any_restart(
+    tmp_path: Path,
+) -> None:
+    layout = _activate_env(tmp_path)
+    spec = _spec(tmp_path)
+    browser_label = sidecar_plist_label("mini", "browser")
+    browser_plist = Path(str(spec.launch_agents_dir)) / f"{browser_label}.plist"
+    _ = browser_plist.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": browser_label,
+                "ProgramArguments": [
+                    "/usr/bin/browser-unit",
+                    "--machine-name",
+                    "   ",
+                ],
+            }
+        )
+    )
+    calls: list[list[str]] = []
+    res = run_transient_update(
+        spec,
+        clock=lambda: _NOW,
+        monotonic=_Ticker(),
+        sleep=lambda _s: None,
+        run_subprocess=_launchd_run(calls, layout),
+        probe_health=lambda _u, _t: (True, "n" * 40),
+        probe_url=lambda _u, _t: True,
+        http_post=lambda _u, _b, _t, _s: (200, {"ready_at": _NOW.timestamp() + 1.5}),
+        diff_paths=lambda *_a, **_k: (),
+    )
+    doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
+    assert res.status == "failed" and doc is not None and doc["ok"] is False
+    assert str(browser_plist) in res.message and "--machine-name" in res.message
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
+    assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
+    assert doc["restarted_services"] == [] and doc["failed_service"] is None
+    assert not [
+        call
+        for call in calls
+        for arg in call
+        if "io.meiva.host.mini" in arg or "io.meiva.web.mini" in arg
+    ]
+
+
 def test_release_marker_only_change_restarts_every_release_service(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
     res, calls, doc, layout = _activate(tmp_path, changed=(".meiva-release.json",), posts=posts)
     assert res.status == "active"
-    assert doc["restarted_services"] == ["host", "web", "browser", "browser-mcp"]
+    assert doc["restarted_services"] == ["host", "web", "browser"]
     assert doc["changed_paths_count"] == 1
     for label in (
         "host.mini",
         "web.mini",
         "host.mini.sidecar.browser",
-        "host.mini.sidecar.browser-mcp",
     ):
         assert ["launchctl", "bootout", f"gui/501/io.meiva.{label}"] in calls
     assert posts[0][0] == "http://127.0.0.1:18281/host-local/quiesce"

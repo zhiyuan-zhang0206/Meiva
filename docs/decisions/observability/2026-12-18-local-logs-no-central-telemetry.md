@@ -86,5 +86,6 @@ host. Reading them took 0.9 to 3.4 s per host. The peer fan-out routes (`status-
     OpenTelemetry.
   - The harness CLIs still set their own OTel environment.
   - host_deploy still passes `--otlp-endpoint` to the desktop sidecars, which ignore it.
+    (Resolved by #10261: the desktop sidecar flag is retired and refused; no sender remains.)
 - The records under `observability/telemetry/` and `observability/events/` describe the deleted
   pipeline. They stay as history.

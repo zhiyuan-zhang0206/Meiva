@@ -185,8 +185,8 @@ infrastructure while per-agent model/runtime caches remain bounded.
 - **No database server to size** — every host (and each dev worktree) opens its own
   SQLite files in-process, so the data plane adds no daemon and no per-cluster
   memory tax that compounds with fleet size.
-- **Shared browser, not one Chrome per agent** — the `browser` /
-  `browser-mcp` services above own ONE headed Chrome + ONE
+- **Shared browser, not one Chrome per agent** — the `browser` service
+  above owns ONE headed Chrome + ONE
   `chrome-devtools-mcp` upstream, multiplexed to every agent over a Unix
   socket, instead of spawning a browser (and its CDP collector buffers) per
   agent that touches `meiva.mcps.chrome.*`.
@@ -213,6 +213,13 @@ staged and activated by the agent-host deployer; see
 [Updating a networked cluster](#updating-a-networked-cluster).
 `python -m scripts.host_ops.host_deploy status` prints a host's current and previous
 host and web releases.
+
+The installed `io.meiva.host.<node>.sidecar.browser` LaunchAgent plist must carry
+`--machine-name <node>` in its `ProgramArguments`. `host_deploy` refuses to
+prepare or activate a release when that installed plist lacks a non-blank
+`--machine-name`, naming the plist and the missing flag before restarting any
+service; add the flag to the installed plist first. The repository has no
+sidecar plist renderer yet.
 
 ### Updating a networked cluster
 

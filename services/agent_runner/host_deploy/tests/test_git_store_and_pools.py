@@ -5,6 +5,8 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
+
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import git_store, shared_pools
 from services.agent_runner.host_deploy.plist import (
@@ -182,12 +184,45 @@ def test_installed_service_discovery(tmp_path: Path) -> None:
     agents = tmp_path / "agents"
     agents.mkdir()
     label = sidecar_plist_label("n1", "browser")
-    (agents / f"{label}.plist").write_bytes(b"x")
+    (agents / f"{label}.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "Label": label,
+                "ProgramArguments": [
+                    "/usr/bin/browser-unit",
+                    "--machine-name",
+                    "n1",
+                ],
+            }
+        )
+    )
     (agents / "io.meiva.host.n1.plist").write_bytes(b"x")
     found = discover_installed_services(
         agents, "n1", host_label="io.meiva.host.n1", web_label="io.meiva.web.n1"
     )
     assert found == {"host": "io.meiva.host.n1", "browser": label}
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["/usr/bin/browser-unit"],
+        ["/usr/bin/browser-unit", "--machine-name", "   "],
+        ["/usr/bin/browser-unit", "--machine-name"],
+    ],
+)
+def test_installed_browser_plist_must_name_the_machine(tmp_path: Path, args: list[str]) -> None:
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    label = sidecar_plist_label("n1", "browser")
+    plist = agents / f"{label}.plist"
+    _ = plist.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": args}))
+    with pytest.raises(ValueError) as exc:
+        _ = discover_installed_services(
+            agents, "n1", host_label="io.meiva.host.n1", web_label="io.meiva.web.n1"
+        )
+    assert str(plist) in str(exc.value)
+    assert "--machine-name" in str(exc.value)
 
 
 def test_bridge_discovery_is_scoped_to_the_plist_launcher_and_home(tmp_path: Path) -> None:

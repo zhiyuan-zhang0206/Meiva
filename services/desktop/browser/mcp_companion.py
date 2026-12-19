@@ -1,9 +1,10 @@
-"""Optional in-unit Chrome MCP socket for the browser daemon.
+"""In-unit Chrome MCP socket child of the browser daemon.
 
-`browser --mcp-socket <path>` hosts the Chrome MCP Unix socket service inside the browser
-unit's lifecycle, so a machine runs one `browser` sidecar instead of `browser` plus
-`browser-mcp`. The MCP service runs as a child process of the browser daemon (its own asyncio
-loop and signal handlers stay untouched); the standalone `browser-mcp` entry keeps working.
+The `browser` unit always hosts `services.desktop.browser.mcp_daemon` as its child on the shared
+Chrome MCP Unix socket, so a machine runs one `browser` sidecar instead of `browser` plus
+`browser-mcp`. The MCP service runs as a child process (its own asyncio loop and signal handlers
+stay untouched); the browser keeper starts it, stops it with the unit, and exits non-zero when it
+dies so the supervisor restarts both.
 """
 
 from __future__ import annotations
@@ -17,6 +18,13 @@ from loguru import logger
 from .shutdown_budget import SHUTDOWN_CEILING_S
 
 MCP_MODULE = "services.desktop.browser.mcp_daemon"
+
+
+def _socket_log_value(argv: Sequence[str]) -> str:
+    for index, arg in enumerate(argv):
+        if arg == "--socket" and index + 1 < len(argv):
+            return argv[index + 1]
+    return " ".join(argv)
 
 
 def companion_argv(
@@ -47,7 +55,10 @@ class McpCompanion:
         self._proc: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
-        logger.info("meiva-browser: starting in-unit browser-mcp ({})", self._argv[-1])
+        logger.info(
+            "meiva-browser: starting in-unit browser-mcp (--socket {})",
+            _socket_log_value(self._argv),
+        )
         self._proc = subprocess.Popen(self._argv, stdin=subprocess.DEVNULL, close_fds=True)  # noqa: S603
 
     def exit_code(self) -> int | None:
