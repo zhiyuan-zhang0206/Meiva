@@ -31,7 +31,6 @@ from base.clock import Clock
 from base.lm.attach.files import image_dimensions_from_bytes
 from base.lm.harness import HarnessInput, HarnessQuotaExhaustedError, ImageBlock
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
-from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
 from base.lm.harness.session import BackgroundItem
@@ -233,7 +232,6 @@ class HostHarnessAdapter:
     ) -> HostTurnResult:
         inbound = request.inbound
         config = self._configs[inbound.receipt.agent]
-        _require_managed_subscription(config)
         resume, handoff_context, history = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))
@@ -786,11 +784,6 @@ def _host_input(
     if steps_context is not None:
         notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy))
     return HarnessInput.of(key, text_input((*opening, *notes), content), images)
-
-
-def _require_managed_subscription(config: HostHarnessConfig) -> None:
-    if config.managed_claude_credentials and not config.environ.get(OAUTH_TOKEN_ENV):
-        raise HostTurnNotSubmittedError("The authorized Claude subscription is unavailable")
 
 
 def _external_handoff_context(handoff: ExternalHarnessHandoff) -> str:

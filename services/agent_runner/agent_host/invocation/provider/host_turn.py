@@ -11,7 +11,8 @@ from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_env import MEIVA_HOME_ENV, NETWORK_PROXY_KEYS
+from base.host.credentials import HostCredentials
+from base.host.env.agent_env import MEIVA_HOME_ENV, NETWORK_PROXY_KEYS, WEB_CREDENTIAL_NAMES
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
@@ -59,7 +60,7 @@ from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/host-turn.md
 
-HOST_HARNESS_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
+HARNESS_LAUNCH_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
     {
         "HOME",
         "PATH",
@@ -70,20 +71,30 @@ HOST_HARNESS_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
         "LC_CTYPE",
         "TZ",
         "TMPDIR",
-        OAUTH_TOKEN_ENV,
     }
 )
-_MANAGED_CLAUDE_WORK_TOOLS = (
-    "Bash",
-    "Edit",
-    "Glob",
-    "Grep",
-    "NotebookEdit",
-    "Read",
-    "WebFetch",
-    "WebSearch",
-    "Write",
-)
+HOST_HARNESS_ENV_KEYS = HARNESS_LAUNCH_ENV_KEYS | WEB_CREDENTIAL_NAMES | {OAUTH_TOKEN_ENV}
+
+
+# meiva:note
+# The environment the host hands its harness CLI children: the closed allowlist from the host
+# process environment, HOME for the host user, plus the credential names those CLIs and their SDK
+# children need (the Claude Code subscription token and the web-search keys) read from the host
+# credentials file. Credentials never come from the host launch environment or plist.
+def build_harness_environment(
+    user_home: Path,
+    environ: Mapping[str, str],
+    credentials: HostCredentials,
+) -> dict[str, str]:
+    environment = {key: value for key, value in environ.items() if key in HARNESS_LAUNCH_ENV_KEYS}
+    environment["HOME"] = str(user_home)
+    for name in (OAUTH_TOKEN_ENV, *sorted(WEB_CREDENTIAL_NAMES)):
+        value = credentials.get(name)
+        if value is not None:
+            environment[name] = value
+    return environment
+
+
 type _Session = ClaudeSession | CodexSession | AgySession
 
 
@@ -98,7 +109,6 @@ class HostHarnessConfig:
     reasoning_effort: str | None = None
     tools: HostToolLaunch | None = None
     codex_workspace_tools: bool = False
-    managed_claude_credentials: bool = False
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
@@ -213,16 +223,15 @@ def open_host_claude_session(
     config: HostHarnessConfig, clock: SessionClock, *, fresh: str | None, live_reply: bool
 ) -> ClaudeSession:
     environ = _provider_environment(config)
-    bypass = config.harness_skip_permissions and not config.managed_claude_credentials
-    approve_work_tools = config.harness_skip_permissions and config.managed_claude_credentials
+    bypass = config.harness_skip_permissions
     settings = BridgeConfig(
         cwd=config.workspace,
-        auth=AuthConfig(managed_subscription=config.managed_claude_credentials),
+        auth=AuthConfig(),
         cli_path=resolve_harness_binary(str(config.executable), path_env=environ.get("PATH")),
         cron_timezone=cli_timezone(environ),
         reasoning_effort=config.reasoning_effort,
         permission_mode="bypassPermissions" if bypass else "default",
-        allowed_tools=_MANAGED_CLAUDE_WORK_TOOLS if approve_work_tools else (),
+        allowed_tools=(),
         new_session_id=fresh,
         local_mcp=None,
         system_prompt_append=provider_instructions(

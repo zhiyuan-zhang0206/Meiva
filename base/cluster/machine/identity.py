@@ -180,8 +180,7 @@ def validate_machine_name(value: str) -> str:
     if env:
         return env
     raise MachineNameMissing(
-        "machine name not set — `meiva init --machine-name <name>` records it for a new "
-        "home; for an initialized one set MEIVA_MACHINE_NAME in its `.env` (e.g. host-a / host-b)."
+        "host name not set — set `node` in the host's host.json (e.g. host-a / host-b)."
     )
 
 
@@ -202,10 +201,8 @@ def roles_from_flags(
     }
     if not caps:
         raise MachineRoleMissing(
-            "this host serves neither gateway nor agent-runner — set "
-            "MEIVA_MACHINE_SERVE_GATEWAY and/or MEIVA_MACHINE_SERVE_AGENT_RUNNER (or run "
-            "`meiva init --serve-gateway` / `--serve-agent-runner` on a new home; a single "
-            "box serves both gateway and agent-runner)."
+            "the legacy machine role flags MEIVA_MACHINE_SERVE_GATEWAY and "
+            "MEIVA_MACHINE_SERVE_AGENT_RUNNER are unset; the agent host uses host.json `node`."
         )
     return frozenset(caps)
 

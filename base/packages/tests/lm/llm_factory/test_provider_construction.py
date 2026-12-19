@@ -243,21 +243,18 @@ class TestProviderConstruction:
         assert str(m.openai_api_base) == "https://dashscope.aliyuncs.com/compatible-mode/v1"
         assert m.stream_usage is True
 
-    def test_qwen_honors_the_configured_base_url(self, *, model_catalog: ModelCatalog) -> None:
+    def test_qwen_uses_the_provider_base_url_constant(self, *, model_catalog: ModelCatalog) -> None:
         from base.lm.compat.openai_reasoning import ReasoningContentChatModel
 
-        workspace = "https://ws-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
         m = build_chat_model(
             "qwen3.8-max",
             catalog=model_catalog,
-            keys=ProviderKeys(
-                {"DASHSCOPE_API_KEY": "qwen-test-token", "MEIVA_DASHSCOPE_BASE_URL": workspace}
-            ),
+            keys=ProviderKeys({"DASHSCOPE_API_KEY": "qwen-test-token"}),
             llm_override="",
             overrides=model_overrides(),
         )
         assert isinstance(m, ReasoningContentChatModel)
-        assert str(m.openai_api_base) == workspace
+        assert str(m.openai_api_base) == "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
     def test_qwen_requests_stream_usage(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog

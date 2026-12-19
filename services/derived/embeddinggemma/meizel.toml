@@ -18,4 +18,4 @@ exports = ["contract.py", "daemon.py", "engine.py", "placement.py"]
 "placement.py" = "strict"
 
 [roots]
-"daemon.py" = { kinds = ["argv", "environ"], why = "process entry point of the managed EmbeddingGemma server: reads its command line once and the API key from its own process environment, then hands both to the app as values" }
+"daemon.py" = { kinds = ["argv", "pid"], why = "process entry point of the managed EmbeddingGemma server: reads its command line once and its effective UID for the credentials-file ownership check, then hands both to the app as values" }

@@ -26,6 +26,7 @@ __all__ = [
     "NETWORK_PROXY_KEYS",
     "SESSION_CREDENTIAL_KEYS",
     "TEMP_DIR_KEYS",
+    "WEB_CREDENTIAL_NAMES",
     "ModelOverrides",
     "built_from_values",
     "host_schedule_sdk_socket_from",
@@ -101,6 +102,12 @@ HOST_SCHEDULE_SDK_SOCKET_ENV = "MEIVA_HOST_SCHEDULE_SDK_SOCKET"
 CHROME_MCP_SOCKET_ENV = "MEIVA_CHROME_MCP_SOCKET"
 COMPUTER_MCP_SOCKET_ENV = "MEIVA_COMPUTER_MCP_SOCKET"
 
+# meiva:note
+# The web-search credentials the host hands to harness CLI and MH exec/SDK child environments
+# (the names `meiva.web` reads). Their values come from the host credentials file named by
+# `host.json`, never from the host launch environment.
+WEB_CREDENTIAL_NAMES = frozenset({"BRAVE_API_KEY", "DEEPSEEK_API_KEY", "JINA_API_KEY"})
+
 
 def host_sdk_socket_from(environ: Mapping[str, str]) -> str | None:
     return environ.get(HOST_SDK_SOCKET_ENV) or None
@@ -131,8 +138,9 @@ _SESSION_DELIVERY_KEYS = frozenset(
 # MEIVA_* keys including the cluster secret, the Cloudflare token, retired channel secrets and the
 # redis passwords, none of which any schedule job reads.
 #
-# Rule: a credential is read from the file that holds it, never carried in a child's environment.
-# A job that needs one reads its home's `.env`.
+# Rule: a credential this list names is read from the file that holds it, never carried in a
+# child's environment. (The host delivers only the names a child needs in its launch spec, such as
+# the web-search keys to harness/SDK children; the generic session child set stays credential-free.)
 #
 # `MEIVA_DB_URL` and `MEIVA_REDIS_URL` are deliberately NOT here: they also carry a password, but
 # they are the operator's psql/redis-cli channel for a live session, and stripping them would
@@ -161,6 +169,7 @@ def session_child_env_keys() -> frozenset[str]:
         | _TEMP_DIR_KEYS
         | NETWORK_PROXY_KEYS
         | _SESSION_DELIVERY_KEYS
+        | WEB_CREDENTIAL_NAMES
     )
 
 

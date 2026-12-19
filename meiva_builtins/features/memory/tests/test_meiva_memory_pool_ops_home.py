@@ -82,25 +82,29 @@ def test_machine_name_short_circuits_on_its_own_env_var() -> None:
     assert res.stdout.strip() == "testbox"
 
 
-def test_machine_name_reads_the_default_homes_env_file_when_meiva_home_is_unset(
+def test_machine_name_reads_the_default_homes_host_json_when_meiva_home_is_unset(
     tmp_path: Path,
 ) -> None:
     fake_home = tmp_path / "home"
-    (fake_home / ".meiva").mkdir(parents=True)
-    (fake_home / ".meiva" / ".env").write_text("OTHER=kept\nMEIVA_MACHINE_NAME=planted-runner\n")
+    host_home = fake_home / ".meiva"
+    host_home.mkdir(parents=True)
+    (host_home / "host.json").write_text('{"node": "planted-host"}\n')
+    (host_home / ".env").write_text("MEIVA_MACHINE_NAME=from-dotenv\n")
 
     res = _run("machine_name", {}, home=fake_home)
 
     assert res.returncode == 0, res.stderr
-    assert res.stdout.strip() == "planted-runner"
+    assert res.stdout.strip() == "planted-host"
 
 
 def test_machine_name_refuses_when_nothing_names_the_machine(tmp_path: Path) -> None:
     """A `machine_name` file older homes kept is not read, and there is no made-up
     fallback: the steward would push under `machine-unknown`."""
     fake_home = tmp_path / "home"
-    (fake_home / ".meiva").mkdir(parents=True)
-    (fake_home / ".meiva" / "machine_name").write_text("planted-runner\n")
+    host_home = fake_home / ".meiva"
+    host_home.mkdir(parents=True)
+    (host_home / "machine_name").write_text("planted-runner\n")
+    (host_home / ".env").write_text("MEIVA_MACHINE_NAME=planted-runner\n")
 
     res = _run("machine_name", {}, home=fake_home)
 

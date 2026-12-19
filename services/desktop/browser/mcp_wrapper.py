@@ -174,7 +174,7 @@ def direct_socket_path(
         return Path(explicit).expanduser()
     home: Path | None = Path(args.home).expanduser() if args.home is not None else None
     raw_host_sock = host_sdk_socket_from(env)
-    if home is None and raw_host_sock and not env.get("MEIVA_DB_URL"):
+    if home is None and raw_host_sock:
         if raw_home := env.get(MEIVA_HOME_ENV):
             home = Path(raw_home).expanduser()
         else:

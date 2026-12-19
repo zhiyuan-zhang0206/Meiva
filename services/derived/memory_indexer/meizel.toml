@@ -15,4 +15,4 @@ exports = ["backends", "chunking.py", "cli.py", "config.py", "daemon.py", "embed
 
 [roots]
 "recall_regression.py" = { kinds = ["argv"], why = "The operator script entry reads its command line (argv) once, as the process entry" }
-"daemon.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "random"], why = "Service process entry parses its explicit launch flags, reads its API keys from the process environment and the home it runs under before composing its resources; it reads the wall clock for its patrol schedule; it reads its own pid once to claim its pidfile; builds the random generator its embedding retry spreads its waits with" }
+"daemon.py" = { kinds = ["argv", "clock", "home", "pid", "random"], why = "Service process entry parses its explicit launch flags, reads its API keys from the credentials file named by --credentials-file and the home it runs under before composing its resources; it reads the wall clock for its patrol schedule; it reads its own pid once to claim its pidfile; builds the random generator its embedding retry spreads its waits with" }

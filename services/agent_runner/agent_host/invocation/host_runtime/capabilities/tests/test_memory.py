@@ -10,9 +10,11 @@ from pydantic import BaseModel
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.memory import (
     DEFAULT_MEMORY_SEARCH_URI,
     SemanticMemory,
+    embedding_locator,
     search_memory,
     semantic_memory,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.config import NodeConfig
 from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER
 from services.derived.memory_indexer.embeddings.embeddinggemma import (
     DIM,
@@ -77,19 +79,49 @@ def _semantic(transport: httpx.MockTransport) -> SemanticMemory:
 
 
 def test_no_embedding_configuration_disables_semantic_recall() -> None:
-    assert semantic_memory({}, None) is None
-    assert semantic_memory({"MEIVA_EMBEDDINGGEMMA_ENDPOINT": _ENDPOINT}, None) is None
-    assert semantic_memory(_env(MEIVA_EMBEDDINGGEMMA_REVISION="short"), None) is None
+    assert semantic_memory(None, locator=None) is None
+    assert embedding_locator({}) is None
+    assert embedding_locator({"MEIVA_EMBEDDINGGEMMA_ENDPOINT": _ENDPOINT}) is None
+    assert (
+        semantic_memory(
+            None, locator=embedding_locator(_env(MEIVA_EMBEDDINGGEMMA_REVISION="short"))
+        )
+        is None
+    )
 
 
-def test_service_address_prefers_config_then_environment_then_the_local_default() -> None:
-    assert semantic_memory(_env(), "http://h:1") == semantic_memory(_env(), "http://h:1")
-    configured = semantic_memory(_env(MEIVA_MEMORY_SEARCH_URI="http://env:2/"), "http://h:1")
+def test_service_address_prefers_config_then_the_local_default() -> None:
+    locator = embedding_locator(_env())
+    assert semantic_memory("http://h:1", locator=locator) == semantic_memory(
+        "http://h:1", locator=locator
+    )
+    configured = semantic_memory("http://h:1", locator=locator)
     assert configured is not None and configured.uri == "http://h:1"
-    from_env = semantic_memory(_env(MEIVA_MEMORY_SEARCH_URI="http://env:2/"), None)
-    assert from_env is not None and from_env.uri == "http://env:2"
-    default = semantic_memory(_env(), None)
+    default = semantic_memory(None, locator=locator)
     assert default is not None and default.uri == DEFAULT_MEMORY_SEARCH_URI
+
+
+def test_host_launch_environment_locator_and_host_json_uri_enable_semantic_recall(
+    tmp_path: Path,
+) -> None:
+    launch_env = _env(MEIVA_EMBEDDINGGEMMA_API_KEY="secret-fixture")
+    host = NodeConfig(
+        node="mini",
+        cluster="cluster",
+        agents=[],
+        port=18281,
+        local_token_file=tmp_path / "token",
+        memory_search_uri="http://127.0.0.1:19531/",
+    )
+    memory = semantic_memory(
+        host.memory_search_uri,
+        locator=embedding_locator(launch_env),
+        api_key="secret-fixture",
+    )
+    assert memory == SemanticMemory(
+        "http://127.0.0.1:19531",
+        EmbeddingGemmaConfig(_ENDPOINT, _MODEL, _REVISION, "secret-fixture"),
+    )
 
 
 async def test_semantic_hits_carry_passage_tags_and_score_inside_the_vault(tmp_path: Path) -> None:

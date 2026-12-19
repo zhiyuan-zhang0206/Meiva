@@ -120,6 +120,20 @@ def test_agent_commands_follow_the_harness_compact_capability(
     assert ("compact" in names) is has_compact
 
 
+def test_host_commands_ignore_a_home_dotenv(tmp_path: Path) -> None:
+    skill = _fake_skill(tmp_path / "skills" / "demo-skill")
+    loader = _skill_loader([skill])
+    (tmp_path / "commands").mkdir(parents=True, exist_ok=True)
+    _ = (tmp_path / "commands" / "custom.md").write_text(
+        "---\ndescription: Custom cmd\n---\nBody.\n", encoding="utf-8"
+    )
+    _ = (tmp_path / ".env").write_text("MEIVA_COMMANDS_ENABLED=false\n", encoding="utf-8")
+
+    items = list_host_commands(home=tmp_path, environ={}, load_skills=loader)
+
+    assert {"compact", "recap", "custom", "demo-skill"} <= {item.name for item in items}
+
+
 async def test_external_harness_prepare_input_expands_commands_and_skills(
     tmp_path: Path,
 ) -> None:

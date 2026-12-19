@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, suppress
@@ -18,7 +19,6 @@ from mcp import ClientSession, types
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineNameMissing
-from base.host.env.boot_actions import boot_process_environment
 from base.host.env.port_table import FIXED_PORTS
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
@@ -702,9 +702,9 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
     )
 
 
-def _boot_environment(home: Path | None) -> tuple[dict[str, str], Path]:
+def _launch_environment(home: Path | None) -> tuple[dict[str, str], Path]:
     resolved = meiva_home() if home is None else home.expanduser().resolve()
-    return boot_process_environment(resolved), resolved
+    return dict(os.environ), resolved
 
 
 def _safe_machine_name(machine: MachineFacts) -> str:
@@ -717,7 +717,7 @@ def _safe_machine_name(machine: MachineFacts) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
-    env, home = _boot_environment(args.home)
+    env, home = _launch_environment(args.home)
     launch = resolve_launch(name=args.machine_name)
     wiring = build_entry_wiring(
         env=env, image=image, home=home, launch=launch, cdp_port=args.cdp_port

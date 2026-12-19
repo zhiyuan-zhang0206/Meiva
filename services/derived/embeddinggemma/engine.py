@@ -97,9 +97,9 @@ def load_runtime(
         model_info = import_module("litert_lm.model_info")
     except ImportError as exc:
         raise RuntimeError(
-            "litert_lm is not importable: install litert-lm in the interpreter named by "
-            "MEIVA_EMBEDDINGGEMMA_PYTHON, or point MEIVA_EMBEDDINGGEMMA_LITERT_PATH at a "
-            f"directory holding it ({exc})"
+            "litert_lm is not importable: install litert-lm in the interpreter that runs the "
+            "EmbeddingGemma server (the sidecar plist's ProgramArguments[0]), or pass "
+            f"--litert-path at a directory holding it ({exc})"
         ) from exc
     overflow = object_of(
         getattr, object_of(getattr, embedding_engine, "InputOverflowStrategy"), "ERROR"

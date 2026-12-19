@@ -12,7 +12,8 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
-from base.config.environment_read import environment_field_reader
+from base.config.environment_read import field_defaults
+from base.host.credentials import CREDENTIAL_NAMES, WEB_CREDENTIAL_NAMES, HostCredentials
 from base.host.env.agent_env import ModelOverrides
 from base.host.env.agent_slices import (
     AgentKernel,
@@ -25,16 +26,14 @@ from base.host.env.agent_slices import (
     SkillRecall,
 )
 from base.host.env.config_lite_table import FIELD_DOMAINS, SENSITIVE_FIELDS
-from base.host.env.dotenv_boot import load_meiva_env
 from base.lm.catalog import ModelCatalog
-from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
 from services.agent_runner.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
 from services.meiva_harness.record import HARNESS_DB_FILENAME
 
-from ..config import AgentConfig, read_native_model_key, require_external_directory
+from ..config import AgentConfig, require_external_directory
 
 _UNAVAILABLE_SDK = ("files", "mcps", "schedules", "understand")
 _LEGACY_SDK = (
@@ -77,19 +76,6 @@ class _HostConfig(Protocol):
 
     @property
     def enable_sdk(self) -> bool: ...
-
-
-def managed_model_keys(config: _HostConfig, *, home: Path) -> dict[str, str | None]:
-    catalog = build_model_catalog(home=home)
-    models = {
-        entry.model
-        for entry in config.agents
-        if entry.activate
-        and entry.model is not None
-        and entry.native is not None
-        and entry.native.model_credentials_from_runner
-    }
-    return {model: _model_key_alias(model, catalog) for model in sorted(models)}
 
 
 def native_child_environment(
@@ -135,42 +121,35 @@ def _entry_slices(
 
 
 def _model_source(
-    entry: AgentConfig,
-    *,
     model: str,
     catalog: ModelCatalog,
-    home: Path,
-    runner_provider_environment: Mapping[str, str],
-) -> tuple[Path | None, str | None, str | None]:
+    credentials: HostCredentials,
+) -> tuple[str | None, str | None]:
     alias = _model_key_alias(model, catalog)
     if alias is None:
-        return None, None, f"native model {model} is not in the configured catalog"
-    native = entry.native
-    if native is None:
-        raise ValueError("Meiva harness requires its explicit native profile")
-    if native.key_file is not None:
-        try:
-            _ = read_native_model_key(native.key_file, home=home)
-        except (OSError, ValueError) as error:
-            return (
-                None,
-                None,
-                f"native model profile {model} is unavailable ({type(error).__name__})",
-            )
-        return native.key_file.resolve(strict=True), None, None
-    keys = ProviderKeys.read((alias,), environ=runner_provider_environment, env_file={})
-    if not keys.present(alias):
-        return None, None, f"missing model credential {alias} for {model}"
-    return None, keys.get(alias), None
+        return None, f"native model {model} is not in the configured catalog"
+    key = credentials.get(alias)
+    if not key:
+        return None, f"missing model credential {alias} for {model}"
+    return key, None
 
 
-def resolve_harness_environment(
-    environ: Mapping[str, str], *, node: str, timezone: str, home: Path
-) -> tuple[dict[str, str], Callable[[str, str], object]]:
-    """Resolve one host launch's child environment and default-settings reader."""
-    environment = native_child_environment(environ, node=node, timezone=timezone)
-    load_meiva_env(environment, home=Path(environment.get("MEIVA_HOME") or home))
-    return environment, environment_field_reader(environment)
+def _harness_provider_keys(credentials: HostCredentials) -> dict[str, str]:
+    excluded = {"CLAUDE_CODE_OAUTH_TOKEN"} | WEB_CREDENTIAL_NAMES
+    return {
+        name: value
+        for name, value in credentials.secrets.items()
+        if name in CREDENTIAL_NAMES and name not in excluded and value
+    }
+
+
+def code_default_reader() -> Callable[[str, str], object]:
+    defaults = field_defaults(FIELD_DOMAINS)
+
+    def read(_domain: str, name: str) -> object:
+        return defaults[name]
+
+    return read
 
 
 def meiva_harness_configs(
@@ -180,7 +159,7 @@ def meiva_harness_configs(
     executable: str,
     environ: Mapping[str, str],
     rng: random.Random,
-    runner_provider_environment: Mapping[str, str],
+    credentials: HostCredentials,
     timezone: str,
     darwin: bool,
 ) -> dict[UUID, MeivaHarnessConfig]:
@@ -188,9 +167,8 @@ def meiva_harness_configs(
     entries = [entry for entry in config.agents if entry.activate and entry.native is not None]
     if not entries:
         return {}
-    environment, read_default = resolve_harness_environment(
-        environ, node=config.node, timezone=timezone, home=home
-    )
+    environment = native_child_environment(environ, node=config.node, timezone=timezone)
+    read_default = code_default_reader()
     catalog = build_model_catalog(home=home)
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
@@ -212,13 +190,7 @@ def meiva_harness_configs(
             read_default=read_default,
         )
         workspace = require_external_directory(entry.workspace, home=home)
-        key_file, key, unavailable = _model_source(
-            entry,
-            model=model,
-            catalog=catalog,
-            home=home,
-            runner_provider_environment=runner_provider_environment,
-        )
+        key, unavailable = _model_source(model, catalog=catalog, credentials=credentials)
         configs[entry.agent] = MeivaHarnessConfig(
             agent=entry.agent,
             thread_id=native.thread_id,
@@ -231,9 +203,9 @@ def meiva_harness_configs(
             environment=dict(environment),
             settings=_resolved_settings(slices),
             model=model,
-            model_key_file=key_file,
             model_key=key,
             model_unavailable_reason=unavailable,
+            provider_keys=_harness_provider_keys(credentials),
             llm_override="",
             sdk_disable=disabled_sdk,
             birth_label=entry.birth_label(),
@@ -242,8 +214,7 @@ def meiva_harness_configs(
 
 
 __all__ = [
-    "managed_model_keys",
+    "code_default_reader",
     "meiva_harness_configs",
     "native_child_environment",
-    "resolve_harness_environment",
 ]

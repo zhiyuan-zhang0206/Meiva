@@ -21,8 +21,9 @@
 # The usage receipt boundary is loaded only by a configured billing path.
 #
 # The API key, the per-attempt timeout and the endpoint are values the caller passes in: the
-# service root reads `GEMINI_API_KEY` (prod injects it via `~/.meiva/.env`) and
-# `MEIVA_EMBED_TIMEOUT_SECONDS` once, and nothing in this module reads configuration.
+# memory-indexer root reads `GEMINI_API_KEY` from the host credentials file named by
+# `--credentials-file` and the timeout from `--embed-timeout` once, and nothing in this module
+# reads configuration.
 #
 # No module-level httpx client: AsyncClient belongs to its event loop, and this
 # module runs in the daemon, gateway and per-test loops. The sync path runs its
@@ -80,8 +81,8 @@ DIM = 3072
 # host / version / endpoint for an api-key client; this replicates that
 # wire call. `models/<id>` is the resource name the endpoint expects.
 ENDPOINT = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_ID}:batchEmbedContents"
-# Per-request timeout is configurable (MEIVA_EMBED_TIMEOUT_SECONDS, an earlier task
-# G8). The daemon derives its liveness ceiling from the full document-batch
+# Per-request timeout is configurable (`--embed-timeout`, an earlier task G8).
+# The daemon derives its liveness ceiling from the full document-batch
 # retry budget below, including Retry-After and jitter, so legitimate retries
 # do not trip the healthcheck. The retry policies are module constants (R2-D) —
 # two of them, split by call site, see `EMBED_POLICY` / `QUERY_EMBED_POLICY`.
@@ -135,9 +136,9 @@ def worst_case_batch_seconds(timeout_seconds: float, policy: Policy = EMBED_POLI
 def _api_key(api_key: str | None) -> str:
     if api_key is None:
         raise EmbeddingAPIError(
-            "GEMINI_API_KEY not set — add GEMINI_API_KEY=<key> to "
-            "`~/.meiva/.env`; takes effect after restarting the service "
-            "session to reload env."
+            "GEMINI_API_KEY not set — add GEMINI_API_KEY=<key> to the host credentials file "
+            "named by host.json `credentials_file`, pass that absolute path to the "
+            "memory-indexer sidecar with `--credentials-file`, and restart the sidecar"
         )
     return api_key
 

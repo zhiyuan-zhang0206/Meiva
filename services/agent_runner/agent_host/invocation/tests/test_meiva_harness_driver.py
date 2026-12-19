@@ -23,6 +23,7 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import read_transaction
+from base.host.credentials import NO_CREDENTIALS, HostCredentials
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.external.meiva_harness import MeivaHarnessDriver
@@ -114,14 +115,9 @@ def _host(home: Path) -> HostLocalWrites:
     return writes
 
 
-def _node_config(home: Path, *, runner: bool = False, key_file: Path | None = None) -> NodeConfig:
+def _node_config(home: Path) -> NodeConfig:
     workspace = home / "workspace"
     workspace.mkdir(exist_ok=True)
-    native = (
-        NativeConfig(thread_id=42, delivery="prefix", model_credentials_from_runner=True)
-        if runner
-        else NativeConfig(thread_id=42, delivery="prefix", key_file=key_file)
-    )
     return NodeConfig(
         node="mini",
         cluster=CLUSTER,
@@ -133,7 +129,7 @@ def _node_config(home: Path, *, runner: bool = False, key_file: Path | None = No
                 activate=True,
                 harness=Harness.MEIVA,
                 model=_MODEL,
-                native=native,
+                native=NativeConfig(thread_id=42, delivery="prefix"),
             )
         ],
         port=1,
@@ -144,15 +140,9 @@ def _node_config(home: Path, *, runner: bool = False, key_file: Path | None = No
 def _config(
     home: Path,
     *,
-    runner: bool = False,
+    credentials: HostCredentials | None = None,
     llm_override: str = _FAST,
-    runner_environment: dict[str, str] | None = None,
 ) -> MeivaHarnessConfig:
-    key_file = None
-    if not runner:
-        key_file = home / "model-key"
-        key_file.write_text("test-model-key", encoding="ascii")
-        key_file.chmod(0o600)
     environment = {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(home),
@@ -160,12 +150,16 @@ def _config(
         "TMPDIR": os.environ.get("TMPDIR", "/tmp"),  # noqa: S108
     }
     built = meiva_harness_configs(
-        _node_config(home, runner=runner, key_file=key_file),
+        _node_config(home),
         home=home.resolve(),
         executable=sys.executable,
         environ=environment,
         rng=seeded_rng(),
-        runner_provider_environment={} if runner_environment is None else runner_environment,
+        credentials=(
+            HostCredentials({"ANTHROPIC_API_KEY": "test-model-key"})
+            if credentials is None
+            else credentials
+        ),
         timezone="UTC",
         darwin=False,
     )[AGENT]
@@ -212,7 +206,7 @@ async def test_a_missing_model_key_fails_one_turn_naming_the_variable(
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    config = _config(home, runner=True, runner_environment={})
+    config = _config(home, credentials=NO_CREDENTIALS)
     assert (
         config.model_unavailable_reason
         == f"missing model credential ANTHROPIC_API_KEY for {_MODEL}"
@@ -232,6 +226,38 @@ async def test_a_missing_model_key_fails_one_turn_naming_the_variable(
     assert turns.read(AGENT, inbox_id) == failed
     assert await turns.run_next(AGENT) is None
     assert not config.database.exists()
+
+
+def test_meiva_harness_uses_host_credentials_not_a_home_dotenv(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    home.mkdir(exist_ok=True)
+    _ = (home / ".env").write_text("ANTHROPIC_API_KEY=dotenv-key\n", encoding="utf-8")
+
+    config = _config(
+        home,
+        credentials=HostCredentials(
+            {
+                "ANTHROPIC_API_KEY": "credentials-key",
+                "ANTHROPIC_WORKSPACE_ID": "ws-fixture",
+                "ANTHROPIC_CUSTOM_HEADERS": "x-fixture: enabled",
+                "GEMINI_API_KEY": "gemini-fixture",
+                "BRAVE_API_KEY": "brave-fixture",
+            }
+        ),
+    )
+
+    assert config.model_key == "credentials-key"
+    assert config.provider_keys == {
+        "ANTHROPIC_API_KEY": "credentials-key",
+        "ANTHROPIC_WORKSPACE_ID": "ws-fixture",
+        "ANTHROPIC_CUSTOM_HEADERS": "x-fixture: enabled",
+        "GEMINI_API_KEY": "gemini-fixture",
+    }
+    ignored = _config(home, credentials=NO_CREDENTIALS)
+    assert (
+        ignored.model_unavailable_reason
+        == f"missing model credential ANTHROPIC_API_KEY for {_MODEL}"
+    )
 
 
 async def _record_handoff(turns: HostTurnExecutor, writes: HostLocalWrites) -> int:

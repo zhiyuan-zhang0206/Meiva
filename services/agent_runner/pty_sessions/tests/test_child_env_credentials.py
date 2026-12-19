@@ -51,8 +51,8 @@ def test_child_env_applies_an_ordinary_overlay_entry() -> None:
 # meiva:note
 # The machine token is the one credential that must stay: a watcher's overlay carries the
 # launcher's runner projection only when the launcher has one, and a seat rebuilt from the launchd
-# side has none (`project_watcher_runner_env` returns `{}`). The carrier is this service's own
-# environment, so an empty projection must leave the token in place.
+# side has none. The carrier is this service's own environment, so an empty projection must leave
+# the token in place.
 def test_an_empty_watcher_projection_leaves_the_machine_token_in_place() -> None:
     base = {"MEIVA_API_TOKEN": "t" * 40, "MEIVA_HOME": "/home/u/.meiva"}
     env = child_env({}, base_environ=base)

@@ -29,6 +29,7 @@ def _deploy() -> LocalDeployConfig:
 def test_the_derived_host_plist_keeps_the_installed_unit_but_not_the_oauth_token(
     tmp_path: Path,
 ) -> None:
+    """The token comes from the host credentials file, so the derived plist must not carry it."""
     home, user_home = tmp_path / "host", tmp_path / "user"
     plist_path = f"{user_home}/Library/LaunchAgents/{_HOST}.plist"
     args = [
@@ -78,7 +79,6 @@ def test_host_preflight_reads_the_roster_without_loading_agent_settings(tmp_path
                         "activate": True,
                         "harness": "unknown-harness",
                         "reasoning_effort": "unknown-effort",
-                        "native": {"model_credentials_from_runner": True},
                     },
                 ],
                 "claude_balance_source": "old-settings",

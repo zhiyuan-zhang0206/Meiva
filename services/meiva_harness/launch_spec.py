@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.host.credentials import CREDENTIAL_NAMES
 
 
 class LaunchSpecError(ValueError):
@@ -33,6 +34,7 @@ class HarnessLaunchSpec(BaseModel):
     model: str = Field(min_length=1)
     model_key_file: Path | None = None
     model_unavailable_reason: str | None = None
+    provider_keys: dict[str, str] = Field(default_factory=dict[str, str])
     llm_override: str = ""
     host_sdk_socket: Path | None = None
     sdk_disable: tuple[str, ...] = ()
@@ -53,6 +55,8 @@ class HarnessLaunchSpec(BaseModel):
             raise ValueError(
                 "launch spec requires exactly one of model_key_file or model_unavailable_reason"
             )
+        if any(name not in CREDENTIAL_NAMES for name in self.provider_keys):
+            raise ValueError("launch spec provider_keys names an unknown credential")
         return self
 
 

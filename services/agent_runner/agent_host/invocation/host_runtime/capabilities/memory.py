@@ -34,11 +34,17 @@ _RAW_JSON = TypeAdapter(object)
 
 DEFAULT_MEMORY_SEARCH_URI = "http://127.0.0.1:19531"
 _PASSAGE_CHARS = 1200
-_ENDPOINT_ENV = "MEIVA_EMBEDDINGGEMMA_ENDPOINT"
-_MODEL_ENV = "MEIVA_EMBEDDINGGEMMA_MODEL"
-_REVISION_ENV = "MEIVA_EMBEDDINGGEMMA_REVISION"
-_API_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
-_URI_ENV = "MEIVA_MEMORY_SEARCH_URI"
+ENDPOINT_ENV = "MEIVA_EMBEDDINGGEMMA_ENDPOINT"
+MODEL_ENV = "MEIVA_EMBEDDINGGEMMA_MODEL"
+REVISION_ENV = "MEIVA_EMBEDDINGGEMMA_REVISION"
+API_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingLocator:
+    endpoint: str
+    model: str
+    revision: str
 
 
 @dataclass(frozen=True)
@@ -65,25 +71,36 @@ class _Hits(BaseModel):
 
 
 # meiva:note
-# The semantic recall target of this host, or None when the embedding server is not configured.
-# The service address is the configured one, else the environment's, else the local
-# default port; the embedding locator comes from the same `MEIVA_EMBEDDINGGEMMA_*` names the
-# indexer reads, so host and indexer agree on the vector space by construction.
-def semantic_memory(
-    environ: Mapping[str, str], configured_uri: str | None
-) -> SemanticMemory | None:
-    endpoint = environ.get(_ENDPOINT_ENV, "").strip()
-    model = environ.get(_MODEL_ENV, "").strip()
-    revision = environ.get(_REVISION_ENV, "").strip()
+# The embedding server locator the host launch spec carries, or None when any value is unset.
+# The host reads these values once at boot and passes them to `semantic_memory` explicitly.
+def embedding_locator(environ: Mapping[str, str]) -> EmbeddingLocator | None:
+    endpoint = environ.get(ENDPOINT_ENV, "").strip()
+    model = environ.get(MODEL_ENV, "").strip()
+    revision = environ.get(REVISION_ENV, "").strip()
     if not (endpoint and model and revision):
         return None
-    api_key = environ.get(_API_KEY_ENV, "").strip() or None
+    return EmbeddingLocator(endpoint, model, revision)
+
+
+# meiva:note
+# The semantic recall target of this host, or None when the embedding server is not configured.
+# The service address is the host bootstrap's `memory_search_uri` or the local default port;
+# the locator is explicit launch data and the bearer token comes from the host credentials file,
+# so host and indexer agree on the vector space by construction.
+def semantic_memory(
+    configured_uri: str | None,
+    *,
+    locator: EmbeddingLocator | None,
+    api_key: str | None = None,
+) -> SemanticMemory | None:
+    if locator is None:
+        return None
     try:
-        embedding = EmbeddingGemmaConfig(endpoint, model, revision, api_key)
+        embedding = EmbeddingGemmaConfig(locator.endpoint, locator.model, locator.revision, api_key)
     except ValueError as exc:
         _log.warning("Semantic memory search disabled: %s", exc)
         return None
-    uri = configured_uri or environ.get(_URI_ENV, "").strip() or DEFAULT_MEMORY_SEARCH_URI
+    uri = configured_uri or DEFAULT_MEMORY_SEARCH_URI
     return SemanticMemory(uri.rstrip("/"), embedding)
 
 

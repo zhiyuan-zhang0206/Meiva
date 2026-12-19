@@ -27,6 +27,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
+from base.host.credentials import HostCredentials
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -51,11 +52,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from .config import AgentConfig, NodeConfig, read_native_model_key, require_external_directory
+from .config import AgentConfig, NodeConfig, require_external_directory
 from .interactions.questions import HostQuestions
 from .peer.agent_label import shown_labels
 from .sdk.host_sdk import HostSDKServer
-from .serve.meiva_harness import resolve_harness_environment
+from .serve.meiva_harness import code_default_reader
 
 _log = logging.getLogger(__name__)
 _UNAVAILABLE_SDK = ("files", "mcps", "schedules", "understand")
@@ -252,38 +253,18 @@ def _model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
     )
 
 
-def managed_model_keys(config: NodeConfig, *, home: Path) -> dict[str, str | None]:
-    catalog = build_model_catalog(home=home)
-    models = {
-        entry.model
-        for entry in config.agents
-        if entry.activate
-        and entry.model is not None
-        and entry.native is not None
-        and entry.native.model_credentials_from_runner
-    }
-    return {model: _model_key_alias(model, catalog) for model in sorted(models)}
-
-
 def _bind_native_model(
     model: str,
     slices: AgentSlices,
     catalog: ModelCatalog,
-    key_file: Path | None,
-    home: Path,
-    runner_provider_environment: Mapping[str, str],
+    keys: ProviderKeys,
 ) -> BaseChatModel | NativeModelUnavailable:
     alias = _model_key_alias(model, catalog)
     if alias is None:
         return _unavailable(f"native model {model} is not in the configured catalog")
+    if not keys.present(alias):
+        return _unavailable(f"missing model credential {alias} for {model}")
     try:
-        keys = (
-            ProviderKeys.read((alias,), environ=runner_provider_environment, env_file={})
-            if key_file is None
-            else ProviderKeys({alias: read_native_model_key(key_file, home=home)})
-        )
-        if not keys.present(alias):
-            return _unavailable(f"missing model credential {alias} for {model}")
         llm, _ = build_chat_model_bound(
             model,
             overrides=slices.overrides,
@@ -293,7 +274,7 @@ def _bind_native_model(
             llm_override="",
         )
         return llm
-    except (OSError, ValueError) as error:
+    except ValueError as error:
         return _unavailable(f"native model profile {model} is unavailable ({type(error).__name__})")
 
 
@@ -307,6 +288,12 @@ def _unavailable(reason: str) -> NativeModelUnavailable:
 # name and the system timezone, which is the authority, as `TZ`. The host resolved the zone once; the
 # child does not guess one.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
+def native_child_environment(
+    environ: Mapping[str, str], *, node: str, timezone: str
+) -> dict[str, str]:
+    return {**environ, "MEIVA_MACHINE_NAME": node, "TZ": timezone}
+
+
 def _entry_slices(
     entry: AgentConfig,
     *,
@@ -336,25 +323,22 @@ def native_graphs(
     executable: str,
     environ: Mapping[str, str],
     rng: random.Random,
-    runner_provider_environment: Mapping[str, str],
+    credentials: HostCredentials,
     timezone: str,
 ) -> dict[UUID, NativeGraph]:
     entries = [entry for entry in config.agents if entry.activate and entry.native is not None]
     if not entries:
         return {}
+    environment = native_child_environment(environ, node=config.node, timezone=timezone)
     # meiva:note
-    # The defaults an agent's unpinned settings fall back to: this environment plus the home's
-    # `.env` it names, loaded into the same mapping the children are launched with.
-    environment, read_default = resolve_harness_environment(
-        environ, node=config.node, timezone=timezone, home=home
-    )
+    # The defaults an agent's unpinned settings fall back to are code defaults; no `.env` is
+    # loaded.
+    read_default = code_default_reader()
     catalog = build_model_catalog(home=home)
-    keys = ProviderKeys.read(
-        catalog.key_envs, environ=runner_provider_environment, env_file=environment
-    )
+    keys = ProviderKeys(credentials.secrets)
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
-    models: dict[tuple[str, str | None, Path | None], BaseChatModel | NativeModelUnavailable] = {}
+    models: dict[tuple[str, str | None], BaseChatModel | NativeModelUnavailable] = {}
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
         _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")
@@ -371,11 +355,9 @@ def native_graphs(
             read_default=read_default,
         )
         workspace = require_external_directory(entry.workspace, home=home)
-        model_profile = (model, entry.reasoning_effort, native.key_file)
+        model_profile = (model, entry.reasoning_effort)
         if model_profile not in models:
-            models[model_profile] = _bind_native_model(
-                model, slices, catalog, native.key_file, home, runner_provider_environment
-            )
+            models[model_profile] = _bind_native_model(model, slices, catalog, keys)
         graphs[entry.agent] = NativeGraph(
             native.thread_id,
             NativeHostPrompt(workspace, entry.birth_label(), _no_open_questions),

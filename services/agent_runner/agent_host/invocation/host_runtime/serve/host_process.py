@@ -6,11 +6,13 @@ from uuid import UUID
 
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.clock import Clock
+from base.host.credentials import NO_CREDENTIALS, HostCredentials
 from base.host.system.process_supervisor import ProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.browser_http.server import BrowserListenerConfig
 
 from ...external.meiva_harness_config import MeivaHarnessConfig
+from ..capabilities.memory import EmbeddingLocator
 from ..capabilities.schedule_engine import ScheduleLaunch
 from ..config import AgentConfig, NodeConfig
 
@@ -41,12 +43,12 @@ class HostProcess:
     pid: int
     meiva_harness: Mapping[UUID, MeivaHarnessConfig]
     read_nonce: Callable[[], str] | None = None
-    managed_claude_credentials: bool = False
     linked_files: LinkedFilePolicy | None = None
     browser: BrowserListenerConfig | None = None
     user_home: Path = field(kw_only=True)
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
-    input_environ: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
+    credentials: HostCredentials = NO_CREDENTIALS
+    embedding_locator: EmbeddingLocator | None = None
     native_fallbacks: NativeFallbacks | None = None
     supervisor: ProcessSupervisor = field(kw_only=True)

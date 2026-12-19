@@ -106,6 +106,9 @@ def test_build_schedule_environment_injects_node_machine_name(tmp_path: Path) ->
         {
             "PATH": "/usr/bin",
             "LANG": "en_US.UTF-8",
+            "BRAVE_API_KEY": "brave-fixture",
+            "JINA_API_KEY": "jina-fixture",
+            "DEEPSEEK_API_KEY": "deepseek-fixture",
             "MEIVA_MACHINE_NAME": "stale-host",
             "SECRET_TOKEN": "must-be-dropped",
         },
@@ -115,10 +118,156 @@ def test_build_schedule_environment_injects_node_machine_name(tmp_path: Path) ->
     assert env == {
         "PATH": "/usr/bin",
         "LANG": "en_US.UTF-8",
+        "BRAVE_API_KEY": "brave-fixture",
+        "JINA_API_KEY": "jina-fixture",
+        "DEEPSEEK_API_KEY": "deepseek-fixture",
         "HOME": str(home),
         "MEIVA_HOME": str(home),
         "MEIVA_MACHINE_NAME": "codex-user",
     }
+
+
+def test_build_harness_environment_takes_the_claude_token_only_from_host_credentials(
+    tmp_path: Path,
+) -> None:
+    from base.host.credentials import HostCredentials
+    from services.agent_runner.agent_host.invocation.provider.host_turn import (
+        build_harness_environment,
+    )
+
+    launch = {
+        "PATH": "/usr/bin",
+        "CLAUDE_CODE_OAUTH_TOKEN": "ambient-token",
+        "OPENAI_API_KEY": "ambient-key",
+        "HTTPS_PROXY": "https://proxy.example:8443",
+    }
+    environment = build_harness_environment(
+        tmp_path / "user",
+        launch,
+        HostCredentials({"CLAUDE_CODE_OAUTH_TOKEN": "file-token"}),
+    )
+    assert environment == {
+        "PATH": "/usr/bin",
+        "HTTPS_PROXY": "https://proxy.example:8443",
+        "HOME": str(tmp_path / "user"),
+        "CLAUDE_CODE_OAUTH_TOKEN": "file-token",
+    }
+    without_token = build_harness_environment(
+        tmp_path / "user",
+        launch,
+        HostCredentials({"OPENAI_API_KEY": "file-key"}),
+    )
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in without_token
+    assert "OPENAI_API_KEY" not in without_token
+
+
+def test_build_harness_environment_delivers_web_keys_only_from_host_credentials(
+    tmp_path: Path,
+) -> None:
+    from base.host.credentials import HostCredentials
+    from services.agent_runner.agent_host.invocation.provider.host_turn import (
+        build_harness_environment,
+    )
+
+    launch = {
+        "PATH": "/usr/bin",
+        "BRAVE_API_KEY": "ambient-brave",
+        "JINA_API_KEY": "ambient-jina",
+        "DEEPSEEK_API_KEY": "ambient-deepseek",
+        "OPENAI_API_KEY": "ambient-model-key",
+    }
+    credentials = HostCredentials(
+        {
+            "BRAVE_API_KEY": "brave-fixture",
+            "JINA_API_KEY": "jina-fixture",
+            "DEEPSEEK_API_KEY": "deepseek-fixture",
+            "OPENAI_API_KEY": "model-fixture",
+        }
+    )
+    environment = build_harness_environment(tmp_path / "user", launch, credentials)
+    assert {
+        key: environment[key] for key in ("BRAVE_API_KEY", "JINA_API_KEY", "DEEPSEEK_API_KEY")
+    } == {
+        "BRAVE_API_KEY": "brave-fixture",
+        "JINA_API_KEY": "jina-fixture",
+        "DEEPSEEK_API_KEY": "deepseek-fixture",
+    }
+    assert "OPENAI_API_KEY" not in environment
+    without_keys = build_harness_environment(tmp_path / "user", launch, HostCredentials({}))
+    assert not any(
+        key in without_keys for key in ("BRAVE_API_KEY", "JINA_API_KEY", "DEEPSEEK_API_KEY")
+    )
+
+
+def test_the_sdk_child_environment_gets_web_keys_from_the_host_credentials_file(
+    tmp_path: Path,
+) -> None:
+    import os
+
+    from base.host.credentials import read_host_credentials
+    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
+        build_schedule_environment,
+    )
+    from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
+        native_child_environment,
+    )
+    from services.agent_runner.agent_host.invocation.provider.host_turn import (
+        build_harness_environment,
+    )
+
+    home = tmp_path.resolve() / "home"
+    home.mkdir()
+    credentials_file = home / "credentials"
+    _ = credentials_file.write_text(
+        "BRAVE_API_KEY=brave-fixture\n"
+        "JINA_API_KEY=jina-fixture\n"
+        "DEEPSEEK_API_KEY=deepseek-fixture\n",
+        encoding="utf-8",
+    )
+    credentials_file.chmod(0o600)
+    credentials = read_host_credentials(home, Path("credentials"), uid=os.geteuid())
+    launch = {
+        "PATH": "/usr/bin:/bin",
+        "BRAVE_API_KEY": "ambient-brave",
+        "JINA_API_KEY": "ambient-jina",
+        "DEEPSEEK_API_KEY": "ambient-deepseek",
+    }
+    harness_env = build_harness_environment(tmp_path / "user", launch, credentials)
+    exec_env = native_child_environment(
+        build_schedule_environment(harness_env, home=home, node="mini"),
+        node="mini",
+        timezone="UTC",
+    )
+    for environment in (harness_env, exec_env):
+        assert {
+            name: environment[name]
+            for name in ("BRAVE_API_KEY", "JINA_API_KEY", "DEEPSEEK_API_KEY")
+        } == {
+            "BRAVE_API_KEY": "brave-fixture",
+            "JINA_API_KEY": "jina-fixture",
+            "DEEPSEEK_API_KEY": "deepseek-fixture",
+        }
+
+
+def test_host_json_credentials_file_is_a_relative_path(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    from services.agent_runner.agent_host.invocation.host_runtime.config import NodeConfig
+
+    def config(credentials_file: Path) -> NodeConfig:
+        return NodeConfig(
+            node="mini",
+            cluster=CLUSTER,
+            agents=[],
+            port=1,
+            local_token_file=tmp_path / "token",
+            credentials_file=credentials_file,
+        )
+
+    assert config(Path("secrets/credentials")).credentials_file == Path("secrets/credentials")
+    for bad in (Path("/absolute/credentials"), Path("../credentials"), Path()):
+        with pytest.raises(ValidationError, match="relative path within the host home"):
+            _ = config(bad)
 
 
 def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:

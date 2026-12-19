@@ -50,13 +50,30 @@ def test_each_kind_of_reader_is_counted() -> None:
         "boot = ConfigBoot()\n"
         "x = GeneralSettings.from_environment(env)\n"
         "y = Credentials.from_environment(env)\n"
+        'p = Path(home) / ".env"\n'
+        'q = Path(".env")\n'
+        'r = f"{home}/.env"\n'
+        's = open(home / ".env")\n'
     )
     assert dict(_lint.findings_in_source(source)) == {
         "base-config-import": 3,
         "dotenv-library": 1,
         "env-file-boot": 2,
+        "env-file-read": 4,
         "settings-from-environment": 1,
     }
+
+
+def test_path_methods_and_indirect_env_names_are_counted() -> None:
+    source = (
+        'p = Path(home).joinpath(".env")\n'
+        'q = Path(home).with_name(".env")\n'
+        'name = ".env"\n'
+        "r = home / name\n"
+        's = PurePosixPath(home, ".env")\n'
+        "t = join(home, name)\n"
+    )
+    assert dict(_lint.findings_in_source(source)) == {"env-file-read": 5}
 
 
 def test_the_package_itself_tests_and_plans_are_not_governed() -> None:

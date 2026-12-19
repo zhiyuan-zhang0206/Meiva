@@ -16,7 +16,7 @@ Current provider matrix:
 | `mimo-*`     | Xiaomi    | `ReasoningContentChatModel`| `MIMO_API_KEY`      | `https://api.xiaomimimo.com/v1`   |
 | `kimi-*`     | Moonshot  | `langchain-moonshot`        | `MOONSHOT_API_KEY`  | (default)                         |
 | `glm-*`      | Zhipu     | `ReasoningContentChatModel`| `GLM_API_KEY`       | `https://open.bigmodel.cn/api/paas/v4` |
-| `qwen*`      | Alibaba   | `ReasoningContentChatModel`| `DASHSCOPE_API_KEY` | `MEIVA_DASHSCOPE_BASE_URL` (default `https://dashscope.aliyuncs.com/compatible-mode/v1`) |
+| `qwen*`      | Alibaba   | `ReasoningContentChatModel`| `DASHSCOPE_API_KEY` | provider constant `DASHSCOPE_BASE_URL` |
 
 kimi uses `ChatMoonshot` (`langchain-moonshot`) and captures reasoning in
 `additional_kwargs["reasoning_content"]` (not canonical content blocks) — the
@@ -314,10 +314,8 @@ def _ensure_provider_key(
         if keys.present(env_var):
             return
         raise ValueError(
-            f"{effective_model} requires {env_var} which is not "
-            "configured on this unit — set it in the cluster .env "
-            "(gateway unit) or restart the runner daemon so its "
-            "bootstrap fetch delivers it"
+            f"{effective_model} requires {env_var} which is not configured on this unit — set "
+            "it in the host credentials file or the launch environment, then restart the service"
         )
     raise ValueError(
         f"no provider mapping for model {effective_model!r} — "

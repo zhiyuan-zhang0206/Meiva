@@ -32,6 +32,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
     index_legacy_aliases,
 )
 from base.cluster.authority.peer_contract.trust import AgentNumbering
+from base.host.credentials import relative_credentials_path
 from base.lm.effort import EFFORT_VOCAB
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.host_deploy import LocalDeployConfig
@@ -75,16 +76,8 @@ class RouteConfig(StrictJSON):
 
 class NativeConfig(StrictJSON):
     thread_id: InboxID
-    key_file: Path | None = None
-    model_credentials_from_runner: bool = False
     delivery: Literal["prefix"]
     label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
-
-    @model_validator(mode="after")
-    def validate_credential_source(self) -> Self:
-        if self.model_credentials_from_runner == (self.key_file is not None):
-            raise ValueError("Native requires one model credential source")
-        return self
 
 
 class DirectoryFacts(StrictJSON):
@@ -204,8 +197,6 @@ class AgentConfig(_ConfiguredRoute):
             self._require_native_launch_profile()
         elif self.native is not None:
             raise ValueError("Native launch configuration requires the Meiva harness")
-        elif self.native_fallback is not None and self.native_fallback.key_file is None:
-            raise ValueError("A Meiva fallback requires its own API credential file")
         return self
 
     def _require_native_launch_profile(self) -> None:
@@ -269,6 +260,7 @@ class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
     routes: list[RouteConfig] = Field(default_factory=list)
     port: Port
     local_token_file: Path
+    credentials_file: Path | None = None
     workspace_root: Path | None = None
     peer: PeerConfig | None = None
     legacy_aliases: list[LegacyAliasEntry] | None = None
@@ -285,6 +277,13 @@ class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
     @classmethod
     def _validate_http_url(cls, value: str | None) -> str | None:
         return validate_http_url(value)
+
+    @field_validator("credentials_file")
+    @classmethod
+    def _validate_credentials_file(cls, value: Path | None) -> Path | None:
+        if value is None:
+            return None
+        return relative_credentials_path(value)
 
     @field_validator("legacy_aliases")
     @classmethod
@@ -470,13 +469,6 @@ def read_local_token(path: Path, *, home: Path) -> str:
     if _TOKEN.fullmatch(token) is None:
         raise ValueError("local token must be 32 to 256 URL-safe characters")
     return token
-
-
-def read_native_model_key(path: Path, *, home: Path) -> str:
-    key = _read_private_file(path, home=home).decode("ascii").strip()
-    if not key or not key.isprintable() or any(character.isspace() for character in key):
-        raise ValueError("Native model key file must contain one private credential")
-    return key
 
 
 def require_directory(path: Path) -> Path:

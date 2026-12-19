@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -104,11 +105,12 @@ def _config(**changes: object) -> server_config.ServerConfig:
 
 
 def test_arguments_round_trip_the_whole_configuration() -> None:
-    config = _config()
+    config = _config(credentials_file=Path("/host/home/credentials"))
     assert server_config.parse_args(server_config.server_args(config)) == config
     minimal = _config(litert_path=None, require_api_key=False)
     args = server_config.server_args(minimal)
     assert "--litert-path" not in args
+    assert "--credentials-file" not in args
     assert "--require-api-key" not in args
     assert server_config.parse_args(args) == minimal
 
@@ -124,6 +126,7 @@ def test_arguments_round_trip_the_whole_configuration() -> None:
         {"port": 0},
         {"port": 70000},
         {"litert_path": ""},
+        {"credentials_file": Path("relative/credentials")},
     ],
 )
 def test_an_invalid_configuration_is_refused(changes: dict[str, object]) -> None:
@@ -136,27 +139,3 @@ def test_an_unknown_device_flag_ends_the_launch() -> None:
     args[args.index("--device") + 1] = "cuda"
     with pytest.raises(SystemExit):
         server_config.parse_args(args)
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("MEIVA_EMBEDDINGGEMMA_API_KEY=plain", "plain"),
-        ("MEIVA_EMBEDDINGGEMMA_API_KEY='quoted value'", "quoted value"),
-        ('export MEIVA_EMBEDDINGGEMMA_API_KEY="dq"', "dq"),
-        ("MEIVA_EMBEDDINGGEMMA_API_KEY=abc # trailing", "abc"),
-        ("# MEIVA_EMBEDDINGGEMMA_API_KEY=commented", None),
-        ("MEIVA_EMBEDDINGGEMMA_API_KEY_OTHER=x", None),
-        ("MEIVA_EMBEDDINGGEMMA_API_KEY=", None),
-        ("A=1\nMEIVA_EMBEDDINGGEMMA_API_KEY=first\nMEIVA_EMBEDDINGGEMMA_API_KEY=last", "last"),
-    ],
-)
-def test_the_api_key_is_read_from_env_file_text(text: str, expected: str | None) -> None:
-    assert server_config.env_file_value(text, "MEIVA_EMBEDDINGGEMMA_API_KEY") == expected
-
-
-def test_the_environment_beats_the_file_and_a_blank_value_falls_through() -> None:
-    name = "MEIVA_EMBEDDINGGEMMA_API_KEY"
-    assert server_config.api_key_from({name: " e "}, f"{name}=f") == "e"
-    assert server_config.api_key_from({name: " "}, f"{name}=f") == "f"
-    assert server_config.api_key_from({}, None) is None
