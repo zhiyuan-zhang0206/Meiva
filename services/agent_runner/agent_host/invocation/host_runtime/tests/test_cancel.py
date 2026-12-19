@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from base.agents.history.live_cursor import TimelineKey
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -29,6 +30,10 @@ from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
 )
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
     HostTurnInput,
@@ -41,6 +46,28 @@ from ..peer.live_chat import LiveChatWatch
 from ..peer.queue_workers import QueueWake, run_inbox
 from ..routes import LocalRoutes
 from .host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
+
+
+def _timeline_entries(
+    turns: HostTurnExecutor,
+    *,
+    after_id: int = 0,
+    limit: int,
+    replay_work: bool = False,
+):
+    with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_timeline_facts(
+            conn,
+            AGENT,
+            cursor=TimelineKey.inbox(after_id) if after_id else None,
+            descending=False,
+            limit=limit,
+        )
+        return timeline_entries(
+            conn,
+            facts,
+            may_replay_work=replay_work and turns.resolve_work_steps is not None,
+        )
 
 
 async def test_user_cancel_matches_only_the_explicit_claim_and_host(tmp_path: Path) -> None:
@@ -136,7 +163,7 @@ async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_al
     turns = HostTurnExecutor(writes, execute, fixed_now)
     active = create_task(turns.run_next(AGENT))
     _ = await first_launched.wait()
-    running, queued = turns.read_page(AGENT, limit=2)
+    running, queued = _timeline_entries(turns, limit=2)
     started_at = fixed_now().isoformat()
     assert not running.work_steps and running.timing == (started_at, None)
     assert queued.timing is None
@@ -144,7 +171,7 @@ async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_al
     completed = await active
     assert completed is not None and completed.result == fixed_reply("first")
     assert completed.cancel_requested and completed.status is HostTurnStatus.COMPLETED
-    settled, _ = turns.read_page(AGENT, limit=2)
+    settled, _ = _timeline_entries(turns, limit=2)
     assert settled.timing == (started_at, started_at)
 
     next_turn = create_task(turns.run_next(AGENT))
@@ -375,7 +402,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
     assert await turns.run_next(AGENT) is not None
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute("DELETE FROM host_turn_timing")
-    (entry,) = turns.read_page(AGENT, limit=1, replay_work=True)
+    (entry,) = _timeline_entries(turns, limit=1, replay_work=True)
     assert entry.timing is None and not entry.work_steps and entry.may_replay_work
     received_at = fixed_now().isoformat()
     for _ in range(2):

@@ -11,7 +11,7 @@ import { TimelineView } from "@/components/timeline";
 import { formatAbsolute } from "@/lib/format/time";
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import { ApiError } from "@/lib/transport/api";
-import type { LiveChatAgent, LiveInboxTurn, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
+import type { LiveChatAgent, LiveCliTurn, LiveInboxTurn, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 import { renderWithProviders } from "@/test-support/render";
 
 import { useLiveReadState } from "./read-state";
@@ -687,6 +687,47 @@ it("reads through a queue-filled head page to the active turn", async () => {
   }) });
   expect(await screen.findByText("1 pending")).toBeTruthy();
   expect(screen.getByTestId("conversation-item").textContent).toBe(initial.input);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop test turn" }).disabled).toBe(false);
+});
+
+it("reads through a CLI-only managed head page to the active inbox row", async () => {
+  const cli: LiveCliTurn = {
+    timeline_key: "cli:2:3",
+    entry_kind: "cli_turn",
+    publication_id: 3,
+    publication_id_decimal: "3",
+    result: {},
+    reply: "Background task done.",
+    reply_created_at: "2026-12-14T03:10:02+00:00",
+  };
+  const active: LiveInboxTurn = {
+    ...initial,
+    ...inbox(2),
+    input: "Active inbox request",
+    status: "running",
+    reply: null,
+    cancel_requested: false,
+    work_items: [],
+  };
+  const queries: (string | null)[] = [];
+  renderTurn(active, {
+    timeline: (path) => {
+      const before = new URL(path, "https://fixture.test").searchParams.get("before");
+      queries.push(before);
+      if (before === "seq1:2:1:3") {
+        return Promise.resolve({
+          entries: [active],
+          next_cursor: null,
+        } satisfies LiveTimelinePage);
+      }
+      return Promise.resolve({
+        entries: [cli],
+        next_cursor: "seq1:2:1:3",
+      } satisfies LiveTimelinePage);
+    },
+  });
+  expect(await screen.findByText(active.input)).toBeTruthy();
+  expect(queries).toEqual([null, "seq1:2:1:3"]);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop test turn" }).disabled).toBe(false);
 });
 

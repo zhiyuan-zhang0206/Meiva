@@ -20,7 +20,11 @@ from base.lm.harness import AssistantText
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
 )
-from services.agent_runner.agent_host.invocation.host_turn_store import write_work_step
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
+    write_work_step,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
@@ -202,7 +206,9 @@ async def test_timeline_wire_resolves_queued_agent_sender(
         InboundRequest(AGENT, sender, OperationKey("agent-message:fixture"), "chat", "Hello")
     )
     turns = HostTurnExecutor(writes, execute, fixed_now)
-    (entry,) = turns.read_page(AGENT, limit=1)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_timeline_facts(conn, AGENT, cursor=None, descending=False, limit=1)
+        (entry,) = timeline_entries(conn, facts, may_replay_work=False)
     lookup = timeline_sender_lookup(
         {AGENT: label}.get,
         {AGENT: ManagedBirthFacts(receipt="a" * 64, label=label, alias=9934)},

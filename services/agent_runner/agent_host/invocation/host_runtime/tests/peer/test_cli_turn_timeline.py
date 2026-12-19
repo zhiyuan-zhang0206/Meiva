@@ -24,7 +24,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
-    read_cli_turns,
     read_cli_turns_page,
     record_cli_turn,
 )
@@ -61,6 +60,41 @@ def _cli_turn(writes: HostLocalWrites, name: str) -> int:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         assert record_cli_turn(conn, f"cli:{name}", fixed_reply(name), now=fixed_now()) is not None
         return latest_publication_id(conn)
+
+
+def _attach_home(
+    writes: HostLocalWrites,
+    *,
+    record_path: Path | None = None,
+    binding_id: str = "a" * 32,
+    record_free: bool = False,
+) -> None:
+    schema = Path(__file__).resolve().parents[7] / "db" / "schema.sql"
+    per_agent = schema.read_text(encoding="utf-8").split("-- Host-level webhook subscriptions")[0]
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        for ddl in per_agent.split(";"):
+            if ddl.strip():
+                _ = conn.execute(ddl)
+        if record_free:
+            _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
+        else:
+            assert record_path is not None
+            _ = conn.execute(
+                "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
+                (binding_id, b"v" * 32, "fixture-cascade", str(record_path)),
+            )
+
+
+def _record_row(kind: str, body: str, offset: int) -> bytes:
+    row: dict[str, object] = {
+        "type": kind,
+        "status": "DONE",
+        "step_index": offset,
+        "content": body,
+        "created_at": f"2026-12-19T00:00:{offset:02d}Z",
+        "tool_calls": [],
+    }
+    return (json.dumps(row) + "\n").encode()
 
 
 async def _host(tmp_path: Path) -> tuple[HostLocalWrites, HostTurnExecutor, LocalRoutes]:
@@ -270,6 +304,35 @@ async def test_hidden_legacy_harness_turns_are_skipped_before_counting(tmp_path:
     assert keys == ["inbox:1", f"inbox:{hidden_two + 1}"]
 
 
+async def test_hidden_legacy_harness_turns_are_skipped_descending_across_a_page_boundary(
+    tmp_path: Path,
+) -> None:
+    writes, turns, routes = await _host(tmp_path)
+    _ = submit_chat(writes, "one")
+    assert await turns.run_next(AGENT) is not None
+    hidden_one = _legacy_harness_turn(writes, "hidden one")
+    hidden_two = _legacy_harness_turn(writes, "hidden two")
+    assert hidden_two > hidden_one > 1
+    _ = submit_chat(writes, "four")
+    assert await turns.run_next(AGENT) is not None
+
+    names: list[str] = []
+    keys: list[str] = []
+    cursor: JsonValue = None
+    while True:
+        query: dict[str, object] = {"order": "desc", "before_prior_id": "latest"}
+        if cursor is not None:
+            query["before"] = cursor
+        page = await _page(routes, 1, **query)
+        assert _entries(page), "a hidden legacy row must not consume the page"
+        names.extend(_names(page))
+        keys.extend(_keys(page))
+        if (cursor := page["next_cursor"]) is None:
+            break
+    assert names == ["four", "one"]
+    assert keys == [f"inbox:{hidden_two + 1}", "inbox:1"]
+
+
 async def test_a_byte_cut_resumes_after_the_last_accepted_row_even_if_it_is_a_cli_turn(
     tmp_path: Path,
 ) -> None:
@@ -329,22 +392,108 @@ async def test_malformed_wrong_direction_and_foreign_cursors_are_rejected(
         assert page.get("code") == code
 
 
+@pytest.mark.parametrize("record_free", [False, True])
+async def test_managed_cursor_on_attached_home_is_rejected(
+    tmp_path: Path, record_free: bool
+) -> None:
+    writes, _turns, routes = await _host(tmp_path)
+    record = tmp_path / "record.jsonl"
+    _attach_home(writes, record_path=record, record_free=record_free)
+    status, page = await _response(
+        routes,
+        2,
+        order="desc",
+        before=TimelineCursor(TimelineKey.inbox(1)).encode(),
+    )
+    assert status == 400
+    assert page == {"error": "invalid request values"}
+
+
+@pytest.mark.parametrize(
+    "before",
+    ["attached:", "attached:bad", "attached:a:s:0:0:1:1", "attached:" + "a" * 300],
+)
+async def test_malformed_attached_cursor_is_rejected(tmp_path: Path, before: str) -> None:
+    writes, _turns, routes = await _host(tmp_path)
+    record = tmp_path / "record.jsonl"
+    _ = record.write_bytes(b"")
+    _attach_home(writes, record_path=record)
+    status, _page_body = await _response(routes, 2, order="desc", before=before)
+    assert status == 400
+
+
+async def test_attached_route_rejects_replaced_record_and_binding_cursors(
+    tmp_path: Path,
+) -> None:
+    writes, _turns, routes = await _host(tmp_path)
+    record = tmp_path / "record.jsonl"
+    _ = record.write_bytes(_record_row("USER_INPUT", "Native input", 1))
+    _attach_home(writes, record_path=record)
+    _ = submit_chat(writes, "first")
+    _ = submit_chat(writes, "second")
+
+    first = await _page(routes, 1, order="desc", before_prior_id="latest")
+    cursor = first["next_cursor"]
+    assert isinstance(cursor, str) and cursor.startswith("attached:")
+
+    replacement = record.with_suffix(".new")
+    _ = replacement.write_bytes(record.read_bytes())
+    _ = replacement.replace(record)
+    status, page = await _response(routes, 1, order="desc", before=cursor, before_prior_id="latest")
+    assert (status, page.get("code")) == (409, "attached_cursor_stale")
+
+    fresh = await _page(routes, 1, order="desc", before_prior_id="latest")
+    fresh_cursor = fresh["next_cursor"]
+    assert isinstance(fresh_cursor, str) and fresh_cursor.startswith("attached:")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("UPDATE host_client_binding SET binding_id=?", ("b" * 32,))
+    status, page = await _response(
+        routes, 1, order="desc", before=fresh_cursor, before_prior_id="latest"
+    )
+    assert (status, page.get("code")) == (409, "attached_cursor_stale")
+
+
+@pytest.mark.parametrize(
+    "record_bytes",
+    [b"", b'{"type":"USER_INPUT","content":"partial first line"'],
+)
+async def test_attached_first_page_from_incomplete_record_pages_through_rows(
+    tmp_path: Path, record_bytes: bytes
+) -> None:
+    writes, _turns, routes = await _host(tmp_path)
+    record = tmp_path / "record.jsonl"
+    _ = record.write_bytes(record_bytes)
+    _attach_home(writes, record_path=record)
+    for index in range(4):
+        _ = submit_chat(writes, f"row-{index}")
+
+    first = await _page(routes, 2, order="desc", before_prior_id="latest")
+    assert _names(first) == ["row-3", "row-2"]
+    cursor = first["next_cursor"]
+    assert isinstance(cursor, str) and cursor.startswith("attached:")
+    parsed = AttachedCursor.decode(cursor)
+    assert (parsed.upper, parsed.native, parsed.signature) == (0, 0, "")
+    names = _names(first)
+    while cursor is not None:
+        older = await _page(routes, 2, order="desc", before=cursor, before_prior_id="latest")
+        names.extend(_names(older))
+        cursor = older["next_cursor"]
+        if cursor is not None:
+            assert _entries(older), "a returned cursor always accompanies a row"
+    assert names == ["row-3", "row-2", "row-1", "row-0"]
+
+
 async def test_read_cli_turns_page_bounds_by_tuple(tmp_path: Path) -> None:
     writes, _turns, _routes = await _host(tmp_path)
     publication = _cli_turn(writes, "only")
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert read_cli_turns_page(conn, cursor=None, descending=False, limit=1) == read_cli_turns(
-            conn, low=0, high=MAX_SEQ
-        )
-        assert read_cli_turns_page(conn, cursor=None, descending=True, limit=1) == read_cli_turns(
-            conn, low=0, high=MAX_SEQ
-        )
+        all_turns = read_cli_turns_page(conn, cursor=None, descending=False, limit=MAX_SEQ)
+        assert read_cli_turns_page(conn, cursor=None, descending=False, limit=1) == all_turns
+        assert read_cli_turns_page(conn, cursor=None, descending=True, limit=1) == all_turns
         inbox_cursor = TimelineKey.inbox(1)
         cli_cursor = TimelineKey.cli_turn(0, publication)
         assert read_cli_turns_page(conn, cursor=inbox_cursor, descending=False, limit=1) == ()
-        assert read_cli_turns_page(conn, cursor=inbox_cursor, descending=True, limit=1) == (
-            read_cli_turns(conn, low=0, high=MAX_SEQ)[0],
-        )
+        assert read_cli_turns_page(conn, cursor=inbox_cursor, descending=True, limit=1) == all_turns
         assert len(read_cli_turns_page(conn, cursor=cli_cursor, descending=True, limit=1)) == 0
 
 
@@ -422,7 +571,7 @@ async def test_a_cli_turn_and_its_usage_are_one_write(tmp_path: Path) -> None:
             conn, "cli:broken", fixed_reply("lost"), now=fixed_now(), usage=(_call("x", calls=0),)
         )
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert read_cli_turns(conn, low=0, high=MAX_SEQ) == ()
+        assert read_cli_turns_page(conn, cursor=None, descending=False, limit=MAX_SEQ) == ()
         assert latest_publication_id(conn) == published, "the failed write published nothing"
 
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):

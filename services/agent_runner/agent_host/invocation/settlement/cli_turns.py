@@ -104,20 +104,6 @@ def record_cli_turn(
     return after
 
 
-def read_cli_turns(conn: Connection, *, low: int, high: int) -> tuple[CliTurn, ...]:
-    """The published CLI turns placed after an inbox row in `low..high`, in timeline order."""
-    if not _has_table(conn):
-        return ()
-    rows = object_sequence(
-        conn.execute(
-            _SELECT + "WHERE t.after_inbox_id BETWEEN ? AND ? "
-            "ORDER BY t.after_inbox_id, t.publication_id",
-            (low, high),
-        ).fetchall()
-    )
-    return tuple(_cli_turn(row) for row in rows)
-
-
 def read_cli_turns_page(
     conn: Connection,
     *,

@@ -40,9 +40,9 @@ function managedCursorBound(cursor: string): number | null {
 }
 
 function needsOlderHeadPage(entries: readonly LiveTurn[], nextCursor: string | null): boolean {
-  if (nextCursor === null || entries.length === 0 || nextCursor.startsWith("attached:")) return false;
+  if (nextCursor === null || nextCursor.startsWith("attached:")) return false;
   const inboxEntries = entries.filter(isInboxTurn);
-  if (inboxEntries.length === 0) return false;
+  if (inboxEntries.length === 0) return true;
   if (inboxEntries.every(({ status }) => status === "received")) return true;
   const loadedIds = new Set(inboxEntries.map((entry) => entry.inbox_id));
   const bound = managedCursorBound(nextCursor);

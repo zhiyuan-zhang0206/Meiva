@@ -116,7 +116,6 @@ def check_live_row(contract: type[BaseModel], row: Mapping[str, object]) -> None
 
 @dataclass(frozen=True, slots=True)
 class TimelineRequestPlan:
-    descending: bool
     live_cursor: str | None
     attached_cursor: bool
     managed_cursor: bool
@@ -139,7 +138,6 @@ def plan_timeline_request(query: OperatorTimelinePage) -> TimelineRequestPlan:
     prior_window = query.before_prior_id is not None and query.before_prior_id != "latest"
     needs_attached = descending and (live_cursor is None or attached_cursor)
     return TimelineRequestPlan(
-        descending,
         live_cursor,
         attached_cursor,
         managed_cursor,
