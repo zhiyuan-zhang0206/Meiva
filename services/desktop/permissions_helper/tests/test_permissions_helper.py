@@ -239,7 +239,7 @@ def test_nursery_method_requests_and_results(fake_helper: HelperStarter) -> None
     def handler(req: dict[str, object]) -> dict[str, object]:
         seen.append({key: value for key, value in req.items() if key != "id"})
         results: dict[str, object] = {
-            "spawn": {"pid": 4123, "reused": False},
+            "spawn": {"pid": 4123, "reused": False, "create_time": 123.5},
             "session_list": {"sessions": [{"name": "agent-demo", "pid": 4123, "alive": True}]},
             "session_has": {"alive": True},
             "signal": {"sent": True},
@@ -254,7 +254,7 @@ def test_nursery_method_requests_and_results(fake_helper: HelperStarter) -> None
         "/Users/meiva/work",
         "/Users/meiva/logs/stdout.log",
         "/Users/meiva/logs/stderr.log",
-    ) == {"pid": 4123, "reused": False}
+    ) == {"pid": 4123, "reused": False, "create_time": 123.5}
     assert PermissionsHelperClient(path).session_list("agent-") == [
         {"name": "agent-demo", "pid": 4123, "alive": True}
     ]
@@ -281,7 +281,11 @@ def test_nursery_method_requests_and_results(fake_helper: HelperStarter) -> None
 
 def test_spawn_process_preserves_reused_result(fake_helper: HelperStarter) -> None:
     def handler(req: dict[str, object]) -> dict[str, object]:
-        return {"id": req["id"], "ok": True, "result": {"pid": 4123, "reused": True}}
+        return {
+            "id": req["id"],
+            "ok": True,
+            "result": {"pid": 4123, "reused": True, "create_time": 123.5},
+        }
 
     assert PermissionsHelperClient(fake_helper(handler)).spawn_process(
         "agent-demo",
@@ -290,7 +294,7 @@ def test_spawn_process_preserves_reused_result(fake_helper: HelperStarter) -> No
         "/Users/meiva/work",
         "/Users/meiva/logs/stdout.log",
         "/Users/meiva/logs/stderr.log",
-    ) == {"pid": 4123, "reused": True}
+    ) == {"pid": 4123, "reused": True, "create_time": 123.5}
 
 
 def test_native_spawn_contract_requires_absolute_output_paths_without_redundant_dup2() -> None:

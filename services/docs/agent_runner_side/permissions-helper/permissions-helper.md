@@ -23,6 +23,25 @@ path and what a rebuild does to them moved to their own node: [Permissions Helpe
 - **One instance, enforced before the socket is touched.** `serve()` takes `flock` on `<socket>.lock` (held for the process lifetime, released by the kernel on exit) and then refuses to start while anything still answers on the socket path; both refusals exit 0, which `KeepAlive{SuccessfulExit:false}` reads as deliberate. The order matters: `serve()` must `unlink` a stale file before `bind`, so a second launch that gets that far rewrites the path under the running daemon and orphans its listening fd — every later connect fails with ECONNREFUSED until the machine restarts, and the helper that owns root custody cannot be replaced without taking the whole tree down. Never execute this binary to inspect grants (use `meiva permissions status` or the SDK): on 2026-10-22 a stray `--check` that inherited `MEIVA_PERMISSIONS_HELPER_SOCKET` lived 10 ms and did exactly that.
 - `wire.py` — typed helper results, explicitly re-exported by `client.py` for existing consumers.
 - `client.py` — Python client. Connects to the local cluster helper via Unix socket, each call one line JSON request/response; `PermissionsHelperError` represents unreachable/timeout/remote error. Its `list_dir()` and `read_file()` wrappers expose the whitelisted file operations. `check_screen_capture()` turns `ping().preflight_screen` into a `base.host.converge.screen_capture.ScreenCaptureStatus`; `check_accessibility()` turns `ping().ax_trusted` into a `base.host.converge.accessibility.AccessibilityStatus`; `request_grants()` is the wire call above. Each result keeps grant denial distinct from helper unreachability.
+
+## Child sessions across helper restarts
+
+The helper owns one durable child table at `<socket>.children.json` (mode
+0600): session name -> PID + kernel process start time. On startup it adopts an
+entry only when that PID is live with the exact same start time; a dead or
+recycled PID is dropped. `spawn` reuses an adopted child (returning
+`reused: true`, its PID and `create_time`), `session_list` and `session_has`
+report it, `signal` by name verifies the same identity before delivering, and
+`helper_shutdown` refuses while a live child remains. `helperproc` stores the
+helper-reported `create_time` in its `SessionRecord` and checks the same exact
+identity through its injected process-table reader, so the two sides agree on
+which child is live.
+
+Production `agent_host` is still a sibling launchd job rendered by
+`host_deploy.plist.render_host_plist`, not a helper child; `MEIVA_PERMISSIONS_HELPER_SPAWN`
+defaults off and the helper-spawn backend is not on the production launch path.
+Wiring the host launch ancestry under the helper is a named follow-up, not part
+of the re-adoption change.
 - `lifecycle.py` — bounded tool runs, compilation, signing with the fixed identity, and
   initial LaunchAgent registration. A current signed artifact is reused
   (`build_state.py` records its content hash and designated requirement). A

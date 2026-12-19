@@ -74,6 +74,18 @@ selected, a failed helper call remains loud instead of silently changing the
 process's macOS permission ancestry; the helper failure test covers that separate
 contract.
 
+### Helper child re-adoption
+
+The permissions helper owns one durable child table beside its socket:
+`<socket>.children.json` (mode 0600), mapping session name to PID and kernel
+start time. On start it adopts only entries whose live process still has that
+exact identity; `spawn` returns `reused: true` with the adopted child's PID and
+start time instead of spawning a duplicate, and `session_has`, `session_list`,
+`signal` and `helper_shutdown` read the same live table. A recycled PID is
+discarded and never signalled. `helperproc.HelperProcSessionBackend` stores the
+helper-reported create time in its `SessionRecord` and checks liveness through an
+injected process-table reader with the same exact PID + start-time identity.
+
 ### PTY allocation
 
 `ARG002` is limited to the inherited `exec_cmd` keyword. The parameter stays in

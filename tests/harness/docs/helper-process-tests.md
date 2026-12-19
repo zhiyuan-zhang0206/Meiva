@@ -9,11 +9,20 @@ subclassing `PermissionsHelperClient`.
 
 ### Helper record and identity
 
-Durable session records own spawn idempotency. Final graceful delivery accepts the same birth-time tolerance as resolution and rejects a birth outside that tolerance.
+Durable session records own spawn idempotency. A record's identity is its PID plus
+its exact start time (Linux start ticks, or the stable kernel create time on
+macOS); a process with a different start time is a recycled PID, not the
+session. The record stores the create time the helper reported for the spawn, so
+helper-proc resolution and the helper's own adopted-child table agree.
 
-A helper's volatile nursery table cannot replace the persistent record. The
-whole-second drift case preserves the macOS boot-time correction rationale:
-resolution and final signal delivery must agree about the accepted birth.
+The helper owns `$MEIVA_HOME/run/<socket>.children.json` (mode 0600): one table
+of name -> PID + kernel start time beside its socket. A restarted helper adopts
+only entries whose live process still has the same PID and start time; `spawn`
+then reuses the adopted child instead of duplicating it, and `session_has`,
+`session_list` and `signal` see the same table. A recycled PID is dropped and
+never signalled. Process-table reads are injected into the backend so the
+adoption logic is tested with exact, recycled, dead and unreadable observations
+without patching production.
 
 ### Helper ancestor chain
 
