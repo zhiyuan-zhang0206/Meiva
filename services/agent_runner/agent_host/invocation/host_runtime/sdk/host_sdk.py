@@ -5,7 +5,7 @@
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 import asyncio
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
@@ -25,19 +25,9 @@ from base.agents.incarnation.host_sdk import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
     HOST_SDK_REQUEST,
-    AllocateShellSession,
-    BackgroundShellCompleted,
     CompleteBackgroundShell,
     HostSDKRefusal,
     HostSDKResult,
-    HostShellCall,
-    ListShellSessions,
-    ReadSelfTimeline,
-    ReleaseShellSession,
-    RenewShellSession,
-    RestartQueued,
-    RestartSelf,
-    ShellSessionReleased,
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -54,27 +44,24 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 
 from ..birth import ManagedBirthService
 from ..capabilities import sdk_routes
-from ..capabilities.bindings import ScheduleProcessCaller, SdkCaller, provider_tools
+from ..capabilities.bindings import (
+    DetachedShellCaller,
+    ScheduleProcessCaller,
+    SdkCaller,
+    provider_tools,
+)
 from ..capabilities.schedule_process import ScheduleProcess
 from ..capabilities.service import AgentCaller
 from ..host_db import AmbiguousAgentAliasError
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge
-from ..interactions.host_shells import HostShells, ShellExpiredError, ShellNotFoundError
+from ..interactions.host_shells import ShellExpiredError, ShellNotFoundError
 from ..interactions.sdk_contracts import (
     LaunchSession,
     UnverifiedCallerError,
     sdk_allowed,
 )
-from .self_timeline import HostSelfTimeline
 
 _REQUEST_TIMEOUT = 3.0
-_SHELL_REQUESTS = (
-    AllocateShellSession,
-    RenewShellSession,
-    ReleaseShellSession,
-    ListShellSessions,
-    CompleteBackgroundShell,
-)
 
 
 class ScheduleSlots(Protocol):
@@ -90,7 +77,6 @@ class HostSDKServer:
         writes: HostLocalWrites,
         delivery: AgentMessageDelivery | None,
         aliases: LegacyAgentAliases | None = None,
-        shells: HostShells | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
@@ -99,13 +85,8 @@ class HostSDKServer:
         self._delivery = delivery
         self._aliases = aliases
         self._slots: ScheduleSlots | None = None
-        self._shells = shells
         self._births: ManagedBirthService | None = None
-        self.timeline = HostSelfTimeline()
         self._external_bridge: HostExternalMcpBridge | None = None
-        self.restart: Callable[[UUID, RestartSelf, Callable[[], None]], Awaitable[None]] | None = (
-            None
-        )
         self._launched: dict[int, LaunchSession | ScheduleProcess] = {}
 
     def register_external_bridge(self, bridge: HostExternalMcpBridge) -> None:
@@ -254,55 +235,6 @@ class HostSDKServer:
             return imported
         return self._births.number(agent)
 
-    def _shell_action(
-        self, launch: LaunchSession, peer: OwnedProcess, request: HostShellCall
-    ) -> HostSDKResult | HostSDKRefusal:
-        shells = self._shells
-        if shells is None:
-            return HostSDKRefusal(reason="unavailable")
-
-        def authorize() -> None:
-            if self._authenticate(peer) is not launch:
-                raise UnverifiedCallerError("Shell operations require their live SDK caller")
-            self._require_active(launch)
-
-        agent = launch.agent
-        if isinstance(request, AllocateShellSession):
-            return shells.allocate(
-                agent,
-                request,
-                alias=self._agent_number(agent),
-                workspace=launch.workspace,
-                authorize=authorize,
-            )
-        if isinstance(request, RenewShellSession):
-            return shells.renew(agent, request, authorize=authorize)
-        if isinstance(request, ReleaseShellSession):
-            shells.release(agent, request.session_id, authorize=authorize)
-            return ShellSessionReleased()
-        if isinstance(request, ListShellSessions):
-            return shells.list_active(agent, authorize=authorize)
-        authorize()
-        delivered = shells.complete_background(agent, request.session_id, request.exit_code)
-        return BackgroundShellCompleted(delivered=delivered)
-
-    def _complete_background_detached(
-        self, request: CompleteBackgroundShell
-    ) -> HostSDKResult | HostSDKRefusal:
-        shells = self._shells
-        if shells is None:
-            return HostSDKRefusal(reason="unavailable")
-        if request.agent is None or request.completion_token is None:
-            return HostSDKRefusal(reason="unauthorized")
-        delivered = shells.complete_background(
-            request.agent,
-            request.session_id,
-            request.exit_code,
-            completion_token=request.completion_token,
-            verify_token=True,
-        )
-        return BackgroundShellCompleted(delivered=delivered)
-
     async def _capability(
         self,
         launch: LaunchSession | ScheduleProcess,
@@ -312,10 +244,16 @@ class HostSDKServer:
         bridge = self._external_bridge
         caller: SdkCaller
         if isinstance(launch, LaunchSession):
+
+            def require_active() -> None:
+                if self._authenticate(peer) is not launch:
+                    raise UnverifiedCallerError("SDK caller is no longer live")
+                self._require_active(launch)
+
             caller = AgentCaller(
                 agent=launch.agent,
                 allowed=partial(sdk_allowed, launch.disabled),
-                require_active=partial(self._require_active, launch),
+                require_active=require_active,
                 authorize_source=partial(self._require_registered, launch),
                 spawn_scope=partial(self._birth_scope, launch, peer),
                 workspace=launch.workspace,
@@ -357,53 +295,23 @@ class HostSDKServer:
         finally:
             writer.close()
 
-    async def _handle_shell_request(
-        self, peer: OwnedProcess, request: HostShellCall
-    ) -> HostSDKResult | HostSDKRefusal:
-        if isinstance(request, CompleteBackgroundShell):
-            try:
-                launch = self._authenticate(peer)
-            except UnverifiedCallerError:
-                return await asyncio.to_thread(self._complete_background_detached, request)
-        else:
-            launch = self._authenticate(peer)
-        if not isinstance(launch, LaunchSession):
-            return HostSDKRefusal(reason="unauthorized")
-        return await asyncio.to_thread(self._shell_action, launch, peer, request)
-
-    async def _restart_self(
-        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: RestartSelf
-    ) -> RestartQueued | HostSDKRefusal:
-        restart = self.restart
-        if (
-            restart is None
-            or not isinstance(launch, LaunchSession)
-            or not sdk_allowed(launch.disabled, "self.restart")
-        ):
-            return HostSDKRefusal(reason="unauthorized")
-
-        def authorize() -> None:
-            if self._authenticate(peer) is not launch:
-                raise UnverifiedCallerError("Harness restart requires its live SDK caller")
-            self._require_active(launch)
-
-        authorize()
-        await restart(launch.agent, request, authorize)
-        return RestartQueued()
-
     async def _route_request(
         self, peer: OwnedProcess, line: bytes
     ) -> HostSDKResult | HostSDKRefusal:
         request = HOST_SDK_REQUEST.validate_json(line)
-        if isinstance(request, _SHELL_REQUESTS):
-            return await self._handle_shell_request(peer, request)
-        launch = self._authenticate(peer)
-        if isinstance(request, ReadSelfTimeline):
-            if not isinstance(launch, LaunchSession):
-                return HostSDKRefusal(reason="unauthorized")
-            return await self.timeline.read(launch, request, partial(self._require_active, launch))
-        if isinstance(request, RestartSelf):
-            return await self._restart_self(launch, peer, request)
+        if isinstance(request, CompleteBackgroundShell):
+            try:
+                launch = self._authenticate(peer)
+            except UnverifiedCallerError:
+                bridge = self._external_bridge
+                service = None if bridge is None else bridge.capabilities
+                return await sdk_routes.dispatch(
+                    service,
+                    DetachedShellCaller(request.agent, request.completion_token),
+                    request,
+                )
+        else:
+            launch = self._authenticate(peer)
         if sdk_routes.is_capability_request(request):
             return await self._capability(launch, peer, request)
         raise ValueError(f"Unsupported SDK request: {type(request).__name__}")

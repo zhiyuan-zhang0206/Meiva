@@ -24,13 +24,17 @@ from base.agents.incarnation.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
+    AllocateShellSession,
     AskUser,
+    BackgroundShellCompleted,
     CallerIdentity,
     CloseUserQuestion,
+    CompleteBackgroundShell,
     HostSDKRefusal,
     HostSDKResult,
     IdentifyCaller,
     InterruptAgent,
+    ListShellSessions,
     QuestionClosed,
     QuestionsAsked,
     ReadAgentDirectory,
@@ -38,10 +42,17 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
+    ReadSelfTimeline,
+    ReleaseShellSession,
+    RenewShellSession,
+    RestartQueued,
+    RestartSelf,
     ScheduleDirectoryRead,
+    SelfTimelineRead,
     SendAccepted,
     SendToAgent,
     SetSteps,
+    ShellSessionReleased,
     SpawnAccepted,
     SpawnAgent,
     StepsUpdatedResult,
@@ -103,7 +114,7 @@ from base.api_contracts.self_capability import (
 )
 from services.agent_runner.agent_host.invocation.host_schedules import ScheduleNotFoundError
 
-from .callers import AgentCaller, ExternalCaller, ScheduleProcessCaller
+from .callers import AgentCaller, DetachedShellCaller, ExternalCaller, ScheduleProcessCaller
 from .decisions import ScheduleSpec, schedule_spec, sdk_schedule_row
 from .peer import HostSnapshot
 from .reads import memory_hits
@@ -482,3 +493,68 @@ async def set_steps_mcp(
     service: HostCapabilityService, query: SetStepsQuery, caller: ExternalCaller
 ) -> StepsResult:
     return await service.set_steps(query, caller)
+
+
+async def allocate_shell_sdk(
+    service: HostCapabilityService, caller: AgentCaller, request: AllocateShellSession
+) -> HostSDKResult | HostSDKRefusal:
+    if not service.supports_shells:
+        return HostSDKRefusal(reason="unavailable")
+    return await service.allocate_shell(request, caller)
+
+
+async def renew_shell_sdk(
+    service: HostCapabilityService, caller: AgentCaller, request: RenewShellSession
+) -> HostSDKResult | HostSDKRefusal:
+    if not service.supports_shells:
+        return HostSDKRefusal(reason="unavailable")
+    return await service.renew_shell(request, caller)
+
+
+async def release_shell_sdk(
+    service: HostCapabilityService, caller: AgentCaller, request: ReleaseShellSession
+) -> HostSDKResult | HostSDKRefusal:
+    if not service.supports_shells:
+        return HostSDKRefusal(reason="unavailable")
+    await service.release_shell(request, caller)
+    return ShellSessionReleased()
+
+
+async def list_shells_sdk(
+    service: HostCapabilityService, caller: AgentCaller, _request: ListShellSessions
+) -> HostSDKResult | HostSDKRefusal:
+    if not service.supports_shells:
+        return HostSDKRefusal(reason="unavailable")
+    return await service.list_shells(caller)
+
+
+async def complete_background_shell_sdk(
+    service: HostCapabilityService,
+    caller: AgentCaller | DetachedShellCaller,
+    request: CompleteBackgroundShell,
+) -> HostSDKResult | HostSDKRefusal:
+    if not service.supports_shells:
+        return HostSDKRefusal(reason="unavailable")
+    if isinstance(caller, DetachedShellCaller) and (
+        caller.agent is None or caller.completion_token is None
+    ):
+        return HostSDKRefusal(reason="unauthorized")
+    delivered = await service.complete_background_shell(request, caller)
+    return BackgroundShellCompleted(delivered=delivered)
+
+
+async def restart_self_sdk(
+    service: HostCapabilityService, caller: AgentCaller, request: RestartSelf
+) -> HostSDKResult | HostSDKRefusal:
+    if not service.supports_restart:
+        return HostSDKRefusal(reason="unauthorized")
+    await service.restart_self(request, caller)
+    return RestartQueued()
+
+
+async def self_timeline_sdk(
+    service: HostCapabilityService, caller: AgentCaller, request: ReadSelfTimeline
+) -> HostSDKResult | HostSDKRefusal:
+    if not service.supports_timeline:
+        return HostSDKRefusal(reason="unavailable")
+    return SelfTimelineRead(page=await service.read_self_timeline(request, caller))

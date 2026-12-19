@@ -230,15 +230,6 @@ class CompleteBackgroundShell(_Wire):
     completion_token: Annotated[str, Field(min_length=1, max_length=256)] | None = None
 
 
-type HostShellCall = (
-    AllocateShellSession
-    | RenewShellSession
-    | ReleaseShellSession
-    | ListShellSessions
-    | CompleteBackgroundShell
-)
-
-
 class ShellSessionRow(_Wire):
     session_id: int
     pty_name: str
@@ -280,15 +271,6 @@ class ShellSessionsListed(_Wire):
 class BackgroundShellCompleted(_Wire):
     result: Literal["shell_background_completed"] = "shell_background_completed"
     delivered: bool
-
-
-type HostShellResult = (
-    ShellSessionAllocated
-    | ShellSessionRenewed
-    | ShellSessionReleased
-    | ShellSessionsListed
-    | BackgroundShellCompleted
-)
 
 
 class ReadAgentDirectory(_Wire):
@@ -405,7 +387,11 @@ type HostSDKRequest = (
     | AskUser
     | CloseUserQuestion
     | SetSteps
-    | HostShellCall
+    | AllocateShellSession
+    | RenewShellSession
+    | ReleaseShellSession
+    | ListShellSessions
+    | CompleteBackgroundShell
     | HostCapabilityCall
 )
 type HostSDKResult = (
@@ -420,7 +406,11 @@ type HostSDKResult = (
     | QuestionsAsked
     | QuestionClosed
     | StepsUpdatedResult
-    | HostShellResult
+    | ShellSessionAllocated
+    | ShellSessionRenewed
+    | ShellSessionReleased
+    | ShellSessionsListed
+    | BackgroundShellCompleted
     | HostCapabilityResult
 )
 

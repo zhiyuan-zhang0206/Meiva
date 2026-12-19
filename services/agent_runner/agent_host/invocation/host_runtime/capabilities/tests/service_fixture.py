@@ -43,6 +43,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.calle
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.directory import (
     DirectoryLabels,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
+    LifecycleAccess,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import PeerAccess
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.self_capability import (
     SelfAccess,
@@ -429,6 +432,7 @@ class CapabilityHost:
     sink: RecordedSink
     writes: HostLocalWrites
     peer: RecordedPeer
+    lifecycle: LifecycleAccess
 
 
 def capability_host(
@@ -437,6 +441,7 @@ def capability_host(
     memory: MemoryAccess | None = None,
     with_sender: bool = True,
     peer: RecordedPeer | None = None,
+    lifecycle: LifecycleAccess | None = None,
 ) -> CapabilityHost:
     db = ensure_host_db(tmp_path / "state")
     agents = RecordedAgents()
@@ -497,6 +502,7 @@ def capability_host(
     def open_db(*, read_only: bool = False) -> AbstractContextManager[Connection]:
         return host_db_connection(db, read_only=read_only)
 
+    lifecycle = LifecycleAccess() if lifecycle is None else lifecycle
     service = HostCapabilityService(
         open_db=open_db,
         clock=lambda: NOW,
@@ -521,5 +527,6 @@ def capability_host(
             steps=None,
             client_claim=lambda _client: lambda _conn: None,
         ),
+        lifecycle=lifecycle,
     )
-    return CapabilityHost(service, agents, db, engine, sink, writes, peer)
+    return CapabilityHost(service, agents, db, engine, sink, writes, peer, lifecycle)

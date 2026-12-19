@@ -44,24 +44,29 @@ connector mount those same rows.
 | Close an open question | `close_question(query, caller)` | `CloseUserQuestion` | `close_question` | `meiva.ui.close_question` |
 | List open questions | `list_open_questions(query, caller)` | (none) | `list_open_questions` | (none) |
 | Replace visible steps | `set_steps(query, caller)` / `apply_steps(...)` | `SetSteps` | `set_steps` | `meiva.ui.set_steps` |
-
-The harness lifecycle and shell operations (`self_restart`, `self_timeline`, shell
-sessions) remain direct SDK rows for the next cut.
+| Allocate a shell session | `allocate_shell(request, caller)` | `AllocateShellSession` | (none) | `meiva.shell.sessions.new`, `run_background` |
+| Renew a shell session | `renew_shell(request, caller)` | `RenewShellSession` | (none) | `meiva.shell.sessions.renew` |
+| Release a shell session | `release_shell(request, caller)` | `ReleaseShellSession` | (none) | `meiva.shell.sessions.kill` |
+| List active shell sessions | `list_shells(caller)` | `ListShellSessions` | (none) | `meiva.shell.sessions.list` |
+| Complete a background shell | `complete_background_shell(request, caller)` | `CompleteBackgroundShell` | (none) | detached `complete_background_shell` |
+| Queue a harness switch | `restart_self(request, caller)` | `RestartSelf` | (none) | `meiva.self.restart` |
+| Read the agent's timeline | `read_self_timeline(request, caller)` | `ReadSelfTimeline` | (none) | `meiva.self.timeline` |
 
 ## Layout
 
 - `bindings.py` is the one operation table. Each `OperationBinding` row carries
   the stable operation key, description, optional typed SDK route (strict request
   class, allowed principal, grant metadata/rule, dispatch) and optional typed MCP
-  tool (strict query and result models, caller rule, callable). `OPERATIONS`
-  rejects duplicate keys, request types or empty rows at composition, and an MCP
-  query whose `caller` field disagrees with its row's caller rule; `mcp_tools`
-  enforces that rule before dispatch, verifying a supplied or required `caller`
-  through the bridge. `sdk_routes.py` and `mcp_tools` mount the same rows. The
-  MCP descriptors are generated from the
+  tool (strict query and result models, caller rule, callable). `table.py` holds
+  the row record types, the composition checks and the typed SDK/MCP row
+  builders. `OPERATIONS` rejects duplicate keys, request types or empty rows at
+  composition, and an MCP query whose `caller` field disagrees with its row's
+  caller rule; `mcp_tools` enforces that rule before dispatch, verifying a
+  supplied or required `caller` through the bridge. `sdk_routes.py` and
+  `mcp_tools` mount the same rows. The MCP descriptors are generated from the
   shared base contracts
   (`base/api_contracts/schedule_capability.py`, `memory_search.py`,
-  `agent_roster.py`, `peer_capability.py`).
+  `agent_roster.py`, `peer_capability.py`, `self_capability.py`).
 - `peer.py` holds the `PeerAccess` port the bridge supplies and the peer
   helpers: row resolution over the host directory, on-demand status and last
   message reads (local turn/attached state or node/agent peer calls), the
@@ -74,6 +79,14 @@ sessions) remain direct SDK rows for the next cut.
   supplies the `RecordFreeInbox`, `HostQuestions`, `HostSteps` and client-claim
   handles; SDK callers supply the live claim and question/steps stores the same
   way. Behavior semantics stay in this one module for both transports.
+- `lifecycle_capability.py` holds the `LifecycleAccess` port and lifecycle/shell
+  family: shell-session allocation, renewal, release, listing and background
+  completion, plus the calling agent's harness restart and timeline read. The
+  host root supplies `HostShells`, the quota fallback's restart callback and the
+  local timeline reader; `LifecycleOperations` adds those service methods to
+  `HostCapabilityService`. Shell session storage stays in
+  `interactions/host_shells.py`, which no longer carries authorization
+  callbacks.
 - `callers.py` holds the caller principals (`AgentCaller`,
   `ScheduleProcessCaller`, `ExternalCaller`) and routing facts shared by the
   table, routes and handlers.
@@ -117,18 +130,23 @@ sessions) remain direct SDK rows for the next cut.
   checks an agent row's grant (`schedules.<trigger>`, `schedules.<operation>`,
   `schedules.list`, `schedules.get`, `memory.search`, `agents.list_agents`,
   `agents.get_status`, `agents.get_last_message`, `agents.send_message`,
-  `agents.spawn`, `agents.interrupt`; the birth chain is ungated), checks that
-  the caller is still active before the dispatch, and mounts the row's dispatch.
-  `spawn_agent` keeps its active check inside the birth scope (`spawn_scope`),
-  so a handed-off caller still gets `unauthorized` rather than `unavailable`.
-  SDK peer effects receive the caller's live claim (`authorize_source`) and
-  birth scope (`spawn_scope`) hooks through `AgentCaller`.
-  The binding handlers map `UnknownAgentError` to `unknown_alias` and
-  `ScheduleNotFoundError` to `schedule_not_found`; any other failure, including
-  an internal `LookupError` from an effect, reaches the SDK as `unavailable`. The
-  directory row keeps its service-unavailable reason (`unavailable` versus
-  `cluster_unavailable`); the directory, peer-read and schedule-send rows
-  recheck the active claim after the call.
+  `agents.spawn`, `agents.interrupt`, `self.restart`, `self.timeline`; shell
+  session operations and the birth chain are ungated), checks that the caller is
+  still active before the dispatch, and mounts the row's dispatch. The agent
+  caller's active check also re-authenticates its live SDK process, preserving
+  the shell and restart authority check. `spawn_agent` keeps its active check
+  inside the birth scope (`spawn_scope`), so a handed-off caller still gets
+  `unauthorized` rather than `unavailable`. `shell_complete_background` accepts
+  either an agent caller or a detached background completion carrying an agent
+  UUID and completion token; the detached path skips the active check and
+  verifies the stored token. SDK peer effects receive the caller's live claim
+  (`authorize_source`) and birth scope (`spawn_scope`) hooks through
+  `AgentCaller`. The binding handlers map `UnknownAgentError` to
+  `unknown_alias` and `ScheduleNotFoundError` to `schedule_not_found`; any other
+  failure, including an internal `LookupError` from an effect, reaches the SDK
+  as `unavailable`. The directory row keeps its service-unavailable reason
+  (`unavailable` versus `cluster_unavailable`); the directory, peer-read,
+  schedule-send and self-timeline rows recheck the active claim after the call.
 - `schedule_engine.py` composes the `HostScheduleEngine` inside the host
   process: its database, delivery and script-launch ports, the engine task, the
   schedule routes.
@@ -206,6 +224,15 @@ sessions) remain direct SDK rows for the next cut.
   fields or wrong types; their `inputSchema` and `outputSchema` come from the
   strict contracts. The paired-client paths keep their binding/cascade/native
   key rules, including one-id client-inbox ACKs and the proved-final claim.
+- Shell sessions and harness lifecycle operations require an agent principal (a
+  schedule process is refused). Shell allocation, renewal, release and listing
+  are ungated and unavailable without a configured shell store; shell errors
+  keep `shell_not_found` and `shell_expired`, and background completion's
+  detached path requires both the agent UUID and completion token before the
+  stored token is verified. `self_restart` honors `self.restart` and answers
+  `unauthorized` without a restart hook; `self_timeline` honors `self.timeline`,
+  answers `unavailable` without a reader, and rechecks the live claim after the
+  read.
 - A running schedule process reserves an ordinal and sends a message to any
   cluster agent by its legacy number. Only the process the engine lists as the
   run's current slot is admitted; an ordinary agent socket caller is refused,
@@ -225,8 +252,9 @@ and the socket routes over a real Unix socket, with a child interpreter calling
 service tests cover peer status, last message and machine reads; the bridge and
 external MCP tests drive the same operation table through authenticated `/mcp`
 calls and verify the generated descriptors. The SDK authority and socket tests
-drive the peer-read, peer-effect, self/UI and schedule-process rows through the
-real socket with a running schedule slot and a bridge-mounted service. The peer
+drive the peer-read, peer-effect, self/UI, lifecycle/shell and schedule-process
+rows through the real socket with a running schedule slot and a bridge-mounted
+service. The peer
 socket, bridge and direct service tests cover the strict contracts, caller
 claims, birth scope, remote status/spawn/interrupt calls and exact result keys.
 The external-MCP bridge and interactions tests cover the self/UI family through
