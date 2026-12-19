@@ -95,7 +95,7 @@ registered in the [tech-debt ledger](../../../../future/tech-debt/ledger.md).
 (`with_harness_path`), `MEIVA_PYTHON` interpreter delivery, and per-adapter binary
 resolution (`resolve_harness_binary`) are defined in
 [Harness CLI and environment delivery](cli-delivery.md).
-Path resolution, discovery, catalog pinning, host convergence steps, and runner update schedules are described in
+Path resolution, discovery, catalog pinning, and runner update schedules are described in
 [External harness CLI convergence and delivery](cli-convergence.md).
 
 ## Who a message belongs to
@@ -143,7 +143,7 @@ process that is closed anyway records what was lost. The adapters answer
 
 ## Linux OOM isolation
 
-Under `meiva-root`, `agent_host.daemon` runs inside one memory-capped systemd user scope
+On Linux, `agent_host.daemon` runs inside one memory-capped systemd user scope
 (`MEIVA_AGENT_HOST_MEMORY_MAX_MB`, `Delegate=no`, `OOMPolicy=continue`). Spawning a nested
 `systemd-run --user --scope` from inside that scope would place the child in a sibling scope under
 `app.slice`, escaping the aggregate host memory cap. Instead, each external harness adapter

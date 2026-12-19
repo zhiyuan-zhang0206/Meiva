@@ -28,8 +28,8 @@ the operating choices below do not redefine either component.
   profile survives every restart); non-interactive
   paths never prompt and
   always take the fresh default; a host with no daily Chrome degrades silently to
-  fresh. Its caller was the first-start host convergence of the legacy cluster
-  lifecycle CLI, which was retired; nothing in the tree calls it now.
+  fresh. Its caller was the retired legacy cluster lifecycle CLI's first start;
+  nothing in the tree calls it now.
 - **Capability and readiness:** consult the [browser gating owner](../../../docs/agent_runner_side/browser/browser/gating.md).
   On macOS, a waiting session
   needs the service account's active GUI login and readable login Keychain;

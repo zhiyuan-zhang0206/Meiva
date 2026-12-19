@@ -24,9 +24,9 @@ about one tree (`<host_home>/releases/<release_id>`), not about a pile of histor
 - Single origin: `agent_host` serves a front door on its browser port (`:8280`, the port the
   whole fleet already runs) that reverse-proxies the internal Next.js server on `:8290`. Moving
   them to another pair is a separate change, not part of this decision. The `:3000` /
-  `:8000` Apache layer and the SSH tunnels that fed it are retired. A native `cloudflared`
-  launchd job provides the public path, with per-hostname path allowlists where the Apache
-  layer had them.
+  `:8000` Apache layer and the SSH tunnels that fed it are retired. Since #10182 public
+  ingress is outside Meiva: the tunnel, routing rules and path allowlists are operated as
+  external infrastructure, and network tools stay out of the repository.
 - A `ProcessSupervisor` abstraction has two host implementations, `LaunchdHelperSupervisor`
   and `SystemdSupervisor`, plus an immutable Docker OCI mode where the image is the release.
 - Agent-created `com.meiva.*` workloads are migrated off `~/.meiva/source/.venv` onto

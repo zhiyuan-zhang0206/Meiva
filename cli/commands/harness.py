@@ -30,7 +30,8 @@ def cmd_harness_status(rows: Sequence[HarnessProbe]) -> int:
 
 # meiva:note
 # `meiva harness verify-sessions`: exit 1, naming each file, while a session record of this
-# home is in a layout the code cannot read; the cure is `meiva converge`.
+# home is in a layout the code cannot read; old-layout records are converted by the one-time
+# migration.
 # meiva:link base/lm/harness/docs/session-identity.md
 def cmd_harness_verify_sessions(*, home: Path) -> int:
     from base import paths
@@ -40,6 +41,6 @@ def cmd_harness_verify_sessions(*, home: Path) -> int:
     for line in problems:
         print(f"harness session record: {line}", file=sys.stderr)
     if problems:
-        print("run `meiva converge` on this host to migrate them", file=sys.stderr)
+        print("old-layout records are converted by the one-time migration", file=sys.stderr)
         return 1
     return 0

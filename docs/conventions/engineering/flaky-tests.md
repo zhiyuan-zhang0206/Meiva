@@ -20,7 +20,7 @@ reports are allowed; ordinary test jobs must execute tests. See the
 | Leave process-global state behind | not lintable (operational) | New: root leak guard names the leaker |
 | Serialize timing races without causal investigation | not lintable (operational) | Existing: serial-group admission and exit policy |
 | Assume runner-load readiness | lintable with new rule | New: fake-timer-loop heuristic; bounded waits |
-| Pin wall-clock values or counts | lintable now | Existing: clock-lattice lint and topology tests |
+| Pin wall-clock values or counts | lintable now | Existing: clock-lattice and timing-judgement lints |
 | Judge a duration by the real wall clock | lintable now | New: [`scripts/rules/owners/timing_judgement.py`](../../../scripts/rules/owners/timing_judgement.py) (a bound loose enough not to flake passes the defect it names) |
 | Generate visual references outside the comparison runner | not lintable (operational) | Runner-native check and refresh workflow |
 | Race a timer against a deadline to reach the asserted branch | not lintable (operational) | Operational: section 11 (establish the input, do not win the race) |
@@ -231,31 +231,32 @@ not statically decidable.
 ## 7. Assert clock relations, not a wall-clock moment
 
 **Rule.** When timing values are load-bearing neighbours, derive assertions
-from the clock lattice rather than a fixed instant, duration, or machine-speed
-count.
+from the shared timing constants rather than a fixed instant, duration, or
+machine-speed count.
 
 **Signature.** A test pins a wall-clock moment or count while the code under
-test uses real time or a lattice clock; a new timing constant defines a relation
-outside the lattice.
+test uses real time or a shared timing constant; a new timing constant defines a
+neighbour relation outside the timing family module.
 
-**Evidence.** `base/deploy/timing.py` makes `CLOCKS` the
-single authority for ordered timing constants, including boot stall, launch
-confirmation, boot budget, and reap grace, as well as `NO_PROGRESS`. In the 2026-07-30 spawn incident, launch confirmation was extended
-without extending its neighbouring reap grace; the required relation existed
-only in prose. The 2026-08-31 serial-bucket audit of the last 500 runs found
-that remaining noise was pinned-count sync gates or deterministic in-PR
-regressions, not flakes.
+**Evidence.** The stop-clock family (`base/native_process/stop_timing.py`)
+carries the bounded shutdown waits, including `RESTART_INTERRUPT_GRACE_S` and
+`HOST_STOP_CEILING_S`, and states their ordering beside the values. In the
+2026-07-30 spawn incident, launch confirmation was extended without extending
+its neighbouring reap grace; the required relation existed only in prose. The
+2026-08-31 serial-bucket audit of the last 500 runs found that remaining noise
+was pinned-count sync gates or deterministic in-PR regressions, not flakes.
 
-**Correct form.** Assert a relation between registered clocks or reference the
-registry. When a count must be pinned, derive it from the registry or freeze
-time deterministically with fake timers; never assume a machine will reach a
-state by a fixed wall-clock instant.
+**Correct form.** Assert a relation between the timing owner's constants or
+reference the shared constant. When a count must be pinned, derive it from the
+owner or freeze time deterministically with fake timers; never assume a machine
+will reach a state by a fixed wall-clock instant.
 
 **Lintability — lintable now.** The
 [clock-lattice lint](../../../scripts/rules/owners/clock_lattice.py) rejects
-lattice-vocabulary constants outside approved lattice modules, while
-`base/deploy/tests/test_timing_topology.py` verifies the declared relations.
-Pinned-count gates remain a review heuristic.
+lattice-vocabulary constants outside approved family modules, and the
+[timing-judgement lint](../../../scripts/rules/owners/timing_judgement.py)
+rejects wall-clock duration bounds in tests. Pinned-count gates remain a review
+heuristic.
 
 ## 8. Leave process-global state as you found it
 

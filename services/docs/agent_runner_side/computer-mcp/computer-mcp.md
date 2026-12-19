@@ -3,8 +3,8 @@
 ## What it is
 The executor layer of the computer-use capability (task #1101). One
 per-machine daemon (the `services/desktop/computer` module family: `mcp_daemon.py`,
-`execute.py`, `ocr_text.py`, `screen.py`, and `errors.py`; ServiceSpec session
-`computer-mcp`) sits between agents and the desktop:
+`execute.py`, `ocr_text.py`, `screen.py`, and `errors.py`; installed as the
+`computer-mcp` launchd sidecar) sits between agents and the desktop:
 
 - every action executes through the signed permissions helper
   (`services.desktop.permissions_helper`), the only process holding the macOS TCC
@@ -25,15 +25,13 @@ per-machine daemon (the `services/desktop/computer` module family: `mcp_daemon.p
 
 **No code-enforced governance**: whitelist, quota and denied-app gates were
 removed 2026-08-10. Agents have identical OS permissions; permission division
-is a peer convention. The gateway/user entry point owns the security boundary.
+is a peer convention. The Agent Host and operator surfaces own the security
+boundary.
 
-The only gate left is **platform capability** (`services/supervision/roster/spec.py`
-`_computer_mcp_gate_reason`): the service joins the agent-runner roster only
-when the signed permissions helper is enabled and reports capable. The
-healthcheck (`services.supervision.healthchecks.computer_mcp`) probes it every
-60s with a lock-free `ping` — it never round-trips to the helper or takes the
-action lock, so a slow desktop action cannot false-kill a busy daemon — and
-the watchdog respawns it on death.
+The sidecar runs where its launchd unit is installed; `host_deploy` restarts it
+with the release. The daemon answers a lock-free `ping` that never
+round-trips to the helper or takes the action lock, and its loop watchdog dumps
+thread stacks and exits for launchd to restart when the event loop is silent.
 
 Entry-owned image and database: [Computer MCP process composition](process-composition.md).
 
@@ -137,5 +135,4 @@ complete facts for replay.
 - [Browser — Headed Chrome Reuse Service](../browser/browser/browser.md) — browser tasks go through chrome MCP (DOM path,
   preferred); computer-mcp is the pixel-level fallback for surfaces DOM cannot
   reach (canvas, native apps, system settings).
-- Meiva Root — one application service owner — the healthcheck (`services.supervision.healthchecks.computer_mcp`)
-  probes the daemon with a lock-free ping; the root's health monitor restarts it.
+- Launchd `KeepAlive` restarts the sidecar after a crash or watchdog exit.

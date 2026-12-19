@@ -64,9 +64,9 @@ depends on the answer:
    publish/text protocol delivers useful results. Establish which decisions
    require the user and which work can proceed under existing authorization.
 3. **Timezone** — schedules, reminders, and deadlines anchor to this.
-4. **Update rhythm** — how fast the cluster takes updates (`meiva cluster
-   update`): every release, on a schedule, or manual; plus maintenance
-   windows to avoid.
+4. **Update rhythm** — how fast the cluster takes updates (`host_deploy fleet`,
+   the agent-host deployer): every release, on a schedule, or manual; plus
+   maintenance windows to avoid.
 5. **Confirmation gates** — which actions need the user's OK before
    running: irreversible, outward-facing, spending real money, reaching a
    real person.

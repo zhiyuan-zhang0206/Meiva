@@ -41,8 +41,7 @@
   (a `node-send-v2:` operator key); repeat it with that key to retry.
 - `meiva memory init [--remote GIT_URL | --keep-local]`: explicitly provisions the memory-pool
   checkout and the memory feature's templates. A new remote-backed pool needs `--remote`;
-  `--keep-local` keeps the pool on this machine. The command reads no environment or `.env`. Branch validation runs here, never during converge or
-  start.
+  `--keep-local` keeps the pool on this machine. The command reads no environment or `.env`. Branch validation runs here, never during host start or service startup.
   Memory search is the agent SDK's `meiva.memory.search(...)` (through the host SDK socket), not
   a CLI verb. Pool consolidation runs when the host's `memory-arbiter` node schedule wakes the
   arbiter agent, which uses `meiva_builtins/features/memory/skills/scripts/{steward,arbiter_merge}.py`.

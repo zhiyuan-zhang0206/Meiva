@@ -11,13 +11,10 @@
 # meiva:note
 # Module resolution, in order:
 #   1. $MEIVA_GATE_MODULE   an explicit path; how the tests point at a stub
-#   2. ~/.meiva/source/scripts/ci/pull_requests/gate/merge_gate.py   the deployed checkout (at main)
-#   3. ~/Meiva/scripts/ci/pull_requests/gate/merge_gate.py           the development checkout
-# Deployed before development on purpose: a gate that judges merges should be the code that is
-# actually running, not what somebody happens to have checked out. The chosen module is printed on
-# stderr with its checkout's short HEAD sha, so the answer and its age are observed rather than
-# assumed -- after a rollout the deployed tree wins, and a deployed tree behind main would judge new
-# pull requests by old rules behind an identical-looking path.
+#   2. ~/Meiva/scripts/ci/pull_requests/gate/merge_gate.py   the development checkout
+# The retired ~/.meiva/source checkout is not a candidate: a stale deployed tree there must not
+# silently judge new pull requests. The chosen module is printed on stderr with its checkout's
+# short HEAD sha, so the answer and its age are observed rather than assumed.
 # meiva:note
 # Grant: $MEIVA_LANE_FILE, else ~/.meiva/gates/lane-branches.txt. That file names the head-branch
 # prefixes whose pull requests may merge, so it stays outside the repository; a missing list fails closed here rather than letting the
@@ -28,10 +25,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
-CANDIDATES = (
-    Path.home() / ".meiva/source/scripts/ci/pull_requests/gate/merge_gate.py",
-    Path.home() / "Meiva/scripts/ci/pull_requests/gate/merge_gate.py",
-)
+CANDIDATES = (Path.home() / "Meiva/scripts/ci/pull_requests/gate/merge_gate.py",)
 DEFAULT_LANE_FILE = Path.home() / ".meiva/gates/lane-branches.txt"
 
 

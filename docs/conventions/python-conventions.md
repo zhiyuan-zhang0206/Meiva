@@ -568,7 +568,7 @@ justifies, never the first reach.
    them. When one function needs several, bundle them in a frozen dataclass rather than
    widening its parameter list.
 2. **A pure function that returns the decision.** When an effect sits inside the logic
-   (a sleep inside a retry loop, a subprocess inside a converge step, a database claim
+   (a sleep inside a retry loop, a subprocess inside a deployment step, a database claim
    inside a schedule tick), lift the decision out: a function over values that returns
    a plan, such as the next delay or `None`, the due slots, the argv to run, the rows to
    write. What remains is a shell that executes the plan: a loop, a handler, a command
@@ -748,8 +748,8 @@ raw inputs or introduce a general prohibition on every `Any` annotation.
 
 ## A function-local `import base.x` makes `base` local to the whole function
 
-A function that reaches a module as `base.deploy.lifecycle.start_serving.state_path()` through
-a module-level `import base.deploy` breaks if the same function also contains
+A function that reaches a module as `base.paths.meiva_home()` through
+a module-level `import base.paths` breaks if the same function also contains
 `import base.db`. The statement binds `base` as a *local* for the entire body, because
 the binding is decided statically, so a module-level import does not rescue it, and
 every `base.…` above that line raises `UnboundLocalError`:
@@ -759,7 +759,7 @@ import base.paths  # module scope: irrelevant to the function below
 
 
 def is_serving():
-    path = base.deploy.lifecycle.start_serving.state_path()  # UnboundLocalError
+    path = base.paths.meiva_home()  # UnboundLocalError
     import base.db  # <- makes `base` local for the whole body
 ```
 

@@ -13,8 +13,8 @@ agent or service in the window: the agent's timeline, then `~/.meiva/host/logs/h
 `agent-host.err.log` (its crash output); a check that finds nothing in one file does not show
 the thing did not happen.
 
-Host surfaces to probe (`agent_host`, `invocation.host_runtime`): `:8280` `/api/*` browser
-HTTP, `:18281/healthz`, `:18282/host-local/deploy-status` (signed peer deploy), `:8290/login`
+Host surfaces to probe (`agent_host`, `invocation.host_runtime`): `:8280` browser HTTP
+(`/api/*` and the web console), `:18281/healthz`, `:18282/host-local/deploy-status` (signed peer deploy), `:8290/login`
 (web). Records: `~/.meiva/host/state/host.db` and `state/agents/<uuid>/agent.db`, opened
 read-only (`mode=ro`) for diagnosis ([cluster-data](../../cluster-data/SKILL.md)).
 
@@ -47,7 +47,7 @@ Each playbook: symptoms, checks, likely causes, response. Sizes and dates are il
 
 - Symptoms: host will not start, `:18281/healthz` refused, a peer shows offline while
   Tailscale is up.
-- Checks: `lsof -nP -iTCP:8280 -iTCP:18280 -iTCP:18281 -iTCP:18282 -iTCP:8290 -sTCP:LISTEN`;
+- Checks: `lsof -nP -iTCP:8280 -iTCP:18281 -iTCP:18282 -iTCP:8290 -sTCP:LISTEN`;
   `tailscale status`; the tails of `logs/host.jsonl` and `logs/agent-host.err.log`; the peer's
   `:18282/host-local/deploy-status`.
 - Causes: a stale or duplicate process holding a port, an unloaded LaunchAgent, a peer

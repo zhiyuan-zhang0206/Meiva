@@ -100,6 +100,7 @@ A host installs them once:
    `PATH`. The shim finds the real binary by skipping its own directory, so `MEIVA_REAL_GH` is only
    needed when `PATH` carries none -- the same variable the gate reads, since the shim passes its own
    value on.
-3. Keep a checkout of this repository at `~/.meiva/source` (deployed) or `~/Meiva`
-   (development): the shell resolves `merge_gate.py` from there, deployed first, and prints the
-   chosen module with its short HEAD sha on stderr. `MEIVA_GATE_MODULE` overrides both.
+3. Keep a development checkout at `~/Meiva`, or point `MEIVA_GATE_MODULE` at the
+   `merge_gate.py` of another checkout: the shell resolves `merge_gate.py` from
+   `~/Meiva`, prints the chosen module with its short HEAD sha on stderr, and runs
+   from that checkout's root.

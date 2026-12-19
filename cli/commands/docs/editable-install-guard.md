@@ -56,4 +56,4 @@ owns environment isolation and dependency commands.
 
 - [CLI Command Modules](commands.md) — command-module and lifecycle overview
 - [Base Library](../../../base/docs/base.md) — shared path and installation primitives
-- [CLI](../../docs/cli.md) — public converge, start, and update surfaces
+- [CLI](../../docs/cli.md) — public host start/stop and deploy surfaces

@@ -37,8 +37,8 @@ threshold is `LOG_RETENTION_DAYS` (14 days). `--older-than`
 is the explicit global override. `--family-days` activates the C baseline:
 agent-main, `meiva-agent-*` service stdout, `agent_host` (the per-turn agent
 runtime), and their archives 15 days; named PTY shell transcript/host files and
-computer-use snapshots 7 days; `gateway*`, `ops*`, `meiva-root` / `root` (the root
-supervisor's own log), `browser-mcp` / `computer-mcp` (the per-machine MCP daemons,
+computer-use snapshots 7 days; `gateway*`, `ops*`, legacy supervisor log names,
+`browser-mcp` / `computer-mcp` (the per-machine MCP daemons,
 a handful of 4-140 KB files each), and `*-watchdog` / `*_watchdog` service files
 and rotations 30 days; all other service archives 15 days. The
 catch-all is a safety net, not a short leash: a service that lands there is a
@@ -64,8 +64,7 @@ not `other` days later. `services=-` is the explicit "nothing is unmapped"
 reading.
 
 No scheduled job runs these commands: an operator runs rotation and then retention
-by hand. Diagnostic output from supervisor-owned units has a separate lifecycle under
-the root run directory. See Diagnosing a unit exit for its location and rotation policy.
+by hand. Host, web and sidecar launchd output lives under `<host_home>/logs/`.
 
 The host's own log is the rotated JSON-lines file `<host home>/logs/host.jsonl`; read
 it with `tail`, `grep` or `jq` on the host:

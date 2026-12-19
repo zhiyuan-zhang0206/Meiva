@@ -194,7 +194,9 @@ def test_spawn_failure_is_loud_and_has_no_fallback(
 
     with (
         _helper_socket_server(refuse_spawn) as fake_client,
-        pytest.raises(RuntimeError, match=r"helper is down or refused.*meiva converge.*helper log"),
+        pytest.raises(
+            RuntimeError, match=r"helper is down or refused.*meiva permissions status.*helper log"
+        ),
     ):
         helperproc.HelperProcSessionBackend(
             lambda: fake_client, SYSTEM_TIMERS, unit_home

@@ -1,6 +1,6 @@
 # Runtime model
 
-## Clusters, units, prod, and dev clone paths
+## Hosts, services, prod, and dev clone paths
 
 Current topology and authority have component authorities:
 
@@ -31,8 +31,11 @@ and UI with a local bearer token
 ([reachability and credentials](data/reachability-and-credentials.md)).
 After a credential leak follow [credential rotation](#credential-rotation).
 
-Application services belong to one root per home, while persistent PTYs have
-separate custody; see [root-owned lifecycle](#root-owned-application-lifecycle).
+Host, web and sidecar processes are launchd LaunchAgents. `host_deploy`
+derives and installs the host plist, copies the release entrypoints, and reloads
+the installed launchd units it discovers; web and sidecar plists are installed
+outside this repo. Persistent PTYs have separate custody. See
+[host and web release lifecycle](#host-and-web-release-lifecycle).
 CI provisions a separate isolated test surface; neither tests nor build
 tooling may target a production home. See [CI](#ci-continuous-integration).
 
@@ -103,31 +106,34 @@ Two operational consequences worth stating here:
 
 ## Long-running processes: one service per session
 
-Service registration belongs to [the service domain](../../services/docs/services.md);
-native custody and generation-bound readiness belong to
-Meiva Root.
+Launchd owns the host process, the loopback web server and the managed sidecars
+it discovers; `host_deploy` derives and installs the host plist, copies the
+release entrypoints, and reloads the installed units. Web and sidecar plists are
+installed outside this repo. Their labels and logs are described under
+[Is this process supervised, and by which home?](#is-this-process-supervised-and-by-which-home).
 Persistent interactive shells use the
 [PTY generation boundary](../../base/sessions/pty/docs/generation-boundary.md).
 When stopping an older release, verify the actual native inventory as well as
 the desired roster; configuration alone is not evidence of termination.
 
-See the checked service roster for the
-registered services and their probes.
+See [the service domain](../../services/docs/services.md) for the component
+roster.
 
 
-The gate preserves the browser `Host` while proxying to the loopback frontend,
-so the frontend CSP derives the same host that its API client uses. A TLS or
-reverse proxy before the gate must overwrite `X-Forwarded-Host` and
-`X-Forwarded-Proto` with the public browser origin; the gate relays those
-headers only when present. Use lowercase `http` or `https` for
-`X-Forwarded-Proto`; the frontend normalizes other casing before deriving its
-CSP origin. The gate also relays the frontend CSP and static browser-security
-headers to the public response.
+The Agent Host browser port preserves the browser `Host` while proxying to the
+loopback Next.js server, so the frontend CSP derives the same host that its API
+client uses. A TLS or reverse proxy in front of it must overwrite
+`X-Forwarded-Host` and `X-Forwarded-Proto` with the public browser origin; the
+host relays those headers only when present. Use lowercase `http` or `https`
+for `X-Forwarded-Proto`; the frontend normalizes other casing before deriving
+its CSP origin. The host also relays the frontend CSP and static
+browser-security headers to the public response.
 
-#### Optional HTTPS browser entries (HTTP/2)
+#### Optional HTTPS browser entries
 
-See Gate entry operations
-for the optional HTTPS/HTTP2 entries (`MEIVA_BROWSER_ORIGINS`, one or several), rollback and browser acceptance.
+See [single-origin browser entry](../../scripts/host_ops/docs/single-origin.md)
+for the public entry and `--browser-origin <origin>` (one or several in the
+Agent Host launch arguments).
 
 ### Backup and recovery posture
 
@@ -137,8 +143,8 @@ off-site copy managed by Meiva, and no point-in-time recovery. Never state a
 recovery point newer than the last copy that passed a scratch restore. See
 [disaster recovery](data/disaster-recovery.md).
 
-Application service commands, admitted PATH and process ancestry belong to
-root supervision.
+Application service commands, admitted PATH and process ancestry belong to the
+deployment's launchd plists and release entrypoints.
 Enumerate persistent shells through
 `meiva.shell.sessions.list()` (SDK; there is no CLI verb for it). Idle and paused agent identities remain durable even when
 no active turn task is running; see [agent runtime](../../agent/docs/agent-runtime/agent-runtime.md).
@@ -373,32 +379,32 @@ cancel, compact or restart receipts may remain held and require inspection.
 
 ## Private-network deployment (phone / multi-device access)
 
-Each host serves its API on `:8280`; the Next.js app binds loopback only and is
-reachable **only through the fleet UI gate** — the root-owned entry on `:3000`,
-which itself binds all interfaces and proxies the app (`services/entrypoints/gate`).
-Any device on the tailnet (the four Macs, a phone) reaches them at the host's
-tailnet address. The access model below is the authoritative description of ports
-and trust boundary.
+Each host serves its API and web console on the single origin `:8280` (the
+Agent Host browser port); the Next.js app binds loopback `:8290` only and is
+reachable through that reverse proxy. Any device on the tailnet (the four Macs,
+a phone) reaches the host at its tailnet address. The access model below is the
+authoritative description of ports and trust boundary.
 
 ### Access model — tailnet reachability + authenticated peers
 
 The cluster is a trusted personal group of four Macs on one Tailscale tailnet
 (`macbook-air`, `macmini`, `company-air`, `company-mini`); the hosts and the user's
-own devices (laptop, phone) are **one trust group**. There is no public ingress —
-but reachability is not trust: peers authenticate with the shared cluster bearer
-token and every operator route requires a bearer token
+own devices (laptop, phone) are **one trust group**. Public ingress is outside
+Meiva since #10182: a public HTTPS entry, when configured, is external
+infrastructure (for example a tunnel or reverse proxy, with network tools kept
+out of the repository). Reachability is not trust: peers authenticate with the
+shared cluster bearer token and every operator route requires a bearer token
 ([reachability and credentials](data/reachability-and-credentials.md)). The user
 opens the UI / API at a host's tailnet DNS name (prefer it over a raw `100.x` IP:
 IPv6-only carrier networks NAT64-synthesize IPv4 literals and the request never
 enters the tunnel):
 
-- `http://<host>:8280` — host API
-- `http://<host>:3000` — frontend
+- `http://<host>:8280` — host API and web console
 
 The tailnet's WireGuard encryption carries every cross-host path, so there is no
 separate transport-encryption declaration. Cookie-authenticated state changes
-reject a present, non-allowlisted `Origin`; `MEIVA_BROWSER_ORIGINS` adds browser
-origins.
+reject a present, non-allowlisted `Origin`; `--browser-origin` in the Agent Host
+launch arguments admits browser origins.
 
 ## Credential rotation
 
@@ -486,24 +492,32 @@ has the commands). Every surface is a file on the host that runs the agent or se
 ### Is this process supervised, and by which home?
 
 A pid does not say who will restart it, and a service that answers on its port can
-be one the supervisor has never heard of. Read the supervisor's records rather
-than the command line:
+be one launchd has never heard of. Read the installed launchd jobs rather than
+the command line:
 
-1. **Ask the home's units.** Every unit a root runs has
-   `$MEIVA_HOME/run/meiva-root/units/<unit>.json`, whose `pid`, `generation` and
-   `birth` move on each start:
+1. **Ask launchd.** Managed jobs are LaunchAgents installed under
+   `~/Library/LaunchAgents/`: `io.meiva.host.<node>` (Agent Host),
+   `io.meiva.web.<node>` (loopback web server),
+   `io.meiva.host.<node>.sidecar.<kind>` (managed sidecars), and
+   `io.meiva.bridge.*` (external bridge jobs). `launchctl print gui/<uid>/<label>`
+   prints the loaded job's pid and program arguments; `launchctl list | grep io.meiva`
+   names the loaded labels. Host plists launch
+   `<host_home>/bin/node_entry.py --home <host_home> --config <config>`; web
+   plists launch `<host_home>/bin/web_entry.py --home <host_home> --port <port>
+   --gateway-port <port> --host <host>` (with optional `--node-bin`). Both
+   resolve `<host_home>/current` at exec, so the plist arguments do not name the
+   release. Identify the release with `readlink <host_home>/current` or
+   `host_deploy status`.
 
    ```bash
-   grep -lE '"pid": *<pid>\b' "$MEIVA_HOME"/run/meiva-root/units/*.json
+   launchctl print "gui/$(id -u)/io.meiva.host.<node>" | grep -E 'pid =|program ='
+   readlink ~/.meiva/host/current
    ```
 
-   A file names it: that unit is supervised by this home's root. Confirm the file is
-   current with `ps -p <pid>` — a dead generation's record outlives its process.
-
-2. **No claim: walk the parents.** A child of a supervised unit is not itself a
-   unit, and the root restarts units, not their grandchildren. Reaching the root
-   is what makes a process supervised; reaching pid 1 below the root means it
-   left the tree.
+2. **No claim: walk the parents.** A child of a managed job is not itself a
+   launchd job, and launchd restarts jobs, not their grandchildren. Reaching a
+   managed host, web or sidecar job is what makes a process supervised; reaching
+   pid 1 below it means it left the tree.
 
    ```bash
    pid=<pid>; while ps -o pid=,ppid=,command= -p "$pid" >/dev/null 2>&1; do
@@ -516,14 +530,17 @@ than the command line:
 
 3. **Neither: nothing will restart it.** Then find what it belongs to instead of
    guessing from its name: `lsof -a -p <pid> -d cwd -Fn` gives the working
-   directory, `lsof -p <pid> | grep '\.meiva/'` the home it reads and writes, and
-   a `launchctl list` entry means launchd owns it, not Meiva.
+   directory, and `lsof -p <pid> | grep '\.meiva/'` the home it reads and writes.
+   A `launchctl list` entry means launchd owns it, not the host runtime.
 
-**Which observation settles it is a restart, not a reading.** On 2026-11-02 a
-service started by hand with `nohup` served traffic exactly like the supervised
-one on that node: the lifecycle CLI's status (since retired) reported the unit skipped, no unit file named
-its pid, and the endpoint answered normally. Only after the root adopted it did a
-`TERM` come back under a new pid; a hand-started process stays dead.
+**Which observation settles it is a restart, not a reading.** A service started
+by hand with `nohup` serves traffic exactly like the launchd job on that node
+and no installed plist names its pid; only a `meiva stop`/`meiva start` or
+`host_deploy` activation shows whether the launchd job restarts it. A
+hand-started process is never adopted, and `meiva stop` does not stop it: it
+unloads the launchd job and waits for that job's PID only. Find the hand-started
+process's PID (`lsof -nP -iTCP:<port> -sTCP:LISTEN`) and terminate it explicitly
+before `meiva start`.
 
 ### Local log rotation and retention
 
@@ -629,38 +646,24 @@ composition, suite selection and hosted runners. The
 Runtime operation and CI verification are separate: test and build processes
 must not target a production home.
 
-## Root-owned application lifecycle
+## Host and web release lifecycle
 
-Meiva Root and
-native closure
-own launch generations, platform ancestry, readiness and stop custody. Consult these authorities before changing a running generation;
-missing native evidence cannot establish readiness or exit.
+`host_deploy` stages, activates, reloads and prunes releases under
+`<host_home>/releases/` and points `current` and `previous` at them. Prepare
+replaces a matching release id in place, so never re-prepare a release that is
+running or kept as `previous`. Launchd owns the running
+processes: the Agent Host (`io.meiva.host.<node>`), the loopback web server
+(`io.meiva.web.<node>`), the managed sidecars
+(`io.meiva.host.<node>.sidecar.<kind>`) and external bridge jobs
+(`io.meiva.bridge.*`). The native evidence that matters is the loaded launchd
+job and its listener: `launchctl print gui/<uid>/<label>` shows the loaded pid
+and arguments, and `host_deploy status` prints current and previous releases.
 
-Root framework tests under `services/supervision/meiva_root/tests/test_meiva_root_*` exercise supervision,
-custody, IPC and readiness; an isolated native cluster is still required to verify
-platform ancestry and actual application execution. There is no local branch-preview
-controller: validate a branch with CI and the throwaway test clusters.
+`meiva stop` unloads the local host job and waits for it to exit; `meiva start`
+loads the installed job for `current` and checks host and browser health. Both
+leave sidecars running. A failed update stops where it is and leaves the host on
+the release it reached; the repository has no rollback (manual recovery is in
+[Updating a networked cluster](#updating-a-networked-cluster)).
 
-### Replacing a root, and the serving-receipt posture
-
-- **Never `launchctl kickstart -k` the permissions helper.** Replacing it strands
-  the root it spawned: the new helper neither adopts a foreign root nor seeds
-  another while that root holds the instance lock, every agent host below it
-  observes the broken chain and exits for a respawn that cannot come, and the
-  legacy lifecycle CLI's start refused with `root is outside this home's signed-helper custody`.
-  On 2026-10-17 this cost macmini six minutes with 26 agents and no host. A root
-  from the release carrying `HELPER_CHAIN_BROKEN_EXIT_CODE` retires itself after
-  two broken ancestry readings so the keeper reseeds it; until that release is
-  deployed the recovery is manual: shut the stranded root down through its own
-  control socket and let the keeper reseed.
-- **A root the keeper reseeds publishes no serving receipt**, so the host stays in
-  the `startup` posture: the roster shows `paused yes` while every agent keeps
-  working, `start_serving.is_serving()` is false, and schedule relaunches are
-  refused (`schedule_recovery_gated` after the configured window; each refusal is
-  a `schedule_launch_refused` event). The retired legacy cluster lifecycle CLI's
-  start was what published the receipt.
-- **`paused yes` in the roster is not always an operator pause.** It is the first
-  true clause of `no_state` / `startup`; the
-  operator latch that fences spawns is `machines.paused_at`, and a `startup`
-  verdict leaves it empty. Read
-  `paused_reason` from `GET /api/cluster/status` before treating it as a pause.
+There is no local branch-preview controller: validate a branch with CI and the
+throwaway test clusters.

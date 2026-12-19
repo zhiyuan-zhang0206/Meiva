@@ -2,33 +2,44 @@
 
 ## What it is
 
-Meiva's infrastructure layer—provides underlying capabilities for agent runtime such as persistence, communication, observability, service lifecycle management. Covers database layer (Postgres), cache layer (Redis), shared MCP protocol service, LLM usage observation, and a set of backend service daemons.
+The agent host's infrastructure is local to one machine and one host home. The
+Agent Host process runs local agents and owns durable SQLite state
+(`state/host.db` and one `state/agents/<uuid>/agent.db` per agent); launchd
+runs the host, web unit and managed sidecars. There is no database server or
+cache service to run.
 
 ## Core Responsibilities
 
-- **Persistence**: LangGraph checkpoint of agent message history, inbound message queue, agent metadata
-- **Checkpoint schema authority**: fresh install alone owns `PostgresSaver.setup()`; later upstream schema versions must be mirrored by Meiva timestamp migrations. Agent boot and checkpoint request/read paths perform no DDL, so `meiva_runner` remains a CRUD-only runtime role
-- **Wake-up mechanism**: Real-time agent wake-up via Redis pub/sub, replacing polling
-- **Caching**: Debug-mode LLM response caching (Redis), reducing API calls
-- **MCP protocol**: One supervised MCP daemon per machine, shared by agent tools
-- **Service daemons**: Background processes such as agent-host, heartbeat, labeler, memory-indexer
-- **Observability**: LLM token usage logging
+- **Persistence**: the host registry, schedules, inbox and outbox in
+  `state/host.db`; turns, checkpoints and per-agent state in each agent's
+  `agent.db`.
+- **MCP protocol**: the shared per-machine MCP daemon
+  (`meiva/mcps/_daemon.py`) and the launchd sidecars for browser and computer
+  use.
+- **Host services**: the Agent Host
+  (`services/agent_runner/agent_host/`) and the sidecars listed in
+  `services/agent_runner/host_deploy/plist.py:SIDECAR_MODULES`.
+- **Scheduling**: `HostScheduleEngine` runs node and agent schedules inside the
+  host.
+- **Observability**: local structured logs, including
+  `<host home>/logs/host.jsonl`; see
+  [Logging / diagnostics](../../docs/conventions/runbook.md#logging--diagnostics).
 
 ## Key Dependencies
 
-- [Agent Turn Loop](loop.md) — The agent host owns database pools and inbound scheduling
-- [Language Model Provider Layer](../../base/lm/docs/lm/lm.md) — The LLM invocation chain depends on the observe usage logging
+- [Agent Turn Loop](loop.md) — the Agent Host owns local turns and per-agent storage
+- [Language Model Provider Layer](../../base/lm/docs/lm/lm.md) — the LLM invocation chain and usage logging
+- [Runbook](../../docs/conventions/runbook.md) — host deployment, launchd units and logs
 
 ## Entry Points
 
-- `meiva/mcps/_daemon.py` — shared per-machine MCP service
-- `services/agent_runner/agent_host/daemon.py` — Agent host entry
-- `services/supervision/meiva_root_glue/glue.py` — service readiness, root recovery, and diagnostic wiring
+- `meiva/mcps/_daemon.py` — shared per-machine MCP daemon
+- `services/agent_runner/agent_host/invocation/host_runtime/__main__.py` — Agent Host entry
+- `services/agent_runner/host_deploy/plist.py` — launchd unit rendering and sidecar modules
 
 ## Notes
 
-- Postgres connection model: one host workload pool for turns/checkpoints and
-  a separate control pool for admission, ownership and recovery. Idle agent
-  identities do not retain private pools. The host's Redis subscription wakes
-  work without PG LISTEN/NOTIFY.
-- **Most** infra services are supervised by `meiva-root`, whose health loop probes each unit and revives it on death (the roster is derived from `build_services()`; each probe is its `ServiceSpec.healthcheck_module`). One exception: permissions-helper is kept alive by launchd (KeepAlive plist, not in `build_services()` list, see [Permissions Helper — macOS Desktop Automation Daemon](../../services/docs/agent_runner_side/permissions-helper/permissions-helper.md)).
+- The Agent Host is the only writer of its SQLite databases; see
+  [Where Agent Host data lives](../../docs/conventions/data/host-state-placement.md).
+- The macOS permissions helper is kept alive by its own launchd job; see
+  [Permissions Helper — macOS Desktop Automation Daemon](../../services/docs/agent_runner_side/permissions-helper/permissions-helper.md).

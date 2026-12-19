@@ -1,8 +1,9 @@
 # Checkpoint and maintenance test evidence
 
-`agent_host/tests/history/test_pooled_checkpoint.py` puts an advisory-lock
-expression in the actual read: an ordinary SELECT does not wait for a row lock,
-so that alone would not prove per-agent read isolation. Another case models a
-write committed before its acknowledgment is lost, locks that existing tail,
-and requires the real flush to wait. A subsequent skipped write has no database
-await but must still obey the same checkpoint thread's serialization lock.
+`agent/tests/history/test_native_sqlite_saver.py` exercises `SQLiteNativeSaver`
+and the host Native admission and settlement path against real SQLite
+databases: a new process resumes a lost child without rerunning a completed
+sibling; checkpoint receipt and staged pending writes roll back together; a
+rejected parent checkpoint writer fails; and early START writes commit with
+their input checkpoint. The checkpoint write contract lives in
+[Hosted checkpoint write integrity](checkpoint-writes.md).

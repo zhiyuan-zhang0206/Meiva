@@ -31,7 +31,7 @@ candidates across hosts and tracks content hashes in
 `sources/dream/workspace-memory-ledger.json`; `scope_trapped_candidates` is a P0
 promotion signal. After promotion, private notes are pruned to canonical pointers.
 
-**Host-side scaffolding and validator**: explicit `meiva memory init` brings up this cluster's memory pool checkouts and lays the feature's `template/` down inside the authoring one (the `memory/MEMORY.md` index and the pre-commit character-cap guard); the pool's own `validate.py` runs on every commit. Idempotent, non-destructive, and converge and service startup never touch the memory repository: [Memory Pool Scaffold and Validator](memory-pool-scaffold.md).
+**Host-side scaffolding and validator**: explicit `meiva memory init` brings up this cluster's memory pool checkouts and lays the feature's `template/` down inside the authoring one (the `memory/MEMORY.md` index and the pre-commit character-cap guard); the pool's own `validate.py` runs on every commit. Idempotent, non-destructive, and service startup never touches the memory repository: [Memory Pool Scaffold and Validator](memory-pool-scaffold.md).
 Skill nodes see [Meiva Memory Skills](../skills/README.md).
 
 ## Provided SDK surface

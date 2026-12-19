@@ -64,21 +64,17 @@ Each CLI invocation owns a fresh command identity; a
 successful configuration repair resets that command's owner before the start
 identity check. Durable names and cluster role tokens remain unchanged.
 
-| Capability | Owns | Data plane it uses |
-|---|---|---|
-| `gateway` | the HTTP gateway + this cluster's Postgres / Redis + the gateway-side daemons | its own local instances |
-| `agent-runner` | the agent host + the ops server | its own local instances when the host is also `gateway`; otherwise a gateway node's, via `MEIVA_DB_URL` / `MEIVA_REDIS_URL` in its `.env` |
-| `observability-station` | legacy role accepted by the machine identity contract | none |
+| Capability | Current role |
+|---|---|
+| `gateway` | legacy role label accepted by the machine identity contract; the Agent Host serves the API and browser origin on every host |
+| `agent-runner` | the Agent Host and its launchd sidecars; each host keeps its own SQLite state |
+| `observability-station` | legacy role label accepted by the machine identity contract; no services |
 
-A host runs the **union** of its capabilities' services — the per-service
-capability declaration is `ServiceSpec.capabilities` in `services/supervision/roster/spec.py`, and the
-resulting roster is documented in [Background services](../../../../services/docs/services.md). A **single box**
-(`gateway,agent-runner`) is therefore not a special case in the code, just the
-host with several non-empty capability sets and the loopback reachable address.
-
-**Only one gateway per cluster.** The labeler / heartbeat / report /
-memory-indexer daemons would race on the same DB rows if two ran, and one
-frontend is sufficient.
+Launchd owns the deployed host and the installed web and sidecar units;
+`host_deploy` derives and installs the host plist, copies the release
+entrypoints, and reloads the installed units it discovers. The capability flags
+do not select a service roster. See
+[Background services](../../../../services/docs/services.md).
 
 ## The `machines` table
 
@@ -93,7 +89,7 @@ invariant.
 
 ## Key Dependencies
 
-- [Background services](../../../../services/docs/services.md) — which services each capability contributes
+- [Background services](../../../../services/docs/services.md) — host, web, sidecar and bridge units
 - [`$MEIVA_HOME` Layout](../../../paths/docs/paths.md) — where the home's `.env` lives
 - [CLI](../../../../cli/docs/cli.md) — the `meiva` operator commands
 

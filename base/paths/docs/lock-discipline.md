@@ -1,7 +1,7 @@
 # Path Lock Discipline
 
 - **`.env` rewrites are serialized across processes — at every door.** There are
-  two: `dotenv_file.upsert_env` (first-start identity and development converge) and
+  two: `dotenv_file.upsert_env` (first-start identity and development configuration) and
   `dotenv_file.remove_env`. Each holds `base/native_process/os_platform.py:file_lock` on the sibling `.env.lock`
   (`dotenv_file.env_lock_path`) for its whole read-modify-write, with a bounded wait —
   `LockTimeoutError` on expiry rather than writing unsynchronized. Locking one door

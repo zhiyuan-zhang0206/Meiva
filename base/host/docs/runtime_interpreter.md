@@ -18,17 +18,11 @@ cwd, and Git-visible source digest (dirty and untracked nonignored bytes include
 It does not seal ignored build outputs or editable dependencies. Only
 `kind="source"` identities are produced.
 
-Deployment root wiring captures this identity before any application child is
-started. Its status reports the runtime, canonical home and launch digest with
-the native root birth. `base/deploy/lifecycle/start_serving.py` records those facts only after
-ordinary startup readiness succeeds. Every serving read compares the receipt
-with the live root. POSIX root status authenticates the response against the
-kernel Unix-socket peer and exact native birth (Linux start ticks, otherwise
-exact stable birth). Missing Linux ticks refuse even when both timestamps match.
-A JSON PID, stale marker, missing identity or unreadable peer cannot grant serving.
-Full loaded-runtime verification belongs at process admission, not heartbeat or
-inbox-claim frequency; ordinary serving/recovery checks only read the marker
-and authenticate current native root status.
+`base.native_process.loaded_commit` separately captures the code image at process
+entry: a checkout's Git commit, or a release tree's `.meiva-release.json` record.
+The Agent Host reports that image's commit in `/healthz`; the deployer checks it
+against the release commit it activated. Full loaded-runtime verification
+belongs at process admission, not heartbeat or inbox-claim frequency.
 
 This is local evidence, not a fleet barrier, resource-predecessor closure or a
 protocol-version grant. Hosted admission is its own single UPDATE of the agent row.

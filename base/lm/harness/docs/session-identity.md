@@ -31,11 +31,11 @@ Records written before one-record-per-harness lived in `<agent_id>.json`.
 harness's document, then removed; a record with no harness field is named `meiva`,
 the only harness that predates the field; a file that is not a valid record fails
 naming the file. The registry has no read path for the old layout: while such a file
-remains, a load refuses (its message still names the retired converge verb). A
-migrated home has no `<agent_id>.json` files.
+remains, a load refuses with a message naming the legacy record layout and stating
+that old-layout records are converted by the one-time migration. A migrated home
+has no `<agent_id>.json` files.
 
-The migration ran as a host converge step (`harness session records layout`, right
-after the home skeleton) of the legacy cluster start, which was retired with the
-cluster lifecycle CLI; nothing currently runs it. `meiva harness verify-sessions`
-lists every record the registry would refuse (old layout or unreadable). Any later
-change to the record's fields needs a migration, never a read path for the old shape.
+Nothing currently runs `migrate_single_slot_records`; the one-time migration must
+run it where old-layout records remain. `meiva harness verify-sessions` lists every
+record the registry would refuse (old layout or unreadable). Any later change to the
+record's fields needs a migration, never a read path for the old shape.

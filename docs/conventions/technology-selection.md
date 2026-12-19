@@ -86,10 +86,9 @@ undo? If you cannot answer, that is a gate: ask.
 
 ## Worked records
 
-Two five-question records written after the fact, as examples of the format:
+A five-question record written after the fact, as an example of the format:
 [WAL-G over pgBackRest](../decisions/data/backup/2026-10-02-walg-over-pgbackrest-five-questions.md) (a rung-3
-choice that replaced rung-4 code; superseded when the previous data plane was retired) and
-[`meiva-root`](../decisions/runtime/processes/startup/2026-10-02-meiva-root-five-questions.md) (a rung-4 choice kept, with its exit written down).
+choice that replaced rung-4 code; superseded when the previous data plane was retired).
 
 [ajv standalone validators](../decisions/engineering/design/contracts/2026-12-18-generated-web-validators-ajv-standalone.md)
 are a rung-3 choice that replaced rung-4 code. The web checks host JSON with ajv, the usual

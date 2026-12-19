@@ -1,38 +1,61 @@
-# Background services
+# Services
 
-One root supervisor owns each host's selected application-service tree.
-`services.supervision.roster.composition.build_services()` merges core and feature `ServiceSpec` declarations;
-capabilities and service gates select the installed host's manifest. Each entry
-must provide a readiness probe. A matching HTTP response is insufficient without
-native ownership of the responding listener.
+The agent-host deployer (`python -m scripts.host_ops.host_deploy`, implementation
+in `services/agent_runner/host_deploy/`) stages each release under
+`<host_home>/releases/<release_id>`, switches `current` and `previous`, derives
+and installs the host plist, copies the release `*_entry.py` launchers into
+`<host_home>/bin`, and reloads the installed launchd units it discovers. It
+discovers the installed units rather than reading a central roster.
 
-- [Gateway services](gateway_side/gateway_side.md) include gateway, Gate, frontend,
-  heartbeat, schedule-manager, indexing, and backups.
-- [Agent-runner services](agent_runner_side/agent_runner_side.md) include agent-host,
-  ops, browser, and local MCP services.
-- Root deployment wiring registers
-  the exact selected roster, service recovery, read-only diagnostics, and tree
-  self-check.
-- Protocol probes return evidence;
-  they have no spawn, session restart, or OS-job authority.
+- **Agent Host** (`io.meiva.host.<node>`) —
+  `services/agent_runner/agent_host/`: one daemon per machine runs local agents
+  as asyncio turns, owns `state/host.db` and each agent's
+  `state/agents/<uuid>/agent.db`, and serves the API and the `:8280` browser
+  origin that proxies the loopback web unit on `:8290`. See
+  [Host-local agent host](../agent_runner/agent_host/lifecycle/docs/host-local.md)
+  and [Host Agent registry in host.db](../agent_runner/agent_host/lifecycle/docs/host-registry.md).
+- **Web** (`io.meiva.web.<node>`) — `ui/web`: the loopback Next.js server on
+  `127.0.0.1:8290`, started by the release's `web_entry.py`. Its plist is
+  installed outside this repo; the deployer discovers and reloads the installed
+  unit.
+- **Managed sidecars** (`io.meiva.host.<node>.sidecar.<kind>`) — entry modules
+  listed in `services/agent_runner/host_deploy/plist.py:SIDECAR_MODULES`; their
+  plists are installed outside this repo, and the deployer discovers and reloads
+  the installed units:
+  - `browser` — `services.desktop.browser.daemon`: the shared headed Chrome
+    and its in-unit `browser-mcp` child;
+    [Browser service](agent_runner_side/browser/browser/browser.md).
+  - `computer-mcp` — `services.desktop.computer.mcp_daemon`: desktop actions
+    through the permissions helper;
+    [Computer-mcp](agent_runner_side/computer-mcp/computer-mcp.md).
+  - `embeddinggemma` — `services.derived.embeddinggemma.daemon`: local text
+    embeddings;
+    [EmbeddingGemma](gateway_side/memory_indexer/embeddinggemma.md).
+  - `memory-indexer` — `services.derived.memory_indexer.daemon`: the memory-pool
+    vector index;
+    [Memory-Indexer](gateway_side/memory_indexer/memory-indexer.md).
+  - `memory-search` — `services.derived.memory_search.daemon`: the local NumPy
+    vector store; [Memory Search](gateway_side/memory_search/memory-search.md).
+  - `pty-sessions` — `services.agent_runner.pty_sessions.daemon`: persistent
+    agent shells;
+    [PTY sessions](../../base/sessions/pty/docs/pty_sessions/pty_sessions.md).
+- **External bridge jobs** (`io.meiva.bridge.*`) — `services/external_bridge`:
+  standalone senders launched through this host's `node_entry.py`; their plists
+  are written by `services.external_bridge --install-launchd` without loading
+  them. The deployer discovers their installed plists and verifies each
+  restarted bridge's PID and release interpreter path. See
+  [external bridge](../external_bridge/README.md).
+- **Permissions helper** — `services/desktop/permissions_helper/`: the signed
+  `MeivaPermissionsHelper.app` kept alive by its own launchd job installed and
+  loaded by its lifecycle (`lifecycle.install_and_load`), outside release
+  activation, the macOS TCC ancestor of the host tree. See
+  [Permissions Helper](agent_runner_side/permissions-helper/permissions-helper.md).
+- **External MCP gateway** — `services/agent_runner/external_mcp/`: the `/mcp`
+  server and OAuth endpoints served by the host;
+  [External MCP Gateway](../agent_runner/external_mcp/README.md).
+- **Browser HTTP surface** — `services/agent_runner/browser_http/`: the
+  browser-origin API and web-proxy routes served by the Agent Host.
 
-Code lives in domain groups under `services/<group>/<service>/` (no `__init__.py` on a group): `supervision` (root supervisor, its wiring, protocol probes), `agent_runner` (agent host, ops server, pty sessions), `desktop` (browser, computer-use, permissions helper), `entrypoints` (Gate), `wake` (heartbeat, schedule manager), `derived` (memory index and search) and `backup` (scheduler, artifact handling, the dump itself). `external_bridge` and `pidfile.py` stay at the top. The capability split documented below cuts across these groups.
-
-The wake schedule manager is host-local: it keeps no process while declarative
-`at`/`cron`/`every` rows wait, starts one bounded no-PTY payload per due fire, and
-retains PTY supervision only for the temporary `daemon` compatibility rows.
-
-Agent shells, watchers, and other persistent interactive sessions are subordinate
-runtime work, rather than a second service lifecycle. On macOS the installed
-permissions helper is root's permission-carrying ancestor; changing that ancestor
-requires an external transition after native custody is settled. Linux has no
-helper ancestor. Postgres, Redis, and PgBouncer are separately owned native data
-resources and can remain available while application services are stopped for
-maintenance.
-
-Service restart is requested through root and verified with the same readiness
-contract used by status and start. Unknown ownership never authorizes a kill or
-spawn. Update, package acquisition, and native data-plane
-transitions remain explicit lifecycle operations outside the service observer.
-
-Hosted checkpoint and maintenance test premises: [Checkpoint and maintenance test evidence](agent_runner_side/checkpoint-test-evidence.md).
+See [Agent-runner side](agent_runner_side/agent_runner_side.md) and
+[Gateway-side memory services](gateway_side/gateway_side.md) for the current
+sub-indexes.
