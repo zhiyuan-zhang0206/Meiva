@@ -92,7 +92,7 @@ function setupLiveHarness(
         return reply.promise;
       }
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
-      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       if (path.includes("/timeline?")) return Promise.resolve({ entries: [replyTurn], next_before_id: null });
       throw new Error(`Unexpected request: ${path}`);
     },

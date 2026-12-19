@@ -20,7 +20,13 @@ async def test_self_scoped_tools_require_caller_name_even_after_claim() -> None:
             ("ask", {"questions": [{"title": "Proceed?"}]}),
             ("close_question", {"question_id": 1}),
             ("list_open_questions", {}),
-            ("set_steps", {"steps": [{"title": "Phase 1", "status": "in_progress"}]}),
+            (
+                "set_steps",
+                {
+                    "goal": "Ship phase 1",
+                    "steps": [{"title": "Phase 1", "status": "in_progress"}],
+                },
+            ),
         ):
             unbound = await call_tool(client, 90, tool_name, tool_args, session_hdrs)
             assert unbound["isError"] is True

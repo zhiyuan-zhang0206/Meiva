@@ -181,7 +181,8 @@ def provider_instructions(
             (tools.may_close_question, "meiva.ui.close_question(question_id)"),
             (
                 show_steps,
-                'meiva.ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])',
+                'meiva.ui.set_steps([{"title": "Phase 1", "status": "in_progress"}], '
+                'goal="Ship the fix")',
             ),
         )
         methods = "\n".join(f"- `{example}`" for enabled, example in examples if enabled)

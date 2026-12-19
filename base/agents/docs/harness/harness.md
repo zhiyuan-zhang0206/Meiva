@@ -63,7 +63,7 @@ input carries these MMH system notes in order:
    a compact summary, with the goal, current state, decisions and their reasons,
    completed work, next steps, and relevant files and IDs.
 2. The mechanical handoff. It states the previous harness and why its stretch
-   ended, current progress steps, open questions, up to three recent exchanges
+   ended, the current steps checklist goal and items, open questions, up to three recent exchanges
    visible to the human (600 characters per excerpt), the unprocessed inbox count,
    and how to page the full timeline through `meiva.self.timeline()`.
 

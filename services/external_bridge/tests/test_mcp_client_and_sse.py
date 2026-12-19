@@ -91,7 +91,11 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
                     "id": rpc_id,
                     "result": {
                         "content": [{"type": "text", "text": "{}"}],
-                        "structuredContent": {"steps": arg_dict["steps"], "max_visible_items": 6},
+                        "structuredContent": {
+                            "goal": arg_dict["goal"],
+                            "steps": arg_dict["steps"],
+                            "max_visible_items": 6,
+                        },
                         "isError": False,
                     },
                 },
@@ -129,8 +133,11 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         assert init_res["protocolVersion"] == "2025-03-26"
         inbox = await client.get_inbox(limit=5)
         assert inbox == [{"id": 7, "content": "ping"}]
-        steps_res = await client.set_steps([{"title": "Phase 1", "status": "in_progress"}])
+        steps_res = await client.set_steps(
+            [{"title": "Phase 1", "status": "in_progress"}], goal="Ship phase 1"
+        )
         assert steps_res == {
+            "goal": "Ship phase 1",
             "steps": [{"title": "Phase 1", "status": "in_progress"}],
             "max_visible_items": 6,
         }
@@ -146,6 +153,11 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         "set_steps",
         "ack_inbox",
     ]
+    assert calls[2][1] == {
+        "caller": "ext-uuid-1",
+        "goal": "Ship phase 1",
+        "steps": [{"title": "Phase 1", "status": "in_progress"}],
+    }
 
 
 async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:

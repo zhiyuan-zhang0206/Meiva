@@ -80,10 +80,11 @@ export interface components {
         };
         AgentStatus: "running" | "idling";
         AgentStepsSnapshot: {
+            goal: string | null;
             steps: components["schemas"]["StepItem"][];
             updated_at: string | null;
             max_visible_items: number;
-        };
+        } & unknown;
         AgentVisibilityResult: {
             display_to_user: boolean;
             supported: boolean;

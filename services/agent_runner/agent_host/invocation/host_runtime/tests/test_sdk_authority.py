@@ -634,6 +634,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
                 page = await asyncio.wait_for(listening, timeout=1)
                 assert page.events == (TimelineHead(),)
                 snap = steps.read(AGENT)
+                assert snap.goal == "Ship phase 1"
                 assert len(snap.steps) == 1
                 assert snap.steps[0].title == "Phase 1"
                 assert snap.steps[0].status == "in_progress"
