@@ -10,6 +10,5 @@ checkpoint and resource settlement before a normal maintenance stop can report
 success. Explicit force can interrupt execution but cannot promise persistence
 of an arbitrary in-flight external effect.
 
-The authoritative contracts are [Agent Lifecycle](../lifecycle.md),
-[Re-entry Paths](reentry-paths.md) and
-[Host-local Runtime](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md).
+The authoritative contracts are [Agent Lifecycle](../lifecycle.md)
+and [Re-entry Paths](reentry-paths.md).

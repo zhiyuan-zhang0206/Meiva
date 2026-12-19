@@ -3,7 +3,6 @@ from uuid import UUID
 
 from base.host.boundary.untyped import object_of
 
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
 _CREATE = """
 CREATE TABLE IF NOT EXISTS host_provider_writer (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

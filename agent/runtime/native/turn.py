@@ -1,5 +1,3 @@
-# meiva:link services/docs/agent_runner_side/checkpoint-writes.md
-
 import asyncio
 from collections.abc import Callable
 
@@ -41,7 +39,6 @@ async def bind_native_turn(
     number = 1 if scope.native_turn is None else scope.native_turn.turn + 1
     scope.native_turn = await stops.open_turn(number)
     scope.native_turn.deliver_stop = deliver_stop or scope.native_turn.accept_stop
-    # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
     return (
         native_checkpoint_config(
             {

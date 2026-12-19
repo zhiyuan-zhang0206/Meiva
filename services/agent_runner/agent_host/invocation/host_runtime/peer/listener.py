@@ -69,7 +69,6 @@ async def serve_peer_listener(
                 auth_digests=auth_digests,
             )
         except OSError as exc:
-            # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
             if exc.errno not in {None, errno.EADDRNOTAVAIL}:
                 raise
             if not waiting_for_interface:

@@ -27,7 +27,7 @@ Logs stay on the machine that wrote them. A structured event (`base.telemetry.em
 - `init_subprocess_logger(agent_id, home)` (`base.log.process`) — exec subprocess: **only** file sink, no stderr (subprocess stderr is captured by the parent and injected as exec_output fed to the LLM; framework logs on stderr would pollute the agent context). Writes `agent-{N}.log`.
 - `init_gateway_process(name, *, machine_reader, image, home)` (`base.telemetry.process_logging`) — every long-running daemon (ops, watchdog, the desktop sidecars, ...): stderr + `<name>.log`, then one `service_started` line naming the pid, the loaded commit and the machine; each daemon has its own `<name>.log` for easier postmortem. The image is any object with a `sha` (`LoadedImage`); production passes `base/native_process/loaded_commit.py`'s `LoadedCommit`.
 - Every entry passes the `home` it resolved; the file sinks write under `<home>/logs/`.
-- The agent host (`services/agent_runner/agent_host/invocation/host_runtime/__main__.py`) uses none of these: it opens one [flat JSON file](sinks.md#the-flat-json-file), `<host home>/logs/host.jsonl`, plus the stdlib intercept, and writes no log record to stderr. See [host logs](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md#logs-and-stdio).
+- The agent host (`services/agent_runner/agent_host/invocation/host_runtime/__main__.py`) uses none of these: it opens one [flat JSON file](sinks.md#the-flat-json-file), `<host home>/logs/host.jsonl`, plus the stdlib intercept, and writes no log record to stderr.
 - All are **idempotent** (`init_done` guard): `logger.add` is not, and repeated calls (a watchdog reusing healthcheck every 60s) would accumulate sinks until fd exhaustion (errno 24).
 
 ### Sink types

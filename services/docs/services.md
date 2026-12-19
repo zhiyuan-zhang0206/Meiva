@@ -15,8 +15,8 @@ sidecar plists name which sidecars a host runs.
   as asyncio turns, owns `state/host.db` and each agent's
   `state/agents/<uuid>/agent.db`, and serves the API and the `:8280` browser
   origin that proxies the loopback web unit on `:8290`. See
-  [Host-local agent host](../agent_runner/agent_host/lifecycle/docs/host-local.md)
-  and [Host Agent registry in host.db](../agent_runner/agent_host/lifecycle/docs/host-registry.md).
+  [Host Agent registry in host.db](../agent_runner/agent_host/lifecycle/docs/host-registry.md)
+  and the host runtime entry point (`services/agent_runner/agent_host/invocation/host_runtime/`).
 - **Web** (`io.meiva.web.<node>`) — `ui/web`: the loopback Next.js server on
   `127.0.0.1:8290`, started by the release's `web_entry.py`. Its plist is
   rendered and installed by the deployer.

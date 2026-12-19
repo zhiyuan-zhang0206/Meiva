@@ -590,7 +590,6 @@ class ConfigBoot:
         if host_sdk_socket_from(target_env) and not (
             target_env.get("MEIVA_HOME") or target_env.get(MEIVA_PROCESS_PROFILE_ENV)
         ):
-            # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
             return
         mode = target_env.get(BOOT_MODE_ENV)
         if mode is not None and mode != BOOT_MODE_EAGER:

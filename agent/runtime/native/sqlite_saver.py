@@ -1,5 +1,3 @@
-# meiva:link services/docs/agent_runner_side/checkpoint-writes.md
-
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -184,7 +182,6 @@ class SQLiteNativeSaver(NativeCheckpointCodec):
             and staged.stage(parent, writes, task_id, task_path)
         ):
             return
-        # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
         async with self._write_order:
             batch = FinalWrites(writes, task_id, task_path)
             pending = (

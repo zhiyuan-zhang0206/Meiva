@@ -357,6 +357,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        executor = HostTurnExecutor(writes, _no_turn, lambda: _NOW)
         sdk.register_external_bridge(
             capability_bridge(
                 state_dir=home / "state",
@@ -383,7 +384,11 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         _ = lifetime.callback(registration.close)
         if origin is Harness.MEIVA:
             registration.close()
-            _ = lifetime.enter_context(sdk.register_native_child(turns[0], home, caller.pid))
+            _ = lifetime.enter_context(
+                sdk.register_harness_process(
+                    turns[0].inbound.receipt.agent, home, caller.pid, disabled=()
+                )
+            )
 
         tables_before = _tables(writes)
         assert await _request(caller, f"restart:{target.value}".encode()) == "queued"

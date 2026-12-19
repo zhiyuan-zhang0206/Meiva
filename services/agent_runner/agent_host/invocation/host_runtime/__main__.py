@@ -372,7 +372,6 @@ def main() -> None:
             credentials,
             zone_name(system_timezone),
         )
-        # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
         os.environ.clear()
         os.environ.update(schedule_environment)
         process = HostProcess(
