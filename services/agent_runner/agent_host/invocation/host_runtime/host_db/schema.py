@@ -158,13 +158,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """,
     "CREATE INDEX IF NOT EXISTS idx_operator_attention_started ON operator_attention_spans(started_at)",
     """
-    CREATE TABLE IF NOT EXISTS operator_settings (
-        key TEXT PRIMARY KEY,
-        value_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
-    """
     CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
         client_id TEXT PRIMARY KEY,
         client_name TEXT NOT NULL,

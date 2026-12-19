@@ -53,7 +53,7 @@ a database or a setting.
 | switch | A look that starts on a different agent from the look before it (across all tabs and devices: the user is one person), at most `SWITCH_GAP` (10 minutes) after that look ended. A return after a longer break is a fresh start, not a switch. |
 | glance | A look shorter than `GLANCE` (30 seconds). |
 | look without a message | A look during which the user sent that agent nothing. |
-| quiet time | Time spent looking during quiet hours in the explicitly configured cluster time zone. |
+| quiet time | Time spent looking during the default quiet hours (00:00–06:00) in the host system time zone. |
 
 `summarize` reports these over a window; `count_switches` counts switches over a rolling
 duration measured in UTC.
@@ -62,12 +62,12 @@ duration measured in UTC.
 
 **Usage panel.** `GET /api/stats/dashboard` returns `attention` (`StatsAttention`)
 over the panel's window. The sidebar Status popover shows switches, glances, the
-mean look and quiet-hours time under the usage grid. Agent Hosts fall back to the
-host system's own time zone when no operator override is configured; when a
-snapshot omits `quiet_seconds` (null), the panel shows “—.”
+mean look and quiet-hours time under the usage grid. Agent Hosts use the host
+system's own time zone; when a snapshot omits `quiet_seconds` (null), the panel
+shows “—.”
 
-Quiet hours and the time zone come from the replicated `operator_settings` rows
-`quiet_hours` and `timezone` in `state/host.db` (`read_attention_quiet_hours`).
+Quiet hours are the fixed default 00:00–06:00, measured in the host system time
+zone; there is no stored operator setting.
 
 No schedule reports these numbers to agents: the hourly `attention-report` schedule was
 deleted because no host configured a recipient for it.
