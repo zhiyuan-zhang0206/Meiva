@@ -3,4 +3,3 @@
 "test_process_oom.py" = ["sleeper.py"]
 "test_registry.py" = []
 "test_antigravity_adapter_ops.py" = []
-"test_antigravity_fork.py" = []

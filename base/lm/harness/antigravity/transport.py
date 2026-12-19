@@ -16,7 +16,6 @@ from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
-    agent_version,
     require_fork_support,
     require_steering_version,
 )
@@ -258,10 +257,6 @@ class AgyTransport:
         self._accepts_prompt_images = not (is_object_dict(prompt) and prompt.get("image") is False)
         self._initialized = initialized
         return initialized
-
-    @property
-    def provider_version(self) -> str | None:
-        return None if self._initialized is None else agent_version(self._initialized)
 
     def require_fork(self) -> str:
         if self._initialized is None:

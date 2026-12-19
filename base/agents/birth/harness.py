@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import NamedTuple
 
 from base.agents.birth.harness_cli_login import (
     HARNESS_BINARIES,
@@ -17,17 +17,11 @@ from base.agents.birth.harness_cli_login import (
 from base.agents.birth.harness_model_probe import ModelProber, probe_cli_models
 from base.agents.model.harness_models import CatalogProbeResult
 from base.api_contracts.agent_contract import (
-    LAUNCHABLE_HARNESSES,
-    AgentNotFound,
-    ForkHarnessMismatch,
     Harness,
     HarnessAdapterKind,
-    HarnessNotLaunchable,
     HarnessStatus,
     ProbedHarnessModel,
-    coerce_harness,
     harness_adapter_facts,
-    parse_spawner_agent_id,
 )
 from base.host.env.harness_binaries import (
     HARNESS_BIN_DIRS,
@@ -50,108 +44,6 @@ class HarnessProbe(NamedTuple):
 # trimmed. Agents start without the interactive shell profile, so a missing PATH
 # entry alone is not proof that the harness is absent.
 # meiva:link base/agents/docs/harness/harness.md
-
-
-# meiva:note
-# Birth is the last moment this choice is cheap to refuse: a value no launcher
-# can start would leave an agent that cannot run until someone switches it onto
-# another loop, and only a force terminate could end it otherwise. A fork inherits its source's harness, so a source that never got a
-# launcher is refused by the same rule instead of copying the dead value.
-# meiva:link base/agents/docs/harness/harness.md
-def _require_launchable(
-    harness: Harness, fork_from: int | None, launchable: Collection[Harness]
-) -> Harness:
-    if harness in launchable:
-        return harness
-    allowed = ", ".join(sorted(item.value for item in launchable))
-    if fork_from is None:
-        raise HarnessNotLaunchable(
-            f"harness {harness.value!r} has no launcher yet: nothing in this release can run "
-            f"an agent on it, so the row could never run. "
-            f"Spawn on one of {allowed} instead"
-        )
-    raise HarnessNotLaunchable(
-        f"cannot fork agent {fork_from}: it was born on harness {harness.value!r}, which has "
-        f"no launcher yet, and a fork keeps its source's harness, so the child could never "
-        f"run either. Fork an agent on one of {allowed}, or spawn a new one"
-    )
-
-
-def _refuse_cross_machine_fork(
-    source: Harness, fork_from: int, *, source_machine: object, target_machine: str | None
-) -> None:
-    if (
-        harness_adapter_facts(source).kind is HarnessAdapterKind.EXTERNAL_CLI
-        and target_machine is not None
-        and source_machine != target_machine
-    ):
-        raise ForkHarnessMismatch(
-            f"cannot fork agent {fork_from} onto machine {target_machine!r}: it runs on external "
-            f"harness {source.value!r} on machine {source_machine!r}, and the CLI session a fork "
-            f"clones is a local file there. Fork it on its own machine ({source_machine!r}), or "
-            f"spawn a new agent with config_overlay={{'harness': {source.value!r}}} on "
-            f"{target_machine!r}."
-        )
-
-
-class _BirthCursor(Protocol):
-    def execute(self, query: str, params: tuple[object, ...], /) -> object: ...
-
-    def fetchone(self) -> tuple[object, ...] | None: ...
-
-
-# meiva:note
-# A fork keeps its source's harness. A Meiva Harness fork copies the checkpointed
-# conversation; an external fork clones the CLI session on the host the source runs
-# on (`base/lm/harness/docs/fork.md`), so it needs the target on that same host,
-# because the CLI keeps its transcript in a local directory. A fork across harnesses
-# is refused: the transcripts are different formats. This check runs inside the birth
-# transaction (and prechecks) so any caller that skipped client-side validation still
-# fails fast.
-# meiva:link base/agents/docs/harness/harness.md
-def resolve_birth_harness(
-    cur: _BirthCursor,
-    requested: str | Harness | None,
-    fork_from: int | None,
-    *,
-    launchable: Collection[Harness] = LAUNCHABLE_HARNESSES,
-    spawner: str | None = None,
-    machine: str | None = None,
-) -> str:
-    if fork_from is None:
-        if (
-            requested is None
-            and spawner
-            and (parent_id := parse_spawner_agent_id(spawner)) is not None
-        ):
-            cur.execute("SELECT harness FROM agents_meta WHERE id = %s", (parent_id,))
-            p_row = cur.fetchone()
-            if p_row is not None and isinstance(p_row[0], str):
-                requested = p_row[0]
-        return _require_launchable(coerce_harness(requested), fork_from, launchable).value
-    cur.execute("SELECT harness, machine FROM agents_meta WHERE id = %s", (fork_from,))
-    row = cur.fetchone()
-    if row is None:
-        raise AgentNotFound(f"fork source agent {fork_from} does not exist")
-    source_value, source_machine = row
-    source = Harness(source_value)
-    if requested is not None:
-        requested_harness = coerce_harness(requested)
-        if requested_harness is not source:
-            raise ForkHarnessMismatch(
-                f"cannot fork agent {fork_from} onto harness {requested_harness.value!r}: the "
-                f"source runs on {source.value!r}, and a fork keeps its "
-                f"source's harness. A fork inherits the source's conversation, which only its own harness "
-                f"can read. Spawn a new agent with config_overlay={{'harness': {requested_harness.value!r}}} instead of "
-                f"forking onto it, or restart the source onto that harness first and fork it "
-                f"there."
-            )
-    if source not in launchable:
-        _require_launchable(source, fork_from, launchable)
-    _refuse_cross_machine_fork(
-        source, fork_from, source_machine=source_machine, target_machine=machine
-    )
-    return _require_launchable(source, fork_from, launchable).value
 
 
 _EXTERNAL_HARNESSES = tuple(

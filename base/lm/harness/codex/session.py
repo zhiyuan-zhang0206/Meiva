@@ -20,7 +20,6 @@ from base.lm.harness.codex.admission import (
 from base.lm.harness.codex.auth import build_env
 from base.lm.harness.codex.commands import OpenCommands
 from base.lm.harness.codex.config import CodexConfig
-from base.lm.harness.codex.fork import clone_codex, fork_source_available
 from base.lm.harness.codex.frames import (
     JsonObject,
     JsonRpcError,
@@ -48,7 +47,6 @@ from base.lm.harness.codex.requests import (
     turn_start_request,
 )
 from base.lm.harness.codex.subagents import SubagentThreads
-from base.lm.harness.codex.transcript.window import codex_home
 from base.lm.harness.codex.transport import (
     AppServerTransport,
     OpeningNotifications,
@@ -145,7 +143,6 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._opening: OpeningNotifications | None = None
         self._early_notifications: list[tuple[Inbound, JsonObject]] = []
         self._records: dict[str, TurnRecord] = {}
-        self._inherited_turns: frozenset[str] = frozenset()
         self._delivery_lock = asyncio.Lock()
         self._interrupting: set[str] = set()
         self._started = False
@@ -178,36 +175,11 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         await self._enter_tasks()
         self._started = True
         resolved_resume = await self._resolve_resume(resume)
-        evidence = await self._known_clone(resolved_resume)
-        origin = None if evidence is not None else self._fork_origin(resolved_resume)
-        if self.config.workspace_policy is not None and any((evidence, origin)):
-            raise ValueError("Codex managed workspaces require an ordinary thread")
-        initialized = await self._call(
-            *initialize_request(experimental_api=any((origin, self.config.workspace_policy)))
+        _ = await self._call(
+            *initialize_request(experimental_api=self.config.workspace_policy is not None)
         )
         await self._transport.notify(INITIALIZED)
-        if origin is not None:
-            version = as_text(initialized.get("userAgent"))
-            if version is None:
-                raise RuntimeError("Codex initialize did not report a provider version")
-            evidence = await clone_codex(
-                self._call,
-                self._clone_journal(origin),
-                codex_home(self._home_environ),
-                origin,
-                version=version,
-            )
-        newly_bound = False
-        if evidence is not None:
-            self._inherited_turns = frozenset(
-                turn for turn, item_id in evidence.context.inherited_ids if not item_id
-            )
-            if resolved_resume is None:
-                resolved_resume = await self._bind_clone(evidence)
-                newly_bound = True
         opened = await self._open_configured_thread(resolved_resume)
-        if evidence is not None and opened.session_id != evidence.context.child_session_id:
-            raise RuntimeError("Codex resumed a different thread from the sealed clone")
         early = opening.frames()
         self._session_id = opened.session_id
         self._model = opened.model
@@ -219,8 +191,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 session_id=opened.session_id, model=opened.model, cwd=opened.cwd, turn_id=None
             )
         )
-        if not newly_bound:
-            await self._bind()
+        await self._bind()
         self._opening = None
         for method, params in early:
             self._on_notification(method, params)
@@ -522,7 +493,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             method, params, session_id=self._session_id, now=now
         )
         message = inbound(method, params, session_id=self._session_id)
-        if message is None or message.turn_id in self._inherited_turns:
+        if message is None:
             return
         if self._starting and message.kind is not NotificationKind.TURN_STARTED:
             self._buffer_early_notification(message, params)
@@ -788,5 +759,4 @@ __all__ = [
     "CodexSession",
     "SessionClosedError",
     "SessionTotals",
-    "fork_source_available",
 ]

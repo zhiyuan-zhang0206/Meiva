@@ -16,7 +16,6 @@ from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.events import UnsolicitedSink
 from base.lm.harness.process import SIGKILL
 from base.lm.harness.registry import FileSessionRegistry
-from base.lm.harness.session.evidence.fork import PinnedFork
 
 
 # meiva:note
@@ -142,9 +141,6 @@ async def start(
     unsolicited: UnsolicitedSink | None = None,
     observe_pid: bool = True,
     clock: SessionClock | None = None,
-    fork_source_agent_id: int | None = None,
-    pinned_fork: PinnedFork | None = None,
-    machine: str | None = None,
     authority: SessionAuthority | None = None,
     **config_overrides: Any,
 ) -> Harness:
@@ -157,12 +153,9 @@ async def start(
         config(tmp_path, **config_overrides),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(
-            agent_id,
-            registry,
-            unsolicited,
-            fork_source_agent_id,
-            pinned_fork,
-            machine=machine,
+            agent_id=agent_id,
+            registry=registry,
+            unsolicited=unsolicited,
             authority=authority,
         ),
         transport=fake,

@@ -1,14 +1,11 @@
-"""Cross-process data contract for the agent gateway: status enum + exceptions + error-wire protocol.
+"""Cross-process data contract for the agent host: status enum + exceptions + error-wire protocol.
 
-This module only defines types, no impl — agent process and gateway
-communicate over HTTP; both ends must see the same definitions of
-status / exception / wire-level reason.
+This module only defines types, no impl — both ends must see the same
+definitions of status / exception / wire-level reason.
 
-- Impl (spawn / resurrection / fork-checkpoint copy) lives in
-  `ops/agents/__init__.py`; gateway routes and local ops call it.
+- Implementation lives in the host runtime; host routes and local ops call it.
 - On the agent process side, the SDK (`meiva.agents.*`) uniformly goes
-  through HTTP to call gateway routes — no longer imports impl from
-  this module, only imports types + exceptions to catch.
+  through the host transport — it imports types and exceptions to catch.
 
 Error wire protocol:
 - Gateway side catches `MeivaAgentError` subclasses -> response body
@@ -254,8 +251,6 @@ class ErrorReason(StrEnum):
     """
 
     AGENT_NOT_FOUND = "agent_not_found"
-    FORK_SOURCE_EMPTY = "fork_source_empty"
-    FORK_CHECKPOINT_NOT_FOUND = "fork_checkpoint_not_found"
     MACHINE_NOT_REGISTERED = "machine_not_registered"
     SPAWN_TARGET_NOT_AGENT_RUNNER = "spawn_target_not_agent_runner"
     MACHINE_PAUSED = "machine_paused"
@@ -264,8 +259,6 @@ class ErrorReason(StrEnum):
     INDEXER_UNAVAILABLE = "indexer_unavailable"
     CHANNEL_NOT_CONFIGURED = "channel_not_configured"
     INVALID_MODEL_CONFIG = "invalid_model_config"
-    FORK_CONFIG_CHANGE_NOT_ALLOWED = "fork_config_change_not_allowed"
-    FORK_HARNESS_MISMATCH = "fork_harness_mismatch"
     HARNESS_NOT_LAUNCHABLE = "harness_not_launchable"
 
 
@@ -276,7 +269,7 @@ class MeivaAgentError(Exception):
     reconstruct.
 
     Concrete subclasses must set `reason: ClassVar[ErrorReason]` +
-    `http_status: ClassVar[int]`. The `ForkError` marker supports catching fork failures as a group.
+    `http_status: ClassVar[int]`.
 
     `__init_subclass__` enforces ClassVars at class-declaration time; the
     literal `EXCEPTION_BY_REASON` table at the module end lists every
@@ -305,63 +298,9 @@ class MeivaAgentError(Exception):
             )
 
 
-class ForkError(Exception):
-    """Marker parent class for exceptions `spawn(fork_from=...)` may
-    raise — for broad catch.
-
-    Concrete subclasses: `ForkSourceEmpty` (source has no forkable checkpoint or provider session) /
-    `ForkCheckpointNotFound` (explicit checkpoint id does not exist on
-    source) / `ForkConfigChangeNotAllowed` (fork tried to change the
-    source's config beyond skill additions). All wire-encoded. The SDK
-    re-exports as `meiva.agents.X`.
-    """
-
-
 class AgentNotFound(MeivaAgentError):  # noqa: N818 — style consistent with FileNotFoundError
     reason = ErrorReason.AGENT_NOT_FOUND
     http_status = 404
-
-
-class ForkSourceEmpty(ForkError, MeivaAgentError):  # noqa: N818 — style consistent with ENOENT
-    """The source has no usable checkpoint or External session available to fork."""
-
-    reason = ErrorReason.FORK_SOURCE_EMPTY
-    http_status = 409
-
-
-class ForkCheckpointNotFound(ForkError, MeivaAgentError):  # noqa: N818
-    """The `fork_checkpoint` id does not exist on the source agent —
-    typo / already cleaned / crossed agents. The SDK's internal
-    resolve-latest does not trigger this; only manual ckpt id does.
-    """
-
-    reason = ErrorReason.FORK_CHECKPOINT_NOT_FOUND
-    http_status = 409
-
-
-class ForkConfigChangeNotAllowed(ForkError, MeivaAgentError):  # noqa: N818 — state description, same style as AgentNotFound
-    """A fork may not change the source agent's config.
-
-    A fork runs the source agent's effective config so the inherited
-    context keeps its cached prefix. The only sanctioned change is
-    ADDING skills to `skills_to_inject_into_system_prompt` /
-    `skills_to_expand_at_start` (loaded at the context tail). Everything
-    else — model, effort, removals — is rejected here; change the fork
-    after it exists via restart(config_overlay=...) instead.
-    """
-
-    reason = ErrorReason.FORK_CONFIG_CHANGE_NOT_ALLOWED
-    http_status = 400
-
-
-# meiva:note
-# A fork may not change the harness it runs on or fork an external harness: it
-# continues a Meiva Harness agent's identity. Asking to fork an external harness
-# or onto an external harness is refused here rather than silently accepted.
-# meiva:link base/agents/docs/harness/harness.md
-class ForkHarnessMismatch(ForkError, MeivaAgentError, ValueError):  # noqa: N818
-    reason = ErrorReason.FORK_HARNESS_MISMATCH
-    http_status = 400
 
 
 # meiva:note
@@ -493,8 +432,6 @@ class InvalidModelConfig(MeivaAgentError):  # noqa: N818 — state description, 
 # lock the end-to-end loop.
 EXCEPTION_BY_REASON: dict[ErrorReason, type[MeivaAgentError]] = {
     ErrorReason.AGENT_NOT_FOUND: AgentNotFound,
-    ErrorReason.FORK_SOURCE_EMPTY: ForkSourceEmpty,
-    ErrorReason.FORK_CHECKPOINT_NOT_FOUND: ForkCheckpointNotFound,
     ErrorReason.MACHINE_NOT_REGISTERED: MachineNotRegistered,
     ErrorReason.SPAWN_TARGET_NOT_AGENT_RUNNER: SpawnTargetNotAgentRunner,
     ErrorReason.MACHINE_PAUSED: MachinePaused,
@@ -503,8 +440,6 @@ EXCEPTION_BY_REASON: dict[ErrorReason, type[MeivaAgentError]] = {
     ErrorReason.INDEXER_UNAVAILABLE: IndexerUnavailable,
     ErrorReason.CHANNEL_NOT_CONFIGURED: ChannelNotConfigured,
     ErrorReason.INVALID_MODEL_CONFIG: InvalidModelConfig,
-    ErrorReason.FORK_CONFIG_CHANGE_NOT_ALLOWED: ForkConfigChangeNotAllowed,
-    ErrorReason.FORK_HARNESS_MISMATCH: ForkHarnessMismatch,
     ErrorReason.HARNESS_NOT_LAUNCHABLE: HarnessNotLaunchable,
 }
 

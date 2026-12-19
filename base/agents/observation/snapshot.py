@@ -63,8 +63,6 @@ class AgentSnapshot(BaseModel):
     agent_id: int
     display_to_user: bool = True
     spawner: str
-    fork_source_agent_id: int | None
-    fork_source_checkpoint_id: str | None
     status: AgentStatus
     harness: Harness
     spawned_at: datetime

@@ -36,7 +36,6 @@ from base.lm.harness.claude.delivery import (
     user_message,
 )
 from base.lm.harness.claude.fields import origin_kind, task_id
-from base.lm.harness.claude.fork import clone_claude, fork_source_available
 from base.lm.harness.claude.inbound import (
     AwaitedAnswer,
     BackgroundTasks,
@@ -59,7 +58,7 @@ from base.lm.harness.claude.mapping import (
 )
 from base.lm.harness.claude.options import option_values
 from base.lm.harness.claude.settle import PendingCompact, RunningTurn, settle_result
-from base.lm.harness.claude.transcript.window import OpeningInputRecord, claude_home
+from base.lm.harness.claude.transcript.window import OpeningInputRecord
 from base.lm.harness.delivery import HarnessInput, InputPhase, validated_batch
 from base.lm.harness.events import (
     AckSignal,
@@ -167,13 +166,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             raise SessionClosedError("session is closed")
         resume = await self._resolve_resume(resume)
         _ = self._begin_generation()
-        evidence = await self._known_clone(resume)
-        origin = None if evidence is not None else self._fork_origin(resume)
-        if origin is not None:
-            home = claude_home(self._environ)
-            evidence = await clone_claude(self._clone_journal(origin), home, origin)
-        if evidence is not None and resume is None:
-            resume = await self._bind_clone(evidence)
         self._resume_candidate = resume
         client = self._sdk.ClaudeSDKClient(options=self._build_options(resume))
         await client.connect()
@@ -820,5 +812,4 @@ __all__ = [
     "CancelReport",
     "ClaudeSession",
     "SessionClosedError",
-    "fork_source_available",
 ]

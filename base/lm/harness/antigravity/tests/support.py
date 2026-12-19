@@ -27,7 +27,6 @@ from base.lm.harness.base_session import ActiveTurn, SessionAuthority, SessionBi
 from base.lm.harness.events import BridgeEvent, ToolResult, UnsolicitedSink
 from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.session import SessionClock
-from base.lm.harness.session.evidence.fork import PinnedFork
 from base.lm.harness.session.transcript.record_file import RecordFile
 
 FAKE_CLI = Path(__file__).with_name("fake_agy.py")
@@ -162,9 +161,6 @@ def make_session(
     compact_boundary_seconds: float = 0.2,
     agent_id: int | None = None,
     registry: SessionRegistry | None = None,
-    fork_source_agent_id: int | None = None,
-    pinned_fork: PinnedFork | None = None,
-    machine: str | None = None,
     authority: SessionAuthority | None = None,
     count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
     rpc_address: str | None = None,
@@ -198,9 +194,6 @@ def make_session(
             agent_id=agent_id if agent_id is not None else (1 if registry is not None else None),
             registry=registry,
             unsolicited=unsolicited,
-            fork_source_agent_id=fork_source_agent_id,
-            pinned_fork=pinned_fork,
-            machine=machine,
             authority=authority,
         ),
         clock=clock,
@@ -251,9 +244,6 @@ async def start(
     compact_boundary_seconds: float = 0.2,
     agent_id: int | None = None,
     registry: SessionRegistry | None = None,
-    fork_source_agent_id: int | None = None,
-    pinned_fork: PinnedFork | None = None,
-    machine: str | None = None,
     authority: SessionAuthority | None = None,
     rpc_address: str | None = None,
 ) -> Harness:
@@ -278,9 +268,6 @@ async def start(
         compact_boundary_seconds=compact_boundary_seconds,
         agent_id=agent_id,
         registry=registry,
-        fork_source_agent_id=fork_source_agent_id,
-        pinned_fork=pinned_fork,
-        machine=machine,
         authority=authority,
         rpc_address=rpc_address,
     )

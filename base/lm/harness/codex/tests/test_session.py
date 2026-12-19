@@ -283,6 +283,20 @@ async def test_resume_uses_the_registry(tmp_path: Path) -> None:
         await harness.stop()
 
 
+async def test_a_resumed_thread_asks_for_metadata_only_and_delivers_no_replayed_turn(
+    tmp_path: Path,
+) -> None:
+    delivered: list[object] = []
+    harness = await start(tmp_path, resume="thread-old", unsolicited=delivered.append)
+    try:
+        resume_params = harness.server.params_for("thread/resume")[0]
+        assert resume_params["excludeTurns"] is True
+        await asyncio.sleep(0)
+        assert delivered == []
+    finally:
+        await harness.stop()
+
+
 async def test_a_resume_failure_is_raised_and_the_record_kept(
     tmp_path: Path,
 ) -> None:

@@ -6,13 +6,12 @@ exports = ["session.py", "tests", "transcript"]
 "auth.py" = []
 "commands.py" = ["frames.py"]
 "config.py" = ["workspace_policy.py"]
-"fork.py" = ["frames.py", "transcript"]
 "frames.py" = []
 "mapping.py" = []
 "operations.py" = ["frames.py", "mapping.py"]
 "probe.py" = ["auth.py", "config.py", "frames.py", "requests.py", "transport.py"]
 "requests.py" = ["config.py", "frames.py", "mapping.py"]
-"session.py" = ["admission.py", "auth.py", "commands.py", "config.py", "fork.py", "frames.py", "mapping.py", "operations.py", "probe.py", "requests.py", "subagents.py", "transcript", "transport.py", "turns.py"]
+"session.py" = ["admission.py", "auth.py", "commands.py", "config.py", "frames.py", "mapping.py", "operations.py", "probe.py", "requests.py", "subagents.py", "transcript", "transport.py", "turns.py"]
 "subagents.py" = ["config.py", "frames.py"]
 "tests" = ["__init__.py", "auth.py", "frames.py", "mapping.py", "requests.py", "session.py", "transport.py", "turns.py"]
 "transport.py" = ["auth.py", "config.py", "frames.py"]
@@ -26,7 +25,6 @@ exports = ["session.py", "tests", "transcript"]
 "auth.py" = "strict"
 "commands.py" = "strict"
 "config.py" = "strict"
-"fork.py" = { mode = "off", why = "first-start clone shell reads the provider history, reserves and seals local evidence, and anchors its rollout before resuming" }
 "frames.py" = "strict"
 "mapping.py" = "strict"
 "operations.py" = { mode = "off", why = "awaits the app-server compaction request, holds the pending compaction through its attributed turn and gates pending commands on the process tree; the RPC call and process probes are shells" }

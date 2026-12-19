@@ -5,53 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from base.agents.birth.harness import HarnessProbe, probe_local_harnesses, resolve_birth_harness
+from base.agents.birth.harness import HarnessProbe, probe_local_harnesses
 from base.agents.model.harness_models import CatalogProbeResult
-from base.api_contracts.agent_contract import ForkHarnessMismatch, Harness
+from base.api_contracts.agent_contract import Harness
 
 _NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
-
-
-class _ForkCursor:
-    def __init__(self, harness: Harness, machine: str) -> None:
-        self._row = (harness.value, machine)
-
-    def execute(self, query: str, params: tuple[object, ...], /) -> object:
-        assert query == "SELECT harness, machine FROM agents_meta WHERE id = %s"
-        assert params == (7,)
-        return None
-
-    def fetchone(self) -> tuple[str, str]:
-        return self._row
-
-
-@pytest.mark.parametrize(
-    ("harness", "same_machine_allowed", "cross_machine_allowed"),
-    [
-        (Harness.MEIVA, True, True),
-        (Harness.CLAUDE_CODE, True, False),
-        (Harness.CODEX, True, False),
-        (Harness.ANTIGRAVITY, True, False),
-    ],
-)
-@pytest.mark.parametrize("cross_machine", [False, True], ids=["same-machine", "cross-machine"])
-def test_fork_locality_by_harness(
-    harness: Harness,
-    same_machine_allowed: bool,
-    cross_machine_allowed: bool,
-    cross_machine: bool,
-) -> None:
-    target_machine = "air" if cross_machine else "mini"
-    allowed = cross_machine_allowed if cross_machine else same_machine_allowed
-    cursor = _ForkCursor(harness, machine="mini")
-
-    if allowed:
-        assert resolve_birth_harness(cursor, None, 7, machine=target_machine) == harness.value
-        return
-
-    with pytest.raises(ForkHarnessMismatch) as error:
-        _ = resolve_birth_harness(cursor, None, 7, machine=target_machine)
-    assert f"onto machine {target_machine!r}" in str(error.value)
 
 
 def _stub_model_prober(
