@@ -10,6 +10,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     ensure_publication_schema,
     has_publication_reference,
     latest_publication_id,
+    publications_after,
 )
 from base.agents.to_user.delivery.timeline_row import (
     latest_publication_seq,
@@ -95,3 +96,49 @@ def test_each_publication_allocates_one_stored_sequence_and_replay_reuses_it() -
     assert publication_timeline_seq(conn, replay.id) == 1
     assert latest_publication_seq(conn) == 2
     assert conn.execute("SELECT count(*) FROM agent_timeline_row").fetchone() == (2,)
+
+
+def test_publications_after_reads_ledger_rows_with_their_timeline_sequence() -> None:
+    conn = _conn()
+    inline = append_inline_publication(conn, "display:1", "Visible update", created_at=_AT)
+    reply = append_publication_reference(conn, "reply:1", b"k" * 32, mode="prefix", created_at=_AT)
+
+    events = publications_after(conn, after_id=0, limit=10)
+
+    assert [event.publication for event in events] == [inline, reply]
+    assert [event.timeline_seq for event in events] == [1, 2]
+    assert [
+        event.publication.id for event in publications_after(conn, after_id=inline.id, limit=10)
+    ] == [reply.id]
+    assert [event.publication.id for event in publications_after(conn, after_id=0, limit=1)] == [
+        inline.id
+    ]
+
+
+@pytest.mark.parametrize(
+    "created_at",
+    ["not-a-date", "2026-12-18T00:00:00"],
+)
+def test_publications_after_rejects_a_malformed_publication_timestamp(created_at: str) -> None:
+    conn = _conn()
+    _ = conn.execute(
+        "INSERT INTO agent_publications (id, source_key, mode, content, created_at) "
+        "VALUES (1, 'raw', 'naive', 'malformed', ?)",
+        (created_at,),
+    )
+    _ = conn.execute(
+        "INSERT INTO agent_timeline_row (kind, publication_id) VALUES ('publication', 1)"
+    )
+    with pytest.raises(ValueError):
+        _ = publications_after(conn, after_id=0, limit=10)
+
+
+def test_publications_after_rejects_a_publication_without_its_timeline_row() -> None:
+    conn = _conn()
+    _ = conn.execute(
+        "INSERT INTO agent_publications (id, source_key, mode, content, created_at) "
+        "VALUES (1, 'raw', 'naive', 'orphan', ?)",
+        (_AT.isoformat(),),
+    )
+    with pytest.raises(ValueError):
+        _ = publications_after(conn, after_id=0, limit=10)

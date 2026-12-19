@@ -7,7 +7,7 @@ import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
-from hashlib import blake2s, sha256
+from hashlib import blake2s
 from importlib.resources import files
 from pathlib import Path
 from typing import BinaryIO
@@ -27,7 +27,6 @@ from base.agents.to_user.delivery.timeline_row import (
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.cluster.authority.peer_contract.trust import body_digest
 from base.db.sqlite.write import write_transaction
 from base.host.env.port_lease import lease_ports
 
@@ -64,10 +63,7 @@ def configure_node(
     home: Path,
     port: int,
     *,
-    history_receipt: str | None = None,
-    reference_receipt: str | None = None,
-    blocked_history_receipt: str | None = None,
-    blocked_history_alias: int = 28,
+    activate: bool = True,
     sdk_peer_port: int | None = None,
     legacy_aliases: bool = False,
     birth: bool = False,
@@ -85,8 +81,6 @@ def configure_node(
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     if legacy_aliases:
         sdk_scope["legacy_aliases"] = legacy_alias_entries(((42, AGENT), (43, OTHER_AGENT)))
-    if blocked_history_receipt is not None:
-        sdk_scope["legacy_aliases"] = legacy_alias_entries(((blocked_history_alias, AGENT),))
     _ = config.write_text(
         json.dumps(
             {
@@ -97,10 +91,7 @@ def configure_node(
                         "agent": str(AGENT),
                         "host_node": "mini",
                         "workspace": str(workspace),
-                        "activate": history_receipt is None,
-                        "migration_receipt_sha256": history_receipt,
-                        "migration_references_sha256": reference_receipt,
-                        "blocked_history_receipt_sha256": blocked_history_receipt,
+                        "activate": activate,
                     },
                     *sdk_agents,
                 ],
@@ -238,12 +229,11 @@ async def get_when(
             await asyncio.sleep(0.05)
 
 
-def seed_old_publications(home: Path) -> tuple[Path, Path]:
+def seed_publications(home: Path) -> Path:
     directory = home / "state" / "agents" / str(AGENT)
     directory.mkdir(parents=True)
     database = directory / "agent.db"
     authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
-    scope = sha256(b"fixture frozen import").hexdigest()
     created = datetime(2026, 9, 1, tzinfo=UTC)
     # (id, source_key, mode, content, runtime_source_key)
     publications: list[tuple[int, str, str, str | None, bytes | None]] = [
@@ -264,49 +254,7 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
                 conn, publication_id, "publication" if content is not None else "reply"
             )
         import_seen_position(conn, seen_seq=1, latest_delivery_seq=latest_publication_seq)
-        _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT) STRICT")
-        _ = conn.execute("INSERT INTO legacy_offline_scope VALUES (?)", (scope,))
-        _ = conn.execute("""
-            CREATE TABLE legacy_offline_facts (
-                source_table TEXT, source_key TEXT, source_sha256 TEXT, source_json TEXT
-            ) STRICT
-            """)
-        for publication_id, source_key, mode, content, ref in publications:
-            source = json.dumps(
-                {
-                    "id": publication_id,
-                    "agent_id": 28,
-                    "created_at": created.isoformat(),
-                    "source_key": source_key,
-                    "mode": mode,
-                    "content": content,
-                    "runtime_source_key": None if ref is None else f"\\x{ref.hex()}",
-                }
-            )
-            source_digest = body_digest(
-                b'{"table":"agent_publications","row":' + source.encode() + b"}"
-            )
-            _ = conn.execute(
-                "INSERT INTO legacy_offline_facts VALUES ('agent_publications', ?, ?, ?)",
-                (json.dumps([publication_id]), source_digest, source),
-            )
-    receipt = directory / "migration-receipt.json"
-    _ = receipt.write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "agent_uuid": str(AGENT),
-                "alias": 28,
-                "owner": "mini",
-                "status": "inactive_reconciled",
-                "scope_sha256": scope,
-                "origin_sha256": "0" * 64,
-                "source_counts": {"agent_publications": 2},
-            }
-        )
-    )
-    receipt.chmod(0o600)
-    return database, receipt
+    return database
 
 
 async def operator_cli(home: Path, *args: str) -> tuple[int, str, str]:

@@ -52,21 +52,12 @@ directions, whose greatest alias must fit within `frozen_maximum`.
 `canonical_json`, `body_digest` and `AgentNumbering`. `agent_numbers.py`
 persists the namespace digest and allocated numbers.
 
-## Host authority and history evidence
+## Host authority
 
 Each local `agent.db` has a `host_authority` row `(singleton, cluster_id,
 agent)` that binds the database to its cluster and agent scope. There is no
 status transition or placement evidence table; the registry's `host_node` and
 `status` are the active/hosting fact, combined by `hosted_authority`.
-
-An imported Agent keeps its pinned migration receipt (`migration-receipt.json`,
-`migration-references.json`) and pins byte-identical. The history reader
-verifies the pinned file SHA-256, the receipt `agent_uuid`, the receipt `owner`
-equal to this local node, and the committed scope. A blocked-history receipt
-(`blocked-history-receipt.json`) carries the same scope fields without
-`origin_sha256` and is pinned by `blocked_history_receipt_sha256`. Moving an
-imported Agent to another host therefore requires reissuing its receipts for the
-destination host, outside the repository.
 
 ## Deploy wire
 

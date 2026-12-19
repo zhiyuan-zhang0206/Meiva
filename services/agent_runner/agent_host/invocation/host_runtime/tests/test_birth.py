@@ -149,9 +149,8 @@ def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -
     for changes in (
         {"activate": False},
         {"harness": Harness.CLAUDE_CODE},
-        {"migration_receipt_sha256": "a" * 64},
     ):
-        with pytest.raises(ValueError, match="active non-imported Codex"):
+        with pytest.raises(ValueError, match="active Codex"):
             _ = AgentConfig.model_validate({**codex, **changes})
 
 

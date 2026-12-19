@@ -3,8 +3,6 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from langchain_core.messages import BaseMessage
-
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import TurnFailureReport
 from base.lm.harness import BackgroundWork
@@ -27,12 +25,6 @@ class StallTiming:
 
 
 @dataclass(frozen=True, slots=True)
-class NativeResume:
-    checkpoint_id: str
-    messages: list[BaseMessage]
-
-
-@dataclass(frozen=True, slots=True)
 class NativeObservation:
     sequence: int
     generation: UUID | None
@@ -52,7 +44,6 @@ class NativeCompletion:
 
 class NativeSession(Protocol):
     async def start(self) -> None: ...
-    async def resume(self, state: NativeResume) -> None: ...
     async def submit(self, sequence: int) -> NativeObservation | None: ...
     def updates(self) -> AsyncGenerator[NativeObservation]: ...
     async def reconcile(
@@ -60,7 +51,7 @@ class NativeSession(Protocol):
     ) -> NativeCompletion: ...
     def interrupt(self, request: StopRequest) -> bool: ...
     def background_work(self) -> BackgroundWork: ...
-    async def close(self) -> NativeResume | None: ...
+    async def close(self) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)

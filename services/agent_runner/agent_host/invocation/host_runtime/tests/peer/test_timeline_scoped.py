@@ -69,10 +69,6 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("operator:fixture"),
-        {},
-        0,
-        {},
-        {},
     )
 
     objects = TypeAdapter(dict[str, JsonValue])
@@ -155,10 +151,6 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("operator:fixture"),
-        {},
-        0,
-        {},
-        {},
     )
     request = json.dumps({"agent": str(AGENT), "order": "desc"}).encode()
     objects = TypeAdapter(dict[str, JsonValue])

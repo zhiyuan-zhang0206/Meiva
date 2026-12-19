@@ -144,11 +144,7 @@ class AgentConfig(_ConfiguredRoute):
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
     external_handoff: ExternalHarnessHandoff | None = None
-    migration_receipt_sha256: HexKey | None = None
-    migration_references_sha256: HexKey | None = None
-    blocked_history_receipt_sha256: HexKey | None = None
     codex_workspace_tools: bool = False
-    directory_source_sha256: HexKey | None = None
     directory_facts: DirectoryFacts | None = None
     managed_birth: ManagedBirthFacts | None = None
 
@@ -176,14 +172,8 @@ class AgentConfig(_ConfiguredRoute):
 
     @model_validator(mode="after")
     def validate_agent_settings(self) -> Self:
-        if self.migration_references_sha256 is not None and self.migration_receipt_sha256 is None:
-            raise ValueError("migration references require a pinned migration receipt")
         if self.harness is not Harness.CODEX and self.reasoning_effort == "ultra":
             raise ValueError("ultra reasoning effort requires Codex")
-        if self.directory_source_sha256 is not None and (
-            self.migration_receipt_sha256 is None or self.directory_facts is not None
-        ):
-            raise ValueError("imported directory facts require a pinned migration receipt")
         return self
 
     @model_validator(mode="after")
@@ -202,26 +192,12 @@ class AgentConfig(_ConfiguredRoute):
 
     @model_validator(mode="after")
     def validate_managed_tools(self) -> Self:
-        if self.codex_workspace_tools and (
-            not self.activate
-            or self.harness is not Harness.CODEX
-            or self.migration_receipt_sha256 is not None
-        ):
-            raise ValueError("Managed workspace tools require an active non-imported Codex agent")
-        return self
-
-    @model_validator(mode="after")
-    def validate_blocked_history(self) -> Self:
-        if self.blocked_history_receipt_sha256 is None:
-            return self
-        if self.migration_receipt_sha256 is None or self.activate or self.native is not None:
-            raise ValueError("blocked history requires a pinned inactive import")
+        if self.codex_workspace_tools and (not self.activate or self.harness is not Harness.CODEX):
+            raise ValueError("Managed workspace tools require an active Codex agent")
         return self
 
     @model_validator(mode="after")
     def validate_native_profile(self) -> Self:
-        if self.blocked_history_receipt_sha256 is not None:
-            return self
         if self.harness is Harness.MEIVA:
             if self.native_fallback is not None:
                 raise ValueError("A Meiva agent cannot configure Meiva as its fallback")
@@ -417,35 +393,6 @@ class NodeConfig(_HostBootstrap[AgentConfig]):
             for entry in self.agents
         ):
             raise ValueError("The Claude balance source requires an active local Claude Code Agent")
-
-    @model_validator(mode="after")
-    def validate_blocked_history_aliases(self) -> Self:
-        if self.legacy_aliases is None and any(
-            agent.blocked_history_receipt_sha256 is not None for agent in self.agents
-        ):
-            raise ValueError("blocked history requires the legacy Agent alias table")
-        return self
-
-    def history_receipts(self) -> dict[UUID, str]:
-        return {
-            entry.agent: entry.migration_receipt_sha256
-            for entry in self.agents
-            if entry.migration_receipt_sha256 is not None
-        }
-
-    def history_reference_receipts(self) -> dict[UUID, str]:
-        return {
-            entry.agent: entry.migration_references_sha256
-            for entry in self.agents
-            if entry.migration_references_sha256 is not None
-        }
-
-    def blocked_history_receipts(self) -> dict[UUID, str]:
-        return {
-            entry.agent: entry.blocked_history_receipt_sha256
-            for entry in self.agents
-            if entry.blocked_history_receipt_sha256 is not None
-        }
 
     def provider_for(self, agent: AgentConfig, *, user_home: Path) -> tuple[Path, Path]:
         if agent.harness is Harness.MEIVA:

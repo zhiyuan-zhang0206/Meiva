@@ -8,8 +8,6 @@ from typing import Literal
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
     index_legacy_aliases,
@@ -50,7 +48,6 @@ def provision(
     *,
     home: Path,
     user_home: Path,
-    euid: int | None = None,
     prepare_agent: Callable[[AgentConfig], None] | None = None,
 ) -> ProvisionedHost:
     for route in config.routes:
@@ -73,7 +70,6 @@ def provision(
             aliases=aliases,
             home=home,
             user_home=user_home,
-            euid=euid,
             prepare_agent=prepare_agent,
         )
         if ownership is not None:
@@ -111,11 +107,9 @@ def _open_local_placement(
     aliases: LegacyAgentAliases | None,
     home: Path,
     user_home: Path,
-    euid: int | None,
     prepare_agent: Callable[[AgentConfig], None] | None,
 ) -> Literal["managed", "attached", "record_free"] | None:
     with _agent_snapshot(writes, entry.agent) as conn:
-        current = _stored_authority(writes, entry.agent, conn)
         already_active = conn is not None and _has_tables(conn, *_ACTIVE_TABLES)
         try:
             _verify_local_alias(entry, aliases)
@@ -127,20 +121,12 @@ def _open_local_placement(
                 config,
                 home=home,
                 user_home=user_home,
-                agent_directory=writes.node.agent_state_dir / str(entry.agent),
-                euid=euid,
             )
         except ResumeEvidenceError as exc:
             _log.error(
                 "Agent %s stays inactive because its runtime resume was refused: %s",
                 entry.agent,
                 exc,
-            )
-            return None
-        native_import = entry.native is not None and entry.migration_receipt_sha256 is not None
-        if native_import and current is None:
-            _log.error(
-                "Agent %s cannot resume an import without committed host authority", entry.agent
             )
             return None
     if prepare_agent is not None:
@@ -178,7 +164,7 @@ def _verify_local_alias(entry: AgentConfig, aliases: LegacyAgentAliases | None) 
     alias = None if aliases is None else aliases.by_agent.get(entry.agent)
     if handoff is not None and handoff.alias is not None and alias != handoff.alias:
         raise ResumeEvidenceError("External handoff lacks its verified original alias")
-    if entry.native is None or entry.migration_receipt_sha256 is not None:
+    if entry.native is None:
         return
     if alias is not None and alias != entry.native.thread_id:
         raise ResumeEvidenceError("Native Agent lacks its verified original alias")
@@ -195,19 +181,6 @@ def _agent_snapshot(writes: HostLocalWrites, agent: UUID) -> Generator[Connectio
         return
     with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as connection:
         yield connection
-
-
-def _stored_authority(
-    writes: HostLocalWrites, agent: UUID, conn: Connection | None
-) -> AuthorityState | None:
-    if conn is None:
-        return None
-    node = writes.node
-    authority = AgentAuthorityStore(node.cluster_id, agent, node.local_node)
-    table = conn.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_authority'"
-    )
-    return None if table.fetchone() is None else authority.read(conn)
 
 
 def vault_memory_root(home: Path, user_home: Path) -> Path:

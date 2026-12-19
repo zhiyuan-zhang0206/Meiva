@@ -10,6 +10,10 @@ then moved every aggregate reader onto the table. With the readers known, most r
 `log` and similar events are written on every turn and no Postgres reader asks for them by name.
 The JSONL mirror and Loki keep every event.
 
+> **Update 2026-12-19:** `delta_read_compat` is retired. The delta read compatibility layer
+> was removed, so no reconstruction log event is emitted; the historical list above is kept
+> as written.
+
 ## Decision
 
 - `EventSpec.persist` (default false) marks an event a Postgres reader queries by name or prefix.
