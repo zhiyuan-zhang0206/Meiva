@@ -58,6 +58,32 @@ def test_web_entry_starts_isolated_without_pythonpath(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
 
 
+def test_node_entry_refuses_a_missing_host_home(tmp_path: Path) -> None:
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", str(_NODE_ENTRY)],
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert "--home" in done.stderr
+
+
+def test_web_entry_refuses_a_missing_host_home(tmp_path: Path) -> None:
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", str(_WEB_ENTRY)],
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert "--home" in done.stderr
+
+
 def test_node_entry_resolves_without_repo_imports(tmp_path: Path) -> None:
     from scripts.host_ops.host_deploy.node_entry import resolve_entry_target
 

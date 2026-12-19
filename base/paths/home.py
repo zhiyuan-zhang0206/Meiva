@@ -2,7 +2,7 @@
 # The home directory a process acts on, and which checkout may operate it.
 #
 # `home_from_env` is pure over the values it is given; `resolve_meiva_home` and
-# `default_home` are the ambient readers of `os.environ` and `Path.home()` that a
+# `user_home` are the ambient readers of `os.environ` and `Path.home()` that a
 # composition root calls once. Everything that needs `$MEIVA_HOME`
 # (the `.env` boot, the path helpers, the CLI's pre-Settings gate) can import this
 # module without Settings, a log sink or a database.
@@ -62,7 +62,7 @@ def home_from_env(env: Mapping[str, str], *, user_home: Path) -> Path:
 # Raises:
 #     ValueError: `$MEIVA_HOME` is not an absolute path.
 def resolve_meiva_home() -> Path:
-    return home_from_env(os.environ, user_home=Path.home())
+    return home_from_env(os.environ, user_home=user_home())
 
 
 # meiva:note
@@ -92,7 +92,9 @@ def home_checkout_error(repo: Path, *, home: Path) -> str | None:
 
 
 # meiva:note
-# The current OS user's home directory (`~`).
+# The one user-home authority: the invoking account's home directory (`~`).
+#
+# Composition roots call this instead of `Path.home()` and hand the value down.
 def user_home() -> Path:
     return Path.home()
 

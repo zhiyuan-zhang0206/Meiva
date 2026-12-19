@@ -82,6 +82,22 @@ def test_the_agent_host_home_token_is_found(tmp_path: Path) -> None:
     assert node_connection(argv, {}, user_home=tmp_path) == (argv, host)
 
 
+def test_meiva_home_is_not_a_host_home(tmp_path: Path) -> None:
+    meiva_home = tmp_path / "custom-meiva"
+    _ = _token(meiva_home / "host/node-gateway.token")
+    argv = ["agents", "ls"]
+    assert node_connection(argv, {"MEIVA_HOME": str(meiva_home)}, user_home=tmp_path) is None
+
+
+def test_a_tilde_node_home_expands_against_the_given_user_home(tmp_path: Path) -> None:
+    token = _token(tmp_path / "hosts/alpha/node-gateway.token")
+    argv = ["agents", "ls"]
+    assert node_connection(argv, {"MEIVA_NODE_HOME": "~/hosts/alpha"}, user_home=tmp_path) == (
+        argv,
+        token,
+    )
+
+
 @pytest.mark.parametrize("verb", ["get", "inbox", "restart", "transfer", "interrupt", "release"])
 def test_the_retired_gateway_verbs_no_longer_parse(verb: str) -> None:
     with pytest.raises(SystemExit, match="2"):

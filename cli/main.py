@@ -30,6 +30,7 @@ from pydantic import ValidationError
 
 from base.host.boundary.options import options
 from base.native_process.os_platform import ensure_line_buffered_stdio
+from base.paths.home import user_home
 
 # Only the settings-free parser composition entry is imported here. Domain
 # adapters lazy-import runtime commands when their bound handler is dispatched.
@@ -82,7 +83,7 @@ def _node_command_args(argv: list[str]) -> argparse.Namespace | None:
     if not argv or argv[0] not in {"agents", "schedules"}:
         return None
     try:
-        connection = parsers.node_connection(argv, os.environ, user_home=Path.home())
+        connection = parsers.node_connection(argv, os.environ, user_home=user_home())
     except (OSError, ValueError) as exc:
         print(f"meiva {argv[0]}: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

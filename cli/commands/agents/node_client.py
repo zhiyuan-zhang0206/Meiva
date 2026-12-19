@@ -21,8 +21,7 @@ from base.api_contracts.agent_roster import AgentRosterEnvelope, read_roster_row
 from base.host.boundary.options import options
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.net.auth import bearer_header
-from base.paths.home import home_from_env
-from cli.database.host_node import host_home
+from base.paths.host_home import host_home
 
 from .node_questions import (
     AnswerOptions,
@@ -156,11 +155,7 @@ def discover_node_connection(
 
 
 def discover_node_token(env: Mapping[str, str], *, user_home: Path) -> Path | None:
-    configured = env.get("MEIVA_NODE_HOME")
-    if configured:
-        home = user_home / configured[2:] if configured.startswith("~/") else Path(configured)
-        return _usable_token(home / "node-gateway.token")
-    return _usable_token(home_from_env(env, user_home=user_home) / "host/node-gateway.token")
+    return _usable_token(host_home(env, user_home=user_home) / "node-gateway.token")
 
 
 def _usable_token(path: Path) -> Path | None:

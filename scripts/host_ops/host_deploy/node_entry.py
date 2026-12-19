@@ -83,7 +83,7 @@ def main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(
         description="Dynamic launchd entrypoint resolving <home>/current symlink."
     )
-    _ = parser.add_argument("--home", type=Path, default=Path.home() / ".meiva" / "host")
+    _ = parser.add_argument("--home", type=Path, required=True)
     _ = parser.add_argument("--config", type=Path, default=None)
     _ = parser.add_argument("--module", default=HOST_RUNTIME_MODULE)
     args = _EntryArgs()

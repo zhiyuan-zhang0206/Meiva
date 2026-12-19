@@ -22,6 +22,7 @@ from base.lm.harness.antigravity.rpc import (
     wait_for_antigravity_server,
 )
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from base.paths.host_home import host_home
 from services.agent_runner.host_deploy.contracts import validate_node_name
 from services.agent_runner.host_deploy.plist import BRIDGE_PLIST_PREFIX, render_unit_plist
 
@@ -292,7 +293,11 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str
         raise ValueError("--install-launchd requires a bearer token file")
     if args.ls_address is not None or args.csrf_token is not None:
         raise ValueError("The installed LaunchAgent uses automatic endpoint discovery")
-    home = (args.host_home or ctx.home_dir / ".meiva" / "host").resolve()
+    home = (
+        args.host_home.resolve()
+        if args.host_home is not None
+        else host_home(ctx.environ, user_home=ctx.home_dir).resolve()
+    )
     entry = home / "bin" / "node_entry.py"
     if not entry.is_file():
         raise ValueError(f"Deployed Host entrypoint does not exist: {entry}")

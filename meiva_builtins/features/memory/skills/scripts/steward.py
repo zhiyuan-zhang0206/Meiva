@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass
 
 from base.host.boundary.options import options
-from base.paths.home import resolve_meiva_home
+from base.paths.home import resolve_meiva_home, user_home
 from meiva_builtins.features.memory.pool_ops import (
     branch_name,
     current_branch,
@@ -31,7 +31,7 @@ def main() -> int:
 
     home = resolve_meiva_home()
     pool = pool_dir(home)
-    branch = branch_name(home, environ=os.environ)
+    branch = branch_name(environ=os.environ, user_home=user_home())
     print(f"memory pool: {pool}  branch: {branch}")
 
     current = current_branch(pool)

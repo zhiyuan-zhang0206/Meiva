@@ -43,6 +43,7 @@ from base.host.system.probes import permissions_helper_incapability
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import computer_mcp_socket, ensure_mcp_socket_parent, meiva_home
+from base.paths.home import user_home as resolve_user_home
 from base.sessions.helperproc import helper_client
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.remote import RemoteTransportRouter
@@ -668,7 +669,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             clock=clock,
             home=process_home,
             local_machine=_safe_machine_name(machine),
-            user_home=Path.home(),
+            user_home=resolve_user_home(),
             source_sha=image.sha,
             config=COMPUTER_USE_CONFIG,
             darwin_sqlite=host.platform.system == "darwin",

@@ -39,9 +39,9 @@ def _home() -> Path:
     takes effect immediately. A container / sandbox without `$HOME` yields
     `Path("")` or a nonexistent path; raising here beats silently falling back
     to the process cwd, which would break this module's core contract."""
-    home = Path.home()
+    home = user_home()
     if not (home.is_absolute() and home.is_dir()):
-        raise RuntimeError(f"$HOME unavailable (Path.home() = {home!r})")
+        raise RuntimeError(f"$HOME unavailable (user_home() = {home!r})")
     return home
 
 

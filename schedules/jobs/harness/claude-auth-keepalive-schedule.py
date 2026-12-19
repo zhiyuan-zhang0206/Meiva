@@ -9,8 +9,7 @@ import sys
 from datetime import UTC, datetime
 from functools import partial
 
-from base.host.system.hostport import process_account
-from base.paths.home import resolve_meiva_home
+from base.paths.home import resolve_meiva_home, user_home
 from schedules.jobs.entry import open_schedule_entry
 from schedules.jobs.harness.claude_auth_keepalive import (
     default_command_runner,
@@ -24,15 +23,13 @@ CRON = "10 0,6,12,18 * * *"
 
 if __name__ == "__main__":
     home = resolve_meiva_home()
-    # The host runs a schedule with HOME set to its own home; the harness CLIs and their logins
-    # live in the account's home, which the OS account database names.
-    user_home = process_account()[2]
-    env = {**os.environ, "HOME": str(user_home)}
+    account_home = user_home()
+    env = {**os.environ, "HOME": str(account_home)}
     with open_schedule_entry(globals().get("MEIVA_SCHEDULE_INPUTS"), home=home) as inputs:
         round_once = partial(
             execute_round,
             inputs=inputs,
-            user_home=user_home,
+            user_home=account_home,
             base_env=env,
             locate=locate_claude,
             run_command=default_command_runner,

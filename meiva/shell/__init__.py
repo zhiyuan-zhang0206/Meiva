@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from base.agents.incarnation.host_sdk import ShellNotifyPolicy
+from base.paths.home import user_home
 from meiva.files import agent_workspace
 from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
@@ -51,7 +52,7 @@ def run(
         else:
             aid = agent_identity.agent_id()
             # agent_id() is None until a bootstrap establishes it.
-            cwd = str(Path.home() if aid is None else agent_workspace(aid))
+            cwd = str(user_home() if aid is None else agent_workspace(aid))
     completed = subprocess.run(  # noqa: S602
         cmd,
         shell=True,

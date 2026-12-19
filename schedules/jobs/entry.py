@@ -12,6 +12,7 @@ from base.agents.context.identity import AgentIdentity
 from base.daemon.schedules.inputs import ScheduleInputs, schedule_entry
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
+from base.paths.home import user_home
 from meiva.boot import (
     ClientInputs,
     launched_clock,
@@ -64,7 +65,7 @@ def fresh_schedule_entry(
             machine=machine,
             clock_factory=lambda: clock,
             meiva_home=home,
-            user_home=Path.home(),
+            user_home=user_home(),
             environ=process_env,
             rng=rng,
         )

@@ -28,6 +28,7 @@ from base.log.sinks import RotationPolicy, add_flat_json_sink
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.os_platform import DAEMON_FD_LIMIT, Platform, raise_fd_limit
 from base.paths import logs_dir
+from base.paths.home import user_home as resolve_user_home
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
 from services.agent_runner.host_deploy import (
@@ -321,7 +322,7 @@ def main() -> None:
     credentials = read_host_credentials(home, config.credentials_file, uid=os.geteuid())
     if credentials.names():
         _log.info("Host credentials loaded: %s", ", ".join(credentials.names()))
-    user_home = Path.home().resolve()
+    user_home = resolve_user_home().resolve()
     launch_environ = dict(os.environ)
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)

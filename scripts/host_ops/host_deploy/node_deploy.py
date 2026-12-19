@@ -12,6 +12,8 @@ from pathlib import Path
 
 from base.native_process.loaded_commit import read_release_record
 from base.native_process.os_platform import Platform
+from base.paths.home import user_home as resolve_user_home
+from base.paths.host_home import host_home
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_bootstrap_config
 from services.agent_runner.host_deploy import (
     DEFAULT_HOST_LABEL,
@@ -76,7 +78,7 @@ def build_default_deployer(
         config_path=(
             resolve_host_config_path(resolved_home) if config is None else config.resolve()
         ),
-        user_home=(Path.home() if user_home is None else user_home).resolve(),
+        user_home=(resolve_user_home() if user_home is None else user_home).resolve(),
         port=port,
         browser_port=browser_port,
         label=resolved_label,
@@ -168,9 +170,7 @@ def activate_prepared_release(
 
 
 def _add_common_flags(sub: argparse.ArgumentParser) -> None:
-    _ = sub.add_argument(
-        "--home", "--host-home", dest="home", type=Path, default=Path.home() / ".meiva" / "host"
-    )
+    _ = sub.add_argument("--home", "--host-home", dest="home", type=Path, default=None)
     _ = sub.add_argument("--config", type=Path, default=None)
     _ = sub.add_argument("--user-home", type=Path, default=None)
     _ = sub.add_argument("--port", type=int, default=18281)
@@ -181,7 +181,7 @@ def _add_common_flags(sub: argparse.ArgumentParser) -> None:
 
 class _DeployArgs(argparse.Namespace):
     command: str
-    home: Path
+    home: Path | None
     config: Path | None
     user_home: Path | None
     port: int
@@ -264,7 +264,11 @@ def main(argv: Sequence[str]) -> int:
     args = _DeployArgs()
     _ = _build_parser().parse_args(list(argv), namespace=args)
     deployer = build_default_deployer(
-        home=args.home,
+        home=(
+            args.home
+            if args.home is not None
+            else host_home(os.environ, user_home=resolve_user_home())
+        ),
         config=args.config,
         user_home=args.user_home,
         port=args.port,

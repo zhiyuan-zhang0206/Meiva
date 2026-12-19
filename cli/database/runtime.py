@@ -18,9 +18,11 @@ from base.host.env.port_table import FIXED_PORTS
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.hostport import Host
 from base.paths import repo_root
+from base.paths.home import user_home
+from base.paths.host_home import host_home
 from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
 from base.sessions.helperproc import helper_for
-from cli.database.host_node import HostNodeSource, host_home
+from cli.database.host_node import HostNodeSource
 
 __all__ = [
     "CommandRuntime",
@@ -65,7 +67,7 @@ class UserSession:
     @classmethod
     def current(cls) -> UserSession:
         return cls(
-            user_home=Path.home(),
+            user_home=user_home(),
             login_shell=os.environ.get("SHELL", ""),
             interactive=bool(
                 sys.stdin and sys.stdout and sys.stdin.isatty() and sys.stdout.isatty()

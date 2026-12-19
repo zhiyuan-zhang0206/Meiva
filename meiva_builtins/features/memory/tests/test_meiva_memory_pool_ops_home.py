@@ -1,5 +1,6 @@
 # meiva:note
-# `pool_ops.py` takes the Meiva home its caller resolved: `pool_dir(home)`, `machine_name(home)`.
+# `pool_ops.py` takes the home values its caller resolved: `pool_dir(home)` and
+# `machine_name(environ=..., user_home=...)`.
 #
 # `meiva_builtins/features/memory/pool_ops.py` is imported by the consolidation scripts under
 # `skills/scripts/` (`consolidate.py`, `steward.py`, `arbiter_merge.py`, `gen_indexes.py`,
@@ -86,7 +87,7 @@ def test_machine_name_reads_the_default_homes_host_json_when_meiva_home_is_unset
     tmp_path: Path,
 ) -> None:
     fake_home = tmp_path / "home"
-    host_home = fake_home / ".meiva"
+    host_home = fake_home / ".meiva" / "host"
     host_home.mkdir(parents=True)
     (host_home / "host.json").write_text('{"node": "planted-host"}\n')
     (host_home / ".env").write_text("MEIVA_MACHINE_NAME=from-dotenv\n")
@@ -97,11 +98,28 @@ def test_machine_name_reads_the_default_homes_host_json_when_meiva_home_is_unset
     assert res.stdout.strip() == "planted-host"
 
 
+def test_machine_name_reads_the_node_home_environment(tmp_path: Path) -> None:
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    custom = tmp_path / "custom-host"
+    custom.mkdir()
+    (custom / "host.json").write_text('{"node": "custom-host"}\n')
+
+    res = _run(
+        "machine_name",
+        {"MEIVA_NODE_HOME": str(custom), "MEIVA_HOME": str(fake_home / ".meiva")},
+        home=fake_home,
+    )
+
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "custom-host"
+
+
 def test_machine_name_refuses_when_nothing_names_the_machine(tmp_path: Path) -> None:
     """A `machine_name` file older homes kept is not read, and there is no made-up
     fallback: the steward would push under `machine-unknown`."""
     fake_home = tmp_path / "home"
-    host_home = fake_home / ".meiva"
+    host_home = fake_home / ".meiva" / "host"
     host_home.mkdir(parents=True)
     (host_home / "machine_name").write_text("planted-runner\n")
     (host_home / ".env").write_text("MEIVA_MACHINE_NAME=planted-runner\n")

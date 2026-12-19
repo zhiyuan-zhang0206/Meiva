@@ -19,6 +19,7 @@ from pydantic import TypeAdapter
 from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef, UnitSpec
 from base.host.system.systemd_supervisor import SystemdSupervisor
 from base.native_process.os_platform import Platform, file_lock
+from base.paths.host_home import host_home
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
@@ -215,7 +216,7 @@ class _Activation:
         bridges = discover_bridge_labels(
             self.agents_dir(),
             self.layout.host_home,
-            default_home=Path(spec.user_home) / ".meiva" / "host",
+            default_home=host_home(os.environ, user_home=Path(spec.user_home)),
         )
         installed.update((label, label) for label in bridges)
         return installed

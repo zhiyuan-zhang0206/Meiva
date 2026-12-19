@@ -5,6 +5,8 @@ import os
 import sys
 from pathlib import Path
 
+from base.paths.home import user_home
+
 from .cli import BridgeCliContext, run_cli
 
 
@@ -15,7 +17,7 @@ def main() -> int:
     )
     ctx = BridgeCliContext(
         environ=dict(os.environ),
-        home_dir=Path.home(),
+        home_dir=user_home(),
         # The LaunchAgent outlives the release virtualenv used to install it.
         python_executable=Path(sys.executable).resolve(),
     )

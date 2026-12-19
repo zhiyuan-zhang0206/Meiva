@@ -6,10 +6,9 @@
 # as `meiva_builtins.features.memory.pool_ops`, so a run needs the checkout's
 # venv (`meiva_builtins` importable) — `consolidation/SKILL.md` invokes them with
 # a bare `python`, which an agent's shell resolves to that venv (the venv's
-# `bin/` leads the PATH every agent process inherits). Stdlib + subprocess plus the
-# home's `host.json` host bootstrap; every helper takes the home or the pool
-# its script resolved at its entry (`base.paths.home.resolve_meiva_home`:
-# `$MEIVA_HOME`, else `~/.meiva`, which builds no Settings).
+# `bin/` leads the PATH every agent process inherits). Stdlib + subprocess plus the host home's
+# `host.json` host bootstrap (`base.paths.host_home.host_home`); every helper takes the home,
+# host home inputs or pool its script resolved at its entry.
 
 from __future__ import annotations
 
@@ -26,6 +25,7 @@ import yaml
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.paths import memory_dir
+from base.paths.host_home import host_home
 
 RESERVED = {"MEMORY.md", "INHERIT.md", "AGENTS.md", "index.md", "log.md"}
 
@@ -37,16 +37,16 @@ def pool_dir(home: Path) -> Path:
 
 
 # meiva:note
-# This host's name: the launch environment's `MEIVA_MACHINE_NAME`, else `home`'s
-# `host.json` `node` (the host bootstrap owner). Builds no Settings. A home that declares neither
-# is not a configured host; the steward would push under a made-up branch, so this refuses
-# instead. `environ` is the process environment its entry script read once -- the steward passes
-# its own, so this helper reads none.
-def machine_name(home: Path, *, environ: Mapping[str, str]) -> str:
+# This host's name: the launch environment's `MEIVA_MACHINE_NAME`, else the host home's
+# `host.json` `node` (the host bootstrap owner, resolved by `base.paths.host_home`). Builds no
+# Settings. A home that declares neither is not a configured host; the steward would push under
+# a made-up branch, so this refuses instead. `environ` and `user_home` are the values its entry
+# script read once -- the steward passes its own, so this helper reads no ambient state.
+def machine_name(*, environ: Mapping[str, str], user_home: Path) -> str:
     env = environ.get("MEIVA_MACHINE_NAME", "").strip()
     if env:
         return env
-    host_json = home / "host.json"
+    host_json = host_home(environ, user_home=user_home) / "host.json"
     try:
         document = object_of(json.loads, host_json.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -63,8 +63,8 @@ def machine_name(home: Path, *, environ: Mapping[str, str]) -> str:
     )
 
 
-def branch_name(home: Path, *, environ: Mapping[str, str]) -> str:
-    return f"machine-{machine_name(home, environ=environ)}"
+def branch_name(*, environ: Mapping[str, str], user_home: Path) -> str:
+    return f"machine-{machine_name(environ=environ, user_home=user_home)}"
 
 
 def current_branch(pool: Path) -> str:

@@ -383,3 +383,14 @@ def test_installed_bridge_unit_uses_the_release_entrypoint_and_paired_args(tmp_p
     assert payload["KeepAlive"] is True and payload["RunAtLoad"] is True
     assert discover_bridge_labels(agents_dir, home, default_home=home) == (label,)
     assert (state / "logs").is_dir()
+
+    env_options = BridgeCliContext(
+        environ={"MEIVA_NODE_HOME": str(home)},
+        home_dir=tmp_path,
+        python_executable=python,
+    )
+    assert run_cli([*bridge_args, "--install-launchd", "19"], ctx=env_options) == 0
+    env_plist = agents_dir / "io.meiva.bridge.antigravity.19.plist"
+    env_payload = _OBJ.validate_python(object_of(plistlib.loads, env_plist.read_bytes()))
+    env_program = TypeAdapter(list[str]).validate_python(env_payload["ProgramArguments"])
+    assert env_program[:5] == [str(python), str(entry), "--home", str(home.resolve()), "--module"]

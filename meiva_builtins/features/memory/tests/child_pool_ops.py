@@ -24,7 +24,9 @@ if fn == "pool_dir":
 elif fn == "machine_name":
     import os
 
-    print(pool_ops.machine_name(resolve_meiva_home(), environ=os.environ))
+    from base.paths.home import user_home
+
+    print(pool_ops.machine_name(environ=os.environ, user_home=user_home()))
 elif fn == "follows_variable":
     import os
 

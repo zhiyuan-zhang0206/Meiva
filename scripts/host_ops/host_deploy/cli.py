@@ -11,6 +11,8 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+from base.paths.home import user_home as resolve_user_home
+from base.paths.host_home import host_home
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 from services.agent_runner.host_deploy.node_deploy import (
     finalize_local_token_file,
@@ -413,8 +415,8 @@ def _run_inspect_command(args: _CliArgs) -> int:
 
 
 def main(argv: Sequence[str]) -> int:
-    user_home = Path.home().resolve()
-    default_home = user_home / ".meiva" / "host"
+    resolved_user_home = resolve_user_home().resolve()
+    default_home = host_home(os.environ, user_home=resolved_user_home)
     default_repo = Path(__file__).resolve().parents[3]
     parser = argparse.ArgumentParser(
         description="Unified host layout, self-update, and LaunchAgent tooling."
@@ -422,7 +424,7 @@ def main(argv: Sequence[str]) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
     _register_host_commands(subparsers, default_home)
     _register_status(subparsers, default_home)
-    _register_fleet_command(subparsers, user_home, default_repo)
+    _register_fleet_command(subparsers, resolved_user_home, default_repo)
     _register_inspect_command(subparsers, default_home)
 
     args = _CliArgs()
@@ -435,7 +437,7 @@ def main(argv: Sequence[str]) -> int:
     if args.command == "fleet":
         return _run_fleet_command(args, owner_uid=os.geteuid(), argv=argv)
     if args.command == "host":
-        return _run_host_command(args, user_home, argv)
+        return _run_host_command(args, resolved_user_home, argv)
     raise ValueError(f"unknown command {args.command}")
 
 

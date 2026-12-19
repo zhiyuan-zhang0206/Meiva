@@ -41,6 +41,7 @@ from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, sett
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
+from base.paths.home import user_home
 from meiva.mcps import McpClients
 from meiva.mcps.config import MCP_CONNECT_TIMEOUT_SECONDS
 from meiva.sdk_surface import meiva_module, process_context
@@ -150,7 +151,7 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
         clients=process_clients(inputs=ClientInputs.launched()),
         machine=machine,
         clock_factory=lambda: clock,
-        user_home=Path.home(),
+        user_home=user_home(),
         meiva_home=resolve_meiva_home(),
         environ=env,
         rng=rng,

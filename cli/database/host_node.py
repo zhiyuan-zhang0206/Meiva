@@ -18,19 +18,11 @@ from pydantic import TypeAdapter, ValidationError
 
 from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import MachineFields
+from base.paths.host_home import host_home
 
-__all__ = ["HostNodeFields", "HostNodeSource", "host_home"]
+__all__ = ["HostNodeFields", "HostNodeSource"]
 
 _JSON_OBJECT = TypeAdapter(dict[str, object])
-
-
-# meiva:note
-# The Agent Host home: `MEIVA_NODE_HOME` when set, else `~/.meiva/host`.
-def host_home(environ: Mapping[str, str], *, user_home: Path) -> Path:
-    configured = environ.get("MEIVA_NODE_HOME")
-    if configured:
-        return Path(configured).expanduser()
-    return user_home / ".meiva/host"
 
 
 # meiva:note

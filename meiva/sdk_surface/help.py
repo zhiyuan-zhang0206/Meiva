@@ -30,6 +30,7 @@ from base.api_contracts.agent_contract import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.catalog import ModelCatalog
+from base.paths.home import user_home
 from meiva.sdk_surface import meiva_module
 
 from .discovery import (
@@ -589,7 +590,7 @@ def format_documented_const_stub(name: str, const: object) -> str:
 def _home_relative(value: str) -> str:
     """Render a path under the home directory `~`-relative: shorter, stable
     across machines, and the agent passes it back unexpanded just fine."""
-    home = str(Path.home())
+    home = str(user_home())
     if value.startswith(home + "/"):
         return "~" + value[len(home) :]
     return value
