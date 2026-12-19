@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import pytest
 
 from base.agents.birth.harness import HarnessProbe, probe_local_harnesses
 from base.agents.birth.harness_model_probe import probe_cli_models
@@ -13,6 +16,7 @@ from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 
 _BIN_DIRS = (".local/bin", "bin")
 _NOW = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
+_TOKEN = "fixture-claude-subscription-token-" + "t" * 24
 
 
 def _external_cli(home: Path, relative_dir: str, name: str) -> Path:
@@ -100,21 +104,6 @@ def test_probe_uses_default_login_paths_and_preserves_home_path_and_xdg(
     custom_bin = tmp_path / "custom-bin"
     _ = _external_cli(tmp_path, "custom-bin", "claude")
     _ = _external_cli(tmp_path, ".local/bin", "codex")
-    default_claude = tmp_path / ".claude"
-    default_claude.mkdir()
-    _ = (default_claude / ".credentials.json").write_text(
-        json.dumps(
-            {
-                "claudeAiOauth": {
-                    "accessToken": "fixture-access",
-                    "refreshToken": "fixture-refresh",
-                    "expiresAt": int((_NOW + timedelta(hours=4)).timestamp() * 1000),
-                    "refreshTokenExpiresAt": int((_NOW + timedelta(days=30)).timestamp() * 1000),
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
     custom_claude = tmp_path / "custom-claude"
     custom_claude.mkdir()
     custom_codex = tmp_path / "custom-codex"
@@ -125,7 +114,15 @@ def test_probe_uses_default_login_paths_and_preserves_home_path_and_xdg(
         argv: list[str], *, capture_output: bool, text: bool, timeout: float, env: dict[str, str]
     ) -> subprocess.CompletedProcess[str]:
         del capture_output, text, timeout
-        seen_envs[Path(argv[0]).name] = env
+        name = Path(argv[0]).name
+        seen_envs[name] = env
+        if name == "claude":
+            status = {
+                "loggedIn": True,
+                "authMethod": "claude.ai",
+                "loginExpiresAt": (_NOW + timedelta(days=30)).isoformat().replace("+00:00", "Z"),
+            }
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(status), stderr="")
         return subprocess.CompletedProcess(argv, 1, stdout="", stderr="")
 
     rows: list[HarnessProbe] = probe_local_harnesses(
@@ -259,6 +256,118 @@ def test_codex_probe_marks_reused_refresh_token_unavailable_even_when_login_stat
     assert row.status == "unavailable"
     assert row.models == ()
     assert "refresh token was already used" in row.reason
+
+
+def test_an_ambient_subscription_token_does_not_stand_in_for_a_login(tmp_path: Path) -> None:
+    for name in ("codex", "agy"):
+        _ = _external_cli(tmp_path, ".local/bin", name)
+    _ = _external_cli(tmp_path, ".local/bin", "claude")
+    seen: dict[str, dict[str, str]] = {}
+
+    def runner(
+        argv: list[str], *, capture_output: bool, text: bool, timeout: float, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, timeout
+        name = Path(argv[0]).name
+        seen[name] = dict(env)
+        if name == "claude":
+            status = {"loggedIn": False, "authMethod": "claude.ai"}
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(status), stderr="")
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="Not logged in")
+
+    rows = probe_local_harnesses(
+        tmp_path,
+        "/usr/bin:/bin",
+        now=_NOW,
+        environ={
+            "HOME": str(tmp_path),
+            "PATH": "/usr/bin:/bin",
+            "CLAUDE_CODE_OAUTH_TOKEN": _TOKEN,
+        },
+        cli_runner=runner,
+        model_prober=_stub_model_prober,
+    )
+    by_harness = {row.harness: row for row in rows}
+
+    assert by_harness[Harness.CLAUDE_CODE].status == "unavailable"
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["claude"]
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["codex"]
+    assert by_harness[Harness.CODEX].status == "unavailable"
+
+
+@pytest.mark.parametrize("failure", ["timeout", "unusable"])
+def test_stored_login_files_never_answer_when_the_cli_cannot(tmp_path: Path, failure: str) -> None:
+    for name in ("claude", "codex", "agy"):
+        _ = _external_cli(tmp_path, ".local/bin", name)
+    claude_dir = tmp_path / ".claude"
+    claude_dir.mkdir()
+    _ = (claude_dir / ".credentials.json").write_text(
+        json.dumps(
+            {
+                "claudeAiOauth": {
+                    "accessToken": "fixture-claude-access",
+                    "refreshToken": "fixture-claude-refresh",
+                    "expiresAt": int((_NOW + timedelta(hours=4)).timestamp() * 1000),
+                    "refreshTokenExpiresAt": int((_NOW + timedelta(days=30)).timestamp() * 1000),
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    _ = (tmp_path / ".claude.json").write_text(
+        json.dumps({"oauthAccount": {"email": "user@example.com"}}), encoding="utf-8"
+    )
+    codex_dir = tmp_path / ".codex"
+    codex_dir.mkdir()
+    _ = (codex_dir / "auth.json").write_text(
+        json.dumps(
+            {
+                "tokens": {
+                    "access_token": "fixture-codex-access",
+                    "refresh_token": "fixture-codex-refresh",
+                },
+                "last_refresh": "2026-10-20T11:00:00Z",
+            }
+        ),
+        encoding="utf-8",
+    )
+    agy_token = tmp_path / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    agy_token.parent.mkdir(parents=True)
+    _ = agy_token.write_text(
+        json.dumps(
+            {
+                "token": {
+                    "access_token": "fixture-agy-access",
+                    "refresh_token": "fixture-agy-refresh",
+                    "expiry": (_NOW + timedelta(hours=1)).isoformat(),
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def unusable_cli(
+        argv: list[str], *, capture_output: bool, text: bool, timeout: float, env: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, timeout, env
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(cmd=argv, timeout=1.0)
+        raise OSError("fixture CLI cannot run")
+
+    rows = probe_local_harnesses(
+        tmp_path,
+        str(tmp_path / "empty-bin"),
+        _BIN_DIRS,
+        now=_NOW,
+        environ={"HOME": str(tmp_path)},
+        cli_runner=unusable_cli,
+        model_prober=_stub_model_prober,
+    )
+    by_harness = {row.harness: row for row in rows}
+
+    for harness in (Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY):
+        assert by_harness[harness].status == "unknown"
+    assert by_harness[Harness.MEIVA].status == "available"
 
 
 def test_codex_probe_reports_available_without_proactive_refresh_when_account_is_live(

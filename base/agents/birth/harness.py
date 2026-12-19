@@ -3,7 +3,7 @@ from __future__ import annotations
 import subprocess
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
@@ -13,13 +13,6 @@ from base.agents.birth.harness_cli_login import (
     LoginEvidence,
     cli_environment,
     cli_login,
-    iso_timestamp,
-)
-from base.agents.birth.harness_credentials import (
-    ANTIGRAVITY_SESSION_FILE,
-    credential_value_present,
-    nested_credential,
-    read_credential_json,
 )
 from base.agents.birth.harness_model_probe import ModelProber, probe_cli_models
 from base.agents.model.harness_models import CatalogProbeResult
@@ -36,7 +29,6 @@ from base.api_contracts.agent_contract import (
     harness_adapter_facts,
     parse_spawner_agent_id,
 )
-from base.host.boundary.json_values import is_object_dict
 from base.host.env.harness_binaries import (
     HARNESS_BIN_DIRS,
     locate_harness_binary,
@@ -162,161 +154,6 @@ def resolve_birth_harness(
     return _require_launchable(source, fork_from, launchable).value
 
 
-def _epoch_ms(value: object) -> datetime | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        return datetime.fromtimestamp(float(value) / 1000, UTC)
-    except (OverflowError, OSError, ValueError):
-        return None
-
-
-# meiva:note
-# A credential store answers the login question only as far as it can be read. A
-# token it holds is evidence; an account name it remembers is not, because that
-# record outlives the login: an ubuntu machine kept `oauthAccount` in
-# `~/.claude.json` while `claude auth status` reported `loggedIn: false`, and the
-# probe called it available. Where the store records an expiry, the one that
-# decides is the deadline of a credential that cannot renew itself; a past
-# access-token expiry only schedules a refresh, so reading it as a logout would
-# mark an idle machine unavailable. `_session_deadline` takes such a deadline and
-# `_renewable_credential` reports a renewable one as the age of the stored token.
-# meiva:link base/agents/docs/harness/harness.md
-def _session_deadline(deadline: datetime | None, *, where: str, now: datetime) -> LoginEvidence:
-    if deadline is None:
-        return LoginEvidence(
-            signed_in=True, detail=f"a token is stored in {where}, which records no expiry for it"
-        )
-    if deadline <= now:
-        return LoginEvidence(
-            signed_in=False, detail=f"the credentials in {where} expired at {deadline.isoformat()}"
-        )
-    return LoginEvidence(
-        signed_in=True, detail=f"the credentials in {where} are valid until {deadline.isoformat()}"
-    )
-
-
-def _renewable_credential(
-    deadline: datetime | None, *, where: str, credential: str
-) -> LoginEvidence:
-    if deadline is None:
-        return LoginEvidence(signed_in=True, detail=f"a token is stored in {where}")
-    return LoginEvidence(
-        signed_in=True,
-        detail=f"a token is stored in {where}; its {credential} runs out at "
-        f"{deadline.isoformat()} and is renewed on use",
-    )
-
-
-def _claude_credentials(record: object, *, now: datetime) -> LoginEvidence:
-    where = "~/.claude/.credentials.json"
-    oauth = nested_credential(record, "claudeAiOauth")
-    if oauth is None:
-        return LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
-    if not credential_value_present(oauth, "accessToken") and not credential_value_present(
-        oauth, "refreshToken"
-    ):
-        return LoginEvidence(signed_in=False, detail=f"{where} holds no token")
-    if credential_value_present(oauth, "refreshToken"):
-        return _session_deadline(
-            _epoch_ms(oauth.get("refreshTokenExpiresAt")), where=where, now=now
-        )
-    return _session_deadline(_epoch_ms(oauth.get("expiresAt")), where=where, now=now)
-
-
-# meiva:note
-# This row reports one thing: a token set that `~/.claude/.credentials.json`
-# stores and whose refresh token has not expired. An account named in
-# `~/.claude.json` is not that evidence — the record outlives the login — so on its
-# own it reads `unknown`, as does a missing or unreadable store.
-# meiva:link base/agents/docs/harness/harness.md
-def _claude_code_login(home: Path, *, now: datetime) -> LoginEvidence:
-    claude_dir = home / ".claude"
-    credentials = claude_dir / ".credentials.json"
-    if credentials.is_file():
-        return _claude_credentials(read_credential_json(credentials), now=now)
-    claude_json = home / ".claude.json"
-    account = read_credential_json(claude_json)
-    if credential_value_present(account, "oauthAccount"):
-        return LoginEvidence(
-            signed_in=None,
-            detail="~/.claude.json names the account that signed in but stores no token, and "
-            "that record outlives the login",
-        )
-    if claude_json.is_file():
-        return LoginEvidence(signed_in=False, detail="~/.claude.json records no signed-in account")
-    return LoginEvidence(signed_in=None, detail="no Claude Code configuration found")
-
-
-# meiva:note
-# This row reports a token set stored in `~/.codex/auth.json`. The file records no
-# expiry for it — the access token is renewed from the refresh token, and
-# `last_refresh` says when that last happened — and no threshold on that age would
-# be more than a guess, so the token set is the evidence and the reason carries the
-# age. A missing or unreadable file reads `unknown`; a file holding no token reads
-# `unavailable`.
-# meiva:link base/agents/docs/harness/harness.md
-def _codex_login(home: Path) -> LoginEvidence:
-    where = "~/.codex/auth.json"
-    auth = home / ".codex" / "auth.json"
-    if not auth.is_file():
-        return LoginEvidence(signed_in=None, detail=f"no {where}")
-    record = read_credential_json(auth)
-    if not is_object_dict(record):
-        return LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
-    data = record
-    tokens = nested_credential(data, "tokens")
-    holds_token = credential_value_present(tokens, "access_token") or credential_value_present(
-        tokens, "refresh_token"
-    )
-    if tokens is None or not holds_token:
-        return LoginEvidence(signed_in=False, detail=f"{where} holds no credentials")
-    refreshed = data.get("last_refresh")
-    age = f", last refreshed {refreshed}" if isinstance(refreshed, str) else ""
-    return LoginEvidence(signed_in=True, detail=f"a ChatGPT token set is stored in {where}{age}")
-
-
-# meiva:note
-# The CLI keeps its session in its own directory. `~/.gemini/jetski-standalone-oauth-token`
-# is written by the IDE, not by the CLI, and the CLI does not read it: on a machine
-# holding only that file and a fresh token, `agy -p` still answered "authentication
-# required". Reading it would report that machine available, so the probe asks for the
-# CLI's own file and nothing else.
-# meiva:link base/agents/docs/harness/harness.md
-def _antigravity_session(record: object, where: str) -> LoginEvidence:
-    token = nested_credential(record, "token")
-    if token is None:
-        return LoginEvidence(signed_in=None, detail=f"{where} is unreadable")
-    if not credential_value_present(token, "access_token"):
-        return LoginEvidence(signed_in=False, detail=f"{where} holds no access token")
-    return _renewable_credential(
-        iso_timestamp(token.get("expiry")), where=where, credential="access token"
-    )
-
-
-# meiva:note
-# This row reports the session file its CLI wrote, and nothing else on the machine: an
-# IDE login is a different credential. A readable file holding an access token is
-# `available`, and its expiry is reported as age — the CLI renews from the refresh
-# token, so a past access expiry is not a logout. No file, or one that cannot be read,
-# is `unknown`.
-# meiva:link base/agents/docs/harness/harness.md
-def _antigravity_login(home: Path) -> LoginEvidence:
-    token_file = home / ANTIGRAVITY_SESSION_FILE
-    if token_file.is_file():
-        return _antigravity_session(
-            read_credential_json(token_file), f"~/{ANTIGRAVITY_SESSION_FILE}"
-        )
-    return LoginEvidence(
-        signed_in=None, detail=f"no Antigravity session file found at ~/{ANTIGRAVITY_SESSION_FILE}"
-    )
-
-
-# meiva:note
-# The harnesses whose stored credential can answer when their CLI does not. Which check runs is
-# a `match` rather than a table because only some of them decide an expiry, and those need the
-# caller's instant: a table would force every entry to accept one it does not use.
-_LOGIN_CHECKED = frozenset({Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY})
 _EXTERNAL_HARNESSES = tuple(
     harness
     for harness in Harness
@@ -324,23 +161,10 @@ _EXTERNAL_HARNESSES = tuple(
 )
 
 
-def _stored_login(harness: Harness, home: Path, *, now: datetime) -> LoginEvidence:
-    match harness:
-        case Harness.CLAUDE_CODE:
-            return _claude_code_login(home, now=now)
-        case Harness.CODEX:
-            return _codex_login(home)
-        case Harness.ANTIGRAVITY:
-            return _antigravity_login(home)
-        case Harness.MEIVA:
-            raise AssertionError("the built-in runtime has no stored credential to read")
-
-
-_UNPROBED = set(_EXTERNAL_HARNESSES) - set(HARNESS_BINARIES) - _LOGIN_CHECKED
+_UNPROBED = set(_EXTERNAL_HARNESSES) - set(HARNESS_BINARIES)
 if _UNPROBED:
     raise RuntimeError(
-        "harnesses missing a binary or login probe entry: "
-        f"{sorted(item.value for item in _UNPROBED)}"
+        f"harnesses missing a binary probe entry: {sorted(item.value for item in _UNPROBED)}"
     )
 
 
@@ -362,14 +186,10 @@ _CREDENTIAL_ENV_NAMES: dict[Harness, tuple[str, ...]] = {
 # Which answer decides the row. A CLI that says "no login" while this process holds a credential the
 # probe stripped has described the probe's environment, not the launcher's: `unknown` is the honest
 # answer, `available` would be a claim nobody verified, and `unavailable` is what the row used to
-# say. Otherwise the CLI's own answer wins, and the stored credential is read only when it had none.
+# say. Otherwise the CLI's own answer is the only login truth; Meiva never reads its stored files.
 def _login_evidence(
-    harness: Harness,
     cli_evidence: LoginEvidence,
     withheld: Sequence[str],
-    *,
-    home: Path,
-    now: datetime,
 ) -> LoginEvidence:
     if cli_evidence.signed_in is False and withheld:
         names = ", ".join(withheld)
@@ -378,7 +198,7 @@ def _login_evidence(
             detail=f"{names} is set in this process but the CLI probe does not see it, and "
             f"{cli_evidence.detail}",
         )
-    return _stored_login(harness, home, now=now) if cli_evidence.signed_in is None else cli_evidence
+    return cli_evidence
 
 
 def _withheld_credentials(
@@ -486,7 +306,7 @@ def _probe_external(
     env = cli_environment(environ, home=home, path_env=path_env)
     withheld = _withheld_credentials(harness, environ, env)
     cli_evidence = cli_login(harness, path, runner=cli_runner, environment=env, now=now)
-    evidence = _login_evidence(harness, cli_evidence, withheld, home=home, now=now)
+    evidence = _login_evidence(cli_evidence, withheld)
     if evidence.signed_in is True:
         probed = _probe_catalog_and_account(
             harness,
@@ -524,9 +344,9 @@ def _probe_external(
 
 
 # meiva:note
-# The probe asks each CLI and falls back to the stored credential only when the CLI cannot
-# answer; neither path starts a session or spends model quota, and a sign-in or model
-# catalogue it cannot prove stays `unknown` rather than being guessed either way.
+# The probe asks each CLI and reads no stored credential file; it starts no session and
+# spends no model quota, and a sign-in or model catalogue it cannot prove stays `unknown`
+# rather than being guessed either way.
 # meiva:link base/agents/docs/harness/harness.md
 def probe_local_harnesses(
     home: Path | None = None,

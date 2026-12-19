@@ -400,8 +400,7 @@ def test_codex_background_probe_persists_to_disk_and_callback(tmp_path: Path) ->
     home = tmp_path.resolve() / "home"
     home.mkdir(mode=0o700)
     user_home = tmp_path.resolve() / "user-home"
-    (user_home / ".codex").mkdir(parents=True, mode=0o755)
-    _ = (user_home / ".codex" / "auth.json").write_text('{"tokens":{}}', encoding="utf-8")
+    user_home.mkdir(mode=0o755)
     fake_script = tmp_path.resolve() / "fake_codex.py"
     _ = fake_script.write_text(
         "import json, os, sys\n"
@@ -548,8 +547,7 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
     home = tmp_path.resolve() / "home"
     home.mkdir(mode=0o700)
     user_home = tmp_path.resolve() / "user-home"
-    (user_home / ".codex").mkdir(parents=True, mode=0o755)
-    _ = (user_home / ".codex" / "auth.json").write_text('{"tokens":{}}', encoding="utf-8")
+    user_home.mkdir(mode=0o755)
     fake_script = tmp_path.resolve() / "fake_codex.py"
     _ = fake_script.write_text(
         "import json, os, sys\n"

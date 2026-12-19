@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from base.lm.harness.events import TurnCompleted, Usage
@@ -57,12 +56,6 @@ def completed_turn(event: TurnCompleted, streamed: str) -> HarnessTurn:
         session_id=event.session_id,
         generation=event.generation,
     )
-
-
-@dataclass(frozen=True, slots=True)
-class CredentialAuthority:
-    revision: Callable[[], Awaitable[str | None]]
-    verify: Callable[[str | None], Awaitable[str | None]]
 
 
 @dataclass(frozen=True, slots=True)

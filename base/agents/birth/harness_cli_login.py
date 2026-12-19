@@ -7,23 +7,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from base.agents.birth.harness_credentials import (
-    credential_revision,
-)
 from base.agents.birth.harness_model_probe import (
     AGY_MODELS_TIMEOUTS,
     ProbeTimeouts,
-    probe_codex_status,
     retry_once_on_timeout,
 )
 from base.api_contracts.agent_contract import (
     Harness,
-    HarnessAdapterKind,
-    harness_adapter_facts,
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.harness_binaries import harness_child_path, locate_harness_binary
+from base.host.env.harness_binaries import harness_child_path
 
 
 @dataclass(frozen=True)
@@ -31,7 +25,6 @@ class LoginEvidence:
     signed_in: bool | None
     detail: str
     cli_stdout: str | None = None
-    identity: tuple[str, ...] = ()
 
 
 CliRunner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -63,9 +56,6 @@ _PROBE_AUTH_ENV_KEYS = (
     "XDG_CACHE_HOME",
     "DBUS_SESSION_BUS_ADDRESS",
 )
-
-# meiva:link base/agents/docs/harness/availability.md
-_CLAUDE_LOGIN_IDENTITY = ("authMethod", "email", "orgId", "loginExpiresAt")
 
 
 def iso_timestamp(value: object) -> datetime | None:
@@ -113,7 +103,6 @@ def _answered_claude(done: subprocess.CompletedProcess[str], *, now: datetime) -
         return LoginEvidence(
             signed_in=True,
             detail=f"claude auth status reports a login ({record.get('authMethod') or 'unknown'})",
-            identity=tuple(str(record.get(key) or "") for key in _CLAUDE_LOGIN_IDENTITY),
         )
     if logged_in is False:
         return LoginEvidence(signed_in=False, detail="claude auth status reports no login")
@@ -184,78 +173,3 @@ def cli_login(
             signed_in=None, detail=f"`{binary} {' '.join(args)}` could not run: {exc}"
         )
     return _answered(harness, done, now=now)
-
-
-def _local_login(
-    harness: Harness,
-    *,
-    home: Path,
-    environ: Mapping[str, str],
-    now: datetime,
-    runner: CliRunner,
-) -> tuple[LoginEvidence, str, dict[str, str]] | None:
-    path_env = environ.get("PATH")
-    binary, _ = locate_harness_binary(HARNESS_BINARIES[harness], home=home, path_env=path_env)
-    if binary is None:
-        return None
-    env = cli_environment(environ, home=home, path_env=path_env)
-    return cli_login(harness, binary, environment=env, now=now, runner=runner), binary, env
-
-
-def _verify_login(
-    harness: Harness,
-    *,
-    home: Path,
-    environ: Mapping[str, str],
-    now: datetime,
-    runner: CliRunner,
-) -> bool:
-    answer = _local_login(harness, home=home, environ=environ, now=now, runner=runner)
-    if answer is None or answer[0].signed_in is not True:
-        return False
-    _, binary, env = answer
-    return harness is not Harness.CODEX or (
-        probe_codex_status(binary, home=home, environment=env).signed_in is True
-    )
-
-
-# meiva:link base/agents/docs/harness/availability.md
-def current_credential_revision(
-    harness: Harness,
-    *,
-    home: Path,
-    environ: Mapping[str, str],
-    now: datetime,
-    runner: CliRunner = subprocess.run,
-) -> str | None:
-    cli_identity: tuple[str, ...] = ()
-    if harness is Harness.CLAUDE_CODE:
-        answer = _local_login(harness, home=home, environ=environ, now=now, runner=runner)
-        cli_identity = () if answer is None else answer[0].identity
-    return credential_revision(harness, home=home, cli_login=cli_identity)
-
-
-# meiva:link base/agents/docs/harness/availability.md
-def verified_credential_revision(
-    harness: Harness,
-    *,
-    home: Path,
-    environ: Mapping[str, str],
-    previous: str | None,
-    now: datetime,
-    runner: CliRunner = subprocess.run,
-) -> str | None:
-    if harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN:
-        return None
-
-    def current() -> str | None:
-        return current_credential_revision(
-            harness, home=home, environ=environ, now=now, runner=runner
-        )
-
-    revision = current()
-    if revision is None or revision == previous:
-        return None
-    if not _verify_login(harness, home=home, environ=environ, now=now, runner=runner):
-        return None
-    return revision if current() == revision else None

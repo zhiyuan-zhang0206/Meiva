@@ -141,9 +141,6 @@ class LocalSubscriptionBalances:
         if self.codex is None:
             return False
         self._codex_cache.wake.clear()
-        _, user_home = self.codex
-        if not (user_home / ".codex" / "auth.json").is_file():
-            return False
         updated = False
         for account in self._codex_targets():
             now = self.clock()
@@ -346,8 +343,6 @@ class LocalSubscriptionBalances:
         if self.codex is None:
             return ()
         executable, user_home = self.codex
-        if not (user_home / ".codex" / "auth.json").is_file():
-            return ()
         result = _query_codex_rate_limits(
             executable=executable,
             user_home=user_home,
