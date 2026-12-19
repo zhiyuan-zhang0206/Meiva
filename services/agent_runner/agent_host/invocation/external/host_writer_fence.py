@@ -1,4 +1,3 @@
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
 """Writer isolation: the provider processes that may still write an Agent's turn record.
 
 The host records every provider CLI it opens for an Agent before the turn's input is submitted.

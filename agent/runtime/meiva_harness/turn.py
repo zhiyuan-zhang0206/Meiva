@@ -1,59 +1,56 @@
-# meiva:link services/docs/agent_runner_side/checkpoint-writes.md
-
 import asyncio
 from collections.abc import Callable
 
 from langchain_core.runnables import RunnableConfig
 
 from agent.checkpoint import CHECKPOINT_INTERVAL_KEY
-from agent.runtime.native.seal import (
-    NATIVE_TIMELINE_TURN,
-    NATIVE_TIMELINE_TURN_STARTED_AT,
+from agent.runtime.meiva_harness.seal import (
+    MEIVA_HARNESS_TIMELINE_TURN,
+    MEIVA_HARNESS_TIMELINE_TURN_STARTED_AT,
     with_final_checkpoint_writes,
 )
-from agent.runtime.native_contract import NativeStopAuthority
+from agent.runtime.meiva_harness_contract import MeivaHarnessStopAuthority
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.log import logger
 from base.native_process.runtime_incarnation import (
-    NATIVE_CHECKPOINT_CHANNEL,
+    MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     StopReceipt,
     StopRequest,
 )
-from base.native_process.turn_identity import HostedTurnResources, NativeTurn
+from base.native_process.turn_identity import HostedTurnResources, MeivaHarnessTurn
 
 
-async def bind_native_turn(
+async def bind_meiva_harness_turn(
     scope: HostedTurnResources,
     ctx: MeivaContext,
     config: RunnableConfig,
     input_update: dict[str, object],
     *,
     deliver_stop: Callable[[StopRequest], bool] | None,
-    stops: NativeStopAuthority | None,
+    stops: MeivaHarnessStopAuthority | None,
 ) -> tuple[RunnableConfig, dict[str, object]]:
     incarnation = ctx.original_incarnation
     lease = incarnation.write_lease if incarnation is not None else None
     if ctx.harness is not Harness.MEIVA or incarnation is None or lease is None:
         return config, input_update
     if stops is None:
-        raise RuntimeError("the Host must supply the admitted Native stop authority")
-    number = 1 if scope.native_turn is None else scope.native_turn.turn + 1
-    scope.native_turn = await stops.open_turn(number)
-    scope.native_turn.deliver_stop = deliver_stop or scope.native_turn.accept_stop
-    # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
+        raise RuntimeError("the Host must supply the admitted Meiva Harness stop authority")
+    number = 1 if scope.meiva_harness_turn is None else scope.meiva_harness_turn.turn + 1
+    scope.meiva_harness_turn = await stops.open_turn(number)
+    scope.meiva_harness_turn.deliver_stop = deliver_stop or scope.meiva_harness_turn.accept_stop
     return (
         meiva_harness_checkpoint_config(
             {
                 **config,
                 "configurable": {
                     **config.get("configurable", {}),
-                    NATIVE_TIMELINE_TURN: number,
-                    NATIVE_TIMELINE_TURN_STARTED_AT: scope.native_turn.started_at,
+                    MEIVA_HARNESS_TIMELINE_TURN: number,
+                    MEIVA_HARNESS_TIMELINE_TURN_STARTED_AT: scope.meiva_harness_turn.started_at,
                 },
             }
         ),
-        {**input_update, NATIVE_CHECKPOINT_CHANNEL: None},
+        {**input_update, MEIVA_HARNESS_CHECKPOINT_CHANNEL: None},
     )
 
 
@@ -62,8 +59,8 @@ def meiva_harness_checkpoint_config(config: RunnableConfig) -> RunnableConfig:
     return with_final_checkpoint_writes({**config, "configurable": forced})
 
 
-async def request_stalled_native_stop(
-    turn: NativeTurn | None, stops: NativeStopAuthority | None, timeout_s: float
+async def request_stalled_meiva_harness_stop(
+    turn: MeivaHarnessTurn | None, stops: MeivaHarnessStopAuthority | None, timeout_s: float
 ) -> StopRequest | None:
     if turn is None or stops is None:
         return None
@@ -73,7 +70,7 @@ async def request_stalled_native_stop(
         async with asyncio.timeout(timeout_s):
             request = await stops.claim_stall(turn.turn, timeout_s)
     except TimeoutError:
-        logger.opt(exception=True).warning("Native stall stop claim timed out")
+        logger.opt(exception=True).warning("Meiva Harness stall stop claim timed out")
         return turn.active_stop
     if turn.deliver_stop(request):
         return request
@@ -81,9 +78,9 @@ async def request_stalled_native_stop(
     return turn.active_stop
 
 
-async def finish_unwound_native_stop(
-    turn: NativeTurn | None,
-    stops: NativeStopAuthority | None,
+async def finish_unwound_meiva_harness_stop(
+    turn: MeivaHarnessTurn | None,
+    stops: MeivaHarnessStopAuthority | None,
     request: StopRequest | None,
     *,
     effective: bool,

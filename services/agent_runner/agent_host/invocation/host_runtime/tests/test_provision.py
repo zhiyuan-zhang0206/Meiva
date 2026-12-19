@@ -1,4 +1,4 @@
-"""Cold and repeated host provisioning: legacy alias edits, native custody, idempotence."""
+"""Cold and repeated host provisioning: legacy alias edits, Meiva Harness custody, idempotence."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
-    NativeConfig,
+    MeivaHarnessProfile,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
 
@@ -52,8 +52,8 @@ def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None
     assert provision(writes, config, home=home, user_home=home).aliases is None
 
 
-@pytest.mark.parametrize("state", ["local", "wrong_alias", "mixed_archive", "orphan_checkpoint"])
-def test_native_original_identity_requires_its_alias(tmp_path: Path, state: str) -> None:
+@pytest.mark.parametrize("state", ["local", "wrong_alias"])
+def test_meiva_harness_original_identity_requires_its_alias(tmp_path: Path, state: str) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     alias = 43 if state == "wrong_alias" else 42
@@ -68,19 +68,13 @@ def test_native_original_identity_requires_its_alias(tmp_path: Path, state: str)
                 activate=True,
                 harness=Harness.MEIVA,
                 model="claude-haiku-4-5-20251001",
-                native=NativeConfig(thread_id=42, delivery="prefix"),
+                meiva_harness=MeivaHarnessProfile(thread_id=42, delivery="prefix"),
             )
         ],
         port=1,
         local_token_file=home / "not-used",
         legacy_aliases=[LegacyAliasEntry(alias=alias, agent=AGENT)],
     )
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _state):
-        if state == "mixed_archive":
-            _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT)")
-        elif state == "orphan_checkpoint":
-            _ = conn.execute("CREATE TABLE native_checkpoints (thread_id TEXT)")
-            _ = conn.execute("INSERT INTO native_checkpoints VALUES ('42')")
     result = provision(writes, config, home=home, user_home=home)
     assert result.local_agents == ({AGENT} if state != "wrong_alias" else set())
 

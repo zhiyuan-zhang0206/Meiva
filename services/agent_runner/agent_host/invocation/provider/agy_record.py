@@ -167,7 +167,7 @@ def read_agy_record_span(
 def _single_turn(data: bytes) -> tuple[RecordRow, RecordRow]:
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or len(rows) != 2:
-        raise AgyHostRecordError("Antigravity requires one native input and one planner row")
+        raise AgyHostRecordError("Antigravity requires one provider input and one planner row")
     return rows[0], rows[1]
 
 
@@ -188,7 +188,7 @@ def _body(prompt: RecordRow, reply: RecordRow) -> str:
     position = first.get("step_index")
     text = last.get("content")
     if type(position) is not int or type(last.get("step_index")) is not int:
-        raise AgyHostRecordError("Antigravity record has no native step numbering")
+        raise AgyHostRecordError("Antigravity record has no provider step numbering")
     if last["step_index"] != position + 1 or not isinstance(text, str) or not text.strip():
         raise AgyHostRecordError("Antigravity planner row does not close the input")
     return text.strip()
@@ -283,10 +283,10 @@ def _verify_steered_rows(
     *,
     bound: bool = False,
 ) -> None:
-    native = {start + row.offset: row for row in rows}
+    rows_by_offset = {start + row.offset: row for row in rows}
     for key, offset, digest in witness.steered_rows:
         entry = agy_sent_input(ledger, key)
-        row = native[offset]
+        row = rows_by_offset[offset]
         valid = (
             offset >= entry.min_offset
             and answers(row.fields, entry)
@@ -303,12 +303,12 @@ def _projection_rows(
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
         raise AgyHostRecordError("Antigravity record projection is unreadable or unsealed")
-    native = {start + row.offset: row for row in rows}
+    rows_by_offset = {start + row.offset: row for row in rows}
     if tuple(sorted(set(offsets))) != tuple(offsets) or any(
-        offset not in native for offset in offsets
+        offset not in rows_by_offset for offset in offsets
     ):
-        raise AgyHostRecordError("Antigravity projection does not name complete native rows")
-    selected = tuple(native[offset] for offset in offsets)
+        raise AgyHostRecordError("Antigravity projection does not name complete provider rows")
+    selected = tuple(rows_by_offset[offset] for offset in offsets)
     prompt = rows[0]
     if (
         not selected
@@ -671,7 +671,7 @@ def _agy_turn_view(
     if turn.turn.origin is TurnOrigin.HARNESS:
         raise AgyHostRecordError("Antigravity projected turn is not an input turn")
     if not turn.turn.inputs or not turn.planner_offsets or turn.end <= turn.start:
-        raise AgyHostRecordError("Antigravity projected turn has no native planner evidence")
+        raise AgyHostRecordError("Antigravity projected turn has no provider planner evidence")
     rows, relative, planners = _agy_span(analysis, turn)
     _agy_journal_valid(analysis, turn, rows, relative)
     return rows, relative, planners

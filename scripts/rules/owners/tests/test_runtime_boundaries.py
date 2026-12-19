@@ -42,19 +42,19 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
             _EXTERNAL + "session.py",
             "agent/graph/__init__.py",
             ("build_graph",),
-            "independent of the native graph",
+            "independent of the Meiva Harness graph",
         ),
         (
             "agent/runtime/control/_watch.py",
             "agent/graph/__init__.py",
             ("build_graph",),
-            "independent of the native graph",
+            "independent of the Meiva Harness graph",
         ),
         (
             "agent/preparation/external/__init__.py",
             "agent/checkpoint.py",
             ("AgentGraph",),
-            "independent of the native graph",
+            "independent of the Meiva Harness graph",
         ),
         (
             _EXTERNAL + "session.py",
@@ -129,7 +129,7 @@ def test_forbidden_dependencies_point_to_the_replacement(
         ),
         (
             _ADMISSION + "quote_source.py",
-            _HISTORY + "native_source.py",
+            _HISTORY + "meiva_harness_source.py",
             (),
         ),
         ("gateway/app.py", "base/db/usage_ledger.py", ("bind_usage_ledger",)),

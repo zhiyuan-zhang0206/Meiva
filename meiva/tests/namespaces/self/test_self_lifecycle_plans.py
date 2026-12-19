@@ -11,35 +11,35 @@ import pytest
 
 from base.packages.tests.model_catalog import add_models as add_models
 from base.packages.tests.model_catalog import model_catalog as model_catalog
-from meiva.sdk_surface.pure.caller.identity_plan import native_harness_refusal
+from meiva.sdk_surface.pure.caller.identity_plan import meiva_harness_refusal
 from meiva.self.lifecycle_plans import (
     compact_notice,
 )
 
 
 @pytest.mark.parametrize("action", ["attach", "compact"])
-def test_the_native_harness_may_take_every_action(action: str) -> None:
-    assert native_harness_refusal("meiva", action) is None
+def test_the_meiva_harness_may_take_every_action(action: str) -> None:
+    assert meiva_harness_refusal("meiva", action) is None
 
 
 @pytest.mark.parametrize("action", ["attach", "compact"])
-def test_an_external_harness_context_is_refused_the_actions_the_native_loop_owns(
+def test_an_external_harness_context_is_refused_the_actions_the_meiva_harness_loop_owns(
     action: str,
 ) -> None:
-    refused = native_harness_refusal("claude_code", action)
+    refused = meiva_harness_refusal("claude_code", action)
     assert refused is not None
     assert f"meiva.self.{action}()" in refused
     assert "'claude_code'" in refused
 
 
 def test_the_attach_refusal_points_an_external_harness_to_its_own_read_tools() -> None:
-    refused = native_harness_refusal("codex", "attach")
+    refused = meiva_harness_refusal("codex", "attach")
     assert refused is not None
     assert "read tools" in refused
 
 
 def test_the_compact_refusal_points_an_external_harness_to_slash_compact() -> None:
-    refused = native_harness_refusal("codex", "compact")
+    refused = meiva_harness_refusal("codex", "compact")
     assert refused is not None
     assert "caller-authored summary" in refused
     assert "/compact" in refused

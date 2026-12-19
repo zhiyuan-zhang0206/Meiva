@@ -22,37 +22,38 @@ from langgraph.checkpoint.base import (
 from langgraph.checkpoint.serde.types import TASKS, _DeltaSnapshot
 from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
 
-from agent.runtime.native.checkpoint_messages import (
+from agent.runtime.meiva_harness.checkpoint_messages import (
     DELTA_COUNTERS_KEY,
     DeltaHistoryReader,
     reconstruct_delta_messages,
 )
-from agent.runtime.native.checkpoint_messages import (
+from agent.runtime.meiva_harness.checkpoint_messages import (
     as_messages as as_messages,
 )
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 
 _SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS native_checkpoints (
+    """CREATE TABLE IF NOT EXISTS meiva_harness_checkpoints (
         thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL, checkpoint_id TEXT NOT NULL,
         parent_checkpoint_id TEXT, type TEXT, checkpoint TEXT NOT NULL, metadata TEXT NOT NULL,
         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
     ) STRICT, WITHOUT ROWID""",
-    """CREATE TABLE IF NOT EXISTS native_checkpoint_blobs (
+    """CREATE TABLE IF NOT EXISTS meiva_harness_checkpoint_blobs (
         thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL, channel TEXT NOT NULL,
         version TEXT NOT NULL, type TEXT NOT NULL, blob BLOB,
         PRIMARY KEY (thread_id, checkpoint_ns, channel, version)
     ) STRICT, WITHOUT ROWID""",
-    """CREATE TABLE IF NOT EXISTS native_checkpoint_writes (
+    """CREATE TABLE IF NOT EXISTS meiva_harness_checkpoint_writes (
         thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL, checkpoint_id TEXT NOT NULL,
         task_id TEXT NOT NULL, task_path TEXT NOT NULL, idx INTEGER NOT NULL,
         channel TEXT NOT NULL, type TEXT, blob BLOB NOT NULL,
         PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
     ) STRICT, WITHOUT ROWID""",
 )
-_WRITE_STATEMENT = """INSERT INTO native_checkpoint_writes
+_WRITE_STATEMENT = """INSERT INTO meiva_harness_checkpoint_writes
     (thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT """
 _INSERT_WRITES = _WRITE_STATEMENT + "DO NOTHING"
@@ -110,7 +111,7 @@ class InvalidMeivaHarnessCheckpointError(ValueError):
 
 def _require_transaction(conn: Connection) -> None:
     if not conn.in_transaction:
-        raise RuntimeError("native checkpoints require a host transaction")
+        raise RuntimeError("Meiva Harness checkpoints require a host transaction")
 
 
 def _checkpoint_key(row: CheckpointRow) -> tuple[str, str, str]:
@@ -139,7 +140,7 @@ def checkpoint_coordinates(config: RunnableConfig) -> tuple[str, str, str | None
         or not isinstance(namespace, str)
         or (checkpoint_id is not None and (not isinstance(checkpoint_id, str) or not checkpoint_id))
     ):
-        raise TypeError("invalid native checkpoint key")
+        raise TypeError("invalid Meiva Harness checkpoint key")
     return thread_id, namespace, checkpoint_id
 
 
@@ -158,14 +159,14 @@ def _split_checkpoint_values(
     return inline, external
 
 
-def ensure_native_checkpoint_schema(conn: Connection) -> None:
+def ensure_meiva_harness_checkpoint_schema(conn: Connection) -> None:
     _require_transaction(conn)
     for statement in _SCHEMA:
         _ = conn.execute(statement)
 
 
-class NativeCheckpointCodec(BaseCheckpointSaver[str]):
-    """Blob/write serde helpers shared by the native SQLite checkpoint classes."""
+class MeivaHarnessCheckpointCodec(BaseCheckpointSaver[str]):
+    """Blob/write serde helpers shared by the Meiva Harness SQLite checkpoint classes."""
 
     def _load_blobs(self, blob_values: list[tuple[bytes, bytes, bytes]]) -> dict[str, object]:
         return {
@@ -222,8 +223,16 @@ class NativeCheckpointCodec(BaseCheckpointSaver[str]):
             [self.serde.loads_typed((c.decode(), b)) for c, b in pending_sends],
         )
         channel_values.append((TASKS.encode(), enc.encode(), blob))
-        versions = cast("dict[str, str | int | float]", checkpoint["channel_versions"])
-        versions[TASKS] = max(versions.values()) if versions else self.get_next_version(None, None)
+        versions = checkpoint["channel_versions"]
+        if not is_object_dict(versions):
+            raise TypeError("checkpoint channel_versions must be a mapping")
+        checked: dict[str, str | int | float] = {}
+        for channel, version in versions.items():
+            if not isinstance(version, str | int | float):
+                raise TypeError("checkpoint channel_versions must map names to versions")
+            checked[channel] = version
+        checked[TASKS] = max(checked.values()) if checked else self.get_next_version(None, None)
+        checkpoint["channel_versions"] = checked
 
     def get_next_version(self, current: str | None, channel: None) -> str:  # noqa: ARG002
         if current is None:
@@ -235,7 +244,7 @@ class NativeCheckpointCodec(BaseCheckpointSaver[str]):
         return f"{current_v + 1:032}.{random.random():016}"  # noqa: S311
 
 
-class SQLiteCheckpointStore(NativeCheckpointCodec):
+class SQLiteCheckpointStore(MeivaHarnessCheckpointCodec):
     def __init__(
         self,
         conn: Connection,
@@ -252,14 +261,14 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         if checkpoint_id is None:
             cursor = self._conn.execute(
                 "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
-                "FROM native_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? "
+                "FROM meiva_harness_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? "
                 "ORDER BY checkpoint_id DESC LIMIT 1",
                 (thread_id, namespace),
             )
         else:
             cursor = self._conn.execute(
                 "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
-                "FROM native_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
+                "FROM meiva_harness_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
                 (thread_id, namespace, checkpoint_id),
             )
         raw = object_of(cursor.fetchone)
@@ -314,7 +323,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
             ),
         )
         inserted = self._conn.execute(
-            """INSERT INTO native_checkpoints
+            """INSERT INTO meiva_harness_checkpoints
                (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata)
                VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
             row,
@@ -323,7 +332,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
             saved = object_of(
                 self._conn.execute(
                     """SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata
-                       FROM native_checkpoints
+                       FROM meiva_harness_checkpoints
                        WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?""",
                     key,
                 ).fetchone
@@ -336,7 +345,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
 
     def _put_blob(self, row: CheckpointBlobRow) -> None:
         inserted = self._conn.execute(
-            """INSERT INTO native_checkpoint_blobs
+            """INSERT INTO meiva_harness_checkpoint_blobs
                (thread_id, checkpoint_ns, channel, version, type, blob)
                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
             row,
@@ -345,7 +354,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
             key = _blob_key(row)
             saved = object_of(
                 self._conn.execute(
-                    """SELECT type, blob FROM native_checkpoint_blobs
+                    """SELECT type, blob FROM meiva_harness_checkpoint_blobs
                        WHERE thread_id = ? AND checkpoint_ns = ? AND channel = ? AND version = ?""",
                     key,
                 ).fetchone
@@ -358,7 +367,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
     def has_checkpoint(self, key: tuple[str, str, str]) -> bool:
         return (
             self._conn.execute(
-                """SELECT 1 FROM native_checkpoints
+                """SELECT 1 FROM meiva_harness_checkpoints
                    WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?""",
                 key,
             ).fetchone()
@@ -408,7 +417,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         if parent is not None and (
             parent >= row.checkpoint_id
             or self._conn.execute(
-                "SELECT 1 FROM native_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
+                "SELECT 1 FROM meiva_harness_checkpoints WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?",
                 (*key[:2], parent),
             ).fetchone()
             is None
@@ -446,7 +455,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         rows = self._conn.execute(
             """SELECT v.key, v.value, b.type, b.blob
                FROM json_each(?) AS v
-               LEFT JOIN native_checkpoint_blobs b ON b.thread_id = ? AND b.checkpoint_ns = ?
+               LEFT JOIN meiva_harness_checkpoint_blobs b ON b.thread_id = ? AND b.checkpoint_ns = ?
                  AND b.channel = v.key AND b.version = v.value""",
             (json.dumps(versions), *scope),
         )
@@ -483,7 +492,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
 
     def _writes(self, key: tuple[str, str, str]) -> list[tuple[str, str, str, bytes]]:
         rows = self._conn.execute(
-            """SELECT task_id, channel, type, blob, task_path, idx FROM native_checkpoint_writes
+            """SELECT task_id, channel, type, blob, task_path, idx FROM meiva_harness_checkpoint_writes
                WHERE thread_id = ? AND checkpoint_ns = ? AND checkpoint_id = ?""",
             key,
         )
@@ -505,7 +514,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         ]
 
 
-def read_native_checkpoint(
+def read_meiva_harness_checkpoint(
     conn: Connection,
     *,
     thread_id: str,

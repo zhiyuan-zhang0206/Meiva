@@ -28,9 +28,9 @@ export function tailDeparture(
   } : { last: null };
 }
 
-interface NativeLocator {
+interface MeivaHarnessLocator {
   version: 1;
-  source: "native";
+  source: "meiva";
   agent_id: number;
   epoch: string;
   checkpoint_id?: string;
@@ -39,13 +39,13 @@ interface NativeLocator {
   block: number;
 }
 
-function nativeLocator(value: string): NativeLocator | null {
+function meivaHarnessLocator(value: string): MeivaHarnessLocator | null {
   try {
     const bytes = Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_/g, "/")), (byte) => byte.charCodeAt(0));
-    const locator = JSON.parse(new TextDecoder().decode(bytes)) as Partial<Record<keyof NativeLocator, unknown>> | null;
-    return locator?.version === 1 && locator.source === "native" && typeof locator.agent_id === "number" &&
+    const locator = JSON.parse(new TextDecoder().decode(bytes)) as Partial<Record<keyof MeivaHarnessLocator, unknown>> | null;
+    return locator?.version === 1 && locator.source === "meiva" && typeof locator.agent_id === "number" &&
       typeof locator.epoch === "string" && typeof locator.block === "number" &&
-      (typeof locator.message_id === "string" || typeof locator.inbound_id === "number") ? locator as NativeLocator : null;
+      (typeof locator.message_id === "string" || typeof locator.inbound_id === "number") ? locator as MeivaHarnessLocator : null;
   } catch {
     return null;
   }
@@ -53,10 +53,10 @@ function nativeLocator(value: string): NativeLocator | null {
 
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 function archivedDepartureIndex(items: readonly BackendTimelineItem[], locator: string): number {
-  const before = nativeLocator(locator);
+  const before = meivaHarnessLocator(locator);
   if (!before || before.checkpoint_id != null) return -1;
   return items.findIndex((item) => {
-    const after = item.reading_locator ? nativeLocator(item.reading_locator) : null;
+    const after = item.reading_locator ? meivaHarnessLocator(item.reading_locator) : null;
     return after?.checkpoint_id != null && after.agent_id === before.agent_id &&
       after.epoch === before.epoch && after.block === before.block &&
       after.message_id === before.message_id && after.inbound_id === before.inbound_id;

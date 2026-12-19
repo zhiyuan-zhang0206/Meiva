@@ -10,7 +10,7 @@ from langgraph.runtime import Runtime
 from agent.graph._init_context import init_context_node
 from agent.graph.hooks.framework import framework_hooks
 from agent.state import AgentState, ContextReset
-from base.agents.context import MeivaContext, NativeHostPrompt
+from base.agents.context import MeivaContext, MeivaHarnessHostPrompt
 from base.agents.context.extensions import ContextNote, ExtensionRegistry, FeatureContributions
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
@@ -47,7 +47,9 @@ def _skill_occurrences(messages: list[AnyMessage]) -> tuple[int, int]:
     )
 
 
-async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: Path) -> None:
+async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
+    tmp_path: Path,
+) -> None:
     workspace = tmp_path / "host-workspace"
     workspace.mkdir()
     home = tmp_path / "node"
@@ -60,7 +62,7 @@ async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: 
             content="Host plugin guidance",
             additional_kwargs={
                 "meiva_msg_type": "system_note",
-                "meiva_note_tag": "native-host-plugin",
+                "meiva_note_tag": "meiva-harness-plugin",
             },
         )
 
@@ -94,12 +96,14 @@ async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: 
         catalog=build_model_catalog(home=home),
         clock_factory=lambda: clock,
         extensions=registry,
-        claim_native_inbox=claim,
-        native_host_prompt=NativeHostPrompt(workspace, "Host-local label", open_questions),
+        claim_meiva_harness_inbox=claim,
+        meiva_harness_host_prompt=MeivaHarnessHostPrompt(
+            workspace, "Host-local label", open_questions
+        ),
     )
     runtime = Runtime(context=ctx)
 
-    missing_prompt = Runtime(context=replace(ctx, native_host_prompt=None))
+    missing_prompt = Runtime(context=replace(ctx, meiva_harness_host_prompt=None))
     with pytest.raises(RuntimeError, match="requires standing context"):
         _ = await init_context_node(AgentState(), missing_prompt, config)
 
@@ -110,7 +114,7 @@ async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: 
     assert _skill_occurrences(first_messages) == (1, 1)
     assert [m.additional_kwargs.get("meiva_note_tag") for m in first_messages[:4]] == [
         None,
-        "native-host-plugin",
+        "meiva-harness-plugin",
         "exec_timeout",
         "timezone",
     ]

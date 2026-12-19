@@ -20,15 +20,15 @@ from agent.checkpoint import AgentGraph
 from agent.execution.parent_facts import HostExecAttachment, ParentFacts
 from agent.graph import build_graph
 from agent.graph.node_log import flush_node_exit_aggregate
-from agent.runtime.native.graph_hooks import CompleteAbort
-from agent.runtime.native.session import TurnCheckpoints
-from agent.runtime.native.sqlite_checkpoint import InvalidMeivaHarnessCheckpointError
-from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
-from agent.runtime.native.turn import meiva_harness_checkpoint_config
-from agent.runtime.native_contract import StallTiming
-from agent.runtime.native_faults import TurnStallTimeoutError
+from agent.runtime.meiva_harness.graph_hooks import CompleteAbort
+from agent.runtime.meiva_harness.session import TurnCheckpoints
+from agent.runtime.meiva_harness.sqlite_checkpoint import InvalidMeivaHarnessCheckpointError
+from agent.runtime.meiva_harness.sqlite_saver import SQLiteCheckpointAccess, SQLiteMeivaHarnessSaver
+from agent.runtime.meiva_harness.turn import meiva_harness_checkpoint_config
+from agent.runtime.meiva_harness_contract import StallTiming
+from agent.runtime.meiva_harness_faults import TurnStallTimeoutError
 from agent.turn.runloop import graph_config
-from base.agents.context import HostedContext, MeivaContext, NativeHostPrompt
+from base.agents.context import HostedContext, MeivaContext, MeivaHarnessHostPrompt
 from base.agents.context.clients import ClientSet
 from base.agents.context.extensions import EMPTY
 from base.agents.context.identity import AgentIdentity
@@ -49,7 +49,7 @@ from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.native_process.runtime_incarnation import (
     HOSTED_WRITE_ACTIVATION_VERSION,
-    NATIVE_CHECKPOINT_CHANNEL,
+    MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     CheckpointSeal,
     RowDisposition,
     RuntimeIncarnation,
@@ -65,7 +65,7 @@ from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill
 from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
-from meiva_builtins.features.registry import builtin_registry, native_memory_context
+from meiva_builtins.features.registry import builtin_registry, meiva_harness_memory_context
 from services.meiva_harness.launch_spec import HarnessLaunchSpec
 from services.meiva_harness.protocol import AncestorFrame, InputFrame
 from services.meiva_harness.record import (
@@ -305,8 +305,8 @@ class HarnessRuntime:
             clock_factory=lambda: self._clock,
             hosted_resources=resources,
             original_incarnation=self._incarnation,
-            claim_native_inbox=self._claim,
-            native_host_prompt=NativeHostPrompt(
+            claim_meiva_harness_inbox=self._claim,
+            meiva_harness_host_prompt=MeivaHarnessHostPrompt(
                 spec.workspace,
                 self._first.label,
                 self._open_questions,
@@ -314,7 +314,7 @@ class HarnessRuntime:
                 agent_uuid=spec.agent,
             ),
             agent=self._slices,
-            extensions=(EMPTY if hosted is None else native_memory_context()),
+            extensions=(EMPTY if hosted is None else meiva_harness_memory_context()),
             hosted_context=hosted,
             commands=CommandCatalog.system(
                 skills=skills,
@@ -354,7 +354,7 @@ class HarnessRuntime:
         spec = self._spec
         resources = HostedServiceResources()
         scope = await resources.turn()
-        saver = SQLiteNativeSaver(
+        saver = SQLiteMeivaHarnessSaver(
             SQLiteCheckpointAccess(
                 str(spec.thread_id),
                 self._read,
@@ -423,7 +423,9 @@ class HarnessRuntime:
         _ = await graph.aupdate_state(
             config,
             {
-                NATIVE_CHECKPOINT_CHANNEL: turn.checkpoint(final=True, publish_deferrals=True),
+                MEIVA_HARNESS_CHECKPOINT_CHANNEL: turn.checkpoint(
+                    final=True, publish_deferrals=True
+                ),
                 "messages": [],
             },
         )

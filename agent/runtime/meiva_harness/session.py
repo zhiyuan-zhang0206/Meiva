@@ -7,22 +7,22 @@ from dataclasses import dataclass
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from agent.checkpoint import AgentGraph, flush_checkpoint
-from agent.runtime.native_contract import (
-    NativeCompletion,
-    NativeObservation,
-    NativeStopAuthority,
+from agent.runtime.meiva_harness_contract import (
+    MeivaHarnessCompletion,
+    MeivaHarnessObservation,
+    MeivaHarnessStopAuthority,
     StallTiming,
 )
 from base.agents.context import MeivaContext
 from base.lm.harness import BackgroundWork
 from base.native_process.runtime_incarnation import (
-    NATIVE_CHECKPOINT_CHANNEL,
+    MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     CheckpointSeal,
     StopRequest,
 )
 
 from .execution import run_invocation_with_stall_guard
-from .graph_hooks import CompleteAbort, NativeGraphHooks
+from .graph_hooks import CompleteAbort, MeivaHarnessGraphHooks
 
 
 def restart_resumes_turn(result: Mapping[str, object]) -> bool:
@@ -33,7 +33,7 @@ def restart_resumes_turn(result: Mapping[str, object]) -> bool:
 class TurnCheckpoints:
     saver: BaseCheckpointSaver[str]
     graph: AgentGraph
-    hooks: NativeGraphHooks
+    hooks: MeivaHarnessGraphHooks
 
     def session(
         self,
@@ -41,7 +41,7 @@ class TurnCheckpoints:
         ctx: MeivaContext,
         timing: StallTiming,
         *,
-        stops: NativeStopAuthority | None = None,
+        stops: MeivaHarnessStopAuthority | None = None,
     ) -> MeivaRuntimeSession:
         return MeivaRuntimeSession(self, agent_id, ctx, timing, stops)
 
@@ -50,8 +50,8 @@ class TurnCheckpoints:
 class _Submission:
     sequence: int
     result: dict[str, object] | CompleteAbort | None = None
-    observation: NativeObservation | None = None
-    completion: NativeCompletion | None = None
+    observation: MeivaHarnessObservation | None = None
+    completion: MeivaHarnessCompletion | None = None
 
 
 class MeivaRuntimeSession:
@@ -61,7 +61,7 @@ class MeivaRuntimeSession:
         agent_id: int,
         ctx: MeivaContext,
         timing: StallTiming,
-        stops: NativeStopAuthority | None,
+        stops: MeivaHarnessStopAuthority | None,
     ) -> None:
         self._checkpoints = checkpoints
         self._agent_id = agent_id
@@ -82,18 +82,18 @@ class MeivaRuntimeSession:
 
     def _open(self) -> None:
         if self._closed or self._opened:
-            raise RuntimeError("Native session can only be opened once")
+            raise RuntimeError("Meiva Harness session can only be opened once")
         self._opened = True
 
-    async def submit(self, sequence: int) -> NativeObservation | None:
+    async def submit(self, sequence: int) -> MeivaHarnessObservation | None:
         if not self._opened or self._closed:
-            raise RuntimeError("submit requires an open Native session")
+            raise RuntimeError("submit requires an open Meiva Harness session")
         prior = self._submission
         if prior is not None and prior.sequence == sequence:
             return prior.observation
         expected = 1 if prior is None else prior.sequence + 1
         if sequence != expected or (prior is not None and prior.completion is None):
-            raise ValueError("Native submit requires the next reconciled turn sequence")
+            raise ValueError("Meiva Harness submit requires the next reconciled turn sequence")
         self._submission = _Submission(sequence)
         self._next_submission.set()
         return None
@@ -131,9 +131,9 @@ class MeivaRuntimeSession:
                 raise
             return pending
 
-    async def updates(self) -> AsyncGenerator[NativeObservation]:
+    async def updates(self) -> AsyncGenerator[MeivaHarnessObservation]:
         if self._reader:
-            raise RuntimeError("Native session has one update reader")
+            raise RuntimeError("Meiva Harness session has one update reader")
         self._reader = True
         try:
             while not self._closed:
@@ -141,37 +141,41 @@ class MeivaRuntimeSession:
                 self._next_submission.clear()
                 submission = self._submission
                 if submission is None:
-                    raise RuntimeError("Native update has no submission")
+                    raise RuntimeError("Meiva Harness update has no submission")
                 try:
                     result = await self._run(submission.sequence)
                     submission.result = result
                 finally:
                     self._hooks.flush_node_logs(self._agent_id)
-                raw_seal = result.get(NATIVE_CHECKPOINT_CHANNEL) if not callable(result) else None
+                raw_seal = (
+                    result.get(MEIVA_HARNESS_CHECKPOINT_CHANNEL) if not callable(result) else None
+                )
                 seal = CheckpointSeal.model_validate(raw_seal) if raw_seal is not None else None
                 incarnation = self._ctx.original_incarnation
                 generation = incarnation.generation if incarnation is not None else None
-                submission.observation = NativeObservation(submission.sequence, generation, seal)
+                submission.observation = MeivaHarnessObservation(
+                    submission.sequence, generation, seal
+                )
                 yield submission.observation
         finally:
             self._reader = False
 
     async def reconcile(
-        self, observation: NativeObservation, *, planned_stop: bool
-    ) -> NativeCompletion:
+        self, observation: MeivaHarnessObservation, *, planned_stop: bool
+    ) -> MeivaHarnessCompletion:
         async with self._reconcile_lock:
             return await self._reconcile(observation, planned_stop=planned_stop)
 
     async def _reconcile(
-        self, observation: NativeObservation, *, planned_stop: bool
-    ) -> NativeCompletion:
+        self, observation: MeivaHarnessObservation, *, planned_stop: bool
+    ) -> MeivaHarnessCompletion:
         submission = self._submission
         if (
             submission is None
             or submission.observation is not observation
             or submission.result is None
         ):
-            raise ValueError("Native reconciliation requires the original observation")
+            raise ValueError("Meiva Harness reconciliation requires the original observation")
         if submission.completion is not None:
             return submission.completion
         result = submission.result
@@ -180,7 +184,7 @@ class MeivaRuntimeSession:
         else:
             await self._flush()
             restart = bool(result["restart_requested"])
-            completion = NativeCompletion(
+            completion = MeivaHarnessCompletion(
                 lifecycle_requested=bool(result["exit_requested"]) or restart,
                 restart_resumes=restart_resumes_turn(result),
                 idle=bool(result["turn_idle"]),
@@ -204,5 +208,5 @@ class MeivaRuntimeSession:
         if self._closed:
             return
         if self._reader:
-            raise RuntimeError("close requires the Native update reader to have unwound")
+            raise RuntimeError("close requires the Meiva Harness update reader to have unwound")
         self._closed = True

@@ -11,7 +11,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from agent import state as _state
-from agent.graph._shared import require_native_harness
+from agent.graph._shared import require_meiva_harness
 from agent.graph.node_log import StallConfig, node_lifecycle
 from agent.hooks import HookName, make_hook_runner
 from agent.nodes import NodeName
@@ -34,7 +34,7 @@ def hook_node(
         runtime: Runtime[MeivaContext],
         config: RunnableConfig,
     ) -> Command[NodeName]:
-        require_native_harness(runtime.context.harness)
+        require_meiva_harness(runtime.context.harness)
         async with node_lifecycle(
             hook_name,
             messages=state.messages,
@@ -43,7 +43,7 @@ def hook_node(
             stall=StallConfig(
                 runtime.context.require_agent().read("agent", "node_stall_dump_seconds")
             ),
-            native_turn=runtime.context.meiva_harness_turn,
+            meiva_harness_turn=runtime.context.meiva_harness_turn,
             context_version=state.compact.version,
         ):
             return await runner(state, runtime, config)

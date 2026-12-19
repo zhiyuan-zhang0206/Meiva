@@ -31,7 +31,7 @@ from agent.nodes import END
 from base.agents.context import MeivaContext
 from base.agents.observation.ended_with import NO_INPUT
 from base.log import logger
-from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL
+from base.native_process.runtime_incarnation import MEIVA_HARNESS_CHECKPOINT_CHANNEL
 
 
 # meiva:note
@@ -77,7 +77,9 @@ def settle_turn_end[G: Hashable](
     return Command[G](goto=command.goto, update=update)
 
 
-def with_native_checkpoint[G: Hashable](ctx: MeivaContext, command: Command[G]) -> Command[G]:
+def with_meiva_harness_checkpoint[G: Hashable](
+    ctx: MeivaContext, command: Command[G]
+) -> Command[G]:
     turn = ctx.meiva_harness_turn
     if turn is None:
         return command
@@ -85,13 +87,12 @@ def with_native_checkpoint[G: Hashable](ctx: MeivaContext, command: Command[G]) 
     final = command.goto == END
     checkpoint = turn.checkpoint(final=final, publish_deferrals=True)
     if final or checkpoint["stop_receipts"]:
-        # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
         update.setdefault("messages", [])
-    update[NATIVE_CHECKPOINT_CHANNEL] = checkpoint
+    update[MEIVA_HARNESS_CHECKPOINT_CHANNEL] = checkpoint
     return replace(command, update=update)
 
 
 def record_stop_evidence[G: Hashable](ctx: MeivaContext, command: Command[G]) -> Command[G]:
     if ctx.meiva_harness_turn is not None and ctx.meiva_harness_turn.first_stop is not None:
-        return with_native_checkpoint(ctx, command)
+        return with_meiva_harness_checkpoint(ctx, command)
     return command

@@ -753,7 +753,7 @@ def test_codex_seal_requires_each_steered_receipt_in_native_order(
             _ = prove_codex_host_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=wrong)
 
 
-def test_startup_finds_the_native_turn_of_a_submitted_input(tmp_path: Path) -> None:
+def test_startup_finds_the_provider_turn_of_a_submitted_input(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
     path.parent.mkdir(parents=True)

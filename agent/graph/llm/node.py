@@ -21,7 +21,7 @@ from langgraph.types import Command
 
 from agent import state as _state
 from agent.graph._callbacks import StreamObserver
-from agent.graph._shared import require_native_harness
+from agent.graph._shared import require_meiva_harness
 from agent.graph.hooks.compact import auto_compact_for_llm
 from agent.graph.llm_stream.chunk import assemble_final_message
 from agent.graph.llm_stream.chunk import validate_stop_reason as validate_stop_reason
@@ -82,9 +82,13 @@ def _raise_retry_budget_exhausted(attempt: int, policy: RetryPolicy) -> NoReturn
     )
 
 
-def _native_usage_scope(ctx: MeivaContext) -> tuple[str, int] | None:
+def _meiva_harness_usage_scope(ctx: MeivaContext) -> tuple[str, int] | None:
     turn = ctx.meiva_harness_turn
-    return (str(turn.lease_id), turn.turn) if ctx.seal_native_usage and turn is not None else None
+    return (
+        (str(turn.lease_id), turn.turn)
+        if ctx.seal_meiva_harness_usage and turn is not None
+        else None
+    )
 
 
 async def _finalize_turn_observability(
@@ -134,7 +138,7 @@ async def llm_node(
     *,
     rng: random.Random,
 ) -> Command[LlmGoto]:
-    require_native_harness(runtime.context.harness)
+    require_meiva_harness(runtime.context.harness)
     agent_id = agent_id_from_config(config)
     policy = retry_policy(
         runtime.context.require_agent(), runtime.context.require_catalog(), agent_id
@@ -235,7 +239,7 @@ async def llm_attempt(
         agent_id=agent_id,
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        native_turn=runtime.context.meiva_harness_turn,
+        meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):
         try:
@@ -382,7 +386,7 @@ async def _llm_node_impl(
         non_human_wake=state.non_human_wake,
         catalog=ctx.require_catalog(),
         now=ctx.require_clock().now(),
-        usage_scope=_native_usage_scope(ctx),
+        usage_scope=_meiva_harness_usage_scope(ctx),
     )
 
     if not final_msg.tool_calls:

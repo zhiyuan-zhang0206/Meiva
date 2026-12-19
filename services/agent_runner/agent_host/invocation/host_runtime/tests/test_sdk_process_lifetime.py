@@ -431,6 +431,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        executor = HostTurnExecutor(writes, _no_turn, lambda: _NOW)
         sdk.register_external_bridge(
             capability_bridge(
                 state_dir=home / "state",
@@ -457,7 +458,11 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         _ = lifetime.callback(registration.close)
         if origin is Harness.MEIVA:
             registration.close()
-            _ = lifetime.enter_context(sdk.register_native_child(turns[0], home, caller.pid))
+            _ = lifetime.enter_context(
+                sdk.register_harness_process(
+                    turns[0].inbound.receipt.agent, home, caller.pid, disabled=()
+                )
+            )
 
         tables_before = _tables(writes)
         assert await _request(caller, f"restart:{target.value}".encode()) == "queued"
@@ -539,12 +544,16 @@ async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refu
             ("self.restart", restart_request),
             ("self.timeline", ReadSelfTimeline()),
         ):
-            with sdk.register_native_child(turns[0], home, caller.pid, disabled=(grant,)):
+            with sdk.register_harness_process(
+                turns[0].inbound.receipt.agent, home, caller.pid, disabled=(grant,)
+            ):
                 assert _reply_object(await _request(caller, _wire(request))) == {
                     "result": "refused",
                     "reason": "unauthorized",
                 }, grant
-        with sdk.register_native_child(turns[0], home, caller.pid):
+        with sdk.register_harness_process(
+            turns[0].inbound.receipt.agent, home, caller.pid, disabled=()
+        ):
             assert _reply_object(await _request(caller, _wire(restart_request))) == {
                 "result": "restart_queued"
             }
@@ -666,7 +675,9 @@ async def test_socket_question_and_steps_writes_recheck_the_live_caller_inside_t
 
         async def fail_claim_after_death(request: HostSDKRequest) -> None:
             dying = await lifetime.enter_async_context(_caller(path, nested=False))
-            with sdk.register_native_child(turns[0], home, dying.pid):
+            with sdk.register_harness_process(
+                turns[0].inbound.receipt.agent, home, dying.pid, disabled=()
+            ):
                 lock = sqlite3.connect(database, autocommit=True, timeout=5)
                 _ = lock.execute("BEGIN IMMEDIATE")
                 try:

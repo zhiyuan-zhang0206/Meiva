@@ -128,8 +128,10 @@ def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) ->
     return observe
 
 
-def _prepare_native_fallback(process: HostProcess, runtime: RuntimeStore, agent: UUID) -> None:
-    fallback = process.native_fallbacks
+def _prepare_meiva_harness_fallback(
+    process: HostProcess, runtime: RuntimeStore, agent: UUID
+) -> None:
+    fallback = process.meiva_harness_fallbacks
     try:
         ready = fallback is not None and fallback.prepare(
             runtime.effective(agent, runtime.pin(agent))
@@ -172,10 +174,10 @@ async def _provision_harnesses(
     def prepare_agent(entry: AgentConfig) -> None:
         pin = runtime.pin(entry.agent)
         effective = runtime.effective(entry.agent, pin)
-        if effective.native is None:
+        if effective.meiva_harness is None:
             harness_configs[entry.agent] = make_settings(effective)
         elif pin is not None:
-            _prepare_native_fallback(process, runtime, entry.agent)
+            _prepare_meiva_harness_fallback(process, runtime, entry.agent)
 
     provisioned = await asyncio.to_thread(
         provision,
@@ -326,8 +328,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             sdk.tools if config.enable_sdk else None,
             serving,
         )
-        if process.native_fallbacks is not None:
-            harness.prepare_native = process.native_fallbacks.prepare
+        if process.meiva_harness_fallbacks is not None:
+            harness.prepare_meiva_harness = process.meiva_harness_fallbacks.prepare
         usage = await asyncio.to_thread(
             prepare_usage_services,
             balances,

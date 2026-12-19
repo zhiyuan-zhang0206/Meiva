@@ -11,7 +11,7 @@ from meiva.input_composer.chat_inbound import build_chat_inbound
 
 # meiva:link agent/messages/docs/message-format.md
 def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
-    prompt = ctx.native_host_prompt
+    prompt = ctx.meiva_harness_host_prompt
     notes = () if prompt is None else prompt.inbound_notes
     if item.source == "system:harness_switch" and notes:
         return list(notes)

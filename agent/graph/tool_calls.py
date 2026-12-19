@@ -1,4 +1,4 @@
-"""Native tool-call normalization and per-call code replacement.
+"""Meiva Harness tool-call normalization and per-call code replacement.
 
 Keep every invocation and its ID. Structured provider content can contain calls
 missing from LangChain's normalized list; recover those without joining code.
@@ -82,10 +82,10 @@ def _call_from_content(block: dict[str, object]) -> ToolCall:
 def normalize_tool_calls(message: AIMessage) -> AIMessage | None:
     """Recover structured content calls in provider order, preserving each call.
 
-    Return a same-ID replacement only when the native list needs correction.
+    Return a same-ID replacement only when the provider list needs correction.
     Content, arguments, metadata and unrelated invalid calls remain intact.
     """
-    native = {call["id"]: call for call in message.tool_calls}
+    provider_calls = {call["id"]: call for call in message.tool_calls}
     calls: list[ToolCall] = []
     seen: set[str | None] = set()
     content: object = message.content
@@ -96,7 +96,9 @@ def normalize_tool_calls(message: AIMessage) -> AIMessage | None:
             call_id = _content_call_id(block)
             if call_id in seen:
                 raise ValueError(f"Duplicate tool_call id: {call_id!r}")
-            call = native[call_id] if call_id in native else _call_from_content(block)
+            call = (
+                provider_calls[call_id] if call_id in provider_calls else _call_from_content(block)
+            )
             calls.append(call)
             seen.add(call_id)
     calls.extend(call for call in message.tool_calls if call["id"] not in seen)

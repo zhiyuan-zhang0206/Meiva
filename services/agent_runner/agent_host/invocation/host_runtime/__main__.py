@@ -53,7 +53,7 @@ from .config import (
 )
 from .peer.peer_worker import digest_local_token
 from .provider_settings import linked_file_policy
-from .serve.host_process import HostProcess, NativeFallbacks
+from .serve.host_process import HostProcess, MeivaHarnessFallbacks
 from .serve.meiva_harness import MeivaHarnessConfig
 from .serve.process import serve_host
 
@@ -206,7 +206,7 @@ def _meiva_harness_configs(
     credentials: HostCredentials,
     timezone: str,
 ) -> Mapping[UUID, MeivaHarnessConfig]:
-    if not any(entry.activate and entry.native is not None for entry in config.agents):
+    if not any(entry.activate and entry.meiva_harness is not None for entry in config.agents):
         return {}
     from .serve.meiva_harness import meiva_harness_configs
 
@@ -361,7 +361,6 @@ def main() -> None:
             credentials,
             zone_name(system_timezone),
         )
-        # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
         os.environ.clear()
         os.environ.update(schedule_environment)
         process = HostProcess(
@@ -385,7 +384,7 @@ def main() -> None:
             system_timezone=system_timezone,
             credentials=credentials,
             embedding_locator=embedding_locator(launch_environ),
-            native_fallbacks=NativeFallbacks(
+            meiva_harness_fallbacks=MeivaHarnessFallbacks(
                 partial(
                     _build_meiva_fallback,
                     config=config,

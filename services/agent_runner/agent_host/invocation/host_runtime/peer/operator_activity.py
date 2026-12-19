@@ -170,14 +170,14 @@ class OperatorActivity:
         )
         if row is None:
             return None
-        native = self.schedule_work(agent) if include_schedules or include_workers else ()
+        harness_items = self.schedule_work(agent) if include_schedules or include_workers else ()
         if include_schedules:
-            schedules = _combine_schedules(row.active_schedules, native)
+            schedules = _combine_schedules(row.active_schedules, harness_items)
             row = row.model_copy(update={"active_schedules": schedules})
         if include_workers:
-            harness_shells = _harness_shells(native, harness=row.harness)
+            harness_shells = _harness_shells(harness_items, harness=row.harness)
             combined_shells = (*(row.shells or ()), *harness_shells)
-            harness_workers = _harness_subagents(native, harness=row.harness, node=row.node)
+            harness_workers = _harness_subagents(harness_items, harness=row.harness, node=row.node)
             row = row.model_copy(
                 update={
                     "shells": combined_shells or None,
@@ -482,21 +482,21 @@ def _observations(
 
 
 def _with_harness_activity(
-    worker: LiveSubagent, native: tuple[BackgroundItem, ...]
+    worker: LiveSubagent, harness_items: tuple[BackgroundItem, ...]
 ) -> LiveSubagent:
     return worker.model_copy(
         update={
             "active_shells_count": worker.active_shells_count
-            + sum(item.kind is BackgroundKind.COMMAND for item in native),
+            + sum(item.kind is BackgroundKind.COMMAND for item in harness_items),
             "active_schedules_count": worker.active_schedules_count
-            + len(_combine_schedules(None, native) or ()),
-            "active_workers_count": _harness_workers(native),
+            + len(_combine_schedules(None, harness_items) or ()),
+            "active_workers_count": _harness_workers(harness_items),
         }
     )
 
 
-def _harness_workers(native: tuple[BackgroundItem, ...]) -> int:
-    return sum(item.kind is BackgroundKind.AGENT for item in native)
+def _harness_workers(harness_items: tuple[BackgroundItem, ...]) -> int:
+    return sum(item.kind is BackgroundKind.AGENT for item in harness_items)
 
 
 def _unique_harness_token(item: BackgroundItem, *, prefix: str, index: int, used: set[str]) -> str:
@@ -540,11 +540,11 @@ def _platform_shell(row: ShellSessionRow) -> LiveShell:
 
 
 def _harness_shells(
-    native: tuple[BackgroundItem, ...], *, harness: Harness
+    harness_items: tuple[BackgroundItem, ...], *, harness: Harness
 ) -> tuple[LiveShell, ...]:
     used: set[str] = set()
     items: list[LiveShell] = []
-    for index, item in enumerate(native):
+    for index, item in enumerate(harness_items):
         if item.kind is not BackgroundKind.COMMAND:
             continue
         token = _unique_harness_token(item, prefix="cmd", index=index, used=used)
@@ -567,11 +567,11 @@ def _harness_shells(
 
 
 def _harness_subagents(
-    native: tuple[BackgroundItem, ...], *, harness: Harness, node: str
+    harness_items: tuple[BackgroundItem, ...], *, harness: Harness, node: str
 ) -> tuple[LiveSubagent, ...]:
     used: set[str] = set()
     workers: list[LiveSubagent] = []
-    for index, item in enumerate(native):
+    for index, item in enumerate(harness_items):
         if item.kind is not BackgroundKind.AGENT:
             continue
         token = _unique_harness_token(item, prefix="agent", index=index, used=used)
@@ -625,19 +625,19 @@ def _read_agent_schedules(conn: Connection) -> tuple[ActiveSchedule, ...] | None
 
 
 def _combine_schedules(
-    platform: tuple[ActiveSchedule, ...] | None, native: tuple[BackgroundItem, ...]
+    platform: tuple[ActiveSchedule, ...] | None, harness_items: tuple[BackgroundItem, ...]
 ) -> tuple[ActiveSchedule, ...] | None:
-    native_rows: dict[str, ActiveSchedule] = {}
-    for index, item in enumerate(native):
+    harness_rows: dict[str, ActiveSchedule] = {}
+    for index, item in enumerate(harness_items):
         if item.kind in _SCHEDULE_KINDS:
-            row = _native_schedule(index, item)
-            native_rows[row.external_id or ""] = row
-    if platform is None and not native_rows:
+            row = _harness_schedule(index, item)
+            harness_rows[row.external_id or ""] = row
+    if platform is None and not harness_rows:
         return None
-    return tuple(sorted((*(platform or ()), *native_rows.values()), key=_schedule_order))
+    return tuple(sorted((*(platform or ()), *harness_rows.values()), key=_schedule_order))
 
 
-def _native_schedule(index: int, item: BackgroundItem) -> ActiveSchedule:
+def _harness_schedule(index: int, item: BackgroundItem) -> ActiveSchedule:
     identity = f"id:{item.item_id}" if item.item_id else f"observed:{index}:{item.kind.value}"
     scheduled_at = None
     if item.scheduled_at is not None:

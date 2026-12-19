@@ -1,5 +1,3 @@
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
-
 import argparse
 import asyncio
 import hashlib

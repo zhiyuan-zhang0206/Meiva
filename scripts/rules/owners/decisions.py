@@ -161,7 +161,7 @@ def _runtime_state_decisions(policy: allowances.Policy) -> dict[str, Decision]:
             owners=_state_owners(policy, "usage-ledger-writer-owners"),
             find=runtime_boundaries.ledger_writer_access,
             fix="submit usage receipts through the service-owned staging runtime",
-            why="the native accounting emitter and the receipt delivery worker own ledger writes",
+            why="the Meiva Harness accounting emitter and the receipt delivery worker own ledger writes",
         ),
     }
 

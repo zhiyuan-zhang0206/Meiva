@@ -18,7 +18,7 @@ from .preparation.indexes import (
 
 
 # meiva:note
-# Use absolute paths because native and external harnesses can have different working directories.
+# Use absolute paths because Meiva Harness and external harnesses can have different working directories.
 # meiva:link meiva_builtins/features/memory/docs/memory-index-notes.md
 def shared_index_framing(shared: Path) -> str:
     return (

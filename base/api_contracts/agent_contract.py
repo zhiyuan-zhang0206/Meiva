@@ -96,8 +96,8 @@ SUBSCRIPTION_HARNESSES: tuple[str, ...] = tuple(
 
 # meiva:note
 # The billing mode of one `llm_usage.source`. A subscription harness pays nothing per token; every
-# other source — the native loop, compaction, `web.fetch`, `understand`, a decision model, a batch
-# or embedding caller — is metered API work, and an absent source is the native loop's own call.
+# other source — the Meiva Harness loop, compaction, `web.fetch`, `understand`, a decision model, a batch
+# or embedding caller — is metered API work, and an absent source is the Meiva Harness loop's own call.
 # meiva:link base/agents/docs/harness/harness.md
 def harness_billing_of_source(source: str | None) -> HarnessBilling:
     if source is None:
@@ -356,7 +356,7 @@ class ForkConfigChangeNotAllowed(ForkError, MeivaAgentError):  # noqa: N818 — 
 
 # meiva:note
 # A fork may not change the harness it runs on or fork an external harness: it
-# continues a native meiva agent's identity. Asking to fork an external harness
+# continues a Meiva Harness agent's identity. Asking to fork an external harness
 # or onto an external harness is refused here rather than silently accepted.
 # meiva:link base/agents/docs/harness/harness.md
 class ForkHarnessMismatch(ForkError, MeivaAgentError, ValueError):  # noqa: N818

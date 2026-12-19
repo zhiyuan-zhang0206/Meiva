@@ -47,11 +47,11 @@ from langgraph.types import Command
 
 from agent import state as _state
 from agent.graph._attach_drain import build_attach_drain
-from agent.graph._shared import require_native_harness
+from agent.graph._shared import require_meiva_harness
 from agent.graph.node_log import StallConfig, flush_node_exit_aggregate, node_lifecycle
 from agent.messages import has_conversation
 from agent.nodes import BEFORE_TURN, CLAIM, END
-from agent.runtime.native_contract import RuntimeOwnershipLostError
+from agent.runtime.meiva_harness_contract import RuntimeOwnershipLostError
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
 from base.native_process.runtime_incarnation import ClaimAttempt, RowDisposition
@@ -69,7 +69,7 @@ from ._dispatch import (
 from ._dispatch import handle_heartbeat as handle_heartbeat
 from ._present import observe_claimed_inputs
 from ._routing import ClaimGoto, resolve_routing
-from .turn_end import settle_turn_end, with_native_checkpoint
+from .turn_end import settle_turn_end, with_meiva_harness_checkpoint
 
 
 def claim_will_idle(state: _state.AgentState) -> bool:
@@ -97,9 +97,9 @@ async def claim_node_impl(
     of extracted stages, each independently testable.
     """
     ctx = runtime.context
-    require_native_harness(ctx.harness)
+    require_meiva_harness(ctx.harness)
 
-    claim = ctx.claim_native_inbox
+    claim = ctx.claim_meiva_harness_inbox
     # Eval runs directly from supplied state; only a hosted admission supplies a host claim.
     if claim is None:
         if state.halted:
@@ -123,7 +123,7 @@ async def claim_node_impl(
                 # Turn boundary: one graph invocation = one turn. This
                 # invocation already routed work (turn_active), and the next
                 # thing to do is block for the next inbound — end the
-                # invocation instead, so the native session closes this turn's root
+                # invocation instead, so the Meiva Harness session closes this turn's root
                 # span and re-invokes on the same thread; the fresh
                 # invocation's claim does the long wait. exit_requested stays
                 # False: this END means "turn over", not "process exit".
@@ -143,14 +143,14 @@ async def claim_node_impl(
     return await settle_claimed_batch(ctx, state, agent_id, batch)
 
 
-def _record_native_reservations(ctx: MeivaContext, batch: list[ClaimedInbound]) -> None:
+def _record_meiva_harness_reservations(ctx: MeivaContext, batch: list[ClaimedInbound]) -> None:
     turn = ctx.meiva_harness_turn
     if turn is None:
         return
     for item in batch:
         if item.kind == InboundKind.CHAT:
             if item.claimed_at is None:
-                raise RuntimeError("Native chat reservation has no attempt timestamp")
+                raise RuntimeError("Meiva Harness chat reservation has no attempt timestamp")
             turn.record(
                 ClaimAttempt(row_id=item.id, claimed_at=item.claimed_at), RowDisposition.UNKNOWN
             )
@@ -167,8 +167,8 @@ async def settle_claimed_batch(
     agent_id: int,
     batch: list[ClaimedInbound],
 ) -> Command[ClaimGoto]:
-    require_native_harness(ctx.harness)
-    _record_native_reservations(ctx, batch)
+    require_meiva_harness(ctx.harness)
+    _record_meiva_harness_reservations(ctx, batch)
     routing = resolve_routing(batch)
     st = BatchState()
     await dispatch_batch(ctx, state, agent_id, batch, routing, st)
@@ -207,7 +207,7 @@ async def claim_node(
     This is the node registered in the LangGraph state graph.  Its signature
     and return type are part of the public graph contract and MUST NOT change.
     """
-    require_native_harness(runtime.context.harness)
+    require_meiva_harness(runtime.context.harness)
     agent_id = agent_id_from_config(config)
     flush_node_exit_aggregate(agent_id)
     async with node_lifecycle(
@@ -216,11 +216,11 @@ async def claim_node(
         agent_id=agent_id,
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        native_turn=runtime.context.meiva_harness_turn,
+        meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):
         command = await claim_node_impl(state, runtime, config)
     # meiva:note
     # The turn boundary emits the record a halting model call held, with the reason this
     # decision point resolved (`turn_end.py`).
-    return with_native_checkpoint(runtime.context, settle_turn_end(state, command, agent_id))
+    return with_meiva_harness_checkpoint(runtime.context, settle_turn_end(state, command, agent_id))

@@ -1,8 +1,8 @@
-"""Materialize current-format Native SQLite checkpoint messages for plain readers.
+"""Materialize current-format Meiva Harness SQLite checkpoint messages for plain readers.
 
 The `messages` channel is a LangGraph `DeltaChannel`: a checkpoint carries either
 no messages value (its writes replay from the nearest snapshot), a stored
-`_DeltaSnapshot`, or a plain pre-delta value. Plain readers of a Native
+`_DeltaSnapshot`, or a plain pre-delta value. Plain readers of a Meiva Harness
 checkpoint need the message list, so they fold the delta chain on read.
 """
 

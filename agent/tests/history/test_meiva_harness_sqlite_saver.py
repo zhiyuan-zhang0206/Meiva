@@ -22,15 +22,15 @@ from langgraph.checkpoint.base import (
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
-from agent.runtime.native.checkpoint_messages import bind_checkpoint_incarnation
-from agent.runtime.native.seal import with_final_checkpoint_writes
-from agent.runtime.native.sqlite_checkpoint import (
+from agent.runtime.meiva_harness.checkpoint_messages import bind_checkpoint_incarnation
+from agent.runtime.meiva_harness.seal import with_final_checkpoint_writes
+from agent.runtime.meiva_harness.sqlite_checkpoint import (
     InvalidMeivaHarnessCheckpointError,
     as_messages,
-    ensure_native_checkpoint_schema,
-    read_native_checkpoint,
+    ensure_meiva_harness_checkpoint_schema,
+    read_meiva_harness_checkpoint,
 )
-from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
+from agent.runtime.meiva_harness.sqlite_saver import SQLiteCheckpointAccess, SQLiteMeivaHarnessSaver
 from base.agents.messages.guard import guarded_delta_reducer
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
@@ -38,7 +38,7 @@ from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 from base.native_process.runtime_incarnation import (
-    NATIVE_CHECKPOINT_CHANNEL,
+    MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     CheckpointSeal,
     RuntimeIncarnation,
     RuntimeWriteLease,
@@ -65,7 +65,7 @@ def _write(database: Path):
 def _setup(database: Path) -> None:
     with _write(database) as conn:
         _SCOPE.create_schema(conn)
-        ensure_native_checkpoint_schema(conn)
+        ensure_meiva_harness_checkpoint_schema(conn)
         _ = conn.execute("CREATE TABLE receipt_evidence (turn INTEGER PRIMARY KEY)")
 
 
@@ -78,8 +78,8 @@ def _saver(
     *,
     settle: Callable[[sqlite3.Connection, str, CheckpointSeal], None] | None = None,
     incarnation: RuntimeIncarnation | None = None,
-) -> SQLiteNativeSaver:
-    return SQLiteNativeSaver(
+) -> SQLiteMeivaHarnessSaver:
+    return SQLiteMeivaHarnessSaver(
         SQLiteCheckpointAccess(
             _THREAD,
             partial(read_transaction, database, timeout_s=3),
@@ -107,7 +107,7 @@ def _completed_first(checkpoint: CheckpointTuple) -> bool:
 
 
 def _graph(
-    saver: SQLiteNativeSaver, counter: Path, *, crash: bool
+    saver: SQLiteMeivaHarnessSaver, counter: Path, *, crash: bool
 ) -> CompiledStateGraph[_State, None, _State, _State]:
     async def first(state: _State) -> _State:
         del state
@@ -162,7 +162,7 @@ async def test_new_process_resumes_lost_child_without_rerunning_completed_siblin
             await asyncio.to_thread(child.join)
     assert child.exitcode == _CHILD_EXIT
     with read_transaction(database, timeout_s=1) as conn:
-        persisted = read_native_checkpoint(conn, thread_id=_THREAD)
+        persisted = read_meiva_harness_checkpoint(conn, thread_id=_THREAD)
         assert persisted is not None
         assert _completed_first(persisted)
     resumed = await _drive(_graph(_saver(database), counter, crash=False), None)
@@ -170,7 +170,7 @@ async def test_new_process_resumes_lost_child_without_rerunning_completed_siblin
     assert [message.id for message in as_messages(resumed["messages"])] == ["first", "second"]
     assert counter.read_text().splitlines() == ["first"]
     with read_transaction(database, timeout_s=1) as conn:
-        final = read_native_checkpoint(conn, thread_id=_THREAD)
+        final = read_meiva_harness_checkpoint(conn, thread_id=_THREAD)
         assert final is not None
         messages = object_mapping(final.checkpoint["channel_values"])["messages"]
         assert [message.id for message in as_messages(messages)] == ["first", "second"]
@@ -202,27 +202,27 @@ async def test_checkpoint_receipt_and_staged_pending_writes_roll_back_together(
     seal = CheckpointSeal(agent_id=7, lease_id=UUID(int=3), turn=1, final=True, verdicts=())
     value = seal.model_dump(mode="json")
     last = empty_checkpoint()
-    last["channel_values"][NATIVE_CHECKPOINT_CHANNEL] = value
-    last["channel_versions"][NATIVE_CHECKPOINT_CHANNEL] = "1"
-    versions: ChannelVersions = {NATIVE_CHECKPOINT_CHANNEL: "1"}
-    await saver.aput_writes(stage, [(NATIVE_CHECKPOINT_CHANNEL, value)], "task")
+    last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
+    last["channel_versions"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = "1"
+    versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
+    await saver.aput_writes(stage, [(MEIVA_HARNESS_CHECKPOINT_CHANNEL, value)], "task")
     with pytest.raises(ValueError, match="failed after staging receipt"):
         _ = await saver.aput(stage, last, _METADATA, versions)
     with read_transaction(database, timeout_s=1) as conn:
-        latest = read_native_checkpoint(conn, thread_id=_THREAD)
+        latest = read_meiva_harness_checkpoint(conn, thread_id=_THREAD)
         assert latest is not None and latest.checkpoint["id"] == first["id"]
         assert not latest.pending_writes
         assert object_of(conn.execute("SELECT count() FROM receipt_evidence").fetchone) == (0,)
-        assert object_of(conn.execute("SELECT count() FROM native_checkpoint_blobs").fetchone) == (
-            0,
-        )
+        assert object_of(
+            conn.execute("SELECT count() FROM meiva_harness_checkpoint_blobs").fetchone
+        ) == (0,)
     recovered = _saver(database, settle=_record_receipt, incarnation=_ORIGINAL)
     expected = await recovered.aput(stage, last, _METADATA, versions)
     assert await recovered.aput(parent, last, _METADATA, versions) == expected
     reloaded = await recovered.aget_tuple(expected)
     assert (
         reloaded is not None
-        and object_mapping(reloaded.metadata)[NATIVE_CHECKPOINT_CHANNEL] == value
+        and object_mapping(reloaded.metadata)[MEIVA_HARNESS_CHECKPOINT_CHANNEL] == value
     )
 
 
@@ -255,7 +255,9 @@ async def test_early_start_writes_commit_with_their_input_checkpoint(tmp_path: P
         await saver.aput_writes(target, writes, "ordinary-step")
     await saver.aput_writes(target, writes, "start", f"~__pregel_pull, {START}")
     with read_transaction(database, timeout_s=1) as conn:
-        assert conn.execute("SELECT count() FROM native_checkpoint_writes").fetchone() == (0,)
+        assert conn.execute("SELECT count() FROM meiva_harness_checkpoint_writes").fetchone() == (
+            0,
+        )
     with pytest.raises(ValueError, match="require their input checkpoint"):
         _ = await saver.aput(source, first, _METADATA, {})
     committed = await saver.aput(source, first, {**_METADATA, "source": "input"}, {})

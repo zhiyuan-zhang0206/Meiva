@@ -16,7 +16,7 @@ def sdk_allowed(disabled: tuple[str, ...], path: str) -> bool:
 
 # meiva:note
 # The SDK registration of one provider process (a Claude Code or Codex CLI, an Antigravity
-# transport, a native execute_code child). It names the agent the process was opened for, not a
+# transport, a Meiva Harness execute_code child). It names the agent the process was opened for, not a
 # host turn: the process answers turns the CLI starts by itself and runs background sub-agents and
 # shells after the turn that opened it settled, and all of them may call `meiva.*`. A call is
 # admitted while this host may write the agent (`host_node` is this node and the agent is active)

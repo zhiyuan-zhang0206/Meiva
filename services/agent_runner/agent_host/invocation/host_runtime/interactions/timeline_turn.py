@@ -582,8 +582,8 @@ def _work_fields(
 def _derived_work_timing(
     steps: tuple[TimelineItem, ...], span: tuple[str | None, str | None]
 ) -> dict[str, str]:
-    native_start, reply_at = span
-    started_at = _utc_time(native_start)
+    meiva_harness_start, reply_at = span
+    started_at = _utc_time(meiva_harness_start)
     if started_at is None:
         started_at = min(
             (stamp for step in steps if (stamp := _utc_time(step.started_at or step.created_at))),
@@ -784,7 +784,7 @@ def _reconcile_external(
         result = prove(agent, session_id, query.provider_turn_id, turn.inbox_operation_id)
     except (OSError, RuntimeError) as error:
         _log.warning(
-            "Native record reconciliation could not prove the turn: %s", type(error).__name__
+            "Meiva Harness record reconciliation could not prove the turn: %s", type(error).__name__
         )
         return operator_json(409, {"error": "provider record could not prove completion"})
     if result.harness != harness.value:

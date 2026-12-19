@@ -374,7 +374,7 @@ def test_user_tone_is_omitted_for_non_gemini_gpt_models(enabled: bool | None, mo
     )
 
 
-def test_gpt_affirmative_tone_is_omitted_from_native_prompt() -> None:
+def test_gpt_affirmative_tone_is_omitted_from_meiva_harness_prompt() -> None:
     prompt = build_system_prompt(
         EMPTY,
         _slices(
@@ -391,7 +391,7 @@ def test_gpt_affirmative_tone_is_omitted_from_native_prompt() -> None:
     assert "# Working with the user in Codex" not in prompt
 
 
-def test_native_gemini_keeps_independent_judgment_without_harness_calibration() -> None:
+def test_meiva_harness_gemini_keeps_independent_judgment_without_harness_calibration() -> None:
     rendered = user_tone_section(
         _inputs(agent__prompt_user_tone_enabled=True, llm_model=_first_spawnable_model("gemini"))
     )

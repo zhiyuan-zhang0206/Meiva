@@ -188,8 +188,10 @@ def _verify_completed(
 ) -> None:
     if result.harness != entry.harness.value:
         raise ResumeEvidenceError("configured harness conflicts with the completed provider turn")
-    if entry.native is not None and result.session_id != str(entry.native.thread_id):
-        raise ResumeEvidenceError("configured Native thread differs from its committed host turn")
+    if entry.meiva_harness is not None and result.session_id != str(entry.meiva_harness.thread_id):
+        raise ResumeEvidenceError(
+            "configured Meiva Harness thread differs from its committed host turn"
+        )
     if result.harness == "meiva":
         _verify_harness_result(harness_db, result)
         return

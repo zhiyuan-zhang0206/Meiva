@@ -109,9 +109,9 @@ class _BirthCursor(Protocol):
 
 
 # meiva:note
-# A fork keeps its source's harness. A native meiva fork copies the checkpointed
-# conversation; an external fork clones the CLI session on the machine the source runs
-# on (`base/lm/harness/docs/fork.md`), so it needs the target on that same machine,
+# A fork keeps its source's harness. A Meiva Harness fork copies the checkpointed
+# conversation; an external fork clones the CLI session on the host the source runs
+# on (`base/lm/harness/docs/fork.md`), so it needs the target on that same host,
 # because the CLI keeps its transcript in a local directory. A fork across harnesses
 # is refused: the transcripts are different formats. This check runs inside the birth
 # transaction (and prechecks) so any caller that skipped client-side validation still

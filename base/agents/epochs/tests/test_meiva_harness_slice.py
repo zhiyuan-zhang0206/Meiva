@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+from base.agents.epochs.meiva_harness_slice import apply_meiva_harness_slice, meiva_harness_slice_of
 from base.agents.epochs.model import HarnessEpoch
-from base.agents.epochs.native_slice import apply_native_slice, native_slice_of
 from base.agents.history.timeline_item import TimelineItem
 
 _T0 = datetime(2026, 11, 25, 8, 0, tzinfo=UTC)
@@ -42,16 +42,16 @@ _EPOCHS = [
 
 
 def _ids(epoch_seq: int, items: list[TimelineItem]) -> list[str]:
-    epoch_slice = native_slice_of(_EPOCHS, epoch_seq)
+    epoch_slice = meiva_harness_slice_of(_EPOCHS, epoch_seq)
     assert epoch_slice is not None
-    return [item.item_id for item in apply_native_slice(items, epoch_slice)]
+    return [item.item_id for item in apply_meiva_harness_slice(items, epoch_slice)]
 
 
-def test_an_agent_with_one_native_stretch_gets_no_slice() -> None:
-    assert native_slice_of(_EPOCHS[:2], 0) is None
+def test_an_agent_with_one_meiva_harness_stretch_gets_no_slice() -> None:
+    assert meiva_harness_slice_of(_EPOCHS[:2], 0) is None
 
 
-def test_each_native_stretch_holds_the_items_of_its_own_time() -> None:
+def test_each_meiva_harness_stretch_holds_the_items_of_its_own_time() -> None:
     items = [_item("0.0", None), _item("1.0", 0), _item("2.0", 0), _item("3.0", 2), _item("4.0", 3)]
     assert _ids(0, items) == ["0.0", "1.0", "2.0"]
     assert _ids(2, items) == ["3.0", "4.0"]
@@ -69,7 +69,7 @@ def test_a_leading_run_without_a_time_does_not_move_into_a_later_epoch() -> None
     assert _ids(2, items) == ["2.0"]
 
 
-def test_a_segment_without_any_time_belongs_to_the_first_native_stretch() -> None:
+def test_a_segment_without_any_time_belongs_to_the_first_meiva_harness_stretch() -> None:
     bare = [_item("0.0", None), _item("1.0", None)]
     assert _ids(0, bare) == ["0.0", "1.0"]
     assert _ids(2, bare) == []

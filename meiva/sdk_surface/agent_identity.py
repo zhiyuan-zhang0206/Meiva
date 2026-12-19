@@ -1,6 +1,6 @@
 """Identity derived from the SDK's local context or an explicit host context.
 
-The execution child and a launched script initialize ``meiva.context``. Host code passes its own ``MeivaContext``; native turn metadata is
+The execution child and a launched script initialize ``meiva.context``. Host code passes its own ``MeivaContext``; Meiva Harness turn metadata is
 never an SDK identity source. Borrowed leases are validated on each identity use.
 """
 
@@ -17,7 +17,7 @@ from meiva.sdk_surface.pure.caller.identity_plan import (
     actor_before_external,
     attributed_agent_id,
     caller_facts,
-    native_harness_refusal,
+    meiva_harness_refusal,
     self_action_refusal,
 )
 
@@ -46,7 +46,7 @@ def is_launched_child() -> bool:
 
 # meiva:note
 # The harness this process runs under, as the bound context names it. When no context is bound, a
-# recorded load failure propagates instead of silently falling back to the native harness name.
+# recorded load failure propagates instead of silently falling back to the Meiva Harness name.
 def process_harness_name() -> str:
     resolved = process_context.ambient_context()
     if resolved is None:
@@ -58,7 +58,7 @@ def process_harness_name() -> str:
 
 
 def validate_external_identity(context: MeivaContext | None = None) -> int | None:
-    """Recheck an attached lease; no-op for the existing native runtime paths."""
+    """Recheck an attached lease; no-op for the existing Meiva Harness runtime paths."""
     identity = _bound(context)
     return identity.lease.validate() if identity is not None and identity.lease else None
 
@@ -171,9 +171,9 @@ def assert_self_action(action: str) -> None:
             background script), or has no established identity.
     """
     harness = process_harness_name()
-    native_refused = native_harness_refusal(harness, action)
-    if native_refused is not None:
-        raise RuntimeError(native_refused)
+    meiva_harness_refused = meiva_harness_refusal(harness, action)
+    if meiva_harness_refused is not None:
+        raise RuntimeError(meiva_harness_refused)
     bound = _bound()
     if bound is None:
         from meiva.sdk_surface import sdk_disable

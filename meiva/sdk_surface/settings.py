@@ -95,7 +95,7 @@ def model_overrides() -> ModelOverrides:
 # this process works with. `meiva.*` is a namespace of free functions the agent's code calls inside
 # its exec child (or a script one launched), so nothing can pass them a handle; they ask here. The
 # exec child's settings carry its agent's overlay (applied at boot), so `agent_setting` reads that
-# agent's; a process attached to an agent's native state reads that agent's pins. Nothing is cached: each call builds from the
+# agent's; a process attached to an agent's Meiva Harness state reads that agent's pins. Nothing is cached: each call builds from the
 # settings as they are now. All import lazily — `import meiva` must not pull the psycopg / redis /
 # live-events stacks into every exec child.
 

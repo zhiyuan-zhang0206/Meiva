@@ -169,7 +169,7 @@ def _fit_body(
 # mid-run: it carries the true produced length for the instrumentation log line, and tells
 # the overflow archive to stop claiming it holds the full text.
 #
-# `referenced_messages` is the native node's current context, passed explicitly because the
+# `referenced_messages` is the Meiva Harness node's current context, passed explicitly because the
 # parent does not install that state into the child SDK's slot. Soft-crop archives mentioned
 # there cannot be evicted to make space.
 #

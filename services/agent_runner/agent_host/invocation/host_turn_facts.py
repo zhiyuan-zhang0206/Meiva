@@ -1,4 +1,3 @@
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
 """Facts kept beside a host turn's journal row, in tables of their own keyed by its inbox id.
 
 - The turn's stage times (`host_turn_timing`): claim and settlement.

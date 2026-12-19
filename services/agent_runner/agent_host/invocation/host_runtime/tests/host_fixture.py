@@ -1,5 +1,6 @@
 """One local host, a submitted chat and fixed results, shared by the host turn tests."""
 
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from hashlib import blake2s
 from pathlib import Path
@@ -14,9 +15,22 @@ from base.agents.inbox.host_write import (
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import HostSDKServer
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnInput,
     HostTurnResult,
 )
+
+
+def register_harness_process(
+    sdk: HostSDKServer,
+    claim: HostTurnInput,
+    home: Path,
+    pid: int,
+    *,
+    disabled: tuple[str, ...] = (),
+) -> AbstractContextManager[None]:
+    return sdk.register_harness_process(claim.inbound.receipt.agent, home, pid, disabled=disabled)
 
 
 class _Wake:

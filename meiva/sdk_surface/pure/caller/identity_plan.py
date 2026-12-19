@@ -79,17 +79,17 @@ def actor_after_external(facts: ActorFacts, external_source: str | None) -> Acto
     return ActorDecision(f"agent:{identity.agent_id}")
 
 
-def native_harness_refusal(harness: str, action: str) -> str | None:
+def meiva_harness_refusal(harness: str, action: str) -> str | None:
     if action not in {"attach", "compact"} or is_built_in(harness):
         return None
     if action == "attach":
         return (
-            f"meiva.self.attach() is only supported on the native 'meiva' harness "
+            f"meiva.self.attach() is only supported on the Meiva Harness ('meiva') "
             f"(current harness: {harness!r}); read an image or file with the harness CLI's own "
             f"read tools instead"
         )
     return (
-        f"meiva.self.compact() is only supported on the native 'meiva' harness "
+        f"meiva.self.compact() is only supported on the Meiva Harness ('meiva') "
         f"(current harness: {harness!r}): an external harness owns its own context and "
         f"cannot accept a caller-authored summary; use the /compact composer command, which "
         f"calls the harness's own compact() operation"
@@ -98,7 +98,7 @@ def native_harness_refusal(harness: str, action: str) -> str | None:
 
 def self_action_refusal(identity: CallerFacts | None, action: str) -> str | None:
     if identity is not None:
-        refused = native_harness_refusal(identity.harness, action)
+        refused = meiva_harness_refusal(identity.harness, action)
         if refused is not None:
             return refused
         if not identity.owns_loop:

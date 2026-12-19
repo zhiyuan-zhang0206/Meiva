@@ -16,17 +16,17 @@ from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.base import CheckpointTuple
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from agent.runtime.native.checkpoint_messages import as_messages
-from agent.runtime.native.sqlite_checkpoint import (
-    ensure_native_checkpoint_schema,
-    read_native_checkpoint,
+from agent.runtime.meiva_harness.checkpoint_messages import as_messages
+from agent.runtime.meiva_harness.sqlite_checkpoint import (
+    ensure_meiva_harness_checkpoint_schema,
+    read_meiva_harness_checkpoint,
 )
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.timeline import build_timeline_items
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 from base.native_process.runtime_incarnation import (
-    NATIVE_CHECKPOINT_METADATA,
+    MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
     RowDisposition,
 )
@@ -63,7 +63,7 @@ class ConsumedInput:
 
 
 def ensure_harness_schema(conn: Connection) -> None:
-    ensure_native_checkpoint_schema(conn)
+    ensure_meiva_harness_checkpoint_schema(conn)
     _ = conn.execute(_CONSUMED_SCHEMA)
 
 
@@ -161,14 +161,14 @@ def read_harness_result(
     """Validate the committed final checkpoint reference and return it with its reply."""
     reference = CheckpointReference.model_validate_json(evidence_ref)
     turn = _turn(provider_turn_id)
-    checkpoint = read_native_checkpoint(
+    checkpoint = read_meiva_harness_checkpoint(
         conn,
         thread_id=session_id,
         checkpoint_id=reference.checkpoint_id,
         serde=serde,
     )
     if checkpoint is None:
-        raise ValueError("Native reply checkpoint is missing")
+        raise ValueError("Meiva Harness reply checkpoint is missing")
     reply = _validated_reply(checkpoint, reference.inbox_id, turn)
     return checkpoint, reply
 
@@ -182,13 +182,13 @@ def read_harness_turn_messages(
 ) -> list[BaseMessage]:
     reference = CheckpointReference.model_validate_json(evidence_ref)
     turn = _turn(provider_turn_id)
-    checkpoint = read_native_checkpoint(
+    checkpoint = read_meiva_harness_checkpoint(
         conn,
         thread_id=session_id,
         checkpoint_id=reference.checkpoint_id,
     )
     if checkpoint is None:
-        raise ValueError("Native reply checkpoint is missing")
+        raise ValueError("Meiva Harness reply checkpoint is missing")
     _ = _validated_seal(checkpoint, reference.inbox_id, turn)
     values = object_mapping(checkpoint.checkpoint.get("channel_values"))
     raw_messages = values.get("messages")
@@ -222,7 +222,7 @@ def find_final_checkpoint(
     """The final checkpoint that consumed ``input_key`` for ``inbox_id``, when one exists."""
     rows = object_sequence(
         conn.execute(
-            "SELECT checkpoint_id, metadata FROM native_checkpoints "
+            "SELECT checkpoint_id, metadata FROM meiva_harness_checkpoints "
             "WHERE thread_id = ? AND checkpoint_ns = '' ORDER BY checkpoint_id DESC",
             (session_id,),
         ).fetchall()
@@ -251,11 +251,11 @@ _METADATA: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
 
 
 def _seal(metadata: str) -> CheckpointSeal | None:
-    if NATIVE_CHECKPOINT_METADATA not in metadata:
+    if MEIVA_HARNESS_CHECKPOINT_METADATA not in metadata:
         return None
     try:
         fields = _METADATA.validate_json(metadata)
-        return CheckpointSeal.model_validate(fields[NATIVE_CHECKPOINT_METADATA])
+        return CheckpointSeal.model_validate(fields[MEIVA_HARNESS_CHECKPOINT_METADATA])
     except (ValidationError, ValueError):
         return None
 
@@ -278,16 +278,16 @@ def validate_final_seal(
     stopped turn, never a completed one.
     """
     if not seal.final:
-        raise ValueError("Native reply checkpoint is not final")
+        raise ValueError("Meiva Harness reply checkpoint is not final")
     if turn is not None and seal.turn != turn:
-        raise ValueError("Native reply checkpoint belongs to a different turn")
+        raise ValueError("Meiva Harness reply checkpoint belongs to a different turn")
     if not any(
         verdict.attempt.row_id == inbox_id and verdict.disposition is RowDisposition.CONSUME
         for verdict in seal.verdicts
     ):
-        raise ValueError("Native reply checkpoint does not settle the accepted chat")
+        raise ValueError("Meiva Harness reply checkpoint does not settle the accepted chat")
     if stop_seal_interrupted(seal):
-        raise ValueError("Native reply checkpoint records an interrupted or stalled turn")
+        raise ValueError("Meiva Harness reply checkpoint records an interrupted or stalled turn")
     return seal
 
 
@@ -338,9 +338,9 @@ def consumed_inputs_for_checkpoint(
 
 def _seal_from_checkpoint(checkpoint: CheckpointTuple) -> CheckpointSeal:
     metadata = object_mapping(checkpoint.metadata)
-    raw = metadata.get(NATIVE_CHECKPOINT_METADATA)
+    raw = metadata.get(MEIVA_HARNESS_CHECKPOINT_METADATA)
     if raw is None:
-        raise ValueError("Native reply checkpoint has no seal")
+        raise ValueError("Meiva Harness reply checkpoint has no seal")
     return CheckpointSeal.model_validate(raw)
 
 
@@ -356,7 +356,7 @@ def _turn(provider_turn_id: str) -> int:
 
 def _validated_reply(checkpoint: CheckpointTuple | None, inbox_id: int, turn: int) -> str | None:
     if checkpoint is None:
-        raise ValueError("Native reply checkpoint is missing")
+        raise ValueError("Meiva Harness reply checkpoint is missing")
     _ = _validated_seal(checkpoint, inbox_id, turn)
     values = object_mapping(checkpoint.checkpoint["channel_values"])
     messages = as_messages(values["messages"])
@@ -375,7 +375,9 @@ def _chat_reply(messages: list[BaseMessage], inbox_id: int) -> str | None:
         if (item.kind == "inbound_chat" and item.inbound_id == inbox_id)
     ]
     if len(starts) != 1:
-        raise ValueError("Native reply checkpoint does not contain an unambiguous chat boundary")
+        raise ValueError(
+            "Meiva Harness reply checkpoint does not contain an unambiguous chat boundary"
+        )
     start = starts[0]
     end = next(
         (

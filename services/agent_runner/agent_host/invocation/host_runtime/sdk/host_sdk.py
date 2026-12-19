@@ -141,14 +141,6 @@ class HostSDKServer:
         return provider_tools(service_available=self._external_bridge is not None)
 
     @contextmanager
-    def register_native_child(
-        self, turn: HostTurnInput, workspace: Path, pid: int, *, disabled: tuple[str, ...] = ()
-    ) -> Generator[None]:
-        agent = turn.inbound.receipt.agent
-        with self._register(agent, workspace, pid, disabled=disabled):
-            yield
-
-    @contextmanager
     def register_harness_process(
         self, agent: UUID, workspace: Path, pid: int, *, disabled: tuple[str, ...]
     ) -> Generator[None]:

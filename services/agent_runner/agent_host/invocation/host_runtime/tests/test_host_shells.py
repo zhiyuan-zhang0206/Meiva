@@ -251,7 +251,9 @@ async def _run_codeact_in_turn(
         env=env,
     )
     assert proc.pid is not None
-    with sdk.register_native_child(turn, workspace, proc.pid, disabled=disabled):
+    with sdk.register_harness_process(
+        turn.inbound.receipt.agent, workspace, proc.pid, disabled=disabled
+    ):
         out, err = await asyncio.wait_for(proc.communicate(), timeout=20.0)
     assert proc.returncode == 0, f"codeact failed ({proc.returncode}): {err.decode()}"
     return json.loads(out.decode())

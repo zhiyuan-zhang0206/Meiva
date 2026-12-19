@@ -13,7 +13,7 @@ from base.lm.harness.session.transcript.entries import Compaction, HumanInput
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile
 from base.lm.system_note import has_standing_context
 
-type _Marker = tuple[int, bool]  # Native position, whether standing context is due.
+type _Marker = tuple[int, bool]  # Record position, whether standing context is due.
 type _Classify = Callable[[FileRow], _Marker | None]
 
 

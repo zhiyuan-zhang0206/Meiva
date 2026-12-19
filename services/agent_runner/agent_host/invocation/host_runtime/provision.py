@@ -164,10 +164,10 @@ def _verify_local_alias(entry: AgentConfig, aliases: LegacyAgentAliases | None) 
     alias = None if aliases is None else aliases.by_agent.get(entry.agent)
     if handoff is not None and handoff.alias is not None and alias != handoff.alias:
         raise ResumeEvidenceError("External handoff lacks its verified original alias")
-    if entry.native is None:
+    if entry.meiva_harness is None:
         return
-    if alias is not None and alias != entry.native.thread_id:
-        raise ResumeEvidenceError("Native Agent lacks its verified original alias")
+    if alias is not None and alias != entry.meiva_harness.thread_id:
+        raise ResumeEvidenceError("Meiva Harness agent lacks its verified original alias")
 
 
 @contextmanager

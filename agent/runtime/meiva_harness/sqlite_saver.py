@@ -1,5 +1,3 @@
-# meiva:link services/docs/agent_runner_side/checkpoint-writes.md
-
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -16,26 +14,26 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.constants import START
 
-from agent.runtime.native.checkpoint_messages import (
+from agent.runtime.meiva_harness.checkpoint_messages import (
     bind_checkpoint_incarnation,
     checkpoint_incarnation,
 )
-from agent.runtime.native.seal import (
+from agent.runtime.meiva_harness.seal import (
     FinalWrites,
     final_checkpoint_writes,
-    native_checkpoint_metadata,
-    native_checkpoint_needs_settlement,
-    native_checkpoint_seal,
+    meiva_harness_checkpoint_metadata,
+    meiva_harness_checkpoint_needs_settlement,
+    meiva_harness_checkpoint_seal,
 )
-from agent.runtime.native.sqlite_checkpoint import (
-    NativeCheckpointCodec,
+from agent.runtime.meiva_harness.sqlite_checkpoint import (
+    MeivaHarnessCheckpointCodec,
     SQLiteCheckpointStore,
     checkpoint_coordinates,
 )
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.native_process.runtime_incarnation import (
-    NATIVE_CHECKPOINT_CHANNEL,
+    MEIVA_HARNESS_CHECKPOINT_CHANNEL,
     CheckpointSeal,
     RuntimeIncarnation,
     StaleIncarnationError,
@@ -52,7 +50,7 @@ class SQLiteCheckpointAccess:
     original_incarnation: RuntimeIncarnation | None = None
 
 
-class SQLiteNativeSaver(NativeCheckpointCodec):
+class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
     def __init__(
         self, access: SQLiteCheckpointAccess, *, serde: CheckpointSerializer | None = None
     ) -> None:
@@ -67,12 +65,16 @@ class SQLiteNativeSaver(NativeCheckpointCodec):
     def _check_scope(self, config: RunnableConfig) -> tuple[str, str | None]:
         thread, namespace, checkpoint_id = checkpoint_coordinates(config)
         if thread != self._access.thread_id:
-            raise StaleIncarnationError("native checkpoint belongs to a different admitted thread")
+            raise StaleIncarnationError(
+                "Meiva Harness checkpoint belongs to a different admitted thread"
+            )
         return namespace, checkpoint_id
 
     def _check_writer(self, config: RunnableConfig) -> None:
         if checkpoint_incarnation(config) != self._access.original_incarnation:
-            raise StaleIncarnationError("native checkpoint writer differs from original admission")
+            raise StaleIncarnationError(
+                "Meiva Harness checkpoint writer differs from original admission"
+            )
 
     def get_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
         _ = self._check_scope(config)
@@ -110,9 +112,9 @@ class SQLiteNativeSaver(NativeCheckpointCodec):
         async with self._write_order:
             waiting = self._input_writes.get(key, [])
             if waiting and metadata.get("source") != "input":
-                raise ValueError("Native start writes require their input checkpoint")
+                raise ValueError("Meiva Harness start writes require their input checkpoint")
             if self._input_writes and key not in self._input_writes:
-                raise ValueError("Native input checkpoint did not precede the next step")
+                raise ValueError("Meiva Harness input checkpoint did not precede the next step")
             saved = await asyncio.to_thread(
                 self._put, config, checkpoint, metadata, new_versions, waiting
             )
@@ -130,24 +132,26 @@ class SQLiteNativeSaver(NativeCheckpointCodec):
         namespace, parent = self._check_scope(config)
         self._check_writer(config)
         incumbent = checkpoint_incarnation(config)
-        seal = native_checkpoint_seal(checkpoint, new_versions, incumbent)
+        seal = meiva_harness_checkpoint_seal(checkpoint, new_versions, incumbent)
         if (
-            NATIVE_CHECKPOINT_CHANNEL in new_versions
-            and checkpoint["channel_values"].get(NATIVE_CHECKPOINT_CHANNEL) is not None
+            MEIVA_HARNESS_CHECKPOINT_CHANNEL in new_versions
+            and checkpoint["channel_values"].get(MEIVA_HARNESS_CHECKPOINT_CHANNEL) is not None
             and seal is None
         ):
-            raise StaleIncarnationError("native checkpoint evidence has no original admission")
+            raise StaleIncarnationError(
+                "Meiva Harness checkpoint evidence has no original admission"
+            )
         if seal is not None:
             if namespace:
-                raise ValueError("native checkpoint seals require the root namespace")
-            metadata = native_checkpoint_metadata(metadata, seal.model_dump(mode="json"))
+                raise ValueError("Meiva Harness checkpoint seals require the root namespace")
+            metadata = meiva_harness_checkpoint_metadata(metadata, seal.model_dump(mode="json"))
         with self._access.write() as conn:
             self._access.require_original_writer(conn)
             store = SQLiteCheckpointStore(conn, self._codec)
             saved, replay = store.write_checkpoint(config, checkpoint, metadata, new_versions)
             for batch in input_writes:
                 store.put_writes(saved, batch.writes, batch.task_id, batch.task_path)
-            if not replay and seal is not None and native_checkpoint_needs_settlement(seal):
+            if not replay and seal is not None and meiva_harness_checkpoint_needs_settlement(seal):
                 self._settle(conn, store, config, parent, checkpoint["id"], seal)
         return bind_checkpoint_incarnation(saved, incumbent)
 
@@ -162,7 +166,7 @@ class SQLiteNativeSaver(NativeCheckpointCodec):
     ) -> None:
         staged = final_checkpoint_writes(config)
         if self._access.settle is None:
-            raise RuntimeError("native settlement checkpoint requires settlement")
+            raise RuntimeError("Meiva Harness settlement checkpoint requires settlement")
         if staged is not None and parent is not None:
             for batch in staged.by_parent.get(parent, ()):
                 store.put_writes(config, batch.writes, batch.task_id, batch.task_path)
@@ -184,7 +188,6 @@ class SQLiteNativeSaver(NativeCheckpointCodec):
             and staged.stage(parent, writes, task_id, task_path)
         ):
             return
-        # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
         async with self._write_order:
             batch = FinalWrites(writes, task_id, task_path)
             pending = (
@@ -197,7 +200,9 @@ class SQLiteNativeSaver(NativeCheckpointCodec):
             if await asyncio.to_thread(self._put_writes, config, batch, pending):
                 return
             if pending is None or (self._input_writes and pending not in self._input_writes):
-                raise ValueError("Native start writes differ from the pending input checkpoint")
+                raise ValueError(
+                    "Meiva Harness start writes differ from the pending input checkpoint"
+                )
             self._input_writes.setdefault(pending, []).append(batch)
 
     def _put_writes(

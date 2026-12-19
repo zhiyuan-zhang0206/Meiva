@@ -17,7 +17,7 @@ from langgraph.runtime import Runtime
 
 import meiva
 from agent.graph.hooks.tests.scripted_model import asks_for_summary, closing_chunk
-from agent.graph.interrupt.tests.native_host import as_native_host
+from agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY, ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
@@ -95,7 +95,7 @@ def scalar_int(row: tuple[object, ...] | None) -> int:
 
 
 # meiva:note
-# Assembles a claim Runtime borrowing the test SDK root's clients and machine. It carries no Native
+# Assembles a claim Runtime borrowing the test SDK root's clients and machine. It carries no Meiva Harness
 # inbox, so the claim node takes the container early-return path.
 def make_runtime(
     *,
@@ -140,14 +140,14 @@ def make_runtime(
 
 
 # meiva:note
-# The Native inbox as a script: each claim takes the next batch, and an exhausted script is an empty
+# The Meiva Harness inbox as a script: each claim takes the next batch, and an exhausted script is an empty
 # inbox, which is what a consumed row looks like to the next claim.
 def scripted_inbox(*batches: list[ClaimedInbound], agent_id: int) -> Runtime[MeivaContext]:
     return _owning(make_runtime(agent_id=agent_id).context, batches)
 
 
 # meiva:note
-# A Native host's context over `batches`: the host prompt its turn carries, and an inbox
+# A Meiva Harness host's context over `batches`: the host prompt its turn carries, and an inbox
 # where each claim takes the next batch.
 def _owning(ctx: MeivaContext, batches: Sequence[list[ClaimedInbound]]) -> Runtime[MeivaContext]:
     pending = deque(batches)
@@ -155,8 +155,8 @@ def _owning(ctx: MeivaContext, batches: Sequence[list[ClaimedInbound]]) -> Runti
     async def claim() -> list[ClaimedInbound]:
         return pending.popleft() if pending else []
 
-    host_ctx = as_native_host(ctx, resolve_meiva_home())
-    return Runtime(context=replace(host_ctx, claim_native_inbox=claim))
+    host_ctx = as_meiva_harness_host(ctx, resolve_meiva_home())
+    return Runtime(context=replace(host_ctx, claim_meiva_harness_inbox=claim))
 
 
 # meiva:note

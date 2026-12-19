@@ -12,7 +12,7 @@ from langchain_core.messages import AnyMessage, BaseMessage, HumanMessage, Syste
 from agent.messages import NoteTag
 from agent.messages.guard import guarded_add_messages
 from agent.preparation.inbound import prepare_external_inbound
-from base.agents.context import MeivaContext, NativeHostPrompt
+from base.agents.context import MeivaContext, MeivaHarnessHostPrompt
 from base.agents.context.extensions import ContextNote, ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
@@ -66,7 +66,7 @@ def test_cluster_memory_index_is_not_on_fork(memory_plugin: Any) -> None:
 # The fork's own notes are what the host prepends to the forked agent's next turn: the lifecycle
 # marker, then every on_fork note rendered for the new agent. The inherited prefix is never edited,
 # so the provider's prompt cache over it survives the fork. The host hands the new agent its own
-# label and workspace (`NativeHostPrompt`), so no note reads a database; the ancestor chain the
+# label and workspace (`MeivaHarnessHostPrompt`), so no note reads a database; the ancestor chain the
 # inherited-memory note reads from the gateway is switched off, as the source had none.
 async def _no_questions() -> Sequence[OpenQuestion]:
     return ()
@@ -84,7 +84,9 @@ def _fork_graft(
         user_home=home,
         environ={},
         extensions=_registry(memory_plugin),
-        native_host_prompt=NativeHostPrompt(home / "workspace", "forked", _no_questions),
+        meiva_harness_host_prompt=MeivaHarnessHostPrompt(
+            home / "workspace", "forked", _no_questions
+        ),
     )
     fork = ClaimedInbound(
         id=1, agent_id=_FORKED_ID, content="", kind="fork", source="agent:7", payload=None

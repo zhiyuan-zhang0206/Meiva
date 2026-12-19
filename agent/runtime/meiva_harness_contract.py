@@ -7,7 +7,7 @@ from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import TurnFailureReport
 from base.lm.harness import BackgroundWork
 from base.native_process.runtime_incarnation import CheckpointSeal, StopReceipt, StopRequest
-from base.native_process.turn_identity import NativeTurn
+from base.native_process.turn_identity import MeivaHarnessTurn
 
 
 # meiva:note
@@ -25,14 +25,14 @@ class StallTiming:
 
 
 @dataclass(frozen=True, slots=True)
-class NativeObservation:
+class MeivaHarnessObservation:
     sequence: int
     generation: UUID | None
     seal: CheckpointSeal | None
 
 
 @dataclass(frozen=True, slots=True)
-class NativeCompletion:
+class MeivaHarnessCompletion:
     lifecycle_requested: bool = False
     restart_resumes: bool = False
     idle: bool = False
@@ -42,34 +42,34 @@ class NativeCompletion:
     failure_report: TurnFailureReport | None = None
 
 
-class NativeSession(Protocol):
+class MeivaHarnessSession(Protocol):
     async def start(self) -> None: ...
-    async def submit(self, sequence: int) -> NativeObservation | None: ...
-    def updates(self) -> AsyncGenerator[NativeObservation]: ...
+    async def submit(self, sequence: int) -> MeivaHarnessObservation | None: ...
+    def updates(self) -> AsyncGenerator[MeivaHarnessObservation]: ...
     async def reconcile(
-        self, observation: NativeObservation, *, planned_stop: bool
-    ) -> NativeCompletion: ...
+        self, observation: MeivaHarnessObservation, *, planned_stop: bool
+    ) -> MeivaHarnessCompletion: ...
     def interrupt(self, request: StopRequest) -> bool: ...
     def background_work(self) -> BackgroundWork: ...
     async def close(self) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
-class NativeStopAuthority:
-    open_turn: Callable[[int], Awaitable[NativeTurn]]
+class MeivaHarnessStopAuthority:
+    open_turn: Callable[[int], Awaitable[MeivaHarnessTurn]]
     claim_stall: Callable[[int, float], Awaitable[StopRequest]]
     seal_unwound: Callable[[StopReceipt, StopRequest | None], Awaitable[None]]
 
 
-class NativeSessionFactory(Protocol):
+class MeivaHarnessSessionFactory(Protocol):
     def session(
         self,
         agent_id: int,
         ctx: MeivaContext,
         timing: StallTiming,
         *,
-        stops: NativeStopAuthority | None = None,
-    ) -> NativeSession: ...
+        stops: MeivaHarnessStopAuthority | None = None,
+    ) -> MeivaHarnessSession: ...
 
 
-type LoadNativeFactory = Callable[[], Awaitable[NativeSessionFactory]]
+type LoadMeivaHarnessFactory = Callable[[], Awaitable[MeivaHarnessSessionFactory]]

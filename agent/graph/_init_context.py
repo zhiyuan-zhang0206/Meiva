@@ -21,7 +21,7 @@ from meiva.input_composer.prompt.skill_selection import indexed_skill_identifier
 from meiva.input_composer.prompt.system_prompt import build_system_prompt
 from meiva.input_composer.startup import project_skills_note
 
-from ._shared import require_native_harness
+from ._shared import require_meiva_harness
 from .hooks.cwd import ValidateCwdAfterInitHook
 from .node_log import StallConfig, node_lifecycle
 
@@ -55,7 +55,7 @@ async def init_context_node(
     config: RunnableConfig,
 ) -> Command[NodeName]:
     ctx = runtime.context
-    require_native_harness(ctx.harness)
+    require_meiva_harness(ctx.harness)
     standing = ctx.builds_standing_context()
     async with node_lifecycle(
         INIT_CONTEXT,
@@ -63,7 +63,7 @@ async def init_context_node(
         agent_id=agent_id_from_config(config),
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        native_turn=runtime.context.meiva_harness_turn,
+        meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):
         cwd_update = await ValidateCwdAfterInitHook()(state, runtime, config)
@@ -106,11 +106,11 @@ async def init_context_node(
         )
 
         # An eval has no admitted inbox or standing context. A host-local
-        # inbox still establishes the ordinary native head with its host facts.
+        # inbox still establishes the ordinary Meiva Harness head with its host facts.
         notes = context_notes(ctx.feature_registry(), ctx) if standing else []
-        if standing and ctx.native_host_prompt is not None:
+        if standing and ctx.meiva_harness_host_prompt is not None:
             project = project_skills_note(
-                ctx.native_host_prompt.workspace,
+                ctx.meiva_harness_host_prompt.workspace,
                 ctx.harness,
                 now=ctx.require_clock().now(),
                 inputs=ctx.timestamp_policy(),

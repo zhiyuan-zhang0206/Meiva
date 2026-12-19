@@ -74,7 +74,7 @@ def test_body_resolution_preserves_checkpoint_duration_observations() -> None:
         inputs=TimestampPolicy.off(),
     )
     locators = tuple(
-        BodyIdentity(seq=str(index), source_key=source_key(1, "native", item.item_id, "body"))
+        BodyIdentity(seq=str(index), source_key=source_key(1, "meiva", item.item_id, "body"))
         for index, item in enumerate(items, start=1)
     )
     bodies = ResolvedTimelineBody.for_locators(

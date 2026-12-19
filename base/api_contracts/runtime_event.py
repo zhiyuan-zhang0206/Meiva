@@ -87,7 +87,7 @@ class RuntimeEventKind(StrEnum):
 
 
 class RuntimeProvenance(StrEnum):
-    NATIVE = "native"
+    MEIVA = "meiva"
     PROVIDER = "provider"
     INBOUND = "inbound"
     HOST = "host"

@@ -73,7 +73,7 @@ class RouteConfig(StrictJSON):
     host_node: HostName
 
 
-class NativeConfig(StrictJSON):
+class MeivaHarnessProfile(StrictJSON):
     thread_id: InboxID
     delivery: Literal["prefix"]
     label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
@@ -131,8 +131,8 @@ class AgentConfig(_ConfiguredRoute):
         Harness.CLAUDE_CODE
     )
     record_free: bool = False
-    native: NativeConfig | None = None
-    native_fallback: NativeConfig | None = None
+    meiva_harness: MeivaHarnessProfile | None = None
+    meiva_harness_fallback: MeivaHarnessProfile | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
     external_handoff: ExternalHarnessHandoff | None = None
@@ -146,7 +146,7 @@ class AgentConfig(_ConfiguredRoute):
             return self.managed_birth.label
         if self.directory_facts is not None and self.directory_facts.label:
             return self.directory_facts.label
-        return None if self.native is None else self.native.label
+        return None if self.meiva_harness is None else self.meiva_harness.label
 
     def birth_display_to_user(self) -> bool:
         """Whether the Agent was born to be shown to the operator; a directory import keeps the
@@ -189,18 +189,18 @@ class AgentConfig(_ConfiguredRoute):
         return self
 
     @model_validator(mode="after")
-    def validate_native_profile(self) -> Self:
+    def validate_meiva_harness_profile(self) -> Self:
         if self.harness is Harness.MEIVA:
-            if self.native_fallback is not None:
+            if self.meiva_harness_fallback is not None:
                 raise ValueError("A Meiva agent cannot configure Meiva as its fallback")
-            self._require_native_launch_profile()
-        elif self.native is not None:
-            raise ValueError("Native launch configuration requires the Meiva harness")
+            self._require_meiva_harness_launch_profile()
+        elif self.meiva_harness is not None:
+            raise ValueError("Meiva Harness launch configuration requires harness 'meiva'")
         return self
 
-    def _require_native_launch_profile(self) -> None:
-        if self.native is None or self.model is None:
-            raise ValueError("Native requires an explicit prefix profile and model")
+    def _require_meiva_harness_launch_profile(self) -> None:
+        if self.meiva_harness is None or self.model is None:
+            raise ValueError("Meiva Harness requires an explicit prefix profile and model")
 
 
 class PeerConfig(StrictJSON):
@@ -364,15 +364,15 @@ class HostConfig(NodeConfig):
         return self
 
     @model_validator(mode="after")
-    def validate_native_threads(self) -> Self:
-        native_threads = [
+    def validate_meiva_harness_threads(self) -> Self:
+        meiva_harness_threads = [
             profile.thread_id
             for agent in self.agents
-            for profile in (agent.native, agent.native_fallback)
+            for profile in (agent.meiva_harness, agent.meiva_harness_fallback)
             if profile is not None
         ]
-        if len(set(native_threads)) != len(native_threads):
-            raise ValueError("Native thread IDs on this node must be unique")
+        if len(set(meiva_harness_threads)) != len(meiva_harness_threads):
+            raise ValueError("Meiva Harness thread IDs on this node must be unique")
         return self
 
     @model_validator(mode="after")
@@ -381,7 +381,7 @@ class HostConfig(NodeConfig):
         for agent in self.agents:
             if (
                 agent.activate
-                and agent.native is None
+                and agent.meiva_harness is None
                 and not agent.record_free
                 and self.executable_for(agent.harness) is None
             ):
@@ -406,7 +406,7 @@ class HostConfig(NodeConfig):
 
     def provider_for(self, agent: AgentConfig, *, user_home: Path) -> tuple[Path, Path]:
         if agent.harness is Harness.MEIVA:
-            raise ValueError("Native has no external provider launcher")
+            raise ValueError("Meiva Harness has no external provider launcher")
         executable = self.executable_for(agent.harness)
         if executable is None:
             raise ValueError(f"{agent.harness.value} requires an executable")

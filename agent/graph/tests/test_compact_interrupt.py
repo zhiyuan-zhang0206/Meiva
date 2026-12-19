@@ -22,8 +22,8 @@ from agent.graph._init_context import init_context_node
 from agent.graph.claim.node import claim_node
 from agent.graph.hooks.compact import auto_compact_will_fire, compact_reminder
 from agent.graph.hooks.tests.scripted_model import HangingSummarizer, ScriptedModel
-from agent.graph.interrupt.tests.native_host import as_native_host
-from agent.graph.interrupt.tests.native_stops import ScriptedStops
+from agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
+from agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from agent.graph.llm.node import llm_node
 from agent.state import AgentState, CompactState, checkpoint_msgpack_allowlist
 from base.agents.context import AgentIdentity, MeivaContext
@@ -102,8 +102,8 @@ def _runtime(
             skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
         ),
     )
-    host_ctx = as_native_host(ctx, resolve_meiva_home())
-    return Runtime(context=replace(host_ctx, claim_native_inbox=claim))
+    host_ctx = as_meiva_harness_host(ctx, resolve_meiva_home())
+    return Runtime(context=replace(host_ctx, claim_meiva_harness_inbox=claim))
 
 
 @pytest.mark.parametrize(

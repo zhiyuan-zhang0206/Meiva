@@ -319,7 +319,7 @@ def recover_codex_host_turn(
 
 
 def find_codex_input_turn(home: Path, session_id: str, input_key: str) -> str | None:
-    """The native turn whose submitted user message carries this input key, read from the rollout."""
+    """The provider turn whose submitted user message carries this input key, read from the rollout."""
     path = plain_rollout_path(home, session_id)
     if path is None:
         return None
@@ -349,8 +349,8 @@ def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -
         payload = _read_recovery_event(stream, size - offset)
         if payload is None:
             continue
-        native_turn = payload.get("turn_id")
-        if start is None and native_turn == turn_id:
+        provider_turn = payload.get("turn_id")
+        if start is None and provider_turn == turn_id:
             if payload.get("type") != "task_started":
                 raise CodexHostRecordError("Codex recovery turn has no leading start")
             start = offset
@@ -361,7 +361,7 @@ def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -
             and item.get("type") == "UserMessage"
             and item.get("client_id") == input_key
         ):
-            if native_turn != turn_id:
+            if provider_turn != turn_id:
                 raise CodexHostRecordError("Codex recovery requires a unique submitted input")
             matched = True
     if start is None or not matched:

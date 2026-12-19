@@ -7,7 +7,6 @@ exports = ["__main__.py", "birth.py", "capabilities", "config.py", "host_db", "h
 "registry" = ["config.py", "host_db", "registry_store.py"]
 "host_db" = ["peer", "registry_store.py"]
 "capabilities" = ["config.py", "host_db", "peer"]
-"native.py" = ["config.py", "interactions", "peer", "sdk"]
 "sdk" = ["birth.py", "capabilities", "host_db", "interactions"]
 "peer" = ["config.py", "registry_store.py"]
 "provider_settings.py" = ["config.py", "peer"]

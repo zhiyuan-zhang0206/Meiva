@@ -15,7 +15,7 @@ AgentGraph = CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, Ba
 # meiva:note
 # The turn's own checkpoint interval rides the graph's invoke config under this key: LangGraph
 # hands that config to every checkpoint write of the run, and the `__` prefix keeps it out of the
-# checkpoint metadata the saver derives from the config. A Native settlement forces it to 1.
+# checkpoint metadata the saver derives from the config. A Meiva Harness settlement forces it to 1.
 CHECKPOINT_INTERVAL_KEY = "__meiva_checkpoint_interval"
 
 

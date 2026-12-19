@@ -3,8 +3,8 @@
 # meiva:note
 # Cancel and timeout paths of the exec node. Under the cycling topology a cancel goes to
 # after_exec with halted=True, and claim then waits for the next inbound: the agent stands by.
-# The durable interrupt case runs the real watcher against a scripted Native stop; every other
-# case runs a turn without an admitted Native turn, whose exec is uninterruptible,
+# The durable interrupt case runs the real watcher against a scripted Meiva Harness stop; every other
+# case runs a turn without an admitted Meiva Harness turn, whose exec is uninterruptible,
 # and scripts the child's outcome. Which outcome halts, what the envelope says and what is
 # written back is `plan_dispatch`'s decision, tested without a node in `test_exec_plans.py`.
 
@@ -32,7 +32,7 @@ from agent.graph.exec.node import (
 )
 from agent.graph.exec.tests.cancel_fixture import ai_with_code
 from agent.graph.exec.tests.process_inputs import ProcessCall, ScriptedExecProcess, exec_runtime
-from agent.graph.interrupt.tests.native_stops import ScriptedStops
+from agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from agent.state import AgentState
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import LogRecords
@@ -88,7 +88,7 @@ async def test_exec_node_preserves_durable_interrupt_attribution(
     assert cast(dict[str, object], result.update).get("interrupted_by_restart", False) is unfinished
     assert (kind == "restart") == ("cancelled by" not in message.content)
     assert "external side effect already happened" in message.content
-    assert stops.native_turn.active_stop is None
+    assert stops.meiva_harness_turn.active_stop is None
 
 
 def _tool_content(command: Command[ExecGoto]) -> str:

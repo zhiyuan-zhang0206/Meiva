@@ -193,10 +193,10 @@ def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
 
 
 def own_label(ctx: MeivaContext, agent_id: int) -> str | None:
-    if ctx.native_host_prompt is not None:
+    if ctx.meiva_harness_host_prompt is not None:
         if ctx.require_identity().agent_id != agent_id:
-            raise ValueError("Native host label belongs to a different agent")
-        return ctx.native_host_prompt.label
+            raise ValueError("Meiva Harness host label belongs to a different agent")
+        return ctx.meiva_harness_host_prompt.label
 
     return None
 
@@ -254,7 +254,7 @@ def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
         else slices.overrides.reasoning_effort
     )
     now = ctx.require_clock().now()
-    prompt = ctx.native_host_prompt
+    prompt = ctx.meiva_harness_host_prompt
     return system_note_message(
         content=agent_id_text(
             (prompt.agent_uuid if prompt is not None else None) or aid,

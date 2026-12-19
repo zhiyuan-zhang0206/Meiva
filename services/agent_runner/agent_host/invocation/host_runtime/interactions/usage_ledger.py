@@ -280,7 +280,7 @@ def _empty_cost() -> AgentCost:
     )
 
 
-def extract_native_turn_usage(
+def extract_meiva_harness_turn_usage(
     conn: Connection,
     turn: HostTurnRecord,
     *,
@@ -299,12 +299,12 @@ def extract_native_turn_usage(
     )
     if not messages:
         return ()
-    turn_messages = _slice_native_turn_messages(messages, turn.inbox_id)
+    turn_messages = _slice_meiva_harness_turn_messages(messages, turn.inbox_id)
     rows: list[HostUsageRow] = []
     for seq, msg in enumerate(turn_messages):
         if not isinstance(msg, AIMessage):
             continue
-        row = _native_ai_usage_row(
+        row = _meiva_harness_ai_usage_row(
             msg,
             session_id=result.session_id,
             inbox_id=turn.inbox_id,
@@ -318,7 +318,7 @@ def extract_native_turn_usage(
     return tuple(rows)
 
 
-def _slice_native_turn_messages(
+def _slice_meiva_harness_turn_messages(
     messages: Sequence[BaseMessage], inbox_id: int
 ) -> list[BaseMessage]:
     start: int | None = None
@@ -338,7 +338,7 @@ def _slice_native_turn_messages(
     return result
 
 
-def _extract_native_tokens(
+def _extract_meiva_harness_tokens(
     msg: AIMessage,
 ) -> tuple[int, int, int | None, Mapping[str, object]] | None:
     usage_meta = msg.usage_metadata
@@ -362,7 +362,7 @@ def _extract_native_tokens(
     return in_total, out_total, metered_cache, details_map
 
 
-def _native_ai_usage_row(
+def _meiva_harness_ai_usage_row(
     msg: AIMessage,
     *,
     session_id: str,
@@ -375,7 +375,7 @@ def _native_ai_usage_row(
     addl = message_addl_kwargs(msg)
     stamped = addl.get("meiva_usage")
     if is_object_dict(stamped):
-        return _from_stamped_native(
+        return _from_stamped_meiva_harness(
             stamped,
             msg=msg,
             session_id=session_id,
@@ -385,7 +385,7 @@ def _native_ai_usage_row(
             fallback_time=fallback_time,
             prices=prices,
         )
-    extracted = _extract_native_tokens(msg)
+    extracted = _extract_meiva_harness_tokens(msg)
     if extracted is None:
         return None
     in_total, out_total, metered_cache, details_map = extracted
@@ -393,7 +393,7 @@ def _native_ai_usage_row(
     ttl = default_write_ttl(prices.vendor(raw_model) if raw_model else None)
     w5m, w1h, w30m = cache_write_tokens(details_map, default_ttl=ttl)
     reasoning = extract_reasoning_tokens(msg.usage_metadata, content=msg.content)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-    call_id = _native_call_id(msg, session_id=session_id, inbox_id=inbox_id, seq=seq)
+    call_id = _meiva_harness_call_id(msg, session_id=session_id, inbox_id=inbox_id, seq=seq)
     return price_usage_row(
         call_id=call_id,
         turn_inbox_id=inbox_id,
@@ -413,7 +413,7 @@ def _native_ai_usage_row(
     )
 
 
-def _from_stamped_native(
+def _from_stamped_meiva_harness(
     stamped: dict[str, object],
     *,
     msg: AIMessage,
@@ -428,7 +428,7 @@ def _from_stamped_native(
     call_id = (
         raw_call_id
         if isinstance(raw_call_id, str) and raw_call_id
-        else _native_call_id(msg, session_id=session_id, inbox_id=inbox_id, seq=seq)
+        else _meiva_harness_call_id(msg, session_id=session_id, inbox_id=inbox_id, seq=seq)
     )
     raw_ts = stamped.get("occurred_at")
     occurred_at = (parse_utc_iso(raw_ts) if isinstance(raw_ts, str) else None) or fallback_time
@@ -486,7 +486,7 @@ def _from_stamped_native(
     )
 
 
-def _native_call_id(msg: AIMessage, *, session_id: str, inbox_id: int, seq: int) -> str:
+def _meiva_harness_call_id(msg: AIMessage, *, session_id: str, inbox_id: int, seq: int) -> str:
     if isinstance(msg.id, str) and msg.id:
         return f"meiva:{session_id}:{msg.id}"
     return f"meiva:{session_id}:{inbox_id}:{seq}"
@@ -604,10 +604,10 @@ class HostUsageLedgerService:
             )
             return ()
 
-    def _extract_native_rows(
+    def _extract_harness_rows(
         self,
         agent: UUID,
-        native_turns: Sequence[tuple[HostTurnRecord, datetime]],
+        meiva_harness_turns: Sequence[tuple[HostTurnRecord, datetime]],
         authorize: HostScopeCheck | None,
     ) -> list[HostUsageRow]:
         out: list[HostUsageRow] = []
@@ -621,10 +621,10 @@ class HostUsageLedgerService:
             fallback = (r := self.resolve_harness(agent, "meiva")) and r[2]
             try:
                 with read_transaction(database, timeout_s=self.writes.node.timeout_s) as harness:
-                    for record, fallback_time in native_turns:
+                    for record, fallback_time in meiva_harness_turns:
                         try:
                             out.extend(
-                                extract_native_turn_usage(
+                                extract_meiva_harness_turn_usage(
                                     harness,
                                     record,
                                     prices=self.prices,
@@ -634,14 +634,14 @@ class HostUsageLedgerService:
                             )
                         except (SQLiteError, ValueError) as error:
                             _log.debug(
-                                "Skipping unavailable native usage for agent %s turn %s (%s)",
+                                "Skipping unavailable Meiva Harness usage for agent %s turn %s (%s)",
                                 agent,
                                 record.inbox_id,
                                 type(error).__name__,
                             )
             except (OSError, SQLiteError) as error:
                 _log.debug(
-                    "Skipping unavailable native usage for agent %s (%s)",
+                    "Skipping unavailable Meiva Harness usage for agent %s (%s)",
                     agent,
                     type(error).__name__,
                 )
@@ -657,7 +657,7 @@ class HostUsageLedgerService:
     ) -> None:
         extracted: list[HostUsageRow] = []
         indexed_ids: list[int] = []
-        native_turns: list[tuple[HostTurnRecord, datetime]] = []
+        meiva_harness_turns: list[tuple[HostTurnRecord, datetime]] = []
         fallback_now = self.now()
         for record, raw_ts in turns:
             indexed_ids.append(record.inbox_id)
@@ -665,15 +665,15 @@ class HostUsageLedgerService:
                 continue
             fallback_time = (parse_utc_iso(raw_ts) if raw_ts is not None else None) or fallback_now
             if record.result.harness == "meiva":
-                native_turns.append((record, fallback_time))
+                meiva_harness_turns.append((record, fallback_time))
             else:
                 extracted.extend(
                     self._extract_provider_rows(
                         agent, record.result, record.inbox_id, fallback_time
                     )
                 )
-        if native_turns:
-            extracted.extend(self._extract_native_rows(agent, native_turns, authorize))
+        if meiva_harness_turns:
+            extracted.extend(self._extract_harness_rows(agent, meiva_harness_turns, authorize))
         inserted = 0
         with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
             conn,

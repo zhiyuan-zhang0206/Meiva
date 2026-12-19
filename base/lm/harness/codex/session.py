@@ -270,7 +270,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         return self._transport.pid
 
     # meiva:note
-    # An interrupt ends the turn's work, like a native agent's cancel: the commands the turn started
+    # An interrupt ends the turn's work, like a Meiva Harness agent's cancel: the commands the turn started
     # and still has running stop with it. `turn/interrupt` ends the turn but leaves the app-server's
     # `unified_exec` commands running, and the protocol has no request that stops one the model
     # started (`command/exec/terminate` answers only for a `command/exec` the client itself began,
@@ -458,7 +458,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         item = HarnessInput(key, ticket.blocks)
         # meiva:note
         # `turn/started` can beat this response and supply the interrupt target.
-        # Activity waits for the response to certify its native turn id.
+        # Activity waits for the response to certify its Meiva Harness turn id.
         # meiva:link base/lm/harness/docs/attribution.md
         self._starting = True
         try:

@@ -215,7 +215,7 @@ def test_the_harness_launch_environment_drops_ambient_and_web_credentials(
 
     from base.host.credentials import read_host_credentials
     from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
-        native_child_environment,
+        meiva_harness_child_environment,
     )
     from services.agent_runner.agent_host.invocation.provider.host_turn import (
         build_harness_environment,
@@ -241,7 +241,7 @@ def test_the_harness_launch_environment_drops_ambient_and_web_credentials(
         "ANTHROPIC_API_KEY": "ambient-model-key",
     }
     cli_env = build_harness_environment(tmp_path / "user", launch, credentials)
-    harness_env = native_child_environment(
+    harness_env = meiva_harness_child_environment(
         build_schedule_environment(cli_env, home=home, node="mini"),
         node="mini",
         timezone="UTC",
@@ -285,13 +285,13 @@ def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
     assert parser.parse_args(["--home", "/h", "--config", "/c"]).web_upstream_port is None
 
 
-def test_native_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
+def test_meiva_harness_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
     from base.clock.system_zone import zone_name as child_timezone_name
     from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
-        native_child_environment,
+        meiva_harness_child_environment,
     )
 
-    env = native_child_environment(
+    env = meiva_harness_child_environment(
         {"PATH": "/usr/bin"}, node="laptop-air", timezone=child_timezone_name("Asia/Shanghai")
     )
     assert env == {

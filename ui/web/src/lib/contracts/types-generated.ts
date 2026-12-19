@@ -837,7 +837,7 @@ export interface components {
             first_seq: string;
             last_seq: string;
         };
-        RuntimeProvenance: "native" | "provider" | "inbound" | "host" | "inherited" | "unattributed";
+        RuntimeProvenance: "meiva" | "provider" | "inbound" | "host" | "inherited" | "unattributed";
         RuntimeReasoningBody: {
             type: "reasoning";
             text: string;

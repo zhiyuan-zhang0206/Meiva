@@ -203,7 +203,7 @@ class MeivaHarnessDriver:
         except (OSError, SQLiteError) as error:
             raise ValueError("Meiva harness reply record is unavailable") from error
         if reply is None:
-            raise ValueError("Native checkpoint has no published reply")
+            raise ValueError("Meiva Harness checkpoint has no published reply")
         return reply
 
     def read_turn_messages(self, agent: UUID, result: HostTurnResult) -> list[BaseMessage]:

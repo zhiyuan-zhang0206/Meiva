@@ -1,7 +1,7 @@
 """The Meiva Harness's local stop authority.
 
 The host signals an interrupt with a frame on stdin; the harness turns it into the same
-``NativeStopAuthority`` contract the in-process loop used, and turns a stalled invocation into its
+``MeivaHarnessStopAuthority`` contract the in-process loop used, and turns a stalled invocation into its
 own local stall stop. Nothing durable lives here: the stop receipt rides the final checkpoint.
 """
 
@@ -12,12 +12,12 @@ from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
-from agent.runtime.native_contract import NativeStopAuthority
+from agent.runtime.meiva_harness_contract import MeivaHarnessStopAuthority
 from base.agents.messages.inbound import InterruptReason
 from base.clock import Clock
 from base.native_process.runtime_incarnation import StopReceipt, StopRequest
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
-from base.native_process.turn_identity import NativeTurn
+from base.native_process.turn_identity import MeivaHarnessTurn
 
 
 @dataclass(slots=True)
@@ -29,14 +29,14 @@ class LocalStopAuthority:
     clock: Clock
     _next_command_id: int = 1
     _pending: StopRequest | None = None
-    _current: NativeTurn | None = None
+    _current: MeivaHarnessTurn | None = None
     _turn: int = 0
     _interrupted: bool = False
     _receipts: list[StopReceipt] = field(default_factory=list)
 
     @property
-    def authority(self) -> NativeStopAuthority:
-        return NativeStopAuthority(self._open_turn, self._claim_stall, self._seal_unwound)
+    def authority(self) -> MeivaHarnessStopAuthority:
+        return MeivaHarnessStopAuthority(self._open_turn, self._claim_stall, self._seal_unwound)
 
     def request_interrupt(
         self, *, reason: InterruptReason = InterruptReason.USER, source: str = "user"
@@ -72,10 +72,10 @@ class LocalStopAuthority:
         self._next_command_id += 1
         return request
 
-    async def _open_turn(self, turn: int) -> NativeTurn:
+    async def _open_turn(self, turn: int) -> MeivaHarnessTurn:
         if self._current is not None and self._current.turn == turn:
             return self._current
-        native = NativeTurn(
+        current = MeivaHarnessTurn(
             self.agent_id,
             self.lease_id,
             turn,
@@ -83,11 +83,11 @@ class LocalStopAuthority:
             started_at=self.admission_at,
             generation=self.generation,
         )
-        self._current = native
+        self._current = current
         self._turn = turn
         if self._pending is not None and self._pending.turn != turn:
             self._pending = None
-        return native
+        return current
 
     async def _poll_stop(self, kind: Literal["restart"] | None) -> StopRequest | None:
         if kind is not None:

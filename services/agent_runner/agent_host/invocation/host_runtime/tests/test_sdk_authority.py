@@ -68,6 +68,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
 from .birth_fixture import capability_bridge
+from .host_fixture import register_harness_process
 
 
 class _Wake:
@@ -189,8 +190,8 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
             )
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
-            with sdk.register_native_child(
-                claim, home, caller.pid, disabled=("agents.send_message",)
+            with register_harness_process(
+                sdk, claim, home, caller.pid, disabled=("agents.send_message",)
             ):
                 assert await _request(caller, b"identity") == str(AGENT)
                 await _reject_unauthorized(caller, b"send")
@@ -252,13 +253,13 @@ async def _assert_peer_read_grants_before_bridge(
     caller: asyncio.subprocess.Process,
 ) -> None:
     for grant in ("agents", "agents.list_agents"):
-        with sdk.register_native_child(claim, home, caller.pid, disabled=(grant,)):
+        with register_harness_process(sdk, claim, home, caller.pid, disabled=(grant,)):
             await _reject_unauthorized(caller, b"list")
     for grant, action in (
         ("agents.get_status", b"status"),
         ("agents.get_last_message", b"last"),
     ):
-        with sdk.register_native_child(claim, home, caller.pid, disabled=(grant,)):
+        with register_harness_process(sdk, claim, home, caller.pid, disabled=(grant,)):
             await _reject_unauthorized(caller, action)
 
 
@@ -268,11 +269,11 @@ async def _assert_peer_read_grants_with_bridge(
     home: Path,
     caller: asyncio.subprocess.Process,
 ) -> None:
-    with sdk.register_native_child(claim, home, caller.pid, disabled=("agents.get_status",)):
+    with register_harness_process(sdk, claim, home, caller.pid, disabled=("agents.get_status",)):
         await _reject_unauthorized(caller, b"status")
         assert await _request(caller, b"last") == "None"
     disabled = ("agents.get_last_message", "agents.interrupt")
-    with sdk.register_native_child(claim, home, caller.pid, disabled=disabled):
+    with register_harness_process(sdk, claim, home, caller.pid, disabled=disabled):
         assert await _request(caller, b"status") == "running"
         await _reject_unauthorized(caller, b"last")
         await _reject_unauthorized(caller, b"interrupt")
@@ -723,7 +724,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
             sdk.register_external_bridge(bridge)
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
-            with sdk.register_native_child(claim, home, caller.pid, disabled=("ui.set_steps",)):
+            with register_harness_process(sdk, claim, home, caller.pid, disabled=("ui.set_steps",)):
                 await _reject_unauthorized(caller, b"set_steps")
             enabled = sdk.tools(claim, configs)
             assert enabled.may_set_steps

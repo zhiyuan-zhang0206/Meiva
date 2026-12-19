@@ -64,7 +64,7 @@ from agent.execution.agent_traceback import format_full_traceback
 from agent.execution.protocol import ResultPayload
 from agent.graph._attach_drain import build_attach_message
 from agent.graph._attach_merge import merge_attachments
-from agent.graph._shared import require_native_harness
+from agent.graph._shared import require_meiva_harness
 from agent.graph.exec._notes import merge_exec_notes
 from agent.graph.interrupt import interrupt_halt, subscribe_interrupt
 from agent.graph.node_log import StallConfig, node_lifecycle
@@ -79,8 +79,8 @@ from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices, child_settings
 from base.log import logger
-from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL
-from base.native_process.turn_identity import NativeTurn
+from base.native_process.runtime_incarnation import MEIVA_HARNESS_CHECKPOINT_CHANNEL
+from base.native_process.turn_identity import MeivaHarnessTurn
 
 from ._crop import CropLimits
 from ._dispatch import CrashFacts, DispatchKind, DispatchPlan, plan_dispatch
@@ -123,14 +123,14 @@ async def exec_node(
     process: ExecProcess,
 ) -> Command[ExecGoto]:
     """Run agent-written code in one disposable child process. See module docstring."""
-    require_native_harness(runtime.context.harness)
+    require_meiva_harness(runtime.context.harness)
     async with node_lifecycle(
         "exec",
         messages=state.messages,
         agent_id=agent_id_from_config(config),
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        native_turn=runtime.context.meiva_harness_turn,
+        meiva_harness_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):
         return await exec_node_impl(state, runtime, config, process=process)
@@ -282,7 +282,7 @@ async def run_agent_code(
                 code,
                 ctx,
                 cancel_event,
-                state=state.model_dump(exclude={NATIVE_CHECKPOINT_CHANNEL}),
+                state=state.model_dump(exclude={MEIVA_HARNESS_CHECKPOINT_CHANNEL}),
                 settings=settings,
                 execution_identity=execution_identity,
             ),
@@ -311,7 +311,7 @@ async def run_agent_code(
     return result, plugin_state_update, exec_ms, attachments, sdk_calls
 
 
-async def _remember_self_stop(turn: NativeTurn, kind: ExecLifecycleKind) -> None:
+async def _remember_self_stop(turn: MeivaHarnessTurn, kind: ExecLifecycleKind) -> None:
     if kind == ExecLifecycleKind.SYSTEM_HALT or turn.first_stop is not None:
         return
     request = await turn.poll_stop("restart")

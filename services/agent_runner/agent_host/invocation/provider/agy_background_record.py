@@ -62,7 +62,7 @@ def prove_agy_background_reply(
         or start < 0
     ):
         raise AgyHostRecordError("Antigravity has no attributed background notice")
-    _verify_native_completion(session_id, started, completed)
+    _verify_provider_completion(session_id, started, completed)
     span = read_agy_record_span(
         agy_host_record_path(home, session_id), start, reply, include_last=True
     )
@@ -79,7 +79,7 @@ def prove_agy_background_reply(
     )
 
 
-def _verify_native_completion(
+def _verify_provider_completion(
     session_id: str, started: TurnStarted, completed: TurnCompleted
 ) -> None:
     if (

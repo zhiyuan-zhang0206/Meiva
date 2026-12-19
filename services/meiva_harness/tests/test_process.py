@@ -13,7 +13,7 @@ from sqlite3 import Error as SQLiteError
 
 import pytest
 
-from agent.runtime.native.sqlite_checkpoint import read_native_checkpoint
+from agent.runtime.meiva_harness.sqlite_checkpoint import read_meiva_harness_checkpoint
 from base.agents.incarnation.host_capability_wire import (
     MemoryHit,
     MemorySearchRead,
@@ -27,7 +27,7 @@ from base.host.credentials import read_credentials_file
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.runtime_incarnation import (
-    NATIVE_CHECKPOINT_METADATA,
+    MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
 )
 from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec
@@ -279,9 +279,9 @@ async def _write_frame(process: asyncio.subprocess.Process, frame: object) -> No
 
 def _seal(spec: HarnessLaunchSpec) -> CheckpointSeal:
     with read_transaction(spec.database, timeout_s=2) as conn:
-        checkpoint = read_native_checkpoint(conn, thread_id=str(THREAD))
+        checkpoint = read_meiva_harness_checkpoint(conn, thread_id=str(THREAD))
     assert checkpoint is not None
-    raw = checkpoint.metadata.get(NATIVE_CHECKPOINT_METADATA)
+    raw = checkpoint.metadata.get(MEIVA_HARNESS_CHECKPOINT_METADATA)
     return CheckpointSeal.model_validate(raw)
 
 

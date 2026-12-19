@@ -96,7 +96,7 @@ async def test_claim_fork_kind_appends_identity_marker_and_continues():
     identity marker: contains the fork source from source (agent:M) + new agent's own id (N) +
     'inherited' wording + goto BEFORE_LLM. Simulates forked checkpoint: messages non-empty
     (inherited history from source agent), so no SystemMessage injection; marker appended at
-    the end, then the host's identity note the Native host prompt renders (fork_notes
+    the end, then the host's identity note the Meiva Harness host prompt renders (fork_notes
     membership is pinned in test_fork_notes.py, an earlier issue)."""
     tid = _TID
     rows: list[ClaimedInbound] = []
@@ -168,7 +168,7 @@ async def test_claim_fork_preserves_the_inherited_prefix():
     assert [m.content for m in merged[: len(inherited)]] == [m.content for m in inherited]
     tail = merged[len(inherited) :]
     # The plugin's `on_fork` notes come right behind the marker; the host's own identity note,
-    # which the Native host prompt renders, closes the tail.
+    # which the Meiva Harness host prompt renders, closes the tail.
     assert [m.additional_kwargs.get("meiva_note_tag") for m in tail] == [
         "lifecycle_fork",
         "agent_memory",

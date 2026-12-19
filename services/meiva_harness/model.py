@@ -60,13 +60,13 @@ def bind_harness_model(
     alias = _model_key_alias(spec.model, catalog)
     if alias is None:
         raise HarnessModelUnavailableError(
-            f"native model {spec.model} is not in the configured catalog"
+            f"Meiva Harness model {spec.model} is not in the configured catalog"
         )
     try:
         delivered = read_spec_credentials(spec).delivered()
     except (OSError, ValueError) as error:
         raise HarnessModelUnavailableError(
-            f"native model profile {spec.model} is unavailable ({type(error).__name__})"
+            f"Meiva Harness model profile {spec.model} is unavailable ({type(error).__name__})"
         ) from error
     key = delivered.get(alias)
     if not key:
@@ -85,7 +85,7 @@ def bind_harness_model(
         )
     except (OSError, ValueError) as error:
         raise HarnessModelUnavailableError(
-            f"native model profile {spec.model} is unavailable ({type(error).__name__})"
+            f"Meiva Harness model profile {spec.model} is unavailable ({type(error).__name__})"
         ) from error
     return BoundModel(llm, keys)
 

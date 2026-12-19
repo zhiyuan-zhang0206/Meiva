@@ -3,7 +3,7 @@
 #
 # Pure unit over the message builder (no DB / no graph run). Verifies a plain
 # chat inbound still becomes an envelope-wrapped string HumanMessage, a delivered
-# image upload is inlined from its workspace copy as a native base64 block, and a
+# image upload is inlined from its workspace copy as a provider base64 block, and a
 # historical `image_url` reference or a missing image degrades to a text note
 # instead of crashing.
 # The text is delivered as it is: nothing scans or marks it.

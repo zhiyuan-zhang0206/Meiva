@@ -51,7 +51,7 @@ def test_claim_will_idle_shares_the_impl_and_wrapper_contract() -> None:
     assert claim_will_idle(halted)
 
 
-def test_a_native_fork_marker_names_no_directory() -> None:
+def test_a_meiva_harness_fork_marker_names_no_directory() -> None:
     text = fork_marker_text("[t] ", "agent:7", 9, None)
     assert text.startswith("[t] You have been forked from agent:7. ")
     assert text.endswith("Continue as agent 9.")

@@ -80,16 +80,16 @@ def __getattr__(name: str) -> object:
 
 
 # meiva:note
-# Refuse `action` when the harness the bound context names is not the native one ("meiva" when
-# none is bound). The decision is `identity_plan.native_harness_refusal`.
-def _assert_native_self_action(action: str) -> None:
+# Refuse `action` when the harness the bound context names is not the Meiva Harness ("meiva" when
+# none is bound). The decision is `identity_plan.meiva_harness_refusal`.
+def _assert_meiva_harness_self_action(action: str) -> None:
     from meiva.sdk_surface import sdk_disable
-    from meiva.sdk_surface.pure.caller.identity_plan import native_harness_refusal
+    from meiva.sdk_surface.pure.caller.identity_plan import meiva_harness_refusal
 
     ctx = process_context.ambient_context()
     if ctx is None:
         sdk_disable.raise_load_failure()
-    refused = native_harness_refusal("meiva" if ctx is None else ctx.harness.value, action)
+    refused = meiva_harness_refusal("meiva" if ctx is None else ctx.harness.value, action)
     if refused is not None:
         raise RuntimeError(refused)
 
@@ -126,7 +126,7 @@ def attach(path: str | Path, *, label: str | None = None) -> None:
     the allowed set. Attach at most 8 files and 48 MiB per turn, with a 20 MiB
     limit per file. Raises an error outside an agent turn.
     """
-    _assert_native_self_action("attach")
+    _assert_meiva_harness_self_action("attach")
     context = process_context.current_context()
     attachment_transport.register(
         path,
@@ -157,7 +157,7 @@ def compact(summary: str) -> NoReturn:
     summary = coerce_str(summary, "summary")
     from meiva.sdk_surface import agent_identity
 
-    _assert_native_self_action("compact")
+    _assert_meiva_harness_self_action("compact")
     agent_identity.assert_self_action("compact")
     from base import telemetry
     from base.api_contracts.caller_identity import caller_payload

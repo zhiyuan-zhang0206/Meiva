@@ -18,7 +18,7 @@ from ..config import AgentConfig, HostConfig
 
 
 @dataclass(slots=True)
-class NativeFallbacks:
+class MeivaHarnessFallbacks:
     build: Callable[[AgentConfig], MeivaHarnessConfig | None]
     configs: dict[UUID, MeivaHarnessConfig] = field(default_factory=dict[UUID, MeivaHarnessConfig])
 
@@ -50,5 +50,5 @@ class HostProcess:
     system_timezone: str | tzinfo | None = None
     credentials: HostCredentials = NO_CREDENTIALS
     embedding_locator: EmbeddingLocator | None = None
-    native_fallbacks: NativeFallbacks | None = None
+    meiva_harness_fallbacks: MeivaHarnessFallbacks | None = None
     supervisor: ProcessSupervisor = field(kw_only=True)

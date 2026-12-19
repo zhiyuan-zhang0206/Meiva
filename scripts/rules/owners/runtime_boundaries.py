@@ -64,14 +64,12 @@ def _direct_usage(fact: Fact) -> bool:
 
 def _execution_boundary(fact: Fact) -> str | None:
     if fact.src.startswith("agent/graph/") and fact.dst.startswith(_EXTERNAL):
-        return "keep the native graph independent of external harness execution"
+        return "keep the Meiva Harness graph independent of external harness execution"
     if fact.src.startswith(_EXTERNAL_EXECUTION) and (
-        fact.dst.startswith(("agent/graph/", "agent/runtime/native/"))
+        fact.dst.startswith(("agent/graph/", "agent/runtime/meiva_harness/"))
         or fact.dst in {"agent/state.py", "agent/checkpoint.py"}
     ):
-        return (
-            "keep external runtime, shared control and preparation independent of the native graph"
-        )
+        return "keep external runtime, shared control and preparation independent of the Meiva Harness graph"
     return None
 
 

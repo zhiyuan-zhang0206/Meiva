@@ -102,7 +102,7 @@ def _entry(config: HostConfig, base: AgentConfig, harness: Harness) -> AgentConf
             **base.model_dump(),
             "harness": harness,
             "codex_workspace_tools": False,
-            "native": None,
+            "meiva_harness": None,
             "external_handoff": None,
             "reasoning_effort": None,
         }
@@ -189,8 +189,8 @@ class RuntimeStore:
                     **base.model_dump(),
                     **updates,
                     "harness": harness,
-                    "native": base.native or base.native_fallback,
-                    "native_fallback": None,
+                    "meiva_harness": base.meiva_harness or base.meiva_harness_fallback,
+                    "meiva_harness_fallback": None,
                     "external_handoff": None,
                     "codex_workspace_tools": False,
                 }
@@ -297,7 +297,7 @@ class RuntimeHarnesses:
         self.store, self.initial, self.settings = store, initial, settings
         self.make_settings, self.make_adapter = make_settings, make_adapter
         self.tasks = tasks
-        self.prepare_native: Callable[[AgentConfig], bool] | None = None
+        self.prepare_meiva_harness: Callable[[AgentConfig], bool] | None = None
         self.clock = clock
         self.turns: HostTurnExecutor | None = None
         self.projection = runtime_projection(
@@ -649,11 +649,11 @@ class RuntimeHarnesses:
             if pin is None:
                 pin = StoredRuntimePin(harness=target, model=base.model)
             profile = self.store.effective(agent, pin)
-            if self.prepare_native is None or not await asyncio.to_thread(
-                self.prepare_native, profile
+            if self.prepare_meiva_harness is None or not await asyncio.to_thread(
+                self.prepare_meiva_harness, profile
             ):
-                raise ValueError("Meiva requires a configured native model")
-            return await self._swap_native(agent, pin, roster, workers, letter=request.message)
+                raise ValueError("Meiva Harness requires a configured model")
+            return await self._swap_built_in(agent, pin, roster, workers, letter=request.message)
         profile = await self._swap(agent, pin, letter=request.message)
         return self._publish(agent, profile, roster, workers)
 
@@ -693,7 +693,7 @@ class RuntimeHarnesses:
         )
         try:
             if is_built_in(target.harness):
-                _ = await self._swap_native(agent, pin, roster, workers)
+                _ = await self._swap_built_in(agent, pin, roster, workers)
                 return True
             profile = await self._swap(agent, pin)
         except RuntimeConflictError:
@@ -706,7 +706,7 @@ class RuntimeHarnesses:
         _ = self._publish(agent, profile, roster, workers)
         return True
 
-    async def _swap_native(
+    async def _swap_built_in(
         self,
         agent: UUID,
         pin: StoredRuntimePin,

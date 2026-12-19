@@ -32,7 +32,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
-    NativeConfig,
+    MeivaHarnessProfile,
     RouteConfig,
     read_config,
 )
@@ -72,7 +72,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
     account = tmp_path.resolve()
     request, agent = birth_fixture(account)
     original = read_config(request.config, home=request.home)
-    native = NativeConfig(thread_id=42, delivery="prefix")
+    profile = MeivaHarnessProfile(thread_id=42, delivery="prefix")
     config = HostConfig.model_validate(
         {
             **original.model_dump(),
@@ -81,7 +81,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
                     **agent.model_dump(),
                     "harness": Harness.MEIVA,
                     "model": "gpt-5.4",
-                    "native": native,
+                    "meiva_harness": profile,
                 }
             ],
         }
@@ -222,14 +222,14 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
     )
 
 
-def test_native_config_has_no_per_agent_credential_source(tmp_path: Path) -> None:
-    assert NativeConfig(thread_id=42, delivery="prefix").thread_id == 42
+def test_meiva_harness_profile_has_no_per_agent_credential_source(tmp_path: Path) -> None:
+    assert MeivaHarnessProfile(thread_id=42, delivery="prefix").thread_id == 42
     with pytest.raises(ValidationError):
-        _ = NativeConfig.model_validate(
+        _ = MeivaHarnessProfile.model_validate(
             {"thread_id": 42, "delivery": "prefix", "key_file": str(tmp_path / "key")}
         )
     with pytest.raises(ValidationError):
-        _ = NativeConfig.model_validate(
+        _ = MeivaHarnessProfile.model_validate(
             {"thread_id": 42, "delivery": "prefix", "model_credentials_from_runner": True}
         )
 

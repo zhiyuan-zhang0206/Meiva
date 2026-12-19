@@ -64,12 +64,12 @@ from base.host.boundary.untyped import object_mapping
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from base.native_process.turn_identity import HostedTurnResources, NativeTurn
+from base.native_process.turn_identity import HostedTurnResources, MeivaHarnessTurn
 
 __all__ = [
     "HostedContext",
     "MeivaContext",
-    "NativeHostPrompt",
+    "MeivaHarnessHostPrompt",
     "agent_id_from_config",
 ]
 
@@ -121,7 +121,7 @@ def _printed_value(value: object) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class NativeHostPrompt:
+class MeivaHarnessHostPrompt:
     workspace: Path
     label: str | None
     open_questions: Callable[[], Awaitable[Sequence[OpenQuestion]]]
@@ -130,7 +130,7 @@ class NativeHostPrompt:
 
     def __post_init__(self) -> None:
         if not self.workspace.is_absolute():
-            raise ValueError("Native host prompt requires an absolute workspace")
+            raise ValueError("Meiva Harness host prompt requires an absolute workspace")
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +162,7 @@ class MeivaContext:
     """Provider facts built and retained by this run's process composition root."""
 
     usage_receipts: ScheduledUsageReceipt | None = None
-    seal_native_usage: bool = False
+    seal_meiva_harness_usage: bool = False
     stage_external_usage: Callable[[ExternalUsageTurn], Awaitable[ExternalUsageStage]] | None = None
 
     # meiva:note
@@ -171,8 +171,10 @@ class MeivaContext:
     provider_keys: ProviderKeys | None = None
 
     @property
-    def meiva_harness_turn(self) -> NativeTurn | None:
-        return self.hosted_resources.native_turn if self.hosted_resources is not None else None
+    def meiva_harness_turn(self) -> MeivaHarnessTurn | None:
+        return (
+            self.hosted_resources.meiva_harness_turn if self.hosted_resources is not None else None
+        )
 
     clock_factory: Callable[[], Clock] | None = None
     """Build the current clock from this process owner's configuration at each use."""
@@ -298,24 +300,24 @@ class MeivaContext:
     original_incarnation: RuntimeIncarnation | None = None
     """The exact admission this run received; never refreshed from a replacement row."""
 
-    claim_native_inbox: Callable[[], Awaitable[list[ClaimedInbound]]] | None = None
-    native_host_prompt: NativeHostPrompt | None = None
+    claim_meiva_harness_inbox: Callable[[], Awaitable[list[ClaimedInbound]]] | None = None
+    meiva_harness_host_prompt: MeivaHarnessHostPrompt | None = None
     hosted_context: HostedContext | None = None
 
     def builds_standing_context(self) -> bool:
-        if self.native_host_prompt is None:
-            if self.claim_native_inbox is not None:
-                raise RuntimeError("Native host graph requires standing context")
+        if self.meiva_harness_host_prompt is None:
+            if self.claim_meiva_harness_inbox is not None:
+                raise RuntimeError("Meiva Harness host graph requires standing context")
             return False
-        if self.claim_native_inbox is None:
-            raise RuntimeError("Native host standing context requires an inbox")
+        if self.claim_meiva_harness_inbox is None:
+            raise RuntimeError("Meiva Harness host standing context requires an inbox")
         return True
 
     def agent_workspace(self, agent_id: int) -> Path:
-        prompt = self.native_host_prompt
+        prompt = self.meiva_harness_host_prompt
         if prompt is not None:
             if self.require_identity().agent_id != agent_id:
-                raise ValueError("Native host workspace belongs to a different agent")
+                raise ValueError("Meiva Harness host workspace belongs to a different agent")
             return prompt.workspace
         if self.hosted_context is not None and self.require_identity().agent_id == agent_id:
             return self.hosted_context.workspace
@@ -327,7 +329,7 @@ class MeivaContext:
     """The actual turn's domains and late completions, shared by copied contexts."""
 
     def require_original_incarnation(self, agent_id: int) -> RuntimeIncarnation:
-        """Require an explicit original admission for an owned native operation."""
+        """Require an explicit original admission for an owned Meiva Harness operation."""
         if self.original_incarnation is None:
             raise RuntimeError("this MeivaContext carries no original RuntimeIncarnation")
         return self.original_incarnation.require_agent(agent_id)
@@ -336,7 +338,7 @@ class MeivaContext:
     # Which turn engine this run executes on. A context that names none runs the built-in
     # loop: the eval driver, the exec child and every test build one without saying so, and
     # the built-in loop is what they run. `AgentHost` routes on this value (`drive_external` vs
-    # the native LangGraph graph), and a harness switch drops the old runtime before the new
+    # the Meiva Harness LangGraph graph), and a harness switch drops the old runtime before the new
     # one starts, so one row never runs two engines.
     # meiva:link base/agents/docs/harness/harness.md
     harness: Harness = Harness.MEIVA
