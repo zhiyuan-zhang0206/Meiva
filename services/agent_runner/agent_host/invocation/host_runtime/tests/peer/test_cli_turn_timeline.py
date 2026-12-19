@@ -14,7 +14,7 @@ from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPri
 from base.agents.to_user.delivery.sqlite_store import latest_publication_id
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.cluster.authority.peer_contract.tests.signing import AGENT
+from base.cluster.authority.peer_contract.tests.ids import AGENT
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -79,7 +79,7 @@ async def _host(tmp_path: Path) -> tuple[HostLocalWrites, HostTurnExecutor, Loca
 async def _page(routes: LocalRoutes, limit: int = 2, **query: JsonValue) -> dict[str, JsonValue]:
     body = json.dumps({"agent": str(AGENT), "limit": limit, **query})
     status, raw, _ = await routes.apply_operator(
-        "timeline", AGENT, body.encode(), lambda _trust, _state: None
+        "timeline", AGENT, body.encode(), lambda _state: None
     )
     assert status == 200
     return _OBJECT.validate_json(raw)
@@ -211,7 +211,7 @@ async def test_a_cli_turn_is_unread_and_the_last_message(tmp_path: Path) -> None
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         view = read_chat_view(conn, born_displayed=True)
     assert view.unread and view.seen_id == seen
-    latest = await turns.read_latest_reply(AGENT, authorize=lambda _trust, _state: None)
+    latest = await turns.read_latest_reply(AGENT, authorize=lambda _state: None)
     assert latest == "answer later"
 
 

@@ -3,8 +3,9 @@
 The standalone host-local host runs Claude Code, Codex and Antigravity from
 explicit node configuration. It takes the same per-home `run/agent_host.lock`
 as the existing agent host. It
-uses the node's signed membership log and each local Agent's SQLite authority.
-It opens its own listeners and needs no external database or cache service.
+uses the node's shared cluster bearer token and each local Agent's SQLite
+authority. It opens its own listeners and needs no external database or cache
+service.
 State lives in SQLite WAL files. Use Python 3.12 with the [SQLite writer](../../../../../base/db/sqlite/write.py)'s
 minimum linked SQLite version.
 
@@ -16,24 +17,17 @@ from at least 32 random bytes. Restrict its mode to `0600`. Use a provider confi
 directory provisioned for this node and the intended workspace.
 
 Configure the node in `<node-home>/host.json`. The following fields are the minimal
-shape for a fresh single-node Agent. Replace every placeholder with evidence or
-paths for the node being enrolled.
+shape for a fresh single-node Agent. Replace every placeholder with paths for the
+node being configured.
 
 ```json
 {
   "node": "preview-a",
   "cluster": "preview-cluster",
-  "operator_key": "<32-byte operator public key as lowercase hex>",
-  "genesis_digest": "<SHA-256 of the signed genesis payload as lowercase hex>",
-  "membership": [
-    {"payload": "<canonical membership JSON as a string>", "signature": "<64-byte signature as lowercase hex>"}
-  ],
   "agents": [
     {
       "agent": "<Agent UUIDv7>",
-      "placement": [
-        {"payload": "<canonical placement JSON as a string>", "signature": "<64-byte signature as lowercase hex>"}
-      ],
+      "host_node": "preview-a",
       "workspace": "/absolute/node-home/workspace",
       "activate": true
     }
@@ -44,24 +38,20 @@ paths for the node being enrolled.
 }
 ```
 
-Use the [peer authority contract](../../../../../base/cluster/docs/peer-contract.md)
-to produce `MembershipDocument.signing_bytes()` and
-`PlacementLink.signing_bytes()`. Encode the exact bytes as UTF-8 strings in
-`payload`. Supply membership revisions in order from genesis and each placement
-chain from generation zero. Keep the operator private key outside the runner.
+A peer-enabled node also has `peer` with `port`, `cluster_token_file` and
+`endpoints`; known hosts are `{node} ∪ peer.endpoints`. See the
+[peer contract](../../../../../base/cluster/docs/peer-contract.md).
 
 This full file is the initial input of the [host Agent registry](host-registry.md).
-The first host start imports `agents`, `routes`, `membership`, `legacy_aliases` and
-the peer grants into `state/host.db`, which is their source of truth from then on.
+The first host start imports `agents`, `routes`, `agent_numbering` and
+`legacy_aliases` into `state/host.db`, which is their source of truth from then on.
 The registry document describes how the roster keys leave `host.json` and what
 an older release put back by hand keeps.
 
-`activate: true` explicitly makes a signed generation-zero local Agent
-eligible to run. An imported generation starts inactive until the operator has
-reconciled the cut and fenced the legacy writer. A later generation must first
-be activated by the transfer protocol. Restarts reuse the committed chain,
-reject stale membership, reconcile previously running turns, and scan durable
-inbox entries. A provider turn whose outcome remains unknown is held for
+`activate: true` explicitly makes a configured local Agent eligible to run. An
+imported migration starts inactive until the operator has reconciled the cut and
+fenced the legacy writer. Restarts reconcile previously running turns, and scan
+durable inbox entries. A provider turn whose outcome remains unknown is held for
 reconciliation. Newly accepted inbox items stay visible in the timeline.
 
 An Agent defaults to `harness: "claude_code"` and uses the node's `claude`
@@ -160,11 +150,10 @@ Resolve a quarantined turn with `/host-local/reconcile` ("retry parse and adopt
 the reply") or `/host-local/settle` (`meiva agents settle`, "confirm interrupted
 and unlock"), which also covers Native turns. Like
 `/host-local/agents/runtime` (`meiva agents configure`), both are operator actions any
-enrolled host accepts and serves where the Agent runs (`CurrentPlacement`). Both name the turn by
-Agent and inbox id only and act on the Agent's quarantined turn whatever placement
-claimed it, so a quarantined turn always has an exit (an Antigravity proof is the one
-exception, its interruption ledger being signed for the current placement; settle
-covers it). `cancel` also names the turn by Agent and inbox id only.
+enrolled host accepts and serves where the Agent runs. Both name the turn by
+Agent and inbox id only and act on the Agent's quarantined turn regardless of which
+host wrote it, so a quarantined turn always has an exit (an Antigravity proof is the
+one exception, its interruption ledger naming the current host; settle covers it). `cancel` also names the turn by Agent and inbox id only.
 
 ### Per-Agent runtime policy
 
@@ -187,7 +176,7 @@ projection.
 `harness_skip_permissions` is an optional boolean on the host node config,
 defaulting to `false`. Setting it activates the corresponding provider
 permission profile for normal starts, resumes, and resident sessions of every
-external Agent on the node. Established host SDK grants, placement, and
+external Agent on the node. Established host SDK grants, registry host, and
 publication rules still apply. Native execution keeps its own policy.
 
 Per-Agent settings an older release stored (`sdk_disable`, `eval_isolation`,
@@ -220,11 +209,10 @@ profiles continue to start.
 
 ### Native prefix profile
 
-For a new Agent with a signed local `BIRTH` and an existing workspace, select
-`harness: "meiva"`, a registered chat model in `model`, and this additional entry.
-An existing identity may start with an empty live database under its verified
-local placement. An original placement requires the configured legacy Agent alias
-to match `thread_id`. Keep frozen checkpoint and inbox archives outside the
+For a new Agent with an existing workspace, select `harness: "meiva"`, a registered
+chat model in `model`, and this additional entry. An existing identity may start
+with an empty live database under its local `host_node`. An original import
+requires the configured legacy Agent alias to match `thread_id`. Keep frozen checkpoint and inbox archives outside the
 runtime directory.
 
 ```json
@@ -260,14 +248,14 @@ open questions, heartbeat, and central usage accounting
 require separate host-local implementations. The profile disables SDK
 modules that depend on cluster or legacy workspace authority.
 
-For an imported Agent, configure its signed local `ORIGIN`, the original
+For an imported Agent, configure its local `host_node`, the original
 numeric thread, and `migration_receipt_sha256`. The pinned migration receipt
 must include `native_resume.checkpoint_id`, `native_resume.head_sha256`,
 `native_resume.source_inventory_sha256`, and
 `native_resume.absence_keys_sha256`. Prepare these from the frozen import
 and its reviewed [checkpoint evidence](../../../../docs/agent_runner_side/checkpoint-writes.md).
-The Node checks the receipt against its committed placement, scope and
-original alias. The first turn requires the exact latest strict checkpoint,
+The Node checks the receipt against its pinned SHA-256, Agent UUID, owner and
+scope and its original alias. The first turn requires the exact latest strict checkpoint,
 an idle graph with no pending writes, and an empty executable frontier.
 After the first local turn, cold startup also checks its committed Native
 checkpoint evidence.
@@ -323,35 +311,31 @@ runner authorization blocks the managed startup.
 
 ## Creating a new local Agent
 
-A signed node configuration may begin with an empty `agents` list. Install
-the current operator-signed membership and the enrolled node private key first.
-While the host process is stopped, allocate an Agent using an existing workspace
-parent directory outside the node's authority and run directories.
+A node configuration may begin with an empty `agents` list. While the host
+process is stopped, allocate an Agent using an existing workspace parent
+directory outside the node's authority and run directories.
 
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.host_runtime.birth \
   --home "$NODE_HOME" --config "$NODE_HOME/host.json" \
-  --node-key-file "$NODE_HOME/node-key" --workspace-root "$WORKSPACE_ROOT" \
+  --workspace-root "$WORKSPACE_ROOT" \
   --operation-key first-new-agent
 ```
 
-The command acquires the node's instance lock, verifies the private key against
-the current signed local membership, allocates a UUIDv7 and creates a fresh child
-workspace. It records the signed generation-zero `BIRTH` as a row of the
+The command acquires the node's instance lock, allocates a UUIDv7 and creates a
+fresh child workspace. It records the new Agent as a row of the
 [host Agent registry](host-registry.md) in `state/host.db` and leaves `host.json`
-unchanged. The next startup verifies the proof and activates the new Agent.
-The node private key stays in its protected file. Its public key is already in
-the operator-pinned roster.
+unchanged. The next startup activates the new Agent.
 
 Keep the same operation key and arguments if a creation is interrupted. The
 durable reservation in `state/host.db` owns the allocated UUID and binds the
 fresh workspace to the registry row. An interruption during directory allocation can leave an
 empty, unconfigured directory. The command prints the committed workspace and a
-signed `route` object. An operator can add that object to the `routes` array
-on another enrolled node and restart it to list the new Agent in that node's
-configured collaboration roster. Message delivery does not need the route:
-peers find the Agent through the peer directory.
+`route` object (`agent`, `host_node`). An operator can add that object to the
+`routes` array on another node and restart it to list the new Agent in that
+node's configured collaboration roster. Message delivery does not need the
+route: peers find the Agent through the peer directory.
 
 ## Local API
 
@@ -371,17 +355,17 @@ The Node gateway uses this token on its internal requests.
 | `/host-local/label` | `agent`, `label` (`""` clears it) | The label the Agent now shows, stored by the host that runs it |
 
 The roster is a best-effort discovery view. Agents without a readable local
-placement are omitted. A roster read keeps each Agent's row until that database or its WAL
+host are omitted. A roster read keeps each Agent's row until that database or its WAL
 changes on disk (`RosterCache` in `host_local.py`), so a host with thousands of finished workers answers `ls`
 and the live roster from file stats rather than opening every database per request. The host
-fills these caches in the background right after it starts. Each returned placement reflects the committed state of
+fills these caches in the background right after it starts. Each returned host reflects the committed state of
 that Agent when read, and operator commands resolve current custody independently.
 An Agent's number resolves on every operator route for the same set of Agents,
 so a hidden Codex worker answers to its number as it does to its UUID.
 
-The live Chat roster expands subagent activity with one signed membership
+The live Chat roster expands subagent activity with one known-host registry
 snapshot per local batch. Each child contributes activity from its own committed
-read snapshot only while its placement is writable on that host. A missing or
+read snapshot only while its registry host is writable on that host. A missing or
 unreadable child leaves the other rows available.
 
 Hidden workers (`display_to_user` false) are not live roster rows of their own:
@@ -401,7 +385,7 @@ For an offline import, place its reviewed reconciled receipt at
 \`state/agents/<agent>/migration-receipt.json\` within the Node home. Use a private
 regular file owned by the service account and pin its SHA-256 as
 \`migration_receipt_sha256\` in the local Agent configuration. The history reader
-checks the receipt against the Agent's committed import and signed placement.
+checks the receipt against its pinned SHA-256, Agent UUID, owner and scope.
 Keep the receipt and pin with the Agent when provisioning the next host.
 
 The local \`/host-local/history\` POST accepts \`agent\`, an optional decimal
@@ -453,7 +437,7 @@ prints the key for `--new-operation` before submitting. Retry with the same key
 and content via `--client-message-id`.
 
 New operator chats require `node-send-v2:<uuid4>`. A committed operation keeps
-its original key and receipt across placement changes. Peer Agent operations
+its original key and receipt across host changes. Peer Agent operations
 keep their existing identities and authority checks.
 
 
@@ -465,7 +449,7 @@ file's SHA-256 as `migration_references_sha256` in the Agent configuration.
 Create this sidecar from the same frozen cut by matching each publication to
 its visible reply in the original active stream, its provider binding, and the
 original file containing the sealed locator. Keep references whose binding
-belongs to the frozen Agent's host and placement revision.
+belongs to the frozen Agent's host and pinned import.
 
 The sidecar contains version `1`, the `agent_uuid`, the
 `migration_receipt_sha256`, and the frozen Agent placement row's
@@ -477,12 +461,12 @@ coordinates match the imported evidence. The caller continues to supply only
 the Agent identity and decimal publication cursor.
 
 This optional resolver opens only the configured local records for the original
-committed placement. It verifies the sealed span and matching reply, applies
+committed import. It verifies the sealed span and matching reply, applies
 the original publication's visibility mode, and bounds the bytes read by the
 page. Missing, moved, invalid, or over-budget evidence leaves that reference's
 body unavailable while preserving the publication ID, timestamp and seen flag.
-The existing inline history remains readable. Provider file checks and
-placement do not require a provider login or a legacy gateway connection.
+The existing inline history remains readable. Provider file checks do not
+require a provider login or a legacy gateway connection.
 
 For an execution-blocked import, keep the original migration receipt and its
 `inactive_blocked` status. Configure `activate: false`, the existing migration
@@ -493,8 +477,8 @@ inactive, local generation-zero `ORIGIN`. This follows the same authenticated
 Node history API. The archive appears outside the execution roster.
 
 The separate version-1 receipt contains `agent_uuid`, `alias`, `owner`,
-`scope_sha256`, `origin_sha256`, `migration_receipt_sha256`, and
-`publication_facts`. The latter maps canonical decimal publication IDs to
+`scope_sha256`, `migration_receipt_sha256`, and `publication_facts`; it does not
+carry `origin_sha256`. The latter maps canonical decimal publication IDs to
 the frozen source-row SHA-256. Review the complete map against the frozen
 source, including an explicitly proven empty map. A protected provider
 reference still needs the ordinary pinned `migration-references.json` and
@@ -561,7 +545,7 @@ The managed Codex profile explicitly delivers the SDK launcher, interpreter and
 socket path to command tools. A restricted profile grants the required Python
 runtime reads and the socket directory. Its limited network proxy allows the
 specific SDK socket. The host checks the kernel caller, its registered process
-and placement for each invocation.
+and current registry host for each invocation.
 See the [managed shell policy](../../../../../base/lm/harness/codex/docs/execution-policy.md#managed-profiles-and-explicit-full-access).
 
 ### Agent collaboration
@@ -577,7 +561,7 @@ The host combines its provider roster with the current cluster summaries.
 Configured and managed rows take precedence over summaries, and the first
 summary in database order wins among summaries for the same UUID. Each row
 exposes `uuid`, `alias`, and `label`. This view uses the `agents.list_agents`
-SDK grant and checks the registered process and current placement both before
+SDK grant and checks the registered process and current registry host both before
 and after collection. Schedule processes are refused.
 An attached Antigravity home publishes summary metadata only, with no status
 in `local_agent_summary` or its `agent_summary` sync event.
@@ -589,7 +573,7 @@ boundary. A truncated page ending at a null alias has no continuation.
 `total` in the wire reply counts rows after filtering and applying the cursor,
 before applying the limit.
 
-Point reads and interrupts use the peer listener, membership, numeric aliases
+Point reads and interrupts use the peer listener, known hosts, numeric aliases
 and the peer directory (see [peer requests between Nodes](#peer-requests-between-nodes)).
 The destination applies its Agent admission scope. Missing or unavailable
 hosts fail the call, except that a failed remote status read reports
@@ -621,7 +605,7 @@ is the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys
 respective row digests as values. The current host reads activity from the committed turn
 journal.
 
-Peer signatures identify the custodian. `meiva.agents.list_agents()` returns
+The registry `host_node` identifies the custodian. `meiva.agents.list_agents()` returns
 peer UUIDs, aliases, and labels. Filter by visibility or search by label, UUID,
 or alias. Pass `next_cursor` as `before_alias` for the next page.
 
@@ -631,8 +615,8 @@ An operator on any enrolled Node can use the inbox, timeline and turn cancellati
 paths of an Agent hosted on another Node. There is no per-Agent authorization: a peer
 request is accepted when it carries the cluster token (`peer.cluster_token_file`, the
 same random value on every Node, checked in constant time by the peer listener) and
-names an ingress Node that the signed membership lists as active. The peer listener
-binds only the Tailscale (protected peer network) address.
+names an ingress host that is another known host (`{node} ∪ peer.endpoints`). The peer
+listener binds only the Tailscale (protected peer network) address.
 
 The ingress finds the host of an Agent that is not local by asking every peer for the
 Agents it hosts (`/host-local/operator-peer-directory`), remembers the answer, and
@@ -667,11 +651,11 @@ names and the Agent's cluster summary. After a write, the host republishes that 
 rows that peer reports for its own Agents (`/host-local/operator-peer-roster`). The
 host returns the rows within a 3.5-second budget and lists unreachable peers in the
 optional `incomplete_nodes` field so Chat can keep their previously listed rows
-during an outage. Roster reads use committed membership and placement snapshots, so
+during an outage. Roster reads use committed registry and authority snapshots, so
 an active turn writer can keep writing while Chat refreshes.
 
-The destination checks the ingress Node against the committed membership and the
-current placement in the host database transaction. A relayed send uses the same
+The destination checks the ingress Node against the known hosts and the
+current registry host in the host database transaction. A relayed send uses the same
 `operator:<cluster>` principal and operation key as a local operator send. The
 destination returns the exact receipt, bound to the specific attempt. A remote
 failure returns an unconfirmed outcome. The ingress issues at most one attempt,
@@ -711,7 +695,7 @@ file, so a restart by signal keeps stale ones.
 The peer fleet deploy (`python -m scripts.host_ops.host_deploy fleet`, see the
 [runbook](../../../../../docs/conventions/runbook.md#updating-a-networked-cluster)) derives the host
 plist inside prepare: the staged release checks that it can read the host bootstrap and
-placement roster, then its `host preflight` writes `state/deploy-runs/<release>.host.plist`
+Agent registry, then its `host preflight` writes `state/deploy-runs/<release>.host.plist`
 with the installed interpreter and `PATH`. Agent provider settings are validated by the runtime. The
 updater installs that plist and the release's entrypoints after the flip and reloads each
 installed release LaunchAgent through `bootout` and `bootstrap`. Before acknowledging a
@@ -732,9 +716,9 @@ entries, for example:
 
 It includes each legacy `agents` row, including hidden Agents, without their
 private contents. Each alias and each Agent UUID appears at most once. When the
-membership carries `agent_numbering`, the greatest alias must fit within its
-signed `frozen_maximum`. A Node validates these facts before activating
-configured Agents.
+registry carries `agent_numbering`, the greatest alias must fit within its
+`frozen_maximum`. A Node validates these facts before activating configured
+Agents.
 
 The table is ordinary unsigned data. No signature, operator key or committed
 payload digest is involved. Provide the list as `legacy_aliases` in a full
@@ -751,24 +735,23 @@ SDK uses the same table after authenticating the local tool process.
 A local active Agent (or any spawned child Agent) with an active tool claim
 (unless `agents.spawn` is in `sdk_disable`) can call `meiva.agents.spawn` or
 `spawn_agent`. The host derives local templates directly from configured node
-executables (`claude`, `codex`, `antigravity`), shared `workspace_root`, and
-`node_key_file` (falling back to `peer.node_key_file`). Every fresh SDK spawn
+executables (`claude`, `codex`, `antigravity`) and shared `workspace_root`. Every fresh SDK spawn
 requires an explicit model. If the caller omits the harness, the host infers
 it from known model families (`claude*`, `gpt-*` / `o1*` / `o3*` / `o4*`,
 `gemini*`) or defaults to the parent's harness; a caller can select any
 configured harness explicitly. No birth permit or `sdk_parents` list restricts
 spawning across configured harnesses.
-Birth uses the existing durable reservation and runner-signed BIRTH placement. The new Agent uses its own workspace under `workspace_root` and a fresh
+Birth uses the existing durable reservation. The new Agent uses its own workspace under `workspace_root` and a fresh
 provider session under OS `$HOME`. The default visibility is private to the Agent directory,
 with visibility in the live Chat roster controlled by `display_to_user`; the operator roster
 (`/host-local/roster`, `meiva agents ls`) lists hidden workers too and reports the flag.
 
-Membership's `agent_numbering` binds the acknowledged legacy high-water mark
+The registry's `agent_numbering` binds the acknowledged legacy high-water mark
 and disjoint slots. A wholly new cluster declares the empty source's SHA-256
 and maximum zero. A cluster carrying forward a frozen legacy maximum may use
 it without attaching legacy history or alias data to the active host. When
 present, the legacy Agent alias table's greatest number must fit within the
-membership's frozen maximum. The local node persists the number
+`agent_numbering` frozen maximum. The local node persists the number
 and UUID before creating the workspace. Retrying the same parent and operation
 key returns the same number and delivers the initial prompt once. A different
 request using the same key is rejected. An SDK call without a key starts a
@@ -791,35 +774,23 @@ owned workspace root. A profile cannot make another managed profile's provider
 directory accessible through a workspace root. Existing child reservations
 retain the digest of their selected provider profile through restart. The
 operator can add another approved profile without changing prior reservations.
-A managed birth profile can use the existing external peer key by specifying
-the exact same `node_key_file` as the peer configuration. Both readers enforce
-the configured custody directory and the current enrolled public key.
+
 
 ## Peer API
 
-Add `routes` with `agent` and `placement` for each remote Agent the node needs
-to route to or admit as an origin. The optional `peer` section has a separate
-`port`, `node_key_file`, `cluster_token_file` and `endpoints`. The cluster token
-file is required: it holds the one random bearer token every Node of the cluster
-shares (32 to 256 URL-safe characters, mode `0600`, inside the node home). The
-peer listener answers every peer route except `/healthz` with `401` unless the
-request carries `Authorization: Bearer <token>`, and every outgoing peer call
-sends it together with `X-Meiva-Peer-Host: <local node>`. A host with a `peer`
-section and no `cluster_token_file`, or an unreadable token file, refuses to
-start (see [Live operator relay between host nodes](#live-operator-relay-between-host-nodes)).
-The peer listener binds
-`127.0.0.1` by default. The Node private key file contains 32 bytes as lowercase
-hex and is private to the service account inside the node home. Its public key must match the signed
-membership. Each `endpoints` key is a node ID, and its value is that node's
-peer listener base HTTP(S) URL.
-
-To reuse an existing enrollment after moving the node state, set
-`peer.node_key_home` to its existing absolute, canonical custody directory.
-The custody directory is separate from the node home, belongs to the daemon
-user, and has mode `0700`. Set `peer.node_key_file` to that directory's
-`node-key.hex` regular, nonsymlinked file with mode `0600`. The daemon checks
-the file's account and validates its public key against the current enrolled node
-before starting its peer listener.
+Add `routes` with `agent` and `host_node` for each remote Agent the node needs
+to route to. The optional `peer` section has a separate `port`,
+`cluster_token_file` and `endpoints`. The cluster token file is required: it
+holds the one random bearer token every Node of the cluster shares (32 to 256
+URL-safe characters, mode `0600`, inside the node home). The peer listener
+answers every peer route except `/healthz` with `401` unless the request carries
+`Authorization: Bearer <token>`, and every outgoing peer call sends it together
+with `X-Meiva-Peer-Host: <local node>`. A host with a `peer` section and no
+`cluster_token_file`, or an unreadable token file, refuses to start (see
+[Live operator relay between host nodes](#live-operator-relay-between-host-nodes)).
+The peer listener binds `127.0.0.1` by default. Each `endpoints` key is a host
+name, and its value is that host's peer listener base HTTP(S) URL; known hosts
+are `{node} ∪ endpoints`.
 
 For direct peer HTTP, set `protected_peer_network` to the protected segment's
 CIDR and set `host` to this node's specific address on that segment. DNS
@@ -848,8 +819,8 @@ it.
 Every request on the peer listener carries the cluster token
 (`peer.cluster_token_file`) as `Authorization: Bearer`; a missing or wrong token
 gets `401`. No peer request is signed and none carries a placement chain or an
-operator grant. The body names the sending Node, and the destination requires it
-to be another active member of the signed membership (`403` otherwise). The
+operator grant. The body names the sending host, and the destination requires it
+to be another known host (`{node} ∪ peer.endpoints`, `403` otherwise). The
 destination then checks in its own Agent database that it hosts the addressed
 Agent, and applies its local admission: any Agent, external identity or
 machine schedule principal of a member may reach an active Agent hosted here.
@@ -861,7 +832,7 @@ sender finds the Node hosting an Agent it does not host by asking every peer at
 `/host-local/operator-peer-directory`, which each peer answers from its own Agent
 databases. The answer is cached and dropped when that host refuses or cannot be
 reached, so a moved Agent is looked up again. A cross-host spawn returns the
-child's UUID and number; the child's placement stays on the Node that hosts it.
+child's UUID and number; the child's registry host stays on the Node that hosts it.
 
 ## Schedules
 
@@ -919,7 +890,7 @@ directory and its host receipt must match the recorded reply.
 An operator can change the external harness of one active Agent through its
 managed Agent configuration. Pause admissions for that Agent, drain its queue,
 and stop its host and provider before installing the configuration. Under
-exclusive host custody, verify the current signed placement, a completed source
+exclusive host custody, verify the current registry host, a completed source
 turn, and the absence of a retained provider writer or later inbox entries.
 Keep a backup of the configuration and the Agent journal.
 
@@ -935,7 +906,7 @@ Configure the target `harness`, explicit `model`, and applicable
   encoded as UTF-8.
 - `alias`, when available, matched against the configured legacy Agent alias table.
 
-Keep the existing Agent placement, workspace, and common SDK authorization.
+Keep the existing Agent host_node, workspace, and common SDK authorization.
 Use the target provider profile and remove source-only options such as
 `codex_workspace_tools` when leaving Codex. The host verifies the old turn
 and its native record before the first target invocation. The next new chat

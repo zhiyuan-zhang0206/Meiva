@@ -7,7 +7,6 @@ import httpx
 from pydantic import UUID7, BaseModel, ConfigDict
 
 from base.agents.inbox.host_write import (
-    AgentFrozenError,
     NotCurrentHostError,
     NotHomeError,
     OperationKeyConflictError,
@@ -74,15 +73,13 @@ def _decode(raw: bytes) -> AgentMessagePacket:
 
 
 def _admit_member(delivery: AgentMessageDelivery, packet: AgentMessagePacket) -> bool:
-    """Whether the packet comes from another active member and is addressed to this node."""
+    """Whether the packet comes from another known cluster host and is addressed to this node."""
     local = delivery.writes.node.local_node
-    if packet.audience != local or packet.sender == local:
-        return False
-    try:
-        _ = delivery.writes.read_membership_snapshot().require_active(packet.sender)
-    except (NotCurrentHostError, PeerContractError):
-        return False
-    return True
+    return (
+        packet.audience == local
+        and packet.sender != local
+        and delivery.writes.is_known_host(packet.sender)
+    )
 
 
 async def unconfigured_exchange(_packet: AgentMessagePacket) -> AgentMessagePacket:
@@ -160,11 +157,7 @@ def agent_message_peer_route(
         except NotHomeError as exc:
             body = canonical_json({"code": "not_home", "host_node": exc.host_node})
             return NOT_HOME_STATUS, body, _JSON
-        except (
-            AgentFrozenError,
-            NotCurrentHostError,
-            ConnectionError,
-        ):
+        except (NotCurrentHostError, ConnectionError):
             return 503, b'{"error":"agent message host unavailable"}', _JSON
 
     return handler

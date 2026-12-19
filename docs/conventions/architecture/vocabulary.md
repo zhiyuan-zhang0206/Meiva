@@ -130,7 +130,7 @@ change. The stations are those of the
 | `RuntimeProvenance.NATIVE` (`"native"`) | runtime event provenance for the meiva harness | `"meiva"` | Station 3 |
 | `native_checkpoints`, `host_native_admissions`, `host_native_stops` | meiva harness tables in `agent.db` | `meiva_harness_*` | Station 3 |
 | `NativeDriver`, `host_native*` modules, `agent/runtime/native/` | the meiva harness driver and loop | `MeivaHarness*`, `meiva_harness` | Station 3 |
-| `host.json` keys `node`, `peer.node_key_file`, `deploy.controller_nodes` | host bootstrap keys | `name`, `peer.host_key_file`, `deploy.controller_hosts` | Station 4 |
+| `host.json` key `node` | host bootstrap key | `name` | Station 4 |
 | `host.json` key `peer.host` | a peer's address | `peer.address` | Station 4 |
 | `NodeSchedule`, `node_schedule*`; principal `machine-schedule:<host>` | host-scope schedules and their caller identity | `HostSchedule`, `host_schedule*`; `host-schedule:<host>` | Station 4 |
 | telemetry labels `machine` and `machine_name`; event field `target_node` | metrics, logs, dashboards and alert rules | `meiva_host` (the `host` label stays the OS hostname); `target_host` | Station 4 |
@@ -147,7 +147,7 @@ it, with no owner and no shim:
 | `node_home` | `host_home` |
 | `NodeConfig`, `node_config`, `node_cfg`, `node_bootstrap` | `HostConfig`, `host_config`, `host_bootstrap` |
 | `node_database`, `node_db`, `node_transaction` | `host_db`, `host_transaction` |
-| `node_key`, `node_token` | `host_key`, `host_token` |
+| `node_token` | `host_token` |
 | `node_host_client` (`require_node_host_client`) | `host_client` |
 | `node_client`, `node_operation`, `node_send`, `node_chat`, `node_sessions`, `node_roster`, `node_outbox`, `node_caller`, `node_role` | the same names with `host` |
 | `node_deploy`, `NodeDeployer` | `host_deploy`, `HostDeployer` |

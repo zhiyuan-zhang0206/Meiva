@@ -22,19 +22,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_link,
-    signed_membership,
-    signed_origin,
-)
-from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.antigravity.rpc import AntigravityServer, HttpAgyConversationPort
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
@@ -113,13 +101,12 @@ def _make_bridge(
 ) -> tuple[HostExternalMcpBridge, FastAPI]:
     agents_dir = root / "agents"
     (agents_dir / str(AGENT)).mkdir(parents=True, exist_ok=True)
-    genesis_doc = signed_membership()
-    genesis = body_digest(genesis_doc.signing_bytes())
     writes = HostLocalWrites(
         HostLocalNode(
             agents_dir,
             root / "host.db",
-            MembershipLog(CLUSTER, public_key(KEYS["operator"]), genesis),
+            CLUSTER,
+            frozenset({"mini", "air"}),
             node,
             False,
             2,
@@ -128,9 +115,8 @@ def _make_bridge(
         lambda _p, _a: True,
         _NoWake(),
     )
-    writes.append_membership(genesis_doc)
     if node == "mini":
-        writes.activate(AGENT, (signed_origin("mini"),))
+        writes.activate(AGENT)
         record_local(writes.node.host_db, writes.node.local_node, AGENT)
 
     async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
@@ -323,11 +309,8 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     now = datetime(2026, 12, 19, tzinfo=UTC)
     mini, app = _make_bridge(tmp_path / "mini", node="mini", now=now, attached=True)
     air, _ = _make_bridge(tmp_path / "air", node="air", now=now)
-    origin = signed_link(
-        index=0, host="air", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=OTHER_AGENT
-    )
     (air.writes.node.agent_state_dir / str(OTHER_AGENT)).mkdir()
-    air.writes.activate(OTHER_AGENT, (origin,))
+    air.writes.activate(OTHER_AGENT)
     record_local(air.writes.node.host_db, "air", OTHER_AGENT)
     sender = AgentMessageDelivery(air.writes, locator=_Homes())
     attached = AgentMessageDelivery(mini.writes, locator=_Homes())
@@ -611,7 +594,7 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
             after=after,
             limit=limit,
             operator="operator",
-            authorize=(lambda _trust, _state: None) if authorized else None,
+            authorize=(lambda _state: None) if authorized else None,
             clock=bridge.clock,
             read_status=status.read_current,
         )
@@ -765,7 +748,7 @@ async def test_paired_question_answer_hints_once(tmp_path: Path) -> None:
             answer,
             OperationKey("answer-once"),
             OriginPrincipal("operator"),
-            lambda _trust, _state: None,
+            lambda _state: None,
         )
         assert isinstance(result, ResolvedQuestions) and result.inserted is inserted
         if inserted:

@@ -15,7 +15,6 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
-from base.cluster.authority.peer_contract.tests.signing import signed_membership
 from base.host.boundary.untyped import object_of
 from base.paths import repo_root
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
@@ -159,7 +158,6 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
             "codex": executable,
             "port": unused_tcp_port,
             "enable_sdk": sdk,
-            "node_key_file": request.key_file,
             "workspace_root": request.workspace_root,
         }
     )
@@ -319,9 +317,8 @@ async def test_attached_home_reads_run_status_on_demand(
     config.local_token_file.chmod(0o600)
 
     writes = birth_writer(request, config)
-    writes.append_membership(signed_membership())
     (writes.node.agent_state_dir / str(attached.agent)).mkdir()
-    writes.activate(attached.agent, attached.chain())
+    writes.activate(attached.agent)
     record = home / _CASCADE / ".system_generated" / "logs" / "transcript_full.jsonl"
     record.parent.mkdir(parents=True)
     record.touch()

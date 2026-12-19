@@ -13,7 +13,6 @@ from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [
-    "AgentFrozenError",
     "DeliveryReceipt",
     "DeliveryResult",
     "HostFacts",
@@ -166,17 +165,12 @@ class NotHomeError(NotCurrentHostError):
         super().__init__(f"agent {agent} is not home here; it lives on {where}")
 
 
-class AgentFrozenError(RuntimeError): ...
-
-
 class PrincipalNotAuthorizedError(PermissionError): ...
 
 
 def require_inbound_authority(request: InboundRequest, *, facts: HostFacts) -> None:
     if request.agent != facts.agent:
         raise WrongTargetError(f"this database holds agent {facts.agent}, not {request.agent}")
-    if facts.status is AuthorityStatus.FROZEN:
-        raise AgentFrozenError(f"agent {facts.agent} is frozen for transfer; retry later")
     if facts.status is not AuthorityStatus.ACTIVE:
         raise NotCurrentHostError(f"agent {facts.agent} has no active host here; re-route")
     if not facts.principal_authorized:

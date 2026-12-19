@@ -104,7 +104,7 @@ the importer.
 
 `HostNativeTurn.admit` binds this saver to an existing `HostTurnExecutor`
 claim and exposes it through the Native graph's inbox port. Admission checks
-the local signed placement and generation, then records one Native runtime
+the local authority scope, then records one Native runtime
 incarnation and write lease for the original inbox receipt. Each checkpoint
 write checks that admission and the exact accepted inbox fact and running
 receipt. The final checkpoint must seal that chat with a consume verdict.

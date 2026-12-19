@@ -15,17 +15,7 @@ from pydantic import ValidationError
 
 from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
-from base.cluster.authority.peer_contract.trust import NodeKey
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
@@ -69,7 +59,6 @@ from services.agent_runner.host_deploy import (
     PeerDeployService,
     ReleaseAnnouncement,
     build_deploy_route_table,
-    sign_release_announcement,
 )
 
 _TOKEN = "cluster-bearer-token-fixture-0123456789abcdef"  # noqa: S105
@@ -77,11 +66,10 @@ _TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
 _AUTH = {"Authorization": f"Bearer {_TOKEN}"}
 
 
-def _peer_config(port: int, key: Path) -> PeerConfig:
+def _peer_config(port: int, home: Path) -> PeerConfig:
     return PeerConfig(
         port=port,
-        node_key_file=key,
-        cluster_token_file=key.with_name("cluster-token"),
+        cluster_token_file=home / "cluster-token",
         endpoints={},
     )
 
@@ -107,18 +95,10 @@ async def test_peer_listener_requires_the_cluster_bearer_token(
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     port = unused_tcp_port_factory()
-    key = tmp_path / "node-key"
-    _ = key.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key.chmod(0o600)
     token_file = tmp_path / "cluster-token"
     _ = token_file.write_text(_TOKEN)
     token_file.chmod(0o600)
-    peer = PeerConfig(
-        port=port,
-        node_key_file=key,
-        cluster_token_file=token_file,
-        endpoints={},
-    )
+    peer = PeerConfig(port=port, cluster_token_file=token_file, endpoints={})
     stop = asyncio.Event()
     digest = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
     task = asyncio.create_task(
@@ -156,18 +136,9 @@ async def test_peer_listener_requires_the_cluster_bearer_token(
 
 
 def test_node_config_ignores_legacy_cluster_read(tmp_path: Path) -> None:
-    membership = signed_membership(nodes=(NodeKey("mini", public_key(KEYS["mini"])),))
-    profile = {
+    profile: dict[str, object] = {
         "node": "mini",
         "cluster": CLUSTER,
-        "operator_key": public_key(KEYS["operator"]).hex(),
-        "genesis_digest": verify_document(membership).revision.digest,
-        "membership": [
-            {
-                "payload": membership.signing_bytes().decode(),
-                "signature": membership.signature.hex(),
-            }
-        ],
         "agents": [],
         "port": 18281,
         "local_token_file": str(tmp_path / "node-token"),
@@ -179,7 +150,7 @@ def test_node_config_ignores_legacy_cluster_read(tmp_path: Path) -> None:
     }
     config = NodeConfig.model_validate_json(json.dumps(profile))
     assert config.node == "mini"
-    retired = {**profile, "operator_peer_grants": []}
+    retired: dict[str, object] = {**profile, "operator_peer_grants": []}
     with pytest.raises(ValidationError, match="operator_peer_grants"):
         _ = NodeConfig.model_validate_json(json.dumps(retired))
 
@@ -191,14 +162,18 @@ class _CompatWake:
 
 def _compat_writes(directory: Path) -> HostLocalWrites:
     (directory / str(AGENT)).mkdir(parents=True, exist_ok=True)
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    node = HostLocalNode(
+        directory,
+        directory / "host.db",
+        CLUSTER,
+        frozenset({"mini", "air"}),
+        "mini",
+        False,
+        0,
+        Lock(),
     )
-    node = HostLocalNode(directory, directory / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _CompatWake())
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
 
@@ -207,10 +182,10 @@ def test_host_boot_mount_requires_host_local_prefix(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "state" / "agents" / str(AGENT)).mkdir(parents=True)
-    trust = verify_document(signed_membership())
 
     boot = HostLocalBoot(
-        MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest),
+        CLUSTER,
+        frozenset({"mini", "air"}),
         timeout_s=0,
         admit_inbound=lambda _principal, _agent: False,
         waker=_CompatWake(),
@@ -229,7 +204,8 @@ def test_host_boot_mount_requires_host_local_prefix(
         bad_home = tmp_path / bad_path.strip("/").replace("/", "-")
         (bad_home / "state" / "agents" / str(AGENT)).mkdir(parents=True)
         bad_boot = HostLocalBoot(
-            MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest),
+            CLUSTER,
+            frozenset({"mini", "air"}),
             timeout_s=0,
             admit_inbound=lambda _principal, _agent: False,
             waker=_CompatWake(),
@@ -312,10 +288,9 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
 
 async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: Path) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
-    writes = _compat_writes(tmp_path)
     status_svc = HostStatusService(
         node="mini",
-        read_trust=writes.read_membership_snapshot,
+        known_hosts=frozenset({"mini", "air"}),
         clock=lambda: now,
         peer=None,
     )
@@ -334,11 +309,8 @@ async def test_peer_listener_serves_host_local_routes_only(
 ) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
     port = unused_tcp_port_factory()
-    key = tmp_path / "node-key"
-    _ = key.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key.chmod(0o600)
     db_path = ensure_host_db(tmp_path / "state")
-    peer_cfg = _peer_config(port, key)
+    peer_cfg = _peer_config(port, tmp_path)
     exchange = AgentMessagePeerExchange(
         client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(404))),
         endpoint_for=lambda _n: httpx.URL("http://127.0.0.1:9999"),
@@ -387,21 +359,9 @@ async def test_node_config_deploy_and_peer_listener_routes(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
-    membership = signed_membership(
-        nodes=(NodeKey("air", public_key(KEYS["air"])), NodeKey("mini", public_key(KEYS["mini"])))
-    )
-    trust = verify_document(membership)
     base_doc: dict[str, object] = {
         "node": "mini",
         "cluster": CLUSTER,
-        "operator_key": public_key(KEYS["operator"]).hex(),
-        "genesis_digest": trust.revision.digest,
-        "membership": [
-            {
-                "payload": membership.signing_bytes().decode(),
-                "signature": membership.signature.hex(),
-            }
-        ],
         "agents": [],
         "port": 18281,
         "local_token_file": str(tmp_path / "node-token"),
@@ -418,18 +378,13 @@ async def test_node_config_deploy_and_peer_listener_routes(
                     "pnpm_bin": "/opt/homebrew/bin/pnpm",
                     "host_label": "io.meiva.host.mini",
                     "web_label": "io.meiva.web.mini",
-                    "controller_nodes": ["air"],
                 },
             }
         )
     )
     assert with_deploy.deploy is not None
-    assert with_deploy.deploy.controller_nodes == ("air",)
 
     port = unused_tcp_port_factory()
-    key_file = tmp_path / "node-key.hex"
-    _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key_file.chmod(0o600)
     svc = PeerDeployService(
         host_home=tmp_path,
         config_path=tmp_path / "node.json",
@@ -438,15 +393,13 @@ async def test_node_config_deploy_and_peer_listener_routes(
         port=18281,
         uid=501,
         deploy_config=None,
-        read_trust=lambda: trust,
         clock=lambda: now,
-        mint_nonce=lambda: "n-listener-1",
     )
     routes = tuple(StreamPeerRoute(p, h, lim) for p, h, lim in build_deploy_route_table(svc))
     stop = asyncio.Event()
     task = asyncio.create_task(
         serve_peer_listener(
-            _peer_config(port, key_file),
+            _peer_config(port, tmp_path),
             tmp_path,
             LoadedCommit(source_root=tmp_path, sha="a" * 40),
             stop,
@@ -459,21 +412,13 @@ async def test_node_config_deploy_and_peer_listener_routes(
         async with httpx.AsyncClient(timeout=2.0, trust_env=False, headers=_AUTH) as client:
             await _wait_ready(client, port)
             ann = ReleaseAnnouncement(
-                cluster=CLUSTER,
                 release_id="rel-rt-check",
                 commit_sha="b" * 40,
                 bundle_sha256="c" * 64,
                 bundle_bytes=12,
                 source_node="air",
-                issued_at_ms=int(now.timestamp() * 1000),
-                expires_at_ms=int(now.timestamp() * 1000) + 60_000,
-                nonce="nonce-rt-01",
             )
-            prep = DeployPrepareRequest(
-                signed_announcement=sign_release_announcement(
-                    ann, KEYS["air"].sign, signer_kind="node", signer_node="air"
-                )
-            )
+            prep = DeployPrepareRequest(announcement=ann)
             resp = await client.post(
                 f"http://127.0.0.1:{port}{DEPLOY_PREPARE_PATH}",
                 content=prep.model_dump_json().encode(),

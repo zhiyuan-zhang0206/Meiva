@@ -13,7 +13,7 @@ from uuid import UUID
 from langchain_core.messages import HumanMessage
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
@@ -441,7 +441,7 @@ class HostHarnessAdapter:
             ordinal = None if work is None else work.ordinal_of(step.item_id)
             try:
                 changed = await asyncio.to_thread(self._write_work, request, step, ordinal)
-            except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
+            except (NotCurrentHostError, OSError, SQLiteError, ValueError):
                 unavailable = True
                 logger.warning("Host could not record a Chat work step")
                 return

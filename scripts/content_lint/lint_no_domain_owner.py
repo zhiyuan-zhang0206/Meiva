@@ -29,13 +29,12 @@ frozen historical / immutable migration paths.
   (``owner-only``, ``owner_uid``), schedule/session/PG concepts
   (``schedules.owner_agent_id``, ``schedules.owner_plugin``,
   ``agents_meta.runtime_owner``, ``local_owner_authority``,
-  ``CodingSessionOwner``), ``PlacementLink`` v1 signed JSON ``"owner"`` key,
-  and ``meizel`` / GitHub slug metadata.
+  ``CodingSessionOwner``), and ``meizel`` / GitHub slug metadata.
 - An inline or immediately-preceding ``# domain-owner-ok: <reason>`` comment
   with a non-empty reason, honoured only in the files ``_MARKER_PATHS`` lists:
-  immutable SQLite migration code and its tests, and persisted formats (signed
-  ``PlacementLink`` v1 payloads, the stored reply publication key, the legacy
-  forward-resume table marker). A marker anywhere else exempts nothing, so a
+  immutable SQLite migration code and its tests, and persisted formats (the
+  stored reply publication key, the legacy forward-resume table marker). A marker
+  anywhere else exempts nothing, so a
   negative test for a removed name or a new compatibility fallback cannot
   re-enter the old vocabulary.
 
@@ -136,9 +135,6 @@ _FROZEN_PATH_PREFIXES = (
 _MARKER_PATHS = frozenset(
     {
         "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests/test_migration.py",
-        # Signed meiva.placement.v1 links are stored; their signatures cover the "owner" key.
-        "base/cluster/authority/peer_contract/placement.py",
-        "base/cluster/authority/peer_contract/wire.py",
         # The reply publication key prefix is stored in agent_publications.
         "services/agent_runner/agent_host/invocation/host_turn_store.py",
         # A dormant agent.db may still hold the legacy forward-resume table as session evidence.

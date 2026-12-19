@@ -19,8 +19,7 @@ from base.agents.inbox.host_write import (
 from base.agents.incarnation.host_sdk import AllocateShellSession, SpawnAgent
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.tests.signing import KEYS, signed_membership
-from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
+from base.cluster.authority.peer_contract.trust import AgentNumbering
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
@@ -32,7 +31,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NodeConfig,
-    SignedDocument,
     read_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_label import write_label
@@ -76,33 +74,22 @@ def _managed_worker_fixture(
 ) -> tuple[BirthRequest, AgentConfig, ManagedBirthState, datetime]:
     request, parent = birth_fixture(tmp_path)
     config = read_config(request.config, home=request.home)
-    unsigned = replace(
-        signed_membership(), agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),))
-    )
-    membership = unsigned.signing_bytes()
-    genesis = body_digest(membership)
     workspace = tmp_path / "child-workspaces"
     workspace.mkdir(mode=0o700)
     executable = Path("/usr/bin/false").resolve()
     now = datetime(2026, 12, 13, tzinfo=UTC)
     config = config.model_copy(
         update={
-            "genesis_digest": genesis,
-            "membership": [
-                SignedDocument(
-                    payload=membership.decode(), signature=KEYS[OPERATOR].sign(membership).hex()
-                )
-            ],
+            "agent_numbering": AgentNumbering("a" * 64, 100, (("mini", 0),)),
             "claude": executable,
             "codex": executable,
             "antigravity": executable,
             "workspace_root": workspace,
-            "node_key_file": request.key_file,
             "enable_sdk": True,
         }
     )
     state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), user_home=request.home
     )
     assert state is not None
     return request, parent, state, now
@@ -130,7 +117,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         worker = managed_worker(entry.managed_birth, entry.model)
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
-        writes.activate(entry.agent, entry.chain())
+        writes.activate(entry.agent)
         record_local(writes.node.host_db, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
@@ -139,7 +126,6 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.trust,
         provisioned.aliases,
         lambda: now,
         lambda: next(worker_ids),
@@ -462,7 +448,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         enable_antigravity=enable_antigravity,
     )
     state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), user_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
@@ -475,7 +461,6 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.trust,
         provisioned.aliases,
         lambda: now,
         lambda: _BIRTH_AGENT,
@@ -497,7 +482,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     assert (child.harness, child.model, child.reasoning_effort) == expected
 
     reloaded = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), user_home=request.home
     )
     assert reloaded is not None
     assert reloaded.config.agents[-1] == child
@@ -510,7 +495,7 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
     request, parent, original, now = _managed_worker_fixture(tmp_path)
     config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
     state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), user_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
@@ -531,7 +516,6 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.trust,
         provisioned.aliases,
         lambda: now,
         lambda: next(ids),
@@ -621,7 +605,7 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     request, parent, original, now = _managed_worker_fixture(tmp_path)
     config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
     state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), user_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
@@ -647,7 +631,6 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     service = ManagedBirthService(
         state,
         writes,
-        provisioned.trust,
         provisioned.aliases,
         lambda: now,
         lambda: _BIRTH_AGENT,
@@ -710,7 +693,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
         worker = managed_worker(entry.managed_birth, entry.model)
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
-        writes.activate(entry.agent, entry.chain())
+        writes.activate(entry.agent)
         record_local(writes.node.host_db, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
@@ -718,7 +701,6 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.trust,
         provisioned.aliases,
         lambda: now,
         lambda: _BIRTH_AGENT,

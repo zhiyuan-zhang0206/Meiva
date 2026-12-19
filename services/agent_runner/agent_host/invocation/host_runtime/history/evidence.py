@@ -11,21 +11,11 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from base.agents.to_user.delivery.read_state import read_state
-from base.cluster.authority.peer_contract.authority import AuthorityStatus
-from base.cluster.authority.peer_contract.placement import (
-    LinkKind,
-    PlacementLink,
-    PlacementPrefix,
-    verify_placement_chain,
-)
-from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import (
-    ClusterTrust,
     PeerContractError,
     body_digest,
     canonical_json,
 )
-from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of, object_sequence
 from base.paths.private_dir import foreign_owned
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -56,7 +46,6 @@ class _ReceiptScope(BaseModel):
     alias: Annotated[int, Field(gt=0)]
     owner: str
     scope_sha256: HexKey
-    origin_sha256: HexKey
 
 
 class _HistorySource(_ReceiptScope):
@@ -129,10 +118,10 @@ def read_verified_directory_facts(
     conn: Connection,
     directory: Path,
     agent: UUID,
-    chain: Sequence[PlacementLink],
     digest: str,
     source_digest: str,
     *,
+    this_host: str,
     alias: int,
     euid: int,
 ) -> DirectoryFacts:
@@ -140,8 +129,8 @@ def read_verified_directory_facts(
         conn,
         directory / "migration-receipt.json",
         agent,
-        chain,
         digest,
+        this_host=this_host,
         euid=euid,
         decode=_DirectoryReceipt,
     )
@@ -205,72 +194,56 @@ def read_history(
     digest = receipts.get(agent)
     if digest is None:
         return []
-    with writes.local_history_snapshot(agent) as (conn, directory, chain):
+    with writes.local_history_snapshot(agent) as (conn, directory):
         return read_verified_import(
             conn,
             directory / "migration-receipt.json",
             agent,
-            chain,
             digest,
             after_id=after_id,
             limit=limit,
             euid=euid,
+            this_host=writes.node.local_node,
             reference_digest=reference_digest,
             blocked_history_digest=blocked_history_digest,
             legacy_alias=legacy_alias,
-            trust=None if blocked_history_digest is None else _read_history_trust(writes),
         )
-
-
-def _read_history_trust(writes: HostLocalWrites) -> ClusterTrust | None:
-    node = writes.node
-    try:
-        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
-            return node.membership.read(conn)
-    except (OSError, ValueError, Error, PeerContractError) as exc:
-        raise HistoryEvidenceUnavailableError(
-            "blocked publication history trust is unavailable"
-        ) from exc
 
 
 def read_verified_import(
     conn: Connection,
     receipt_path: Path,
     agent: UUID,
-    chain: Sequence[PlacementLink],
     digest: str,
     *,
     after_id: int,
     limit: int,
     euid: int,
+    this_host: str,
     reference_digest: str | None = None,
     blocked_history_digest: str | None = None,
     legacy_alias: int | None = None,
-    trust: ClusterTrust | None = None,
 ) -> list[HistoryEntry]:
-    if not conn.in_transaction or not chain:
-        raise HistoryEvidenceUnavailableError(
-            "history needs a committed agent read snapshot and placement"
-        )
+    if not conn.in_transaction:
+        raise HistoryEvidenceUnavailableError("history needs a committed agent read snapshot")
     try:
         receipt: _HistorySource
         if blocked_history_digest is None:
-            receipt = _verified_receipt(conn, receipt_path, agent, chain, digest, euid=euid)
+            receipt = _verified_receipt(
+                conn, receipt_path, agent, digest, this_host=this_host, euid=euid
+            )
         else:
             receipt = _verified_blocked_receipt(
                 conn,
                 receipt_path,
                 agent,
-                chain,
                 digest,
                 blocked_history_digest=blocked_history_digest,
                 alias=legacy_alias,
-                trust=trust,
+                this_host=this_host,
                 euid=euid,
             )
-        references = _references(
-            conn, receipt_path, receipt, digest, reference_digest, chain, euid=euid
-        )
+        references = _references(conn, receipt_path, receipt, digest, reference_digest, euid=euid)
         seen = read_state(conn).seen_id
         return [
             _present_row(conn, row, seen=seen, alias=receipt.alias, references=references)
@@ -286,14 +259,19 @@ def verified_native_import_checkpoint(
     conn: Connection,
     directory: Path,
     agent: UUID,
-    chain: Sequence[PlacementLink],
     digest: str,
     *,
+    this_host: str,
     thread_id: int,
     euid: int,
 ) -> tuple[str, str]:
     receipt = _verified_receipt(
-        conn, directory / "migration-receipt.json", agent, chain, digest, euid=euid
+        conn,
+        directory / "migration-receipt.json",
+        agent,
+        digest,
+        this_host=this_host,
+        euid=euid,
     )
     if receipt.alias != thread_id or receipt.native_resume is None:
         raise ValueError("Migration receipt has no verified Native checkpoint for this thread")
@@ -322,11 +300,10 @@ def _references(
     receipt: _ReceiptScope,
     digest: str,
     reference_digest: str | None,
-    chain: Sequence[PlacementLink],
     *,
     euid: int,
 ) -> HistoryReferences | None:
-    if reference_digest is None or len(chain) != 1:
+    if reference_digest is None:
         return None
     try:
         raw = _read_receipt(receipt_path.with_name("migration-references.json"), euid=euid)
@@ -346,12 +323,14 @@ def _verified_receipt(
     conn: Connection,
     receipt_path: Path,
     agent: UUID,
-    chain: Sequence[PlacementLink],
     digest: str,
     *,
+    this_host: str,
     euid: int,
 ) -> _Receipt:
-    receipt = _verified_scope(conn, receipt_path, agent, chain, digest, euid=euid, decode=_Receipt)
+    receipt = _verified_scope(
+        conn, receipt_path, agent, digest, this_host=this_host, euid=euid, decode=_Receipt
+    )
     published = object_of(
         conn.execute("""
         SELECT count(*) FROM legacy_offline_facts AS f
@@ -368,26 +347,30 @@ def _verified_blocked_receipt(
     conn: Connection,
     original: Path,
     agent: UUID,
-    chain: Sequence[PlacementLink],
     digest: str,
     *,
     blocked_history_digest: str,
     alias: int | None,
-    trust: ClusterTrust | None,
+    this_host: str,
     euid: int,
 ) -> _BlockedSource:
-    if trust is None or alias is None:
-        raise ValueError("blocked history requires live membership and a legacy Agent alias")
+    if alias is None:
+        raise ValueError("blocked history requires a legacy Agent alias")
     receipt = _verified_scope(
-        conn, original, agent, chain, digest, euid=euid, decode=_BlockedSource
+        conn,
+        original,
+        agent,
+        digest,
+        this_host=this_host,
+        euid=euid,
+        decode=_BlockedSource,
     )
-    _require_inactive_origin(conn, agent, chain, receipt.owner, trust)
     approval = _verified_scope(
         conn,
         original.with_name("blocked-history-receipt.json"),
         agent,
-        chain,
         blocked_history_digest,
+        this_host=this_host,
         euid=euid,
         decode=BlockedHistoryReceipt,
     )
@@ -399,25 +382,6 @@ def _verified_blocked_receipt(
         conn, approval, receipt.source_counts.get("agent_publications", 0)
     )
     return receipt
-
-
-def _require_inactive_origin(
-    conn: Connection, agent: UUID, chain: Sequence[PlacementLink], owner: str, trust: ClusterTrust
-) -> None:
-    if len(chain) != 1 or chain[0].kind is not LinkKind.ORIGIN:
-        raise ValueError("blocked history requires the original signed Agent placement")
-    _ = trust.require_active(owner)
-    authority = AgentAuthorityStore(trust.cluster_id, agent, owner)
-    state, stored = authority.read_placement_evidence(conn)
-    verified = verify_placement_chain(
-        trust, held=PlacementPrefix(trust.cluster_id, agent), chain=chain
-    )
-    if (
-        stored != tuple(chain)
-        or state.status is not AuthorityStatus.RELINQUISHED
-        or state.placement != verified
-    ):
-        raise ValueError("blocked history requires an inactive original host database")
 
 
 def _verify_publication_inventory(
@@ -445,27 +409,25 @@ def _verified_scope[Receipt: _ReceiptScope](
     conn: Connection,
     receipt_path: Path,
     agent: UUID,
-    chain: Sequence[PlacementLink],
     digest: str,
     *,
+    this_host: str,
     euid: int,
     decode: type[Receipt],
 ) -> Receipt:
-    if not conn.in_transaction or not chain:
-        raise ValueError("migration proof needs a committed Agent snapshot and placement")
+    if not conn.in_transaction:
+        raise ValueError("migration proof needs a committed Agent snapshot")
     raw = _read_receipt(receipt_path, euid=euid)
     if len(raw) > _MAX_RECEIPT_BYTES or sha256(raw).hexdigest() != digest:
         raise ValueError("migration receipt does not match the configured digest")
     receipt = decode.model_validate_json(raw)
-    origin = chain[0]
     if (
         receipt.agent_uuid != agent
-        or receipt.owner != origin.host_node
-        or receipt.origin_sha256 != body_digest(origin.signing_bytes() + origin.signature)
+        or receipt.owner != this_host
         or object_of(conn.execute("SELECT scope FROM legacy_offline_scope").fetchall)
         != [(receipt.scope_sha256,)]
     ):
-        raise ValueError("migration receipt does not match the committed agent origin and scope")
+        raise ValueError("migration receipt does not match the committed agent owner and scope")
     return receipt
 
 

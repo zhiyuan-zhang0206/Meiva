@@ -18,10 +18,7 @@ from scripts.host_ops.host_deploy import (
     load_fleet_config,
 )
 from scripts.host_ops.host_deploy.deploy_report import render_fleet_timings
-from services.agent_runner.host_deploy import (
-    PeerControllerConfig,
-    SignedDeployAction,
-)
+from services.agent_runner.host_deploy import DeployActionRequest, PeerControllerConfig
 from services.agent_runner.host_deploy.git_store import BundleInfo, StagedBundles
 
 _SAMPLE_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
@@ -88,9 +85,7 @@ def _config(*names: str) -> FleetConfig:
 
 
 def _controller(home: Path) -> PeerControllerConfig:
-    return PeerControllerConfig(
-        node="air", cluster="c", host_home=home, sign=lambda _b: bytes(64), endpoints={}
-    )
+    return PeerControllerConfig(node="air", host_home=home, endpoints={})
 
 
 def _git_runner(argv: Sequence[str], _stdin: bytes | None = None, /) -> tuple[int, str, str]:
@@ -171,7 +166,7 @@ def _run_fleet(
         return (activate_docs or {}).get(node) or {**active, **(activate_doc or {})}
 
     def transact(request: httpx.Request) -> httpx.Response:
-        action = SignedDeployAction.model_validate_json(request.content).request
+        action = DeployActionRequest.model_validate_json(request.content)
         with calls.lock:
             calls.sent_actions.add(action.action)
             calls.status_reads.append(action.target_node)

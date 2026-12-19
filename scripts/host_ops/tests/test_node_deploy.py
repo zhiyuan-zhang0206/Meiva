@@ -541,9 +541,6 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
     doc: dict[str, object] = {
         "node": "mini",
         "cluster": "c",
-        "operator_key": "0" * 64,
-        "genesis_digest": "0" * 64,
-        "membership": [{"payload": "{}", "signature": "0" * 128}],
         "agents": [],
         "port": 19281,
     }

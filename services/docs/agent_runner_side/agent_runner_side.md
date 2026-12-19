@@ -74,7 +74,7 @@ that resource boundary.
 
 The [host-local turn executor](../../agent_runner/agent_host/invocation/host_turn.py)
 uses the existing inbox and the receipt's operation identity. It checks the node's
-committed membership and the Agent's committed host in the platform SQLite
+known hosts and the Agent's committed registry host in the platform SQLite
 transaction before it admits one chat or agent message at a time. The claim commits
 before the provider is called. Timeline readers can see accepted messages while
 they are still waiting for a turn.

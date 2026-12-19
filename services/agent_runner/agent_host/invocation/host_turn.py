@@ -12,7 +12,7 @@ from uuid import UUID
 
 from loguru import logger
 
-from base.agents.inbox.host_write import AgentFrozenError, InboundRequest, NotCurrentHostError
+from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
 from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -321,7 +321,7 @@ class HostTurnExecutor:
             state,
         ):
             if not state.writable:
-                raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
+                raise NotCurrentHostError(f"agent {agent} is not active on this host; re-route")
             require_managed(conn)
             record = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
             if record is None:
@@ -451,7 +451,7 @@ class HostTurnExecutor:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             require_managed(conn)
             if not state.writable:
-                raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
+                raise NotCurrentHostError(f"agent {agent} is not active on this host; re-route")
             current = latest_turn(conn) if has_turn_schema(conn) else None
             if (
                 current is None

@@ -26,12 +26,10 @@ The interval's replay contract belongs to the agent startup authority above; its
 operator verification protocol remains
 [checkpoint interval canary](agents/checkpoint-interval-canary.md).
 
-Peers authenticate with Ed25519 signatures and the operator's CLI and UI with a
-bearer token ([reachability and credentials](data/reachability-and-credentials.md)).
-After a credential leak follow
-[credential rotation](#credential-rotation).
-A peer's enrolment is not automatically replaced on compromise; do not infer a
-rotation procedure from an older design.
+Peers authenticate with the shared cluster bearer token and the operator's CLI
+and UI with a local bearer token
+([reachability and credentials](data/reachability-and-credentials.md)).
+After a credential leak follow [credential rotation](#credential-rotation).
 
 Application services belong to one root per home, while persistent PTYs have
 separate custody; see [root-owned lifecycle](#root-owned-application-lifecycle).
@@ -233,7 +231,7 @@ The fleet config holds `controller_home` and a `hosts` map. Each host can overri
 deploy settings and discovers its installed units.
 
 Every host prepares while serving. It fetches and builds the release, checks that the
-host bootstrap and placement roster can be read, and runs the staged release's
+host bootstrap and Agent registry can be read, and runs the staged release's
 `host preflight` to derive and validate the host plist. Agent provider settings are checked
 by the host runtime. An external Agent with an unavailable executable, workspace or
 provider home stays offline and logs the cause. If any prepare fails, nothing switches.
@@ -380,8 +378,8 @@ and trust boundary.
 The cluster is a trusted personal group of four Macs on one Tailscale tailnet
 (`macbook-air`, `macmini`, `company-air`, `company-mini`); the hosts and the user's
 own devices (laptop, phone) are **one trust group**. There is no public ingress —
-but reachability is not trust: peers authenticate with Ed25519 signatures and every
-operator route requires a bearer token
+but reachability is not trust: peers authenticate with the shared cluster bearer
+token and every operator route requires a bearer token
 ([reachability and credentials](data/reachability-and-credentials.md)). The user
 opens the UI / API at a host's tailnet DNS name (prefer it over a raw `100.x` IP:
 IPv6-only carrier networks NAT64-synthesize IPv4 literals and the request never
@@ -398,8 +396,9 @@ origins.
 ## Credential rotation
 
 Operator bearer tokens live in the host's private token file; rotate one by writing a new random
-value (at least 32 bytes, mode `0600`) and restarting the host. A leaked host or operator key
-is revoked through signed membership and re-enrolled (see
+value (at least 32 bytes, mode `0600`) and restarting the host. A leaked shared cluster token is
+rotated by writing the same new random value to every host's `cluster-token` file (mode `0600`)
+and restarting each host; there is no signed membership to revoke (see
 [reachability and credentials](data/reachability-and-credentials.md)).
 
 **Provider API key rotation** — mint the new key in each console, then set it in

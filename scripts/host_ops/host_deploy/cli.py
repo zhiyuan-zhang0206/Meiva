@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
 import subprocess
 import sys
 import time
@@ -395,7 +394,6 @@ def _run_fleet_command(args: _CliArgs, *, owner_uid: int, argv: Sequence[str]) -
         clock=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
         sleep=time.sleep,
-        mint_nonce=lambda: secrets.token_hex(16),
         force_rebuild=args.force_rebuild,
     )
     _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")

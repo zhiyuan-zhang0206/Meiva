@@ -1,6 +1,8 @@
 import asyncio
 import json
+import sqlite3
 import sys
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -10,7 +12,7 @@ from uuid import UUID, uuid5
 
 import pytest
 
-from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import InboundRequest, NotHomeError, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 from base.agents.runtime_events.host_provider_writer import (
@@ -21,18 +23,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
-from base.cluster.authority.tests.hosting_fixture import record_local
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from services.agent_runner.agent_host.invocation.external.host_agy_writer import HostAgyWriter
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
@@ -61,14 +53,11 @@ class _Wake:
 
 def _activate(home: Path) -> HostLocalWrites:
     (home / str(AGENT)).mkdir()
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, _Wake())
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
 
@@ -245,7 +234,7 @@ async def _assert_replayed_work(
         replay_work=True,
     )
     assert entry.may_replay_work and entry.timing is not None and entry.timing[1] is not None
-    replayed = await executor.replay_timeline_work(AGENT, record, authorize=lambda _, __: None)
+    replayed = await executor.replay_timeline_work(AGENT, record, authorize=lambda _state: None)
     assert replayed is not None and replayed[0] == reply
     assert [
         item.payload for item in replayed[1] if item.kind == "agent_chat" and item.user_facing
@@ -584,18 +573,20 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
     assert await restarted.read_reply(AGENT, admitted.result) == "reply 1: next"
 
 
-def test_startup_recovery_preserves_frozen_transfer_writer_fence(tmp_path: Path) -> None:
+def test_startup_recovery_leaves_a_moved_agent_writer_fence_alone(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = _configured(home)
     HostAgyWriter(writes, system_clock().now).reserve(AGENT, uuid5(AGENT, "before-handoff"))
-    writes.freeze_for_transfer(AGENT)
+    record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
     restarted = HostHarnessAdapter(
         {AGENT: config},
         writes,
         clock=system_clock(),
     )
-    assert restarted.recover_startup(AGENT) is False
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+    with pytest.raises(NotHomeError):
+        _ = restarted.recover_startup(AGENT)
+    database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+    with closing(sqlite3.connect(database)) as conn:
         assert provider_writer_pending(conn)
 
 

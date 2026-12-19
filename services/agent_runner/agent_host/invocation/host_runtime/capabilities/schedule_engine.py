@@ -187,7 +187,7 @@ class HostScheduleSink:
             _ = self.delivery.enqueue_from_node(target, OperationKey(key), content)
             return
         node = self.writes.node.local_node
-        _, route, _ = self.writes.read_route_snapshot(target)
+        route = self.writes.read_route_snapshot(target)
         if route.host_node != node:
             raise NotCurrentHostError(
                 f"agent {target} is hosted on {route.host_node}; this host has no peer delivery"
@@ -263,7 +263,7 @@ def build_schedule_service(
 ) -> tuple[dict[tuple[str, str], RouteHandler], tuple[PeerRoute, ...]]:
     service = HostSchedulesService(
         node=node,
-        read_trust=writes.read_membership_snapshot,
+        known_hosts=writes.node.known_hosts,
         clock=now,
         engine=engine,
         agent_state_dir=writes.node.agent_state_dir,

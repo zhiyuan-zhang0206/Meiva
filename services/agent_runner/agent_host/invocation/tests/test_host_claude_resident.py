@@ -19,17 +19,7 @@ from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import system_clock
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness import HarnessInput
 from base.lm.harness.session import BackgroundKind
@@ -138,14 +128,11 @@ class _Host:
 
 def _activate(home: Path, wake: _Wake) -> HostLocalWrites:
     (home / str(AGENT)).mkdir()
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, wake)
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
 
@@ -280,7 +267,7 @@ async def _the_cli_turn_is_the_last_message(host: _Host) -> None:
     executor = HostTurnExecutor(
         host.writes, host.adapter.run_turn, system_clock().now, host.adapter.read_reply
     )
-    latest = await executor.read_latest_reply(AGENT, authorize=lambda _trust, _state: None)
+    latest = await executor.read_latest_reply(AGENT, authorize=lambda _state: None)
     assert latest == "wakeup fired", "the newest publication is the last message"
 
 

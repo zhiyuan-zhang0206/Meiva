@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.runtime_events.host_provider_writer import (
     acquire_provider_writer,
     holds_provider_writer,
@@ -30,7 +30,7 @@ class HostAgyWriter:
     def reserve(self, agent: UUID, writer: UUID) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
             if not authority.writable:
-                raise AgentFrozenError("Agent is frozen for transfer")
+                raise NotCurrentHostError("Agent is not active on this host")
             acquire_provider_writer(conn, writer=writer)
 
     def writable(self, agent: UUID, writer: UUID) -> bool:

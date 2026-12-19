@@ -13,14 +13,6 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.signing import (
-    CLUSTER,
-    KEYS,
-    public_key,
-    signed_membership,
-    verify_document,
-)
-from base.cluster.authority.peer_contract.trust import NodeKey
 from base.daemon.http_transport import start_daemon_http
 from services.agent_runner.host_deploy.contracts import HostLayout
 from services.agent_runner.host_deploy.fs_ops import (
@@ -36,11 +28,7 @@ from services.agent_runner.host_deploy.staging import (
     ensure_disk_headroom,
     stream_bundle_to_disk,
 )
-from services.agent_runner.host_deploy.wire import (
-    DEPLOY_BUNDLE_PATH,
-    DeployActionRequest,
-    sign_deploy_action,
-)
+from services.agent_runner.host_deploy.wire import DEPLOY_BUNDLE_PATH, DeployActionRequest
 
 _COMMIT = "c1d2e3f4a5b60718293a4b5c6d7e8f9012345678"
 
@@ -130,18 +118,8 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
 ) -> None:
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     port = unused_tcp_port_factory()
-    membership = signed_membership(
-        nodes=(
-            NodeKey("air", public_key(KEYS["air"])),
-            NodeKey("mini", public_key(KEYS["mini"])),
-        )
-    )
-    trust = verify_document(membership)
     ctrl_home = tmp_path / "ctrl"
     ctrl_home.mkdir()
-    key_file = ctrl_home / "node-key.hex"
-    _ = key_file.write_text(KEYS["air"].private_bytes_raw().hex())
-    key_file.chmod(0o600)
     token_file = ctrl_home / "cluster-token"
     token = "cluster-token-for-bundle-streaming-0123456789"  # noqa: S105
     _ = token_file.write_text(token)
@@ -166,9 +144,7 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
         port=18281,
         uid=501,
         deploy_config=None,
-        read_trust=lambda: trust,
         clock=lambda: now,
-        mint_nonce=lambda: "ctrl-nonce-1",
     )
     table = build_deploy_route_table(svc)
     digest = hashlib.sha256(token.encode("ascii")).hexdigest()
@@ -186,22 +162,15 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
             url = httpx.URL(f"http://127.0.0.1:{port}{DEPLOY_BUNDLE_PATH}")
 
             req = DeployActionRequest(
-                cluster=CLUSTER,
                 target_node="air",
                 action="bundle",
                 release_id=rel_id,
-                source_node="mini",
-                issued_at_ms=int(now.timestamp() * 1000),
-                nonce="fetch-nonce-0001",
-            )
-            signed = sign_deploy_action(
-                req, KEYS["mini"].sign, signer_kind="node", signer_node="mini"
             )
             dest = tmp_path / "downloaded" / "backend.tar.gz"
             await stream_bundle_to_disk(
                 client,
                 url,
-                signed,
+                req,
                 dest,
                 expected_sha256=expected_sha,
                 expected_bytes=len(tar_bytes),
@@ -211,16 +180,12 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
             assert dest.read_bytes() == tar_bytes
 
             # Tampered expected sha fails closed and leaves no output file
-            req2 = req.model_copy(update={"nonce": "fetch-nonce-0002"})
-            signed2 = sign_deploy_action(
-                req2, KEYS["mini"].sign, signer_kind="node", signer_node="mini"
-            )
             bad_dest = tmp_path / "downloaded" / "bad.tar.gz"
             with pytest.raises(ValueError, match="sha256 mismatch"):
                 await stream_bundle_to_disk(
                     client,
                     url,
-                    signed2,
+                    req,
                     bad_dest,
                     expected_sha256="0" * 64,
                     expected_bytes=len(tar_bytes),

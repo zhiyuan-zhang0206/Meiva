@@ -158,7 +158,7 @@ which layer you're touching before picking the tool.
 The agent host serves no config route. Edit `~/.meiva/host/host.json` on the host
 whose field it is, then restart the host by activating a release
 (`python -m scripts.host_ops.host_deploy host activate`, see the ops sub-skill).
-The Agent list, routes, membership and aliases are not in a bootstrap-only `host.json`:
+The Agent list, routes, `agent_numbering` and aliases are not in a bootstrap-only `host.json`:
 they live in `state/host.db`, and a roster key in such a file fails the boot.
 `services/agent_runner/agent_host/lifecycle/docs/host-registry.md` in the source checkout
 describes the registry.

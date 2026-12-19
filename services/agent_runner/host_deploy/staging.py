@@ -29,7 +29,7 @@ from .fs_ops import (
     write_deploy_status,
 )
 from .release_build import BuildOutcome, base_release_available, build_release
-from .wire import ReleaseAnnouncement, SignedDeployAction
+from .wire import DeployActionRequest, ReleaseAnnouncement
 
 BundleKind = Literal["full", "delta"]
 BundleFetcher = Callable[[BundleKind, Path], Awaitable[None]]
@@ -106,7 +106,7 @@ async def _download_bundle_part(
 async def stream_bundle_to_disk(
     client: httpx.AsyncClient,
     url: httpx.URL,
-    signed_request: SignedDeployAction,
+    request: DeployActionRequest,
     dest_tar: Path,
     *,
     expected_sha256: str,
@@ -121,7 +121,7 @@ async def stream_bundle_to_disk(
         headers["Authorization"] = f"Bearer {bearer_token}"
     if peer_host is not None:
         headers["X-Meiva-Peer-Host"] = peer_host
-    payload = signed_request.model_dump_json().encode("utf-8")
+    payload = request.model_dump_json().encode("utf-8")
     try:
         await _download_bundle_part(
             client,

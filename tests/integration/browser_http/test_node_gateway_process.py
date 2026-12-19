@@ -20,12 +20,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
 from base.api_contracts.status import LiveHostUsage
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.db.sqlite.write import read_transaction, write_transaction
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
@@ -491,14 +486,10 @@ async def test_node_gateway_works_with_peer_interface_absent(
     host_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
     config = configure_node(home, host_port)
     node = _RECEIPT.validate_json(config.read_bytes())
-    key_path = home / "peer-key"
-    _ = key_path.write_text(KEYS["mini"].private_bytes_raw().hex(), encoding="ascii")
-    key_path.chmod(0o600)
     node["peer"] = {
         "host": "192.0.2.23",
         "protected_peer_network": "192.0.2.0/24",
         "port": peer_port,
-        "node_key_file": str(key_path),
         "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }

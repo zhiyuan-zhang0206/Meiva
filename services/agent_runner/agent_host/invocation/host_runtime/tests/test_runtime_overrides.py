@@ -21,20 +21,11 @@ from base.api_contracts.agent_roster import AgentRoster
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.clock.tests.fakes import system_clock
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    OTHER_AGENT,
-    signed_link,
-    signed_membership,
-)
-from base.cluster.authority.peer_contract.trust import OPERATOR
+from base.cluster.authority.peer_contract.tests.ids import OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import read_transaction
 from base.host.private_storage import write_private_bytes
-from services.agent_runner.agent_host.invocation.host_runtime.config import (
-    SignedDocument,
-    read_config,
-)
+from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
 
 from .birth_fixture import birth_fixture, birth_writer
 
@@ -307,16 +298,7 @@ async def _seed_reconcile_agy_routes(
 
     from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
     from base.clock.tests.fakes import system_clock
-    from base.cluster.authority.peer_contract.membership_store import MembershipLog
-    from base.cluster.authority.peer_contract.tests.signing import (
-        AGENT,
-        CLUSTER,
-        KEYS,
-        public_key,
-        signed_membership,
-        signed_origin,
-        verify_document,
-    )
+    from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
     from services.agent_runner.agent_host.invocation.external.host_agy_writer import (
         HostAgyWriter,
     )
@@ -339,20 +321,17 @@ async def _seed_reconcile_agy_routes(
 
     home = tmp_path.resolve()
     (home / str(AGENT)).mkdir()
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
-    )
     wakes: list[UUID] = []
 
     class _RecordingWake:
         def wake(self, agent: UUID) -> None:
             wakes.append(agent)
 
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 0, Lock())
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 0, Lock()
+    )
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _RecordingWake())
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
 
     fixture = Path(__file__).parents[2] / "provider/tests/host_agy_cli.py"
@@ -487,26 +466,12 @@ async def test_quota_reading_switches_both_agents_on_the_account_and_survives_re
     raw = read_config(request.config, home=request.home)
     _ = raw.local_token_file.write_text(_TOKEN)
     raw.local_token_file.chmod(0o600)
-    other_placement = signed_link(
-        index=0,
-        host="mini",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=OTHER_AGENT,
-    )
     other_workspace = entry.workspace.with_name("second-agent")
     other_workspace.mkdir()
     other = entry.model_copy(
         update={
             "agent": OTHER_AGENT,
             "workspace": other_workspace,
-            "placement": [
-                SignedDocument(
-                    payload=other_placement.signing_bytes().decode(),
-                    signature=other_placement.signature.hex(),
-                )
-            ],
         }
     )
     agy = tmp_path / "agy"
@@ -736,9 +701,8 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
     )
     _ = request.config.write_text(config.model_dump_json())
     writes = birth_writer(request, config)
-    writes.append_membership(signed_membership())
     (writes.node.agent_state_dir / str(entry.agent)).mkdir()
-    writes.activate(entry.agent, entry.chain())
+    writes.activate(entry.agent)
     schema = Path(__file__).resolve().parents[6] / "db" / "schema.sql"
     with writes.local_turn_transaction(entry.agent, write=True) as (conn, _):
         for ddl in schema.read_text(encoding="utf-8").split(";"):

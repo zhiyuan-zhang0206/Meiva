@@ -16,17 +16,7 @@ from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPri
 from base.agents.incarnation.host_sdk import ReadSelfTimeline
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.lm.system_note import unwrap_system_note
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -76,14 +66,11 @@ class _Wake:
 def _host(home: Path) -> HostLocalWrites:
     (home / str(AGENT)).mkdir()
     (home / "run").mkdir()
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 0, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     _ = writes.accept(
         InboundRequest(

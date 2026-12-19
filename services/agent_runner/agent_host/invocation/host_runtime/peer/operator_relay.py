@@ -18,11 +18,7 @@ from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.live_chat import AgentRosterPage
 from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.cluster.authority.peer_contract.trust import (
-    ClusterTrust,
-    PeerContractError,
-    canonical_json,
-)
+from base.cluster.authority.peer_contract.trust import PeerContractError, canonical_json
 from base.daemon.health import RouteHandler
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -89,7 +85,6 @@ class ReadActivity(Protocol):
         *,
         include_schedules: bool,
         include_workers: bool = False,
-        trust: ClusterTrust | None = None,
     ) -> LiveOperatorAgent | None: ...
 
 
@@ -123,12 +118,11 @@ class OperatorReplyVerificationError(PeerContractError):
 
 # meiva:note
 # The authorization of an operator action applied on `local` for a call that entered the cluster
-# on `ingress` (the local node itself for a local caller): both nodes are active members and
-# `local` still hosts the Agent writably.
+# on `ingress` (the local node itself for a local caller): `local` still hosts the Agent writably.
 def placement_scope(ingress: str, local: str) -> HostScopeCheck:
-    def authorize(trust: ClusterTrust, state: AuthorityState) -> None:
-        _ = trust.require_active(ingress)
-        _ = trust.require_active(local)
+    del ingress
+
+    def authorize(state: AuthorityState) -> None:
         if not state.writable or state.host_node != local:
             raise NotCurrentHostError("operator placement changed during authorization")
 
@@ -140,7 +134,7 @@ class OperatorRelay:
     """Serves the frontend's operator calls for Agents hosted on any cluster node.
 
     A peer is trusted when its request carries the cluster token (checked by the peer listener) and
-    names a node the signed membership lists as active; no per-Agent authorization exists.
+    names another known cluster host; no per-Agent authorization exists.
     """
 
     writes: HostLocalWrites
@@ -166,6 +160,9 @@ class OperatorRelay:
 
     def _remote_hosts(self) -> frozenset[str]:
         return self.peer_nodes - {self.writes.node.local_node}
+
+    def _is_known_host(self, node: str) -> bool:
+        return self.writes.is_known_host(node)
 
     def _member_scope(self, ingress: str) -> HostScopeCheck:
         return placement_scope(ingress, self.writes.node.local_node)
@@ -291,12 +288,10 @@ class OperatorRelay:
         except ValueError:
             return 400, b'{"error":"operator live roster takes only a focus"}', _JSON_CONTENT
         try:
-            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
             routes = self._listed(await self._local_routes(), focus)
             remote, failed = await self._peer_rosters(focus)
             current, local_children, incomplete = await collect_roster(
                 self.writes.node.local_node,
-                trust,
                 routes,
                 self._activity,
                 self.local_children,
@@ -374,11 +369,11 @@ class OperatorRelay:
             return _PEER_REFUSED
         try:
             request = PeerLineageRequest.model_validate_json(raw)
-            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
-            _ = trust.require_active(request.ingress)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _PEER_REFUSED
-        if request.ingress == self.writes.node.local_node:
+        if request.ingress == self.writes.node.local_node or not self._is_known_host(
+            request.ingress
+        ):
             return _PEER_REFUSED
         links = lineage_links(request.agents, self._local_parent_links())
         body = PeerLineageReply(parents=links).wire()
@@ -491,7 +486,7 @@ class OperatorRelay:
             return _agents_failed(f"{len(rows)} agent rows exceed the reply limit")
         return 200, reply, _JSON_CONTENT
 
-    async def _activity(self, route: AgentRoute, trust: ClusterTrust) -> LiveOperatorAgent | None:
+    async def _activity(self, route: AgentRoute) -> LiveOperatorAgent | None:
         try:
             return await self.activity(
                 route.agent,
@@ -499,24 +494,23 @@ class OperatorRelay:
                 self._member_scope(self.writes.node.local_node),
                 include_schedules=True,
                 include_workers=True,
-                trust=trust,
             )
         except (NotCurrentHostError, SQLiteError, ValueError):
             return None
 
-    async def _member(self, raw: bytes) -> tuple[PeerDirectoryRequest, ClusterTrust] | None:
-        """The calling peer's node, when the signed membership lists it as another active node."""
+    async def _member(self, raw: bytes) -> PeerDirectoryRequest | None:
+        """The calling peer's node, when it names another known cluster host."""
         try:
             if len(raw) > MAX_OPERATOR_REQUEST:
                 return None
             request = PeerDirectoryRequest.model_validate_json(raw)
-            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
-            _ = trust.require_active(request.ingress)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return None
-        if request.ingress == self.writes.node.local_node:
+        if request.ingress == self.writes.node.local_node or not self._is_known_host(
+            request.ingress
+        ):
             return None
-        return request, trust
+        return request
 
     async def receive_directory(self, raw: bytes) -> JSONAnswer:
         if await self._member(raw) is None:
@@ -532,14 +526,13 @@ class OperatorRelay:
         return 200, reply.wire(), _JSON_CONTENT
 
     async def receive_roster(self, raw: bytes) -> JSONAnswer:
-        member = await self._member(raw)
-        if member is None:
+        request = await self._member(raw)
+        if request is None:
             return _PEER_REFUSED
-        request, trust = member
         try:
             routes = self._listed(await self._local_routes(), request.focus)
             rows = await asyncio.gather(
-                *(self._peer_row(route, request.ingress, trust) for route in routes)
+                *(self._peer_row(route, request.ingress) for route in routes)
             )
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
@@ -550,9 +543,7 @@ class OperatorRelay:
             return _UNAVAILABLE
         return 200, reply, _JSON_CONTENT
 
-    async def _peer_row(
-        self, route: AgentRoute, ingress: str, trust: ClusterTrust
-    ) -> LiveOperatorAgent | None:
+    async def _peer_row(self, route: AgentRoute, ingress: str) -> LiveOperatorAgent | None:
         try:
             return await self.activity(
                 route.agent,
@@ -560,7 +551,6 @@ class OperatorRelay:
                 self._member_scope(ingress),
                 include_schedules=True,
                 include_workers=True,
-                trust=trust,
             )
         except (NotCurrentHostError, SQLiteError, ValueError):
             return None
@@ -571,14 +561,12 @@ class OperatorRelay:
             call = PeerOperatorRequest.model_validate_json(raw)
             if len(raw) > _action_request_limit(call.action):
                 return 413, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
-            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
-            _ = trust.require_active(call.ingress)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _PEER_REFUSED
-        if call.ingress == local:
+        if call.ingress == local or not self._is_known_host(call.ingress):
             return _PEER_REFUSED
         try:
-            _, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, call.agent)
+            target = await asyncio.to_thread(self.writes.read_route_snapshot, call.agent)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _not_home(None)
         if target.host_node != local:

@@ -20,7 +20,7 @@ __all__ = ["FakeHostInboxWriter", "RecordingWake"]
 @dataclass(slots=True)
 class FakeHostInboxWriter:
     agent: uuid.UUID = field(default_factory=lambda: uuid.UUID(int=0))
-    status: AuthorityStatus = AuthorityStatus.ACTIVE
+    status: AuthorityStatus | None = AuthorityStatus.ACTIVE
     authorized: bool = True
     log: list[str] = field(default_factory=list)
     receipts: dict[tuple[str, str], DeliveryReceipt] = field(default_factory=dict)

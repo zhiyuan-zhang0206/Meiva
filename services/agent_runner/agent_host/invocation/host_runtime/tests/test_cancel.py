@@ -20,12 +20,8 @@ from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
 from base.clock.tests.fakes import system_clock
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    OTHER_AGENT,
-    signed_handoff,
-    signed_origin,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from base.cluster.authority.tests.hosting_fixture import record_host
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.quiesce import QuiesceGate
@@ -90,8 +86,7 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_host(tmp_path: Pa
     following = await turns.run_next(AGENT)
     assert following is not None and following.inbox_id == queued
     assert following.status is HostTurnStatus.COMPLETED and attempts == [first, queued]
-    origin = signed_origin()
-    writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+    record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
     with pytest.raises(NotCurrentHostError):
         _ = turns.request_cancel(AGENT, first)
 
@@ -389,7 +384,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
             AGENT,
             replace(entry, received_at=received_at),
             OriginPrincipal("operator:fixture"),
-            lambda _trust, _state: checks.append(True),
+            lambda _state: checks.append(True),
         )
         assert rendered["input_created_at"] == received_at
         assert rendered["started_at"] == (start if native_start else work_start)

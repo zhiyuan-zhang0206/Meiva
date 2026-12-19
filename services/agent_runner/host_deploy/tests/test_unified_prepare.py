@@ -106,9 +106,7 @@ class Recorder:
 
 def _announce(sha: str, rel: str, bundles: StagedBundles, base: str | None) -> ReleaseAnnouncement:
     delta = bundles.delta
-    ms = int(_NOW.timestamp() * 1000)
     return ReleaseAnnouncement(
-        cluster="c",
         release_id=rel,
         commit_sha=sha,
         bundle_sha256=bundles.full.sha256,
@@ -117,9 +115,6 @@ def _announce(sha: str, rel: str, bundles: StagedBundles, base: str | None) -> R
         delta_bundle_bytes=0 if delta is None else delta.size_bytes,
         base_release_id=base if delta is not None else None,
         source_node="air",
-        issued_at_ms=ms,
-        expires_at_ms=ms + 60_000,
-        nonce=f"nonce-{rel}",
     )
 
 

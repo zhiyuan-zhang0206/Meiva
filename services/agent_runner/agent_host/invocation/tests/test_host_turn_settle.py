@@ -12,18 +12,7 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_handoff,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import (
@@ -51,11 +40,9 @@ def _now() -> datetime:
 
 def _host(path: Path) -> HostLocalWrites:
     (path / str(AGENT)).mkdir(exist_ok=True)
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    config = HostLocalNode(
+        path, path / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    config = HostLocalNode(path, path / "host.db", log, "mini", False, 2, Lock())
     return HostLocalWrites(config, lambda _, target: target == AGENT, _Wake())
 
 
@@ -81,8 +68,7 @@ async def _uncertain_turn(writes: HostLocalWrites) -> tuple[HostTurnExecutor, Ho
 
 async def test_settle_unresolved_frees_a_parked_turn(tmp_path: Path) -> None:
     writes = _host(tmp_path.resolve())
-    writes.append_membership(signed_membership())
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
     queued = writes.accept(_inbound("queued behind the stuck turn")).receipt
@@ -112,33 +98,12 @@ async def test_settle_unresolved_rejects_an_unknown_turn(
     tmp_path: Path,
 ) -> None:
     writes = _host(tmp_path.resolve())
-    writes.append_membership(signed_membership())
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
     with pytest.raises(HostTurnNotFoundError):
         _ = settle_unresolved(turns, AGENT, stuck.inbox_id + 50)
     assert turns.read(AGENT, stuck.inbox_id) == stuck
-
-
-# meiva:note
-# A quarantined turn keeps its exit after the agent's placement moves on (here: away to air and
-# back): settle names the turn by inbox id alone.
-async def test_settle_frees_a_turn_claimed_under_an_earlier_placement(tmp_path: Path) -> None:
-    writes = _host(tmp_path.resolve())
-    writes.append_membership(signed_membership())
-    origin = signed_origin()
-    writes.activate(AGENT, (origin,))
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    turns, stuck = await _uncertain_turn(writes)
-    away = signed_handoff(origin, "air")
-    writes.activate(AGENT, (origin, away, signed_handoff(away, "mini")))
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    settled = settle_unresolved(turns, AGENT, stuck.inbox_id)
-    assert (settled.status, settled.failure_reason) == (
-        HostTurnStatus.FAILED,
-        HostTurnFailure.INTERRUPTED,
-    )
 
 
 async def _writer_survives(_agent: UUID) -> bool:
