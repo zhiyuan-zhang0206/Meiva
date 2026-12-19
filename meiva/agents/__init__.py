@@ -223,9 +223,12 @@ def send_message(
     The message is accepted by the machine's durable outbox before returning.
     A registered Node schedule uses an approved legacy Agent number and returns
     after its local inbox commits the message.
-    `delivery` chooses whether the message joins the peer's running turn
-    ("steer", the default) or waits for its next turn ("queue"); an idle peer
-    starts a turn either way. A registered schedule refuses `delivery`.
+    Every message is appended to the peer's pending queue in arrival order.
+    `delivery` is "steer" (the default) to also ask a running turn to flush
+    all pending messages together at its next tool-call boundary, or "queue"
+    to only enqueue for the next steer or turn end; an idle peer starts a
+    turn with its pending queue either way. A registered schedule refuses
+    `delivery`.
     """
     content = coerce_str(content, "content", allow_types=(list,))
     raw_delivery = coerce_str(delivery, "delivery", allow_none=True)

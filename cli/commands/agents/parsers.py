@@ -123,7 +123,7 @@ def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     parser.add_argument(
         "--queue",
         action="store_true",
-        help="wait for the running turn to end instead of steering into it (default: steer)",
+        help="only enqueue, waiting for the next steer or turn end (default: steer flushes pending)",
     )
     operation = parser.add_mutually_exclusive_group()
     _ = operation.add_argument(

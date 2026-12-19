@@ -36,7 +36,13 @@ MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
                 "from_alias": {"type": ["integer", "null"]},
                 "content": {"type": "string"},
                 "created_at": {"type": "string"},
-                "delivery": {"enum": ["steer", "queue"]},
+                "delivery": {
+                    "enum": ["steer", "queue"],
+                    "description": (
+                        "A steer row asks the client to process all pending rows in arrival "
+                        "order at its next tool boundary; queue rows wait for its turn's end."
+                    ),
+                },
             },
             "required": [
                 "inbox_id",

@@ -9,9 +9,11 @@ from pydantic import BeforeValidator
 
 
 # meiva:note
-# The sender's per-message delivery choice. `steer` joins a running turn when the harness can
-# steer (the default); `queue` waits for the running turn to end and becomes part of the next
-# turn's input. With no running turn both deliver the same way.
+# The sender's per-message delivery choice. Every message is appended to the agent's pending
+# queue in arrival order. `queue` only enqueues. `steer` (the default) also asks the running
+# harness to take all pending messages together at its next tool-call boundary, earlier `queue`
+# rows included; messages arriving after a flush stay pending until the next `steer` or the
+# turn's end. An idle agent starts one turn with its pending queue.
 class InboxDelivery(StrEnum):
     STEER = "steer"
     QUEUE = "queue"

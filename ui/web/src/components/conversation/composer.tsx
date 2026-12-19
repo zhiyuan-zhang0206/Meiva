@@ -476,8 +476,8 @@ export function Composer({
                   aria-pressed={delivery === choice}
                   disabled={composerLocked || mode === "disabled" || !canSend}
                   title={choice === "steer"
-                    ? "Join the running turn"
-                    : "Wait for the running turn to finish"}
+                    ? "Send now and flush all pending messages together into the running turn"
+                    : "Queue only; wait for the next steer or the turn's end"}
                   onClick={() => chooseDelivery(choice)}
                   className={cn(
                     "rounded-full px-2 py-1 transition disabled:opacity-40 disabled:cursor-not-allowed",

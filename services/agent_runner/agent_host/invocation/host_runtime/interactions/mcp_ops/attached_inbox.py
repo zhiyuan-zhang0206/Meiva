@@ -18,7 +18,6 @@ from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -127,14 +126,14 @@ class AttachedInbox:
             return
         try:
             binding = self.writes.client_binding(agent)
-            deliveries = self._pending_deliveries(agent) if binding is not None else ()
+            latest, cutoff = self._pending_hint_state(agent) if binding is not None else (None, 0)
         except (OSError, SQLiteError, NotCurrentHostError, ValueError) as exc:
             _log.warning("Client hint unavailable for %s (%s)", agent, type(exc).__name__)
             return
-        if binding is None or not deliveries:
+        if binding is None or latest is None:
             return
         key = client_stream_key(str(agent), binding.binding_id)
-        if any(delivery is InboxDelivery.STEER for delivery in deliveries):
+        if latest <= cutoff:
             self._emit_hint(key, loop)
             return
         with suppress(RuntimeError):
@@ -150,25 +149,27 @@ class AttachedInbox:
         self._queue_notices.add(agent)
         self.changed.set()
 
-    def _pending_deliveries(self, agent: UUID) -> tuple[InboxDelivery, ...]:
+    def _pending_hint_state(self, agent: UUID) -> tuple[int | None, int]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            rows = conn.execute(
-                """
-                SELECT inbox.delivery FROM host_inbox AS inbox
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM host_client_inbox_ack AS ack WHERE ack.inbox_id = inbox.id
-                )
-                ORDER BY inbox.id
-                """
+            cutoff = _steer_cutoff(conn)
+            row = object_of(
+                conn.execute(
+                    """
+                    SELECT inbox.id FROM host_inbox AS inbox
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM host_client_inbox_ack AS ack WHERE ack.inbox_id = inbox.id
+                    )
+                    ORDER BY inbox.id DESC LIMIT 1
+                    """
+                ).fetchone
             )
-            deliveries: list[InboxDelivery] = []
-            for row in object_sequence(rows.fetchall()):
-                match row:
-                    case (str() as delivery,):
-                        deliveries.append(InboxDelivery(delivery))
-                    case _:
-                        raise ValueError("Malformed client inbox delivery")
-            return tuple(deliveries)
+            match row:
+                case None:
+                    return None, cutoff
+                case (int() as inbox_id,):
+                    return inbox_id, cutoff
+                case _:
+                    raise ValueError("Malformed client inbox delivery")
 
     async def _queue_held(self, agent: UUID, binding_id: str) -> bool:
         status = await self.attached_status.read_current(agent, binding_id)
@@ -254,7 +255,7 @@ class AttachedInbox:
     async def pull(
         self, scope: ClientScope, cascade_id: str, *, after_id: int, limit: int
     ) -> list[dict[str, object]]:
-        def read() -> list[HostInboundFact]:
+        def read() -> tuple[list[HostInboundFact], int, bool]:
             with self._scoped(scope, write=False, cascade_id=cascade_id) as (agent, conn, _):
                 rows = conn.execute(
                     """
@@ -277,18 +278,23 @@ class AttachedInbox:
                     if fact is None:
                         raise ValueError("Client inbox item is missing")
                     facts.append(fact)
-                return facts
+                cutoff = _steer_cutoff(conn)
+                return facts, cutoff, _has_withheld_queue(conn, cutoff)
 
         if not 0 <= after_id <= MAX_SEQ or not 1 <= limit <= 100:
             raise ValueError("Invalid client inbox page")
-        facts = await asyncio.to_thread(read)
-        if any(fact.delivery is InboxDelivery.QUEUE for fact in facts):
-            agent = UUID(scope.agent_uuid)
-            if await self._queue_held(agent, scope.binding_id):
-                facts = [fact for fact in facts if fact.delivery is not InboxDelivery.QUEUE]
+        facts, cutoff, withheld = await asyncio.to_thread(read)
+        if not facts and not withheld:
+            return []
+        agent = UUID(scope.agent_uuid)
+        if await self._queue_held(agent, scope.binding_id):
+            facts = [fact for fact in facts if fact.receipt.inbox_id <= cutoff]
+            if withheld:
                 self.held.add(agent)
             else:
                 self.held.discard(agent)
+        else:
+            self.held.discard(agent)
         return [_render(fact, self.sender_lookup) for fact in facts]
 
     async def ack(
@@ -401,6 +407,36 @@ def _validate(fact: HostInboundFact) -> None:
             fact.payload_json,
             fact.delivery,
         )
+    )
+
+
+def _steer_cutoff(conn: Connection) -> int:
+    row = object_of(
+        conn.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM host_inbox WHERE delivery = 'steer'"
+        ).fetchone
+    )
+    match row:
+        case (int() as cutoff,):
+            return cutoff
+        case _:
+            raise ValueError("Malformed client inbox delivery")
+
+
+def _has_withheld_queue(conn: Connection, cutoff: int) -> bool:
+    return (
+        conn.execute(
+            """
+            SELECT 1 FROM host_inbox AS inbox
+            WHERE inbox.delivery = 'queue' AND inbox.id > ?
+              AND NOT EXISTS (
+                SELECT 1 FROM host_client_inbox_ack AS ack WHERE ack.inbox_id = inbox.id
+              )
+            LIMIT 1
+            """,
+            (cutoff,),
+        ).fetchone()
+        is not None
     )
 
 
