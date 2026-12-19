@@ -21,7 +21,7 @@ pub struct AppConfig {
     pub platform: &'static str,
     pub entry_url: Option<String>,
     pub gateway_url: Option<String>,
-    /// True only when this platform has a usable native-login secret.
+    /// True only when this platform has a usable native-login access token.
     pub auto_login: bool,
     pub notifications: bool,
 }
@@ -42,7 +42,7 @@ impl AppConfig {
             auto_login: {
                 #[cfg(desktop)]
                 {
-                    settings.auto_login && crate::autologin::cluster_secret().is_some()
+                    settings.auto_login && crate::autologin::local_token().is_some()
                 }
                 #[cfg(target_os = "android")]
                 {
@@ -93,8 +93,8 @@ fn gateway_url_for_save(raw: &str) -> Result<String, String> {
 pub struct SettingsPatch {
     pub entry_url: Option<String>,
     pub gateway_url: Option<String>,
-    /// Android only: optional first-login credential; never persisted here.
-    pub cluster_secret: Option<String>,
+    /// Android only: optional first-login access token; never persisted here.
+    pub access_token: Option<String>,
     pub auto_login: Option<bool>,
     pub notifications: Option<bool>,
 }
@@ -166,21 +166,21 @@ pub async fn app_save_settings(
     state.update(settings)?;
     #[cfg(target_os = "android")]
     {
-        if let Some(secret) = patch.cluster_secret {
-            if secret.is_empty() {
+        if let Some(token) = patch.access_token {
+            if token.is_empty() {
                 crate::android::clear_secret_async(&app).await?;
                 state.cache_android_secret(None);
             } else {
                 let endpoints = state
                     .endpoints()
                     .ok_or_else(|| "saved server address cannot be resolved".to_string())?;
-                crate::autologin::login(&app, &endpoints, &secret)
+                crate::autologin::login(&app, &endpoints, &token)
                     .await
                     .map_err(|err| err.message())?;
                 // Keep a submitted credential only after its native login has
                 // succeeded; settings.json never receives this value.
-                crate::android::save_secret_async(&app, &secret).await?;
-                state.cache_android_secret(Some(secret));
+                crate::android::save_secret_async(&app, &token).await?;
+                state.cache_android_secret(Some(token));
                 state.skip_next_android_autologin();
             }
         }
@@ -460,8 +460,10 @@ mod tests {
     }
 
     #[test]
-    fn no_ipc_command_can_read_the_cluster_secret() {
-        assert!(!COMMANDS.iter().any(|command| command.contains("secret")));
+    fn no_ipc_command_can_read_a_local_credential() {
+        assert!(!COMMANDS
+            .iter()
+            .any(|command| command.contains("secret") || command.contains("token")));
     }
 
     #[cfg(not(target_os = "android"))]

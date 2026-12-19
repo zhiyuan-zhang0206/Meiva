@@ -13,7 +13,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 
 /**
- * Stores the optional cluster secret outside WebView and settings.json.
+ * Stores the optional access token outside WebView and settings.json.
  *
  * Android Keystore owns the AES key; SharedPreferences holds only AES-GCM
  * ciphertext and its nonce, both unusable without the non-exportable key.
@@ -30,7 +30,7 @@ class MeivaSecretStore(context: Context) {
                 .putString(CIPHERTEXT, Base64.encodeToString(ciphertext, Base64.NO_WRAP))
                 .putString(NONCE, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
                 .commit()) {
-            throw GeneralSecurityException("could not persist encrypted cluster secret")
+            throw GeneralSecurityException("could not persist encrypted access token")
         }
     }
 
@@ -81,7 +81,7 @@ class MeivaSecretStore(context: Context) {
         const val CIPHERTEXT = "ciphertext"
         const val NONCE = "nonce"
         const val KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "meiva_cluster_secret"
+        const val KEY_ALIAS = "meiva_access_token"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val TAG_LENGTH_BITS = 128
     }

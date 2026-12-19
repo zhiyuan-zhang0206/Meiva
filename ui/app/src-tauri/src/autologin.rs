@@ -1,16 +1,14 @@
-//! Native login — exchange a cluster secret for a short-lived session cookie
-//! without exposing the long-lived secret to remote web code.
+//! Native login — exchange the host-local access token for a short-lived
+//! session cookie without exposing the token to remote web code.
 //!
-//! Desktop reads its local cluster secret from the host credentials file named by
-//! `host.json` `credentials_file`; Android passes a secret held by its Keystore
-//! plugin. In both cases Rust presents the secret
-//! to the gateway only as the bearer of a one-time login-ticket request (the
-//! secret is a bearer, not the web login password), redeems the ticket for the
-//! session cookie, installs only that HTTP-only cookie in the webview store, and
-//! loads the console after a successful exchange.
+//! Desktop reads its local access token from the host's `host.json`
+//! `local_token_file` (default `<host_home>/host-local.token`); Android passes
+//! a token held by its Keystore plugin. In both cases Rust presents the token
+//! to the gateway as the bearer of `POST /api/auth/login` together with the
+//! console's `X-Meiva-Browser-Origin` and `Origin` headers, installs only the
+//! resulting HTTP-only cookie in the webview store, and loads the console
+//! after a successful exchange.
 
-#[cfg(desktop)]
-use std::collections::HashSet;
 #[cfg(desktop)]
 use std::env;
 #[cfg(all(desktop, unix))]
@@ -22,9 +20,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use reqwest::blocking::Client;
-use reqwest::header::SET_COOKIE;
+use reqwest::header::{ORIGIN, SET_COOKIE};
 use reqwest::redirect::Policy;
-use serde::Deserialize;
 use tauri::webview::{cookie, Cookie};
 #[cfg(target_os = "android")]
 use tauri::AppHandle;
@@ -32,21 +29,24 @@ use tauri::{Url, WebviewWindow};
 
 use crate::urls::Endpoints;
 
-/// Credential name the desktop app reads from the host credentials file.
+/// Default name of the host's local token file, owned by `base/host/host_bootstrap.py`.
 #[cfg(desktop)]
-const SECRET_KEY: &str = "MEIVA_CLUSTER_SECRET";
+const LOCAL_TOKEN_FILE_NAME: &str = "host-local.token";
 
-/// Size limit shared with `base/host/credentials.py`.
+/// Size limit shared with `host_runtime.config.read_local_token`.
 #[cfg(desktop)]
-const MAX_CREDENTIAL_FILE_BYTES: u64 = 64 * 1024;
+const MAX_TOKEN_FILE_BYTES: u64 = 1024;
+
+/// The browser-origin header the host's browser session gate requires.
+const BROWSER_ORIGIN_HEADER: &str = "X-Meiva-Browser-Origin";
 
 /// Keep a stalled gateway from pinning the native login helper indefinitely.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A login failure that is safe to report without exposing the secret.
+/// A login failure that is safe to report without exposing the token.
 #[derive(Debug)]
 pub enum LoginError {
-    /// The gateway received the secret as a bearer and explicitly rejected it.
+    /// The gateway received the token as a bearer and explicitly rejected it.
     Rejected,
     /// Transport, protocol, or cookie-installation failure.
     Unavailable(String),
@@ -54,10 +54,10 @@ pub enum LoginError {
 
 #[cfg(target_os = "android")]
 impl LoginError {
-    /// User-safe command error text; no variant carries the submitted secret.
+    /// User-safe command error text; no variant carries the submitted token.
     pub fn message(&self) -> String {
         match self {
-            Self::Rejected => "AUTH_FAILED: the gateway rejected the cluster secret".to_string(),
+            Self::Rejected => "AUTH_FAILED: the gateway rejected the access token".to_string(),
             Self::Unavailable(message) => message.clone(),
         }
     }
@@ -66,35 +66,32 @@ impl LoginError {
 /// Start one native login attempt and reload the console if it succeeds.
 ///
 /// Startup callers intentionally do not retry failures: a rejected stored
-/// secret must fall back to the regular console login instead of risking the
+/// token must fall back to the regular console login instead of risking the
 /// gateway's brute-force protections.
 #[cfg(desktop)]
-pub fn start(window: WebviewWindow, endpoints: Endpoints, secret: String) {
-    std::thread::spawn(move || match login(&window, &endpoints, &secret) {
+pub fn start(window: WebviewWindow, endpoints: Endpoints, token: String) {
+    std::thread::spawn(move || match login(&window, &endpoints, &token) {
         Ok(()) => {
             if let Err(err) = window.navigate(endpoints.entry) {
                 log::error!("could not reload the console after auto-login: {err}");
             }
         }
         Err(LoginError::Rejected) => {
-            log::warn!("stored auto-login secret was rejected; showing the console login");
+            log::warn!("stored auto-login token was rejected; showing the console login");
         }
         Err(LoginError::Unavailable(err)) => log::warn!("native auto-login unavailable: {err}"),
     });
 }
 
-/// Exchange `secret` for a session cookie and install it into `window`.
+/// Exchange `token` for a session cookie and install it into `window`.
 ///
 /// This intentionally leaves navigation to the caller: onboarding needs to
-/// persist a Keystore secret only after the cookie exchange has succeeded,
+/// persist a Keystore token only after the cookie exchange has succeeded,
 /// while startup reloads the already-created console window afterwards.
 #[cfg(desktop)]
-pub fn login(
-    window: &WebviewWindow,
-    endpoints: &Endpoints,
-    secret: &str,
-) -> Result<(), LoginError> {
-    let cookie = login_cookie(&endpoints.gateway, secret)?;
+pub fn login(window: &WebviewWindow, endpoints: &Endpoints, token: &str) -> Result<(), LoginError> {
+    let origin = browser_origin(&endpoints.entry)?;
+    let cookie = login_cookie(&endpoints.gateway, &origin, token)?;
     window
         .set_cookie(cookie)
         .map_err(|err| LoginError::Unavailable(format!("could not install session cookie: {err}")))
@@ -102,16 +99,16 @@ pub fn login(
 
 /// Start one Android native login attempt through the platform cookie store.
 #[cfg(target_os = "android")]
-pub fn start(app: AppHandle, window: WebviewWindow, endpoints: Endpoints, secret: String) {
+pub fn start(app: AppHandle, window: WebviewWindow, endpoints: Endpoints, token: String) {
     tauri::async_runtime::spawn(async move {
-        match login(&app, &endpoints, &secret).await {
+        match login(&app, &endpoints, &token).await {
             Ok(()) => {
                 if let Err(err) = window.navigate(endpoints.entry) {
                     log::error!("could not reload the console after auto-login: {err}");
                 }
             }
             Err(LoginError::Rejected) => {
-                log::warn!("stored auto-login secret was rejected; showing the console login");
+                log::warn!("stored auto-login token was rejected; showing the console login");
             }
             Err(LoginError::Unavailable(err)) => {
                 log::warn!("native auto-login unavailable: {err}");
@@ -120,15 +117,17 @@ pub fn start(app: AppHandle, window: WebviewWindow, endpoints: Endpoints, secret
     });
 }
 
-/// Exchange `secret` for a session cookie and install it through Android's
+/// Exchange `token` for a session cookie and install it through Android's
 /// `CookieManager`, which is the WebView store the console actually reads.
 #[cfg(target_os = "android")]
-pub async fn login(app: &AppHandle, endpoints: &Endpoints, secret: &str) -> Result<(), LoginError> {
+pub async fn login(app: &AppHandle, endpoints: &Endpoints, token: &str) -> Result<(), LoginError> {
     let gateway = endpoints.gateway.clone();
-    let secret = secret.to_string();
-    let cookie = tauri::async_runtime::spawn_blocking(move || login_cookie(&gateway, &secret))
-        .await
-        .map_err(|err| LoginError::Unavailable(format!("native login task failed: {err}")))??;
+    let origin = browser_origin(&endpoints.entry)?;
+    let token = token.to_string();
+    let cookie =
+        tauri::async_runtime::spawn_blocking(move || login_cookie(&gateway, &origin, &token))
+            .await
+            .map_err(|err| LoginError::Unavailable(format!("native login task failed: {err}")))??;
     crate::android::install_session_cookie_async(
         app,
         endpoints.gateway.as_str(),
@@ -138,11 +137,14 @@ pub async fn login(app: &AppHandle, endpoints: &Endpoints, secret: &str) -> Resu
     .map_err(LoginError::Unavailable)
 }
 
-/// The login-ticket answer. The gateway also reports the ticket's lifetime,
-/// which this one-shot exchange has no use for.
-#[derive(Deserialize)]
-struct TicketResponse {
-    ticket: String,
+/// The canonical `scheme://host[:port]` origin of the console page.
+fn browser_origin(url: &Url) -> Result<String, LoginError> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(LoginError::Unavailable(
+            "the console URL must use http or https".to_string(),
+        ));
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
 /// The gateway URL of `path`.
@@ -152,56 +154,36 @@ fn endpoint(gateway: &Url, path: &str) -> Result<Url, LoginError> {
         .map_err(|err| LoginError::Unavailable(format!("invalid gateway login URL: {err}")))
 }
 
-/// Read the ticket out of the gateway's login-ticket answer.
-fn ticket_from_body(body: &str) -> Result<String, LoginError> {
-    serde_json::from_str::<TicketResponse>(body)
-        .map(|answer| answer.ticket)
-        .map_err(|err| {
-            LoginError::Unavailable(format!("gateway login returned no login ticket: {err}"))
-        })
-}
-
-/// Ask the gateway for a one-time login ticket, presenting the secret as the
-/// bearer. Only this request carries the secret, and only as a header.
-fn issue_ticket(client: &Client, gateway: &Url, secret: &str) -> Result<String, LoginError> {
-    let url = endpoint(gateway, "/api/auth/login-ticket")?;
+/// Exchange the access token for a session cookie with `POST /api/auth/login`.
+///
+/// The token travels only as the bearer header. The browser-origin headers
+/// tell the host which configured browser entry this native login represents.
+fn login_cookie(
+    gateway: &Url,
+    browser_origin: &str,
+    token: &str,
+) -> Result<Cookie<'static>, LoginError> {
+    let client = Client::builder()
+        .timeout(LOGIN_TIMEOUT)
+        // Never follow a redirect with the access token in a request header.
+        // The configured gateway endpoint itself must answer the login.
+        .redirect(Policy::none())
+        .build()
+        .map_err(|err| LoginError::Unavailable(format!("could not build login client: {err}")))?;
+    let url = endpoint(gateway, "/api/auth/login")?;
     let response = client
         .post(url.as_str())
-        .bearer_auth(secret)
+        .header(BROWSER_ORIGIN_HEADER, browser_origin)
+        .header(ORIGIN, browser_origin)
+        .bearer_auth(token)
         .send()
         .map_err(|err| LoginError::Unavailable(format!("gateway login request failed: {err}")))?;
-    if matches!(response.status().as_u16(), 401 | 403) {
+    if response.status().as_u16() == 401 {
         return Err(LoginError::Rejected);
     }
     if !response.status().is_success() {
         return Err(LoginError::Unavailable(format!(
             "gateway rejected login ({})",
-            response.status()
-        )));
-    }
-    let body = response.text().map_err(|err| {
-        LoginError::Unavailable(format!("gateway login answer unreadable: {err}"))
-    })?;
-    ticket_from_body(&body)
-}
-
-/// Exchange the ticket for the session cookie. The ticket is the credential
-/// here, so this request carries no bearer. The response body is intentionally
-/// ignored; the status and cookie header are the complete contract.
-fn redeem_ticket(
-    client: &Client,
-    gateway: &Url,
-    ticket: &str,
-) -> Result<Cookie<'static>, LoginError> {
-    let url = endpoint(gateway, "/api/auth/login-ticket/redeem")?;
-    let response = client
-        .post(url.as_str())
-        .json(&serde_json::json!({ "ticket": ticket }))
-        .send()
-        .map_err(|err| LoginError::Unavailable(format!("gateway login request failed: {err}")))?;
-    if !response.status().is_success() {
-        return Err(LoginError::Unavailable(format!(
-            "gateway rejected the login ticket ({})",
             response.status()
         )));
     }
@@ -216,21 +198,6 @@ fn redeem_ticket(
             LoginError::Unavailable("gateway login returned a non-text cookie".to_string())
         })?;
     cookie_for_gateway(header, gateway)
-}
-
-/// Exchange the secret for a session cookie: a one-time login ticket asked for
-/// with the secret as the bearer, then redeemed. This is the exchange `meiva
-/// start`'s one-time browser link makes; the secret is not a login password.
-fn login_cookie(gateway: &Url, secret: &str) -> Result<Cookie<'static>, LoginError> {
-    let client = Client::builder()
-        .timeout(LOGIN_TIMEOUT)
-        // Never follow a redirect with the cluster secret in a request header.
-        // The configured gateway endpoint itself must answer the login.
-        .redirect(Policy::none())
-        .build()
-        .map_err(|err| LoginError::Unavailable(format!("could not build login client: {err}")))?;
-    let ticket = issue_ticket(&client, gateway, secret)?;
-    redeem_ticket(&client, gateway, &ticket)
 }
 
 /// Attach the response cookie to the gateway's exact host before handing it to
@@ -299,45 +266,10 @@ fn host_home() -> Result<PathBuf, String> {
     resolve_host_home(configured.as_deref(), user_home.as_deref())
 }
 
-/// `host.json`'s `credentials_file`: a path relative to the host home, with no
-/// parent traversal, matching `base/host/credentials.py:relative_credentials_path`.
+/// The local token file named by `<host_home>/host.json`, or `None` when this
+/// machine has no local host config.
 #[cfg(desktop)]
-fn relative_credentials_path(raw: &str) -> Result<PathBuf, String> {
-    let mut relative = PathBuf::new();
-    for component in Path::new(raw).components() {
-        match component {
-            std::path::Component::Normal(part) => {
-                if relative.as_os_str().is_empty() && part.to_str() == Some("~") {
-                    return Err(
-                        "host.json credentials_file must be a relative path within the host home"
-                            .to_string(),
-                    );
-                }
-                relative.push(part);
-            }
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir
-            | std::path::Component::RootDir
-            | std::path::Component::Prefix(_) => {
-                return Err(
-                    "host.json credentials_file must be a relative path within the host home"
-                        .to_string(),
-                );
-            }
-        }
-    }
-    if relative.as_os_str().is_empty() {
-        return Err(
-            "host.json credentials_file must be a relative path within the host home".to_string(),
-        );
-    }
-    Ok(relative)
-}
-
-/// The credentials file named by `<host_home>/host.json`, or `None` when this
-/// machine has no local host config or its config names no credentials file.
-#[cfg(desktop)]
-fn credentials_file_from_host_json(host_home: &Path) -> Result<Option<PathBuf>, String> {
+fn token_file_from_host_json(host_home: &Path) -> Result<Option<PathBuf>, String> {
     let config_path = host_home.join("host.json");
     let raw = match std::fs::read(&config_path) {
         Ok(raw) => raw,
@@ -351,13 +283,20 @@ fn credentials_file_from_host_json(host_home: &Path) -> Result<Option<PathBuf>, 
     let object = document
         .as_object()
         .ok_or_else(|| format!("{} is not a JSON object", config_path.display()))?;
-    match object.get("credentials_file") {
-        None | Some(serde_json::Value::Null) => Ok(None),
+    match object.get("local_token_file") {
+        None => Ok(Some(host_home.join(LOCAL_TOKEN_FILE_NAME))),
         Some(serde_json::Value::String(raw)) => {
-            Ok(Some(host_home.join(relative_credentials_path(raw)?)))
+            let path = PathBuf::from(raw);
+            if !path.is_absolute() {
+                return Err(format!(
+                    "{} local_token_file must be an absolute path",
+                    config_path.display()
+                ));
+            }
+            Ok(Some(path))
         }
         Some(_) => Err(format!(
-            "{} credentials_file must be a relative path string",
+            "{} local_token_file must be an absolute path string",
             config_path.display()
         )),
     }
@@ -369,15 +308,17 @@ fn current_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-/// Read a credentials file with the host's strict checks: regular file, not a
-/// symlink, mode 0600, owned by `uid`, inside the host home, at most 64 KiB.
+/// Read a host local token file with the host runtime's checks: an absolute
+/// path inside the host home, a regular non-symlink file owned by the user
+/// with no group or other permission bits, at most 1 KiB, and a 32-256
+/// character URL-safe token. The value never appears in an error.
 #[cfg(desktop)]
-fn read_credentials_raw(host_home: &Path, path: &Path, uid: u32) -> Result<Vec<u8>, String> {
+fn read_local_token_file(host_home: &Path, path: &Path, uid: u32) -> Result<String, String> {
     #[cfg(not(unix))]
     {
         let _ = (host_home, path, uid);
         return Err(format!(
-            "credentials file cannot be read on this platform: {}",
+            "local token file cannot be read on this platform: {}",
             path.display()
         ));
     }
@@ -385,35 +326,41 @@ fn read_credentials_raw(host_home: &Path, path: &Path, uid: u32) -> Result<Vec<u
     {
         use std::fs::OpenOptions;
 
+        if !path.is_absolute() {
+            return Err(format!(
+                "local token file path must be absolute: {}",
+                path.display()
+            ));
+        }
         let info = match std::fs::symlink_metadata(path) {
             Ok(info) => info,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 return Err(format!(
-                    "credentials file named by host.json does not exist: {}",
+                    "local token file does not exist: {}",
                     path.display()
                 ));
             }
             Err(err) => {
                 return Err(format!(
-                    "cannot inspect credentials file {}: {err}",
+                    "cannot inspect local token file {}: {err}",
                     path.display()
                 ));
             }
         };
         if info.file_type().is_symlink() {
             return Err(format!(
-                "credentials file must not be a symlink: {}",
+                "local token file must not be a symlink: {}",
                 path.display()
             ));
         }
         if !info.file_type().is_file() {
             return Err(format!(
-                "credentials file must be a regular file: {}",
+                "local token file must be a regular file: {}",
                 path.display()
             ));
         }
         let resolved = std::fs::canonicalize(path)
-            .map_err(|_| format!("credentials file cannot be resolved: {}", path.display()))?;
+            .map_err(|_| format!("local token file cannot be resolved: {}", path.display()))?;
         let resolved_home = std::fs::canonicalize(host_home).map_err(|err| {
             format!(
                 "cannot resolve the host home {}: {err}",
@@ -422,7 +369,7 @@ fn read_credentials_raw(host_home: &Path, path: &Path, uid: u32) -> Result<Vec<u
         })?;
         if !resolved.starts_with(&resolved_home) {
             return Err(format!(
-                "credentials file must stay inside the host home: {}",
+                "local token file must stay inside the host home: {}",
                 path.display()
             ));
         }
@@ -430,145 +377,86 @@ fn read_credentials_raw(host_home: &Path, path: &Path, uid: u32) -> Result<Vec<u
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(path)
-            .map_err(|err| format!("cannot open credentials file {}: {err}", path.display()))?;
+            .map_err(|err| format!("cannot open local token file {}: {err}", path.display()))?;
         let opened = file
             .metadata()
-            .map_err(|err| format!("cannot inspect credentials file {}: {err}", path.display()))?;
+            .map_err(|err| format!("cannot inspect local token file {}: {err}", path.display()))?;
         if !opened.file_type().is_file() {
             return Err(format!(
-                "credentials file must be a regular file: {}",
+                "local token file must be a regular file: {}",
                 path.display()
             ));
         }
-        if opened.mode() & 0o777 != 0o600 {
+        if opened.mode() & 0o077 != 0 {
             return Err(format!(
-                "credentials file must have mode 0600: {}",
+                "local token file must be private to its owner: {}",
                 path.display()
             ));
         }
         if opened.uid() != uid {
             return Err(format!(
-                "credentials file must be owned by the host user: {}",
+                "local token file must be owned by the host user: {}",
                 path.display()
             ));
         }
         let mut raw = Vec::new();
-        let mut limited = file.take(MAX_CREDENTIAL_FILE_BYTES + 1);
+        let mut limited = file.take(MAX_TOKEN_FILE_BYTES + 1);
         limited
             .read_to_end(&mut raw)
-            .map_err(|err| format!("cannot read credentials file {}: {err}", path.display()))?;
-        if raw.len() as u64 > MAX_CREDENTIAL_FILE_BYTES {
-            return Err(format!("credentials file is too large: {}", path.display()));
+            .map_err(|err| format!("cannot read local token file {}: {err}", path.display()))?;
+        if raw.len() as u64 > MAX_TOKEN_FILE_BYTES {
+            return Err(format!("local token file is too large: {}", path.display()));
         }
-        Ok(raw)
+        let text = std::str::from_utf8(&raw)
+            .map_err(|_| format!("local token file is not ASCII text: {}", path.display()))?;
+        if !text.is_ascii() {
+            return Err(format!(
+                "local token file is not ASCII text: {}",
+                path.display()
+            ));
+        }
+        let token = text.trim();
+        let valid = (32..=256).contains(&token.len())
+            && token
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+        if !valid {
+            return Err(format!(
+                "local token must be 32 to 256 URL-safe characters: {}",
+                path.display()
+            ));
+        }
+        Ok(token.to_string())
     }
 }
 
-/// Parse a host credentials file by the rules owned by
-/// `base/host/credentials.py`; return only the desktop cluster secret.
-///
-/// Errors name the path, line and kind only; no malformed line and no value
-/// ever appears in an error.
 #[cfg(desktop)]
-fn parse_credentials(path: &Path, raw: &[u8]) -> Result<Option<String>, String> {
-    if raw.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Err(format!(
-            "{}:1: UTF-8 byte-order mark (BOM) is not supported; write the file as UTF-8 without a BOM",
-            path.display()
-        ));
-    }
-    let text = std::str::from_utf8(raw)
-        .map_err(|_| format!("credentials file is not UTF-8 text: {}", path.display()))?;
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut secret = None;
-    for (index, raw_line) in text.lines().enumerate() {
-        let line_number = index + 1;
-        let line = raw_line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((raw_name, raw_value)) = line.split_once('=') else {
-            return Err(format!(
-                "{}:{line_number}: expected NAME=value",
-                path.display()
-            ));
-        };
-        let name = raw_name.trim();
-        let value = raw_value.trim();
-        if !valid_credential_name(name) {
-            return Err(format!(
-                "{}:{line_number}: unknown credential name",
-                path.display()
-            ));
-        }
-        if !seen.insert(name) {
-            return Err(format!(
-                "{}:{line_number}: duplicate credential {name}",
-                path.display()
-            ));
-        }
-        let quoted = value.len() >= 2
-            && matches!(
-                (value.as_bytes().first(), value.as_bytes().last()),
-                (Some(b'\''), Some(b'\'')) | (Some(b'"'), Some(b'"'))
-            );
-        if quoted || value.contains(" #") {
-            return Err(format!(
-                "{}:{line_number}: credential {name}: quotes/inline comments are not supported; write the raw value",
-                path.display()
-            ));
-        }
-        if value.is_empty() {
-            return Err(format!(
-                "{}:{line_number}: credential {name} has an empty value",
-                path.display()
-            ));
-        }
-        if value.contains('\0') || value.contains('\r') {
-            return Err(format!(
-                "{}:{line_number}: credential {name} carries a control character",
-                path.display()
-            ));
-        }
-        if name == SECRET_KEY {
-            secret = Some(value.to_string());
-        }
-    }
-    Ok(secret)
-}
-
-#[cfg(desktop)]
-fn valid_credential_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    matches!(bytes.next(), Some(byte) if byte.is_ascii_uppercase())
-        && bytes.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
-}
-
-#[cfg(desktop)]
-fn host_credentials_secret(host_home: &Path) -> Result<Option<String>, String> {
-    let Some(path) = credentials_file_from_host_json(host_home)? else {
+fn local_token_in(host_home: &Path) -> Result<Option<String>, String> {
+    let Some(path) = token_file_from_host_json(host_home)? else {
         return Ok(None);
     };
     #[cfg(unix)]
-    let raw = read_credentials_raw(host_home, &path, current_uid())?;
+    {
+        read_local_token_file(host_home, &path, current_uid()).map(Some)
+    }
     #[cfg(not(unix))]
-    let raw = read_credentials_raw(host_home, &path, 0)?;
-    parse_credentials(&path, &raw)
+    {
+        read_local_token_file(host_home, &path, 0).map(Some)
+    }
 }
 
-/// Read the desktop cluster secret from the host credentials file named by
-/// `host.json` `credentials_file` in the local host home.
+/// Read the desktop access token from the local token file named by
+/// `host.json` `local_token_file` in the local host home.
 ///
-/// `None` means this machine has no local host secret: no host home, no
-/// `host.json`, no named credentials file, or no `MEIVA_CLUSTER_SECRET` line.
-/// A named file that is missing, unreadable or malformed is refused with an
-/// error log. The value is never logged.
+/// `None` means this machine has no local host config. A named token file that
+/// is missing, unreadable or malformed is refused with an error log. The value
+/// is never logged.
 #[cfg(desktop)]
-pub fn cluster_secret() -> Option<String> {
-    match host_home().and_then(|home| host_credentials_secret(&home)) {
-        Ok(secret) => secret,
+pub fn local_token() -> Option<String> {
+    match host_home().and_then(|home| local_token_in(&home)) {
+        Ok(token) => token,
         Err(err) => {
-            log::error!("desktop auto-login secret refused: {err}");
+            log::error!("desktop auto-login token refused: {err}");
             None
         }
     }
@@ -580,15 +468,19 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     #[cfg(desktop)]
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
-    use super::{cookie_for_gateway, endpoint, ticket_from_body, LoginError};
+    use super::{browser_origin, cookie_for_gateway, endpoint, login_cookie, LoginError};
     #[cfg(desktop)]
     use super::{
-        current_uid, host_credentials_secret, parse_credentials, read_credentials_raw,
-        relative_credentials_path, resolve_host_home,
+        current_uid, local_token_in, read_local_token_file, resolve_host_home,
+        token_file_from_host_json,
     };
     use tauri::webview::cookie::SameSite;
     use tauri::Url;
+
+    #[cfg(desktop)]
+    const TOKEN: &str = "fixture-local-token-aaaaaaaaaaaaaaaaaaaa";
 
     #[cfg(desktop)]
     struct TempHost {
@@ -613,14 +505,14 @@ mod tests {
             std::fs::write(self.root.join("host.json"), text).expect("write host.json");
         }
 
-        fn write_credentials(&self, relative: &str, raw: &[u8]) -> PathBuf {
+        fn write_file(&self, relative: &str, raw: &[u8], mode: u32) -> PathBuf {
             let path = self.root.join(relative);
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).expect("create credentials parent");
+                std::fs::create_dir_all(parent).expect("create file parent");
             }
-            std::fs::write(&path, raw).expect("write credentials");
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                .expect("set credentials mode");
+            std::fs::write(&path, raw).expect("write file");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+                .expect("set file mode");
             path
         }
     }
@@ -654,234 +546,241 @@ mod tests {
 
     #[cfg(desktop)]
     #[test]
-    fn credentials_file_path_stays_relative_and_inside_the_host_home() {
-        assert_eq!(
-            relative_credentials_path("secrets/credentials").unwrap(),
-            PathBuf::from("secrets").join("credentials")
-        );
-        assert_eq!(
-            relative_credentials_path("./credentials").unwrap(),
-            PathBuf::from("credentials")
-        );
-        for bad in [
-            "",
-            ".",
-            "../credentials",
-            "/etc/credentials",
-            "~/credentials",
-        ] {
-            assert!(relative_credentials_path(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[cfg(desktop)]
-    #[test]
-    fn reads_the_secret_from_the_named_host_credentials_file() {
-        let host = TempHost::new("reads-secret");
-        host.write_host_json(r#"{"credentials_file":"secrets/credentials"}"#);
-        host.write_credentials(
-            "secrets/credentials",
-            b"# comment\n\nOPENAI_API_KEY=other\nMEIVA_CLUSTER_SECRET=s3cret\n",
-        );
-        assert_eq!(
-            host_credentials_secret(host.path()).unwrap().as_deref(),
-            Some("s3cret")
-        );
-    }
-
-    #[cfg(desktop)]
-    #[test]
-    fn host_config_without_a_credentials_file_has_no_local_secret() {
-        let host = TempHost::new("no-credentials");
-        assert_eq!(host_credentials_secret(host.path()).unwrap(), None);
+    fn reads_the_default_local_token_file_when_host_json_names_none() {
+        let host = TempHost::new("default-token");
         host.write_host_json("{}");
-        assert_eq!(host_credentials_secret(host.path()).unwrap(), None);
-        host.write_host_json(r#"{"credentials_file":null}"#);
-        assert_eq!(host_credentials_secret(host.path()).unwrap(), None);
+        host.write_file("host-local.token", format!("{TOKEN}\n").as_bytes(), 0o600);
+        assert_eq!(local_token_in(host.path()).unwrap().as_deref(), Some(TOKEN));
     }
 
     #[cfg(desktop)]
     #[test]
-    fn a_named_missing_credentials_file_is_refused() {
-        let host = TempHost::new("missing-file");
-        host.write_host_json(r#"{"credentials_file":"credentials"}"#);
-        let err = host_credentials_secret(host.path()).unwrap_err();
-        assert!(err.contains("does not exist"), "{err}");
-        assert!(!err.contains("s3cret"), "{err}");
+    fn reads_the_local_token_file_named_by_host_json() {
+        let host = TempHost::new("named-token");
+        let token_path = host.path().join("secrets").join("token");
+        host.write_host_json(&format!(
+            r#"{{"local_token_file":{}}}"#,
+            serde_json::json!(token_path.to_string_lossy())
+        ));
+        host.write_file("secrets/token", TOKEN.as_bytes(), 0o600);
+        assert_eq!(local_token_in(host.path()).unwrap().as_deref(), Some(TOKEN));
     }
 
     #[cfg(desktop)]
     #[test]
-    fn a_non_string_credentials_file_is_refused() {
-        let host = TempHost::new("bad-credentials-field");
-        host.write_host_json(r#"{"credentials_file":7}"#);
-        let err = host_credentials_secret(host.path()).unwrap_err();
-        assert!(err.contains("relative path string"), "{err}");
+    fn a_machine_without_host_json_has_no_local_token() {
+        let host = TempHost::new("no-host-config");
+        assert_eq!(local_token_in(host.path()).unwrap(), None);
     }
 
     #[cfg(desktop)]
     #[test]
-    fn strict_credentials_syntax_accepts_comments_padding_and_crlf() {
-        let text =
-            "  # comment\r\n\r\nOPENAI_API_KEY=other\r\n  MEIVA_CLUSTER_SECRET = s3cret  \r\n";
-        assert_eq!(
-            parse_credentials(Path::new("credentials"), text.as_bytes())
-                .unwrap()
-                .as_deref(),
-            Some("s3cret")
-        );
-    }
-
-    #[cfg(desktop)]
-    #[test]
-    fn malformed_credentials_are_refused_without_echoing_the_value() {
-        let cases = [
-            ("MEIVA_CLUSTER_SECRET\n", "expected NAME=value"),
-            ("MEIVA_CLUSTER_SECRET=\n", "empty value"),
-            (
-                "export MEIVA_CLUSTER_SECRET=s3cret\n",
-                "unknown credential name",
-            ),
-            (
-                "MEIVA_CLUSTER_SECRET='s3cret'\n",
-                "quotes/inline comments are not supported",
-            ),
-            (
-                "MEIVA_CLUSTER_SECRET=\"s3cret\"\n",
-                "quotes/inline comments are not supported",
-            ),
-            (
-                "MEIVA_CLUSTER_SECRET=s3cret # note\n",
-                "quotes/inline comments are not supported",
-            ),
-            (
-                "MEIVA_CLUSTER_SECRET=first\nMEIVA_CLUSTER_SECRET=s3cret\n",
-                "duplicate credential",
-            ),
-        ];
-        for (text, fragment) in cases {
-            let err = parse_credentials(Path::new("credentials"), text.as_bytes()).unwrap_err();
-            assert!(err.contains(fragment), "{err}");
-            assert!(!err.contains("s3cret"), "{err}");
-            assert!(!err.contains("first"), "{err}");
+    fn malformed_host_json_and_invalid_token_paths_are_refused() {
+        for text in [
+            "not json",
+            "[]",
+            r#"{"local_token_file":7}"#,
+            r#"{"local_token_file":null}"#,
+            r#"{"local_token_file":"relative/token"}"#,
+        ] {
+            let host = TempHost::new("bad-host-config");
+            host.write_host_json(text);
+            let err = local_token_in(host.path()).unwrap_err();
+            assert!(!err.contains(TOKEN), "{err}");
         }
     }
 
     #[cfg(desktop)]
     #[test]
-    fn a_bom_is_refused_explicitly() {
-        let raw = b"\xef\xbb\xbfMEIVA_CLUSTER_SECRET=s3cret\n";
-        let err = parse_credentials(Path::new("credentials"), raw).unwrap_err();
-        assert!(err.contains(":1:"), "{err}");
-        assert!(err.contains("byte-order mark (BOM)"), "{err}");
-        assert!(!err.contains("s3cret"), "{err}");
+    fn a_missing_token_file_is_refused() {
+        let host = TempHost::new("missing-token");
+        host.write_host_json("{}");
+        let err = local_token_in(host.path()).unwrap_err();
+        assert!(err.contains("does not exist"), "{err}");
     }
 
     #[cfg(desktop)]
     #[test]
-    fn a_control_character_and_invalid_utf8_are_refused() {
-        let control = parse_credentials(
-            Path::new("credentials"),
-            b"MEIVA_CLUSTER_SECRET=s3\x00cret\n",
-        )
-        .unwrap_err();
-        assert!(control.contains("control character"), "{control}");
-        assert!(!control.contains("s3"), "{control}");
-        let utf8 = parse_credentials(Path::new("credentials"), b"\xff").unwrap_err();
-        assert!(utf8.contains("not UTF-8 text"), "{utf8}");
+    fn a_token_file_outside_the_host_home_is_refused() {
+        let host = TempHost::new("outside-home");
+        let outside = TempHost::new("outside-token");
+        let path = outside.write_file("token", TOKEN.as_bytes(), 0o600);
+        host.write_host_json(&format!(
+            r#"{{"local_token_file":{}}}"#,
+            serde_json::json!(path.to_string_lossy())
+        ));
+        let err = local_token_in(host.path()).unwrap_err();
+        assert!(err.contains("inside the host home"), "{err}");
     }
 
     #[cfg(desktop)]
     #[test]
-    fn a_file_without_the_secret_yields_nothing() {
-        let text = "OPENAI_API_KEY=other\nMEIVA_CLUSTER_SECRET_FILE=/tmp/x\n";
-        assert_eq!(
-            parse_credentials(Path::new("credentials"), text.as_bytes()).unwrap(),
-            None
-        );
-    }
-
-    #[cfg(desktop)]
-    #[test]
-    fn credentials_file_must_be_mode_0600() {
-        let host = TempHost::new("wrong-mode");
-        host.write_host_json(r#"{"credentials_file":"credentials"}"#);
-        let path = host.write_credentials("credentials", b"MEIVA_CLUSTER_SECRET=s3cret\n");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
-            .expect("set credentials mode");
-        let err = host_credentials_secret(host.path()).unwrap_err();
-        assert!(err.contains("mode 0600"), "{err}");
-        assert!(!err.contains("s3cret"), "{err}");
-    }
-
-    #[cfg(desktop)]
-    #[test]
-    fn credentials_file_must_not_be_a_symlink() {
-        let host = TempHost::new("symlink");
-        host.write_host_json(r#"{"credentials_file":"credentials"}"#);
-        let target = host.write_credentials("target", b"MEIVA_CLUSTER_SECRET=s3cret\n");
-        std::os::unix::fs::symlink(&target, host.path().join("credentials"))
+    fn a_symlinked_token_file_is_refused() {
+        let host = TempHost::new("symlink-token");
+        host.write_host_json("{}");
+        let target = host.write_file("target", TOKEN.as_bytes(), 0o600);
+        std::os::unix::fs::symlink(&target, host.path().join("host-local.token"))
             .expect("create symlink");
-        let err = host_credentials_secret(host.path()).unwrap_err();
+        let err = local_token_in(host.path()).unwrap_err();
         assert!(err.contains("symlink"), "{err}");
-        assert!(!err.contains("s3cret"), "{err}");
+        assert!(!err.contains(TOKEN), "{err}");
     }
 
     #[cfg(desktop)]
     #[test]
-    fn credentials_file_must_belong_to_the_host_user() {
-        let host = TempHost::new("wrong-owner");
-        host.write_host_json(r#"{"credentials_file":"credentials"}"#);
-        let path = host.write_credentials("credentials", b"MEIVA_CLUSTER_SECRET=s3cret\n");
+    fn a_token_file_must_be_private_and_owned_by_the_host_user() {
+        let host = TempHost::new("token-permissions");
+        let path = host.write_file("host-local.token", TOKEN.as_bytes(), 0o644);
+        let err = read_local_token_file(host.path(), &path, current_uid()).unwrap_err();
+        assert!(err.contains("private to its owner"), "{err}");
+        assert!(!err.contains(TOKEN), "{err}");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .expect("set token mode");
         let err =
-            read_credentials_raw(host.path(), &path, current_uid().wrapping_add(1)).unwrap_err();
+            read_local_token_file(host.path(), &path, current_uid().wrapping_add(1)).unwrap_err();
         assert!(err.contains("owned by the host user"), "{err}");
-        assert!(!err.contains("s3cret"), "{err}");
+        assert!(!err.contains(TOKEN), "{err}");
     }
 
     #[cfg(desktop)]
     #[test]
-    fn an_oversized_credentials_file_is_refused() {
-        let host = TempHost::new("oversized");
-        host.write_host_json(r#"{"credentials_file":"credentials"}"#);
-        let mut raw = b"MEIVA_CLUSTER_SECRET=".to_vec();
-        raw.extend(std::iter::repeat_n(b'x', 64 * 1024));
-        raw.push(b'\n');
-        host.write_credentials("credentials", &raw);
-        let err = host_credentials_secret(host.path()).unwrap_err();
+    fn a_token_file_must_hold_a_bounded_url_safe_token() {
+        let host = TempHost::new("token-format");
+        for raw in [
+            b"too-short".as_slice(),
+            b"fixture-local-token-with-bad-char!-aaaaaaaa".as_slice(),
+            &[b'a'; 257][..],
+        ] {
+            let path = host.write_file("host-local.token", raw, 0o600);
+            let err = read_local_token_file(host.path(), &path, current_uid()).unwrap_err();
+            assert!(err.contains("32 to 256 URL-safe"), "{err}");
+        }
+        let path = host.write_file("host-local.token", b"\xff\xfe", 0o600);
+        let err = read_local_token_file(host.path(), &path, current_uid()).unwrap_err();
+        assert!(err.contains("not ASCII text"), "{err}");
+        let oversized: Vec<u8> = std::iter::repeat_n(b'a', 1025).collect();
+        let path = host.write_file("host-local.token", &oversized, 0o600);
+        let err = read_local_token_file(host.path(), &path, current_uid()).unwrap_err();
         assert!(err.contains("too large"), "{err}");
     }
 
+    #[cfg(desktop)]
     #[test]
-    fn the_ticket_is_read_from_the_gateway_answer() {
-        let body = r#"{"ticket":"ticket.human-ab.cd","expires_in_seconds":120}"#;
-        assert_eq!(ticket_from_body(body).unwrap(), "ticket.human-ab.cd");
+    fn host_json_token_path_must_be_absolute() {
+        let host = TempHost::new("absolute-token-path");
+        let path = token_file_from_host_json(host.path());
+        assert_eq!(path.unwrap(), None);
+        host.write_host_json(r#"{"local_token_file":"host-local.token"}"#);
+        let err = token_file_from_host_json(host.path()).unwrap_err();
+        assert!(err.contains("absolute path"), "{err}");
+    }
+
+    fn header_value<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+        request.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+
+    fn start_server(
+        status_line: &'static str,
+        headers: &'static str,
+    ) -> (Url, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let address = listener.local_addr().expect("test server address");
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept login request");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set read timeout");
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 1024];
+            loop {
+                let read = stream.read(&mut buf).expect("read login request");
+                if read == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..read]);
+                if raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let request = String::from_utf8(raw).expect("request is UTF-8");
+            let response =
+                format!("{status_line}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n");
+            stream
+                .write_all(response.as_bytes())
+                .expect("write login response");
+            stream.flush().expect("flush login response");
+            request
+        });
+        let url = Url::parse(&format!("http://{address}/")).expect("test gateway URL");
+        (url, handle)
     }
 
     #[test]
-    fn an_answer_without_a_ticket_is_unavailable_not_rejected() {
-        for body in [r#"{"ok":true}"#, "not json", r#"{"ticket":7}"#] {
-            assert!(matches!(
-                ticket_from_body(body),
-                Err(LoginError::Unavailable(_))
-            ));
-        }
-    }
-
-    #[test]
-    fn the_login_endpoints_hang_off_the_gateway_origin() {
-        let gateway = Url::parse("https://meiva.example.com:8280/").unwrap();
-        assert_eq!(
-            endpoint(&gateway, "/api/auth/login-ticket")
-                .unwrap()
-                .as_str(),
-            "https://meiva.example.com:8280/api/auth/login-ticket"
+    fn login_posts_the_token_as_bearer_with_the_browser_origin() {
+        let (gateway, server) = start_server(
+            "HTTP/1.1 200 OK",
+            "Set-Cookie: meiva-node-session-test=session-token; Path=/api; HttpOnly; SameSite=Strict\r\n",
+        );
+        let origin = browser_origin(&gateway).unwrap();
+        let cookie = login_cookie(&gateway, &origin, TOKEN).unwrap();
+        let request = server.join().unwrap();
+        assert!(
+            request.starts_with("POST /api/auth/login HTTP/1.1\r\n"),
+            "{request}"
         );
         assert_eq!(
-            endpoint(&gateway, "/api/auth/login-ticket/redeem")
-                .unwrap()
-                .as_str(),
-            "https://meiva.example.com:8280/api/auth/login-ticket/redeem"
+            header_value(&request, "authorization"),
+            Some(format!("Bearer {TOKEN}").as_str())
+        );
+        assert_eq!(
+            header_value(&request, "x-meiva-browser-origin"),
+            Some(origin.as_str())
+        );
+        assert_eq!(header_value(&request, "origin"), Some(origin.as_str()));
+        assert_eq!(cookie.name(), "meiva-node-session-test");
+        assert_eq!(cookie.value(), "session-token");
+        assert_eq!(cookie.domain(), gateway.host_str());
+    }
+
+    #[test]
+    fn a_rejected_token_is_rejected_and_not_retried() {
+        let (gateway, server) = start_server("HTTP/1.1 401 Unauthorized", "");
+        let origin = browser_origin(&gateway).unwrap();
+        let err = login_cookie(&gateway, &origin, TOKEN).unwrap_err();
+        assert!(matches!(err, LoginError::Rejected));
+        let _ = server.join().unwrap();
+    }
+
+    #[test]
+    fn a_refused_origin_or_missing_cookie_is_unavailable() {
+        let (gateway, server) = start_server("HTTP/1.1 403 Forbidden", "");
+        let origin = browser_origin(&gateway).unwrap();
+        let err = login_cookie(&gateway, &origin, TOKEN).unwrap_err();
+        assert!(matches!(err, LoginError::Unavailable(_)));
+        let _ = server.join().unwrap();
+
+        let (gateway, server) = start_server("HTTP/1.1 200 OK", "");
+        let origin = browser_origin(&gateway).unwrap();
+        let err = login_cookie(&gateway, &origin, TOKEN).unwrap_err();
+        assert!(matches!(err, LoginError::Unavailable(_)));
+        let _ = server.join().unwrap();
+    }
+
+    #[test]
+    fn the_login_endpoint_hangs_off_the_gateway_origin() {
+        let gateway = Url::parse("https://meiva.example.com:8280/").unwrap();
+        assert_eq!(
+            endpoint(&gateway, "/api/auth/login").unwrap().as_str(),
+            "https://meiva.example.com:8280/api/auth/login"
+        );
+        assert_eq!(
+            browser_origin(&gateway).unwrap(),
+            "https://meiva.example.com:8280"
         );
     }
 

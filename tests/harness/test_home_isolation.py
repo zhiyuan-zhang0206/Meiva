@@ -28,22 +28,11 @@ def test_home_is_not_the_operators_real_home() -> None:
     assert home == Path(os.environ["MEIVA_HOME"])
 
 
-def test_cluster_secret_is_the_test_secret_not_the_real_one() -> None:
-    """The production cluster secret is not in this process.
-
-    `MEIVA_CLUSTER_SECRET` is in `derived_env_keys()`, which
-    `_enforce_cluster_env_authority()` assigns unconditionally (`os.environ[key] =
-    val`) — so a real `.env` on the resolved path does not merely win a tie, it
-    overwrites the value env_bootstrap set moments earlier.
-    """
-    assert os.environ["MEIVA_CLUSTER_SECRET"] == "test-cluster-secret"  # noqa: S105 — the fixture value
-
-
 def test_gateway_url_is_not_the_real_one() -> None:
-    """the gateway URL is the suite's own, not whatever this box is enrolled with.
+    """The gateway URL is the suite's own, not whatever this box is enrolled with.
 
-    All three are `derived_env_keys()`. The gateway URL is the one that reaches off
-    the box, so it is asserted against the reserved-by-RFC-2606 `.invalid` host
-    the suite pins rather than merely "not the real value".
+    It is in `derived_env_keys()` and reaches off the box, so it is asserted against
+    the reserved-by-RFC-2606 `.invalid` host the suite pins rather than merely "not
+    the real value".
     """
     assert os.environ["MEIVA_GATEWAY_URL"] == "http://test-gateway.invalid:8000"

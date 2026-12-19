@@ -35,8 +35,8 @@ pub struct Settings {
     /// Tailscale host (bare host or URL) tried after the local origin and before
     /// the public domain; see `endpoint_candidates`.
     pub tailscale_host: Option<String>,
-    /// Desktop only: log in with the local cluster secret when one exists.
-    /// Android starts from its Keystore-held secret instead.
+    /// Desktop only: log in with the host's local access token when one exists.
+    /// Android starts from its Keystore-held token instead.
     pub auto_login: bool,
     /// Raise local notifications for the events the gateway's notification
     /// spine decides to deliver. Android and macOS both render them.

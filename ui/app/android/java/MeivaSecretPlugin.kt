@@ -13,7 +13,7 @@ class SaveSecretArgs {
     lateinit var secret: String
 }
 
-/** Minimal native bridge for the Keystore-backed cluster secret. */
+/** Minimal native bridge for the Keystore-backed access token. */
 @TauriPlugin
 class MeivaSecretPlugin(activity: Activity) : Plugin(activity) {
     private val store = MeivaSecretStore(activity.applicationContext)
@@ -24,7 +24,7 @@ class MeivaSecretPlugin(activity: Activity) : Plugin(activity) {
             store.save(invoke.parseArgs(SaveSecretArgs::class.java).secret)
             invoke.resolve()
         } catch (_: Exception) {
-            invoke.reject("could not save the cluster secret")
+            invoke.reject("could not save the access token")
         }
     }
 

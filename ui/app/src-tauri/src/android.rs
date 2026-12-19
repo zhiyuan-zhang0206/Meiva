@@ -114,12 +114,12 @@ pub async fn take_pending_click<R: Runtime>(app: &AppHandle<R>) -> Option<bool> 
     }
 }
 
-/// Store the cluster secret after a successful native login only.
+/// Store the access token after a successful native login only.
 pub async fn save_secret_async<R: Runtime>(app: &AppHandle<R>, secret: &str) -> Result<(), String> {
     let plugin = app
         .try_state::<SecretPlugin<R>>()
         .map(|plugin| plugin.0.clone())
-        .ok_or_else(|| "secure cluster-secret storage is unavailable".to_string())?;
+        .ok_or_else(|| "secure access-token storage is unavailable".to_string())?;
     // See the Android main-thread rule above: never use run_mobile_plugin here.
     plugin
         .run_mobile_plugin_async::<serde_json::Value>(
@@ -128,7 +128,7 @@ pub async fn save_secret_async<R: Runtime>(app: &AppHandle<R>, secret: &str) -> 
         )
         .await
         .map(|_| ())
-        .map_err(|_| "could not save the cluster secret securely".to_string())
+        .map_err(|_| "could not save the access token securely".to_string())
 }
 
 /// Put a session cookie into Android WebView and wait until the cookie manager
@@ -154,7 +154,7 @@ pub async fn install_session_cookie_async<R: Runtime>(
         .map_err(|_| "could not install the session cookie".to_string())
 }
 
-/// Load and cache the Keystore secret without blocking the Android main looper.
+/// Load and cache the Keystore token without blocking the Android main looper.
 ///
 /// The first caller may observe no cached value while this request is in
 /// flight; a read failure is equivalent to no startup credential.
@@ -179,18 +179,18 @@ pub async fn load_stored_secret<R: Runtime>(app: &AppHandle<R>) -> Option<String
     state.cache_android_secret_if_unloaded(secret)
 }
 
-/// Clear an explicitly removed Android secret without affecting settings.json.
+/// Clear an explicitly removed Android token without affecting settings.json.
 pub async fn clear_secret_async<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let plugin = app
         .try_state::<SecretPlugin<R>>()
         .map(|plugin| plugin.0.clone())
-        .ok_or_else(|| "secure cluster-secret storage is unavailable".to_string())?;
+        .ok_or_else(|| "secure access-token storage is unavailable".to_string())?;
     // See the Android main-thread rule above: never use run_mobile_plugin here.
     plugin
         .run_mobile_plugin_async::<serde_json::Value>("clear", serde_json::json!({}))
         .await
         .map(|_| ())
-        .map_err(|_| "could not clear the cluster secret".to_string())
+        .map_err(|_| "could not clear the access token".to_string())
 }
 
 /// Ask for Android notification permission without blocking the main looper.

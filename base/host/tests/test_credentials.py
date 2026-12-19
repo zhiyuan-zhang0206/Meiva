@@ -85,16 +85,21 @@ def test_the_allowlist_is_the_consumers_own_vocabulary() -> None:
     } <= CREDENTIAL_NAMES
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in CREDENTIAL_NAMES
     assert "MEIVA_DASHSCOPE_BASE_URL" not in CREDENTIAL_NAMES
-    assert "MEIVA_CLUSTER_SECRET" in CREDENTIAL_NAMES
+    assert "MEIVA_CLUSTER_SECRET" not in CREDENTIAL_NAMES
 
 
-def test_the_desktop_cluster_secret_is_read_but_never_delivered_to_children(tmp_path: Path) -> None:
-    path = _file(tmp_path, text=f"MEIVA_CLUSTER_SECRET={_SECRET}\nOPENAI_API_KEY=other\n")
+def test_the_retired_cluster_secret_is_not_an_allowed_name(tmp_path: Path) -> None:
+    path = _file(tmp_path, text=f"MEIVA_CLUSTER_SECRET={_SECRET}\n")
+
+    _refusal(path, "unknown credential name")
+
+
+def test_delivered_projects_every_allowlisted_credential(tmp_path: Path) -> None:
+    path = _file(tmp_path, text=f"OPENAI_API_KEY={_SECRET}\nBRAVE_API_KEY=other\n")
 
     credentials = read_credentials_file(path, uid=_UID)
 
-    assert credentials.get("MEIVA_CLUSTER_SECRET") == _SECRET
-    assert dict(credentials.delivered()) == {"OPENAI_API_KEY": "other"}
+    assert dict(credentials.delivered()) == {"OPENAI_API_KEY": _SECRET, "BRAVE_API_KEY": "other"}
     assert _SECRET not in repr(credentials)
 
 

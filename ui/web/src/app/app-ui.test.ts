@@ -43,7 +43,7 @@ describe("app-ui + autofill", () => {
     const w = loadPage();
     const doc = w.document;
     expect(doc.getElementById("server")!.getAttribute("autocomplete")).toBe("username");
-    expect(doc.getElementById("cluster-secret")!.getAttribute("autocomplete")).toBe("current-password");
+    expect(doc.getElementById("access-token")!.getAttribute("autocomplete")).toBe("current-password");
   });
 
   it("no private-overlay IP literal remains anywhere in the page", () => {

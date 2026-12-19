@@ -5,7 +5,7 @@ scenario-marked e2e test before ``tests/harness/test_home_isolation.py`` instead
 full ``tests/e2e/`` directory. The detectors' sensitivity depends on that warmup
 shape — they only speak when an earlier test in the same process mutated and
 (should have) restored the environment. This meta-test proves the property: a
-session-scoped fixture that mutates ``MEIVA_CLUSTER_SECRET`` and never restores it
+session-scoped fixture that mutates ``MEIVA_GATEWAY_URL`` and never restores it
 (the leak shape) must make the sentinel fail in the same process.
 
 Green here = the trimmed guard catches the leak. Red here = the detectors can no
@@ -15,7 +15,7 @@ guard, not as a flaky meta-test.
 
 The inner run is a second pytest process collecting only the synthetic leak
 package and the real ``tests/harness/test_home_isolation.py``: no recursion, and the
-assertions below check the failure is the cluster-secret sentinel itself.
+assertions below check the failure is the gateway-URL sentinel itself.
 """
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ def _write_leak_package(tmp_path: Path) -> Path:
         "# exist to catch.\n"
         '@pytest.fixture(scope="session", autouse=True)\n'
         "def _leak_operator_secret():\n"
-        '    os.environ["MEIVA_CLUSTER_SECRET"] = "mutated-sentinel-value"\n',
+        '    os.environ["MEIVA_GATEWAY_URL"] = "mutated-sentinel-value"\n',
         encoding="utf-8",
     )
     return pkg
@@ -78,6 +78,6 @@ def test_trimmed_env_guard_sentinel_catches_a_leak(tmp_path: Path) -> None:
         "the env-guard sentinel did NOT fire on a simulated leak — the trimmed "
         "guard would certify an unprotected environment as protected.\n" + combined[-2000:]
     )
-    assert "test_cluster_secret_is_the_test_secret_not_the_real_one" in combined, (
-        "the simulated leak was not caught by the cluster-secret sentinel:\n" + combined[-2000:]
+    assert "test_gateway_url_is_not_the_real_one" in combined, (
+        "the simulated leak was not caught by the gateway-URL sentinel:\n" + combined[-2000:]
     )

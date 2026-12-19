@@ -458,7 +458,6 @@ def test_harness_environment_adds_web_credentials_and_sdk_socket_only(
             "ANTHROPIC_API_KEY": "model-secret",
             "BRAVE_API_KEY": "brave-secret",
             "JINA_API_KEY": "jina-secret",
-            "MEIVA_CLUSTER_SECRET": "desktop-secret",
         },
         host_sdk_socket=socket,
     )
@@ -469,9 +468,8 @@ def test_harness_environment_adds_web_credentials_and_sdk_socket_only(
     assert environment["JINA_API_KEY"] == "jina-secret"
     assert environment["MEIVA_HOST_SDK_SOCKET"] == str(socket)
     assert "ANTHROPIC_API_KEY" not in environment
-    assert "MEIVA_CLUSTER_SECRET" not in environment
     dumped = dump_launch_spec(spec).decode()
-    for secret in ("model-secret", "brave-secret", "jina-secret", "desktop-secret"):
+    for secret in ("model-secret", "brave-secret", "jina-secret"):
         assert secret not in dumped
 
 

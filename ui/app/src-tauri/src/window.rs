@@ -95,8 +95,8 @@ pub fn open_entry(app: &AppHandle) {
 fn attach_entry(app: &AppHandle, window: WebviewWindow, endpoints: Endpoints) {
     #[cfg(desktop)]
     if app.state::<AppState>().settings().auto_login {
-        if let Some(secret) = crate::autologin::cluster_secret() {
-            crate::autologin::start(window.clone(), endpoints.clone(), secret);
+        if let Some(token) = crate::autologin::local_token() {
+            crate::autologin::start(window.clone(), endpoints.clone(), token);
         }
     }
     #[cfg(target_os = "android")]
@@ -105,8 +105,8 @@ fn attach_entry(app: &AppHandle, window: WebviewWindow, endpoints: Endpoints) {
         let login_window = window.clone();
         let login_endpoints = endpoints.clone();
         tauri::async_runtime::spawn(async move {
-            if let Some(secret) = crate::android::load_stored_secret(&handle).await {
-                crate::autologin::start(handle, login_window, login_endpoints, secret);
+            if let Some(token) = crate::android::load_stored_secret(&handle).await {
+                crate::autologin::start(handle, login_window, login_endpoints, token);
             }
         });
     }
@@ -402,8 +402,8 @@ fn fail_over(app: &AppHandle, window: &WebviewWindow, primary: &Url) -> bool {
     }
     #[cfg(desktop)]
     if state.settings().auto_login {
-        if let Some(secret) = crate::autologin::cluster_secret() {
-            crate::autologin::start(window.clone(), adopted, secret);
+        if let Some(token) = crate::autologin::local_token() {
+            crate::autologin::start(window.clone(), adopted, token);
         }
     }
     true
