@@ -128,8 +128,8 @@ class Ledger:
 # meiva:note
 # This unit's browser session ledger (`<home>/run/browser-session.json`).
 #
-#     Beside the other lifecycle state (`start-serving.json`, `pty-sessions.json`):
-#     it must survive a stop and is read by different processes.
+#     Beside the other lifecycle state (`pty-sessions.json`): it must survive a
+#     stop and is read by different processes.
 def ledger_path(home: Path) -> Path:
     return run_dir(home) / LEDGER_NAME
 

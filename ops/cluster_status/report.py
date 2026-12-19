@@ -110,7 +110,7 @@ class DbSnapshot:
 
 # meiva:note
 # Every fact one snapshot is made of, read once by the shell. `agent_host_online` is None on
-# a host that is not an agent-runner; `serving` is the start-serving gate's verdict.
+# a host that is not an agent-runner; `serving` is the host serving-state verdict.
 @dataclass(frozen=True)
 class StatusFacts:
     machine_name: str

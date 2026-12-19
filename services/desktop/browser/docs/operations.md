@@ -9,7 +9,7 @@ the operating choices below do not redefine either component.
   child (`services/desktop/browser/mcp_companion.py`) on the shared Chrome MCP socket derived
   from `--home` and `--cdp-port` (`base.paths.chrome_mcp_socket`): it starts with the Chrome
   keeper loop, stops with it (SIGTERM, then kill after the shutdown ceiling), and a dead child
-  makes the unit exit non-zero so the supervisor respawns both; an adopted Chrome is untouched.
+  makes the unit exit non-zero so launchd respawns both; an adopted Chrome is untouched.
   A machine installs one `browser` launchd unit and no separate `browser-mcp` sidecar.
 - **Profile source — fresh vs. seeded from your daily Chrome**: the dedicated
   profile is normally created empty, so the agent signs in to every site itself.
@@ -45,7 +45,7 @@ the operating choices below do not redefine either component.
   identity; see the shared browser owner above for orphan reconciliation. The daemon guards the collision: `main()` probes the CDP
   port first and refuses with a clear message rather than exec'ing a second
   Chrome into the lock. To (re)take service ownership, stop the squatter and let
-  the next root health round revive the session once the port is free. When the squatter
+  launchd revive the session once the port is free. When the squatter
   is one of *ours* (a Chrome left outside the session by a `SingletonLock`
   handoff), `services/desktop/browser/orphan.py` names it by this cluster's
   `--user-data-dir`, so there is no pid hunt. A Chrome on some other

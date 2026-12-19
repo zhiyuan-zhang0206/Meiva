@@ -8,4 +8,4 @@ exports = ["boot.py", "instance.py", "stdio.py"]
 "boot.py" = "strict"
 
 [roots]
-"instance.py" = { kinds = ["pid"], why = "acquires this host's instance lock and records the holding process's own captured native birth so another process can verify the local socket peer against the running host" }
+"instance.py" = { kinds = ["pid"], why = "acquires this host's instance flock and writes the holding process's pid as an operator note" }

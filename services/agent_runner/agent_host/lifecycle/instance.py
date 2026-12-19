@@ -1,12 +1,8 @@
-import json
 import os
 import sys
 from pathlib import Path
 
-import psutil
-
 from base.log import logger
-from base.native_process.ownership import OwnedProcess
 from base.paths import agent_host_lock_path, run_dir
 
 __all__ = ["AlreadyRunningError", "HeldInstanceLock", "take_instance_lock"]
@@ -30,10 +26,10 @@ def _acquire_instance_lock(run_dir: Path, name: str) -> int:
         raise AlreadyRunningError(
             f"another process already holds the instance lock {lock_path}"
         ) from exc
-    identity = OwnedProcess.capture(psutil.Process())
-    payload = (json.dumps(identity.record()) + "\n").encode()
+    # The pid is a note for people reading the lock file; the fd's flock is what decides
+    # ownership. O_CLOEXEC keeps it from being inherited by an exec child.
     os.ftruncate(fd, 0)
-    os.write(fd, payload)
+    os.write(fd, f"{os.getpid()}\n".encode())
     logger.info("instance lock acquired at {}", lock_path)
     return fd
 
@@ -85,9 +81,7 @@ class HeldInstanceLock:
 
 # meiva:note
 # One agent host serves a home. The lock on `<home>/run/agent_host.lock` lasts as long as
-# the host and its fd is never inherited by an exec child; the file records the
-# holding process's native birth for the host-owned browser identity check. A
-# second host exits at once.
+# the host and its fd is never inherited by an exec child. A second host exits at once.
 def take_instance_lock(home: Path) -> HeldInstanceLock:
     try:
         return HeldInstanceLock(home)

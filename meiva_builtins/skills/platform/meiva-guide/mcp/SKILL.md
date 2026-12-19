@@ -96,14 +96,13 @@ Use `meiva computer list --json` to discover the local and SSH targets.
 `unprobed (SSH)` because discovery does not open tunnels.
 
 ```python
-target = "meiva://macmini"  # or "ssh://zzyasus"
+target = "ssh://zzyasus"
 meiva.mcps.chrome.new_page(url="https://example.com", host=target)
 meiva.mcps.chrome.take_snapshot(host=target)
 ```
 
 Omit `host` for local Chrome. Pass the same target to each remote call and
-open a tab before acting on it. The agent-host supplies a caller credential to
-hosted execute-code and harness sessions.
+open a tab before acting on it.
 
 - The cluster browser daemon records Tab ownership and a TTL that survives
   runner restarts. The TTL sweep also handles Tabs left by caller disconnects.

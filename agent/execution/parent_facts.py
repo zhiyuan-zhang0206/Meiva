@@ -3,8 +3,6 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.agents.context.browser_identity import BrowserAuthority
-
 
 @dataclass(frozen=True)
 class HostExecAttachment:
@@ -20,5 +18,4 @@ class ParentFacts:
     source_root: Path | None
     editable_roots: tuple[Path, ...]
     node: str
-    browser_authority: BrowserAuthority | None = None
     host_sdk: HostExecAttachment | None = None

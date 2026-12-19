@@ -253,9 +253,8 @@ def exec_run_dir(home: Path) -> Path:
 
 
 def agent_host_lock_path(home: Path) -> Path:
-    """The agent host's instance lock and live native identity record
-    (`<home>/run/agent_host.lock`). The host holds an exclusive flock on it for
-    its lifetime and writes its captured native birth there while it serves."""
+    """The agent host's instance lock (`<home>/run/agent_host.lock`). The host
+    holds an exclusive flock on it for its lifetime."""
     return run_dir(home) / "agent_host.lock"
 
 

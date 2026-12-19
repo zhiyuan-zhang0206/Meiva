@@ -456,8 +456,8 @@ async def _shutdown_daemon(
     tab_groups.cancel_pending()
     # meiva:note
     # Two bounded steps, so the daemon may keep closing for up to
-    # `shutdown_budget.SHUTDOWN_CEILING_S`; meiva-root's window for this unit
-    # is derived from that total.
+    # `shutdown_budget.SHUTDOWN_CEILING_S`, which the launchd unit's
+    # `ExitTimeOut` bounds.
     await bounded_stack_close(current_stack, "upstream stack close during shutdown")
     server.close()
     for client in tuple(clients):

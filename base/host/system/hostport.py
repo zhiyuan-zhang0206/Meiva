@@ -80,7 +80,7 @@ class Host:
         # The platform and the user id are the two facts it does read, and they stay here: this is
         # the door that builds the port, and `meizel.toml` records its two acquisitions. Handing
         # them in would make each of the nineteen call sites read `Platform.current()` and
-        # `current_uid()` itself — the same two system calls, booked once per caller.
+        # `os.getuid()` itself — the same two system calls, booked once per caller.
         return cls(
             run=run_bounded,
             which=shutil.which,

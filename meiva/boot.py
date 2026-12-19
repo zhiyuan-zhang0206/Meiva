@@ -114,7 +114,6 @@ def process_clients(*, inputs: ClientInputs, home: Path | None = None) -> Client
             home if home is not None else resolve_meiva_home(),
             inputs.mcp_connect_timeout_seconds(),
             timers=SYSTEM_TIMERS,
-            environ=os.environ,
         )
 
     return ClientSet(factories={McpClients: mcp_clients})

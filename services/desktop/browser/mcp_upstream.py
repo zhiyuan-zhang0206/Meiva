@@ -53,7 +53,7 @@ READ_TIMEOUT = timedelta(seconds=180)
 
 # meiva:note
 # Every teardown await is bounded by `SHUTDOWN_STEP_TIMEOUT_S` (see
-# `services.desktop.browser.shutdown_budget` for the total meiva-root must allow): after
+# `services.desktop.browser.shutdown_budget` for the total bound): after
 # SIGTERM the daemon must exit even when a cleanup step wedges (a stuck upstream
 # stack close, a session loop mid-request). A step that overruns is logged and
 # shutdown continues — the process exits anyway, so no live resource is ever
@@ -326,7 +326,7 @@ CALL_TIMEOUT_WINDOW_S = 1800.0
 # meiva:note
 # Say why this daemon generation ends, once, so restarts can be counted by cause: a log
 # line and the `browser_mcp_exit` event. `STOPPED` is a stop or an update (expected); every
-# other reason is a death the root answers with a restart.
+# other reason is a death launchd answers with a restart.
 def report_daemon_exit(reason: DeathReason) -> None:
     stopped = reason is DeathReason.STOPPED
     logger.log("INFO" if stopped else "ERROR", "[browser-mcp] daemon exiting: {}", reason)
