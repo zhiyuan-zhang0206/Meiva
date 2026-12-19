@@ -25,6 +25,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     KEYS,
+    OTHER_AGENT,
     public_key,
     signed_membership,
     signed_origin,
@@ -465,9 +466,31 @@ async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path:
 
     async with mcp_client(app) as client:
         await _init_session(client)
+        _ = await tool_call(client, "get_schedule", {"schedule_id": 4242}, expect_error=True)
+        _ = await tool_call(
+            client,
+            "manage_schedule",
+            {"schedule_id": 4242, "action": "disable"},
+            expect_error=True,
+        )
         bad = {"name": "bad", "trigger_kind": "every", "interval_seconds": 60}
         bad |= {"script": "print(1)", "target_agent": 405}
         _ = await tool_call(client, "create_schedule", bad, expect_error=True)
+        mismatched = await tool_call(
+            client,
+            "create_schedule",
+            {
+                "name": "Ping",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "message": "Tick",
+                "target_agent": "405",
+                "caller": str(AGENT),
+            },
+            headers={"X-Meiva-Agent-UUID": str(OTHER_AGENT)},
+            expect_error=True,
+        )
+        assert "disagrees" in str(mismatched["content"])
         sched = await tool_call(
             client,
             "create_schedule",

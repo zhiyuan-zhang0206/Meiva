@@ -2,12 +2,9 @@ from __future__ import annotations
 
 from typing import Final, get_args
 
+from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
 from base.api_contracts.user_delivery import MAX_AGENT_STEPS, MAX_STEP_TITLE_CHARS, StepStatus
 
-CALLER_IDENTITY_RECOVERY: Final[str] = (
-    "Reuse this conversation's agent UUID. If this is a new conversation, "
-    "call register_agent(label), remember the returned UUID, and retry with it as caller."
-)
 IDENTITY_INSTRUCTIONS: Final[str] = (
     "Each conversation is its own Meiva agent. If you already have its UUID, reuse it. "
     "New conversations call register_agent(label) once and remember the returned UUID. "
@@ -312,7 +309,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "list_machines",
         "description": (
-            "List registered hosts available in the cluster for choosing spawn_agent "
+            "List registered hosts/machines available in the cluster for choosing spawn_agent "
             "placement and inspecting cluster health."
         ),
         "inputSchema": {"type": "object", "properties": {}},

@@ -2,10 +2,10 @@
 # `HostCapabilityService`: the one owner of the host capabilities an agent reaches whichever
 # transport it speaks. An agent the host runs calls it through the Unix-socket SDK
 # (`HostSDKServer`, adapted by `sdk_routes.py`); an external agent calls it through its `/mcp`
-# tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, sets an external
-# agent's label, searches the shared memory pool through the memory-search sidecar and reads the
-# birth chain above an agent. The decisions are `decisions.py` and `reads.py`; this shell reads the stores and
-# runs the effects with the handles a root passed in.
+# tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, searches the
+# shared memory pool through the memory-search sidecar, reads vault notes and reads the birth
+# chain above an agent. The decisions are `decisions.py` and `reads.py`; this shell reads the
+# stores and runs the effects with the handles a root passed in.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations

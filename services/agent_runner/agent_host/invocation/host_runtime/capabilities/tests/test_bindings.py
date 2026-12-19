@@ -14,6 +14,9 @@ from base.api_contracts.schedule_capability import (
     ListSchedulesQuery,
     ManageScheduleQuery,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities import (
+    sdk_routes,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
     mcp_tools,
@@ -50,6 +53,36 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         assert by_key[key].sdk is not None and by_key[key].mcp is not None
     assert by_key["memory_read"].sdk is None and by_key["memory_read"].mcp is not None
     assert by_key["born_chain"].sdk is not None and by_key["born_chain"].mcp is None
+
+
+def test_sdk_routes_mount_the_operation_rows() -> None:
+    sdk_rows = {
+        operation.sdk.request: operation for operation in OPERATIONS if operation.sdk is not None
+    }
+    assert sdk_rows == sdk_routes.SDK_BINDINGS
+    for request, operation in sdk_rows.items():
+        assert sdk_routes.SDK_BINDINGS[request] is operation
+        binding = operation.sdk
+        assert binding is not None
+
+
+def test_mcp_tools_mount_the_operation_rows(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    tools = {tool.name: tool for tool in mcp_tools(host.service)}
+    mcp_rows = {operation.key: operation for operation in OPERATIONS if operation.mcp is not None}
+    mounted = OPERATIONS.mcp_bindings()
+    assert set(mounted) == set(mcp_rows)
+    assert set(tools) == set(mcp_rows)
+    for key, (bound_operation, binding) in mounted.items():
+        operation = mcp_rows[key]
+        assert bound_operation is operation
+        assert binding is operation.mcp
+        tool = tools[key]
+        assert tool.descriptor["description"] == operation.description
+        assert tool.descriptor["inputSchema"] == binding.query.model_json_schema()
+        assert tool.descriptor["outputSchema"] == binding.result.model_json_schema(
+            mode="serialization"
+        )
 
 
 def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None:
@@ -94,6 +127,11 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
         "description",
         "enabled",
     }
+    caller = _OBJ.validate_python(_OBJ.validate_python(create_input["properties"])["caller"])
+    assert caller["type"] == "string"
+    assert caller["format"] == "uuid"
+    assert "default" not in caller
+    assert "register_agent" in str(caller["description"])
 
 
 @pytest.mark.parametrize(

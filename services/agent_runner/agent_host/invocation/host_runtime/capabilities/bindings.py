@@ -110,6 +110,13 @@ class OperationTable:
     def __iter__(self) -> Iterator[OperationBinding]:
         return iter(self.rows)
 
+    def mcp_bindings(self) -> dict[str, tuple[OperationBinding, McpBinding]]:
+        bindings: dict[str, tuple[OperationBinding, McpBinding]] = {}
+        for operation in self.rows:
+            if operation.mcp is not None:
+                bindings[operation.key] = (operation, operation.mcp)
+        return bindings
+
 
 def _sdk_binding[Request: BaseModel](
     request: type[Request],
@@ -414,10 +421,7 @@ OPERATIONS = OperationTable(
 
 def mcp_tools(service: HostCapabilityService) -> tuple[McpTool, ...]:
     tools: list[McpTool] = []
-    for operation in OPERATIONS:
-        binding = operation.mcp
-        if binding is None:
-            continue
+    for operation, binding in OPERATIONS.mcp_bindings().values():
 
         async def call(
             query: BaseModel,

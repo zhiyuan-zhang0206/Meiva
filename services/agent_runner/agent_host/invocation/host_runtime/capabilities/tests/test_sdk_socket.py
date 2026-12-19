@@ -26,6 +26,7 @@ from base.agents.incarnation.host_sdk import (
     HostSDKClient,
     HostSDKError,
     HostSDKRefusal,
+    HostSDKRequest,
     ReadScheduleDetails,
     ReadScheduleDirectory,
 )
@@ -33,6 +34,9 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities import sdk_routes
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
+    OPERATIONS,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     MemoryAccess,
 )
@@ -121,6 +125,22 @@ async def test_the_socket_lists_and_reads_the_callers_schedules(tmp_path: Path) 
     assert detail["name"] == "nightly" and detail["id"] == schedule_id
 
 
+async def test_creating_a_schedule_for_an_unknown_alias_is_refused(tmp_path: Path) -> None:
+    async with _serving(tmp_path) as path:
+        client = HostSDKClient(path)
+        with pytest.raises(LookupError, match="agent 999 is not known to this host"):
+            _ = await asyncio.to_thread(
+                client.create_schedule,
+                CreateSchedule(
+                    name="missing",
+                    trigger_kind="every",
+                    message="m",
+                    target=999,
+                    interval_seconds=60,
+                ),
+            )
+
+
 async def test_a_disabled_sdk_member_is_refused_and_the_born_chain_needs_no_grant(
     tmp_path: Path,
 ) -> None:
@@ -150,16 +170,19 @@ async def test_a_disabled_sdk_member_is_refused_and_the_born_chain_needs_no_gran
 
 
 def test_each_request_names_the_sdk_member_that_grants_it() -> None:
+    def grant(request: HostSDKRequest) -> str | None:
+        for operation in OPERATIONS:
+            binding = operation.sdk
+            if binding is not None and binding.request is type(request):
+                return binding.grant(request)
+        raise AssertionError(f"no SDK binding for {type(request).__name__}")
+
     assert (
-        sdk_routes.sdk_name(
-            CreateSchedule(name="n", trigger_kind="cron", message="m", cron_expr="0 3 * * *")
-        )
+        grant(CreateSchedule(name="n", trigger_kind="cron", message="m", cron_expr="0 3 * * *"))
         == "schedules.cron"
     )
-    assert sdk_routes.sdk_name(ManageSchedule(schedule_id=1, operation="run_now")) == (
-        "schedules.run_now"
-    )
-    assert sdk_routes.sdk_name(ReadScheduleDirectory()) == "schedules.list"
-    assert sdk_routes.sdk_name(ReadScheduleDetails(schedule_id=1)) == "schedules.get"
-    assert sdk_routes.sdk_name(ReadBornChain()) is None
+    assert grant(ManageSchedule(schedule_id=1, operation="run_now")) == "schedules.run_now"
+    assert grant(ReadScheduleDirectory()) == "schedules.list"
+    assert grant(ReadScheduleDetails(schedule_id=1)) == "schedules.get"
+    assert grant(ReadBornChain()) is None
     assert isinstance(HostSDKRefusal(reason="schedule_not_found"), HostSDKRefusal)

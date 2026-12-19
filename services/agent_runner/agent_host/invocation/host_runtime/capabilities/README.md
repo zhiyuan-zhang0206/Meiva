@@ -57,14 +57,15 @@ direct MCP self-tool with the other UI/self operations in the next cut.
   refuses traversal, symlinks and non-files.
 - `service.py` is the effect shell. It creates, reads, lists and manages
   schedules through the `HostScheduleEngine`, collects the peer directory, and
-  runs memory search/read under the caller's scope. The bridge supplies its
-  handles.
+  runs memory search/read. The schedule operations are scoped to their caller;
+  the bridge supplies its handles.
 - `directory.py` collects the provider roster and cluster summaries.
 - `sdk_routes.py` dispatches the table's SDK rows. It checks each row's caller
   grant (`schedules.<trigger>`, `schedules.<operation>`, `schedules.list`,
   `schedules.get`, `memory.search`; the birth chain is ungated), checks that the
-  caller's launch is still active, and maps `LookupError` to the refusal the
-  client turns back into one (`unknown_alias`, `schedule_not_found`). The
+  caller's launch is still active, and mounts the row's dispatch. The binding
+  handlers map `LookupError` to the refusal the client turns back into one
+  (`unknown_alias`, `schedule_not_found`). The
   directory row keeps its service-unavailable reason (`unavailable` versus
   `cluster_unavailable`) and rechecks the active claim after the read.
 - `schedule_engine.py` composes the `HostScheduleEngine` inside the host
@@ -89,8 +90,8 @@ direct MCP self-tool with the other UI/self operations in the next cut.
   With no semantic index configured it answers no hits, so the recall threshold
   only ever compares similarity scores. An agent's own search
   (`purpose="search"`) falls back from semantic search to the sidecar's text
-  search and then to the local scan. MCP `memory_search` answers the same search
-  for the node scope with `k` from 1 to 50 (default 5).
+  search and then to the local scan. MCP `memory_search` answers the same shared
+  pool search with `k` from 1 to 50 (default 5).
 - `memory_read` reads one canonical vault-relative note and refuses absolute
   paths, `~`, backslashes, `..` traversal, symlinks and non-files.
 - `exclude` drops pool paths before the hits are counted against `k`.

@@ -10,10 +10,10 @@ from typing import Final, Protocol
 
 from pydantic import BaseModel
 
+from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 from ._tool_schemas import (
-    CALLER_IDENTITY_RECOVERY,
     CALLER_TOOLS,
     IDENTITY_INSTRUCTIONS,
     MCP_EVENTS,

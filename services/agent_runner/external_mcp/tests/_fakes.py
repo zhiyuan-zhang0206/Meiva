@@ -31,7 +31,7 @@ from services.agent_runner.external_mcp import (
 from services.agent_runner.external_mcp.client_inbox import ClientScope
 from services.agent_runner.external_mcp.protocol import McpToolContext
 
-from ._capability_fakes import capability_tools, schedule_row
+from ._capability_fakes import capability_tools
 
 OBJ = TypeAdapter(dict[str, object])
 ROWS = TypeAdapter(list[dict[str, object]])
@@ -134,8 +134,6 @@ class MemoryBackend:
         self.labels: dict[str, str] = {}
         self.questions: dict[int, dict[str, object]] = {}
         self.next_question_id = 1
-        self.schedules: dict[int, dict[str, object]] = {1: schedule_row()}
-        self.next_schedule_id = 2
         self.work_steps: list[dict[str, object]] = []
         self.steps_by_agent: dict[str, AgentSteps] = {}
 

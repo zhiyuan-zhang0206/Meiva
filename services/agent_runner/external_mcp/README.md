@@ -101,7 +101,8 @@ so unknown fields and wrong types fail at the boundary.
   - Creates an `at`, `cron`, or `every` node schedule on this host (`interval_seconds >= 30`)
     that delivers `message` to `target_agent`, local or remote. `timezone` is an IANA name and
     defaults to the host's system timezone. Pass `caller` to attribute creation to an external agent;
-    the caller must name a known agent UUID and agree with `X-Meiva-Agent-UUID` when supplied.
+    the caller must name a known agent (UUID or numeric alias) and agree with `X-Meiva-Agent-UUID`
+    when supplied.
 - `manage_schedule(schedule_id, action)`
   - Controls an existing schedule (`enable`, `disable`, `cancel`, `run_now`).
 - `memory_search(query, k?)`

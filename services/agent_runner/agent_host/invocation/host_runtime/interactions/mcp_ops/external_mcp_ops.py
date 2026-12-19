@@ -268,8 +268,8 @@ async def cluster_spawn_agent(
         if not isinstance(fork_from, int | str) or isinstance(fork_from, bool):
             raise ValueError("fork_from must be an agent alias or UUID")
         parent_uuid = await asyncio.to_thread(resolve_fork_parent, fork_from)
-    target_machine = births.resolve_machine(request.machine)
-    if target_machine == local_node:
+    target_host = births.resolve_machine(request.machine)
+    if target_host == local_node:
         alias, agent_uuid = await births.create_external_child(
             parent_uuid, request, spawner=spawner_uuid
         )
@@ -283,17 +283,17 @@ async def cluster_spawn_agent(
             **({"fork_from": fork_from} if fork_from is not None else {}),
         }
     if agent_calls is not None:
-        alias = await agent_calls.spawn_remote_external(spawner_uuid, target_machine, request)
+        alias = await agent_calls.spawn_remote_external(spawner_uuid, target_host, request)
         child_uuid = await asyncio.to_thread(births.lookup, alias)
         return {
             "alias": alias,
             "uuid": None if child_uuid is None else str(child_uuid),
             "harness": None if request.harness is None else request.harness.value,
             "model": request.model,
-            "machine": target_machine,
+            "machine": target_host,
             **({"fork_from": fork_from} if fork_from is not None else {}),
         }
-    raise RuntimeError(f"Remote spawn on {target_machine} requires peer agent calls on this host")
+    raise RuntimeError(f"Remote spawn on {target_host} requires peer agent calls on this host")
 
 
 async def cluster_interrupt_agent(

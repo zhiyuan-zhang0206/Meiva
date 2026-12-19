@@ -7,6 +7,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from .caller_identity import CALLER_IDENTITY_RECOVERY
 from .runtime_event import MAX_SEQ, LegacyAgentAlias
 
 type ScheduleTriggerKind = Literal["at", "cron", "every"]
@@ -65,14 +66,17 @@ class CreateScheduleQuery(BaseModel):
     timeout_seconds: Annotated[int, Field(ge=1, le=86_400)] = 600
     description: Annotated[str, Field(max_length=4096)] | None = None
     enabled: bool = True
-    caller: str = Field(
-        default=None,  # pyright: ignore[reportAssignmentType]
-        min_length=1,
-        description=(
-            "The calling agent's UUID, to attribute the schedule to an external agent. "
-            "Reuse this conversation's agent UUID."
+    # Optional in the schema but absent is distinct from null: presence lives in
+    # `model_fields_set`, strict validation rejects an explicit null, and the factory
+    # keeps the schema from advertising a null default.
+    caller: Annotated[
+        str,
+        Field(
+            min_length=1,
+            json_schema_extra={"format": "uuid"},
+            description="The calling agent's UUID. " + CALLER_IDENTITY_RECOVERY,
         ),
-    )
+    ] = Field(default_factory=str)
 
     @model_validator(mode="after")
     def _shape(self) -> Self:
