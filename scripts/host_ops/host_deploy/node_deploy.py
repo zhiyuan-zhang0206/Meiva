@@ -18,6 +18,7 @@ from services.agent_runner.host_deploy import (
     CoreHostDeployer,
     DetachedSpawner,
     HealthProbe,
+    LaunchdSupervisor,
     Monotonic,
     Sleep,
     SubprocessRunner,
@@ -79,6 +80,11 @@ def build_default_deployer(
         browser_port=browser_port,
         label=resolved_label,
         uid=os.geteuid(),
+        supervisor=LaunchdSupervisor(
+            run_subprocess=default_run_subprocess,
+            sleep=time.sleep,
+            monotonic=time.monotonic,
+        ),
     )
 
 
@@ -145,6 +151,7 @@ def activate_prepared_release(
         clock=deployer.clock,
         monotonic=deployer.monotonic,
         sleep=deployer.sleep,
+        supervisor=deployer.supervisor,
         run_subprocess=deployer.run_subprocess,
         probe_url=deployer.probe_url,
     )

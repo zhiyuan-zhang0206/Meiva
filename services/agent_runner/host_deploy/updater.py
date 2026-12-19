@@ -15,6 +15,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef, UnitSpec
 from base.native_process.os_platform import file_lock
 
 from .config import DEFAULT_EXTRA_PATH
@@ -47,11 +48,9 @@ from .fs_ops import (
 )
 from .git_store import diff_release_paths
 from .launchd import (
-    bootout_launchd_agent,
+    LaunchdSupervisor,
     bridge_pid_matches,
     bridge_release_pid,
-    is_launchd_service_running,
-    reload_launchd_agent,
     web_serves_release,
 )
 from .meiva_entry import point_path_entry
@@ -70,6 +69,7 @@ DiffFn = Callable[..., tuple[str, ...] | None]
 
 # Bounds the wait before the first bridge PID recheck; two 0.25s retry samples follow.
 _BRIDGE_PID_RECHECK_S = 1.0
+_RELOAD_EXIT_TIMEOUT_S = 60.0
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
@@ -100,6 +100,7 @@ class _Activation:
         monotonic: Monotonic,
         sleep: Sleep,
         run_subprocess: SubprocessRunner,
+        supervisor: ProcessSupervisor,
         probe_health: HealthProbe,
         probe_url: UrlProbe,
         http_post: HttpPost,
@@ -111,6 +112,7 @@ class _Activation:
         self.layout = HostLayout(Path(spec.host_home).resolve())
         self.clock, self.monotonic, self.sleep = clock, monotonic, sleep
         self.run, self.probe_health, self.probe_url = run_subprocess, probe_health, probe_url
+        self.supervisor = supervisor
         self.http_post, self.recorder, self.diff_paths = http_post, recorder, diff_paths
         self.status_path = status_path
         self.quiesce_started_at: float | None = None
@@ -164,7 +166,14 @@ class _Activation:
         for source in sorted((release_dir / _ENTRYPOINT_SOURCE).glob("*_entry.py")):
             self._replace(self.layout.bin_dir / source.name, source.read_bytes(), mode=0o755)
         if host_plist is not None and self.host_plist is not None:
-            self._replace(self.host_plist, host_plist, mode=0o600)
+            self.supervisor.install(
+                UnitSpec(
+                    ServiceRef(self.spec.host_label, self.spec.uid),
+                    self.host_plist,
+                    host_plist,
+                    mode=0o600,
+                )
+            )
 
     def _wait_for_drain(self) -> None:
         deadline = self.monotonic() + max(0.0, self.spec.drain_timeout_s)
@@ -227,7 +236,8 @@ class _Activation:
 
     def web_healthy(self, label: str, release: Path) -> bool:
         return web_serves_release(
-            f"gui/{self.spec.uid}/{label}",
+            ServiceRef(label, self.spec.uid),
+            supervisor=self.supervisor,
             port=self.spec.web_port,
             release=release,
             run_subprocess=self.run,
@@ -243,34 +253,35 @@ class _Activation:
         return True
 
     def restart(self, label: str, release: Path) -> None:
-        old_pid = reload_launchd_agent(
-            uid=self.spec.uid,
-            label=label,
-            plist_path=self.agents_dir() / f"{label}.plist",
-            run_subprocess=self.run,
-            sleep=self.sleep,
-            monotonic=self.monotonic,
+        old_pid = self.supervisor.reload(
+            ServiceRef(label, self.spec.uid),
+            unit_path=self.agents_dir() / f"{label}.plist",
+            timeout_s=_RELOAD_EXIT_TIMEOUT_S,
             phase=self.recorder.stage,
         )
         if label.startswith(BRIDGE_PLIST_PREFIX):
             self.wait_bridge_ready(label, release, old_pid)
 
-    def recheck_bridge_pid(self, target: str, pid: int) -> bool | None:
+    def recheck_bridge_pid(self, service: ServiceRef, pid: int) -> bool | None:
         for delay in (_BRIDGE_PID_RECHECK_S, 0.25, 0.25):
             self.sleep(delay)
-            result = bridge_pid_matches(target, pid, run_subprocess=self.run)
+            result = bridge_pid_matches(service, pid, supervisor=self.supervisor)
             if result is not None:
                 return result
         return None
 
     def wait_bridge_ready(self, label: str, release: Path, old_pid: int | None) -> None:
-        target = f"gui/{self.spec.uid}/{label}"
+        service = ServiceRef(label, self.spec.uid)
         with self.recorder.stage("bridge_ready") as meta:
             meta.update({"label": label, "release": release.name})
             deadline = self.monotonic() + self.spec.health_timeout_s
             while (
                 pid := bridge_release_pid(
-                    target, release=release, old_pid=old_pid, run_subprocess=self.run
+                    service,
+                    supervisor=self.supervisor,
+                    release=release,
+                    old_pid=old_pid,
+                    run_subprocess=self.run,
                 )
             ) is None:
                 if self.monotonic() >= deadline:
@@ -293,7 +304,7 @@ class _Activation:
                 raise RuntimeError(
                     f"bridge {label} could not import from {release.name}: {output.strip()}"
                 )
-            rechecked = self.recheck_bridge_pid(target, pid)
+            rechecked = self.recheck_bridge_pid(service, pid)
             if rechecked is False:
                 raise RuntimeError(f"bridge {label} exited during startup from {release.name}")
             if rechecked is None:
@@ -301,9 +312,9 @@ class _Activation:
             meta["pid"] = pid
 
     def wait_sidecar(self, label: str) -> bool:
-        target = f"gui/{self.spec.uid}/{label}"
+        service = ServiceRef(label, self.spec.uid)
         deadline = self.monotonic() + self.spec.health_timeout_s
-        while not is_launchd_service_running(target, run_subprocess=self.run):
+        while self.supervisor.status(service).pid is None:
             if self.monotonic() >= deadline:
                 return False
             self.sleep(0.25)
@@ -412,6 +423,7 @@ def run_transient_update(
     clock: Clock,
     monotonic: Monotonic,
     sleep: Sleep,
+    supervisor: ProcessSupervisor,
     run_subprocess: SubprocessRunner = default_run_subprocess,
     probe_health: HealthProbe = default_health_probe,
     probe_url: UrlProbe = default_probe_url,
@@ -456,6 +468,7 @@ def run_transient_update(
                 monotonic=monotonic,
                 sleep=sleep,
                 run_subprocess=run_subprocess,
+                supervisor=supervisor,
                 probe_health=probe_health,
                 probe_url=probe_url,
                 http_post=http_post,
@@ -497,9 +510,8 @@ def run_transient_update(
         if spec_path is not None:
             spec_path.unlink(missing_ok=True)
         if spec.plist_path is not None:
-            Path(spec.plist_path).unlink(missing_ok=True)
-            _ = bootout_launchd_agent(
-                uid=spec.uid, label=spec.deploy_label, run_subprocess=run_subprocess
+            supervisor.remove(
+                ServiceRef(spec.deploy_label, spec.uid), unit_path=Path(spec.plist_path)
             )
 
 
@@ -531,11 +543,17 @@ def main(argv: Sequence[str]) -> int:
     _ = parser.parse_args(list(argv), namespace=args)
     _ = os.environ.setdefault("PATH", DEFAULT_EXTRA_PATH)
     spec = load_activate_spec(args.spec)
+    supervisor = LaunchdSupervisor(
+        run_subprocess=default_run_subprocess,
+        sleep=time.sleep,
+        monotonic=time.monotonic,
+    )
     result = run_transient_update(
         spec,
         clock=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
         sleep=time.sleep,
+        supervisor=supervisor,
         spec_path=args.spec,
         echo=_echo_event,
     )

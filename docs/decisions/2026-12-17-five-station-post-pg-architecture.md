@@ -27,8 +27,10 @@ about one tree (`<host_home>/releases/<release_id>`), not about a pile of histor
   `:8000` Apache layer and the SSH tunnels that fed it are retired. Since #10182 public
   ingress is outside Meiva: the tunnel, routing rules and path allowlists are operated as
   external infrastructure, and network tools stay out of the repository.
-- A `ProcessSupervisor` abstraction has two host implementations, `LaunchdHelperSupervisor`
-  and `SystemdSupervisor`, plus an immutable Docker OCI mode where the image is the release.
+- A `ProcessSupervisor` abstraction has two host implementations, `LaunchdSupervisor` and
+  `SystemdSupervisor`, plus an immutable Docker OCI mode where the image is the release.
+  Launchd jobs are launched directly by `launchctl`; the permissions helper is the TCC
+  permission ancestor, not the launcher.
 - Agent-created `com.meiva.*` workloads are migrated off `~/.meiva/source/.venv` onto
   release-independent interpreters before that tree is deleted.
 - Launchd entrypoints (`node_entry.py`, `web_entry.py`) stay 100% Python stdlib: launchd
