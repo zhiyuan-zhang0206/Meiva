@@ -436,7 +436,6 @@ async def test_node_config_deploy_and_peer_listener_routes(
         local_node="mini",
         port=18281,
         uid=501,
-        darwin=False,
         deploy_config=None,
         read_trust=lambda: trust,
         clock=lambda: now,

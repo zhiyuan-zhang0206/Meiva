@@ -71,7 +71,6 @@ class PeerDeployService:
     local_node: str
     port: int
     uid: int
-    darwin: bool
     deploy_config: LocalDeployConfig | None
     read_trust: Callable[[], ClusterTrust]
     clock: Callable[[], datetime]
@@ -352,7 +351,6 @@ class PeerDeployService:
             web_health_timeout_s=req.web_health_timeout_s,
             keep_releases=cfg.keep_releases,
             force=req.force,
-            darwin=self.darwin,
         )
         write_activate_spec(spec_path, spec)
         plist_bytes = render_deploy_plist(

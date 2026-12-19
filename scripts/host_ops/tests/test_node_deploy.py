@@ -211,7 +211,6 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     assert len(sleeps) == 2
     assert (home / "current").resolve() == (home / "releases" / "v2").resolve()
     assert (home / "previous").resolve() == (home / "releases" / "v1").resolve()
-    assert not (home / "state" / "backups").exists()
 
     _ = deployer.stage(src3, release_id="v3")
     restarts.clear()

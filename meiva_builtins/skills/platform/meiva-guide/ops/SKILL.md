@@ -59,9 +59,6 @@ python -m scripts.host_ops.host_deploy inspect <release_id>
               # per-stage timing of a recorded release (--json for the raw record)
 ```
 
-The `web` commands (`web stage|activate|prune|render-plist`) do the same
-for the Next.js web UI.
-
 For what a planned restart does to running turns, use the shared
 `docs/conventions/operations/graceful-maintenance.md` in the Meiva source checkout.
 
@@ -89,9 +86,9 @@ to update a host.
   underneath a serving process: stage a new release and activate it, which
   restarts the host onto it.
 - **A failed update stays put.** After a failure, read the per-host state the command
-  prints. The repository has no rollback; repair the host by the runbook's manual recovery
-  procedure outside the repository, or fix the cause in a new commit and run `fleet` again.
-  Do not use raw signals or hand-edited state.
+  prints (including whether the host was left quiesced). The repository has no rollback;
+  repair the host by the runbook's manual recovery procedure outside the repository, or fix
+  the cause in a new commit and run `fleet` again.
 - **Inspect the running implementation first.** A new mechanism cannot protect
   the deployment that introduces it. Respect any explicit CI-only or
   no-local-run constraint.

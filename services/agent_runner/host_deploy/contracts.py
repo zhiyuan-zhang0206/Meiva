@@ -140,7 +140,6 @@ class ActivateSpec:
     web_health_timeout_s: float = 30.0
     keep_releases: int = 2
     force: bool = False
-    darwin: bool = True
 
 
 def validate_node_name(node_name: str) -> str:

@@ -123,6 +123,8 @@ def _run_fleet(
     fail_prepare: str | None = None,
     activate_doc: dict[str, object] | None = None,
     activate_docs: dict[str, dict[str, object]] | None = None,
+    activate_error: str | None = None,
+    status_docs: dict[str, dict[str, object]] | None = None,
     unreachable: str | None = None,
     delay_s: float = 0.0,
     current_release: str | None = None,
@@ -164,6 +166,8 @@ def _run_fleet(
             calls.activated.append(node)
         if node == unreachable:
             raise TimeoutError("host never answered")
+        if node == activate_error:
+            raise RuntimeError("HTTP 409: deployment rel already in progress")
         return (activate_docs or {}).get(node) or {**active, **(activate_doc or {})}
 
     def transact(request: httpx.Request) -> httpx.Response:
@@ -171,6 +175,8 @@ def _run_fleet(
         with calls.lock:
             calls.sent_actions.add(action.action)
             calls.status_reads.append(action.target_node)
+        if status_docs is not None and (doc := status_docs.get(action.target_node)) is not None:
+            return httpx.Response(200, json=doc, request=request)
         raise httpx.ConnectError("host is unreachable", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(transact)) as client:
@@ -267,6 +273,7 @@ def test_a_failed_host_stays_where_it_stopped_and_the_fleet_reports_every_state(
         "previous_target": "/srv/meiva/host/releases/rel-previous",
         "restarted_services": ["host", "web"],
         "failed_service": "web",
+        "quiesced": True,
     }
     result, calls = _run_fleet(tmp_path, ("a", "b", "c"), activate_docs={"b": failed})
     assert not result.ok and sorted(calls.activated) == ["a", "b", "c"]
@@ -274,6 +281,7 @@ def test_a_failed_host_stays_where_it_stopped_and_the_fleet_reports_every_state(
     assert [h.outcome for h in result.hosts] == ["ok", "failed", "ok"]
     host = result.hosts[1]
     assert host.failed_service == "web" and host.restarted_services == ("host", "web")
+    assert host.quiesced is True
     assert host.current_target and host.current_target.endswith(_RELEASE)
     assert host.previous_target == "/srv/meiva/host/releases/rel-previous"
     assert "FLEET UPDATE INCOMPLETE" in result.message and "FAILED on b" in result.message
@@ -282,7 +290,22 @@ def test_a_failed_host_stays_where_it_stopped_and_the_fleet_reports_every_state(
     assert (
         "failed_service=web" in rendered
         and "previous=/srv/meiva/host/releases/rel-previous" in rendered
+        and "quiesced=true" in rendered
     )
+
+
+def test_fleet_message_includes_controller_error_with_status_message(tmp_path: Path) -> None:
+    staged: dict[str, object] = {
+        "status": "staged",
+        "message": f"Staged release {_RELEASE}",
+        "current_target": "/srv/meiva/host/releases/rel-previous",
+    }
+    result, _calls = _run_fleet(tmp_path, ("a",), activate_error="a", status_docs={"a": staged})
+    assert not result.ok
+    host = result.hosts[0]
+    assert host.outcome == "unconfirmed"
+    assert f"Staged release {_RELEASE}" in host.message
+    assert "HTTP 409" in host.message and "already in progress" in host.message
 
 
 def test_an_unreachable_host_is_reported_unconfirmed_not_restored(tmp_path: Path) -> None:

@@ -165,7 +165,6 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
         local_node="air",
         port=18281,
         uid=501,
-        darwin=False,
         deploy_config=None,
         read_trust=lambda: trust,
         clock=lambda: now,

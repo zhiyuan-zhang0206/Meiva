@@ -260,7 +260,6 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
         force=force,
         health_timeout_s=0.5,
         web_health_timeout_s=0.5,
-        darwin=False,
     )
 
 
@@ -441,8 +440,21 @@ def _activate(
     probe_url_ok: bool = True,
     stale_web: bool = False,
     post_body: dict[str, object] | None = None,
+    fail_install: bool = False,
 ) -> tuple[DeployResult, list[list[str]], dict[str, object], HostLayout]:
     layout = _activate_env(tmp_path)
+    if fail_install:
+        entrypoint = (
+            layout.releases_dir
+            / "rel-new"
+            / "scripts"
+            / "host_ops"
+            / "host_deploy"
+            / "node_entry.py"
+        )
+        entrypoint.parent.mkdir(parents=True)
+        _ = entrypoint.write_text("# new entrypoint\n", encoding="utf-8")
+        _ = (layout.host_home / "bin").write_text("blocked", encoding="utf-8")
     spec = _spec(tmp_path, force=force)
     calls: list[list[str]] = []
     seen = [] if posts is None else posts
@@ -505,7 +517,7 @@ def test_stale_web_fails_the_update_even_if_http_would_return_200(tmp_path: Path
 
 def test_host_change_quiesces_and_reports_internal_downtime(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
-    res, calls, doc, layout = _activate(
+    res, calls, doc, _layout = _activate(
         tmp_path, changed=("services/agent_runner/x.py",), posts=posts
     )
     assert res.status == "active"
@@ -516,7 +528,18 @@ def test_host_change_quiesces_and_reports_internal_downtime(tmp_path: Path) -> N
     assert isinstance(doc["host_downtime_external_s"], float)
     assert doc["host_downtime_external_s"] > 0.0
     names = [s["name"] for s in _stages_of(doc)]
-    assert "quiesce" in names and not layout.host_home.joinpath("state", "backups").exists()
+    assert "quiesce" in names
+
+
+def test_failure_after_quiesce_before_host_reload_reports_left_quiesced(tmp_path: Path) -> None:
+    res, _calls, doc, layout = _activate(
+        tmp_path, changed=("services/agent_runner/x.py",), fail_install=True
+    )
+    assert res.status == "failed"
+    assert doc["ok"] is False
+    assert doc["quiesced"] is True
+    assert doc["restarted_services"] == [] and doc["failed_service"] is None
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-new"
 
 
 def test_missing_quiesce_endpoint_falls_back_to_drain_and_has_no_internal_downtime(
@@ -535,6 +558,7 @@ def test_failed_web_readiness_leaves_the_tree_on_the_new_release(tmp_path: Path)
     assert doc["ok"] is False
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-prev").resolve()
+    assert doc["quiesced"] is False
     assert (layout.releases_dir / "rel-old").is_dir() and (
         layout.releases_dir / "rel-prev"
     ).is_dir()

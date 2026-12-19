@@ -130,7 +130,6 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
         local_node="mini",
         port=18281,
         uid=501,
-        darwin=False,
         deploy_config=None,
         read_trust=lambda: trust,
         clock=lambda: now,
@@ -324,7 +323,6 @@ def _setup_activate_fixture(
         local_node="mini",
         port=18281,
         uid=501,
-        darwin=False,
         deploy_config=deploy_cfg,
         read_trust=lambda: trust,
         clock=lambda: now,
@@ -484,7 +482,6 @@ def test_transient_updater_fails_on_sha_mismatch_stays_put_and_reaps_stale_plist
         health_timeout_s=0.3,
         web_health_timeout_s=0.3,
         force=True,
-        darwin=False,
     )
     mono = [0.0]
     calls: list[list[str]] = []

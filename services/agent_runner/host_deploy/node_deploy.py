@@ -257,7 +257,6 @@ class CoreHostDeployer:
     graceful_timeout_s: float = 30.0
     path_env: str = DEFAULT_EXTRA_PATH
     python_executable: Path | None = None
-    darwin: bool = False
     stage_scope: Callable[[str], AbstractContextManager[dict[str, object]]] | None = None
 
     def _stage(self, name: str) -> AbstractContextManager[dict[str, object]]:

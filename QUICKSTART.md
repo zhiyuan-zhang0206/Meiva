@@ -82,8 +82,7 @@ Hosts that run for good are deployed by the agent-host deployer, run from the ch
 `host stage` prints the staged release as JSON (its `release_id`). `host activate` points
 `current` at that release, restarts the host service and waits for its health probe;
 if the probe fails the host stays on the new release and the command exits nonzero.
-`status` shows the host home's current and previous releases and the staged ones. The `web` subcommands (`web render-plist`,
-`web stage`, `web activate`, `web prune`) do the same for the web UI.
+`status` shows the host home's current and previous releases and the staged ones.
 
 ---
 

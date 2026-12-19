@@ -79,6 +79,8 @@ class HostRolloutResult:
     current_target: str | None = None
     previous_target: str | None = None
     failed_service: str | None = None
+    # Whether a failed activation left the host quiesced without reloading it.
+    quiesced: bool = False
 
 
 @dataclass(frozen=True, slots=True)

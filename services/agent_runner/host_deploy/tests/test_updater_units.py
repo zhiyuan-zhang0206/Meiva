@@ -150,7 +150,6 @@ def _activate(
         plist_path=str(agents / f"{label}.plist"),
         health_timeout_s=0.5,
         force=True,
-        darwin=False,
     )
     if bridge_startup is not None:
         for bridge in _BRIDGES:
@@ -255,9 +254,6 @@ def test_the_updater_loads_a_spec_without_any_decision_fields(tmp_path: Path) ->
     path = tmp_path / "spec.json"
     write_activate_spec(path, spec)
     assert load_activate_spec(path) == spec
-    assert not {"commit_timeout_s", "rollback_from", "backup_host_db"} & set(
-        json.loads(path.read_text(encoding="utf-8"))
-    )
 
 
 def test_bridge_startup_is_accepted_before_the_update_is_active(tmp_path: Path) -> None:

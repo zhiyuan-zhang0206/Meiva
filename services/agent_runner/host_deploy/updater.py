@@ -110,6 +110,8 @@ class _Activation:
         self.http_post, self.recorder, self.diff_paths = http_post, recorder, diff_paths
         self.status_path = status_path
         self.quiesce_started_at: float | None = None
+        # True while the host was asked to stop admitting turns and was not reloaded yet.
+        self.quiesced = False
         # The host plist to reload the host from (bootout and bootstrap) instead of a signal restart.
         self.host_plist: Path | None = None
         # The kinds of the services restarted so far; a failed update reports them as plain data.
@@ -301,6 +303,7 @@ class _Activation:
             self.restarted.append(kind)
             self.restart(label, release)
             if kind == "host":
+                self.quiesced = False
                 with self.recorder.stage("healthz") as meta:
                     if not self.wait_host_healthy(self.spec.commit_sha):
                         meta["status"] = "failed"
@@ -342,6 +345,7 @@ class _Activation:
         if not self.spec.force:
             with self.recorder.stage("quiesce"):
                 self.quiesce()
+            self.quiesced = True
 
     def point_cli_entry(self) -> None:
         try:
@@ -452,6 +456,7 @@ def run_transient_update(
                 extra = {
                     "restarted_services": list(activation.restarted),
                     "failed_service": activation.restarted[-1] if activation.restarted else None,
+                    "quiesced": activation.quiesced,
                 }
             ok = result.status == "active"
             recorder.flush()
@@ -462,7 +467,7 @@ def run_transient_update(
                 extra={**base_extra, **extra, "ok": ok, "prune_pending": ok},
             )
             if ok:
-                _ = run_post_active_prune(
+                run_post_active_prune(
                     spec.release_id,
                     spec.keep_releases,
                     activation.layout,

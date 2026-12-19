@@ -137,7 +137,6 @@ def activate_prepared_release(
         web_health_timeout_s=cfg.web_health_timeout_s,
         keep_releases=cfg.keep_releases,
         force=force,
-        darwin=sys.platform == "darwin",
     )
     if update is not None:
         return update(spec)
@@ -292,7 +291,7 @@ def main(argv: Sequence[str]) -> int:
             venv_path=args.venv,
             copy_source=args.copy_source,
         )
-    elif args.command == "activate":
+    else:
         if args.release is None:
             raise ValueError("--release is required")
         res = deployer.activate(
@@ -302,8 +301,6 @@ def main(argv: Sequence[str]) -> int:
             force=args.force,
             detached=args.detached,
         )
-    else:
-        raise ValueError(f"unknown command {args.command}")
     _ = sys.stdout.write(
         json.dumps(
             {

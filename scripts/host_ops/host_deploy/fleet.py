@@ -595,10 +595,13 @@ def _host_result(run: _HostRun, *, release_id: str) -> HostRolloutResult:
     doc = run.final or {}
     stages = [*run.rec.stages(), *_target_stages(run.prepared), *_target_stages(doc)]
     outcome = _outcome(run, release_id)
+    message = str(doc.get("message") or outcome)
+    if run.error is not None:
+        message = f"{message} ({run.error})" if doc.get("message") else run.error
     return HostRolloutResult(
         run.target.name,
         ok=outcome == "ok",
-        message=str(doc.get("message") or run.error or outcome),
+        message=message,
         restarted_services=_str_tuple(doc.get("restarted_services")),
         skipped_services=_str_tuple(doc.get("skipped_services")),
         bundle_kind=str(kind) if isinstance(kind := run.prepared.get("bundle_kind"), str) else None,
@@ -612,4 +615,5 @@ def _host_result(run: _HostRun, *, release_id: str) -> HostRolloutResult:
         current_target=_target_or_none(doc, "current_target"),
         previous_target=_target_or_none(doc, "previous_target"),
         failed_service=_target_or_none(doc, "failed_service"),
+        quiesced=doc.get("quiesced") is True,
     )

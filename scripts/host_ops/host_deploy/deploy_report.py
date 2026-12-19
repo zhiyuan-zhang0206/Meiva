@@ -25,6 +25,7 @@ _EXPORTED_KEYS = frozenset(
         "skipped_services",
         "host_downtime_external_s",
         "host_downtime_internal_s",
+        "quiesced",
     }
 )
 _SUMMARY_KEYS = (
@@ -100,6 +101,7 @@ def _host_state(host: HostRolloutResult) -> str:
         f"  {host.name}: current={host.current_target or 'unknown'}"
         f" previous={host.previous_target or 'unknown'}"
         f" restarted={','.join(host.restarted_services) or '-'}{failed}"
+        f" quiesced={'true' if host.quiesced else 'false'}"
     )
 
 

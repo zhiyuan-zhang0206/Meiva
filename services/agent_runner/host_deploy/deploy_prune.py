@@ -52,7 +52,7 @@ def run_post_active_prune(
     recorder: StageRecorder,
     status_path: Path,
     prune: PruneFn = prune_superseded,
-) -> bool:
+) -> None:
     """Prune, then record ``prune_s`` and what was removed in the status document and events."""
     summary: dict[str, list[str]] = {}
     status = "ok"
@@ -76,4 +76,3 @@ def run_post_active_prune(
         )
     except OSError:
         _log.warning("Could not record prune result for %s", release_id, exc_info=True)
-    return status == "ok"
