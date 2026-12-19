@@ -146,6 +146,27 @@ def with_failure_detail(conn: Connection, record: HostTurnRecord) -> HostTurnRec
             return replace(record, failure_detail=None)
 
 
+def _hidden_timeline_rows(conn: Connection) -> str:
+    legacy_visible: list[str] = []
+    if _table_exists(conn, "host_turns"):
+        legacy_visible.append(
+            "EXISTS (SELECT 1 FROM host_turns AS turns WHERE turns.inbox_id = input.id)"
+        )
+    if _table_exists(conn, "host_projected_turn_inputs"):
+        legacy_visible.append(
+            "EXISTS ("
+            "SELECT 1 FROM host_projected_turn_inputs AS inputs "
+            "WHERE inputs.inbox_id = input.id"
+            ")"
+        )
+    legacy_condition = " OR ".join(legacy_visible) if legacy_visible else "0"
+    return (
+        " AND (r.kind = 'cli_turn' OR EXISTS ("  # noqa: S608
+        "SELECT 1 FROM host_inbox AS input WHERE input.id = r.inbox_id"
+        " AND input.kind <> ? AND (input.kind <> ? OR (" + legacy_condition + "))))"
+    )
+
+
 def read_timeline_rows(
     conn: Connection,
     *,
@@ -160,33 +181,7 @@ def read_timeline_rows(
     if cursor is not None and (type(cursor) is not int or not 0 <= cursor <= MAX_SEQ):
         raise ValueError("invalid timeline rows cursor")
     kinds = "r.kind IN ('inbox', 'cli_turn')" if include_cli else "r.kind = 'inbox'"
-    hidden = (
-        """
-        AND (
-            r.kind = 'cli_turn'
-            OR EXISTS (
-                SELECT 1 FROM host_inbox AS input
-                WHERE input.id = r.inbox_id
-                  AND input.kind <> ?
-                  AND (input.kind <> ? OR EXISTS (
-                      SELECT 1 FROM host_turns AS turns WHERE turns.inbox_id = input.id
-                  ))
-            )
-        )
-        """
-        if _table_exists(conn, "host_turns")
-        else """
-        AND (
-            r.kind = 'cli_turn'
-            OR EXISTS (
-                SELECT 1 FROM host_inbox AS input
-                WHERE input.id = r.inbox_id
-                  AND input.kind <> ?
-                  AND input.kind <> ?
-            )
-        )
-        """
-    )
+    hidden = _hidden_timeline_rows(conn)
     cursor_clause = ""
     params: list[int | str] = [HARNESS_HANDOFF_DELIVERED_KIND, LEGACY_HARNESS_TURN_KIND]
     if cursor is not None:

@@ -71,6 +71,7 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("operator:fixture"),
+        projection=ProjectionReader(writes, now=fixed_now),
     )
 
     objects = TypeAdapter(dict[str, JsonValue])

@@ -25,6 +25,7 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules import HostScheduleEngine
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 from services.agent_runner.external_mcp import (
     AuthConfig,
     EventHub,
@@ -107,13 +108,11 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         self.labels = ShownLabels(
             self.writes, birth_labels(self.configured_agents, self.managed_births)
         )
-        if self.projection is None:
-            self.projection = ProjectionReader(self.writes, now=self.clock)
         delivery = None if self.agent_calls is None else self.agent_calls.delivery
         peer = PeerAccess(
             writes=self.writes,
             turns=self.turns,
-            latest_reply=self.projection.read_latest_reply,
+            latest_reply=self._latest_reply,
             births=self.birth_service,
             delivery=delivery,
             calls=self.agent_calls,
@@ -154,6 +153,11 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             lifecycle=self.lifecycle,
             operator=self.operator,
         )
+
+    async def _latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
+        if self.projection is None:
+            raise RuntimeError("External MCP last message requires the Host projection reader")
+        return await self.projection.read_latest_reply(agent, authorize=authorize)
 
     def now_iso(self) -> str:
         return self.clock().astimezone(UTC).isoformat()

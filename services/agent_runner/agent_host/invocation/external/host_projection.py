@@ -8,11 +8,13 @@ record context, resolving work and timestamps per turn from its primary input.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
+from threading import Lock
 from typing import Literal
 
 from base.agents.history.runtime_locators import RecordHarness
@@ -76,6 +78,7 @@ __all__ = [
 
 type ExternalHarness = RecordHarness
 type ReplyMode = Literal["naive", "prefix"]
+type _Context = ClaudeRecordContext | CodexRecordAnalysis | AgyRecordAnalysis
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,18 +269,50 @@ def follow_external_record(
     )
 
 
-type _Context = ClaudeRecordContext | CodexRecordAnalysis | AgyRecordAnalysis
+class ExternalRecordCache:
+    """Bounded cache of parsed record contexts shared across reader instances."""
+
+    def __init__(self, max_entries: int = 128) -> None:
+        self._entries: OrderedDict[tuple[str, str], tuple[tuple[int, ...] | None, _Context]] = (
+            OrderedDict()
+        )
+        self._lock = Lock()
+        self._max_entries = max_entries
+
+    def get(self, key: tuple[str, str], signature: tuple[int, ...] | None) -> _Context | None:
+        with self._lock:
+            found = self._entries.get(key)
+            if found is None or found[0] != signature:
+                return None
+            self._entries.move_to_end(key)
+            return found[1]
+
+    def put(
+        self,
+        key: tuple[str, str],
+        signature: tuple[int, ...] | None,
+        context: _Context,
+    ) -> None:
+        with self._lock:
+            self._entries[key] = (signature, context)
+            self._entries.move_to_end(key)
+            if len(self._entries) > self._max_entries:
+                _ = self._entries.popitem(last=False)
 
 
 class ExternalRecordReader(ProjectedTurnEvidence):
     """Reads reply, work and input timestamps for a projected turn from its record."""
 
     def __init__(
-        self, conn: Connection, sources: dict[str, ExternalRecordSource] | None = None
+        self,
+        conn: Connection,
+        sources: dict[str, ExternalRecordSource] | None = None,
+        *,
+        cache: ExternalRecordCache | None = None,
     ) -> None:
         self._conn = conn
         self._sources = {} if sources is None else dict(sources)
-        self._contexts: dict[tuple[str, str], tuple[tuple[int, ...] | None, _Context]] = {}
+        self._cache = ExternalRecordCache() if cache is None else cache
 
     def _signature(self, source: ExternalRecordSource, session_id: str) -> tuple[int, ...] | None:
         match source.harness:
@@ -293,9 +328,9 @@ class ExternalRecordReader(ProjectedTurnEvidence):
     def _context(self, source: ExternalRecordSource, session_id: str) -> _Context:
         key = (source.harness, session_id)
         signature = self._signature(source, session_id)
-        cached = self._contexts.get(key)
-        if cached is not None and cached[0] == signature:
-            return cached[1]
+        cached = self._cache.get(key, signature)
+        if cached is not None:
+            return cached
         keys = tuple(read_inbox_operation_ids(self._conn))
         context: _Context | None
         match source.harness:
@@ -313,7 +348,7 @@ class ExternalRecordReader(ProjectedTurnEvidence):
                 context = analyze_agy_record(source.provider_home, session_id, keys)
                 if context is None:
                     raise ValueError("Antigravity record is missing")
-        self._contexts[key] = (signature, context)
+        self._cache.put(key, signature, context)
         return context
 
     def read_reply(self, query: ProjectedTurnQuery) -> str | None:

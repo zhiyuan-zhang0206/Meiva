@@ -212,7 +212,9 @@ async def _assert_agy_record_replay(
     source = ExternalRecordSource("antigravity", config.provider_home, config.workspace)
     reader = ProjectionReader(
         writes,
-        evidence=record_evidence_factory(lambda _agent: {"antigravity": source}),
+        evidence=record_evidence_factory(
+            lambda _agent, harness: {"antigravity": source}.get(harness)
+        ),
         now=system_clock().now,
     )
     resolved = await reader.resolve_turn(
@@ -625,7 +627,7 @@ async def _assert_reopened_session(
         sources["codex"] = ExternalRecordSource("codex", codex_home, config.workspace)
     reader = ProjectionReader(
         writes,
-        evidence=record_evidence_factory(lambda _agent: sources),
+        evidence=record_evidence_factory(lambda _agent, harness: sources.get(harness)),
         now=clock.now,
     )
     resolved = await reader.resolve_turn(

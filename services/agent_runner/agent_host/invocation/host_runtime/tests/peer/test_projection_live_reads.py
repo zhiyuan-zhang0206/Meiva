@@ -1,0 +1,328 @@
+from asyncio import Event, create_task
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from pydantic import JsonValue, TypeAdapter
+
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.tests.ids import AGENT
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_facts import read_timeline_rows
+from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostScopeCheck,
+    HostTurnInput,
+    HostTurnNotSubmittedError,
+    HostTurnResult,
+    HostTurnStatus,
+    ProjectedTurn,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    result_turn_key,
+)
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    ensure_projection_schema,
+    has_projection_schema,
+    read_projected_turn_for_inbox,
+    write_projected_turn,
+)
+
+from ...capabilities.operator.contracts import QuotaTransition
+from ...interactions.runtime_overrides import prepare_handoff
+from ...routes import LocalRoutes
+from ..host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
+
+_OBJECT = TypeAdapter(dict[str, JsonValue])
+_ROWS = TypeAdapter(list[dict[str, JsonValue]])
+_OPERATOR = OriginPrincipal("operator:fixture")
+
+
+def _meiva_result() -> HostTurnResult:
+    return HostTurnResult(
+        harness="meiva",
+        session_id="meiva-session",
+        provider_turn_id="meiva-turn",
+        evidence_ref="meiva-evidence",
+        reply_ref="meiva-reply",
+    )
+
+
+async def _live_meiva_turn(
+    writes: HostLocalWrites,
+    *,
+    reply: str = "Meiva harness reply",
+) -> tuple[HostTurnExecutor, int]:
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        return _meiva_result()
+
+    async def resolve(_agent: UUID, _result: HostTurnResult) -> str:
+        return reply
+
+    turns = HostTurnExecutor(writes, execute, fixed_now, resolve_reply=resolve)
+    inbox_id = submit_chat(writes, "hello")
+    settled = await turns.run_next(AGENT)
+    assert settled is not None and settled.status is HostTurnStatus.COMPLETED
+    assert settled.publication_id is not None
+    return turns, inbox_id
+
+
+async def _no_turn(_turn: HostTurnInput) -> HostTurnResult:
+    raise AssertionError("fixture reader runs no turn")
+
+
+async def test_meiva_live_turn_keeps_reply_in_timeline_read_turn_last_message_and_handoff(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    turns, inbox_id = await _live_meiva_turn(writes)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_projected_turn_for_inbox(conn, inbox_id) is None
+        assert not has_projection_schema(conn)
+    reader = ProjectionReader(writes, live_reply=turns.read_reply, now=fixed_now)
+    routes = LocalRoutes(
+        writes,
+        turns,
+        {AGENT: Harness.MEIVA},
+        _OPERATOR,
+        projection=reader,
+    )
+
+    status, raw, _ = await routes.apply_operator(
+        "timeline",
+        AGENT,
+        _OBJECT.dump_json({"agent": str(AGENT), "order": "asc"}),
+        lambda _state: None,
+    )
+    assert status == 200
+    (entry,) = _ROWS.validate_python(_OBJECT.validate_json(raw)["entries"])
+    assert entry["status"] == "completed"
+    assert entry["reply"] == "Meiva harness reply"
+    assert entry["publication_id"] == 1
+    assert isinstance(entry.get("reply_created_at"), str)
+    assert "reply_unavailable" not in entry
+
+    status, raw, _ = await routes.read_turn(
+        _OBJECT.dump_json({"agent": str(AGENT), "inbox_id": inbox_id})
+    )
+    assert status == 200
+    turn = _OBJECT.validate_json(raw)
+    assert turn["status"] == "completed" and turn["reply"] == "Meiva harness reply"
+
+    assert await reader.read_latest_reply(AGENT, authorize=lambda _state: None) == (
+        "Meiva harness reply"
+    )
+
+
+async def test_live_turn_reply_failure_marks_reply_unavailable(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    turns, inbox_id = await _live_meiva_turn(writes)
+
+    async def broken(
+        agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        del agent, inbox_id, authorize
+        raise ValueError("record is unavailable")
+
+    reader = ProjectionReader(writes, live_reply=broken, now=fixed_now)
+    routes = LocalRoutes(
+        writes,
+        turns,
+        {AGENT: Harness.MEIVA},
+        _OPERATOR,
+        projection=reader,
+    )
+    status, raw, _ = await routes.apply_operator(
+        "timeline",
+        AGENT,
+        _OBJECT.dump_json({"agent": str(AGENT), "order": "asc"}),
+        lambda _state: None,
+    )
+    assert status == 200
+    (entry,) = _ROWS.validate_python(_OBJECT.validate_json(raw)["entries"])
+    assert entry["reply"] is None and entry["reply_unavailable"] is True
+
+    status, raw, _ = await routes.read_turn(
+        _OBJECT.dump_json({"agent": str(AGENT), "inbox_id": inbox_id})
+    )
+    assert status == 503
+    turn = _OBJECT.validate_json(raw)
+    assert turn["reply"] is None and turn["reply_unavailable"] is True
+
+
+async def test_running_turn_read_turn_returns_the_live_turn(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    started, release = Event(), Event()
+
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        started.set()
+        _ = await release.wait()
+        return fixed_reply("done")
+
+    turns = HostTurnExecutor(writes, execute, fixed_now)
+    inbox_id = submit_chat(writes, "running")
+    running = create_task(turns.run_next(AGENT))
+    _ = await started.wait()
+    try:
+        reader = ProjectionReader(writes, live_reply=turns.read_reply, now=fixed_now)
+        routes = LocalRoutes(
+            writes,
+            turns,
+            {AGENT: Harness.CLAUDE_CODE},
+            _OPERATOR,
+            projection=reader,
+        )
+        status, raw, _ = await routes.read_turn(
+            _OBJECT.dump_json({"agent": str(AGENT), "inbox_id": inbox_id})
+        )
+        assert status == 200
+        payload = _OBJECT.validate_json(raw)
+        assert payload["status"] == "running" and payload["reply"] is None
+    finally:
+        release.set()
+        _ = await running
+
+
+async def test_handoff_pending_count_excludes_settled_and_failed_live_turns(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    turns, _ = await _live_meiva_turn(writes)
+
+    async def not_submitted(_turn: HostTurnInput) -> HostTurnResult:
+        raise HostTurnNotSubmittedError("provider is unavailable")
+
+    failed_turns = HostTurnExecutor(writes, not_submitted, fixed_now)
+    _ = submit_chat(writes, "failed input")
+    failed = await failed_turns.run_next(AGENT)
+    assert failed is not None and failed.failure_reason is not None
+    reader = ProjectionReader(writes, live_reply=turns.read_reply, now=fixed_now)
+    request = await prepare_handoff(
+        reader,
+        AGENT,
+        QuotaTransition(
+            from_harness=Harness.MEIVA,
+            to_harness=Harness.CLAUDE_CODE,
+            reason="fixture switch",
+            decided_at=fixed_now(),
+        ),
+        None,
+    )
+    assert request.payload_json is not None
+    assert "Unprocessed inbox: 0." in request.payload_json
+    assert "Visible reply: Meiva harness reply" in request.payload_json
+
+
+async def test_handoff_skips_pending_inputs_and_cli_turns_in_recent_exchanges(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    turns, _ = await _live_meiva_turn(writes)
+    _ = submit_chat(writes, "waiting input")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        for index in range(40):
+            assert (
+                record_cli_turn(
+                    conn,
+                    f"cli:{index}",
+                    fixed_reply(f"cli {index}"),
+                    now=fixed_now(),
+                )
+                is not None
+            )
+    reader = ProjectionReader(writes, live_reply=turns.read_reply, now=fixed_now)
+    request = await prepare_handoff(
+        reader,
+        AGENT,
+        QuotaTransition(
+            from_harness=Harness.MEIVA,
+            to_harness=Harness.CLAUDE_CODE,
+            reason="fixture switch",
+            decided_at=fixed_now(),
+        ),
+        None,
+    )
+    assert request.payload_json is not None
+    assert "Unprocessed inbox: 1." in request.payload_json
+    assert "Visible reply: Meiva harness reply" in request.payload_json
+    assert "waiting input" not in request.payload_json
+
+
+@pytest.mark.parametrize("projected", [False, True])
+async def test_timeline_fails_fast_when_live_turn_receipt_is_stale(
+    tmp_path: Path, projected: bool
+) -> None:
+    writes = fixture_host(tmp_path)
+    if projected:
+
+        async def execute(_turn: HostTurnInput) -> HostTurnResult:
+            return fixed_reply("done")
+
+        turns = HostTurnExecutor(writes, execute, fixed_now)
+        inbox_id = submit_chat(writes, "projected")
+        settled = await turns.run_next(AGENT)
+        assert settled is not None and settled.publication_id is not None
+    else:
+        turns, inbox_id = await _live_meiva_turn(writes)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute(
+            "UPDATE host_turns SET receipt_digest = ? WHERE inbox_id = ?",
+            ("0" * 64, inbox_id),
+        )
+    reader = ProjectionReader(writes, live_reply=turns.read_reply, now=fixed_now)
+    with pytest.raises(ValueError, match="no longer matches its accepted inbox receipt"):
+        _ = reader.read_candidates(
+            AGENT,
+            cursor=None,
+            descending=False,
+            limit=10,
+            authorize=None,
+            replay_work=False,
+        )
+    with pytest.raises(ValueError, match="no longer matches its accepted inbox receipt"):
+        _ = reader.read_projected_entry(AGENT, inbox_id, authorize=None)
+
+
+async def test_legacy_harness_rows_use_projected_facts_after_host_turns_removal(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    settled = writes.accept(
+        InboundRequest(AGENT, _OPERATOR, OperationKey("legacy-settled"), "harness_turn", "settled")
+    ).receipt.inbox_id
+    hidden = writes.accept(
+        InboundRequest(AGENT, _OPERATOR, OperationKey("legacy-hidden"), "harness_turn", "hidden")
+    ).receipt.inbox_id
+    result = ProjectedTurnResult(
+        harness="claude_code", session_id="legacy-session", provider_turn_id="legacy-turn"
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        assert not has_turn_schema(conn)
+        ensure_projection_schema(conn)
+        _ = write_projected_turn(
+            conn,
+            ProjectedTurn(result_turn_key(result), ProjectedTurnStatus.COMPLETED, result),
+            inbox_ids=(settled,),
+        )
+        rows = read_timeline_rows(conn, cursor=None, descending=False, limit=10)
+    assert [row.inbox_id for row in rows] == [settled]
+    assert hidden != settled
+
+
+async def test_timeline_route_requires_the_projection_reader(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    turns = HostTurnExecutor(writes, _no_turn, fixed_now)
+    routes = LocalRoutes(
+        writes,
+        turns,
+        {AGENT: Harness.CLAUDE_CODE},
+        _OPERATOR,
+    )
+    with pytest.raises(RuntimeError, match="Host projection reader"):
+        _ = await routes.read_timeline(_OBJECT.dump_json({"agent": str(AGENT)}))

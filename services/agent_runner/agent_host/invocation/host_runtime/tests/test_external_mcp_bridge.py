@@ -26,6 +26,9 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.peer_contract.trust import AgentNumbering
 from base.cluster.authority.tests.hosting_fixture import record_hosts, record_local
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
     apply_external_runtime_overrides,
@@ -227,6 +230,7 @@ def setup_bridge_app(
         retry_base_s=0.01,
         mint_secret=lambda: next(secrets_iter),
     )
+    turns = HostTurnExecutor(writes, default_exec, lambda: now)
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(home / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -241,7 +245,8 @@ def setup_bridge_app(
         writes=writes,
         provider_roster=roster,
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
-        turns=HostTurnExecutor(writes, default_exec, lambda: now),
+        turns=turns,
+        projection=ProjectionReader(writes, live_reply=turns.read_reply, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         birth_service=birth,
         memory_root=memory_root,
@@ -762,6 +767,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         schedule_engine=bridge.schedule_engine,
         default_timezone="UTC",
         attached_status=AttachedRunStatusReader(bridge.writes, _unavailable_status),
+        projection=bridge.projection,
         issuer_url=over.external_mcp_issuer_url,
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
     )

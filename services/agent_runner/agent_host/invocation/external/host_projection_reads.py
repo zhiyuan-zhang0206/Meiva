@@ -10,7 +10,7 @@ that over.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from sqlite3 import Connection
@@ -30,6 +30,7 @@ from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock import utc_now
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.external.host_projection import (
+    ExternalRecordCache,
     ExternalRecordReader,
     ExternalRecordSource,
 )
@@ -75,10 +76,17 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
 
 type ProjectionEvidenceFactory = Callable[[UUID, Connection], ProjectedTurnEvidence | None]
 type CliReplyResolver = Callable[[UUID, HostTurnResult], Awaitable[str]]
+type ProjectionSourceResolver = Callable[[UUID, str], ExternalRecordSource | None]
 
 
 class LatestReplyReader(Protocol):
     async def __call__(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None: ...
+
+
+class LiveReplyReader(Protocol):
+    async def __call__(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None: ...
 
 
 def _no_evidence(_agent: UUID, _conn: Connection) -> ProjectedTurnEvidence | None:
@@ -87,39 +95,55 @@ def _no_evidence(_agent: UUID, _conn: Connection) -> ProjectedTurnEvidence | Non
 
 @dataclass(slots=True)
 class HostProjectionEvidence:
-    """Record evidence reader for one Agent's projected external turns."""
+    """Record evidence reader for one Agent's projected external turns.
+
+    Sources are resolved per turn harness, so a projected turn from a harness the Agent has
+    since switched away from still reads its own record. Parsed record contexts are shared
+    through `cache` across the evidence instances a render creates for its rows.
+    """
 
     conn: Connection
-    sources: Mapping[str, ExternalRecordSource]
-    _external: ExternalRecordReader | None = field(default=None, init=False)
+    source: Callable[[str], ExternalRecordSource | None]
+    cache: ExternalRecordCache | None = None
+    _readers: dict[str, ExternalRecordReader | None] = field(
+        default_factory=dict[str, ExternalRecordReader | None], init=False
+    )
 
-    def _record_reader(self) -> ExternalRecordReader | None:
-        if not self.sources:
+    def _record_reader(self, harness: str) -> ExternalRecordReader | None:
+        if harness in self._readers:
+            return self._readers[harness]
+        source = self.source(harness)
+        if source is None:
+            self._readers[harness] = None
             return None
-        if self._external is None:
-            self._external = ExternalRecordReader(self.conn, dict(self.sources))
-        return self._external
+        reader = ExternalRecordReader(self.conn, {harness: source}, cache=self.cache)
+        self._readers[harness] = reader
+        return reader
 
     def read_reply(self, query: ProjectedTurnQuery) -> str | None:
-        reader = self._record_reader()
+        reader = self._record_reader(query.turn.result.harness)
         return None if reader is None else reader.read_reply(query)
 
     def read_work(
         self, query: ProjectedTurnQuery
     ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-        reader = self._record_reader()
+        reader = self._record_reader(query.turn.result.harness)
         return None if reader is None else reader.read_work(query)
 
     def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
-        reader = self._record_reader()
+        reader = self._record_reader(query.turn.result.harness)
         return None if reader is None else reader.read_input_timestamp(query)
 
 
 def record_evidence_factory(
-    sources: Callable[[UUID], Mapping[str, ExternalRecordSource]],
+    sources: ProjectionSourceResolver,
+    *,
+    cache: ExternalRecordCache | None = None,
 ) -> ProjectionEvidenceFactory:
+    shared = ExternalRecordCache() if cache is None else cache
+
     def factory(agent: UUID, conn: Connection) -> ProjectedTurnEvidence:
-        return HostProjectionEvidence(conn, sources(agent))
+        return HostProjectionEvidence(conn, lambda harness: sources(agent, harness), shared)
 
     return factory
 
@@ -206,8 +230,20 @@ def projected_turn_result(
     return None
 
 
+def _validated_live_record(conn: Connection, fact: HostInboundFact) -> HostTurnRecord | None:
+    live = read_turn(conn, fact.receipt.inbox_id) if has_turn_schema(conn) else None
+    if live is not None and not live.matches(fact.receipt):
+        raise ValueError("host turn no longer matches its accepted inbox receipt")
+    return live
+
+
 def _live_entry_fields(
-    conn: Connection, inbox_id: int, *, may_replay_work: bool
+    conn: Connection,
+    fact: HostInboundFact,
+    live: HostTurnRecord | None,
+    *,
+    may_replay_work: bool,
+    hide_reserved_steering: bool,
 ) -> tuple[
     HostTurnRecord | None,
     tuple[TimelineItem, ...],
@@ -217,11 +253,16 @@ def _live_entry_fields(
     int | None,
     bool,
 ]:
-    live = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
+    inbox_id = fact.receipt.inbox_id
     if live is None:
         return None, (), None, None, None, None, False
     steering = steered_foreground(conn, inbox_id)
-    if live.status is HostTurnStatus.RUNNING and steering is not None and not steering[1]:
+    if (
+        hide_reserved_steering
+        and live.status is HostTurnStatus.RUNNING
+        and steering is not None
+        and not steering[1]
+    ):
         return None, (), None, None, None, None, False
     work = read_work_steps(conn, (inbox_id,)).get(inbox_id, ())
     timing = read_turn_timings(conn, (inbox_id,)).get(inbox_id)
@@ -243,9 +284,11 @@ def _projected_entry(
     row: object,
     *,
     may_replay_work: bool,
+    hide_reserved_steering: bool = True,
 ) -> ProjectedTimelineEntry:
     inbox_id = fact.receipt.inbox_id
     projected = read_projected_turn_for_inbox(conn, inbox_id)
+    live_record = _validated_live_record(conn, fact)
     if projected is not None:
         live = None
         work = read_projected_work_steps(conn, (projected.turn_key,)).get(projected.turn_key, ())
@@ -259,7 +302,13 @@ def _projected_entry(
         replay = may_replay_work and projected.status is ProjectedTurnStatus.COMPLETED
     else:
         live, work, timing, publication_id, reply_created_at, foreground, replay = (
-            _live_entry_fields(conn, inbox_id, may_replay_work=may_replay_work)
+            _live_entry_fields(
+                conn,
+                fact,
+                live_record,
+                may_replay_work=may_replay_work,
+                hide_reserved_steering=hide_reserved_steering,
+            )
         )
     received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
     seq = getattr(row, "seq", None)
@@ -350,11 +399,18 @@ def read_timeline_entries(
     descending: bool,
     limit: int,
     may_replay_work: bool,
+    include_cli: bool = True,
 ) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
     """Read inbox and CLI-turn candidates for one page in stored sequence order."""
     if type(limit) is not int or not 0 < limit <= MAX_SEQ:
         raise ValueError("invalid timeline page size")
-    rows = read_timeline_rows(conn, cursor=cursor, descending=descending, limit=limit)
+    rows = read_timeline_rows(
+        conn,
+        cursor=cursor,
+        descending=descending,
+        limit=limit,
+        include_cli=include_cli,
+    )
     candidates: list[ProjectedTimelineEntry | CliTurn] = []
     for row in rows:
         candidate = _row_candidate(conn, agent, row, may_replay_work=may_replay_work)
@@ -370,6 +426,7 @@ class ProjectionReader:
     writes: HostLocalWrites
     evidence: ProjectionEvidenceFactory = _no_evidence
     cli_reply: CliReplyResolver | None = None
+    live_reply: LiveReplyReader | None = None
     now: Callable[[], datetime] = field(default=utc_now)
 
     def read_candidates(
@@ -382,6 +439,7 @@ class ProjectionReader:
         authorize: HostScopeCheck | None,
         replay_work: bool,
         lookahead: bool = False,
+        include_cli: bool = True,
     ) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
         if type(limit) is not int or not 0 < limit <= 64:
             raise ValueError("invalid timeline page size")
@@ -396,6 +454,7 @@ class ProjectionReader:
                 descending=descending,
                 limit=limit + (1 if lookahead else 0),
                 may_replay_work=replay_work,
+                include_cli=include_cli,
             )
 
     def read_projected_entry(
@@ -408,7 +467,9 @@ class ProjectionReader:
             _,
         ):
             projected = read_projected_turn_for_inbox(conn, inbox_id)
-            if projected is None:
+            if projected is None and (
+                not has_turn_schema(conn) or read_turn(conn, inbox_id) is None
+            ):
                 return None
             fact = read_inbound_fact(conn, agent, inbox_id)
             if fact is None:
@@ -422,7 +483,13 @@ class ProjectionReader:
                     row: object = _SeqRow(seq)
                 case _:
                     raise ValueError("Timeline inbox row has no stored sequence")
-            return _projected_entry(conn, fact, row, may_replay_work=False)
+            return _projected_entry(
+                conn,
+                fact,
+                row,
+                may_replay_work=False,
+                hide_reserved_steering=False,
+            )
 
     async def resolve_turn(
         self,
@@ -434,7 +501,7 @@ class ProjectionReader:
         need_reply: bool,
         need_timestamp: bool,
     ) -> ResolvedTurnEvidence:
-        return await asyncio.to_thread(
+        resolved = await asyncio.to_thread(
             self._resolve_turn,
             agent,
             inbox_id,
@@ -443,6 +510,9 @@ class ProjectionReader:
             need_reply=need_reply,
             need_timestamp=need_timestamp,
         )
+        if isinstance(resolved, ResolvedTurnEvidence):
+            return resolved
+        return await self._live_turn_evidence(agent, resolved, authorize=authorize)
 
     def _resolve_turn(
         self,
@@ -453,25 +523,62 @@ class ProjectionReader:
         replay_work: bool,
         need_reply: bool,
         need_timestamp: bool,
-    ) -> ResolvedTurnEvidence:
+    ) -> ResolvedTurnEvidence | _LiveTurnSnapshot:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
             _,
         ):
             turn = read_projected_turn_for_inbox(conn, inbox_id)
-            if turn is None:
-                return ResolvedTurnEvidence(
-                    reply=None, reply_unavailable=False, work=None, input_timestamp=None
+            fact = read_inbound_fact(conn, agent, inbox_id)
+            live = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
+            if live is not None and (fact is None or not live.matches(fact.receipt)):
+                raise ValueError("host turn no longer matches its accepted inbox receipt")
+            if turn is not None:
+                return self._turn_evidence(
+                    conn,
+                    agent,
+                    inbox_id,
+                    turn,
+                    replay_work=replay_work,
+                    need_reply=need_reply,
+                    need_timestamp=need_timestamp,
                 )
-            return self._turn_evidence(
-                conn,
-                agent,
-                inbox_id,
-                turn,
-                replay_work=replay_work,
-                need_reply=need_reply,
-                need_timestamp=need_timestamp,
+            empty = ResolvedTurnEvidence(
+                reply=None, reply_unavailable=False, work=None, input_timestamp=None
             )
+            if (
+                fact is None
+                or live is None
+                or not need_reply
+                or live.status is not HostTurnStatus.COMPLETED
+                or live.publication_id is None
+                or live.result is None
+                or live.result.reply_ref is None
+            ):
+                return empty
+            return _LiveTurnSnapshot(live)
+
+    async def _live_turn_evidence(
+        self,
+        agent: UUID,
+        snapshot: _LiveTurnSnapshot,
+        *,
+        authorize: HostScopeCheck | None,
+    ) -> ResolvedTurnEvidence:
+        if self.live_reply is None:
+            return ResolvedTurnEvidence(
+                reply=None, reply_unavailable=True, work=None, input_timestamp=None
+            )
+        try:
+            reply = await self.live_reply(agent, snapshot.live.inbox_id, authorize=authorize)
+        except (LookupError, OSError, RuntimeError, ValueError):
+            reply = None
+        return ResolvedTurnEvidence(
+            reply=reply or None,
+            reply_unavailable=not reply,
+            work=None,
+            input_timestamp=None,
+        )
 
     def _turn_evidence(
         self,
@@ -542,6 +649,19 @@ class ProjectionReader:
                 cli = read_cli_turn(conn, publication_id, timeline_seq=seq)
                 if cli is not None:
                     return ("cli", cli)
+                if has_turn_schema(conn):
+                    match object_of(
+                        conn.execute(
+                            "SELECT inbox_id FROM host_turns WHERE publication_id = ?",
+                            (publication_id,),
+                        ).fetchone
+                    ):
+                        case (int() as inbox_id,):
+                            return ("live", inbox_id)
+                        case None:
+                            pass
+                        case _:
+                            raise ValueError("Malformed host turn publication row")
                 return ("text", None)
 
         kind, value = await asyncio.to_thread(snapshot)
@@ -558,11 +678,10 @@ class ProjectionReader:
                 return reply or None
         if not isinstance(value, int):
             raise TypeError("Malformed projected timeline row")
-        resolved = await asyncio.to_thread(
-            self._resolve_turn,
+        resolved = await self.resolve_turn(
             agent,
             value,
-            authorize,
+            authorize=authorize,
             replay_work=False,
             need_reply=True,
             need_timestamp=False,
@@ -574,6 +693,11 @@ class ProjectionReader:
 @dataclass(frozen=True, slots=True)
 class _SeqRow:
     seq: int
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveTurnSnapshot:
+    live: HostTurnRecord
 
 
 def projection_sources(
@@ -596,16 +720,15 @@ def projection_sources(
 
 def runtime_projection(
     writes: HostLocalWrites,
-    settings: Mapping[UUID, HostHarnessConfig],
+    source: ProjectionSourceResolver,
     cli_reply: CliReplyResolver,
     now: Callable[[], datetime],
+    live_reply: LiveReplyReader | None = None,
 ) -> ProjectionReader:
-    def sources(agent: UUID) -> Mapping[str, ExternalRecordSource]:
-        return projection_sources(settings.get(agent))
-
     return ProjectionReader(
         writes,
-        evidence=record_evidence_factory(sources),
+        evidence=record_evidence_factory(source),
         cli_reply=cli_reply,
+        live_reply=live_reply,
         now=now,
     )

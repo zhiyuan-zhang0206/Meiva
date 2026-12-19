@@ -40,6 +40,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     latest_turn,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostScopeCheck,
     HostTurnInput,
     HostTurnRecord,
     HostTurnResult,
@@ -52,7 +53,8 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import HostH
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
-from ....external.host_projection_reads import runtime_projection
+from ....external.host_projection import ExternalRecordSource
+from ....external.host_projection_reads import projection_sources, runtime_projection
 from ...capabilities.operator.contracts import (
     OperatorConfigure,
     PendingHarnessRestart,
@@ -299,7 +301,11 @@ class RuntimeHarnesses:
         self.clock = clock
         self.turns: HostTurnExecutor | None = None
         self.projection = runtime_projection(
-            store.writes, self.settings, self.read_reply, clock.now
+            store.writes,
+            self._projection_source,
+            self.read_reply,
+            clock.now,
+            live_reply=self._live_reply,
         )
         self.notify_handoff: Callable[[UUID], None] | None = None
         self.sender_lookup: SenderLookup | None = None
@@ -344,16 +350,36 @@ class RuntimeHarnesses:
         revision = self.revisions.get(agent)
         return self.initial if revision is None else revision.adapter
 
-    def _reader(self, agent: UUID, result: HostTurnResult) -> HostHarnessAdapter:
+    def _record_profile(self, agent: UUID, harness: str) -> HostHarnessConfig | None:
         profile = self.settings.get(agent)
-        saved = self.store.saved.get(agent)
-        if saved is None or (
-            profile is not None and profile.record_provider_home(result.harness) is not None
-        ):
-            return self._adapter(agent)
+        if profile is not None and profile.record_provider_home(harness) is not None:
+            return profile
+        if self.store.saved.get(agent) is None:
+            return profile
         base = self.store.entries[agent]
-        original = self.make_settings(_entry(self.store.config, base, Harness(result.harness)))
-        return self.make_adapter({agent: original})
+        return self.make_settings(_entry(self.store.config, base, Harness(harness)))
+
+    def _projection_source(self, agent: UUID, harness: str) -> ExternalRecordSource | None:
+        profile = self._record_profile(agent, harness)
+        return None if profile is None else projection_sources(profile).get(harness)
+
+    def _reader(self, agent: UUID, result: HostTurnResult) -> HostHarnessAdapter:
+        profile = self._record_profile(agent, result.harness)
+        if profile is None or profile is self.settings.get(agent):
+            return self._adapter(agent)
+        return self.make_adapter({agent: profile})
+
+    async def _live_reply(
+        self,
+        agent: UUID,
+        inbox_id: int,
+        *,
+        authorize: HostScopeCheck | None = None,
+    ) -> str | None:
+        turns = self.turns
+        if turns is None:
+            raise LookupError("Host turn executor is not bound to the runtime")
+        return await turns.read_reply(agent, inbox_id, authorize=authorize)
 
     async def read_reply(self, agent: UUID, result: HostTurnResult) -> str:
         return await self._reader(agent, result).read_reply(agent, result)

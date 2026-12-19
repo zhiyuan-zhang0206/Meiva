@@ -228,7 +228,9 @@ class LocalRoutes(OperatorRouteActions):
 
     @property
     def projection_reader(self) -> ProjectionReader:
-        return ProjectionReader(self.writes) if self.projection is None else self.projection
+        if self.projection is None:
+            raise RuntimeError("Host timeline routes require the Host projection reader")
+        return self.projection
 
     def build(
         self,

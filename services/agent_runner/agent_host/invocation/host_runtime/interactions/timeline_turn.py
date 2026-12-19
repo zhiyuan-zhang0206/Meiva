@@ -246,11 +246,17 @@ def _entry_needs_timestamp(
     return derive or (user_chat and item.received_at is None)
 
 
-def _entry_needs_reply(projected: ProjectedTurn | None) -> bool:
+def _entry_needs_reply(projected: ProjectedTurn | None, live: HostTurnRecord | None) -> bool:
+    if projected is None:
+        return (
+            live is not None
+            and live.status is HostTurnStatus.COMPLETED
+            and live.publication_id is not None
+            and live.result is not None
+            and live.result.reply_ref is not None
+        )
     return (
-        projected is not None
-        and projected.status is ProjectedTurnStatus.COMPLETED
-        and projected.publication_id is not None
+        projected.status is ProjectedTurnStatus.COMPLETED and projected.publication_id is not None
     )
 
 
@@ -266,13 +272,22 @@ async def _entry_evidence(
 ) -> ResolvedTurnEvidence | None:
     projected = item.projected
     if projected is None:
-        return None
+        if not _entry_needs_reply(projected, item.live):
+            return None
+        return await reader.resolve_turn(
+            agent,
+            item.fact.receipt.inbox_id,
+            authorize=authorize,
+            replay_work=False,
+            need_reply=True,
+            need_timestamp=False,
+        )
     return await reader.resolve_turn(
         agent,
         item.fact.receipt.inbox_id,
         authorize=authorize,
         replay_work=replay_scope is not None,
-        need_reply=_entry_needs_reply(projected),
+        need_reply=_entry_needs_reply(projected, item.live),
         need_timestamp=_entry_needs_timestamp(item, projected, derive=derive, user_chat=user_chat),
     )
 
@@ -315,11 +330,10 @@ def _entry_work_reply(
     else:
         reply = resolved.reply
         unavailable = resolved.reply_unavailable
-    if (
-        item.projected is not None
-        and item.projected.status is ProjectedTurnStatus.COMPLETED
-        and reply is not None
-    ):
+    completed = (
+        item.projected is not None and item.projected.status is ProjectedTurnStatus.COMPLETED
+    ) or (item.live is not None and item.live.status is HostTurnStatus.COMPLETED)
+    if completed and reply is not None:
         work_steps = _filter_public_reply_work(work_steps)
     return work_steps, reply, unavailable
 

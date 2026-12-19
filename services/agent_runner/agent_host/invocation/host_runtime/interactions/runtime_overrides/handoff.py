@@ -4,6 +4,7 @@ from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
+from sqlite3 import Connection
 from typing import TypedDict
 from uuid import UUID
 
@@ -30,6 +31,7 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_claims import claim_input
+from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_HANDOFF_KIND,
     HostTurnInput,
@@ -58,44 +60,47 @@ class _HandoffPayload(TypedDict):
 _PAYLOAD = TypeAdapter(_HandoffPayload)
 
 
+def _pending_inbox_count(conn: Connection) -> int:
+    excluded: list[str] = []
+    if has_turn_schema(conn):
+        excluded.append(
+            "NOT EXISTS (SELECT 1 FROM host_turns AS turns WHERE turns.inbox_id = host_inbox.id)"
+        )
+    if has_projection_schema(conn):
+        excluded.append(
+            "NOT EXISTS ("
+            "SELECT 1 FROM host_projected_turn_inputs AS inputs "
+            "WHERE inputs.inbox_id = host_inbox.id"
+            ")"
+        )
+    where = " AND ".join(("kind IN ('chat', 'message')", *excluded))
+    match object_of(
+        conn.execute(
+            f"SELECT count(*) FROM host_inbox WHERE {where}"  # noqa: S608
+        ).fetchone
+    ):
+        case (int() as count,):
+            return count
+        case _:
+            raise ValueError("Invalid pending inbox count")
+
+
 def _handoff_facts(
     reader: ProjectionReader, agent: UUID, transition: QuotaTransition, letter: str | None
 ) -> HandoffFacts:
     with reader.writes.local_turn_transaction(agent, write=False) as (conn, _):
         steps = read_agent_steps(conn)
-        pending = (
-            object_of(
-                conn.execute(
-                    """
-                    SELECT count(*) FROM host_inbox WHERE kind IN ('chat', 'message')
-                    AND NOT EXISTS (
-                        SELECT 1 FROM host_projected_turn_inputs AS inputs
-                        WHERE inputs.inbox_id = host_inbox.id
-                    )
-                    """
-                ).fetchone
-            )
-            if has_projection_schema(conn)
-            else object_of(
-                conn.execute(
-                    "SELECT count(*) FROM host_inbox WHERE kind IN ('chat', 'message')"
-                ).fetchone
-            )
-        )
-    match pending:
-        case (int() as count,):
-            return HandoffFacts(
-                transition.from_harness,
-                transition.to_harness,
-                transition.reason,
-                steps,
-                HostQuestions(reader.writes, reader.now).read(agent),
-                (),
-                count,
-                letter,
-            )
-        case _:
-            raise ValueError("Invalid pending inbox count")
+        pending = _pending_inbox_count(conn)
+    return HandoffFacts(
+        transition.from_harness,
+        transition.to_harness,
+        transition.reason,
+        steps,
+        HostQuestions(reader.writes, reader.now).read(agent),
+        (),
+        pending,
+        letter,
+    )
 
 
 def _recent_entries(reader: ProjectionReader, agent: UUID) -> tuple[ProjectedTimelineEntry, ...]:
@@ -106,6 +111,7 @@ def _recent_entries(reader: ProjectionReader, agent: UUID) -> tuple[ProjectedTim
         limit=_SCAN_ROWS,
         authorize=None,
         replay_work=False,
+        include_cli=False,
     )
     return tuple(row for row in rows if isinstance(row, ProjectedTimelineEntry))
 
@@ -114,11 +120,14 @@ async def _recent_exchanges(reader: ProjectionReader, agent: UUID) -> tuple[Huma
     rows = await asyncio.to_thread(_recent_entries, reader, agent)
     exchanges: list[HumanExchange] = []
     for row in rows:
+        turn = row.turn
+        if turn is None:
+            continue
         if row.live is not None and row.live.status is HostTurnStatus.RUNNING:
             continue
         human = row.fact.content if sender_class(inbound_source(row.fact)) == "user" else None
         reply = None
-        if row.projected is not None and row.publication_id is not None:
+        if row.publication_id is not None:
             with suppress(LookupError, ValueError, OSError, RuntimeError):
                 resolved = await reader.resolve_turn(
                     agent,

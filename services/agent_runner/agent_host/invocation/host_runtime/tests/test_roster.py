@@ -15,6 +15,9 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_hosts
 from base.db.sqlite.write import write_transaction
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -316,6 +319,7 @@ def _hidden_codex_routes(tmp_path: Path) -> tuple[LocalRoutes, HostTurnExecutor]
         managed_births={AGENT: worker},
         birth_displays=birth_displays((), {AGENT: worker}),
         lookup_number={9759: AGENT}.get,
+        projection=ProjectionReader(writes, now=fixed_now),
     )
     return routes, turns
 
