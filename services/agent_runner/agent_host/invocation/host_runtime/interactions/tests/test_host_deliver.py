@@ -66,6 +66,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.peer_worker i
     start_peer_worker,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
@@ -393,7 +397,9 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
         )
     )
     turns = HostTurnExecutor(writes, execute, lambda: datetime(2026, 12, 15, tzinfo=UTC))
-    page = turns.read_page(AGENT, limit=10)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_timeline_facts(conn, AGENT, cursor=None, descending=False, limit=10)
+        page = timeline_entries(conn, facts, may_replay_work=False)
     assert len(page) == 2
 
     lookup = timeline_sender_lookup(

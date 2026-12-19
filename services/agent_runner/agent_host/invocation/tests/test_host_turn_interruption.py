@@ -10,6 +10,7 @@ from uuid import UUID, uuid5
 
 import pytest
 
+from base.agents.history.live_cursor import TimelineKey
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     DeliveryReceipt,
@@ -46,7 +47,11 @@ from services.agent_runner.agent_host.invocation.external.host_turn_interruption
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import write_work_step
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
+    write_work_step,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostAgyStopWithoutProjectionError,
     HostTurnFailure,
@@ -360,7 +365,15 @@ async def test_automatic_interruption_preserves_work_and_timing(tmp_path: Path) 
 def _assert_preserved_work_and_timing(
     turns: HostTurnExecutor, inbox_id: int, step: TimelineItem
 ) -> None:
-    (entry,) = turns.read_page(AGENT, after_id=inbox_id - 1, limit=1)
+    with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_timeline_facts(
+            conn,
+            AGENT,
+            cursor=None if inbox_id <= 1 else TimelineKey.inbox(inbox_id - 1),
+            descending=False,
+            limit=1,
+        )
+        (entry,) = timeline_entries(conn, facts, may_replay_work=False)
     assert entry.work_steps == (step,) and entry.timing is not None
     assert entry.timing[1] is not None
     with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):

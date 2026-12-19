@@ -99,7 +99,7 @@ def _add_timeline_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     parser = sub.add_parser("timeline", help="read an agent's recent conversation")
     parser.add_argument("agent_id", type=_integer_or_uuid, help="agent alias or UUID")
     parser.add_argument("--limit", type=int, default=None, help="entries to read")
-    parser.add_argument("--after-id", type=int, help="exclusive inbox cursor from a prior page")
+    parser.add_argument("--after", help="opaque timeline cursor from a prior page")
     parser.set_defaults(func=_h_node)
 
 

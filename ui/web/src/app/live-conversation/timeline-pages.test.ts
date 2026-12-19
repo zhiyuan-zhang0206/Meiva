@@ -6,14 +6,20 @@ import producer from "./fixtures/live-timeline-cli-turns.json";
 import { currentTimelineItems, liveEntries } from "./timeline";
 
 // The fixture is the host's own timeline output (`test_cli_turn_timeline.py` keeps it current): rows
-// one, two, three; a CLI turn before any input, one after row one and one after row three; read newest
-// first two rows a page, so the first page boundary lands right after row three's CLI turn.
-const [newest, oldest] = producer.pages;
+// one, two, three and top-level CLI turns before any input, after row one and after row three; each
+// page reads two newest-first rows with one opaque cursor.
 const agent = "0190a000-0000-7eea-84ea-97c355b164a5";
 
-function readBoth(report = vi.fn()): LiveTimelinePage[] {
-  const first = readLiveTimeline(newest, null, report);
-  return [first, readLiveTimeline(oldest, first.next_before_id, report)];
+function readAll(report = vi.fn()): LiveTimelinePage[] {
+  const pages: LiveTimelinePage[] = [];
+  let cursor: string | null = null;
+  for (const page of producer.pages) {
+    const parsed = readLiveTimeline(page, cursor, report);
+    pages.push(parsed);
+    if (parsed.next_cursor !== page.next_cursor) throw new Error("Fixture cursor mismatch.");
+    cursor = parsed.next_cursor;
+  }
+  return pages;
 }
 
 function said(pages: readonly LiveTimelinePage[]): string[] {
@@ -21,11 +27,15 @@ function said(pages: readonly LiveTimelinePage[]): string[] {
 }
 
 describe("live Chat timeline pages from the host", () => {
-  it("shows each CLI turn once, right after the row it follows, across a page boundary", () => {
+  it("shows each CLI turn once, top-level, across page boundaries", () => {
     const report = vi.fn();
-    const pages = readBoth(report);
+    const pages = readAll(report);
     expect(report).not.toHaveBeenCalled();
-    expect(pages.map((page) => page.next_before_id)).toEqual([2, null]);
+    expect(pages.map((page) => page.next_cursor)).toEqual([
+      "seq1:3:0:0",
+      "seq1:1:1:3",
+      null,
+    ]);
     expect(said(pages)).toEqual([
       "answer before any input", "one", "answer after one", "two", "three", "answer after three",
     ]);
@@ -36,8 +46,8 @@ describe("live Chat timeline pages from the host", () => {
   });
 
   it("reads a row from a peer agent that has a label and no number", () => {
-    const pages = readBoth();
-    const two = liveEntries(pages).find((entry) => entry.input === "two");
+    const pages = readAll();
+    const two = liveEntries(pages).find((entry) => entry.entry_kind !== "cli_turn" && entry.input === "two");
     expect(two).toMatchObject({ input_sender_label: "Peer", input_source: "other" });
     expect(two).not.toHaveProperty("input_sender_alias");
     const items = currentTimelineItems(pages, liveEntries(pages), "unavailable", agent);
@@ -45,30 +55,41 @@ describe("live Chat timeline pages from the host", () => {
     expect(sent?.source).toBe("agent:0190a000-0000-7484-873b-dc20576b7fed?label=Peer");
   });
 
-  it("reads a row and a CLI turn that carry a field from a newer host", () => {
-    const [three, two] = newest.entries;
-    const newer = {
-      ...three, from_newer_host: 1, cli_turns: (three.cli_turns ?? []).map((cli) => ({ ...cli, from_newer_host: 1 })),
-    };
+  it("reads an inbox row and a CLI turn that carry a field from a newer host", () => {
+    const [cli, three] = producer.pages[0].entries;
+    const newerCli = { ...cli, from_newer_host: 1 };
+    const newerRow = { ...three, from_newer_host: 1 };
     const report = vi.fn();
-    const page = readLiveTimeline({ ...newest, entries: [newer, two], from_newer_host: 1 }, null, report);
+    const page = readLiveTimeline(
+      { ...producer.pages[0], entries: [newerCli, newerRow], from_newer_host: 1 },
+      null,
+      report,
+    );
     expect(report).not.toHaveBeenCalled();
-    expect(said([page])).toEqual(["two", "three", "answer after three"]);
+    expect(said([page])).toEqual(["three", "answer after three"]);
   });
 
   it("skips and reports a row it cannot read instead of failing the conversation", () => {
-    const [three, two] = newest.entries;
-    // The shape that blanked an agent: a CLI turn that borrowed the inbox id of the row it follows.
+    const [cli, three] = producer.pages[0].entries;
+    // A CLI turn that borrowed an inbox id and has no publication key is rejected.
     const borrowed = { entry_kind: "cli_turn", inbox_id: three.inbox_id, status: "completed", input: "", reply: "x" };
-    const unknown = { ...two, inbox_id: 9, entry_kind: "future_kind" };
+    const unknown = { ...three, inbox_id: 9, entry_kind: "future_kind" };
     const report = vi.fn();
-    const page = readLiveTimeline({ ...newest, entries: [unknown, three, borrowed, two] }, null, report);
-    expect(said([page])).toEqual(["two", "three", "answer after three"]);
+    const page = readLiveTimeline(
+      { ...producer.pages[0], entries: [unknown, cli, borrowed, three] },
+      null,
+      report,
+    );
+    expect(said([page])).toEqual(["three", "answer after three"]);
     expect(report).toHaveBeenCalledTimes(2);
 
-    const badTurn = { ...three, cli_turns: (three.cli_turns ?? []).map((cli) => ({ ...cli, reply_created_at: "later" })) };
-    const kept = readLiveTimeline({ ...newest, entries: [badTurn, two] }, null, report);
-    expect(said([kept])).toEqual(["two", "three"]);
+    const badTurn = { ...cli, reply_created_at: "later" };
+    const kept = readLiveTimeline(
+      { ...producer.pages[0], entries: [badTurn, three] },
+      null,
+      report,
+    );
+    expect(said([kept])).toEqual(["three"]);
     expect(report).toHaveBeenCalledTimes(3);
   });
 });

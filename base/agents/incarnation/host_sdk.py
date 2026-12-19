@@ -17,6 +17,7 @@ from pydantic import (
     model_validator,
 )
 
+from base.agents.history.live_cursor import LiveCursor
 from base.agents.history.live_timeline import LiveTimelinePage, PriorCursor
 from base.agents.incarnation.host_capability_wire import (
     BornAncestor,
@@ -46,7 +47,7 @@ from base.api_contracts.agent_roster import (
 )
 from base.api_contracts.ask import AskBatch
 from base.api_contracts.live_chat import AgentRunStatus
-from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
+from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.api_contracts.schedule_capability import ScheduleOperation
 from base.api_contracts.user_delivery import (
     MAX_AGENT_STEPS,
@@ -106,7 +107,7 @@ class RestartQueued(_Wire):
 
 class ReadSelfTimeline(_Wire):
     action: Literal["self_timeline"] = "self_timeline"
-    before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
+    before: LiveCursor | None = None
     before_prior_id: PriorCursor | None = None
     limit: Annotated[int, Field(ge=1, le=32)] = 16
 

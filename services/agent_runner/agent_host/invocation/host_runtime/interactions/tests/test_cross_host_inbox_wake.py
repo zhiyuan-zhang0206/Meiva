@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
-from base.agents.history.live_timeline import LiveTimelinePage
+from base.agents.history.live_timeline import LiveTimelineEntry, LiveTimelinePage
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.api_contracts.agent_contract import Harness
@@ -41,9 +41,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindi
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    ensure_host_db,
-)
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
 )
@@ -60,6 +58,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_o
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
     ResolvedQuestions,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.tests.attached_timeline_helpers import (
+    assert_attached_timeline_rows,
+    assert_private_attached_rows,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -399,6 +401,16 @@ async def _assert_scoped_ack(
         headers={"X-Meiva-Client-Pairing": _PAIRING},
     )
     assert gone.status_code == 403
+    with pytest.raises(AttachedCursorStaleError):
+        _ = await attached_chat_page(
+            writes,
+            AGENT,
+            before=f"attached:{_BINDING}::0:0:1:1",
+            limit=1,
+            operator="operator",
+            authorize=None,
+            clock=lambda: datetime(2026, 12, 19, tzinfo=UTC),
+        )
 
 
 def _assert_rejects_invalid_attached_payloads(writes: HostLocalWrites) -> None:
@@ -579,19 +591,16 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
             await _client_call(
                 mcp,
                 "display_to_user",
-                {
-                    "content": "Moved public body",
-                    "operation_key": "history",
-                },
+                {"content": "Moved public body", "operation_key": "history"},
             )
         )["isError"] is False
     _ = _inbound(bridge.writes, "history")
 
-    async def page(after: str | None, *, authorized: bool, limit: int = 1) -> LiveTimelinePage:
+    async def page(before: str | None, *, authorized: bool, limit: int = 1) -> LiveTimelinePage:
         payload = await attached_chat_page(
             bridge.writes,
             AGENT,
-            after=after,
+            before=before,
             limit=limit,
             operator="operator",
             authorize=(lambda _state: None) if authorized else None,
@@ -601,29 +610,20 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
         return LiveTimelinePage.model_validate_json(json.dumps(payload))
 
     first = await page(None, authorized=True)
-    assert first.attached_run_status == "running" and first.next_attached
+    assert first.attached_run_status == "running" and first.next_cursor
     assert reads == [_CASCADE]
     with pytest.raises(AttachedCursorStaleError):
-        _ = await page(first.next_attached, authorized=False)
-    cursor = first.next_attached
-    entries = list(first.entries)
+        _ = await page(first.next_cursor, authorized=False)
+    cursor, entries = first.next_cursor, list(first.entries)
     while cursor is not None:
         older = await page(cursor, authorized=True)
         entries.extend(older.entries)
-        cursor = older.next_attached
-    assert len({entry.attached_id for entry in entries}) == len(entries) == 4
-    assert [entry.reply for entry in entries if entry.reply] == ["Moved public body"]
-    assert [part.payload for entry in entries for part in entry.native_items or ()] == [
-        "Native private note",
-        "Native private input",
-    ]
-    assert all(not part.user_facing for entry in entries for part in entry.native_items or ())
-    separate = await page(None, authorized=False)
-    assert separate.attached_run_status is None and all(
-        entry.native_items is None for entry in separate.entries
-    )
+        cursor = older.next_cursor
+    assert_attached_timeline_rows(entries)
+    sep = await page(None, authorized=False)
+    assert sep.attached_run_status is None
+    assert_private_attached_rows(sep.entries)
     assert _publication_count(bridge) == 1
-
     changed: asyncio.Queue[UUID] = asyncio.Queue()
     evaluate.notify = changed.put_nowait
     stop = asyncio.Event()
@@ -635,13 +635,16 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
         assert await asyncio.wait_for(changed.get(), 3) == AGENT
         refreshed = await page(None, authorized=True, limit=5)
         assert "Independent change" in [
-            part.payload for entry in refreshed.entries for part in entry.native_items or ()
+            part.payload
+            for entry in refreshed.entries
+            if isinstance(entry, LiveTimelineEntry)
+            for part in entry.native_items or ()
         ]
         replacement = record.with_suffix(".new")
         _ = replacement.write_bytes(record.read_bytes())
         _ = replacement.replace(record)
         with pytest.raises(AttachedCursorStaleError):
-            _ = await page(first.next_attached, authorized=True)
+            _ = await page(first.next_cursor, authorized=True)
     finally:
         stop.set()
         evaluate.changed.set()

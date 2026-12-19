@@ -1,9 +1,9 @@
-exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.py", "context_breakdown.py", "delta_read_compat.py", "live_timeline.py", "runtime_locators.py", "timeline.py", "timeline_item.py", "transcript_timeline"]
+exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.py", "context_breakdown.py", "delta_read_compat.py", "live_cursor.py", "live_timeline.py", "runtime_locators.py", "timeline.py", "timeline_item.py", "transcript_timeline"]
 
 [uses]
 "checkpoint_serializer.py" = ["checkpoint_serde.py"]
-"live_timeline.py" = ["timeline_item.py"]
-"tests" = ["checkpoint_serde.py", "checkpoint_serializer.py", "runtime_locators.py", "timeline.py", "timeline_item.py"]
+"live_timeline.py" = ["live_cursor.py", "timeline_item.py"]
+"tests" = ["checkpoint_serde.py", "checkpoint_serializer.py", "live_cursor.py", "runtime_locators.py", "timeline.py", "timeline_item.py"]
 "timeline.py" = ["native_source.py", "timeline_item.py"]
 "timeline_item.py" = ["runtime_locators.py"]
 "transcript_timeline" = ["runtime_locators.py", "timeline_item.py"]
@@ -14,6 +14,7 @@ exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.
 "checkpoint_serializer.py" = "strict"
 "closing_request.py" = "strict"
 "context_breakdown.py" = "strict"
+"live_cursor.py" = "strict"
 "native_source.py" = "strict"
 "runtime_locators.py" = "strict"
 "timeline.py" = "strict"

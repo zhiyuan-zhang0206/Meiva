@@ -31,6 +31,10 @@ from services.agent_runner.agent_host.invocation.external.host_residents import 
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
     HostTurnInput,
@@ -43,7 +47,7 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
-    read_cli_turns,
+    read_cli_turns_page,
 )
 
 _STOPPED = "Background work that was still running stopped"
@@ -58,6 +62,12 @@ class _Wake:
     def wake(self, agent: UUID) -> None:
         assert agent == AGENT
         self.woken.set()
+
+
+def _timeline_page(writes: HostLocalWrites, limit: int):
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_timeline_facts(conn, AGENT, cursor=None, descending=False, limit=limit)
+        return timeline_entries(conn, facts, may_replay_work=False)
 
 
 @dataclass
@@ -89,7 +99,7 @@ class _Host:
         record = self.config.provider_home / "projects"
         while not any(text in path.read_text() for path in record.rglob("*.jsonl")):
             await asyncio.sleep(0.02)
-        (entry,) = (e for e in self.executor.read_page(AGENT, limit=64) if e.fact.content == text)
+        (entry,) = (e for e in _timeline_page(self.writes, 64) if e.fact.content == text)
         inbox_id = entry.fact.receipt.inbox_id
         _ = await asyncio.to_thread(self.executor.request_cancel, AGENT, inbox_id)
         return await running
@@ -106,7 +116,7 @@ class _Host:
         return [int(line.split()[2]) for line in self.launches()]
 
     def inbounds(self) -> list[tuple[str, str, str]]:
-        page = self.executor.read_page(AGENT, limit=64)
+        page = _timeline_page(self.writes, 64)
         return [(e.fact.receipt.principal.value, e.fact.kind, e.fact.content) for e in page]
 
     def release(self, name: str) -> None:
@@ -114,7 +124,7 @@ class _Host:
 
     def cli_turns(self) -> tuple[CliTurn, ...]:
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            return read_cli_turns(conn, low=0, high=MAX_SEQ)
+            return read_cli_turns_page(conn, cursor=None, descending=False, limit=MAX_SEQ)
 
     async def cli_turn(self, count: int = 1) -> CliTurn:
         """Waits until the timeline holds `count` turns the CLI ran by itself; the newest of them."""

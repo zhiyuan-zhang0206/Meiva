@@ -1,27 +1,18 @@
 import type { AgentUuid, BackendTimelineItem, HostQuote, PendingChatMessage } from "@/lib/contracts/types";
 import { agentSource } from "@/lib/format/inbound-source";
-import type { LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
+import type { LiveCliTurn, LiveInboxTurn, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
 
-// meiva:note
-// A turn the agent's CLI ran by itself shares the inbox id of the row it follows; its publication
-// names it. Entries are keyed and ordered by these, the CLI turn right after its row.
-function liveEntryKey(entry: LiveTurn): string {
-  if (entry.attached_id) return entry.attached_id;
-  return entry.entry_kind === "cli_turn" ? `pub:${entry.publication_id_decimal ?? ""}` : String(entry.inbox_id);
-}
-
-function compareLiveEntries(left: LiveTurn, right: LiveTurn): number {
-  const place = (entry: LiveTurn) => entry.entry_kind === "cli_turn" ? 1 : 0;
-  return left.inbox_id - right.inbox_id || place(left) - place(right) ||
-    Number(left.publication_id_decimal ?? 0) - Number(right.publication_id_decimal ?? 0);
-}
+import { isCliTurn, isInboxTurn } from "./timeline-keys";
 
 /** The entries of the loaded pages, oldest first, each once; the newest page's copy wins. */
 export function liveEntries(pages: readonly LiveTimelinePage[]): LiveTurn[] {
-  const entries = Array.from(new Map(pages.toReversed().flatMap((page) =>
-    page.entries.toReversed().map((entry) => [liveEntryKey(entry), entry] as const)
-  )).values());
-  return entries.some((entry) => entry.attached_id) ? entries : entries.sort(compareLiveEntries);
+  const entries = new Map<string, LiveTurn>();
+  for (const page of pages.toReversed()) {
+    for (const entry of page.entries.toReversed()) {
+      entries.set(entry.timeline_key, entry);
+    }
+  }
+  return Array.from(entries.values());
 }
 
 function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
@@ -63,11 +54,11 @@ export function currentTimelineItems(
   return [...prior, ...liveTimelineItems(entries, unavailable, agent)];
 }
 
-function pendingOperatorInput(entry: LiveTurn) {
-  return entry.status === "received" && entry.input_source === "operator";
+function pendingOperatorInput(entry: LiveTurn): entry is LiveInboxTurn {
+  return isInboxTurn(entry) && entry.status === "received" && entry.input_source === "operator";
 }
 
-function hostQuote(entry: LiveTurn, agent: AgentUuid): HostQuote | undefined {
+function hostQuote(entry: LiveInboxTurn, agent: AgentUuid): HostQuote | undefined {
   if (!entry.quote) return undefined;
   return {
     source_agent_id: agent, source_item_id: entry.quote.source_item_id,
@@ -76,7 +67,7 @@ function hostQuote(entry: LiveTurn, agent: AgentUuid): HostQuote | undefined {
   };
 }
 
-export function hostFiles(entry: Pick<LiveTurn, "attachments">, agent: AgentUuid) {
+export function hostFiles(entry: Pick<LiveInboxTurn, "attachments">, agent: AgentUuid) {
   return entry.attachments?.map(({ id, ...file }) => ({
     ...file, url: `host-attachment:${agent}:${id}`,
   }));
@@ -101,7 +92,7 @@ function parseIsoMs(iso: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function entryTimeMs(entry: LiveTurn): number | null {
+function entryTimeMs(entry: LiveInboxTurn): number | null {
   return parseIsoMs(entry.started_at ?? entry.input_created_at);
 }
 
@@ -109,16 +100,18 @@ function workTimeMs(item: LiveWorkItem): number | null {
   return parseIsoMs(item.started_at ?? item.created_at ?? item.ended_at);
 }
 
-// A turn the agent's CLI ran by itself has no inbox row of its own: its publication names it.
 function liveOrigin(agent: AgentUuid, entry: LiveTurn): string {
-  if (entry.attached_id && !entry.attached_id.startsWith("inbox:")) return `host-attached:${agent}:${entry.attached_id}`;
-  return entry.entry_kind === "cli_turn"
-    ? `host-live:${agent}:0:pub:${entry.publication_id_decimal ?? ""}`
-    : `host-live:${agent}:0:${entry.inbox_id}`;
+  if (entry.timeline_key.startsWith("inbox:")) {
+    return `host-live:${agent}:0:${entry.timeline_key.slice("inbox:".length)}`;
+  }
+  if (entry.timeline_key.startsWith("cli:")) {
+    return `host-live:${agent}:0:${entry.timeline_key}`;
+  }
+  return `host-attached:${agent}:${entry.timeline_key}`;
 }
 
 function makeInputItem(
-  entry: LiveTurn,
+  entry: LiveInboxTurn,
   agent: AgentUuid,
   hostWorkTurn: HostWorkTurnMeta | undefined,
 ): BackendTimelineItem {
@@ -145,7 +138,7 @@ function makeInputItem(
 }
 
 function makeWorkItem(
-  originEntry: LiveTurn,
+  originEntry: LiveInboxTurn,
   agent: AgentUuid,
   item: LiveWorkItem,
   hostWorkTurn: HostWorkTurnMeta | undefined,
@@ -167,8 +160,8 @@ function makeWorkItem(
 }
 
 function makeReplyItem(
-  replyEntry: LiveTurn | undefined,
-  unavailableEntry: LiveTurn | undefined,
+  replyEntry: LiveInboxTurn | undefined,
+  unavailableEntry: LiveInboxTurn | undefined,
   unavailable: string,
   agent: AgentUuid,
 ): BackendTimelineItem | null {
@@ -185,8 +178,7 @@ function makeReplyItem(
       source: null,
       inbound_id: replyEntry.linked_inbox_id ?? null,
       user_facing: true,
-      // The host admits a quote by the reply's inbox row; a CLI turn has none.
-      runtimeQuoteEligible: replyEntry.entry_kind !== "cli_turn",
+      runtimeQuoteEligible: true,
     };
   }
   if (unavailableEntry) {
@@ -206,14 +198,46 @@ function makeReplyItem(
   return null;
 }
 
+function renderCliEntry(entry: LiveCliTurn, unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
+  const origin = liveOrigin(agent, entry);
+  if (entry.reply !== null) {
+    return [{
+      item_id: `${origin}:1`,
+      reading_locator: `${origin}:1`,
+      kind: "agent_chat",
+      payload: entry.reply,
+      created_at: entry.reply_created_at,
+      show_timestamp: true,
+      source: null,
+      inbound_id: null,
+      user_facing: true,
+      runtimeQuoteEligible: false,
+    }];
+  }
+  if (entry.reply_unavailable === true) {
+    return [{
+      item_id: `${origin}:1`,
+      reading_locator: `${origin}:1`,
+      kind: "system_marker",
+      payload: `status:${unavailable}`,
+      created_at: null,
+      show_timestamp: false,
+      runtimeQuoteEligible: false,
+      source: "system",
+      inbound_id: null,
+    }];
+  }
+  return [];
+}
+
 interface CohortWorkStep {
-  readonly origin: LiveTurn;
+  readonly origin: LiveInboxTurn;
   readonly item: LiveWorkItem;
 }
 
 function interleaveSecondary(
   workItems: readonly CohortWorkStep[],
-  secondaryEntries: readonly LiveTurn[],
+  secondaryEntries: readonly LiveInboxTurn[],
   agent: AgentUuid,
   hostWorkTurn: HostWorkTurnMeta | undefined,
   pinFirstSecondary = false,
@@ -245,7 +269,7 @@ function interleaveSecondary(
   return result;
 }
 
-function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
+function renderSingleEntry(entry: LiveInboxTurn, unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
   const origin = liveOrigin(agent, entry);
   const hostWorkTurn: HostWorkTurnMeta = {
     id: origin,
@@ -260,7 +284,7 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
       inbound_id: null, runtimeQuoteEligible: false, hostWorkTurn,
     }));
   }
-  const displayOnly = entry.entry_kind === "display_to_user" || entry.entry_kind === "cli_turn" ||
+  const displayOnly = entry.entry_kind === "display_to_user" ||
     (entry.input === "" && entry.reply !== null && entry.input_source !== "operator");
   const input = displayOnly ? null : makeInputItem(entry, agent, hostWorkTurn);
   const settled = entry.status === "completed" && entry.reply !== null;
@@ -280,7 +304,7 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
   ];
 }
 
-function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
+function renderSteeredCohort(cohort: readonly LiveInboxTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
   const cohortRunning = cohort.some((entry) => entry.status === "running" && entry.reply === null);
   const replyEntry = cohort.findLast((entry) => entry.reply !== null);
   const unavailableEntry = replyEntry ? undefined : cohort.findLast((entry) => entry.reply_unavailable === true);
@@ -316,9 +340,9 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
   }
 
   interface Bucket {
-    readonly humanEntry: LiveTurn | null;
+    readonly humanEntry: LiveInboxTurn | null;
     readonly boundaryMs: number | null;
-    readonly secondaryEntries: LiveTurn[];
+    readonly secondaryEntries: LiveInboxTurn[];
     readonly workItems: CohortWorkStep[];
   }
   const buckets: Bucket[] = [];
@@ -414,11 +438,11 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
   return items;
 }
 
-function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
+function resolveCohortRoots(entries: readonly LiveInboxTurn[]): Map<number, number> {
   const roots = new Map<number, number>();
   let active: { id: number; running: boolean; endedMs: number | null } | undefined;
   for (const entry of entries) {
-    if (entry.attached_id || entry.entry_kind === "cli_turn") continue;
+    if (!entry.timeline_key.startsWith("inbox:")) continue;
     let rootId = entry.foreground_inbox_id ?? undefined;
     if (rootId === undefined) {
       const prev = active;
@@ -453,37 +477,46 @@ function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
 }
 
 function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
-  const visible = entries.filter((entry) => !pendingOperatorInput(entry));
-  const roots = resolveCohortRoots(visible);
+  const visible = entries.filter((entry): boolean => !pendingOperatorInput(entry));
+  const inboxEntries = visible.filter(isInboxTurn);
+  const roots = resolveCohortRoots(inboxEntries);
   const cohorts = new Map<string, LiveTurn[]>();
   for (const entry of visible) {
-    const key = entry.attached_id || entry.entry_kind === "cli_turn"
-      ? liveEntryKey(entry)
-      : `${roots.get(entry.inbox_id) ?? entry.inbox_id}`;
+    const key = isInboxTurn(entry) && entry.timeline_key.startsWith("inbox:")
+      ? `${roots.get(entry.inbox_id) ?? entry.inbox_id}`
+      : entry.timeline_key;
     const group = cohorts.get(key);
     if (group) group.push(entry);
     else cohorts.set(key, [entry]);
   }
   const items: BackendTimelineItem[] = [];
   for (const cohort of cohorts.values()) {
-    items.push(...(cohort.length === 1
-      ? renderSingleEntry(cohort[0], unavailable, agent)
-      : renderSteeredCohort(cohort, unavailable, agent)));
+    const [first] = cohort;
+    if (isCliTurn(first)) {
+      items.push(...renderCliEntry(first, unavailable, agent));
+      continue;
+    }
+    const inboxCohort = cohort.filter(isInboxTurn);
+    items.push(...(inboxCohort.length === 1
+      ? renderSingleEntry(inboxCohort[0], unavailable, agent)
+      : renderSteeredCohort(inboxCohort, unavailable, agent)));
   }
   return items;
 }
 
 export function latestEntrySuggestions(entries: readonly LiveTurn[]): readonly string[] | undefined {
-  const latest = entries.findLast((entry) => entry.status !== "received");
-  if (latest?.reply == null || !latest.suggestions?.length) return undefined;
+  const latest = entries.findLast((entry) => isCliTurn(entry) || entry.status !== "received");
+  if (!latest || isCliTurn(latest) || latest.reply == null || !latest.suggestions?.length) return undefined;
   return latest.suggestions;
 }
 
-export function currentLiveTurn(entries: readonly LiveTurn[]): LiveTurn | null {
-  const running = entries.filter((entry) => entry.status === "running");
+export function currentLiveTurn(entries: readonly LiveTurn[]): LiveInboxTurn | null {
+  const running = entries.filter(
+    (entry): entry is LiveInboxTurn => isInboxTurn(entry) && entry.status === "running",
+  );
   if (running.length === 0) return null;
   const roots = resolveCohortRoots(running);
-  const cohorts = new Map<number, LiveTurn[]>();
+  const cohorts = new Map<number, LiveInboxTurn[]>();
   for (const entry of running) {
     const root = roots.get(entry.inbox_id) ?? entry.inbox_id;
     const group = cohorts.get(root);

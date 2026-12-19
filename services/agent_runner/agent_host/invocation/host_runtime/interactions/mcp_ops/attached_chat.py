@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.agents.history.live_cursor import AttachedCursor
 from base.agents.history.live_timeline import PageAssembly
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.harness import record_file
@@ -45,36 +46,6 @@ _POLICY = ReplyPolicy(explicit_visibility=False, delivery_mode=None)
 
 class AttachedCursorStaleError(ValueError):
     """The record or binding that supplied the page has changed."""
-
-
-@dataclass(frozen=True, slots=True)
-class Position:
-    binding: str
-    signature: str
-    upper: int
-    native: int
-    inbox: int
-    publication: int
-
-    def encode(self) -> str:
-        return f"attached:{self.binding}:{self.signature}:{self.upper:x}:{self.native:x}:{self.inbox:x}:{self.publication:x}"
-
-    @classmethod
-    def decode(cls, value: str) -> "Position":
-        try:
-            tag, binding, signature, *fields = value.split(":")
-            upper, native, inbox, publication = (int(raw, 16) for raw in fields)
-            valid = (
-                tag == "attached"
-                and 0 <= native <= upper
-                and min(inbox, publication) >= 0
-                and (upper == 0 or bool(signature))
-            )
-        except ValueError as error:
-            raise AttachedCursorStaleError("Invalid attached Chat cursor") from error
-        if not valid:
-            raise AttachedCursorStaleError("Invalid attached Chat cursor")
-        return cls(binding, signature, upper, native, inbox, publication)
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +86,7 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str) -> Grou
     entry: dict[str, object] = {
         "inbox_id": idx,
         "inbox_id_decimal": str(idx),
-        "attached_id": f"inbox:{idx}",
+        "timeline_key": f"inbox:{idx}",
         "status": "completed" if acked else "received",
         "input": fact.content,
         "reply": None,
@@ -145,7 +116,7 @@ def _publications(conn: Connection, before: int, limit: int) -> list[Group]:
         entry: dict[str, object] = {
             "inbox_id": pub.id,
             "inbox_id_decimal": str(pub.id),
-            "attached_id": f"publication:{pub.id}",
+            "timeline_key": f"publication:{pub.id}",
             "status": "completed",
             "input": "",
             "reply": pub.content,
@@ -187,7 +158,7 @@ def _native_group(binding: ClientBinding, before: int) -> Group:
     entry: dict[str, object] = {
         "inbox_id": idx,
         "inbox_id_decimal": str(idx),
-        "attached_id": f"native:{binding.binding_id}:{opening.item.item_id}",
+        "timeline_key": f"native:{binding.binding_id}:{opening.item.item_id}",
         "entry_kind": "display_to_user",
         "input": "",
         "reply": None,
@@ -202,16 +173,16 @@ def _native_group(binding: ClientBinding, before: int) -> Group:
     return Group((entry,), ended, window.before or 0)
 
 
-def _initial(conn: Connection, binding: ClientBinding | None, *, native: bool) -> Position:
+def _initial(conn: Connection, binding: ClientBinding | None, *, native: bool) -> AttachedCursor:
     upper = (
         record_file("antigravity", binding.record_path).complete_end() if binding and native else 0
     )
     seen = object_of(conn.execute("SELECT COALESCE(MAX(id),0) FROM host_inbox").fetchone)
     match seen:
         case (int() as inbox,):
-            return Position(
+            return AttachedCursor(
                 binding.binding_id if binding else "record-free",
-                _signature(binding.record_path, upper) if binding and native else "",
+                _signature(binding.record_path, upper) if binding and native and upper > 0 else "",
                 upper,
                 upper,
                 inbox + 1,
@@ -250,43 +221,78 @@ def _inbox_page(
         yield _inbox_group(conn, fact, operator)
 
 
+def _load_native_head(
+    binding: ClientBinding | None,
+    native: int,
+    heads: dict[str, Group],
+    native_group: Callable[[ClientBinding, int], Group],
+) -> bool:
+    if native and binding is not None and "native" not in heads:
+        heads["native"] = native_group(binding, native)
+    return bool(heads)
+
+
+def _advance_heads(
+    source: str,
+    group: Group,
+    streams: dict[str, Iterator[Group]],
+    heads: dict[str, Group],
+    native: int,
+) -> int:
+    if source == "native":
+        return group.before
+    head = next(streams[source], None)
+    if head is not None:
+        heads[source] = head
+    return native
+
+
 def _page(
     conn: Connection,
     agent: UUID,
     binding: ClientBinding | None,
-    position: Position,
+    position: AttachedCursor,
     *,
     limit: int,
     operator: str,
+    native_group: Callable[[ClientBinding, int], Group] = _native_group,
 ) -> dict[str, object]:
     inbox = _inbox_page(conn, agent, position.inbox, limit, operator)
     publications = iter(_publications(conn, position.publication, limit + 1))
     streams = {"inbox": inbox, "publication": publications}
     heads = {name: row for name, it in streams.items() if (row := next(it, None)) is not None}
-    assembly: PageAssembly[dict[str, object], Position] = PageAssembly(512 * 1024)
+    assembly: PageAssembly[dict[str, object], AttachedCursor] = PageAssembly(512 * 1024)
     native = position.native
-    for _ in range(limit):
-        if native and binding is not None and "native" not in heads:
-            heads["native"] = _native_group(binding, native)
-        if not heads:
+    accepted = 0
+    while accepted < limit:
+        if not _load_native_head(binding, native, heads, native_group):
             break
         source = _choose(heads)
         group = heads.pop(source)
         updated = replace(position, **{source: group.before})
+        current = {
+            "native": position.native,
+            "inbox": position.inbox,
+            "publication": position.publication,
+        }[source]
+        if group.before >= current:
+            raise AttachedCursorStaleError("Attached Chat timeline did not advance")
+        if not group.entries:
+            position = updated
+            native = _advance_heads(source, group, streams, heads, native)
+            continue
         size = sum(len(str(entry).encode()) for entry in group.entries)
         if not assembly.append(group.entries, before=updated, size=size):
             heads[source] = group
             break
         position = updated
-        if source == "native":
-            native = group.before
-        elif (head := next(streams[source], None)) is not None:
-            heads[source] = head
+        accepted += 1
+        native = _advance_heads(source, group, streams, heads, native)
     more = bool(heads or native)
+    next_position = assembly.continuation(more=more)
     return {
         "entries": assembly.entries,
-        "next_before_id": None,
-        **({"next_attached": position.encode()} if more else {}),
+        "next_cursor": None if next_position is None else next_position.encode(),
     }
 
 
@@ -294,7 +300,7 @@ async def attached_chat_page(
     writes: HostLocalWrites,
     agent: UUID,
     *,
-    after: str | None,
+    before: str | None,
     limit: int,
     operator: str,
     authorize: HostScopeCheck | None,
@@ -305,12 +311,14 @@ async def attached_chat_page(
         with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (conn, _):
             binding = read_client_binding(conn)
             if binding is None and not record_free_home(conn):
-                if after is not None:
+                if before is not None:
                     raise AttachedCursorStaleError("Attached Chat binding changed")
                 return None
             native = binding is not None and authorize is not None and binding.record_path.is_file()
             position = (
-                _initial(conn, binding, native=native) if after is None else Position.decode(after)
+                _initial(conn, binding, native=native)
+                if before is None
+                else AttachedCursor.decode(before)
             )
             binding_id = binding.binding_id if binding else "record-free"
             if position.binding != binding_id or (
@@ -337,7 +345,7 @@ async def attached_chat_page(
     if result is None:
         return None
     page, binding_id = result
-    if after is None:
+    if before is None:
         page["server_now"] = clock().astimezone(UTC).isoformat()
         if authorize is not None and binding_id is not None:
             try:

@@ -50,6 +50,7 @@ class _Result(TypedDict):
 
 
 class _Entry(TypedDict):
+    timeline_key: str
     inbox_id: int
     cancel_requested: NotRequired[bool]
     input: str
@@ -64,7 +65,7 @@ class _Entry(TypedDict):
 
 class _Page(TypedDict):
     entries: list[_Entry]
-    next_after_id: int | None
+    next_cursor: str | None
 
 
 _PAGE = TypeAdapter(_Page)
@@ -72,7 +73,7 @@ _PAGE = TypeAdapter(_Page)
 
 class _BeforePage(TypedDict):
     entries: list[_Entry]
-    next_before_id: int | None
+    next_cursor: str | None
 
 
 _BEFORE_PAGE = TypeAdapter(_BeforePage)
@@ -277,16 +278,15 @@ async def _replay_and_continue(
     )
     assert changed.status_code == 409
     page = await web.get(f"{_AGENT_ROUTE}/timeline", params={"limit": 1})
+    first_cursor = f"seq1:{first_turn['inbox_id']}:0:0"
     assert _PAGE.validate_json(page.content) == {
         "entries": [first_turn],
-        "next_after_id": first_turn["inbox_id"],
+        "next_cursor": first_cursor,
     }
-    tail = await web.get(
-        f"{_AGENT_ROUTE}/timeline", params={"limit": 1, "after_id": first_turn["inbox_id"]}
-    )
+    tail = await web.get(f"{_AGENT_ROUTE}/timeline", params={"limit": 1, "after": first_cursor})
     assert _PAGE.validate_json(tail.content) == {
         "entries": [second_turn],
-        "next_after_id": None,
+        "next_cursor": None,
     }
     await _newest_first(web, first_turn, second_turn)
     return second_turn
@@ -295,18 +295,17 @@ async def _replay_and_continue(
 async def _newest_first(client: httpx.AsyncClient, first: _Entry, second: _Entry) -> None:
     url = f"{_AGENT_ROUTE}/timeline"
     recent = await client.get(url, params={"order": "desc", "limit": 1})
+    second_cursor = f"seq1:{second['inbox_id']}:0:0"
     assert _BEFORE_PAGE.validate_json(recent.content) == {
         "entries": [second],
-        "next_before_id": second["inbox_id"],
+        "next_cursor": second_cursor,
     }
-    older = await client.get(
-        url, params={"order": "desc", "limit": 1, "before_id": second["inbox_id"]}
-    )
-    assert _BEFORE_PAGE.validate_json(older.content) == {"entries": [first], "next_before_id": None}
+    older = await client.get(url, params={"order": "desc", "limit": 1, "before": second_cursor})
+    assert _BEFORE_PAGE.validate_json(older.content) == {"entries": [first], "next_cursor": None}
     for params in (
-        {"order": "desc", "after_id": 0},
-        {"order": "asc", "before_id": 2},
-        {"order": "desc", "before_id": 0},
+        {"order": "desc", "after": f"seq1:{first['inbox_id']}:0:0"},
+        {"order": "asc", "before": f"seq1:{second['inbox_id']}:0:0"},
+        {"order": "desc", "before": "not-a-cursor"},
     ):
         assert (await client.get(url, params=params)).status_code == 400
 
@@ -468,12 +467,16 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
             first = await _completed(web, receipt["inbox_id"], "reply 1: first CLI message")
             code, out, error = await operator_cli(home, "timeline", "42", "--limit", "1")
             assert (code, error) == (0, "")
-            assert _PAGE.validate_json(out) == {"entries": [first], "next_after_id": None}
+            assert _PAGE.validate_json(out) == {"entries": [first], "next_cursor": None}
             code, out, error = await operator_cli(
-                home, "timeline", str(AGENT), "--after-id", str(first["inbox_id"])
+                home,
+                "timeline",
+                str(AGENT),
+                "--after",
+                f"seq1:{first['inbox_id']}:0:0",
             )
             assert (code, error) == (0, "")
-            assert _PAGE.validate_json(out) == {"entries": [], "next_after_id": None}
+            assert _PAGE.validate_json(out) == {"entries": [], "next_cursor": None}
 
     code, out, error = await operator_cli(home, "ls")
     assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")

@@ -26,6 +26,10 @@ from services.agent_runner.agent_host.invocation.external.host_writer_fence impo
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_settle import settle_unresolved
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_HANDOFF_KIND,
     HostTurnContractError,
@@ -43,6 +47,18 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import HostH
 class _Wake:
     def wake(self, agent: UUID) -> None:
         assert agent == AGENT
+
+
+def _timeline_page(turns: HostTurnExecutor, *, limit: int, descending: bool = False):
+    with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_timeline_facts(
+            conn,
+            AGENT,
+            cursor=None,
+            descending=descending,
+            limit=limit,
+        )
+        return timeline_entries(conn, facts, may_replay_work=False)
 
 
 def _now() -> datetime:
@@ -386,11 +402,8 @@ async def test_handoff_delivery_is_recorded_during_live_settlement(
     )
     assert await turns.run_next(AGENT) is not None
     assert prompts == ["Letter for the successor", None]
-    assert (
-        turns.read_page(AGENT, before_id=None, descending=True, limit=3)[0].fact.receipt.inbox_id
-        == handoff
-    )
-    assert [entry.fact.receipt.inbox_id for entry in turns.read_page(AGENT, limit=4)] == [
+    assert _timeline_page(turns, descending=True, limit=3)[0].fact.receipt.inbox_id == handoff
+    assert [entry.fact.receipt.inbox_id for entry in _timeline_page(turns, limit=4)] == [
         first,
         next_input,
         handoff,

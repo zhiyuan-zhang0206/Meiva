@@ -344,6 +344,8 @@ export interface components {
             alias?: string | null;
         };
         LiveCliTurn: {
+            timeline_key: string;
+            entry_kind: "cli_turn";
             publication_id: number;
             publication_id_decimal: string;
             result: {
@@ -483,6 +485,7 @@ export interface components {
             unavailable_nodes: string[];
         };
         LiveTimelineEntry: {
+            timeline_key: string;
             inbox_id: number;
             inbox_id_decimal: string;
             status: "received" | "running" | "completed" | "failed" | "reconciliation_required";
@@ -512,19 +515,15 @@ export interface components {
             started_at?: string | null;
             ended_at?: string | null;
             work_items?: components["schemas"]["LiveWorkItem"][] | null;
-            cli_turns?: components["schemas"]["LiveCliTurn"][] | null;
-            attached_id?: string | null;
             native_items?: components["schemas"]["TimelineItem"][] | null;
             linked_inbox_id?: number | null;
             display_id?: number | null;
             suggestions?: string[] | null;
         };
         LiveTimelinePage: {
-            entries: components["schemas"]["LiveTimelineEntry"][];
-            next_before_id: number | null;
-            next_attached?: string | null;
+            entries: (components["schemas"]["LiveTimelineEntry"] | components["schemas"]["LiveCliTurn"])[];
+            next_cursor: string | null;
             attached_run_status?: ("running" | "idle" | "unavailable") | null;
-            leading_cli_turns?: components["schemas"]["LiveCliTurn"][] | null;
             server_now?: string | null;
             prior_messages?: components["schemas"]["LivePriorMessage"][] | null;
             next_before_prior_id?: string | null;

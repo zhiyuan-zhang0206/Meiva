@@ -12,6 +12,7 @@ from uuid import UUID, uuid5
 
 import pytest
 
+from base.agents.history.live_cursor import TimelineKey
 from base.agents.inbox.host_write import InboundRequest, NotHomeError, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
@@ -30,7 +31,11 @@ from services.agent_runner.agent_host.invocation.external.host_harness import Ho
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    has_published_reply,
+    read_timeline_facts,
+    timeline_entries,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_HANDOFF_KIND,
     ExternalHarnessHandoff,
@@ -43,12 +48,36 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
-from services.agent_runner.agent_host.invocation.settlement.cli_turns import read_cli_turns
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
+    read_cli_turns_page,
+)
 
 
 class _Wake:
     def wake(self, agent: UUID) -> None:
         assert agent == AGENT
+
+
+def _timeline_page(
+    turns: HostTurnExecutor,
+    *,
+    after_id: int = 0,
+    limit: int,
+    replay_work: bool = False,
+):
+    with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_timeline_facts(
+            conn,
+            AGENT,
+            cursor=TimelineKey.inbox(after_id) if after_id else None,
+            descending=False,
+            limit=limit,
+        )
+        return timeline_entries(
+            conn,
+            facts,
+            may_replay_work=replay_work and turns.resolve_work_steps is not None,
+        )
 
 
 def _activate(home: Path) -> HostLocalWrites:
@@ -198,7 +227,7 @@ def _assert_unsealed_turn(
     assert record.status is HostTurnStatus.FAILED
     assert record.failure_reason is HostTurnFailure.INTERRUPTED
     assert record.result is None and record.publication_id is None
-    (entry,) = turns.read_page(AGENT, after_id=inbox_id - 1, limit=1)
+    (entry,) = _timeline_page(turns, after_id=inbox_id - 1, limit=1)
     assert entry.turn == record and entry.timing is not None and entry.timing[1] is not None
 
 
@@ -227,8 +256,8 @@ async def test_antigravity_first_unsealed_stop_settles_interrupted(tmp_path: Pat
 async def _assert_replayed_work(
     executor: HostTurnExecutor, record: HostTurnRecord, reply: str | None, *, hidden: bool
 ) -> None:
-    (entry,) = executor.read_page(
-        AGENT,
+    (entry,) = _timeline_page(
+        executor,
         after_id=record.inbox_id - 1,
         limit=1,
         replay_work=True,
@@ -263,15 +292,15 @@ async def test_legacy_antigravity_timestamp_requires_a_bound_input(tmp_path: Pat
     sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
     request = InboundRequest(AGENT, sender, OperationKey("legacy"), "chat", "fixture input")
     receipt = writes.accept(request).receipt
-    (new,) = executor.read_page(AGENT, limit=1)
+    (new,) = _timeline_page(executor, limit=1)
     assert new.received_at is not None and datetime.fromisoformat(new.received_at).tzinfo == UTC
     replay = writes.accept(request)
     assert not replay.inserted and replay.receipt == receipt
-    assert executor.read_page(AGENT, limit=1) == (new,)
+    assert _timeline_page(executor, limit=1) == (new,)
 
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute("DROP TABLE host_inbox_received")
-    (legacy,) = executor.read_page(AGENT, limit=1)
+    (legacy,) = _timeline_page(executor, limit=1)
     assert legacy.received_at is None and legacy.fact.receipt == receipt
     assert not writes.accept(request).inserted
     async with adapter.resident_scope():
@@ -473,7 +502,7 @@ async def _assert_reopened_session(
     assert await reopened.read_reply(AGENT, previous) == "old answer"
     reply = await reopened.read_reply(AGENT, resumed.result)
     assert reply.startswith("reply 2: ") and reply.endswith("\n\nafter restart\n</system_note>")
-    (legacy,) = new_executor.read_page(AGENT, limit=1)
+    (legacy,) = _timeline_page(new_executor, limit=1)
     assert legacy.turn is not None and legacy.received_at is None
     assert legacy.reply_created_at is not None
     assert datetime.fromisoformat(legacy.reply_created_at).utcoffset() == UTC.utcoffset(None)
@@ -653,10 +682,10 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
         after = await observed.get()
     assert after == first.inbox_id
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        (turn,) = read_cli_turns(conn, low=0, high=MAX_SEQ)
+        (turn,) = read_cli_turns_page(conn, cursor=None, descending=False, limit=MAX_SEQ)
     assert turn.after_inbox_id == first.inbox_id
     assert await adapter.read_reply(AGENT, turn.result) == "detached fixture reply"
-    assert executor.read_page(AGENT, after_id=0, limit=5)[-1].turn == first, "no inbox row"
+    assert _timeline_page(executor, after_id=0, limit=5)[-1].turn == first, "no inbox row"
 
 
 @pytest.mark.parametrize("reopen", [False, True])

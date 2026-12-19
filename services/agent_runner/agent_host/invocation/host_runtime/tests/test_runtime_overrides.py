@@ -579,10 +579,11 @@ async def test_quota_warning_at_crossing_reaches_a_running_turn(
         warning = await _await_quota_warning(client, agent)
         assert warning.status == "received"
         history = await _read_quota_timeline(client, agent)
-        assert [row.input for row in history.entries if row.status == "running"] == [
+        entries = _inbox_entries(history)
+        assert [row.input for row in entries if row.status == "running"] == [
             "fixture interruptible wait"
         ]
-        assert len(history.entries) == 2
+        assert len(entries) == 2
 
 
 @pytest.mark.parametrize("when", ["at_start", "after_reset", "exhausted"])
@@ -597,7 +598,7 @@ async def test_quota_warning_waits_for_a_claim_before_reset(
         history = await _read_quota_timeline(client, agent)
         assert all(
             row.input == "Previous window warning" and row.status == "received"
-            for row in history.entries
+            for row in _inbox_entries(history)
         )
 
         await _send_quota_chat(client, agent, "first real turn")
@@ -605,7 +606,7 @@ async def test_quota_warning_waits_for_a_claim_before_reset(
         await _send_quota_chat(client, agent, "next real turn")
         second = await _await_quota_entry(client, agent, "next real turn", "completed")
         history = await _read_quota_timeline(client, agent)
-        warnings = [row for row in history.entries if row.kind == "quota_warning"]
+        warnings = [row for row in _inbox_entries(history) if row.kind == "quota_warning"]
         if when == "at_start":
             assert len(warnings) == 1 and warnings[0].status == "received"
             assert first.reply is not None and "has used 91%" in first.reply
@@ -633,7 +634,7 @@ async def _await_quota_entry(
 ) -> LiveTimelineEntry:
     for _ in range(160):
         history = await _read_quota_timeline(client, agent)
-        for item in history.entries:
+        for item in _inbox_entries(history):
             if item.input == text and item.status == status:
                 return item
         await asyncio.sleep(0.05)
@@ -655,10 +656,14 @@ async def _read_quota_timeline(client: httpx.AsyncClient, agent: str) -> LiveTim
     return LiveTimelinePage.model_validate_json(response.content)
 
 
+def _inbox_entries(page: LiveTimelinePage) -> list[LiveTimelineEntry]:
+    return [entry for entry in page.entries if isinstance(entry, LiveTimelineEntry)]
+
+
 async def _await_quota_warning(client: httpx.AsyncClient, agent: str) -> LiveTimelineEntry:
     for _ in range(240):
         history = await _read_quota_timeline(client, agent)
-        for item in history.entries:
+        for item in _inbox_entries(history):
             if item.kind == "quota_warning" and "has used 91%" in item.input:
                 return item
         await asyncio.sleep(0.05)
@@ -667,13 +672,10 @@ async def _await_quota_warning(client: httpx.AsyncClient, agent: str) -> LiveTim
 
 async def _assert_single_switch(client: httpx.AsyncClient, agent: str) -> None:
     history = await _read_quota_timeline(client, agent)
-    assert all(row.status == "received" for row in history.entries)
+    entries = _inbox_entries(history)
+    assert all(row.status == "received" for row in entries)
     assert (
-        sum(
-            "Harness switched from claude_code to antigravity" in row.input
-            for row in history.entries
-        )
-        == 1
+        sum("Harness switched from claude_code to antigravity" in row.input for row in entries) == 1
     )
 
 

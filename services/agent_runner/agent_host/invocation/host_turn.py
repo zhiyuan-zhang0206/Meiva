@@ -13,7 +13,6 @@ from uuid import UUID
 from loguru import logger
 
 from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
-from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.lm.harness import HarnessQuotaExhaustedError
@@ -23,9 +22,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     require_managed,
 )
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
-from services.agent_runner.agent_host.invocation.host_turn_claims import (
-    INBOX_PAGE_SIZE as _INBOX_PAGE_SIZE,
-)
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     claim_input,
     foreground_claim,
@@ -46,9 +42,6 @@ from services.agent_runner.agent_host.invocation.host_turn_facts import (
     start_turn_timing,
 )
 from services.agent_runner.agent_host.invocation.host_turn_store import (
-    HostTimelineEntry as HostTimelineEntry,
-)
-from services.agent_runner.agent_host.invocation.host_turn_store import (
     accept_steered_turn,
     ensure_turn_schema,
     finish_steered_group,
@@ -65,10 +58,8 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     set_running,
     steered_foreground,
     steered_turns,
-    timeline_entries,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_HANDOFF_DELIVERED_KIND,
     QUOTA_RETRY_KIND,
     HostAgyStopWithoutProjectionError,
     HostChatSteering,
@@ -532,43 +523,6 @@ class HostTurnExecutor:
         reply = await self._reply(agent, record)
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
             return reply or None
-
-    def read_page(
-        self,
-        agent: UUID,
-        *,
-        after_id: int = 0,
-        limit: int,
-        before_id: int | None = None,
-        descending: bool = False,
-        authorize: HostScopeCheck | None = None,
-        replay_work: bool = False,
-    ) -> tuple[HostTimelineEntry, ...]:
-        if (
-            type(after_id) is not int
-            or not 0 <= after_id <= MAX_SEQ
-            or type(limit) is not int
-            or not 0 < limit <= _INBOX_PAGE_SIZE
-        ):
-            raise ValueError("invalid host turn page")
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            _,
-        ):
-            facts = read_inbound_facts(
-                conn,
-                agent,
-                after_id=after_id,
-                limit=limit,
-                before_id=before_id,
-                descending=descending,
-                exclude_kind=HARNESS_HANDOFF_DELIVERED_KIND,
-            )
-            return timeline_entries(
-                conn,
-                facts,
-                may_replay_work=replay_work and self.resolve_work_steps is not None,
-            )
 
     async def replay_input_timestamp(
         self, agent: UUID, turn: HostTurnRecord, *, authorize: HostScopeCheck | None = None

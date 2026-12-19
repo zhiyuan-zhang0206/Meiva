@@ -23,6 +23,10 @@ from services.agent_runner.agent_host.invocation.external.host_residents import 
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    read_timeline_facts,
+    timeline_entries,
+)
 from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
@@ -132,7 +136,9 @@ class _Codex:
         return path
 
     def inbounds(self) -> list[tuple[str, str]]:
-        page = self.executor.read_page(AGENT, limit=64)
+        with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            facts = read_timeline_facts(conn, AGENT, cursor=None, descending=False, limit=64)
+            page = timeline_entries(conn, facts, may_replay_work=False)
         return [(e.fact.receipt.principal.value, e.fact.content) for e in page]
 
 

@@ -16,7 +16,13 @@ def test_explicit_connection_wins(tmp_path: Path) -> None:
 
 
 def test_environment_connection_is_used(tmp_path: Path) -> None:
-    argv = ["agents", "timeline", "0190a000-0000-7bfc-84bd-d69b4186f240", "--after-id", "2"]
+    argv = [
+        "agents",
+        "timeline",
+        "0190a000-0000-7000-8000-00000000f00d",
+        "--after",
+        "seq1:2:0:0",
+    ]
     selected = node_connection(
         argv, {"MEIVA_NODE_CLIENT_CONFIG": "~/node.json"}, user_home=tmp_path
     )
@@ -24,7 +30,7 @@ def test_environment_connection_is_used(tmp_path: Path) -> None:
     args = parse_args(selected[0], node_token_file=selected[1])
     assert args.node_config == tmp_path / "node.json"
     assert args.agent_id == UUID(argv[2])
-    assert args.after_id == 2
+    assert args.after == "seq1:2:0:0"
 
 
 @pytest.mark.parametrize(

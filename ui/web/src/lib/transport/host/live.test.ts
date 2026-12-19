@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HttpTransport } from "../transport";
 import { createHostApi } from "./api";
 import { isAgentStepsSnapshot } from "./live-steps-wire";
-import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
+import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveInboxTurn, type LiveTurn } from "./live-wire";
 
 const readLiveRoster = (value: unknown) => readLiveRosterResult(value, ignore).agents;
 const ignore = () => undefined;
@@ -13,8 +13,8 @@ const live: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-00000045a121", alias: "42",
   node: "node-x", harness: "claude_code", capabilities: { submit: true, stop: true },
 };
-const turn: LiveTurn = {
-  inbox_id: 37, inbox_id_decimal: "37",
+const turn: LiveInboxTurn = {
+  timeline_key: "inbox:37", inbox_id: 37, inbox_id_decimal: "37",
   status: "running", input: "Fixture", reply: null, cancel_requested: false,
 };
 const signalled = new AbortController().signal;
@@ -217,7 +217,7 @@ describe("live Chat transport", () => {
 
   it("validates rich Host work and accepts more than 64 items", () => {
     const item = { item_id: "call", kind: "agent_code", source: "Read", payload: "/path" };
-    const page = { entries: [turn], next_before_id: null };
+    const page = { entries: [turn], next_cursor: null };
     const work_items = Array.from({ length: 70 }, (_, index) => ({ ...item, item_id: `call-${index}` }));
     const workPage = { ...page, entries: [{ ...turn, work_items }] };
     expect(readLiveTimeline(page, null, ignore)).toEqual(page);
@@ -240,7 +240,7 @@ describe("live Chat transport", () => {
       {}, { input_created_at: null, reply_created_at: null },
       { input_created_at: "2026-12-14T03:10:01.123456+00:00", reply_created_at: "2026-12-14T03:11:02Z" },
     ]) {
-      const page = { entries: [{ ...turn, ...fields }], next_before_id: null };
+      const page = { entries: [{ ...turn, ...fields }], next_cursor: null };
       expect(readLiveTimeline(page, null, ignore)).toEqual(page);
     }
     for (const fields of [
@@ -248,7 +248,7 @@ describe("live Chat transport", () => {
       { reply_created_at: "2026-12-14T03:11:02-08:00" },
       { reply_created_at: 123 },
     ]) {
-      const page = { entries: [{ ...turn, ...fields }], next_before_id: null };
+      const page = { entries: [{ ...turn, ...fields }], next_cursor: null };
       const report = vi.fn();
       expect(readLiveTimeline(page, null, report).entries).toEqual([]);
       expect(report).toHaveBeenCalledOnce();
@@ -266,11 +266,11 @@ describe("live Chat transport", () => {
         }));
       }
       if (path === `${base}/turns/37/cancel`) return Promise.resolve(Response.json({ ...turn, agent: live.agent, cancel_requested: true }));
-      return Promise.resolve(Response.json({ entries: [turn], next_before_id: 37 }));
+      return Promise.resolve(Response.json({ entries: [turn], next_cursor: "seq1:37:0:0" }));
     });
     const [row] = await client.roster(signalled);
-    expect(await client.timeline(row.agent, null, signalled)).toEqual({ entries: [turn], next_before_id: 37 });
-    await expect(client.timeline(row.agent, 37, signalled)).rejects.toThrow("timeline cursor");
+    expect(await client.timeline(row.agent, null, signalled)).toEqual({ entries: [turn], next_cursor: "seq1:37:0:0" });
+    await expect(client.timeline(row.agent, "seq1:37:0:0", signalled)).rejects.toThrow("timeline cursor");
     await client.prepareSubmit(row)("node-send-v2:once", "Hello");
     expect(await client.stop(row, turn)).toEqual({ status: "running", cancel_requested: true });
     expect(fetch.mock.calls.map(([path, request]) => [
@@ -278,7 +278,7 @@ describe("live Chat transport", () => {
     ])).toEqual([
       [rosterPath, "GET", undefined, "same-origin", nodeBrowserOrigin()],
       [`${base}/timeline?order=desc&limit=32`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
-      [`${base}/timeline?order=desc&limit=32&before_id=37`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
+      [`${base}/timeline?order=desc&limit=32&before=seq1%3A37%3A0%3A0`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
       [`${base}/inbox`, "POST", '{"operation_key":"node-send-v2:once","content":"Hello"}', "same-origin", nodeBrowserOrigin()],
       [`${base}/turns/37/cancel`, "POST", '{}', "same-origin", nodeBrowserOrigin()],
     ]);
@@ -362,12 +362,12 @@ describe("live Chat transport", () => {
       { id: "b".repeat(64), role: "assistant", content: "An earlier answer", created_at: "2026-01-15T08:00:00.010001Z" },
     ];
     const { client } = await connected((path) => Promise.resolve(Response.json(
-      path === rosterPath ? { agents: [live] } : { entries: [], next_before_id: null, prior_messages: prior },
+      path === rosterPath ? { agents: [live] } : { entries: [], next_cursor: null, prior_messages: prior },
     )));
     await client.roster(signalled);
-    expect(await client.timeline(live.agent, null, signalled)).toEqual({ entries: [], next_before_id: null, prior_messages: prior });
-    expect(readLiveTimeline({ entries: [turn], next_before_id: null, prior_messages: prior }, null, ignore).prior_messages).toEqual(prior);
-    expect(() => readLiveTimeline({ entries: [turn], next_before_id: turn.inbox_id, prior_messages: prior }, null, ignore)).toThrow("Invalid prior Chat");
+    expect(await client.timeline(live.agent, null, signalled)).toEqual({ entries: [], next_cursor: null, prior_messages: prior });
+    expect(readLiveTimeline({ entries: [turn], next_cursor: null, prior_messages: prior }, null, ignore).prior_messages).toEqual(prior);
+    expect(() => readLiveTimeline({ entries: [turn], next_cursor: "seq1:37:0:0", prior_messages: prior }, null, ignore)).toThrow("Invalid prior Chat");
     for (const bad of [
       [prior[1], prior[0]],
       [prior[0], prior[0]],
@@ -375,17 +375,17 @@ describe("live Chat transport", () => {
       [{ ...prior[0], id: "not-a-message-id" }],
       [{ ...prior[0], created_at: "2026-01-15T08:00:00" }],
     ]) {
-      expect(() => readLiveTimeline({ entries: [], next_before_id: null, prior_messages: bad }, null, ignore)).toThrow("Invalid prior Chat");
+      expect(() => readLiveTimeline({ entries: [], next_cursor: null, prior_messages: bad }, null, ignore)).toThrow("Invalid prior Chat");
     }
   });
 
   it("refuses history cursor loops and prior-only responses with live entries", () => {
     const message = { id: "a".repeat(64), role: "assistant", content: "Older", created_at: "2026-01-15T08:00:00Z" };
-    const page = { entries: [], next_before_id: null, prior_messages: [message], next_before_prior_id: "older:2" };
+    const page = { entries: [], next_cursor: null, prior_messages: [message], next_before_prior_id: "older:2" };
     expect(readEarlierChatTimeline(page, "older:1", ignore)).toEqual(page);
     expect(() => readEarlierChatTimeline(page, "older:2", ignore)).toThrow("Invalid earlier Chat page");
     expect(() => readEarlierChatTimeline({ ...page, entries: [turn] }, "older:1", ignore)).toThrow("Invalid earlier Chat page");
-    expect(() => readLiveTimeline({ ...page, entries: [turn], next_before_id: turn.inbox_id }, null, ignore)).toThrow();
+    expect(() => readLiveTimeline({ ...page, entries: [turn], next_cursor: "seq1:37:0:0" }, null, ignore)).toThrow();
     expect(() => readEarlierChatTimeline({ ...page, next_before_prior_id: "latest" }, "older:1", ignore)).toThrow("Invalid earlier Chat cursor");
   });
 
@@ -396,9 +396,9 @@ describe("live Chat transport", () => {
       content: "a".repeat(512),
       created_at: "2026-01-15T08:00:00Z",
     }));
-    const result = readLiveTimeline({ entries: [], next_before_id: null, prior_messages }, null, ignore);
+    const result = readLiveTimeline({ entries: [], next_cursor: null, prior_messages }, null, ignore);
     expect(result.prior_messages).toHaveLength(4096);
-    expect(result.next_before_id).toBeNull();
+    expect(result.next_cursor).toBeNull();
   });
 
   it("reads only the two fixed documents and discards replies from a moved placement", async () => {
@@ -506,7 +506,7 @@ describe("live Chat transport", () => {
       [[{ ...turn, inbox_id: 9007199254740992, inbox_id_decimal: "9007199254740993" }], []],
     ] as const) {
       const { client } = await connected((path) => Promise.resolve(Response.json(path === rosterPath
-        ? { agents: [live] } : { entries, next_before_id: null })));
+        ? { agents: [live] } : { entries, next_cursor: null })));
       await client.roster(signalled);
       expect((await client.timeline(live.agent, null, signalled)).entries).toEqual(kept);
     }
@@ -602,6 +602,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     },
   };
   const displayEntry: LiveTurn = {
+    timeline_key: "inbox:50",
     inbox_id: 50,
     inbox_id_decimal: "50",
     status: "completed",
@@ -617,7 +618,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   const base = `/api/agents/${external.agent}`;
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [external] }));
-    if (path.startsWith(`${base}/timeline`)) return Promise.resolve(Response.json({ entries: [displayEntry], next_before_id: null }));
+    if (path.startsWith(`${base}/timeline`)) return Promise.resolve(Response.json({ entries: [displayEntry], next_cursor: null }));
     if (path === `${base}/view`) {
       return Promise.resolve(Response.json({
         agent: external.agent,

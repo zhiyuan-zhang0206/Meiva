@@ -4,17 +4,21 @@ import { messageCardConfig } from "@/components/timeline/card";
 import { inboundKind } from "@/components/timeline/model/runs";
 import { groupTimelineSegments } from "@/components/timeline/model/segments";
 
-import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
+import type { LiveCliTurn, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 
 import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, liveEntries, livePendingMessages } from "./timeline";
 
 const agent = "0190a000-0000-7000-8000-000000000001";
+
+function inboxFields(id: number): { timeline_key: string; inbox_id: number; inbox_id_decimal: string } {
+  return { timeline_key: `inbox:${id}`, inbox_id: id, inbox_id_decimal: String(id) };
+}
 const prior = [
   { id: "a".repeat(64), role: "user", content: "Earlier question", created_at: "2026-02-02T12:00:00Z" },
   { id: "b".repeat(64), role: "assistant", content: "Earlier answer", created_at: "2026-02-02T12:00:01Z" },
 ] as const;
 const fresh: LiveTurn = {
-  inbox_id: 1,
+  ...inboxFields(1),
   input_source: "operator",
   input: "New question",
   reply: "New answer",
@@ -22,7 +26,7 @@ const fresh: LiveTurn = {
 };
 
 it("renders the prior block even when there are no live turns", () => {
-  const items = currentTimelineItems([{ entries: [], next_before_id: null, prior_messages: prior }], [], "Unavailable", agent);
+  const items = currentTimelineItems([{ entries: [], next_cursor: null, prior_messages: prior }], [], "Unavailable", agent);
   expect(items.map(({ kind, source, payload, created_at, inbound_id }) => ({ kind, source, payload, created_at, inbound_id }))).toEqual([
     { kind: "inbound_chat", source: "user", payload: "Earlier question", created_at: prior[0].created_at, inbound_id: null },
     { kind: "agent_chat", source: null, payload: "Earlier answer", created_at: prior[1].created_at, inbound_id: null },
@@ -31,12 +35,12 @@ it("renders the prior block even when there are no live turns", () => {
 
 it("joins the terminal block before live turns, preserving one stable item per message across re-reads", () => {
   const latest: LiveTimelinePage = {
-    entries: [{ ...fresh, inbox_id: 2 }],
-    next_before_id: 2,
+    entries: [{ ...fresh, ...inboxFields(2) }],
+    next_cursor: "seq1:2:0:0",
   };
   const terminal: LiveTimelinePage = {
     entries: [fresh],
-    next_before_id: null,
+    next_cursor: null,
     prior_messages: prior,
   };
   const turns = [fresh, ...latest.entries];
@@ -78,7 +82,7 @@ it("keeps real Host work between the prompt and reply with stable IDs and quotes
 it("marks public MEIVA_DISPLAY_TO_USER work replies as quote-eligible in settled steered cohorts", () => {
   const first: LiveTurn = {
     ...fresh,
-    inbox_id: 10,
+    ...inboxFields(10),
     reply: null,
     work_items: [
       { item_id: "pub-1", kind: "agent_chat", payload: "First public reply", user_facing: true },
@@ -87,7 +91,7 @@ it("marks public MEIVA_DISPLAY_TO_USER work replies as quote-eligible in settled
   };
   const second: LiveTurn = {
     ...fresh,
-    inbox_id: 11,
+    ...inboxFields(11),
     foreground_inbox_id: 10,
     input: "Steer follow-up",
     reply: "Second public reply",
@@ -109,8 +113,8 @@ it("keeps input and publication times independent of missing messages and Host w
   const replyTime = "2026-12-14T03:11:02+00:00";
   const items = currentTimelineItems(undefined, [
     { ...fresh, input_created_at: inputTime, reply_created_at: replyTime, work_items: [{ item_id: "call", kind: "agent_code", payload: "Read" }] },
-    { ...fresh, inbox_id: 2, input_created_at: null, reply: null, reply_unavailable: true },
-    { ...fresh, inbox_id: 3, input_created_at: inputTime, reply_created_at: null },
+    { ...fresh, ...inboxFields(2), input_created_at: null, reply: null, reply_unavailable: true },
+    { ...fresh, ...inboxFields(3), input_created_at: inputTime, reply_created_at: null },
   ], "Unavailable", agent);
   expect(items.map(({ kind, created_at, show_timestamp }) => [kind, created_at, show_timestamp])).toEqual([
     ["inbound_chat", inputTime, true],
@@ -126,7 +130,7 @@ it("keeps input and publication times independent of missing messages and Host w
 it("moves only unclaimed operator input into the pending queue and keeps its inbox identity", () => {
   const browserSendId = "web-send:0190a000-0000-47b9-81d8-9c2dc7b05bf6";
   const operator = { ...fresh, status: "received", reply: null, browser_send_id: browserSendId } as const;
-  const other = { ...operator, inbox_id: 2, input_source: "other" } as const;
+  const other = { ...operator, ...inboxFields(2), input_source: "other" } as const;
   const claimed = { ...operator, status: "running" } as const;
   expect(livePendingMessages([operator, other], agent)).toEqual([
     expect.objectContaining({
@@ -164,20 +168,20 @@ it("folds consecutive Host wakeups and hidden replies through the last queued in
   const later = "2026-12-14T02:02:00Z";
   const stopped = "2026-12-14T02:03:00Z";
   const wake: LiveTurn = {
-    ...fresh, inbox_id: 2, input_source: "other", input_origin: sender,
+    ...fresh, ...inboxFields(2), input_source: "other", input_origin: sender,
     reply: null, started_at: start, ended_at: "2026-12-14T02:01:00Z",
     input_sender_label: "Gateway Sessions", input_sender_alias: "9934",
     work_items: [{ item_id: "hidden", kind: "agent_chat", payload: "Internal reply", user_facing: false }],
   };
   const running: LiveTurn = {
-    ...wake, inbox_id: 4, status: "running", started_at: later, ended_at: undefined, work_items: [],
+    ...wake, ...inboxFields(4), status: "running", started_at: later, ended_at: undefined, work_items: [],
   };
   const entries: LiveTurn[] = [
     fresh,
     wake,
-    { ...wake, inbox_id: 3, input_origin: "schedule" },
+    { ...wake, ...inboxFields(3), input_origin: "schedule" },
     running,
-    { ...running, inbox_id: 5, status: "received", started_at: undefined, input_created_at: "2026-12-14T02:05:00Z" },
+    { ...running, ...inboxFields(5), status: "received", started_at: undefined, input_created_at: "2026-12-14T02:05:00Z" },
   ];
   const items = currentTimelineItems(undefined, entries, "", agent);
   const groups = groupTimelineSegments(items);
@@ -200,7 +204,7 @@ it("folds consecutive Host wakeups and hidden replies through the last queued in
 
 it("preserves pre-steer and post-steer public replies in settled steered cohorts without duplicating tail", () => {
   const root: LiveTurn = {
-    inbox_id: 10,
+    ...inboxFields(10),
     input_source: "operator",
     input: "Root question",
     input_created_at: "2026-12-15T00:00:00Z",
@@ -226,7 +230,7 @@ it("preserves pre-steer and post-steer public replies in settled steered cohorts
     ],
   };
   const steered: LiveTurn = {
-    inbox_id: 11,
+    ...inboxFields(11),
     foreground_inbox_id: 10,
     input_source: "operator",
     input: "Steered follow-up",
@@ -263,7 +267,7 @@ it("preserves pre-steer and post-steer public replies in settled steered cohorts
 
 it("keeps earlier-timestamped reasoning before a steering boundary after a later-timestamped agent_chat", () => {
   const root: LiveTurn = {
-    inbox_id: 20,
+    ...inboxFields(20),
     input_source: "operator",
     input: "Start task",
     input_created_at: "2026-12-15T00:00:00Z",
@@ -293,7 +297,7 @@ it("keeps earlier-timestamped reasoning before a steering boundary after a later
     ],
   };
   const steered: LiveTurn = {
-    inbox_id: 21,
+    ...inboxFields(21),
     foreground_inbox_id: 20,
     input_source: "operator",
     input: "Steer mid-turn",
@@ -316,7 +320,7 @@ it("keeps earlier-timestamped reasoning before a steering boundary after a later
 
 it("renders proactive external display_to_user entries without an empty user bubble and exposes latest suggestions", () => {
   const display: LiveTurn = {
-    inbox_id: 30,
+    ...inboxFields(30),
     status: "completed",
     input: "",
     input_source: "other",
@@ -335,37 +339,36 @@ it("renders proactive external display_to_user entries without an empty user bub
     created_at: "2026-12-15T08:05:00Z",
   });
   expect(latestEntrySuggestions([display])).toEqual(["Ship to prod", "Wait"]);
-  expect(latestEntrySuggestions([display, { ...fresh, inbox_id: 31, status: "running", reply: null }])).toBeUndefined();
+  expect(latestEntrySuggestions([display, { ...fresh, ...inboxFields(31), status: "running", reply: null }])).toBeUndefined();
 });
 
-it("renders a turn the CLI ran by itself after the row it follows, keyed by its publication", () => {
-  const cli: LiveTurn = {
-    inbox_id: 1,
-    status: "completed",
-    input: "",
-    input_source: "other",
+it("renders a top-level CLI turn by its own key without borrowing an inbox row", () => {
+  const cli: LiveCliTurn = {
+    timeline_key: "cli:1:9",
+    entry_kind: "cli_turn",
+    publication_id: 9,
+    publication_id_decimal: "9",
+    result: {},
     reply: "Background task done.",
     reply_created_at: "2026-12-18T08:05:00Z",
-    publication_id_decimal: "9",
-    entry_kind: "cli_turn",
   };
   const entries = liveEntries([
-    { entries: [cli, fresh], next_before_id: null },
-    { entries: [{ ...cli, reply: "Stale." }], next_before_id: null },
+    { entries: [cli], next_cursor: null },
+    { entries: [{ ...cli, reply: "Stale." }, fresh], next_cursor: null },
   ]);
   expect(entries).toEqual([fresh, cli]);
   const items = currentTimelineItems(undefined, entries, "Unavailable", agent);
   expect(items.map(({ item_id, kind, payload }) => [item_id, kind, payload])).toEqual([
     [`host-live:${agent}:0:1:0`, "inbound_chat", "New question"],
     [`host-live:${agent}:0:1:1`, "agent_chat", "New answer"],
-    [`host-live:${agent}:0:pub:9:1`, "agent_chat", "Background task done."],
+    [`host-live:${agent}:0:cli:1:9:1`, "agent_chat", "Background task done."],
   ]);
   expect(items[2].runtimeQuoteEligible).toBe(false);
 });
 
 it("infers steered cohorts when a legacy backend omits foreground_inbox_id on running turns", () => {
   const root: LiveTurn = {
-    inbox_id: 51,
+    ...inboxFields(51),
     input_source: "operator",
     input: "Start legacy run",
     input_created_at: "2026-12-15T07:15:58Z",
@@ -397,7 +400,7 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
     ],
   };
   const steer52: LiveTurn = {
-    inbox_id: 52,
+    ...inboxFields(52),
     input_source: "operator",
     input: "Follow up 52",
     input_created_at: "2026-12-15T07:43:30Z",
@@ -408,7 +411,7 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
     work_items: [],
   };
   const steer53: LiveTurn = {
-    inbox_id: 53,
+    ...inboxFields(53),
     input_source: "operator",
     input: "Follow up 53",
     input_created_at: "2026-12-15T09:01:32Z",
@@ -438,7 +441,7 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
 
 it("keeps a new operator message below the previous reply when the previous turn has no end time", () => {
   const first: LiveTurn = {
-    inbox_id: 10,
+    ...inboxFields(10),
     input_source: "operator",
     input: "First question",
     input_created_at: "2026-12-16T16:20:00Z",
@@ -448,7 +451,7 @@ it("keeps a new operator message below the previous reply when the previous turn
     reply_created_at: "2026-12-16T16:22:15Z",
   };
   const next: LiveTurn = {
-    inbox_id: 11,
+    ...inboxFields(11),
     input_source: "operator",
     input: "Second question",
     input_created_at: "2026-12-16T16:53:32Z",
@@ -460,17 +463,17 @@ it("keeps a new operator message below the previous reply when the previous turn
   const shown = (entries: readonly LiveTurn[]) =>
     currentTimelineItems(undefined, entries, "Unavailable", agent).map(({ payload }) => payload);
   expect(shown([first, next])).toEqual(["First question", "First answer", "Second question"]);
-  const published: LiveTurn = { ...first, inbox_id: 12, entry_kind: "display_to_user", input: "", input_created_at: first.reply_created_at };
+  const published: LiveTurn = { ...first, ...inboxFields(12), entry_kind: "display_to_user", input: "", input_created_at: first.reply_created_at };
   expect(shown([first, published, next]).at(-1)).toBe("Second question");
 });
 
 it("keeps mixed attached sources in page order and native replies in Working", () => {
   const input: LiveTurn = {
-    inbox_id: 4, attached_id: "inbox:4", input: "Ordinary prompt", reply: null,
+    inbox_id: 4, timeline_key: "inbox:4", input: "Ordinary prompt", reply: null,
     status: "completed", input_source: "operator",
   };
   const work: LiveTurn = {
-    inbox_id: 912, attached_id: "native:binding:opening", input: "", reply: null,
+    inbox_id: 912, timeline_key: "native:binding:opening", input: "", reply: null,
     entry_kind: "display_to_user", status: "completed",
     native_items: [
       { item_id: "call", kind: "agent_code", payload: "Inspect fixture", show_timestamp: false, user_facing: false },
@@ -478,12 +481,12 @@ it("keeps mixed attached sources in page order and native replies in Working", (
     ],
   };
   const publication: LiveTurn = {
-    inbox_id: 4, attached_id: "publication:4", input: "", reply: "Moved publication",
+    inbox_id: 4, timeline_key: "publication:4", input: "", reply: "Moved publication",
     status: "completed", entry_kind: "display_to_user", linked_inbox_id: 4,
   };
   const pages = [
-    { entries: [publication, work], next_before_id: null, next_attached: "attached:..." },
-    { entries: [input], next_before_id: null },
+    { entries: [publication, work], next_cursor: "attached:..." },
+    { entries: [input], next_cursor: null },
   ];
   const ordered = liveEntries(pages);
   expect(ordered).toEqual([input, work, publication]);

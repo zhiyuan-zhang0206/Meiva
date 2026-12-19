@@ -30,7 +30,7 @@ function harness(answer: (path: string) => { agents: LiveChatAgent[]; incomplete
       if (path.startsWith(ROSTER)) return Promise.resolve(answer(path));
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
       if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-      if (path.includes("/timeline?")) return Promise.resolve({ entries: [], next_before_id: null });
+      if (path.includes("/timeline?")) return Promise.resolve({ entries: [], next_cursor: null });
       throw new Error(`Unexpected request: ${path}`);
     },
     (_path, signal) => new Promise<void>((resolve) => {

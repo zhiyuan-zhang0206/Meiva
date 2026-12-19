@@ -53,7 +53,7 @@ def test_options_keep_command_paths_and_fresh_snapshots() -> None:
     assert options[("meiva", "agents")] == {"--help", "--node-config"}
     timeline = ("meiva", "agents", "timeline")
     fresh_options = command_options()
-    expected_timeline_options = {"--help", "--limit", "--after-id"}
+    expected_timeline_options = {"--help", "--limit", "--after"}
     assert options[timeline] == fresh_options[timeline] == expected_timeline_options
     options[timeline].clear()
     assert "--limit" in fresh_options[timeline]

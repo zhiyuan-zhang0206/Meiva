@@ -344,7 +344,7 @@ async def test_attached_chat_page_isolates_failing_status_read(tmp_path: Path) -
     payload = await attached_chat_page(
         writes,
         AGENT,
-        after=None,
+        before=None,
         limit=5,
         operator="operator",
         authorize=lambda _state: None,

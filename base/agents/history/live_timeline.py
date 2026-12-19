@@ -12,6 +12,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from base.agents.history.live_cursor import (
+    MAX_TIMELINE_CURSOR_LENGTH,
+    LiveCursor,
+)
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.quote import HostChatQuote
 from base.agents.upload_delivery.host_attachments import AttachmentInfo
@@ -29,6 +33,7 @@ BrowserSendId = Annotated[
     ),
 ]
 PriorCursor = Annotated[str, Field(pattern=r"^[0-9a-z:]{1,234}$")]
+TimelineKeyText = Annotated[str, Field(min_length=1, max_length=MAX_TIMELINE_CURSOR_LENGTH)]
 
 
 def _omitted(value: object) -> bool:
@@ -56,8 +61,10 @@ class LiveWorkItem(TimelineItem):
 
 
 class LiveCliTurn(_Row):
-    """A turn the agent's CLI ran by itself; it rides on the inbox row it follows."""
+    """A turn the agent's CLI ran by itself, placed by its own timeline key."""
 
+    timeline_key: TimelineKeyText
+    entry_kind: Literal["cli_turn"]
     publication_id: InboxId
     publication_id_decimal: ConfirmedSeq
     result: dict[str, object]
@@ -67,8 +74,9 @@ class LiveCliTurn(_Row):
 
 
 class LiveTimelineEntry(_Row):
-    """One inbox row of an agent's timeline: its input, its turn, and the CLI turns after it."""
+    """One inbox row of an agent's timeline: its input, its turn, and its reply."""
 
+    timeline_key: TimelineKeyText
     inbox_id: InboxId
     inbox_id_decimal: ConfirmedSeq
     status: Literal["received", "running", "completed", "failed", "reconciliation_required"]
@@ -96,8 +104,6 @@ class LiveTimelineEntry(_Row):
     started_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     ended_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     work_items: tuple[LiveWorkItem, ...] | None = Field(default=None, exclude_if=_omitted)
-    cli_turns: tuple[LiveCliTurn, ...] | None = Field(default=None, exclude_if=_omitted)
-    attached_id: str | None = Field(default=None, exclude_if=_omitted)
     native_items: tuple[TimelineItem, ...] | None = Field(default=None, exclude_if=_omitted)
     linked_inbox_id: InboxId | None = Field(default=None, exclude_if=_omitted)
     display_id: InboxId | None = Field(default=None, exclude_if=_omitted)
@@ -114,13 +120,11 @@ class LivePriorMessage(_Row):
 
 
 class LiveTimelinePage(_Row):
-    """Newest-first inbox groups. The continuation is the last returned inbox ID."""
+    """One live Chat timeline page; one opaque cursor continues in either direction."""
 
-    entries: tuple[LiveTimelineEntry, ...]
-    next_before_id: InboxId | None
-    next_attached: str | None = Field(default=None, exclude_if=_omitted)
+    entries: tuple[LiveTimelineEntry | LiveCliTurn, ...]
+    next_cursor: LiveCursor | None
     attached_run_status: AttachedRunStatus | None = Field(default=None, exclude_if=_omitted)
-    leading_cli_turns: tuple[LiveCliTurn, ...] | None = Field(default=None, exclude_if=_omitted)
     server_now: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     prior_messages: tuple[LivePriorMessage, ...] | None = Field(default=None, exclude_if=_omitted)
     next_before_prior_id: PriorCursor | None = Field(default=None, exclude_if=_omitted)

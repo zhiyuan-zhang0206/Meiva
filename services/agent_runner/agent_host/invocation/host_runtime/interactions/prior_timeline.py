@@ -41,9 +41,7 @@ def read_prior_messages(
 def verify_prior_request(query: OperatorTimelinePage, authorize: HostScopeCheck | None) -> None:
     if query.order != "desc" or authorize is None:
         raise ValueError("prior message pages require a descending scoped timeline")
-    if query.before_prior_id != "latest" and (
-        query.before_id is not None or "after_id" in query.model_fields_set
-    ):
+    if query.before_prior_id != "latest" and (query.before is not None or query.after is not None):
         raise ValueError("prior and live cursors must be separate")
 
 
@@ -63,10 +61,10 @@ async def prior_timeline_fields(
     writes: HostLocalWrites,
     agent: UUID,
     query: OperatorTimelinePage,
-    next_id: int | None,
+    next_cursor: str | None,
     authorize: HostScopeCheck | None,
 ) -> dict[str, object]:
-    earliest = next_id is None if query.order == "desc" else query.after_id == 0
+    earliest = next_cursor is None if query.order == "desc" else query.after is None
     if not earliest or authorize is None:
         return {}
     if query.before_prior_id is not None:
