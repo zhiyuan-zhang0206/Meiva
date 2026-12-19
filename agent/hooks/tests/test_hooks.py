@@ -22,8 +22,8 @@ from base.agents.context.extensions import ExtensionRegistry, FeatureContributio
 from base.agents.context.extensions.activation import PLUGIN_ACTIVATION_EVENT
 from base.agents.tests.langgraph_views import command_update, update_messages
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home

@@ -25,10 +25,9 @@ from base.agents.incarnation.host_sdk import HostSDKRefusal, HostSDKRequest
 from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from base.api_contracts.memory_search import MEMORY_SEARCH_MAX_EXCLUDE
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.config import FIELD_INFOS
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.untyped import object_mapping
-from base.host.env.agent_slices import AgentSlices
+from base.host.env.agent_slices import AgentSlices, setting_default
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
@@ -390,8 +389,8 @@ async def test_search_is_issued_for_recall_not_as_an_agent_search(
 def test_defaults_are_the_calibrated_values() -> None:
     # meiva:note
     # Recall-first defaults (2026-11-29): 0.40 threshold and up to 6 injected notes per turn.
-    assert FIELD_INFOS["memory_recall_inject_threshold"].default == 0.40
-    assert FIELD_INFOS["memory_recall_inject_max"].default == 6
+    assert setting_default("memory_recall_inject_threshold") == 0.40
+    assert setting_default("memory_recall_inject_max") == 6
 
 
 # ── search failure degrades, never propagates ──

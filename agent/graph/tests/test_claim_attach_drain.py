@@ -20,9 +20,9 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.tests.langgraph_views import command_update
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_sequence
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home

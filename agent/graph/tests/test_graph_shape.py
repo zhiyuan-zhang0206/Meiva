@@ -31,8 +31,8 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.untyped import object_mapping
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home, resolve_meiva_home
 

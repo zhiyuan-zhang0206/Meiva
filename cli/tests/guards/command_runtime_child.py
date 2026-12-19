@@ -11,7 +11,7 @@ def main(home: Path) -> None:
     first = CommandRuntime.create(home)
     second = CommandRuntime.create(home)
     assert first.machine is not second.machine
-    assert first.environment.values is None and second.environment.values is None
+    assert first.host.environ == second.host.environ
 
 
 if __name__ == "__main__":

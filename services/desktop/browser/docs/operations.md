@@ -145,7 +145,7 @@ the operating choices below do not redefine either component.
 ## Launch flags
 
 The `browser` and `computer-mcp` launchd units take what they need from their
-command line; none of them loads a home's `.env` or a `base.config` settings
+command line; none of them loads a home's `.env` or a configuration-plane settings
 class.
 
 - `browser`: `--home`, `--cdp-port` (default 9222, the fixed `browser` port),

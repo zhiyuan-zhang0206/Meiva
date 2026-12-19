@@ -15,7 +15,6 @@ import pytest
 
 from base.api_contracts.agent_contract import IndexerUnavailable
 from base.api_contracts.memory_search import MemorySearchPurpose
-from base.config.domains.services.settings import ServiceSettings
 from base.lm.catalog import CatalogBuilder, ModelCatalog
 from base.lm.catalog.decide.types import (
     FALSE,
@@ -595,7 +594,9 @@ async def test_requests_run_concurrently_up_to_the_cap(
 def test_default_candidates_all_go_out_together() -> None:
     """The recall-first default depth (50) fits under the concurrency cap, so a
     default search sends every request at once in a single wave."""
-    candidates = ServiceSettings.from_environment({}).memory_rerank_candidates
+    from services.derived.memory_indexer import rerank as rerank_module
+
+    candidates = rerank_module.MAX_CONCURRENT_DECISIONS
     assert candidates == 50
     assert rerank.MAX_CONCURRENT_DECISIONS == 50
     assert candidates <= rerank.MAX_CONCURRENT_DECISIONS

@@ -21,7 +21,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from base.cluster.machine import MachineIdentityReader, MachineNameMissing
 from base.cluster.record import ClusterRecord
-from base.host.env.registry import REDIS_PASSWORD_ENV, health_port_env_aliases
+from base.host.env.registry import health_port_env_aliases
 from base.host.net.url_secret import redacted_url
 
 # The db / Postgres-role / redis-ACL identifier a newly-born cluster uses. Fixed:
@@ -231,16 +231,6 @@ def redis_admin_url(redis_url: str, admin_password: str) -> str:
     return f"redis://default:{admin_password}@{parts.hostname or '127.0.0.1'}:{port}"
 
 
-def redis_password_from_env(home: Path) -> str:
-    """This gateway home's file-only Redis ACL runtime password.
-
-    Empty only on a home born before Redis always authenticated; storage
-    bring-up refuses it."""
-    from dotenv import dotenv_values
-
-    return (dotenv_values(home / ".env").get(REDIS_PASSWORD_ENV) or "").strip()
-
-
 def _is_port_map(value: object) -> TypeGuard[dict[str, int]]:
     return isinstance(value, dict)
 
@@ -279,9 +269,7 @@ def derive_env(rec: ClusterRecord, *, cluster_secret: str) -> dict[str, str]:
     return env
 
 
-# The derived/identity key sets live in base/host/env/registry.py (the R2 env
-# registry): base.host.env.dotenv_boot imports them at config-load time without a
-# cycle. derive_env's output surface is `derived_env_keys()` there.
+# derive_env's output surface is `derived_env_keys()` in base/host/env/registry.py.
 
 
 def per_cluster_base_urls(rec: ClusterRecord) -> tuple[str, str]:

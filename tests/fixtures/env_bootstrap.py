@@ -4,7 +4,7 @@ Loaded first by the repo-root `conftest.py`, and it has to stay first: everythin
 here runs at IMPORT time, before any project module exists. It redirects
 `MEIVA_HOME` to a per-session tmpfs home, pins every cluster-scope value to a test
 sentinel, scrubs the operator's ambient environment, and pins service ports and the fd
-limit without constructing Settings. Consumer fixtures own configuration boot. `_assert_env_precedes_project_imports` fails the
+limit. Consumer fixtures build their explicit inputs from the owning defaults. `_assert_env_precedes_project_imports` fails the
 run when a project module was imported earlier, i.e. when a plugin that imports
 project code was listed ahead of this one in the root `conftest.py`.
 
@@ -30,12 +30,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 # Third-party only. These import no project module, so they are safe above the
-# env block; every `base.*` / `meiva.*` import is below it. `tests._test_env_file`
-# is the one project-side import above it: it imports no project module either,
-# and importing it pops the host's MEIVA_LGTM_* variables before Settings exists.
+# env block; every `base.*` / `meiva.*` import is below it.
 import pytest
-
-import tests._test_env_file
 
 # meiva:note
 # The credentials this bootstrap found in its own environment, by name and by DIGEST of the
@@ -136,31 +132,11 @@ if hasattr(time, "tzset"):
 # ── The unit's home: redirected here, before anything can read it ──
 #
 # `base.paths.home.resolve_meiva_home` reads `MEIVA_HOME` (else `~/.meiva`)
-# every time it is asked; nothing captures it at import. What this block must
-# still precede is `Settings`: it reads about twenty-five other variables at
-# import, and its boot (`load_meiva_env`) loads `$MEIVA_HOME/.env` and force-assigns
-# every derived_env_keys() entry (`os.environ[key] = val`, overriding what is
-# already there). With the home left at the operator's `~/.meiva`:
-#
-#   - `load_meiva_env()` reads the operator's REAL `~/.meiva/.env`, so the
-#     production MEIVA_CLUSTER_SECRET, MEIVA_DB_URL and MEIVA_REDIS_URL land in the
-#     test process, overwriting the sentinels set a few lines below. A test
-#     suite holding production credentials is the real severity here.
-#   - every Settings read (`Settings` field defaults) would follow the operator's
-#     cluster.
-#   - the CLI's `.env` writers resolve the home from the same variable, so
-#     `tests/cli` would rewrite the operator's real `~/.meiva/.env` (that happened
-#     three times on one dev box in a single night, 2026-07-28/29, during a
-#     production rollout).
-#
-# The general rule, and it predicts the next one: the suite isolates everything
-# addressed by a value a process reads AT USE TIME, and leaks everything fixed
-# BEFORE isolation takes effect. Two ways to be fixed-before: a value bound at
-# import (Settings' own snapshot, which this block precedes) and a host-global
-# namespace with no value to redirect at all (the scheduler, below — same
-# lesson, no fix available beyond not acting). The variable is exported, not
-# set on a fixture, so the subprocesses tests spawn (`meiva` CLI, e2e gateway)
-# inherit the same home.
+# every time it is asked; nothing captures it at import. The block still precedes
+# every project import, so the home, the cluster sentinels, the machine identity
+# and the service ports are all in place before any reader captures them. The
+# variable is exported, not set on a fixture, so the subprocesses tests spawn
+# (`meiva` CLI, e2e gateway) inherit the same home.
 _SESSION_SUFFIX = f"{os.getpid()}_{int(time.time() * 1_000_000)}"
 TEST_MEIVA_HOME = Path(tempfile.mkdtemp(prefix=f"meiva_test_home_{_SESSION_SUFFIX}_"))
 os.environ["MEIVA_HOME"] = str(TEST_MEIVA_HOME)
@@ -176,13 +152,9 @@ os.environ["MEIVA_COMPACT_HISTORY_DUMP"] = "false"
 # meiva:note
 # The suite is profile-less, like CI.
 #
-# `Settings()` reads MEIVA_PROCESS_PROFILE at construction to build only the
-# domains that process kind consumes. The pytest process has no process kind,
-# but a local run launched from a fleet agent / runner process INHERITS the
-# launcher's marker (MEIVA_PROCESS_PROFILE=agent), so `settings` builds only the
-# agent domains and gateway-domain reads fail — while CI (no marker, every domain constructed)
-# stays green. Pop the marker here, before the first Settings() construction,
-# so local runs match CI (2026-08-06, PR #1650 verification).
+# A local run launched from a fleet agent / runner process inherits the launcher's
+# MEIVA_PROCESS_PROFILE marker; the pytest process has no process kind, so pop it
+# here before any project import so local runs match CI.
 os.environ.pop("MEIVA_PROCESS_PROFILE", None)
 # meiva:note
 # The suite owns its identities. Inheriting a native id would attach SDK reads to the
@@ -228,22 +200,15 @@ os.environ["MEIVA_CLUSTER_SECRET"] = SENTINELS["MEIVA_CLUSTER_SECRET"]
 os.environ["MEIVA_TRANSPORT_ENCRYPTION"] = "overlay"
 
 os.environ["MEIVA_MACHINE_HOST"] = "localhost"
+# The session unit's identity: spawn_agent / claim_agent_row read machine_name(), and a runner
+# flag with a gateway URL is a configured agent-runner. Subprocess tests inherit it.
+os.environ["MEIVA_MACHINE_NAME"] = f"test-{_SESSION_SUFFIX}"
+os.environ["MEIVA_MACHINE_SERVE_AGENT_RUNNER"] = "true"
 
-# The gateway address every client-side caller resolves (`gateway_api_base()` ->
-# `_resolve_gateway_url()` -> `settings.gateway.gateway_url`, whose field default
-# is ""). It is read off the Settings singleton, so it has to be in the
-# environment before `import meiva` builds that singleton — a later assignment
-# cannot reach it.
-#
-# This is the one value the suite was getting purely by accident. It used to be a
-# `setdefault` further down, which was dead code twice over: the operator's real
-# ~/.meiva/.env had already supplied their live gateway URL, and even had it not,
-# the assignment landed after Settings was built. Five tests (the SDK client's
-# bearer/base-url pair, cmd_restart, the agent-runner self-update) passed only
-# because that leaked value was there — on a host with no Meiva install they raise
-# `GatewayApiBaseMissing`. Pinned unconditionally, like the db/redis/secret
-# sentinels above, so the suite resolves the same fake gateway everywhere instead
-# of inheriting whatever the box happens to be enrolled with.
+# The gateway address every client-side caller resolves. Pinned unconditionally,
+# like the db/redis/secret sentinels above, so the suite resolves the same fake
+# gateway everywhere instead of inheriting whatever the box happens to be enrolled
+# with.
 os.environ["MEIVA_GATEWAY_URL"] = "http://test-gateway.invalid:8000"
 # meiva:note
 # Shell-session and execution transport tests have no inherited desktop-helper route.
@@ -284,46 +249,6 @@ _TEST_PROVIDER_KEY_ENVS = (
 )
 for _provider_key_env in _TEST_PROVIDER_KEY_ENVS:
     os.environ[_provider_key_env] = "sk-test"
-# ── The same DERIVED keys, declared in the test home's .env ──
-#
-# `_enforce_cluster_env_authority` (dotenv_boot, run at `load_meiva_env`) forces a
-# DERIVED key the unit's .env declares, and DROPS one it does not (2026-08-02:
-# generalized from the pgbouncer-port-only rule). The suite plants its cluster
-# values in the ENVIRONMENT, not in a file — which worked while the drop was
-# pgbouncer-only and would now delete the planted values (and make Settings
-# construction fail on the required-no-default fields). Write them into the
-# test home's .env as well, so the file declares what the env carries and the
-# authority pass takes the force branch. Subprocess tests that spawn the real
-# CLI inherit this home, so they read the same declarations.
-(TEST_MEIVA_HOME / ".env").write_text(
-    "\n".join(
-        [
-            # Cluster-scope pin carried by both channels (see the block above):
-            # the env side sets it before Settings construction, the file side
-            # keeps the authority pass on its force branch.
-            f"MEIVA_COMPACT_HISTORY_DUMP={os.environ['MEIVA_COMPACT_HISTORY_DUMP']}",
-            f"MEIVA_CLUSTER_SECRET={os.environ['MEIVA_CLUSTER_SECRET']}",
-            f"MEIVA_RUNNER_DB_PASSWORD={os.environ['MEIVA_RUNNER_DB_PASSWORD']}",
-            f"MEIVA_TRANSPORT_ENCRYPTION={os.environ['MEIVA_TRANSPORT_ENCRYPTION']}",
-            f"MEIVA_GATEWAY_URL={os.environ['MEIVA_GATEWAY_URL']}",
-            *(f"{key}={os.environ[key]}" for key in _TEST_PROVIDER_KEY_ENVS),
-            # Host binary selections are file-owned. Preserve an explicit test
-            # override through Settings refresh without importing a real home.
-            *(f"{key}={os.environ[key]}" for key in ("MEIVA_PG_BIN_DIR",) if key in os.environ),
-            f"MEIVA_MACHINE_HOST={os.environ['MEIVA_MACHINE_HOST']}",
-            # The session unit's identity, as an initialized home records it: spawn_agent /
-            # claim_agent_row read machine_name(), and a runner flag with a gateway URL is a
-            # configured agent-runner. Subprocess tests that spawn the real CLI read it here.
-            f"MEIVA_MACHINE_NAME=test-{_SESSION_SUFFIX}",
-            "MEIVA_MACHINE_SERVE_AGENT_RUNNER=true",
-            # Same force-branch reasoning: exec timeout is cluster-scoped; without a
-            # declaration the drop deletes the pinned 60s and the D5 fallback reads the
-            # field default (300s) — test_config bootstrap/panel tests assert equality.
-            "MEIVA_EXEC_TIMEOUT_SECONDS=60.0",  # the pinned value below; constant, not env-read (write precedes the pin)
-            "",
-        ]
-    )
-)
 
 
 def _assert_env_precedes_project_imports() -> None:
@@ -359,18 +284,6 @@ def _assert_env_precedes_project_imports() -> None:
 
 _assert_env_precedes_project_imports()
 
-# The declared session file and parent environment agree before a late config
-# boot. Use the existing dotenv parser; no config model is needed to deliver it.
-from dotenv import dotenv_values
-
-os.environ.update(
-    {
-        key: value
-        for key, value in dotenv_values(TEST_MEIVA_HOME / ".env").items()
-        if value is not None
-    }
-)
-
 # These owners are settings-free: isolate ports before a subject chooses to boot config.
 from base.host.env import port_lease
 from base.host.env.port_table import FIXED_PORTS
@@ -394,10 +307,9 @@ def _reserve_distinct_ports(count: int) -> list[int]:
 
 
 def _pin_setting(field: str, value: object) -> None:
-    """Deliver a session pin before Settings construction, including child boots."""
+    """Deliver a session pin through the launch environment, including child boots."""
     key = f"MEIVA_{field.upper()}"
     os.environ[key] = str(value)
-    tests._test_env_file.rewrite_line(TEST_MEIVA_HOME / ".env", key, str(value))
 
 
 _HEALTH_PORT_FIELDS = tuple(
@@ -445,24 +357,6 @@ raise_fd_limit(65536)
 _PRISTINE_ENV: dict[str, str] = dict(os.environ)
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _config_chain_upgraded() -> None:
-    """Upgrade the boot-lite config before the first test, once the test modules are imported.
-
-    `import base.config` stays deferred (boot-lite), so the first test to read a non-boot field
-    would otherwise upgrade it inside that test. The upgrade installs `Settings` and its
-    companions into `base.config`; the leak guard reads those as a leak, pops them, and leaves
-    the latch saying "upgraded" with the names gone. Session scope runs before the guard's
-    first snapshot, so the upgrade is part of every test's baseline. Only a process that
-    already imported `base.config` upgrades: a run of tests that never touch it stays
-    settings-free (`test_global_guard_cycle_does_not_load_the_sdk`). The lite paths are
-    tested in subprocesses and on their own `ConfigBoot` owners, never on this one.
-    """
-    config = sys.modules.get("base.config")
-    if config is not None:
-        config.ensure_eager()
-
-
 @pytest.fixture(scope="session")
 def pristine_env() -> Mapping[str, str]:
     """The environment as of the end of this file's env block, before any fixture ran.
@@ -488,13 +382,3 @@ def session_ports() -> dict[str, int]:
     own channel instead of a module path that depends on how the plugin loads.
     """
     return dict(_SESSION_PORTS)
-
-
-@pytest.fixture(scope="session")
-def process_config():
-    """Prepare configuration only for a consumer, before its function-scoped home."""
-    from base.config import set_field
-    from base.config.tests.configuration import snapshot_process_config
-
-    set_field("permissions_helper_port", permissions_helper_port)
-    return snapshot_process_config()

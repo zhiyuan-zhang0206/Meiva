@@ -11,7 +11,7 @@ import meiva.self as self_mod
 from base.agents.context import MeivaContext
 from base.cluster.machine import MachineFacts, MachineNameMissing, MachineRoleMissing
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
+from base.cluster.machine.tests.identity import TestMachineConfig
 from meiva.sdk_surface import install as sdk_install
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.installation import installed
@@ -75,8 +75,7 @@ def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
     installation_before = installed()
     load_attempted_before = sdk_install.load_attempted()
 
-    config = ConfigBoot()
-    config.read_process_environment()
+    config = TestMachineConfig()
     config.set_field("machine_name", "")
     config.set_field("machine_serve_gateway", False)
     config.set_field("machine_serve_agent_runner", False)

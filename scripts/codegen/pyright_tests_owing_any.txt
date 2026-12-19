@@ -9,7 +9,6 @@
 # line that either side of a local merge still holds.
 base/agents
 base/cluster
-base/config
 base/host/env
 base/host/net
 base/host/permissions_helper

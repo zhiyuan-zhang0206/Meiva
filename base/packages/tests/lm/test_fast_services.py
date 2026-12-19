@@ -9,7 +9,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, UsageMetadata
 from langchain_openai import ChatOpenAI
 
-from base.config.tests.configuration import model_overrides
+from base.host.env.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic

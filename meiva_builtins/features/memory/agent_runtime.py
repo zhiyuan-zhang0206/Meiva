@@ -70,7 +70,7 @@ _DISCIPLINE = (
 
 
 def memory_discipline_section(slices: AgentSlices, *, catalog: ModelCatalog) -> str:
-    """Toggle via settings.agent.prompt_memory_behavior_enabled (env
+    """Toggle via the agent setting prompt_memory_behavior_enabled (
     MEIVA_SYSTEM_PROMPT_MEMORY, default on). Empty when both stores are switched
     off — with nothing to write to, the discipline would describe a capability
     the agent does not have. The mechanics of reading/writing/searching live in

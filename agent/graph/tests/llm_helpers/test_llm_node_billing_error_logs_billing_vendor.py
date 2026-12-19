@@ -22,8 +22,8 @@ from agent.graph.tests.test_llm_helpers import (
     make_runtime,
 )
 from agent.state import AgentState
-from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.lm.errors import is_retryable_provider_error
 from base.log.tests.log_records import LogRecords
 from base.native_process.turn_identity import HostedTurnResources

@@ -3,8 +3,8 @@ from typing import Any
 
 from base.agents.context import MeivaContext
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.paths import meiva_home, memory_dir
 from base.paths.home import resolve_meiva_home
 from meiva_builtins.features.memory.notes import memory_index_note

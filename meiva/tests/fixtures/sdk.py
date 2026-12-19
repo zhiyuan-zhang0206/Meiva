@@ -14,19 +14,16 @@ from base.agents.context.identity import AgentIdentity
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config import ConfigBoot
 from base.paths.home import resolve_meiva_home
 from meiva.sdk_surface import metering, process_context
 from meiva.sdk_surface.installation import installed
-from meiva.tests.fixtures.config_clients import derived_clients
+from meiva.tests.fixtures.sdk_clients import default_clients
 
 __all__ = ["sdk_environment", "sdk_identity", "sdk_metering"]
 
 
 @pytest.fixture
-def sdk_environment(
-    process_config: ConfigBoot, machine_identity: MachineIdentityReader
-) -> Iterator[MeivaContext]:
+def sdk_environment(machine_identity: MachineIdentityReader) -> Iterator[MeivaContext]:
     """Own one SDK root for this test; repinning borrows its clients and machine.
 
     The prepared configuration remains independent of the test's bare home.
@@ -38,7 +35,7 @@ def sdk_environment(
         previous = None
     context = MeivaContext(
         identity=AgentIdentity(agent_id=1, owns_loop=True),
-        clients=derived_clients(process_config),
+        clients=default_clients(),
         machine=machine_identity,
         clock_factory=lambda: system_clock(os.environ),
         user_home=Path.home(),

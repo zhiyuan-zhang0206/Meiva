@@ -1,5 +1,0 @@
-purity = "strict"
-exports = ["settings.py"]
-
-[uses]
-"tests" = ["settings.py"]

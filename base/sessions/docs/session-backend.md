@@ -4,7 +4,7 @@
 `base/sessions/backend.py` provides two entry points:
 
 - `get_backend(timers=..., home=..., services=...)` selects `PosixProcSessionBackend` or the
-  configured macOS permissions-helper backend; `services` is the caller's `ServiceSettings`
+  configured macOS permissions-helper backend; `services` is the caller's `HelperSettings` or equivalent
   (the helper port, enabled and spawn flags), never read from process-global settings. The caller's `Timers` drive their graceful-stop waits
   (`posixproc.kill_session` takes the same required `timers`). Surviving pause probes
   and cold-maintenance consumers use this native named-session interface. Current

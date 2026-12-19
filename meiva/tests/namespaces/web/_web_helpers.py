@@ -221,7 +221,7 @@ def web_harness(
     scripted_models: ScriptedModels,
     model_catalog: ModelCatalog,
 ) -> Iterator[WebHarness]:
-    from base.config.tests.configuration import model_overrides
+    from base.host.env.tests.configuration import model_overrides
 
     search = wiring.search_deps_for({}, rng=seeded_rng())
     fetch = wiring.fetch_deps_for(

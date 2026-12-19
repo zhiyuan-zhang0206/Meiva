@@ -6,7 +6,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 
 from base.agents.context.extensions import ExtensionRegistry
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
-from base.config.service_read import FIELD_DOMAINS, ConfigAuthority
+from base.host.env.tests.configuration import SettingValues
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import BuildContext
 from base.packages.tests.model_catalog import inert_keys
@@ -34,9 +34,7 @@ def code_registry() -> ExtensionRegistry:
 # meiva:note
 # Install meiva_code's SDK surface (plus the `others` wraps) over this test's catalog and
 # configuration authority, with a sampling policy that never reaches for the gateway.
-def install_code_surface(
-    catalog: ModelCatalog, authority: ConfigAuthority, *others: SdkWrap
-) -> None:
+def install_code_surface(catalog: ModelCatalog, authority: SettingValues, *others: SdkWrap) -> None:
     from meiva.sdk_surface import install
     from meiva_builtins.features.code import surface
 
@@ -51,16 +49,7 @@ def install_code_surface(
 
 
 # meiva:note
-# A copy of `authority` whose models carry `fields` (configuration field name to value): the
+# A copy of `authority` whose setting values carry `fields` (setting name to value): the
 # configuration an SDK process would have booted with, without touching the process settings.
-def authority_with(authority: ConfigAuthority, **fields: Any) -> ConfigAuthority:
-    all_domains: Any = authority.all_domains
-    runtime_model: Any = authority.runtime
-    complete: Any = all_domains.model_copy(deep=True)
-    runtime: Any = complete if runtime_model is all_domains else runtime_model.model_copy(deep=True)
-    for name, value in fields.items():
-        domain = FIELD_DOMAINS[name]
-        for model in (complete, runtime):
-            if model.has_domain(domain):
-                setattr(getattr(model, domain), name, value)
-    return ConfigAuthority(runtime, complete, authority.env_path)
+def authority_with(authority: SettingValues, **fields: Any) -> SettingValues:
+    return authority.with_fields(**fields)

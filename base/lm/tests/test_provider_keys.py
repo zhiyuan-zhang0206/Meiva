@@ -23,14 +23,13 @@ def test_a_missing_or_empty_key_fails_at_once() -> None:
         keys.require("OTHER_API_KEY")
 
 
-def test_the_environment_wins_over_the_env_file() -> None:
+def test_read_keeps_only_the_declared_environment_keys() -> None:
     keys = ProviderKeys.read(
         ("A_API_KEY", "B_API_KEY", "C_API_KEY"),
-        environ={"A_API_KEY": "live", "C_API_KEY": ""},
-        env_file={"A_API_KEY": "file", "B_API_KEY": "file-b", "UNDECLARED_API_KEY": "x"},
+        environ={"A_API_KEY": "live", "C_API_KEY": "", "UNDECLARED_API_KEY": "x"},
     )
     assert keys.require("A_API_KEY") == "live"
-    assert keys.require("B_API_KEY") == "file-b"
+    assert not keys.present("B_API_KEY")
     assert not keys.present("C_API_KEY")
     assert not keys.present("UNDECLARED_API_KEY")
 

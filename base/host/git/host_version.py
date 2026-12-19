@@ -75,7 +75,7 @@ def _derived(repo: Path, environ: Mapping[str, str]) -> tuple[str, str] | None:
 
 # meiva:note
 # `environ` is the environment the `git log` subprocess runs under, named by the caller (a `Host`,
-# a `ConfigBoot`, a turn context's `require_environ()`); deriving a version is not a reason to read
+# a host launch environment, a turn context's `require_environ()`); deriving a version is not a reason to read
 # the live process environment.
 def host_version(repo: Path | None = None, *, environ: Mapping[str, str]) -> str:
     """The gate-comparable host version: bare `YYYY.M.D`.

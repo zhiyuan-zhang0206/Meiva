@@ -7,13 +7,11 @@ import meiva
 from base.agents.context import MeivaContext
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineIdentityReader
-from base.config import ConfigBoot
 from meiva.tests.fixtures.pin_agent import pin_agent
 
 
 def test_sdk_context_uses_the_prepared_owner_with_a_bare_home(
     unit_home: Path,
-    process_config: ConfigBoot,
     sdk_environment: MeivaContext,
     machine_identity: MachineIdentityReader,
 ) -> None:
@@ -22,7 +20,6 @@ def test_sdk_context_uses_the_prepared_owner_with_a_bare_home(
     assert meiva.context.clients is sdk_environment.clients
     assert meiva.context.require_machine() is machine_identity
     assert meiva.self.AGENT_ID == 1
-    assert process_config.view.data_plane.cluster_secret != ""
     assert meiva.context.clock_factory is not None
     clock = meiva.context.clock_factory()
     system = system_clock(os.environ)

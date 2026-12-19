@@ -79,7 +79,7 @@ is retained.
 
 `CommandSources` carries two required paths: built-in commands and unit commands. `command_dirs` walks only those inputs
 and the supplied skills; `discover_commands` retains the same precedence and
-sorting. Tests bind an independent `ConfigBoot` and real directories to the
+sorting. Tests bind an independent `CommandInputs` reader and real directories to the
 same environment interface, so changing that owner's enabled state remains
 observable after catalog construction without changing process-wide settings.
 System roots pass the launch-fact reader described above.

@@ -20,7 +20,7 @@ from base.agents.questions.model import OpenQuestion
 from base.clock.tests.fakes import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths.home import resolve_meiva_home
 from meiva.input_composer.prompt.context_notes import FRAMEWORK_NOTES
 

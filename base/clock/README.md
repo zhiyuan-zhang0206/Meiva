@@ -21,7 +21,7 @@ once, so each timestamp omits a zone suffix: `%Z` would repeat a known fact and 
 across DST or regions.
 
 `base.clock` never imports configuration. The cold test launches a fresh isolated interpreter
-with an uncreated home. Its stdlib-only child installs an import blocker for `base.config` before
+with an uncreated home. Its stdlib-only child installs an import blocker for the retired `base.config` module before
 importing any Clock symbol, then exercises wall formatting, `system_clock` and
 synchronous/asynchronous timer delegation. The parent checks the complete child exit and confirms
 that the home is still absent. A subprocess is essential here: the pytest worker has already

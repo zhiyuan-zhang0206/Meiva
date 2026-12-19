@@ -5,30 +5,28 @@ from pathlib import Path
 
 import pytest
 
-from base.config import ConfigBoot
-from base.config.domains.services.settings import ServiceSettings
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
-from base.host.env.health_ports import health_port
+from base.host.env.health_ports import DEFAULT_PORTS, health_port
 from base.host.env.registry import health_port_env_aliases
 from base.paths import meiva_home, run_dir
 
 
 def _reader(environment: Mapping[str, str]) -> Callable[[str], object]:
-    """The port fields a root reads from its own booted environment."""
-    fields: dict[str, object] = ServiceSettings.from_environment(dict(environment)).model_dump()
-    return fields.__getitem__
+    """Read a daemon health port from an explicit environment mapping."""
+
+    def read(name: str) -> int | None:
+        raw = environment.get(f"MEIVA_{name.upper()}")
+        return None if raw is None else int(raw)
+
+    return read
 
 
-def test_every_health_daemon_has_an_endpoint_from_its_setting_and_the_run_dir(
-    process_config: ConfigBoot,
-) -> None:
+def test_every_health_daemon_has_an_endpoint_from_its_setting_and_the_run_dir() -> None:
     home = meiva_home()
-    table = ServiceEndpoints.from_fields(process_config.get_field, runtime=run_dir(home))
+    table = ServiceEndpoints.from_fields(lambda _name: None, runtime=run_dir(home))
     assert {e.name for e in table} == set(health_port_env_aliases())
     for endpoint in table:
-        assert endpoint.health_port == int(
-            str(process_config.get_field(f"{endpoint.name}_health_port"))
-        )
+        assert endpoint.health_port == DEFAULT_PORTS[endpoint.name]
         assert endpoint.pidfile == run_dir(home) / f"{endpoint.name}.pid"
 
 

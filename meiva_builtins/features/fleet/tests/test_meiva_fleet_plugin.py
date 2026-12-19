@@ -17,8 +17,8 @@ from base.agents.incarnation.host_sdk import (
     SpawnAccepted,
     SpawnAgent,
 )
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 from meiva.input_composer.prompt.system_prompt import build_system_prompt

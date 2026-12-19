@@ -18,8 +18,8 @@ import openai
 import pytest
 from langchain_core.messages import AIMessage
 
-from base.config.tests.configuration import model_overrides
 from base.host.env.agent_slices import ModelOverrides
+from base.host.env.tests.configuration import model_overrides
 from base.lm.call import answer_text, extract_text, invoke_text
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys

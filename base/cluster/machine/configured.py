@@ -14,7 +14,6 @@ from base.cluster.machine.identity import (
     roles_from_input,
     validate_machine_name,
 )
-from base.config import ConfigBoot
 
 __all__ = ["ConfiguredMachineIdentity", "MachineFields"]
 
@@ -38,12 +37,11 @@ class MachineFields(Protocol):
 
 
 # meiva:note
-# Explicitly owned machine identity resource backed by a root's `GeneralSettings` (or, until its
-# last root moves, a `ConfigBoot`).
+# Explicitly owned machine identity resource backed by a root's machine facts.
 # Construction reads no configuration fields; each field resolves lazily on first read
 # and caches independently. reset() clears only this owner's cached/overridden fields.
 class ConfiguredMachineIdentity:
-    def __init__(self, source: ConfigBoot | MachineFields | Callable[[], MachineFields]) -> None:
+    def __init__(self, source: MachineFields | Callable[[], MachineFields]) -> None:
         self._source = source
         self._name: str | None = None
         self._role: MachineRoles | None = None
@@ -53,12 +51,10 @@ class ConfiguredMachineIdentity:
 
     # meiva:note
     # Each source is consulted only at a field's first read, so constructing this owner reads
-    # nothing: a `ConfigBoot` through its view, a factory (a root that boots its environment
-    # lazily) by calling it, a `GeneralSettings` (any `MachineFields`) directly.
+    # nothing: a factory (a root that reads its host.json lazily) by calling it, or any
+    # `MachineFields` value directly.
     def _general(self) -> MachineFields:
         source = self._source
-        if isinstance(source, ConfigBoot):
-            return source.view.general
         return source() if callable(source) else source
 
     def name(self) -> str:

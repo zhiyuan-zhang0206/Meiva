@@ -7,7 +7,7 @@
     "test_compact_interrupt.py",
     "test_graph_stream.py",
 ]
-"base.config.tests.config_authority" = [
+"base.host.env.tests.configuration" = [
     "test_claim_attach_drain.py",
     "test_compact_interrupt.py",
     "test_graph_stream.py",

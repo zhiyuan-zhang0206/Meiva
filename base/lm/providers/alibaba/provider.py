@@ -22,7 +22,6 @@ from base.lm.registry import ModelSpec, ModelTuning
 
 _QWEN_EFFORT_LEVELS = ("none", "high")
 
-
 # meiva:note
 # The endpoint qwen* models dial: Alibaba's public Beijing compatible-mode service. A dedicated
 # Model Studio workspace on another host is a provider change, not a per-host tunable.

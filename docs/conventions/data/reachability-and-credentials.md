@@ -78,11 +78,10 @@ The shipped desktop app (`ui/app`) is still an active consumer of
 `MEIVA_CLUSTER_SECRET` in `$MEIVA_HOME/.env` for auto-login; it migrates to this
 credential contract in a follow-up.
 
-Until L2.2 deletes the remaining legacy readers, `$MEIVA_HOME/.env` is still
-read by the legacy `base/config` boot (`MEIVA_MACHINE_SERVE_GATEWAY` through
-`base.host.env.bootstrap.config_source_is_local`), `base/cluster/derive.py`
-(`redis_password_from_env`) and the CLI database runtime
-(`cli/database/runtime.py`). Deleting the file waits for L2.2.
+No process reads `$MEIVA_HOME/.env` any more: the retired `base/config` boot,
+`base/cluster/derive.py:redis_password_from_env`, the CLI database runtime and
+the embeddinggemma/memory-indexer `.env` fallbacks are gone. Deleting stale
+copies on each host waits for the L2.1 and `#10260` credential moves.
 
 ## Verification
 

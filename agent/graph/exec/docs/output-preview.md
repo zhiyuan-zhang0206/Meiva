@@ -96,5 +96,5 @@ and asserts that the original output survives without a false recovery path.
 ## Dependencies
 
 - [Tool Execution — Fault-Isolated Code Execution](exec.md) — native exec lifecycle and result dispatch
-- `base/config/domains/sandbox.py` — validated configuration surface
+- `base/host/env/agent_slices.py` — owning sandbox defaults and per-agent pins
 - `agent/graph/exec/tests/test_exec_output_crop.py` — previews, real file recovery and bounded retention

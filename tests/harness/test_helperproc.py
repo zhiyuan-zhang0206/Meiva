@@ -549,19 +549,14 @@ def test_backend_route_matrix(
 
 
 def test_permissions_helper_spawn_defaults_off() -> None:
-    from base.config import FIELD_INFOS, field_alias
-    from base.config.domains.services.settings import ServiceSettings
+    from base.host.env.agent_env import HOST_SCOPE_ENV_KEYS
+    from base.sessions.helperproc import HelperSettings
 
-    assert ServiceSettings.model_fields["permissions_helper_spawn"].default is False
-    assert field_alias("permissions_helper_spawn") == "MEIVA_PERMISSIONS_HELPER_SPAWN"
-    assert FIELD_INFOS["permissions_helper_spawn"].json_schema_extra == {
-        "capability": "agent-runner",
-        "restart_required": "",
-        "writable": False,
-        "sensitive": False,
-        "scope": "host",
-        "remote_writable": True,
-    }
+    defaults = HelperSettings()
+    assert defaults.permissions_helper_spawn is False
+    assert defaults.permissions_helper_enabled is True
+    assert defaults.permissions_helper_port == 9223
+    assert "MEIVA_PERMISSIONS_HELPER_SPAWN" in HOST_SCOPE_ENV_KEYS
 
 
 def _child_main() -> None:

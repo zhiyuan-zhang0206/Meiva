@@ -15,7 +15,6 @@ from base.agents.to_user import (
     read_failure,
     read_resource,
     resolve_file,
-    to_user_limits,
 )
 from base.agents.to_user.document import read_workspace_document
 from base.agents.to_user.host_links import LinkedFilePolicy, verify_link_target
@@ -26,14 +25,14 @@ from base.agents.to_user.host_workspace import (
     read_host_linked_file,
     read_host_workspace,
 )
+from base.agents.to_user.limits import DEFAULT_TO_USER_LIMITS
 from base.agents.to_user.models import WorkspaceFileResponse
 from base.agents.to_user.resources import resource_path
-from base.config.domains.to_user import ToUserSettings
 
 # meiva:note
 # The caps the reader takes as a value; the suite reads the same configured numbers the process
 # would have handed a composition root.
-LIMITS = to_user_limits(ToUserSettings.from_environment({}))
+LIMITS = DEFAULT_TO_USER_LIMITS
 
 
 def test_missing_empty_and_legacy_html(tmp_path: Path) -> None:

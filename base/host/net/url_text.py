@@ -1,6 +1,6 @@
 # meiva:note
 # What a data-plane URL says about itself, and how it may be shown: stdlib only, so it is safe to
-# import during the Settings load (base.config) and from base.cluster. The rewrites that change a
+# import in a pure core module and from base.cluster. The rewrites that change a
 # URL's identity or address live in url_secret.py; nothing here mutates a URL.
 from __future__ import annotations
 

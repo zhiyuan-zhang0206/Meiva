@@ -72,7 +72,6 @@ only itself.
 
 ## Notes
 
-- **`.env` lock discipline** (sibling file locks at every door, leaves stay leaves): [Path Lock Discipline](lock-discipline.md).
 - `workspaces_path()` owns the `workspaces` path segment (`workspaces_root()` and `workspace_path()` derive from it); `workspace_dir`,
   `meiva_code`'s fork cwd re-homing and the
   agent-runner's to_user watcher all derive from it in both directions (build a

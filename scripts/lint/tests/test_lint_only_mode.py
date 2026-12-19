@@ -40,7 +40,6 @@ from scripts.lint.diagnostics import (
 )
 from scripts.rules.language import no_script_sibling_imports
 from scripts.rules.owners import clock_lattice, clock_lattice_cli
-from scripts.rules.state import no_os_environ, turn_scoped_config
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
@@ -146,26 +145,6 @@ CASES = [
         no_terminated_writes,
         "base/x.py",
         "cur.execute(\"UPDATE agents_meta SET status = 'terminated' WHERE id = %s\", (a,))\n",
-    ),
-    Case(
-        no_os_environ,
-        "base/tests/test_x.py",
-        'def test_x(monkeypatch):\n    monkeypatch.setenv("A", "x")\n',
-        call=partial(
-            no_os_environ.main, managed_aliases=lambda: frozenset({"A"}), policy_root=_REPO_ROOT
-        ),
-    ),
-    Case(
-        turn_scoped_config,
-        "agent/x.py",
-        "from base.config import settings\nx = settings.agent.fixture_field\n",
-        # The rule asks its caller which fields are per-agent; a field of its own keeps the
-        # case independent of whatever the application's config registry holds today.
-        call=partial(
-            turn_scoped_config.main,
-            per_agent_field_names=lambda: {"fixture_field"},
-            policy_root=_REPO_ROOT,
-        ),
     ),
     Case(
         clock_lattice_cli,

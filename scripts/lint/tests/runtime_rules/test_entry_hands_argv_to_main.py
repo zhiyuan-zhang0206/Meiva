@@ -70,7 +70,6 @@ _ENTRIES = [
     ("scripts/lint/diagnostics/zombie_pyright_ignores.py", None),
     ("scripts/lint/fixture_scope.py", None),
     ("scripts/lint/host_platform_marks.py", None),
-    ("scripts/lint/no_os_environ.py", None),
     ("scripts/lint/policy_removal.py", None),
     ("scripts/lint/no_terminated_writes.py", None),
     ("scripts/model_registry/check_plugin_price_drift.py", None),

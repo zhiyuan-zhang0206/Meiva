@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from base.config.domains.services.settings import ServiceSettings
 from base.host.env.registry import process_environment
 from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.backend import (
@@ -19,12 +18,13 @@ from base.sessions.backend import (
     get_shell_backend,
 )
 from base.sessions.env_forwarding import cwd_is_inside_checkout, forward_env_dict
+from base.sessions.helperproc import HelperSettings
 from base.sessions.protocol import SessionBackend
 from base.sessions.pty.client import PtyClientConfig
 from base.sessions.pty.tests.pty_service import PtyServiceProcess, service_socket
 from base.sessions.pty.tests.pty_service import pty_service as pty_service
 
-SERVICES = ServiceSettings.from_environment({})
+SERVICES = HelperSettings()
 
 
 def test_get_backend_returns_platform_appropriate_backend(tmp_path: Path):

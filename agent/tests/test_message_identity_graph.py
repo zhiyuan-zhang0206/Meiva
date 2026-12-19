@@ -19,11 +19,11 @@ from base.agents.messages.identity import normalize_stored_message_ids
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import NodeGraphBuilder, update_messages
 from base.clock.tests.fakes import system_clock
-from base.config import settings
 from base.host.boundary.json_values import is_object_list
+from base.host.env.tests.configuration import setting_bool
 
 _TIMELINE_INPUTS = TimestampPolicy.from_clock(
-    system_clock(), timestamps_enabled=settings.general.message_timestamps
+    system_clock(), timestamps_enabled=setting_bool("message_timestamps")
 )
 
 

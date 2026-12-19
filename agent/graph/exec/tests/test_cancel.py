@@ -34,7 +34,7 @@ from agent.graph.exec.tests.cancel_fixture import ai_with_code
 from agent.graph.exec.tests.process_inputs import ProcessCall, ScriptedExecProcess, exec_runtime
 from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.state import AgentState
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources

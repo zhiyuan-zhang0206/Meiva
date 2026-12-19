@@ -23,7 +23,6 @@ from base.api_contracts.user_delivery import StepItemIn
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
-from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
@@ -164,12 +163,9 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     tools = HostToolLaunch(
         home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
     )
-    environ = {"HOME": str(home)}
     settings = (
         ComposerSettings(
-            AgentSlices.resolve(
-                {"llm_model": "fixture"}, default_reader=environment_field_reader(environ)
-            ),
+            AgentSlices.resolve({"llm_model": "fixture"}),
             build_model_catalog(home=home),
             ProviderKeys({}),
         )
@@ -334,9 +330,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         _ = path.write_text(content, encoding="utf-8")
     environ = {"HOME": str(home)}
     settings = ComposerSettings(
-        AgentSlices.resolve(
-            {"llm_model": "fixture"}, default_reader=environment_field_reader(environ)
-        ),
+        AgentSlices.resolve({"llm_model": "fixture"}),
         build_model_catalog(home=home),
         ProviderKeys({}),
     )

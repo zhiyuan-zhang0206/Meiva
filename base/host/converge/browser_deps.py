@@ -2,7 +2,7 @@
 
 This is the settings-free half of the browser-deps contract, used by converge's
 browser step. It imports only the standard library plus settings-free probes
-from ``base.host.system.probes``; it must never import ``base.config`` or a
+from ``base.host.system.probes``; it must never import configuration or a
 ``cli`` module.
 """
 

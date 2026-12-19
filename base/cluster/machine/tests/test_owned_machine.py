@@ -1,31 +1,36 @@
-from pathlib import Path
-
 import pytest
 
 from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
-from base.paths.tests.homes import point_home
+from base.cluster.machine.tests.identity import TestMachineConfig
 
 
-def test_construction_does_not_read_configuration(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    point_home(monkeypatch, tmp_path)
-    (tmp_path / ".env").write_bytes(b"\xff")
-    config = ConfigBoot()
+def test_construction_does_not_read_configuration() -> None:
+    reads = 0
+
+    class _Lazy(TestMachineConfig):
+        @property
+        def machine_name(self) -> str:
+            nonlocal reads
+            reads += 1
+            return "explicit"
+
+        @machine_name.setter
+        def machine_name(self, _value: str) -> None:
+            pass
+
+    config = _Lazy()
     owner = ConfiguredMachineIdentity(config)
-    assert not config.prepared
+    assert reads == 0
     owner.set(role="gateway")
     assert owner.role() == frozenset({"gateway"})
-    assert not config.prepared
-    with pytest.raises(UnicodeDecodeError):
-        owner.name()
+    assert reads == 0
+    assert owner.name() == "explicit"
+    assert reads == 1
 
 
 def test_role_never_requires_name_and_delivery_owners_are_independent() -> None:
-    prior_config = ConfigBoot()
-    prior_config.read_process_environment()
+    prior_config = TestMachineConfig()
     prior_config.set_field("machine_name", "")
     prior_config.set_field("machine_serve_gateway", True)
     prior_config.set_field("machine_serve_agent_runner", False)
@@ -33,8 +38,7 @@ def test_role_never_requires_name_and_delivery_owners_are_independent() -> None:
     assert prior.role() == frozenset({"gateway"})
     with pytest.raises(MachineNameMissing):
         prior.name()
-    next_config = ConfigBoot()
-    next_config.read_process_environment()
+    next_config = TestMachineConfig()
     next_config.set_field("machine_name", "next-host")
     current = ConfiguredMachineIdentity(next_config)
     assert current.name() == "next-host"
@@ -45,8 +49,7 @@ def test_role_never_requires_name_and_delivery_owners_are_independent() -> None:
 
 
 def test_owner_reset_observes_repaired_fields_without_resetting_another() -> None:
-    config = ConfigBoot()
-    config.read_process_environment()
+    config = TestMachineConfig()
     config.view.general.machine_name = "before"
     config.view.general.machine_description = "first"
     machine = ConfiguredMachineIdentity(config)
@@ -62,16 +65,12 @@ def test_owner_reset_observes_repaired_fields_without_resetting_another() -> Non
     assert other.name() == "before"
 
 
-def test_a_general_settings_source_answers_every_field() -> None:
-    from base.config.domains.general import GeneralSettings
-
-    general = GeneralSettings.from_environment(
-        {
-            "MEIVA_MACHINE_NAME": "desk",
-            "MEIVA_MACHINE_SERVE_AGENT_RUNNER": "true",
-            "MEIVA_MACHINE_HOST": "desk.vpn",
-            "MEIVA_MACHINE_DESCRIPTION": " ",
-        }
+def test_a_machine_facts_source_answers_every_field() -> None:
+    general = TestMachineConfig(
+        machine_name="desk",
+        machine_serve_agent_runner=True,
+        machine_host="desk.vpn",
+        machine_description=" ",
     )
     owner = ConfiguredMachineIdentity(general)
     assert owner.name() == "desk"

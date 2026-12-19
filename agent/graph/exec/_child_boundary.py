@@ -37,7 +37,7 @@ class ChildLaunch:
 
 # meiva:note
 # The child's launch: the parent's own environment (settings already materialized by
-# dotenv_boot), plus the identity the session env allowlist deliberately drops (Task #856) and
+# launch specs), plus the identity the session env allowlist deliberately drops (Task #856) and
 # the two envelope paths. The agent's settings travel in the request file's launch block, never in
 # the environment, so an unbound child cannot inherit another agent's pins.
 #

@@ -17,8 +17,8 @@ from base.agents.context.extensions import (
     PromptSection,
 )
 from base.api_contracts.agent_contract import Harness
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords

@@ -25,7 +25,7 @@ from agent.graph.llm_stream.deadlines import StreamBounds
 from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout, stream_bounds
 from agent.llm.errors import LLMStreamStallTimeoutError
 from agent.state import AgentState
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}

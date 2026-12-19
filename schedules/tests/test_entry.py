@@ -23,7 +23,7 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from base.cluster.machine import MachineIdentityReader
-from base.config.tests.configuration import data_plane_environment
+from base.host.env.tests.configuration import data_plane_environment
 from base.daemon.schedules.inputs import ScheduleInputs
 from base.native_process.loaded_commit import LoadedCommit
 from schedules.jobs.entry import fresh_schedule_entry, schedule_entry

@@ -13,8 +13,7 @@ from __future__ import annotations
 import pytest
 from langchain_anthropic import ChatAnthropic
 
-from base.config.domains.web import WebSettings
-from base.config.tests.configuration import model_overrides
+from base.host.env.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import (
@@ -264,25 +263,6 @@ class TestBuildChatModel:
                 llm_override="",
                 overrides=model_overrides(reasoning_effort="low"),
             )
-
-    def test_shipped_web_fetch_config_builds_an_accepted_request(
-        self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
-    ) -> None:
-        """The pair `meiva.web.fetch` ships with (MEIVA_WEB_FETCH_MODEL=deepseek-flash,
-        MEIVA_WEB_FETCH_REASONING=none) has to build a request the endpoint accepts —
-        that exact pair is what 400'd on every fetch in production."""
-        web = WebSettings.from_environment({})
-        llm = build_chat_model(
-            web.web_fetch_model,
-            reasoning_effort=web.web_fetch_reasoning,
-            catalog=model_catalog,
-            keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
-            llm_override="",
-            overrides=model_overrides(),
-        )
-        assert isinstance(llm, ChatAnthropic)
-        assert "extra_body" not in llm.model_kwargs
-        assert llm.thinking == {"type": "disabled"}
 
     def test_deepseek_unknown_effort_raises(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog

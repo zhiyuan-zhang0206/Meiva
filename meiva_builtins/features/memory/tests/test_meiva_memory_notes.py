@@ -9,8 +9,8 @@ from base.agents.context.extensions import ContextNote, ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
 from base.clock.tests.fakes import system_clock
 from base.cluster.machine import MachineIdentityReader
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home, memory_dir, workspace_dir, workspace_path
 from base.paths.home import resolve_meiva_home
