@@ -37,9 +37,8 @@ from base.lm.effort import EFFORT_VOCAB
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.host_deploy import LocalDeployConfig
 
-from .host_json import host_json_document, node_bootstrap
+from .host_json import host_json_document
 from .registry_store import (
-    REGISTRY_FIELDS,
     StoredRegistry,
     read_stored_registry,
     registry_database,
@@ -252,20 +251,23 @@ class _AgentNumberingFields(BaseModel):
     slots: tuple[tuple[StrictStr, StrictInt], ...]
 
 
-class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
+class NodeConfig(StrictJSON):
+    """The `host.json` node bootstrap: strict, closed, and independent of host.db."""
+
     node: str
     cluster: str
-    agent_numbering: AgentNumbering | None = None
-    agents: list[AgentT]
-    routes: list[RouteConfig] = Field(default_factory=list)
     port: Port
     local_token_file: Path
     credentials_file: Path | None = None
     workspace_root: Path | None = None
     peer: PeerConfig | None = None
-    legacy_aliases: list[LegacyAliasEntry] | None = None
-    cluster_read: object | None = Field(default=None, exclude=True)
+    claude: Path | None = None
+    codex: Path | None = None
+    antigravity: Path | None = None
+    subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
+    claude_balance_source: ClaudeBalanceSource | None = None
     enable_sdk: bool = False
+    harness_skip_permissions: bool = False
     poll_s: PositiveSeconds = 1.0
     external_mcp_issuer_url: str | None = None
     external_mcp_allow_fake_ip_webhooks: bool = False
@@ -284,6 +286,54 @@ class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
         if value is None:
             return None
         return relative_credentials_path(value)
+
+    @model_validator(mode="after")
+    def validate_bootstrap(self) -> Self:
+        if self.peer is not None and self.peer.port == self.port:
+            raise ValueError("local and peer listeners must have distinct ports")
+        if len({(entry.provider, entry.account) for entry in self.subscription_balances}) != len(
+            self.subscription_balances
+        ):
+            raise ValueError("Subscription balance accounts must be unique")
+        return self
+
+    def executable_for(self, harness: Harness) -> Path | None:
+        if harness is Harness.CODEX:
+            return self.codex
+        if harness is Harness.ANTIGRAVITY:
+            return self.antigravity
+        if harness is Harness.CLAUDE_CODE:
+            return self.claude
+        return None
+
+    def available_harnesses(self) -> tuple[str, ...]:
+        return tuple(
+            h.value for h in Harness if h is Harness.MEIVA or self.executable_for(h) is not None
+        )
+
+    @staticmethod
+    def default_external_provider_home(harness: str, user_home: Path) -> Path:
+        if harness == Harness.CLAUDE_CODE.value:
+            return (user_home / ".claude").resolve()
+        if harness == Harness.CODEX.value:
+            return (user_home / ".codex").resolve()
+        if harness == Harness.ANTIGRAVITY.value:
+            gemini = user_home / ".gemini"
+            if gemini.is_symlink():
+                resolved = gemini.resolve()
+                if resolved.name == ".gemini":
+                    return resolved.parent
+            return user_home
+        raise ValueError(f"Unsupported external harness: {harness}")
+
+
+class HostConfig(NodeConfig):
+    """The runtime configuration: the `host.json` bootstrap plus the host.db Agent registry."""
+
+    agent_numbering: AgentNumbering | None = None
+    agents: list[AgentConfig] = Field(default_factory=list)
+    routes: list[RouteConfig] = Field(default_factory=list)
+    legacy_aliases: list[LegacyAliasEntry] | None = None
 
     @field_validator("legacy_aliases")
     @classmethod
@@ -311,42 +361,7 @@ class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
             raise ValueError("a configured agent must be hosted on this node")
         if any(route.host_node == self.node for route in self.routes):
             raise ValueError("a route must name another node")
-        if self.peer is not None and self.peer.port == self.port:
-            raise ValueError("local and peer listeners must have distinct ports")
         return self
-
-
-class _DeployAgent(_ConfiguredRoute):
-    model_config = ConfigDict(extra="ignore")
-
-
-class DeployHostConfig(_HostBootstrap[_DeployAgent]):
-    """The host bootstrap and placement roster read by deployment."""
-
-    model_config = ConfigDict(extra="ignore")
-
-
-class NodeConfig(_HostBootstrap[AgentConfig]):
-    claude: Path | None = None
-    codex: Path | None = None
-    antigravity: Path | None = None
-    subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
-    claude_balance_source: ClaudeBalanceSource | None = None
-    harness_skip_permissions: bool = False
-
-    def executable_for(self, harness: Harness) -> Path | None:
-        if harness is Harness.CODEX:
-            return self.codex
-        if harness is Harness.ANTIGRAVITY:
-            return self.antigravity
-        if harness is Harness.CLAUDE_CODE:
-            return self.claude
-        return None
-
-    def available_harnesses(self) -> tuple[str, ...]:
-        return tuple(
-            h.value for h in Harness if h is Harness.MEIVA or self.executable_for(h) is not None
-        )
 
     @model_validator(mode="after")
     def validate_native_threads(self) -> Self:
@@ -362,10 +377,6 @@ class NodeConfig(_HostBootstrap[AgentConfig]):
 
     @model_validator(mode="after")
     def validate_provider_roster(self) -> Self:
-        if len({(entry.provider, entry.account) for entry in self.subscription_balances}) != len(
-            self.subscription_balances
-        ):
-            raise ValueError("Subscription balance accounts must be unique")
         self._validate_claude_balance_source()
         for agent in self.agents:
             if (
@@ -401,67 +412,38 @@ class NodeConfig(_HostBootstrap[AgentConfig]):
             raise ValueError(f"{agent.harness.value} requires an executable")
         return executable, self.default_external_provider_home(agent.harness.value, user_home)
 
-    @staticmethod
-    def default_external_provider_home(harness: str, user_home: Path) -> Path:
-        if harness == Harness.CLAUDE_CODE.value:
-            return (user_home / ".claude").resolve()
-        if harness == Harness.CODEX.value:
-            return (user_home / ".codex").resolve()
-        if harness == Harness.ANTIGRAVITY.value:
-            gemini = user_home / ".gemini"
-            if gemini.is_symlink():
-                resolved = gemini.resolve()
-                if resolved.name == ".gemini":
-                    return resolved.parent
-            return user_home
-        raise ValueError(f"Unsupported external harness: {harness}")
 
-
-def read_config(path: Path, *, home: Path) -> NodeConfig:
-    """The node configuration: the `host.json` bootstrap plus the Agent registry in host.db.
-
-    Before this home imports its registry, a full legacy `host.json` is the whole configuration.
-    After the import, registry fields still present in `host.json` are import input only.
-    """
+def read_bootstrap_config(path: Path, *, home: Path) -> NodeConfig:
+    """Read the strict, closed `host.json` node bootstrap; the registry lives in host.db."""
     raw = read_host_json(path, home=home)
-    return config_from_host_json(raw, read_stored_registry(registry_database(home)), home=home)
+    return NodeConfig.model_validate_json(json.dumps(host_json_document(raw, home=home)))
 
 
-def read_deploy_config(path: Path, *, home: Path) -> DeployHostConfig:
-    """Read the host bootstrap and roster structure without loading Agent provider settings."""
+def read_config(path: Path, *, home: Path) -> HostConfig:
+    """The runtime configuration: the `host.json` bootstrap plus the seeded host.db registry."""
     raw = read_host_json(path, home=home)
+    bootstrap = NodeConfig.model_validate_json(json.dumps(host_json_document(raw, home=home)))
     stored = read_stored_registry(registry_database(home))
-    return DeployHostConfig.model_validate_json(_host_config_json(raw, stored, home=home))
-
-
-def config_from_host_json(raw: bytes, stored: StoredRegistry | None, *, home: Path) -> NodeConfig:
-    return NodeConfig.model_validate_json(_host_config_json(raw, stored, home=home))
-
-
-def _host_config_json(raw: bytes, stored: StoredRegistry | None, *, home: Path) -> str:
-    document = host_json_document(raw, home=home)
     if stored is None:
-        if "agents" not in document:
-            raise ValueError("host.json is a node bootstrap but host.db has no Agent registry")
-        return json.dumps(document)
-    return compose_node_json(node_bootstrap(document), stored)
+        raise ValueError(
+            "host.db has no Agent registry; seed the node's registry before starting the host"
+        )
+    return HostConfig.model_validate_json(compose_node_json(bootstrap, stored))
 
 
-def read_host_json(path: Path, *, home: Path) -> bytes:
-    """The raw `host.json`. The running host only reads it."""
-    return _file_in_home(path, home).read_bytes()
-
-
-def compose_node_json(bootstrap: dict[str, object], stored: StoredRegistry) -> str:
-    if bootstrap.keys() & set(REGISTRY_FIELDS):
-        raise ValueError("a node bootstrap cannot carry Agent registry fields")
+def compose_node_json(bootstrap: NodeConfig, stored: StoredRegistry) -> str:
+    head = bootstrap.model_dump_json(exclude_unset=True)[1:-1]
     parts = [
         f'"agents":[{",".join(stored.entries["configured"])}]',
         f'"routes":[{",".join(stored.entries["route"])}]',
         *(f"{json.dumps(name)}:{body}" for name, body in sorted(stored.documents.items())),
     ]
-    head = json.dumps(bootstrap)[1:-1]
     return "{" + ",".join(part for part in (head, *parts) if part) + "}"
+
+
+def read_host_json(path: Path, *, home: Path) -> bytes:
+    """The raw `host.json`. The running host only reads it."""
+    return _file_in_home(path, home).read_bytes()
 
 
 def read_local_token(path: Path, *, home: Path) -> str:

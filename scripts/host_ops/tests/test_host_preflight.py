@@ -64,31 +64,16 @@ def test_the_derived_host_plist_keeps_the_installed_unit_but_not_the_oauth_token
     assert missing.error is not None and "no host plist" in missing.error
 
 
-def test_host_preflight_reads_the_roster_without_loading_agent_settings(tmp_path: Path) -> None:
+def test_host_preflight_validates_the_closed_node_bootstrap(tmp_path: Path) -> None:
     config = tmp_path / "host.json"
-    _ = config.write_text(
-        json.dumps(
-            {
-                "node": "mini",
-                "cluster": "c",
-                "agents": [
-                    {
-                        "agent": "0190a000-0000-71d2-8976-cdbfbcb7dcfd",
-                        "host_node": "mini",
-                        "workspace": str(tmp_path / "workspace"),
-                        "activate": True,
-                        "harness": "unknown-harness",
-                        "reasoning_effort": "unknown-effort",
-                    },
-                ],
-                "claude_balance_source": "old-settings",
-                "port": 8280,
-                "local_token_file": str(tmp_path / "local-token"),
-                "deploy": _deploy().model_dump(mode="json"),
-            }
-        ),
-        encoding="utf-8",
-    )
+    bootstrap = {
+        "node": "mini",
+        "cluster": "c",
+        "port": 8280,
+        "local_token_file": str(tmp_path / "local-token"),
+        "deploy": _deploy().model_dump(mode="json"),
+    }
+    _ = config.write_text(json.dumps(bootstrap), encoding="utf-8")
     plist = plistlib.dumps(
         {
             "Label": _HOST,
@@ -106,7 +91,10 @@ def test_host_preflight_reads_the_roster_without_loading_agent_settings(tmp_path
     _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
     assert _OBJ.validate_python(plistlib.loads(out.read_bytes()))["Label"] == _HOST
 
-    invalid_port = config.read_text().replace('"port": 8280', '"port": 70000')
+    _ = config.write_text(json.dumps({**bootstrap, "agents": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="'agents' is not a node bootstrap field"):
+        _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
+    invalid_port = json.dumps({**bootstrap, "port": 70000})
     _ = config.write_text(invalid_port, encoding="utf-8")
     with pytest.raises(ValueError, match="port"):
         _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
@@ -126,7 +114,6 @@ def test_host_preflight_renders_a_browser_spec_and_enforces_required_sidecar_inp
             {
                 "node": "mini",
                 "cluster": "c",
-                "agents": [],
                 "port": 8280,
                 "local_token_file": str(home / "local-token"),
                 "deploy": _deploy().model_dump(mode="json"),

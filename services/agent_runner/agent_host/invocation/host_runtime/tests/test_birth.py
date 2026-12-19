@@ -31,8 +31,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
+    HostConfig,
     NativeConfig,
-    NodeConfig,
     RouteConfig,
     read_config,
 )
@@ -73,7 +73,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
     request, agent = birth_fixture(account)
     original = read_config(request.config, home=request.home)
     native = NativeConfig(thread_id=42, delivery="prefix")
-    config = NodeConfig.model_validate(
+    config = HostConfig.model_validate(
         {
             **original.model_dump(),
             "agents": [
@@ -112,7 +112,7 @@ def test_external_provider_permissions_follow_the_node_setting(
     request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
     assert node.harness_skip_permissions is False
-    configured = NodeConfig.model_validate(
+    configured = HostConfig.model_validate(
         {
             **node.model_dump(),
             "harness_skip_permissions": node_opt_in,
@@ -145,8 +145,8 @@ def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -
         "agents": [codex],
     }
     with pytest.raises(ValueError, match="require the host SDK"):
-        _ = NodeConfig.model_validate(node_fields)
-    managed = NodeConfig.model_validate({**node_fields, "enable_sdk": True})
+        _ = HostConfig.model_validate(node_fields)
+    managed = HostConfig.model_validate({**node_fields, "enable_sdk": True})
     assert managed.agents[0].codex_workspace_tools is True
     for changes in (
         {"activate": False},
@@ -164,13 +164,13 @@ def test_claude_balance_source_requires_the_configured_local_agent(tmp_path: Pat
         "subscription_balances": ({"provider": "claude", "account": "fixture"},),
         "claude_balance_source": {"agent": agent.agent, "account": "fixture"},
     }
-    assert NodeConfig.model_validate(config).claude_balance_source is not None
+    assert HostConfig.model_validate(config).claude_balance_source is not None
     with pytest.raises(ValueError, match="active local Claude Code Agent"):
-        _ = NodeConfig.model_validate(
+        _ = HostConfig.model_validate(
             {**config, "claude_balance_source": {"agent": _BIRTH_AGENT, "account": "fixture"}}
         )
     with pytest.raises(ValueError, match="configured subscription account"):
-        _ = NodeConfig.model_validate({**config, "subscription_balances": ()})
+        _ = HostConfig.model_validate({**config, "subscription_balances": ()})
 
 
 @pytest.mark.parametrize(
@@ -369,7 +369,7 @@ def test_claude_legacy_binding_remains_read_only(tmp_path: Path) -> None:
 
 
 def _seed_provider_binding(
-    database: Path, entry: AgentConfig, config: NodeConfig, *, user_home: Path
+    database: Path, entry: AgentConfig, config: HostConfig, *, user_home: Path
 ) -> None:
     session = "2a38010f-0000-4000-8000-000000000001"
     binding_id = UUID("0198c1a0-0000-7000-8000-000000000001")
@@ -451,7 +451,7 @@ _CODEX_BINDING = UUID("0198c1a0-0000-7000-8000-000000000002")
 
 def _codex_import(
     tmp_path: Path,
-) -> tuple[BirthRequest, NodeConfig, HostLocalWrites, Path]:
+) -> tuple[BirthRequest, HostConfig, HostLocalWrites, Path]:
     request, entry = birth_fixture(tmp_path.resolve())
     config = read_config(request.config, home=request.home)
     codex = entry.model_copy(update={"harness": Harness.CODEX})
@@ -550,10 +550,10 @@ def test_default_external_provider_home_resolves_symlinked_gemini(tmp_path: Path
     user_home.mkdir()
     (user_home / ".gemini").symlink_to(target_gemini)
     assert (
-        NodeConfig.default_external_provider_home("antigravity", user_home)
+        HostConfig.default_external_provider_home("antigravity", user_home)
         == (tmp_path / "providers" / "agy").resolve()
     )
 
     plain_home = tmp_path / "plain-home"
     (plain_home / ".gemini").mkdir(parents=True)
-    assert NodeConfig.default_external_provider_home("antigravity", plain_home) == plain_home
+    assert HostConfig.default_external_provider_home("antigravity", plain_home) == plain_home

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from base.native_process.loaded_commit import read_release_record
 from base.native_process.os_platform import Platform
-from services.agent_runner.agent_host.invocation.host_runtime.config import read_deploy_config
+from services.agent_runner.agent_host.invocation.host_runtime.config import read_bootstrap_config
 from services.agent_runner.host_deploy import (
     DEFAULT_HOST_LABEL,
     Clock,
@@ -105,7 +105,7 @@ def activate_prepared_release(
     record = read_release_record(deployer.releases_dir / validate_release_id(release_id))
     if record is None:
         return None
-    host = read_deploy_config(deployer.config_path, home=deployer.home)
+    host = read_bootstrap_config(deployer.config_path, home=deployer.home)
     cfg = host.deploy
     if cfg is None:
         raise ValueError("a prepared fleet release requires a host deploy configuration")

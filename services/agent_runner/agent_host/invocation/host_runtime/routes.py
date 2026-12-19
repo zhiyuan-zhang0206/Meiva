@@ -91,7 +91,7 @@ from .capabilities.operator.contracts import (
     operator_receipt,
 )
 from .capabilities.operator.table import OPERATOR_SCOPED_PATH, OperatorBinding
-from .config import ManagedBirthFacts, NodeConfig
+from .config import HostConfig, ManagedBirthFacts
 from .history import HistoryUnavailableError
 from .interactions.mcp_ops.attached_chat import (
     AttachedCursorStaleError,
@@ -747,7 +747,7 @@ async def _no_runtime(_raw: bytes) -> JSONAnswer:
 
 
 def operator_worker_identities(
-    config: NodeConfig,
+    config: HostConfig,
     aliases: LegacyAgentAliases | None,
     roster: Mapping[UUID, Harness],
 ) -> dict[UUID, WorkerIdentity]:

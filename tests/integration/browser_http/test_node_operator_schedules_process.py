@@ -21,6 +21,8 @@ from .node_fixture import (
     GATEWAY_TOKEN,
     get_when,
     legacy_alias_entries,
+    read_node_document,
+    save_node_config,
     serve_fixture,
     start_host,
 )
@@ -64,7 +66,7 @@ def _add_migrated_worker(
 ) -> None:
     workspace = config.parent / str(agent)
     workspace.mkdir()
-    value = _VALUES.validate_json(config.read_bytes())
+    value = read_node_document(config.parent, config)
     entries = _ROWS.validate_python(value["agents"])
     value["agents"] = [
         *entries,
@@ -83,7 +85,7 @@ def _add_migrated_worker(
     ]
     aliases = ((42, AGENT), (43, OTHER_AGENT), (44, _GRANDCHILD))
     value["legacy_aliases"] = legacy_alias_entries(aliases)
-    _ = config.write_bytes(_VALUES.dump_json(value))
+    save_node_config(config.parent, config, value)
 
 
 @pytest.mark.parametrize("worker_node", ["mini", "air"])

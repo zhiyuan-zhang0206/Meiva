@@ -20,7 +20,7 @@ from base.api_contracts.status import (
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
-from ..config import NodeConfig
+from ..config import HostConfig
 from .listener import PeerRoute
 from .subscription_balances import LocalSubscriptionBalances
 
@@ -368,7 +368,7 @@ def _balance_probe(executable: Path | None, user_home: Path) -> tuple[Path, Path
 
 
 def host_status(
-    config: NodeConfig,
+    config: HostConfig,
     home: Path,
     uid: int,
     clock: Callable[[], datetime],

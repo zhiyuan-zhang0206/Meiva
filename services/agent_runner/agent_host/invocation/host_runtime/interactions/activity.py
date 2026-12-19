@@ -30,7 +30,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
-from ..config import ManagedBirthFacts, NodeConfig
+from ..config import HostConfig, ManagedBirthFacts
 from ..host_db import (
     HostAttentionService,
     TurnActivityHourlyInput,
@@ -649,7 +649,7 @@ async def run_initial_usage_sync(
 
 
 def build_usage_ledger(
-    config: NodeConfig,
+    config: HostConfig,
     home: Path,
     writes: HostLocalWrites,
     harness: RuntimeHarnesses,
@@ -753,7 +753,7 @@ def prepare_host_balances(
 
 def prepare_usage_services(
     balances: HostBalanceHandles,
-    config: NodeConfig,
+    config: HostConfig,
     home: Path,
     writes: HostLocalWrites,
     harness: RuntimeHarnesses,

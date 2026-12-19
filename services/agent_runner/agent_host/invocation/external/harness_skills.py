@@ -34,7 +34,7 @@ _MANIFEST_FORMAT: Literal[1] = 1
 _IGNORED = frozenset({"__pycache__", ".DS_Store", ".git"})
 # meiva:note
 # The directory each harness's CLI scans for user-level `<skill>/SKILL.md`, under the provider
-# home `NodeConfig.default_external_provider_home` resolves. Antigravity's provider home is the
+# home `HostConfig.default_external_provider_home` resolves. Antigravity's provider home is the
 # user's home, and `agy` reads `~/.gemini/config/skills/` (its own help text names it).
 _SKILLS_SUBPATH: Mapping[Harness, tuple[str, ...]] = {
     Harness.CLAUDE_CODE: ("skills",),

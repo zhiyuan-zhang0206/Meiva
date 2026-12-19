@@ -17,15 +17,41 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.untyped import object_of
 from base.paths import repo_root
-from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
+from services.agent_runner.agent_host.invocation.host_runtime.config import (
+    AgentConfig,
+    HostConfig,
+    NodeConfig,
+    read_config,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+    agent_row,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.registry_store import upsert_rows
 
 from .birth_fixture import birth_writer, fixture_registry
-from .registry_fixture import keep_only_the_bootstrap, legacy_home
+from .registry_fixture import seeded_home
 
 _TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
 _HOST = "services.agent_runner.agent_host.invocation.host_runtime"
 _ROSTER = TypeAdapter(dict[str, list[dict[str, JsonValue]]])
 _MCP = TypeAdapter(dict[str, object])
+
+
+def _write_bootstrap(path: Path, config: HostConfig) -> None:
+    bootstrap = NodeConfig.model_validate(
+        {key: value for key, value in config.model_dump().items() if key in NodeConfig.model_fields}
+    )
+    _ = path.write_text(bootstrap.model_dump_json(exclude_unset=True), encoding="utf-8")
+
+
+def _upsert_agents(home: Path, entries: list[AgentConfig]) -> None:
+    registry = fixture_registry(home)
+    with registry.write() as conn:
+        _ = upsert_rows(
+            conn,
+            [agent_row(entry, "configured") for entry in entries],
+            recorded_at=registry.recorded_at(),
+        )
 
 
 @asynccontextmanager
@@ -102,29 +128,27 @@ async def _roster(client: httpx.AsyncClient) -> dict[str, JsonValue]:
     return {str(row["agent"]): row.get("alias") for row in rows}
 
 
-async def test_migrated_home_boots_with_the_same_roster_and_aliases(
+async def test_seeded_home_boots_with_the_roster_and_aliases_from_host_db(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
-    request, legacy = legacy_home(tmp_path, agents=200, routes=200, active=20)
+    request, legacy = seeded_home(tmp_path, agents=200, routes=200, active=20)
     _ = legacy.local_token_file.write_text(_TOKEN)
     legacy.local_token_file.chmod(0o600)
     config = legacy.model_copy(update={"port": unused_tcp_port})
-    _ = request.config.write_text(config.model_dump_json(exclude_unset=True))
+    _write_bootstrap(request.config, config)
     home = request.home.resolve()
+    bootstrap = request.config.read_bytes()
+    assert len(bootstrap) < 2048
+    assert read_config(request.config, home=home) == config
 
-    async with _host(home, request.config, config.port, "host-legacy.log") as client:
+    async with _host(home, request.config, config.port, "host-seeded.log") as client:
         before = await _roster(client)
     assert len(before) == 21
     assert before[str(legacy.agents[20].agent)] == 1019
-
-    original_size = request.config.stat().st_size
-    bootstrap_size = keep_only_the_bootstrap(fixture_registry(home), request.config)
-    assert bootstrap_size < 2048 < original_size
-    assert read_config(request.config, home=home) == config
-    async with _host(home, request.config, config.port, "host-migrated.log") as client:
+    async with _host(home, request.config, config.port, "host-seeded-again.log") as client:
         after = await _roster(client)
     assert after == before
-    assert len(request.config.read_bytes()) == bootstrap_size
+    assert request.config.read_bytes() == bootstrap
 
 
 @pytest.mark.parametrize(
@@ -140,7 +164,7 @@ async def test_migrated_home_boots_with_the_same_roster_and_aliases(
 async def test_bad_external_agent_stays_offline_while_host_serves(
     tmp_path: Path, unused_tcp_port: int, failure: str, sdk: bool, diagnostic: str
 ) -> None:
-    request, legacy = legacy_home(tmp_path, agents=1, routes=0, active=1)
+    request, legacy = seeded_home(tmp_path, agents=1, routes=0, active=1)
     home = request.home.resolve()
     healthy, broken = legacy.agents
     executable = home / "missing-codex" if failure == "binary" else legacy.claude
@@ -163,7 +187,8 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
     )
     _ = config.local_token_file.write_text(_TOKEN)
     config.local_token_file.chmod(0o600)
-    _ = request.config.write_text(config.model_dump_json(exclude_unset=True))
+    _write_bootstrap(request.config, config)
+    _upsert_agents(home, [healthy, broken])
 
     async with _host(home, request.config, config.port, "host-with-broken-agent.log") as client:
         assert set(await _roster(client)) == {str(healthy.agent)}
@@ -304,7 +329,7 @@ async def test_attached_home_reads_run_status_on_demand(
     tmp_path: Path,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
-    request, legacy = legacy_home(tmp_path.resolve(), agents=0, routes=0)
+    request, legacy = seeded_home(tmp_path.resolve(), agents=0, routes=0)
     home = request.home
     (original,) = legacy.agents
     attached = original.model_copy(update={"harness": Harness.ANTIGRAVITY})
@@ -312,7 +337,8 @@ async def test_attached_home_reads_run_status_on_demand(
     config = legacy.model_copy(
         update={"agents": [attached], "port": host_port, "antigravity": Path("/usr/bin/false")}
     )
-    _ = request.config.write_text(config.model_dump_json(exclude_unset=True))
+    _write_bootstrap(request.config, config)
+    _upsert_agents(home, [attached])
     _ = config.local_token_file.write_text(_TOKEN)
     config.local_token_file.chmod(0o600)
 

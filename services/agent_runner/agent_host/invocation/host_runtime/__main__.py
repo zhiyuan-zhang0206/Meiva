@@ -45,18 +45,14 @@ from .capabilities.memory import embedding_locator
 from .capabilities.schedule_engine import ScheduleLaunch
 from .config import (
     AgentConfig,
+    HostConfig,
     read_config,
     read_local_token,
     require_directory,
     validate_http_url,
 )
-from .config import (
-    NodeConfig as HostConfig,
-)
 from .peer.peer_worker import digest_local_token
 from .provider_settings import linked_file_policy
-from .registry.host_registry import HostRegistry
-from .registry.registry_import import import_legacy_registry
 from .serve.host_process import HostProcess, NativeFallbacks
 from .serve.meiva_harness import MeivaHarnessConfig
 from .serve.process import serve_host
@@ -331,17 +327,6 @@ def main() -> None:
     instance = take_instance_lock(home)
     try:
         _ = clean_stale_run_files(home)
-        imported = import_legacy_registry(
-            HostRegistry(home, darwin=sys.platform == "darwin", now=clock.now), args.config
-        )
-        if imported.imported:
-            _log.info("Imported the host.json Agent registry: %s", imported)
-            config = apply_external_runtime_overrides(
-                read_config(args.config, home=home),
-                issuer_url=args.external_mcp_issuer_url,
-                allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
-                environ=os.environ,
-            )
         supervisor = select_deployment(
             platform=Platform.current().system,
             run_subprocess=default_run_subprocess,

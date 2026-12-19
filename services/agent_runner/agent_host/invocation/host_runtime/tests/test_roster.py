@@ -257,10 +257,10 @@ def test_the_harness_launch_environment_drops_ambient_and_web_credentials(
 def test_host_json_credentials_file_is_a_relative_path(tmp_path: Path) -> None:
     from pydantic import ValidationError
 
-    from services.agent_runner.agent_host.invocation.host_runtime.config import NodeConfig
+    from services.agent_runner.agent_host.invocation.host_runtime.config import HostConfig
 
-    def config(credentials_file: Path) -> NodeConfig:
-        return NodeConfig(
+    def config(credentials_file: Path) -> HostConfig:
+        return HostConfig(
             node="mini",
             cluster=CLUSTER,
             agents=[],

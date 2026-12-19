@@ -43,7 +43,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    NodeConfig,
+    HostConfig,
     PeerConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
@@ -94,7 +94,7 @@ class _NoWake:
         del agent
 
 
-def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, NodeConfig]:
+def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, HostConfig]:
     home, user_home, ws_root, parent_ws = (
         base / "host",
         base / "user",
@@ -112,7 +112,7 @@ def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, N
         if with_peer
         else None
     )
-    cfg = NodeConfig(
+    cfg = HostConfig(
         node="mini",
         cluster=CLUSTER,
         agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),)),

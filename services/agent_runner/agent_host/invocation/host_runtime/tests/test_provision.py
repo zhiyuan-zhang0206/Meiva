@@ -12,8 +12,8 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
+    HostConfig,
     NativeConfig,
-    NodeConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
 
@@ -23,7 +23,7 @@ from .host_fixture import fixture_host
 def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
-    config = NodeConfig(
+    config = HostConfig(
         node="mini",
         cluster=CLUSTER,
         agents=[],
@@ -57,7 +57,7 @@ def test_native_original_identity_requires_its_alias(tmp_path: Path, state: str)
     home = tmp_path.resolve()
     writes = fixture_host(home)
     alias = 43 if state == "wrong_alias" else 42
-    config = NodeConfig(
+    config = HostConfig(
         node="mini",
         cluster=CLUSTER,
         agents=[
@@ -88,7 +88,7 @@ def test_native_original_identity_requires_its_alias(tmp_path: Path, state: str)
 def test_second_provision_writes_nothing(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
-    config = NodeConfig(
+    config = HostConfig(
         node="mini",
         cluster=CLUSTER,
         agents=[],

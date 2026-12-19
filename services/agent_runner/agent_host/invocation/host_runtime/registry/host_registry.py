@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -29,8 +29,11 @@ from ..registry_store import (
     RegistryKind,
     RegistryRow,
     entries_of_kind,
+    import_marker,
+    mark_imported,
     read_reservation,
     registry_database,
+    replace_documents,
     stored_entry,
     upsert_rows,
     write_reservation,
@@ -136,6 +139,32 @@ class HostRegistry:
         with self.write() as conn:
             body = read_reservation(conn, receipt)
         return None if body is None else BirthReservation.model_validate_json(body)
+
+    def seed(
+        self,
+        *,
+        source_sha256: str,
+        agents: Sequence[AgentConfig] = (),
+        routes: Sequence[RouteConfig] = (),
+        documents: Mapping[str, str | None] | None = None,
+    ) -> None:
+        """Create this home's Agent registry once, for a fresh node.
+
+        Existing hosts already carry the registry and its marker, so a second seed fails fast.
+        """
+        with self.write() as conn:
+            if import_marker(conn) is not None:
+                raise RegistryConflictError("the Agent registry is already seeded")
+            recorded_at = self.recorded_at()
+            rows = [
+                *(agent_row(entry, "configured") for entry in agents),
+                *(route_row(route) for route in routes),
+            ]
+            if rows:
+                _ = upsert_rows(conn, rows, recorded_at=recorded_at)
+            if documents:
+                replace_documents(conn, documents, recorded_at=recorded_at)
+            mark_imported(conn, source_sha256, recorded_at=recorded_at)
 
     def reserve(self, receipt: str, reservation: BirthReservation) -> None:
         with self.write() as conn:

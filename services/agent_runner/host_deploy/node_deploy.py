@@ -49,8 +49,8 @@ _log = logging.getLogger(__name__)
 DEFAULT_HOST_LABEL: Final[str] = "com.meiva.agent-host"
 PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
-    "from services.agent_runner.agent_host.invocation.host_runtime.config import read_deploy_config; "
-    "read_deploy_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
+    "from services.agent_runner.agent_host.invocation.host_runtime.config import read_bootstrap_config; "
+    "read_bootstrap_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
 )
 
 
@@ -69,11 +69,11 @@ _REGISTRY_ACTIVE_SQL: Final[str] = (
 
 
 class AgentRegistryMissingError(RuntimeError):
-    """The home has neither an imported host.db registry nor a legacy host.json roster."""
+    """The home's host.db has no seeded Agent registry."""
 
 
-def read_active_agent_ids(home: Path, config_path: Path) -> tuple[str, ...]:
-    """The active local Agents: host.db's registry once imported, else a legacy host.json."""
+def read_active_agent_ids(home: Path) -> tuple[str, ...]:
+    """The active local Agents from the seeded host.db registry."""
     from base.db.sqlite.write import read_transaction
 
     database = home / "state" / "host.db"
@@ -85,13 +85,7 @@ def read_active_agent_ids(home: Path, config_path: Path) -> tuple[str, ...]:
             ):
                 rows = object_of(conn.execute(_REGISTRY_ACTIVE_SQL).fetchall)
                 return tuple(_text_column(row) for row in _rows(rows))
-    legacy = _legacy_active_agent_ids(config_path)
-    if legacy is None:
-        raise AgentRegistryMissingError(
-            f"{database} has no Agent registry and {config_path} lists no agents;"
-            " restore state/host.db or a host.json that lists them"
-        )
-    return legacy
+    raise AgentRegistryMissingError(f"{database} has no Agent registry; seed the host registry")
 
 
 def _rows(rows: object) -> list[object]:
@@ -106,42 +100,22 @@ def _text_column(row: object) -> str:
     raise TypeError(f"host_agent_registry returned an invalid agent_uuid row: {row!r}")
 
 
-def _legacy_active_agent_ids(config_path: Path) -> tuple[str, ...] | None:
-    if not config_path.is_file():
-        return None
-    doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    if not is_object_dict(doc):
-        raise ValueError(f"{config_path} is not a JSON object")
-    raw_agents = doc.get("agents")
-    if raw_agents is None:
-        return None
-    if not is_object_list(raw_agents):
-        raise ValueError(f"{config_path} agents is not a list")
-    ids: list[str] = []
-    for entry in raw_agents:
-        if is_object_dict(entry) and entry.get("activate", True):
-            agent_id = entry.get("agent")
-            if isinstance(agent_id, str) and agent_id:
-                ids.append(agent_id)
-    return tuple(ids)
-
-
-def active_agent_dbs(home: Path, config_path: Path) -> list[Path]:
+def active_agent_dbs(home: Path) -> list[Path]:
     agents_dir = home / "state" / "agents"
     if not agents_dir.is_dir():
         return []
     return sorted(
         candidate
-        for agent_id in read_active_agent_ids(home, config_path)
+        for agent_id in read_active_agent_ids(home)
         if (candidate := agents_dir / agent_id / "agent.db").is_file()
     )
 
 
-def count_running_turns(home: Path, config_path: Path) -> int:
+def count_running_turns(home: Path) -> int:
     from base.db.sqlite.write import read_transaction
 
     total = 0
-    for db in active_agent_dbs(home, config_path):
+    for db in active_agent_dbs(home):
         try:
             with read_transaction(db, timeout_s=2.0) as conn:
                 row = object_of(
@@ -403,7 +377,7 @@ class CoreHostDeployer:
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
         deadline = self.monotonic() + max(0.0, timeout_s)
         while True:
-            running = count_running_turns(self.home, self.config_path)
+            running = count_running_turns(self.home)
             if running == 0:
                 return
             if self.monotonic() >= deadline:
@@ -654,12 +628,12 @@ class TokenFileStep:
 
 
 def running_host_local_endpoint(config_path: Path) -> tuple[int, Path]:
-    """The running host's local listener port and bearer token file, from either `host.json` shape.
+    """The running host's local listener port and bearer token file from its `host.json` bootstrap.
 
-    A full legacy file names `port` and `local_token_file`; a shrunk bootstrap names them only to
-    differ from their conventions in `base.host.host_bootstrap`. Before `migrate_local_token_file`
-    has run, a home may still hold only the pre-rename token file, which a running older release
-    reads. A malformed `port` raises instead of guessing.
+    The bootstrap names `port` and `local_token_file` only to differ from their conventions in
+    `base.host.host_bootstrap`. Before `migrate_local_token_file` has run, a home may still hold
+    only the pre-rename token file, which a running older release reads. A malformed `port`
+    raises instead of guessing.
     """
     doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
     if not is_object_dict(doc):

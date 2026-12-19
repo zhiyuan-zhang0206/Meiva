@@ -3,14 +3,17 @@ import json
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 from pydantic import TypeAdapter
 
+from base.agents.inbox.host_write import OperationKey
 from base.agents.incarnation.host_sdk import SpawnAgent
 from base.cluster.authority.peer_contract.legacy_aliases import index_legacy_aliases
+from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.peer_contract.trust import AgentNumbering
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -20,16 +23,19 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
+    HostConfig,
     NodeConfig,
     read_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
-from services.agent_runner.agent_host.invocation.host_runtime.registry.registry_import import (
-    import_legacy_registry,
+from services.agent_runner.agent_host.invocation.host_runtime.registry.seed import (
+    seed_registry,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,
     read_archived_parents,
+    read_stored_registry,
+    replace_documents,
 )
 from services.agent_runner.host_deploy import (
     AgentRegistryMissingError,
@@ -37,39 +43,31 @@ from services.agent_runner.host_deploy import (
 )
 
 from .birth_fixture import birth_writer, fixture_registry
-from .registry_fixture import keep_only_the_bootstrap, legacy_home
+from .registry_fixture import seeded_home
 
 _OBJECT = TypeAdapter(dict[str, object])
 _CHILD = UUID("0190a000-0000-7000-8000-000000000007")
 _OFFLINE = UUID("0190a000-0000-7000-8000-000000000008")
 
 
-def _aliases(config: NodeConfig) -> dict[int, UUID]:
+def _aliases(config: HostConfig) -> dict[int, UUID]:
     entries = config.legacy_aliases
     assert entries is not None
     return dict(index_legacy_aliases(entries).by_alias)
 
 
-def test_import_reproduces_the_legacy_roster_and_is_idempotent(tmp_path: Path) -> None:
-    request, legacy = legacy_home(tmp_path, agents=20, routes=30)
-    raw = request.config.read_bytes()
-    registry = fixture_registry(request.home)
-
-    first = import_legacy_registry(registry, request.config)
-    assert (first.imported, first.configured, first.routes, first.written) == (True, 21, 30, 51)
-    assert read_config(request.config, home=request.home) == legacy
-    again = import_legacy_registry(registry, request.config)
-    assert not again.imported
-    assert again.source_sha256 == first.source_sha256
-    assert request.config.read_bytes() == raw
+def _write_bootstrap(path: Path, config: HostConfig) -> None:
+    bootstrap = NodeConfig.model_validate(
+        {key: value for key, value in config.model_dump().items() if key in NodeConfig.model_fields}
+    )
+    _ = path.write_text(bootstrap.model_dump_json(exclude_unset=True), encoding="utf-8")
 
 
 def test_archived_lineage_is_outside_the_registry_documents_read_by_older_hosts(
     tmp_path: Path,
 ) -> None:
-    request, legacy = legacy_home(tmp_path, agents=2, routes=1)
+    request, legacy = seeded_home(tmp_path, agents=2, routes=1)
     registry = fixture_registry(request.home)
-    _ = import_legacy_registry(registry, request.config)
     parents = {str(_CHILD): str(legacy.agents[0].agent)}
     assert read_archived_parents(registry.database, timeout_s=2) == {}
     with registry.write() as conn:
@@ -82,37 +80,11 @@ def test_archived_lineage_is_outside_the_registry_documents_read_by_older_hosts(
     assert read_archived_parents(registry.database, timeout_s=2) == {_CHILD: legacy.agents[0].agent}
 
 
-def test_import_merges_a_changed_legacy_file_and_rejects_a_kind_change(tmp_path: Path) -> None:
-    request, legacy = legacy_home(tmp_path, agents=3, routes=2)
-    registry = fixture_registry(request.home)
-    _ = import_legacy_registry(registry, request.config)
-    renamed = legacy.agents[1].model_copy(update={"model": "claude-renamed"})
-    edited = legacy.model_copy(update={"agents": [legacy.agents[0], renamed, *legacy.agents[2:]]})
-    _ = request.config.write_text(edited.model_dump_json(exclude_unset=True))
-    merged = import_legacy_registry(registry, request.config)
-    assert (merged.imported, merged.written) == (True, 1)
-    assert read_config(request.config, home=request.home).agents[1].model == "claude-renamed"
-
-    route = legacy.routes[0]
-    moved = legacy.agents[1].model_copy(update={"agent": route.agent, "host_node": "mini"})
-    clash = edited.model_copy(
-        update={"agents": [*edited.agents, moved], "routes": legacy.routes[1:]}
-    )
-    _ = request.config.write_text(clash.model_dump_json(exclude_unset=True))
-    with pytest.raises(RegistryConflictError, match="already registered as route"):
-        _ = import_legacy_registry(registry, request.config)
-    assert read_config(request.config, home=request.home) == edited
-
-
 def test_a_thousand_agent_home_keeps_roster_and_aliases_without_the_roster_in_host_json(
     tmp_path: Path,
 ) -> None:
-    request, legacy = legacy_home(tmp_path, agents=1000, routes=2000)
-    original = request.config.read_bytes()
-    assert len(original) > 400_000
-    registry = fixture_registry(request.home)
-
-    assert keep_only_the_bootstrap(registry, request.config) < 2048
+    request, legacy = seeded_home(tmp_path, agents=1000, routes=2000)
+    assert request.config.stat().st_size < 2048
     assert (
         not {"agents", "routes", "agent_numbering", "legacy_aliases"}
         & _OBJECT.validate_json(request.config.read_bytes()).keys()
@@ -122,10 +94,130 @@ def test_a_thousand_agent_home_keeps_roster_and_aliases_without_the_roster_in_ho
     assert _aliases(migrated) == _aliases(legacy)
 
 
+def test_seed_registry_prepares_a_fresh_node(tmp_path: Path) -> None:
+    home = (tmp_path / "fresh").resolve()
+    home.mkdir()
+    config = home / "host.json"
+    raw = json.dumps(
+        {
+            "node": "mini",
+            "cluster": CLUSTER,
+            "claude": "/usr/bin/false",
+            "port": 6101,
+            "local_token_file": str(home / "local-token"),
+        }
+    ).encode()
+    _ = config.write_bytes(raw)
+
+    assert seed_registry(home, config, darwin=False) == home
+    stored = read_stored_registry(home / "state" / "host.db")
+    assert stored is not None and stored.source_sha256 == sha256(raw).hexdigest()
+    node = read_config(config, home=home)
+    assert node.agents == [] and node.routes == []
+    assert config.read_bytes() == raw
+    with pytest.raises(RegistryConflictError, match="already seeded"):
+        _ = seed_registry(home, config, darwin=False)
+
+
+def test_seed_registry_accepts_a_fresh_node_seed_document(tmp_path: Path) -> None:
+    home = (tmp_path / "fresh").resolve()
+    home.mkdir()
+    workspace = home / "workspace"
+    workspace.mkdir()
+    config = home / "host.json"
+    _ = config.write_text(
+        json.dumps(
+            {
+                "node": "mini",
+                "cluster": CLUSTER,
+                "claude": "/usr/bin/false",
+                "port": 6101,
+                "local_token_file": str(home / "local-token"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    seed = home / "seed.json"
+    _ = seed.write_text(
+        json.dumps(
+            {
+                "agents": [
+                    {
+                        "agent": str(_OFFLINE),
+                        "host_node": "mini",
+                        "workspace": str(workspace),
+                        "activate": True,
+                    }
+                ],
+                "routes": [],
+                "agent_numbering": AgentNumbering("a" * 64, 100, (("mini", 0),)).wire_fields(),
+                "legacy_aliases": [{"alias": 42, "agent": str(_OFFLINE)}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert seed_registry(home, config, darwin=False, seed=seed) == home
+    node = read_config(config, home=home)
+    assert [entry.agent for entry in node.agents] == [_OFFLINE]
+    assert node.agent_numbering == AgentNumbering("a" * 64, 100, (("mini", 0),))
+    assert _aliases(node) == {42: _OFFLINE}
+
+
+def test_seed_registry_rejects_unknown_seed_keys(tmp_path: Path) -> None:
+    home = (tmp_path / "fresh").resolve()
+    home.mkdir()
+    config = home / "host.json"
+    _ = config.write_text(
+        json.dumps(
+            {
+                "node": "mini",
+                "cluster": CLUSTER,
+                "claude": "/usr/bin/false",
+                "port": 6101,
+                "local_token_file": str(home / "local-token"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    seed = home / "seed.json"
+    _ = seed.write_text('{"owner": "old"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown registry seed keys"):
+        _ = seed_registry(home, config, darwin=False, seed=seed)
+    assert read_stored_registry(home / "state" / "host.db") is None
+
+
+def test_fresh_node_birth_seeds_the_registry_and_writes_only_host_db(tmp_path: Path) -> None:
+    home = (tmp_path / "fresh").resolve()
+    home.mkdir()
+    root = home / "workspaces"
+    root.mkdir()
+    config = home / "host.json"
+    raw = json.dumps(
+        {
+            "node": "mini",
+            "cluster": CLUSTER,
+            "claude": "/usr/bin/false",
+            "port": 6101,
+            "local_token_file": str(home / "local-token"),
+        }
+    ).encode()
+    _ = config.write_bytes(raw)
+    request = BirthRequest(home, config, root, OperationKey("first-agent"), None)
+    receipt = configure_birth(
+        request,
+        allocate_agent=lambda: _OFFLINE,
+        registry=fixture_registry(home),
+    )
+    assert config.read_bytes() == raw
+    assert read_stored_registry(home / "state" / "host.db") is not None
+    node = read_config(config, home=home)
+    assert [entry.agent for entry in node.agents] == [_OFFLINE]
+    assert receipt.route.agent == _OFFLINE
+
+
 def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
-    request, legacy = legacy_home(tmp_path, agents=2, routes=1)
+    request, legacy = seeded_home(tmp_path, agents=2, routes=1)
     registry = fixture_registry(request.home)
-    _ = keep_only_the_bootstrap(registry, request.config)
     bootstrap = request.config.read_bytes()
     receipt = configure_birth(
         replace(request, operation_key=request.operation_key),
@@ -144,45 +236,53 @@ def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
 
 
 def test_deployer_reads_the_active_agents_from_the_registry(tmp_path: Path) -> None:
-    request, legacy = legacy_home(tmp_path, agents=4, routes=2, active=2)
+    request, legacy = seeded_home(tmp_path, agents=4, routes=2, active=2)
     expected = tuple(str(entry.agent) for entry in legacy.agents if entry.activate)
     assert len(expected) == 3
-    assert read_active_agent_ids(request.home, request.config) == expected
+    assert read_active_agent_ids(request.home) == expected
     registry = fixture_registry(request.home)
-    _ = keep_only_the_bootstrap(registry, request.config)
-    assert read_active_agent_ids(request.home, request.config) == expected
     _ = configure_birth(request, allocate_agent=lambda: _OFFLINE, registry=registry)
-    assert read_active_agent_ids(request.home, request.config) == (*expected, str(_OFFLINE))
+    assert read_active_agent_ids(request.home) == (*expected, str(_OFFLINE))
 
     (request.home / "state" / "host.db").unlink()
     with pytest.raises(AgentRegistryMissingError, match="has no Agent registry"):
-        _ = read_active_agent_ids(request.home, request.config)
+        _ = read_active_agent_ids(request.home)
 
 
-def _managed_state(request: BirthRequest, tmp_path: Path) -> NodeConfig:
+def _managed_state(request: BirthRequest, tmp_path: Path) -> HostConfig:
     workspace = tmp_path / "child-workspaces"
     workspace.mkdir(mode=0o700)
     executable = Path("/usr/bin/false").resolve()
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
     config = read_config(request.config, home=request.home).model_copy(
         update={
-            "agent_numbering": AgentNumbering("a" * 64, 100, (("mini", 0),)),
+            "agent_numbering": numbering,
             "legacy_aliases": None,
             "claude": executable,
             "workspace_root": workspace,
             "enable_sdk": True,
         }
     )
-    _ = request.config.write_text(config.model_dump_json(exclude_unset=True))
+    _write_bootstrap(request.config, config)
+    registry = fixture_registry(request.home)
+    with registry.write() as conn:
+        replace_documents(
+            conn,
+            {
+                "agent_numbering": TypeAdapter(object).dump_json(numbering.wire_fields()).decode(),
+                "legacy_aliases": None,
+            },
+            recorded_at=registry.recorded_at(),
+        )
     return config
 
 
 async def test_managed_birth_writes_only_host_db(
     tmp_path: Path,
 ) -> None:
-    request, _ = legacy_home(tmp_path, agents=1, routes=0)
+    request, _ = seeded_home(tmp_path, agents=1, routes=0)
     base = _managed_state(request, tmp_path)
     registry = fixture_registry(request.home)
-    _ = keep_only_the_bootstrap(registry, request.config)
     config = read_config(request.config, home=request.home)
     assert config == base
     bootstrap = request.config.read_bytes()
@@ -226,15 +326,3 @@ async def test_managed_birth_writes_only_host_db(
     ).local_agents
     assert resumed_agents == {parent}
     assert registry.managed_children() == (child,)
-
-
-def test_bootstrap_without_an_imported_registry_fails_fast(tmp_path: Path) -> None:
-    request, _ = legacy_home(tmp_path, agents=1, routes=0)
-    document = _OBJECT.validate_json(request.config.read_bytes())
-    for field in ("agents", "routes", "agent_numbering", "legacy_aliases"):
-        _ = document.pop(field, None)
-    _ = request.config.write_text(json.dumps(document))
-    with pytest.raises(ValueError, match="no Agent registry"):
-        _ = read_config(request.config, home=request.home)
-    with pytest.raises(ValueError, match="no Agent registry"):
-        _ = import_legacy_registry(fixture_registry(request.home), request.config)

@@ -52,7 +52,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from .config import AgentConfig, NodeConfig, require_external_directory
+from .config import AgentConfig, HostConfig, require_external_directory
 from .interactions.questions import HostQuestions
 from .peer.agent_label import shown_labels
 from .sdk.host_sdk import HostSDKServer
@@ -314,7 +314,7 @@ def _entry_slices(
 
 
 def native_graphs(
-    config: NodeConfig,
+    config: HostConfig,
     *,
     home: Path,
     executable: str,

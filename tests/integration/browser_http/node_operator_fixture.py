@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from uuid import UUID
 
@@ -6,6 +5,8 @@ from pydantic import JsonValue, TypeAdapter
 
 from tests.integration.browser_http.node_fixture import (
     configure_node,
+    read_node_document,
+    save_node_config,
     write_cluster_token,
 )
 
@@ -31,7 +32,7 @@ def configure_operator_relay(
         (source, origin_config, "air", source_peer, {"mini": f"http://127.0.0.1:{proxy_port}"}),
         (target, host_config, "mini", target_peer, {"air": f"http://127.0.0.1:{source_peer}"}),
     ):
-        config = _VALUES.validate_json(path.read_bytes())
+        config = read_node_document(home, path)
         config["node"] = node
         config["peer"] = {
             "host": "127.0.0.1",
@@ -42,15 +43,11 @@ def configure_operator_relay(
         if node == "air":
             config["agents"] = []
         elif numberless is not None:
-            config["agents"] = [*_agents(config), _numberless_agent(target, numberless)]
-        _ = path.write_text(json.dumps(config), encoding="utf-8")
+            agents = config["agents"]
+            assert isinstance(agents, list)
+            config["agents"] = [*agents, _numberless_agent(target, numberless)]
+        save_node_config(home, path, config)
     return origin_config, host_config
-
-
-def _agents(config: dict[str, JsonValue]) -> list[JsonValue]:
-    agents = config["agents"]
-    assert isinstance(agents, list)
-    return agents
 
 
 def _numberless_agent(home: Path, agent: UUID) -> JsonValue:

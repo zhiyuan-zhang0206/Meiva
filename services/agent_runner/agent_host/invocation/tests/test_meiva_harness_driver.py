@@ -43,8 +43,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.opera
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
+    HostConfig,
     NativeConfig,
-    NodeConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
     compose_handoff,
@@ -123,10 +123,10 @@ def _host(home: Path) -> HostLocalWrites:
     return writes
 
 
-def _node_config(home: Path) -> NodeConfig:
+def _node_config(home: Path) -> HostConfig:
     workspace = home / "workspace"
     workspace.mkdir(exist_ok=True)
-    return NodeConfig(
+    return HostConfig(
         node="mini",
         cluster=CLUSTER,
         agents=[

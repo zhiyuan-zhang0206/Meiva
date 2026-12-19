@@ -13,7 +13,7 @@ import httpx
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
-    read_deploy_config,
+    read_bootstrap_config,
     read_local_token,
 )
 from services.agent_runner.host_deploy import PeerControllerConfig
@@ -188,7 +188,7 @@ def load_fleet_config(path: Path) -> FleetConfig:
 
 def load_peer_controller(controller_home: Path) -> PeerControllerConfig:
     resolved_home = controller_home.resolve()
-    cfg = read_deploy_config(resolve_host_config_path(resolved_home), home=resolved_home)
+    cfg = read_bootstrap_config(resolve_host_config_path(resolved_home), home=resolved_home)
     if cfg.peer is None:
         raise ValueError(f"Controller node config at {resolved_home} has no 'peer' section")
     bearer_token = read_local_token(cfg.peer.cluster_token_file, home=resolved_home)

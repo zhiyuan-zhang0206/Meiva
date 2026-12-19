@@ -31,7 +31,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
 from .config import (
     AgentConfig,
     ChatBirthConfig,
-    NodeConfig,
+    HostConfig,
     require_executable,
     require_external_directory,
 )
@@ -40,7 +40,7 @@ from .peer.subscription_balances import LocalSubscriptionBalances
 
 def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
     name = harness.value if isinstance(harness, Harness) else harness
-    return NodeConfig.default_external_provider_home(name, user_home)
+    return HostConfig.default_external_provider_home(name, user_home)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,7 +64,7 @@ class InputSettings:
 
 
 def harness_config(
-    config: NodeConfig,
+    config: HostConfig,
     home: Path,
     entry: AgentConfig,
     environ: Mapping[str, str],
@@ -104,7 +104,7 @@ def harness_config(
 
 
 def resolved_external_handoff(
-    config: NodeConfig, home: Path, entry: AgentConfig, *, user_home: Path
+    config: HostConfig, home: Path, entry: AgentConfig, *, user_home: Path
 ) -> ExternalHarnessHandoff | None:
     del config
     handoff = entry.external_handoff
@@ -121,7 +121,7 @@ def resolved_external_handoff(
 
 
 def _claude_observer(
-    config: NodeConfig,
+    config: HostConfig,
     home: Path,
     entry: AgentConfig,
     clock: Callable[[], datetime],
@@ -155,7 +155,7 @@ def _claude_observer(
 
 
 def linked_file_policy(
-    config: NodeConfig, home: Path, user_home: Path, config_file: Path, *, darwin: bool
+    config: HostConfig, home: Path, user_home: Path, config_file: Path, *, darwin: bool
 ) -> LinkedFilePolicy:
     protected: list[Path | None] = [
         home / "run",
@@ -182,7 +182,7 @@ def linked_file_policy(
 
 
 def build_local_birth_profiles(
-    config: NodeConfig, *, home: Path, user_home: Path
+    config: HostConfig, *, home: Path, user_home: Path
 ) -> tuple[ChatBirthConfig, ...]:
     workspace_root = config.workspace_root or (user_home / ".meiva" / "workspaces")
     workspace_root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -257,7 +257,7 @@ def select_birth_profile(
     return profile
 
 
-def initial_known_principals(config: NodeConfig, operator: OriginPrincipal) -> set[OriginPrincipal]:
+def initial_known_principals(config: HostConfig, operator: OriginPrincipal) -> set[OriginPrincipal]:
     """The fixed non-Agent principals this node admits; every Agent principal is admitted."""
     return {operator, OriginPrincipal("system"), machine_schedule_principal(config.node)}
 
@@ -314,7 +314,7 @@ _FALLBACK_CATALOGUE_TTL = timedelta(minutes=1)
 class FallbackCatalogue:
     def __init__(
         self,
-        config: NodeConfig,
+        config: HostConfig,
         user_home: Path,
         environ: Mapping[str, str],
         clock: Callable[[], datetime],

@@ -30,7 +30,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
-from ..config import NodeConfig
+from ..config import HostConfig
 from ..registry_store import read_archived_parents
 from .directory import PeerDirectory
 from .operator_activity import OperatorActivity, WorkerIdentity, inactive_parent_links
@@ -617,7 +617,7 @@ def _roster_focus(raw: bytes) -> RosterFocus | None:
 
 
 def configure_operator_relay(
-    config: NodeConfig,
+    config: HostConfig,
     writes: HostLocalWrites,
     local_agents: Callable[[], Sequence[UUID]],
     apply: ApplyOperator,
@@ -651,7 +651,7 @@ def configure_operator_relay(
 
 
 async def configure_operator_peers(
-    config: NodeConfig,
+    config: HostConfig,
     writes: HostLocalWrites,
     local_agents: Callable[[], Sequence[UUID]],
     apply: ApplyOperator,

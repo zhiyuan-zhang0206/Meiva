@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 from uuid import UUID
 
@@ -9,21 +8,22 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT
 from services.agent_runner.agent_host.invocation.host_runtime.birth import BirthRequest
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    NodeConfig,
+    HostConfig,
     RouteConfig,
     read_config,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_json import node_bootstrap
 from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
-    HostRegistry,
+    agent_row,
+    route_row,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.registry.registry_import import (
-    import_legacy_registry,
+from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
+    replace_documents,
+    upsert_rows,
 )
 
-from .birth_fixture import birth_fixture
+from .birth_fixture import birth_fixture, fixture_registry
 
-_OBJECT = TypeAdapter(dict[str, object])
+_ALIASES = TypeAdapter(list[LegacyAliasEntry])
 
 
 def bulk_agent(index: int) -> UUID:
@@ -34,10 +34,10 @@ def alias_entries(entries: tuple[tuple[int, UUID], ...]) -> list[LegacyAliasEntr
     return [LegacyAliasEntry(alias=alias, agent=agent) for alias, agent in entries]
 
 
-def legacy_home(
+def seeded_home(
     tmp_path: Path, *, agents: int, routes: int, active: int = 0
-) -> tuple[BirthRequest, NodeConfig]:
-    """A home whose full legacy `host.json` carries a bulk roster, routes and alias entries."""
+) -> tuple[BirthRequest, HostConfig]:
+    """A home whose bootstrap `host.json` sits beside a seeded host.db roster."""
     request, original = birth_fixture(tmp_path)
     base = read_config(request.config, home=request.home)
     workspaces = request.home / "bulk-workspaces"
@@ -61,26 +61,27 @@ def legacy_home(
         for agent in (UUID(f"0192a000-0000-7000-8000-{index:012x}") for index in range(routes))
     ]
     aliases = ((42, AGENT), *((1000 + index, bulk_agent(index)) for index in range(agents)))
-    legacy = NodeConfig.model_validate(
+    alias_entries_ = alias_entries(aliases)
+    registry = fixture_registry(request.home)
+    with registry.write() as conn:
+        rows = [
+            *(agent_row(entry, "configured") for entry in configured[1:]),
+            *(route_row(route) for route in remote),
+        ]
+        if rows:
+            _ = upsert_rows(conn, rows, recorded_at=registry.recorded_at())
+        replace_documents(
+            conn,
+            {"legacy_aliases": _ALIASES.dump_json(alias_entries_).decode()},
+            recorded_at=registry.recorded_at(),
+        )
+    expected = HostConfig.model_validate(
         {
             **base.model_dump(exclude_unset=True),
             "agents": configured,
             "routes": remote,
-            "legacy_aliases": alias_entries(aliases),
+            "legacy_aliases": alias_entries_,
         }
     )
-    _ = request.config.write_text(legacy.model_dump_json(exclude_unset=True), encoding="utf-8")
-    request.config.chmod(0o600)
-    return request, legacy
-
-
-def keep_only_the_bootstrap(registry: HostRegistry, config: Path) -> int:
-    """Import the legacy roster into host.db, then leave `host.json` its bootstrap fields only.
-
-    This is the state of a home whose operator has already moved the roster out of `host.json`.
-    Returns the size of the file left behind.
-    """
-    _ = import_legacy_registry(registry, config)
-    bootstrap = node_bootstrap(dict(_OBJECT.validate_json(config.read_bytes())))
-    _ = config.write_text(json.dumps(bootstrap, indent=2) + "\n", encoding="utf-8")
-    return config.stat().st_size
+    assert request.config.stat().st_size < 2048
+    return request, expected

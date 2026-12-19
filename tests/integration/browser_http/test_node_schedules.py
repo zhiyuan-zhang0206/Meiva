@@ -21,6 +21,8 @@ from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
     get_when,
+    read_node_document,
+    save_node_config,
     serve_fixture,
     start_host,
 )
@@ -69,7 +71,7 @@ def _host_profile(
     now: datetime,
 ) -> Path:
     config = configure_node(home, host_port)
-    data = _PARAMETERS.validate_json(config.read_bytes())
+    data = read_node_document(home, config)
     data["node"] = node
     if not with_agent:
         data["agents"] = []
@@ -89,7 +91,7 @@ def _host_profile(
         script=f"print('{node}-schedule-ran-ok')",
         now=now,
     )
-    _ = config.write_bytes(_PARAMETERS.dump_json(data))
+    save_node_config(home, config, data)
     return config
 
 

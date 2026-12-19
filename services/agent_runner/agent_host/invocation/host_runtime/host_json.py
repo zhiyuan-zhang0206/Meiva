@@ -1,5 +1,10 @@
 # meiva:link docs/conventions/data/host-state-placement.md
-"""The `host.json` node bootstrap: its closed key set and its derived fields."""
+"""The `host.json` node bootstrap: its closed key set and its derived fields.
+
+`host.json` is only the node bootstrap. The Agent registry, its documents and every fact the
+running host writes live in `state/host.db`; a legacy full `host.json` is not a configuration
+shape.
+"""
 
 from __future__ import annotations
 
@@ -9,8 +14,6 @@ from typing import Final
 from pydantic import TypeAdapter
 
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
-
-from .registry_store import REGISTRY_FIELDS
 
 _JSON_OBJECT = TypeAdapter(dict[str, object])
 # The node bootstrap: what must be known before host.db opens, what deploy tooling reads while the
@@ -42,22 +45,16 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
 def host_json_document(raw: bytes, *, home: Path) -> dict[str, object]:
     """The `host.json` object with its derived fields filled; unknown keys fail fast.
 
-    A bootstrap holds only `HOST_BOOTSTRAP_FIELDS`. A full legacy file (one with `agents`) may also
-    carry the registry fields, as the input of the import every host start runs.
+    A bootstrap holds only `HOST_BOOTSTRAP_FIELDS`; every other key fails the load.
     """
     document = _json_object(raw)
-    full = "agents" in document
     for key in document:
-        if key in HOST_BOOTSTRAP_FIELDS or (full and key in REGISTRY_FIELDS):
+        if key in HOST_BOOTSTRAP_FIELDS:
             continue
-        if key in REGISTRY_FIELDS:
-            raise ValueError(
-                f"host.json key {key!r} is not a node bootstrap field: it lives in the Agent "
-                "registry in state/host.db, which is its single source of truth"
-            )
         raise ValueError(
-            f"host.json key {key!r} is not a node bootstrap field; data the running host writes "
-            "lives in state/host.db or the Agent's agent.db (see host-registry.md)"
+            f"host.json key {key!r} is not a node bootstrap field; the Agent registry and data "
+            "the running host writes live in state/host.db or the Agent's agent.db "
+            "(see host-registry.md)"
         )
     for key, value in derived_bootstrap(home).items():
         _ = document.setdefault(key, value)
@@ -70,15 +67,6 @@ def derived_bootstrap(home: Path) -> dict[str, object]:
         "port": DEFAULT_HOST_PORT,
         "local_token_file": str(default_local_token_file(home)),
     }
-
-
-def node_bootstrap(document: dict[str, object]) -> dict[str, object]:
-    """The `host.json` fields that stay in the file once the registry lives in host.db."""
-    return {key: value for key, value in document.items() if key not in REGISTRY_FIELDS}
-
-
-def is_full_host_json(raw: bytes) -> bool:
-    return "agents" in _json_object(raw)
 
 
 def _json_object(raw: bytes) -> dict[str, object]:

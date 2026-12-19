@@ -1,10 +1,10 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-registry.md
 """The local Agent registry rows in `state/host.db`.
 
-`host.json` is a node bootstrap; the Agent roster (configured Agents, managed children and
+`host.json` is the node bootstrap; the Agent roster (configured Agents, managed children and
 remote routes), the registry documents and the birth reservations live here. Rows hold
-the validated JSON of each entry, so the loader rebuilds the same models the full `host.json`
-used to carry; the scalar columns are projections of that JSON for direct SQL inspection.
+the validated JSON of each entry; the scalar columns are projections of that JSON for direct
+SQL inspection.
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ type RegistryStatus = Literal["active", "inactive", "remote"]
 
 REGISTRY_KINDS: Final[tuple[RegistryKind, ...]] = ("configured", "managed", "route")
 REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("agent_numbering", "legacy_aliases")
-REGISTRY_FIELDS: Final[tuple[str, ...]] = ("agents", "routes", *REGISTRY_DOCUMENTS)
+# Existing host databases carry this internal document from the legacy host.json roster import;
+# a fresh node writes it when its registry is seeded. Its presence marks a seeded registry.
 _IMPORT_MARKER: Final[str] = "registry_import"
 
 _SCHEMA: Final[tuple[str, ...]] = (
@@ -105,7 +106,7 @@ def ensure_registry_schema(conn: sqlite3.Connection) -> None:
 
 
 def read_stored_registry(database: Path, *, timeout_s: float = 5.0) -> StoredRegistry | None:
-    """The imported registry, or None while this home has not imported its `host.json`."""
+    """The seeded registry, or None while this home has no Agent registry in host.db."""
     if not database.is_file():
         return None
     with read_transaction(database, timeout_s=timeout_s) as conn:

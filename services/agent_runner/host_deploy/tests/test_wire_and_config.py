@@ -160,7 +160,7 @@ def test_configured_token_file_defaults_to_the_home_convention(tmp_path: Path) -
     assert read_configured_token_file(tmp_path / "missing.json") is None
 
 
-def test_running_host_endpoint_reads_both_host_json_shapes(tmp_path: Path) -> None:
+def test_running_host_endpoint_reads_the_bootstrap(tmp_path: Path) -> None:
     config = tmp_path / "host.json"
     _ = config.write_text('{"node": "mini", "peer": {"port": 18442}}', encoding="utf-8")
     assert running_host_local_endpoint(config) == (

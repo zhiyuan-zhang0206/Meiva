@@ -150,24 +150,26 @@ async def test_peer_listener_requires_the_cluster_bearer_token(
             await asyncio.wait_for(task, timeout=5.0)
 
 
-def test_node_config_ignores_legacy_cluster_read(tmp_path: Path) -> None:
+def test_node_config_rejects_legacy_cluster_read(tmp_path: Path) -> None:
     profile: dict[str, object] = {
         "node": "mini",
         "cluster": CLUSTER,
-        "agents": [],
         "port": 18281,
         "local_token_file": str(tmp_path / "node-token"),
+    }
+    assert NodeConfig.model_validate_json(json.dumps(profile)).node == "mini"
+    retired: dict[str, object] = {
+        **profile,
         "cluster_read": {
             "expected_nodes": ["mini", "air"],
             "machine_paused": False,
             "machine_readers": {"51": ["agents"]},
         },
     }
-    config = NodeConfig.model_validate_json(json.dumps(profile))
-    assert config.node == "mini"
-    retired: dict[str, object] = {**profile, "operator_peer_grants": []}
-    with pytest.raises(ValidationError, match="operator_peer_grants"):
+    with pytest.raises(ValidationError, match="cluster_read"):
         _ = NodeConfig.model_validate_json(json.dumps(retired))
+    with pytest.raises(ValidationError, match="operator_peer_grants"):
+        _ = NodeConfig.model_validate_json(json.dumps({**profile, "operator_peer_grants": []}))
 
 
 class _CompatWake:
@@ -434,7 +436,6 @@ async def test_node_config_deploy_and_peer_listener_routes(
     base_doc: dict[str, object] = {
         "node": "mini",
         "cluster": CLUSTER,
-        "agents": [],
         "port": 18281,
         "local_token_file": str(tmp_path / "node-token"),
     }

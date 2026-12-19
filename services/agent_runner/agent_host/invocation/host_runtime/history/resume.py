@@ -35,7 +35,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
 )
 from services.meiva_harness.record import HARNESS_DB_FILENAME, read_harness_result
 
-from ..config import AgentConfig, NodeConfig, require_external_directory
+from ..config import AgentConfig, HostConfig, require_external_directory
 from ..provider_settings import resolved_external_handoff
 
 
@@ -45,7 +45,7 @@ class ResumeEvidenceError(ValueError): ...
 def verify_startup_session(
     connection: Connection | None,
     entry: AgentConfig,
-    config: NodeConfig,
+    config: HostConfig,
     *,
     home: Path,
     user_home: Path,
@@ -70,7 +70,7 @@ def verify_startup_session(
 def _verify_existing_session(
     connection: Connection,
     entry: AgentConfig,
-    config: NodeConfig,
+    config: HostConfig,
     *,
     home: Path,
     user_home: Path,
@@ -103,7 +103,7 @@ def _verify_existing_session(
 def _verify_external_handoff(
     connection: Connection,
     entry: AgentConfig,
-    config: NodeConfig,
+    config: HostConfig,
     *,
     home: Path,
     user_home: Path,
@@ -168,7 +168,7 @@ def _previous_session(connection: Connection) -> HostTurnResult | None:
 
 
 def _record_paths(
-    entry: AgentConfig, config: NodeConfig, *, home: Path, user_home: Path
+    entry: AgentConfig, config: HostConfig, *, home: Path, user_home: Path
 ) -> tuple[Path, Path]:
     _, provider = config.provider_for(entry, user_home=user_home)
     return (
@@ -180,7 +180,7 @@ def _record_paths(
 def _verify_completed(
     result: HostTurnResult,
     entry: AgentConfig,
-    config: NodeConfig,
+    config: HostConfig,
     *,
     home: Path,
     user_home: Path,
