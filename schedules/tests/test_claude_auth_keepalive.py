@@ -121,7 +121,6 @@ def test_failure_log_keeps_the_last_lines_and_masks_credentials() -> None:
 
 
 def test_decide_without_run_reasons() -> None:
-    assert decide_without_run("oauth_token_configured").status == "skipped"
     for reason in ("claude_not_found", "not_logged_in", "login_expired"):
         decision = decide_without_run(reason)
         assert decision.status == "failed"
@@ -297,7 +296,7 @@ def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
             "PATH": "/usr/bin:/bin",
             "ANTHROPIC_API_KEY": "k1",
             "ANTHROPIC_AUTH_TOKEN": "k2",
-            "CLAUDE_CODE_OAUTH_TOKEN": "",
+            "CLAUDE_CODE_OAUTH_TOKEN": "k3",
             "KEEP_ME": "yes",
         },
         locate=_locate_found,
@@ -448,6 +447,7 @@ def test_a_login_ending_within_seven_days_is_warned_about_and_still_kept_alive(
     assert "WARNING" in out
     assert "in 6d 3h" in out
     assert "claude auth login" in out
+    assert "setup-token" not in out
     (event,) = emitted_events.named("claude_auth_keepalive_round")
     assert event.attributes == {
         "status": "ok",
@@ -501,33 +501,3 @@ def test_an_expired_login_fails_the_round_without_a_model_call(
     assert event.attributes["reason"] == "login_expired"
     assert event.attributes["login_expiry_timestamp_seconds"] == 0.0
     assert event.attributes["expires_soon"] is True
-
-
-def test_a_configured_subscription_token_skips_the_round(
-    machine_identity: MachineIdentityReader,
-    emitted_events: EmittedEvents,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    calls = _Calls([])
-    execute_round(
-        _SLOT,
-        None,
-        inputs=_inputs(machine_identity, emitted_events, tmp_path),
-        user_home=tmp_path / "user",
-        base_env={"PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": _FAKE_KEY},
-        locate=_locate_found,
-        run_command=calls,
-    )
-
-    assert calls.argvs == []
-    out = capsys.readouterr().out
-    assert "CLAUDE_CODE_OAUTH_TOKEN" in out
-    assert _FAKE_KEY not in out
-    (event,) = emitted_events.named("claude_auth_keepalive_round")
-    assert event.attributes == {
-        "status": "skipped",
-        "reason": "oauth_token_configured",
-        "slot_timestamp_seconds": _SLOT.timestamp(),
-        "login_expiry_timestamp_seconds": 0.0,
-    }

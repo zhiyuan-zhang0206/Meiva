@@ -4,11 +4,15 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.claude.auth import AuthConfig, AuthMode
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.options import option_values
 
-ENVIRON = {"OPENAI_API_KEY": "must-not-ride", "ANTHROPIC_API_KEY": "must-not-ride-either"}
+ENVIRON = {
+    "OPENAI_API_KEY": "must-not-ride",
+    "ANTHROPIC_API_KEY": "must-not-ride-either",
+    "CLAUDE_CODE_OAUTH_TOKEN": "must-not-ride-token",
+    "CLAUDE_CONFIG_DIR": "/must-not-ride-dir",
+}
 
 
 def test_selected_effort_reaches_the_claude_sdk(tmp_path: Path) -> None:
@@ -82,6 +86,8 @@ def test_the_child_environment_is_the_allowlist_built_from_what_the_caller_hands
     assert isinstance(env, dict)
     assert env["OPENAI_API_KEY"] == ""
     assert env["ANTHROPIC_API_KEY"] == ""
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
+    assert env["CLAUDE_CONFIG_DIR"] == ""
     assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "0"
     assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
 
@@ -131,25 +137,6 @@ def test_an_unset_tool_list_stays_unset_and_a_set_one_is_a_list(tmp_path: Path) 
 
     assert unset["tools"] is None
     assert listed["tools"] == ["Read"]
-
-
-def test_the_api_key_mode_restores_exactly_the_variable_the_caller_named(
-    tmp_path: Path,
-) -> None:
-    values = option_values(
-        BridgeConfig(cwd=tmp_path, auth=AuthConfig(mode=AuthMode.API_KEY)),
-        environ={"ANTHROPIC_API_KEY": "sk-live"},
-        cli_path=None,
-        option_fields=(
-            "extra_args",
-            "system_prompt",
-        ),
-        resume=None,
-    )
-
-    env = values["env"]
-    assert isinstance(env, dict)
-    assert env["ANTHROPIC_API_KEY"] == "sk-live"
 
 
 def test_an_sdk_without_the_system_prompt_option_fails_instead_of_running_on_the_stub(

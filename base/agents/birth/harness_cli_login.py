@@ -9,8 +9,6 @@ from pathlib import Path
 
 from base.agents.birth.harness_credentials import (
     credential_revision,
-    launch_environ,
-    subscription_credentials,
 )
 from base.agents.birth.harness_model_probe import (
     AGY_MODELS_TIMEOUTS,
@@ -59,8 +57,6 @@ _LOGIN_TIMEOUTS: dict[Harness, ProbeTimeouts] = {
 }
 
 _PROBE_AUTH_ENV_KEYS = (
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
     "XDG_STATE_HOME",
@@ -84,7 +80,7 @@ def iso_timestamp(value: object) -> datetime | None:
 
 # meiva:link base/agents/docs/harness/availability.md
 def cli_environment(
-    harness: Harness, environ: Mapping[str, str], *, home: Path, path_env: str | None
+    environ: Mapping[str, str], *, home: Path, path_env: str | None
 ) -> dict[str, str]:
     from base.host.env.registry import child_env
 
@@ -94,7 +90,6 @@ def cli_environment(
         value = environ.get(key)
         if value:
             environment[key] = value
-    environment.update(launch_environ(harness, subscription_credentials(environ)))
     environment["PATH"] = harness_child_path(path_env=path_env, home=home)
     return environment
 
@@ -203,7 +198,7 @@ def _local_login(
     binary, _ = locate_harness_binary(HARNESS_BINARIES[harness], home=home, path_env=path_env)
     if binary is None:
         return None
-    env = cli_environment(harness, environ, home=home, path_env=path_env)
+    env = cli_environment(environ, home=home, path_env=path_env)
     return cli_login(harness, binary, environment=env, now=now, runner=runner), binary, env
 
 
@@ -237,7 +232,7 @@ def current_credential_revision(
     if harness is Harness.CLAUDE_CODE:
         answer = _local_login(harness, home=home, environ=environ, now=now, runner=runner)
         cli_identity = () if answer is None else answer[0].identity
-    return credential_revision(harness, home=home, environ=environ, cli_login=cli_identity)
+    return credential_revision(harness, home=home, cli_login=cli_identity)
 
 
 # meiva:link base/agents/docs/harness/availability.md

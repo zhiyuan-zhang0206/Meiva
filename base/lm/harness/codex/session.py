@@ -131,7 +131,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             totals=SessionTotals(),
             clock=clock,
         )
-        child_env = build_env(environ, api_key_mode=config.api_key_mode)
+        child_env = build_env(environ)
         self._transport: AppServerTransport = transport or StdioAppServer(
             config.session_command(resolved_binary(config, environ)),
             cwd=config.cwd,

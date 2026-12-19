@@ -34,15 +34,14 @@ MAX_CREDENTIAL_FILE_BYTES: Final = 64 * 1024
 
 # meiva:note
 # The closed set of credential names the host and its sidecars may read. These are the
-# consumers' own variable names: provider keys, provider extras, the Claude Code subscription
-# token, web-search keys, and the EmbeddingGemma bearer token.
+# consumers' own variable names: provider keys, provider extras, web-search keys, and the
+# EmbeddingGemma bearer token.
 CREDENTIAL_NAMES: Final[frozenset[str]] = WEB_CREDENTIAL_NAMES | frozenset(
     {
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_CUSTOM_HEADERS",
         "ANTHROPIC_WORKSPACE_ID",
         "BASETEN_API_KEY",
-        "CLAUDE_CODE_OAUTH_TOKEN",
         "DASHSCOPE_API_KEY",
         "GEMINI_API_KEY",
         "GLM_API_KEY",

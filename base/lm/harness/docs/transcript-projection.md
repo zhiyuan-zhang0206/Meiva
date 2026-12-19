@@ -18,8 +18,7 @@ bounded tail of one decompression pass. Each CLI has a `window.py` for what is i
 `session_file` finds the file the way the session does (the session's own `HOME`, the project directory named by the
 working directory, a search of every project directory for the session id as the fallback). `codex/transcript/window.py`:
 `EntryParser` runs `parse_rollout_line` the same way (the offset replaces the rollout's own `ordinal`), and `session_file`
-finds `<codex home>/sessions/YYYY/MM/DD/rollout-*<thread id>.jsonl` (the home the session's environment names: `CODEX_HOME`,
-else `$HOME/.codex`). Both name which rows are a person's input and the id our input was sent with: Claude's row `uuid`
+finds `<codex home>/sessions/YYYY/MM/DD/rollout-*<thread id>.jsonl` under its default `$HOME/.codex`. Both name which rows are a person's input and the id our input was sent with: Claude's row `uuid`
 (derived from the input key), Codex's `client_id` on the `UserMessage` item, which is the input key itself.
 Antigravity's `EntryParser` and desktop bridge share the parser that advances over complete rows in file order. A
 caller supplies the Antigravity record root and session ID to locate `transcript_full.jsonl`. Managed CLI records

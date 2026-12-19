@@ -354,6 +354,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         assert agent == AGENT and request.before is None
         return LiveTimelinePage(entries=(), next_cursor=None)
 
+    executor = HostTurnExecutor(writes, _unexpected_turn, lambda: _NOW)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)

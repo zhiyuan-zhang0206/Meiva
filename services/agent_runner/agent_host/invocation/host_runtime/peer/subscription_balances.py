@@ -141,8 +141,8 @@ class LocalSubscriptionBalances:
         if self.codex is None:
             return False
         self._codex_cache.wake.clear()
-        _, provider_home = self.codex
-        if not (provider_home / "auth.json").is_file():
+        _, user_home = self.codex
+        if not (user_home / ".codex" / "auth.json").is_file():
             return False
         updated = False
         for account in self._codex_targets():
@@ -300,9 +300,9 @@ class LocalSubscriptionBalances:
     def _probe_antigravity_cli(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
         if self.antigravity is None:
             return ()
-        executable, provider_home = self.antigravity
+        executable, user_home = self.antigravity
         env: dict[str, str] = {
-            "HOME": str(provider_home),
+            "HOME": str(user_home),
             "PATH": self._probe_path(executable),
         }
         for key in ("TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"):
@@ -345,13 +345,12 @@ class LocalSubscriptionBalances:
     def _probe_codex_rpc(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
         if self.codex is None:
             return ()
-        executable, provider_home = self.codex
-        if not (provider_home / "auth.json").is_file():
+        executable, user_home = self.codex
+        if not (user_home / ".codex" / "auth.json").is_file():
             return ()
         result = _query_codex_rate_limits(
             executable=executable,
-            host_home=self.home,
-            codex_home=provider_home,
+            user_home=user_home,
             timeout_s=_CODEX_RPC_TIMEOUT_S,
             path_env=self._probe_path(executable),
         )
@@ -477,14 +476,12 @@ def _read_rpc_json(
 def _query_codex_rate_limits(
     *,
     executable: Path,
-    host_home: Path,
-    codex_home: Path,
+    user_home: Path,
     timeout_s: float,
     path_env: str = _DEFAULT_PROBE_PATH,
 ) -> Mapping[str, object] | None:
     env = {
-        "HOME": str(host_home),
-        "CODEX_HOME": str(codex_home),
+        "HOME": str(user_home),
         "PATH": path_env,
         "LANG": "C",
         "LC_ALL": "C",

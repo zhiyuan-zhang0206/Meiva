@@ -72,7 +72,7 @@ answer, the probe falls back to the stored credential.
 | Harness | Store | Counts as signed in |
 |---|---|---|
 | `claude_code` | `~/.claude/.credentials.json` | a token whose refresh deadline is in the future. A past access-token expiry only schedules the next refresh |
-| `codex` | `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`) | an API key or a ChatGPT token set. The file records no expiry, so `last_refresh` is reported as age |
+| `codex` | `~/.codex/auth.json` | a ChatGPT token set. The file records no expiry, so `last_refresh` is reported as age |
 | `antigravity` | `~/.gemini/antigravity-cli/antigravity-oauth-token` | an access token. Its expiry is reported as age, because the CLI renews it |
 
 An account record is not evidence. `~/.claude.json` keeps `oauthAccount` after the login behind
@@ -80,9 +80,8 @@ it died, so a store holding only that record reads `unknown`. Claude Code's `log
 local too: a past `loginExpiresAt`, the hard end of an interactive login that no refresh moves,
 reads as signed out. Only the CLI's own store counts. The Antigravity IDE's
 `~/.gemini/jetski-standalone-oauth-token` is never read by `agy`.
-
-When `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) is configured for Claude Code, the
-launch, its probe and its credential checks use it. Codex and `agy` never see it.
+The probe and every session use only the CLI's own default login paths and config home; Meiva
+supplies no token, API key or config-dir override.
 
 ### 4. Across machines
 

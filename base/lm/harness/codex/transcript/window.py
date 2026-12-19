@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.codex.reconciliation.rollout import codex_home, rollout_path
+from base.lm.harness.codex.reconciliation.rollout import rollout_path
 from base.lm.harness.codex.transcript.rollout import RolloutReader, parse_rollout_line
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
@@ -18,8 +18,7 @@ from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, 
 # The Codex half of reading a thread's timeline at the moment it is asked for: where the rollout file lives, which
 # rows of it hold a person's input and what its rows mean; the reading of bytes is shared (`session/transcript/
 # record_file.py`) and what a timeline shows is the shared projection. The file is the one the thread itself writes
-# (`<codex home>/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`, the home being the one the session's own
-# environment names), read from disk and not through the app-server connection: the cold read runs in another
+# (`$HOME/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`), read from disk and not through the app-server connection: the cold read runs in another
 # process than the agent host and has no connection, and a file has no lifecycle that can be mistaken for "nothing
 # there". A rollout only grows (a resume appends to the same file, a compaction appends, a fork starts a new file with
 # only its own rows), so a row's byte offset is its identity, and it replaces the rollout's own `ordinal` as the `seq`
@@ -34,20 +33,20 @@ def wire_id(key: str) -> str:
     return key
 
 
-def record_location(environ: Mapping[str, str]) -> str:
-    return str(codex_home(environ) / "sessions")
+def record_location(home: Path) -> str:
+    return str(home / "sessions")
 
 
-def session_file(environ: Mapping[str, str], thread_id: str) -> Path | None:
-    return rollout_path(codex_home(environ), thread_id)
+def session_file(home: Path, thread_id: str) -> Path | None:
+    return rollout_path(home, thread_id)
 
 
 # meiva:note
 # The thread's rollout in the form the CLI compresses it to once it is cold (`<name>.jsonl.zst`), when the plain file is not
 # there: the CLI restores the plain file under its own name when it resumes the thread, so this form is only ever read as a
 # whole window, never followed.
-def compressed_file(environ: Mapping[str, str], thread_id: str) -> Path | None:
-    found = sorted((codex_home(environ) / "sessions").glob(f"*/*/*/rollout-*{thread_id}.jsonl.zst"))
+def compressed_file(home: Path, thread_id: str) -> Path | None:
+    found = sorted((home / "sessions").glob(f"*/*/*/rollout-*{thread_id}.jsonl.zst"))
     return found[-1] if found else None
 
 
@@ -70,12 +69,10 @@ def unique_resume_rollout(home: Path, session_id: str, *, allow_compressed: bool
 # A file the thread has under its home that this reader does not read (neither the plain nor the compressed form): its
 # name, so that "found but unreadable" is told from "not there". With `packed_is_readable` false the compressed form
 # counts too, for the live path, which never reads it.
-def unreadable_file(
-    environ: Mapping[str, str], thread_id: str, *, packed_is_readable: bool
-) -> str | None:
+def unreadable_file(home: Path, thread_id: str, *, packed_is_readable: bool) -> str | None:
     found = sorted(
         path.name
-        for path in (codex_home(environ) / "sessions").glob(f"*/*/*/rollout-*{thread_id}*")
+        for path in (home / "sessions").glob(f"*/*/*/rollout-*{thread_id}*")
         if not path.name.endswith(".jsonl")
         and not (packed_is_readable and path.name.endswith(".jsonl.zst"))
     )

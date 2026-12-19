@@ -71,9 +71,8 @@ none of it is inferred from a vendor document.
 |---|---|---|---|
 | `claude` | `~/.claude/.credentials.json` (Linux, and macOS when the Keychain item is absent) | `claudeAiOauth.{accessToken, refreshToken, expiresAt, refreshTokenExpiresAt, scopes, subscriptionType}` | **evicts the source** — the refresh token is single-use |
 | `claude` | macOS login Keychain, generic password `service="Claude Code-credentials"` | same blob | not automated; the Keychain is per-machine state |
-| `codex` | `~/.codex/auth.json` | `auth_mode="chatgpt"` → `tokens.{id_token, access_token, refresh_token, account_id}` + `last_refresh`; `auth_mode="apikey"` → static `OPENAI_API_KEY` | the API-key form is safe; the ChatGPT form is usable on a second machine immediately |
+| `codex` | `~/.codex/auth.json` | `auth_mode="chatgpt"` → `tokens.{id_token, access_token, refresh_token, account_id}` + `last_refresh` | the ChatGPT form is usable on a second machine immediately |
 | `agy` | `~/.gemini/antigravity-cli/antigravity-oauth-token` | `token.{access_token, token_type, refresh_token, expiry}` + `auth_method` + `id_token` | **copies successfully** |
-| `agy` | `~/.gemini/jetski-standalone-oauth-token` | same blob, written by the Antigravity **IDE** | not read by the CLI, but a usable source: `sync` retargets it to the CLI's own path |
 | `dsh` | `${DSH_HOME:-~/.dsh}/.credentials.yaml` | a DeepSeek API key (`refs: DEEPSEEK_API_KEY`) | safe — a key is not rotated by being used |
 
 ### Where `agy` actually keeps its session
@@ -95,7 +94,8 @@ carries only that file answers `Error: authentication required. Run 'agy' to log
 in, then retry.` — measured on `macbook-air`, whose `agy` CLI has therefore never
 been signed in, while its Antigravity IDE keeps the legacy file fresh. Treat the
 two as separate writers: the CLI writes `antigravity-cli/`, the IDE writes
-`jetski-…`. `sync` copies from either and always writes the CLI's path.
+`jetski-…`. Meiva never reads or copies the IDE file; sign the CLI in once on
+that machine.
 
 ## What was measured, and what was not
 
@@ -129,7 +129,6 @@ copied. `catalog.Store.rotation` therefore stays `unknown` for those stores and
 | `dsh` | **safe to copy** | a static API key; the copy answered on the target |
 | `agy` | **copyable, and the copy keeps itself alive** | copied to a machine with no Google login, answered, then refreshed by itself an hour later |
 | `codex`, ChatGPT mode | **copyable and usable now; the refresh path is unobserved** | `codex exec` answered on the copy; no refresh happened, so eviction stays open |
-| `codex`, API-key mode | safe to copy | a static key, like `dsh` |
 | `claude` | **copyable, but it evicts the source: sign in once per machine** | a copy answered on the target; when it refreshed, the source lost its login for good |
 
 ### The `claude` experiment, and what it proves
@@ -201,7 +200,7 @@ copy is live:
 | `command -v claude` finds nothing in a non-interactive ssh session, yet the machine is set up | the native installer put it in `~/.local/bin` and only the login shell adds that to PATH; the probe still finds it through `HARNESS_BIN_DIRS`, so it reports `on_path=false` rather than `unavailable` | read the `on_path` column, not `command -v`; `transport.py` pins the same directories into every command it runs |
 | probe `available`, `claude auth status` says `loggedIn: false` | the two ask the same question from different contexts: the probe from the runner's environment, your shell from yours (on macOS an SSH chain cannot reach the login Keychain) | judge it in the context that will run the session — `launchctl managername` says which one you are in |
 | `agy` reports `unknown` everywhere | `agy models` could not answer (a slow or dead network, a hung prompt) and no readable CLI token file backed it up | use `doctor --verify` and a real `agy -p` invocation |
-| `agy -p` says `authentication required` although `~/.gemini/jetski-standalone-oauth-token` exists | that file belongs to the Antigravity IDE; the CLI reads only `~/.gemini/antigravity-cli/antigravity-oauth-token` | copy the legacy file to the CLI's path, or sign the CLI in once |
+| `agy -p` says `authentication required` although `~/.gemini/jetski-standalone-oauth-token` exists | that file belongs to the Antigravity IDE; the CLI reads only `~/.gemini/antigravity-cli/antigravity-oauth-token` | sign the CLI in once on that machine; Meiva never copies the IDE token |
 | `sync` prints `WITHHELD …` | the store's rotation is `unknown` or `rotating` and no acknowledgement was given | sign in once on the target, or pass `--accept-credential-risk` knowing the source may be signed out later |
 
 ## What `doctor` is not

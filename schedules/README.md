@@ -45,10 +45,8 @@ built-in it was not told to run.
   `claude auth status --json` first and makes no model call when `loggedIn` is false or its `loginExpiresAt` has passed (`login_expired`).
   That expiry is the hard end of the interactive login, which no refresh moves: a round whose login ends within seven days prints a
   `WARNING` line and emits `expires_soon=true` with `login_expires_at`, so the user hears it before the sessions stop (seven days at the
-  six-hour cadence is 28 warning rounds, enough to reach a user away for most of a week; a fresh login lasts 30-45 days, so it never warns). A machine whose
-  environment carries `CLAUDE_CODE_OAUTH_TOKEN` (the cluster-pinned `claude setup-token` token every session then signs in with) skips the
-  round (`oauth_token_configured`): that token does not rotate, and the interactive login is no longer the one in use. Both child processes run in the user home's directory with
-  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` removed from their environment, so the CLI
+  six-hour cadence is 28 warning rounds, enough to reach a user away for most of a week; a fresh login lasts 30-45 days, so it never warns). Both child processes run in the user home's directory with
+  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and the retired subscription-token variable removed from their environment, so the CLI
   uses the subscription login (and bills no API key) and loads no project settings from the schedule's working directory. A round never
   raises: a missing executable (`claude_not_found`), a logged-out machine (`not_logged_in`), a
   non-zero exit (`nonzero_exit`) or a timeout (`timeout`) is printed to the schedule log with the

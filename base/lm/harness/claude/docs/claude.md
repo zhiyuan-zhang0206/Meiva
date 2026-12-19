@@ -23,7 +23,7 @@ decides differently from another provider.
 | `settle.py` | how one result settles a turn: the stream event, the new session id and the running totals |
 | `mapping.py` | pure SDK-message → `BridgeEvent` translation, dispatched by class name |
 | `context.py` | per-message usage and result `model_usage` context-window extraction for `ContextUsage`, reading only the session model's window entry |
-| `auth.py` | the credential boundary: subscription by default (the CLI's login or a configured `claude setup-token` token), API key only on request, secrets never returned |
+| `auth.py` | the credential boundary: the CLI's own default login, credential variables always blanked, secrets never returned |
 | `config.py` | `BridgeConfig` |
 
 The package door (`__init__.py`) re-exports the pure half; `ClaudeSession` and the errors it
@@ -134,13 +134,12 @@ the window unknown rather than guessing another model's window.
   from the parent, so omission is not removal. The inherited model credentials are
   therefore empty in the session: before this rule a claude session's Bash tool
   could read the host's `OPENAI_API_KEY` (#5512). The three Claude credential
-  variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`)
-  stay blanked rather than dropped, and each mode restores exactly one from the host:
-  subscription mode the `claude setup-token` token when the cluster configures
-  `CLAUDE_CODE_OAUTH_TOKEN` in the host credentials file (otherwise the CLI uses its own stored login), API-key
-  mode the key the caller names. The per-token billing variables never ride in
-  subscription mode ([the subscription token](../../../../agents/docs/harness/availability.md#claude-code-subscription-token)). The
-  host SDK socket and the runner's home ride because they are on the allowlist — a
+  variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, and the subscription
+  token)
+  stay blanked rather than dropped, and none is restored from the host: the CLI
+  uses its own default login and neither a token, an API key nor a config-dir
+  override is supplied by Meiva. The host SDK socket and the runner's home ride
+  because they are on the allowlist — a
   tool the CLI spawns reaches the host as its own agent through that socket.
 - **The CLI's own system prompt, chosen explicitly.** `option_values` passes
   `system_prompt={"type": "preset", "preset": "claude_code"}` with no `append`. The

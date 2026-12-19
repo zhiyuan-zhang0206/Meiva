@@ -332,7 +332,7 @@ class FallbackCatalogue:
             home = self.config.default_external_provider_home(harness.value, self.user_home)
         except (OSError, ValueError):
             return ()
-        env = cli_environment(harness, self.environ, home=home, path_env=self.environ.get("PATH"))
+        env = cli_environment(self.environ, home=home, path_env=self.environ.get("PATH"))
         login = cli_login(harness, str(binary), environment=env, now=self.clock())
         if login.signed_in is not True:
             return ()

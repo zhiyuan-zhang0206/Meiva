@@ -25,7 +25,7 @@ from base.lm.harness import (
 )
 from base.lm.harness.antigravity import AgySession, AntigravityConfig, resolve_antigravity_cli_model
 from base.lm.harness.base_session import SessionBinding, SessionClock
-from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
+from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
@@ -73,14 +73,14 @@ HARNESS_LAUNCH_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
         "TMPDIR",
     }
 )
-HOST_HARNESS_ENV_KEYS = HARNESS_LAUNCH_ENV_KEYS | WEB_CREDENTIAL_NAMES | {OAUTH_TOKEN_ENV}
+HOST_HARNESS_ENV_KEYS = HARNESS_LAUNCH_ENV_KEYS | WEB_CREDENTIAL_NAMES
 
 
 # meiva:note
 # The environment the host hands its harness CLI children: the closed allowlist from the host
-# process environment, HOME for the host user, plus the credential names those CLIs and their SDK
-# children need (the Claude Code subscription token and the web-search keys) read from the host
-# credentials file. Credentials never come from the host launch environment or plist.
+# process environment, HOME for the host user, plus the web-search keys their SDK children need
+# from the host credentials file. The provider CLIs keep their own default login and config home,
+# and no model or CLI credential comes from the host launch environment or plist.
 def build_harness_environment(
     user_home: Path,
     environ: Mapping[str, str],
@@ -88,7 +88,7 @@ def build_harness_environment(
 ) -> dict[str, str]:
     environment = {key: value for key, value in environ.items() if key in HARNESS_LAUNCH_ENV_KEYS}
     environment["HOME"] = str(user_home)
-    for name in (OAUTH_TOKEN_ENV, *sorted(WEB_CREDENTIAL_NAMES)):
+    for name in sorted(WEB_CREDENTIAL_NAMES):
         value = credentials.get(name)
         if value is not None:
             environment[name] = value
@@ -226,7 +226,6 @@ def open_host_claude_session(
     bypass = config.harness_skip_permissions
     settings = BridgeConfig(
         cwd=config.workspace,
-        auth=AuthConfig(),
         cli_path=resolve_harness_binary(str(config.executable), path_env=environ.get("PATH")),
         cron_timezone=cli_timezone(environ),
         reasoning_effort=config.reasoning_effort,
@@ -249,8 +248,6 @@ def open_host_codex_session(
     config: HostHarnessConfig, clock: SessionClock, *, live_reply: bool
 ) -> CodexSession:
     environ = _provider_environment(config)
-    _ = environ.pop(OAUTH_TOKEN_ENV, None)
-    environ["CODEX_HOME"] = str(config.provider_home)
     full_access = config.harness_skip_permissions
     settings = CodexConfig(
         developer_instructions=provider_instructions(
@@ -329,8 +326,6 @@ def _codex_mcp_servers(home: Path) -> tuple[str, ...]:
 
 def _agy(config: HostHarnessConfig, clock: SessionClock) -> AgySession:
     environ = _provider_environment(config)
-    _ = environ.pop(OAUTH_TOKEN_ENV, None)
-    environ["HOME"] = str(config.provider_home)
     settings = AntigravityConfig(
         cwd=config.workspace,
         executable=(str(config.executable),),

@@ -18,8 +18,6 @@ from base.agents.birth.harness_cli_login import (
 from base.agents.birth.harness_credentials import (
     ANTIGRAVITY_SESSION_FILE,
     credential_revision,
-    launch_environ,
-    subscription_credentials,
 )
 from base.agents.model.harness_models import CatalogProbeResult
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
@@ -73,11 +71,11 @@ def home(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def _environ(home: Path, token: str | None = None) -> dict[str, str]:
-    environ = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
-    if token is not None:
-        environ["CLAUDE_CODE_OAUTH_TOKEN"] = token
-    return environ
+_ENVIRON = {"PATH": "/usr/bin:/bin"}
+
+
+def _environ(home: Path) -> dict[str, str]:
+    return {"HOME": str(home), **_ENVIRON}
 
 
 def _write_credentials(home: Path, access: str, refresh: str) -> None:
@@ -87,17 +85,17 @@ def _write_credentials(home: Path, access: str, refresh: str) -> None:
     _ = (directory / ".credentials.json").write_text(json.dumps(record), encoding="utf-8")
 
 
-def _revision(home: Path, cli: _Cli, token: str | None = None) -> str | None:
+def _revision(home: Path, cli: _Cli) -> str | None:
     return current_credential_revision(
-        Harness.CLAUDE_CODE, home=home, environ=_environ(home, token), now=_NOW, runner=cli
+        Harness.CLAUDE_CODE, home=home, environ=_environ(home), now=_NOW, runner=cli
     )
 
 
-def _verified(home: Path, cli: _Cli, previous: str | None, token: str | None = None) -> str | None:
+def _verified(home: Path, cli: _Cli, previous: str | None) -> str | None:
     return verified_credential_revision(
         Harness.CLAUDE_CODE,
         home=home,
-        environ=_environ(home, token),
+        environ=_environ(home),
         previous=previous,
         now=_NOW,
         runner=cli,
@@ -128,9 +126,7 @@ def _seed_external_credentials(home: Path) -> None:
 def test_credential_revision_is_none_only_for_the_built_in_harness(
     harness: Harness, tmp_path: Path
 ) -> None:
-    revision = credential_revision(
-        harness, home=tmp_path, environ={}, cli_login=("fixture-cli-identity",)
-    )
+    revision = credential_revision(harness, home=tmp_path, cli_login=("fixture-cli-identity",))
 
     assert (revision is None) is (harness is Harness.MEIVA)
 
@@ -157,7 +153,7 @@ def test_verified_credential_revision_stops_before_login_only_for_built_in(
         del argv, capture_output, text, timeout, env
         raise _ReachedLoginError
 
-    environ = _environ(home, _TOKEN)
+    environ = _environ(home)
     if harness is Harness.MEIVA:
         assert (
             verified_credential_revision(
@@ -234,42 +230,6 @@ def test_no_confirmed_login_keeps_a_fingerprintless_halt(
     assert _verified(home, _Cli(status), None) is None
 
 
-def test_a_configured_subscription_token_is_the_revision(home: Path) -> None:
-    _write_credentials(home, "a" * 32, "r" * 32)
-    cli = _Cli(_status(method="oauth_token", expires=""))
-    first = _revision(home, cli, _TOKEN)
-    second = _revision(home, cli, _TOKEN[:-1] + "u")
-
-    assert first is not None
-    assert first == credential_revision(
-        Harness.CLAUDE_CODE, home=home, environ={"CLAUDE_CODE_OAUTH_TOKEN": _TOKEN}
-    )
-    assert first != second
-    assert _TOKEN not in first
-    assert cli.envs[0]["CLAUDE_CODE_OAUTH_TOKEN"] == _TOKEN
-
-
-def test_a_new_subscription_token_clears_the_halt_its_predecessor_caused(home: Path) -> None:
-    cli = _Cli(_status(method="oauth_token", expires=""))
-    failed = _revision(home, cli, _TOKEN)
-
-    assert _verified(home, cli, failed, _TOKEN) is None
-    assert _verified(home, cli, failed, _TOKEN + "2") is not None
-
-
-def test_only_claude_code_is_launched_with_the_claude_subscription_token() -> None:
-    environ = {
-        "PATH": "/bin",
-        "CLAUDE_CODE_OAUTH_TOKEN": _TOKEN,
-        "ANTHROPIC_API_KEY": "fixture-anthropic-api-key",
-    }
-
-    assert subscription_credentials(environ) == {"CLAUDE_CODE_OAUTH_TOKEN": _TOKEN}
-    assert launch_environ(Harness.CLAUDE_CODE, environ) == environ
-    for other in (Harness.CODEX, Harness.ANTIGRAVITY, Harness.MEIVA):
-        assert "CLAUDE_CODE_OAUTH_TOKEN" not in launch_environ(other, environ)
-
-
 def _prober(
     harness: Harness,
     binary: str,
@@ -282,7 +242,7 @@ def _prober(
     return CatalogProbeResult(models=(ProbedHarnessModel(id="stub-model"),))
 
 
-def test_a_token_only_machine_probes_claude_available(home: Path) -> None:
+def test_an_ambient_subscription_token_does_not_stand_in_for_a_login(home: Path) -> None:
     for name in ("codex", "agy"):
         binary = home / ".local" / "bin" / name
         _ = binary.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -296,8 +256,7 @@ def test_a_token_only_machine_probes_claude_available(home: Path) -> None:
         name = Path(argv[0]).name
         seen[name] = dict(env)
         if name == "claude":
-            token = env.get("CLAUDE_CODE_OAUTH_TOKEN")
-            status = _status(method="oauth_token") if token else _status(logged_in=False)
+            status = _status(logged_in=False)
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(status), stderr="")
         return subprocess.CompletedProcess(argv, 1, stdout="", stderr="Not logged in")
 
@@ -305,13 +264,13 @@ def test_a_token_only_machine_probes_claude_available(home: Path) -> None:
         home,
         "/usr/bin:/bin",
         now=_NOW,
-        environ=_environ(home, _TOKEN),
+        environ={**_environ(home), "CLAUDE_CODE_OAUTH_TOKEN": _TOKEN},
         cli_runner=runner,
         model_prober=_prober,
     )
     by_harness = {row.harness: row for row in rows}
 
-    assert by_harness[Harness.CLAUDE_CODE].status == "available"
-    assert seen["claude"]["CLAUDE_CODE_OAUTH_TOKEN"] == _TOKEN
+    assert by_harness[Harness.CLAUDE_CODE].status == "unavailable"
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["claude"]
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["codex"]
     assert by_harness[Harness.CODEX].status == "unavailable"
