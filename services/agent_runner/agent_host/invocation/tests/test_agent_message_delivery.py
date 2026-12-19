@@ -47,7 +47,6 @@ from base.host.net.peer_exchange import PeerHTTPStatusError
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
-    ExternalInboxRoute,
 )
 from services.agent_runner.agent_host.invocation.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
@@ -418,34 +417,6 @@ async def test_a_target_no_host_reports_is_dead_lettered_once_every_peer_answere
     assert reason is not None and "no host in the cluster hosts this agent" in reason
     # Terminal: the outbox no longer retries it.
     assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
-
-
-async def test_a_message_for_an_external_agent_settles_in_its_inbox(tmp_path: Path) -> None:
-    source, _, _ = _pair(tmp_path)
-    route = ExternalInboxRoute()
-    source = replace(source, external=route)
-    _ = source.enqueue(OTHER_AGENT, _GONE, _KEY, "hello external")
-
-    # Until the bridge binds the route, the message waits instead of dead-lettering.
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
-    assert source.pending(OTHER_AGENT) == ((_GONE, 1, None),)
-
-    delivered: list[tuple[UUID, str, str]] = []
-
-    def deliver(
-        target: UUID, principal: OriginPrincipal, content: str, key: OperationKey
-    ) -> int | None:
-        if target != _GONE:
-            return None
-        delivered.append((target, principal.value, content))
-        return 7
-
-    route.deliver = deliver
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
-    assert delivered == [(_GONE, f"agent:{OTHER_AGENT}", "hello external")]
-    assert source.pending(OTHER_AGENT) == ()
-    receipt = source.enqueue(OTHER_AGENT, _GONE, _KEY, "hello external").receipt
-    assert receipt is not None and receipt.inbox_id == 7
 
 
 def _inbound(key: str) -> bytes:

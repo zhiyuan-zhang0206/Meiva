@@ -287,11 +287,12 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         "questions",
         "answer_questions",
         "steps",
-        "operator-live-agents",
         "reconcile",
         "operator-scoped",
     ):
         assert ("POST", f"/host-local/{suffix}") in route_map
+
+    assert ("POST", "/host-local/operator-live-agents") not in route_map
 
     roster_host = await route_map["POST", "/host-local/roster"](b"{}")
     assert roster_host[0] == 200

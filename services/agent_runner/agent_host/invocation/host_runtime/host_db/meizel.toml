@@ -1,14 +1,9 @@
 exports = [
     "__init__.py",
     "attention.py",
-    "external_agents.py",
-    "external_displays.py",
-    "external_questions.py",
-    "external_runtime_state.py",
-    "external_steps.py",
-    "external_subscriptions.py",
-    "external_work_steps.py",
+    "mcp_subscriptions.py",
     "migrate.py",
+    "oauth_store.py",
     "outbox.py",
     "schema.py",
     "summaries.py",
@@ -18,18 +13,11 @@ exports = [
 ]
 
 [uses]
-"__init__.py" = ["attention.py", "external_agents.py", "external_runtime_state.py", "migrate.py", "outbox.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]
+"__init__.py" = ["attention.py", "migrate.py", "outbox.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]
 "attention.py" = ["migrate.py", "outbox.py", "usage_balances.py"]
-"external_agents.py" = ["external_displays.py", "external_questions.py", "external_steps.py", "external_subscriptions.py", "external_work_steps.py", "oauth_store.py", "outbox.py"]
-"external_displays.py" = ["outbox.py"]
-"external_runtime_state.py" = ["external_agents.py", "external_work_steps.py", "outbox.py"]
-"external_steps.py" = ["outbox.py"]
-"external_subscriptions.py" = ["outbox.py"]
-"external_work_steps.py" = ["outbox.py"]
 "migrate.py" = ["schema.py"]
-"outbox.py" = ["external_sync_apply.py"]
 "summaries.py" = ["outbox.py"]
 "sync_client.py" = ["migrate.py", "outbox.py", "sync_route.py"]
 "sync_route.py" = ["migrate.py", "outbox.py"]
 "usage_balances.py" = ["outbox.py"]
-"tests" = ["attention.py", "external_agents.py", "external_runtime_state.py", "external_work_steps.py", "migrate.py", "outbox.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]
+"tests" = ["attention.py", "migrate.py", "outbox.py", "summaries.py", "sync_client.py", "sync_route.py", "usage_balances.py"]

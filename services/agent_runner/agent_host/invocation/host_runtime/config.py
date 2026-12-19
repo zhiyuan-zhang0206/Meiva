@@ -150,6 +150,7 @@ class AgentConfig(_ConfiguredRoute):
     harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = (
         Harness.CLAUDE_CODE
     )
+    record_free: bool = False
     native: NativeConfig | None = None
     native_fallback: NativeConfig | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
@@ -400,6 +401,7 @@ class NodeConfig(_HostBootstrap[AgentConfig]):
             if (
                 agent.activate
                 and agent.native is None
+                and not agent.record_free
                 and self.executable_for(agent.harness) is None
             ):
                 raise ValueError(f"{agent.harness.value} requires an executable")

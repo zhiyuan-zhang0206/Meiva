@@ -15,10 +15,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.decis
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     MemoryAccess,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    ExternalAgentStore,
-    host_db_connection,
-)
 
 from .service_fixture import CHILD, GRANDCHILD, ROOT, CapabilityHost, capability_host
 
@@ -111,21 +107,6 @@ async def test_cancel_removes_the_schedule_and_unknown_ones_are_refused(
         _ = await host.service.get_schedule(schedule_id, CHILD)
     with pytest.raises(ValueError, match="enable, disable, cancel or run_now"):
         _ = await host.service.manage_schedule(schedule_id, "pause", caller=CHILD)
-
-
-async def test_an_external_agents_label_is_set_and_cleared(host: CapabilityHost) -> None:
-    with host_db_connection(host.db) as conn:
-        claimed = ExternalAgentStore().register_agent(
-            conn,
-            label="worker",
-            connected_host="mini",
-            now="2026-12-17T11:00:00Z",
-            allocate_uuid=lambda: "0190a000-0000-7000-8000-000000000999",
-        )
-    assert (await host.service.set_label(claimed.uuid, "reviewer")).label == "reviewer"
-    assert (await host.service.set_label(claimed.uuid, "")).label == ""
-    with pytest.raises(LookupError, match="Unknown external agent UUID"):
-        _ = await host.service.set_label("0190a000-0000-7000-8000-000000000998", "x")
 
 
 def test_the_birth_chain_walks_recorded_parents_nearest_first(host: CapabilityHost) -> None:

@@ -8,7 +8,7 @@ from typing import Final, Literal
 from pydantic import TypeAdapter
 
 from base.api_contracts.user_delivery import PublishMessage
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 
 PublicationMode = Literal["naive", "prefix"]
 _KEY_BYTES: Final = 32
@@ -112,6 +112,43 @@ def append_publication_reference(
         conn,
         StoredPublication(0, business_key, mode, created_at, runtime_source_key=runtime_source_key),
     )
+
+
+def append_inline_publication(
+    conn: sqlite3.Connection,
+    key: str,
+    content: str,
+    *,
+    created_at: datetime,
+    suggestions: tuple[str, ...] = (),
+) -> StoredPublication:
+    return _append(
+        conn,
+        StoredPublication(
+            0,
+            key,
+            "naive",
+            created_at,
+            content=content,
+            suggestions=suggestions,
+        ),
+    )
+
+
+def publication_by_key(conn: sqlite3.Connection, key: str) -> StoredPublication | None:
+    return _fetch(conn, "WHERE source_key = ?", key)
+
+
+def inline_publications_before(
+    conn: sqlite3.Connection, before: int, limit: int
+) -> list[StoredPublication]:
+    rows = object_sequence(
+        conn.execute(
+            _SELECT + "WHERE content IS NOT NULL AND id <= ? ORDER BY id DESC LIMIT ?",
+            (min(before - 1, MAX_PUBLICATION_ID), limit),
+        ).fetchall()
+    )
+    return [_stored(row) for row in rows]
 
 
 # meiva:link base/agents/to_user/delivery/README.md

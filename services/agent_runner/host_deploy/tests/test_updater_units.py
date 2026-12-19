@@ -23,7 +23,18 @@ _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
 _OLD, _NEW = "1" * 40, "2" * 40
 _HOST = "io.meiva.host.mini"
 _BRIDGES = ("io.meiva.bridge.antigravity.18", "io.meiva.bridge.antigravity.27")
-_BridgeStartup = Literal["running", "old-release", "old-pid", "import-error", "app-exit"]
+_BridgeStartup = Literal[
+    "running",
+    "old-release",
+    "old-pid",
+    "import-error",
+    "app-exit",
+    "app-disappears",
+    "app-restart",
+    "rollback-exit",
+    "print-error",
+    "print-incomplete",
+]
 _ENTRY_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
 
 
@@ -48,6 +59,8 @@ class _Launchd:
         self.calls: list[list[str]] = []
         self.pids: dict[str, int | None] = {f"gui/501/{_HOST}": 100}
         self.bridge_releases: dict[int, Path] = {}
+        self.next_print: tuple[int, str] | None = None
+        self.inconclusive_samples = 0
         self.initial_bridge_pids = {
             f"gui/501/{label}": index for index, label in enumerate(_BRIDGES, start=101)
         }
@@ -59,8 +72,14 @@ class _Launchd:
     ) -> tuple[int, str]:
         self.calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
-            pid = self.pids.get(args[2])
-            return (0, f"\tstate = running\n\tpid = {pid}\n") if pid else (1, "")
+            if self.next_print is not None:
+                sample, self.next_print = self.next_print, None
+                self.inconclusive_samples += 1
+                return sample
+            if args[2] not in self.pids:
+                return 113, "Could not find service"
+            pid = self.pids[args[2]]
+            return (0, f"\tstate = running\n\tpid = {pid}\n") if pid else (0, "state = not running")
         if args[:2] == ["launchctl", "bootout"]:
             self.pids[args[2]] = None
         elif args[:2] == ["launchctl", "bootstrap"]:
@@ -82,15 +101,25 @@ class _Launchd:
         return 0, ""
 
     def import_bridge(self, cwd: Path | None) -> tuple[int, str]:
-        if cwd != self.layout.releases_dir / "rel-new":
+        expected = "rel-old" if self.bridge_startup == "rollback-exit" else "rel-new"
+        if cwd != self.layout.releases_dir / expected:
             return 0, ""
         if self.bridge_startup == "import-error":
             return 1, "ImportError: bridge dependency is missing"
-        if self.bridge_startup == "app-exit":
+        if self.bridge_startup == "print-error":
+            self.next_print = (1, "Transient launchctl failure")
+        if self.bridge_startup == "print-incomplete":
+            self.next_print = (0, "state = running")
+        if self.bridge_startup in ("app-exit", "app-disappears", "app-restart", "rollback-exit"):
             for target in self.initial_bridge_pids:
                 pid = self.pids[target]
                 if pid is not None and self.bridge_releases.get(pid) == cwd:
-                    self.pids[target] = None
+                    if self.bridge_startup == "app-restart":
+                        self.start_bridge(target)
+                    elif self.bridge_startup == "app-disappears":
+                        del self.pids[target]
+                    else:
+                        self.pids[target] = None
         return 0, ""
 
     def start_bridge(self, target: str) -> None:
@@ -252,15 +281,12 @@ def test_no_commit_within_the_timeout_flips_the_host_back_on_its_own(tmp_path: P
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-old").resolve()
 
 
-@pytest.mark.parametrize("bridge_startup", ["running", "app-exit"])
-def test_bridge_startup_precedes_fleet_commit(
-    tmp_path: Path, bridge_startup: _BridgeStartup
-) -> None:
+def test_bridge_startup_precedes_fleet_commit(tmp_path: Path) -> None:
     pruned: list[str] = []
     layout, _, launchd, status = _activate(
         tmp_path,
         healthy=True,
-        bridge_startup=bridge_startup,
+        bridge_startup="running",
         pruned=pruned,
         commit_timeout_s=60.0,
         decision="commit",
@@ -271,7 +297,10 @@ def test_bridge_startup_precedes_fleet_commit(
     assert set(launchd.bridge_releases.values()) == {layout.releases_dir / "rel-new"}
 
 
-@pytest.mark.parametrize("bridge_startup", ["old-release", "old-pid", "import-error"])
+@pytest.mark.parametrize(
+    "bridge_startup",
+    ["old-release", "old-pid", "import-error", "app-exit", "app-disappears", "app-restart"],
+)
 def test_bridge_startup_failure_rolls_back_all_bridge_jobs_without_pruning(
     tmp_path: Path, bridge_startup: _BridgeStartup
 ) -> None:
@@ -288,6 +317,27 @@ def test_bridge_startup_failure_rolls_back_all_bridge_jobs_without_pruning(
         pid = launchd.pids[f"gui/501/{label}"]
         assert pid is not None
         assert launchd.bridge_releases[pid] == layout.releases_dir / "rel-old"
+
+
+def test_fleet_rollback_rejects_a_bridge_exit_on_the_restored_release(tmp_path: Path) -> None:
+    layout, _, _, status = _activate(
+        tmp_path,
+        healthy=True,
+        bridge_startup="rollback-exit",
+        commit_timeout_s=60.0,
+        decision="rollback",
+    )
+    assert status == "failed"
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-old"
+
+
+@pytest.mark.parametrize("bridge_startup", ["print-error", "print-incomplete"])
+def test_bridge_acceptance_retries_an_unknown_pid_sample(
+    tmp_path: Path, bridge_startup: _BridgeStartup
+) -> None:
+    _, _, launchd, status = _activate(tmp_path, healthy=True, bridge_startup=bridge_startup)
+    assert status == "active"
+    assert launchd.inconclusive_samples == len(_BRIDGES)
 
 
 def test_fleet_rollback_reloads_the_bridge_jobs_that_passed_on_the_target(tmp_path: Path) -> None:

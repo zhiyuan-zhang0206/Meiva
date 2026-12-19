@@ -53,6 +53,7 @@ from .fs_ops import (
 from .git_store import diff_release_paths
 from .launchd import (
     bootout_launchd_agent,
+    bridge_pid_matches,
     bridge_release_pid,
     is_launchd_service_running,
     reload_launchd_agent,
@@ -77,6 +78,7 @@ DiffFn = Callable[..., tuple[str, ...] | None]
 # While a healthy release waits for the fleet commit: how often it looks, and how many health
 # probes in a row may fail before it flips back on its own.
 _COMMIT_POLL_S = 0.5
+_BRIDGE_PID_RECHECK_S = 1.0
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
@@ -339,6 +341,14 @@ class _Activation:
         if label.startswith(BRIDGE_PLIST_PREFIX):
             self.wait_bridge_ready(label, release, old_pid)
 
+    def recheck_bridge_pid(self, target: str, pid: int) -> bool | None:
+        for delay in (_BRIDGE_PID_RECHECK_S, 0.25, 0.25):
+            self.sleep(delay)
+            result = bridge_pid_matches(target, pid, run_subprocess=self.run)
+            if result is not None:
+                return result
+        return None
+
     def wait_bridge_ready(self, label: str, release: Path, old_pid: int | None) -> None:
         target = f"gui/{self.spec.uid}/{label}"
         with self.recorder.stage("bridge_ready") as meta:
@@ -369,6 +379,11 @@ class _Activation:
                 raise RuntimeError(
                     f"bridge {label} could not import from {release.name}: {output.strip()}"
                 )
+            rechecked = self.recheck_bridge_pid(target, pid)
+            if rechecked is False:
+                raise RuntimeError(f"bridge {label} exited during startup from {release.name}")
+            if rechecked is None:
+                _log.warning("Could not recheck the startup PID of bridge %s", label)
             meta["pid"] = pid
 
     def wait_sidecar(self, label: str) -> bool:

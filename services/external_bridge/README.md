@@ -1,92 +1,60 @@
-# External Runtime Bridge
+# Antigravity sender
 
-Standalone client bridge connecting an attached local coding runtime
-(currently Antigravity, with extension points reserved for Claude Code and
-Codex) to a remote or local Meiva node purely over Streamable HTTP MCP.
+The sender connects a pre-provisioned ordinary Meiva home to one local
+Antigravity Cascade. The home owns the inbox, publication and Chat. The sender
+pulls ordinary input over scoped MCP, submits to the selected app endpoint and
+ACKs only after acceptance is proved. A failed send triggers rediscovery and a
+check for the original admission key. If the key is absent, the sender retries
+once with that same key. Another send failure ends the wake. After two
+failures before submission, the home keeps the pending inbox item and the
+next sender derives the same key. A possibly submitted slot stays in place.
+After a successful send or when resuming a submitting slot, the sender waits
+up to 55 seconds for evidence and tolerates read failures. Before submission,
+the sender records the trajectory step count in the slot. The app only accepts
+a start offset, so the entire suffix from that position must fit within the
+32 MiB response budget, even after a restart. An incomplete read leaves
+admission unknown.
 
-No local `agent-host`, `host_db`, Postgres, or Redis process is required on the
-machine running the external runtime.
+Publication linking requires a full transcript with the admission key.
+Antigravity CLI clients are unsupported for publication linking.
 
-## Architecture
+Run it under the operator's local supervisor with KeepAlive and the full
+transcript for the selected Cascade. The sender discovers the current local app
+endpoint and credentials for that Cascade on startup.
 
-- [`core/`](core/__init__.py): Provider-agnostic bridge coordinator
-  - [`McpStreamableClient`](core/mcp_client.py): Streamable HTTP JSON-RPC +
-    `Last-Event-ID` SSE wake listener (`initialize`, `register_agent`,
-    `get_inbox`, `ack_inbox`, `display_to_user`, `ask`, `report_work_steps`).
-  - [`TranscriptProjector`](core/projector.py): Incremental byte-offset tailer
-    that parses raw lines through `AttachedRuntimeAdapter.parse_transcript_rows`
-    and normalizes them with shared `entries_to_work_steps`.
-  - [`ExternalBridgeService`](core/service.py): Coordinates SSE wake delivery,
-    inbox acknowledgements, L2 `report_work_steps` uploads, and final reply
-    fallback. A named inbox event fetches that unread item through
-    `get_inbox`, including IDs at or below the ACK cursor. Startup, reconnect
-    and inbox events without an ID read above the cursor. The bridge submits
-    the server-composed `content` to the attached runtime.
-  - [`BridgeStateStore`](core/bridge_state.py) & [`launchd`](core/launchd.py):
-    Atomic JSON cursor state and the macOS `io.meiva.bridge.<provider>.<agent_id>`
-    LaunchAgent, rendered by the one unit renderer `render_unit_plist`
-    (`services/agent_runner/host_deploy/plist.py`).
-- [`providers/`](providers/registry.py): Adapter registry implementing
-  [`AttachedRuntimeAdapter`](../../base/lm/harness/session/attached.py)
-  - [`providers/antigravity/`](providers/antigravity/adapter.py): Delivers
-    wakes via Antigravity local Connect RPC (`SendUserCascadeMessage`) and
-    parses `transcript_full.jsonl` using the same Antigravity parser as the
-    managed record reader. The Antigravity provider owns desktop endpoint
-    discovery, status reads, and the Connect send payload. When the app is
-    closed, discovery checks again every 30 seconds. On a Connect RPC
-    failure, the bridge can rediscover a dynamic endpoint and retry the
-    same payload once with the same client message ID. If both sends fail,
-    the bridge exits before submitting later inbox items. With ACK after
-    delivery, the failed item remains unread for the next bridge run.
-
-## Usage
-
-Run directly for a local Antigravity conversation (pass `--from-end` when attaching to an active conversation to skip historical transcript lines):
-
-```bash
+```sh
 python -m services.external_bridge \
-  --provider antigravity \
-  --mcp-url https://meiva.example.com/mcp \
-  --token-file ~/.config/meiva/mcp-token \
-  --session-id <antigravity-conversation-id> \
-  --state-dir ~/.local/state/meiva-bridge/agy-1 \
-  --label "Antigravity conversation" \
-  --from-end
+  --mcp-url https://home.example/mcp --token-file /private/path/bearer \
+  --agent-uuid "$AGENT_UUID" --session-id "$CASCADE_ID" \
+  --state-dir /private/path/sender-state \
+  --binding-id "$BINDING_ID" --pairing-file /private/path/pairing
 ```
 
-Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`) and
-optionally bootstrap/kickstart it immediately with `--load`. The unit starts like
-the host and its sidecars: the interpreter behind the installing venv runs
-`~/.meiva/host/bin/node_entry.py --module services.external_bridge`, which
-resolves the host's `current` release at every start. Fleet cutover and rollback
-discover the installed bridge plists that target this host home and reload them
-with the other release units. The deployer checks for a fresh launchd PID from the
-selected release and checks that the bridge entry module imports. Acceptance
-requires no desktop app or network connection and does not monitor the bridge
-after startup. Old releases are pruned only after a verified cutover commits.
+Add `--install-launchd 18 --host-home "$HOST_HOME"` to these arguments to
+write `io.meiva.bridge.antigravity.18.plist` in the local LaunchAgents
+directory. The unit uses the deployed Host entrypoint, automatic discovery,
+and the paired arguments above. The command writes the plist without loading it.
 
-Installing requires a deployed Meiva host. On a host, run the install through
-its release entrypoint:
+For a manual rollback to a release before this pairing cutover, unload the bridge
+with `launchctl bootout "gui/$(id -u)/io.meiva.bridge.antigravity.18"` and restore
+its saved old plist with `cp "$SAVED_BRIDGE_PLIST" "$HOME/Library/LaunchAgents/io.meiva.bridge.antigravity.18.plist"`
+before rolling back the Host. If the job is still unloaded after the rollback,
+load it with `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/io.meiva.bridge.antigravity.18.plist"`.
 
-```bash
-~/.meiva/toolchains/python/bin/python3.12 ~/.meiva/host/bin/node_entry.py \
-  --home ~/.meiva/host --module services.external_bridge -- \
-  --provider antigravity \
-  --mcp-url https://meiva.example.com/mcp \
-  --token-file ~/.config/meiva/mcp-token \
-  --agent-alias 12 \
-  --label "AGY #12" \
-  --session-id <antigravity-conversation-id> \
-  --state-dir ~/.local/state/meiva-bridge/agy-12 \
-  --from-end \
-  --install-launchd \
-  --load
-```
+If a submitting slot stalls, the sender logs its path. When it is safe to
+resubmit the pending input, stop the bridge, remove `send-slot.json` from its
+configured `--state-dir`, and restart the bridge. The pending item keeps the
+same admission key.
 
-Use `--agent-uuid` or `--agent-alias` to attach to an existing Meiva agent. A new bridge registers with its label and saves its UUID in its state directory. The bridge uses `X-Meiva-Agent-UUID` for wake events.
+Use `--transcript-path` to select a full record outside the default app data
+directory. The pairing file authenticates only the selected ordinary home and
+binding. While the app is closed, the sender stays up and discovers again
+every 30 seconds. It logs once per waiting period. The send slot belongs to
+the binding and Cascade and retains the original admission key.
 
-Without `--load`, `--install-launchd` writes the plist and prints the exact
-`launchctl bootout` / `bootstrap` / `kickstart -k` command for `gui/<uid>/<label>`.
-
-See [External MCP README](../agent_runner/external_mcp/README.md) for server
-endpoints and the `report_work_steps` contract.
+The sender reads RunStatus from the discovered endpoint and reports it to the
+home through paired MCP. Regular polls use a compact trajectory summary.
+When the Cascade reports idle with unfinished work, a steps-only request checks
+whether a step is still active. A failed status sample reports unavailable
+and rediscovers on the next sample while inbox work continues. The home wakes
+Chat watchers on status changes and expires old reports when reporting stops.

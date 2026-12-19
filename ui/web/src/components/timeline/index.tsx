@@ -50,6 +50,7 @@ interface Props {
   viewportObserverFactory?: (callback: ResizeObserverCallback) => ResizeObserver;
 
   turnActive?: boolean;
+  attachedRunning?: boolean;
   activeTurnStartedAt?: string | null;
   serverClockOffsetMs?: number;
 
@@ -86,6 +87,7 @@ export const TimelineView = memo(function TimelineView({
   reloadRestore = DEFAULT_RELOAD_RESTORE,
   viewportObserverFactory,
   turnActive = false,
+  attachedRunning = false,
   activeTurnStartedAt = null,
   serverClockOffsetMs = 0,
   hasMoreOlder = false,
@@ -218,7 +220,7 @@ export const TimelineView = memo(function TimelineView({
     items,
     threadKey,
     turnOverrides,
-    turnActive,
+    turnActive: turnActive && !attachedRunning,
     viewportRef,
     contentRef,
     isFollowing,
@@ -413,6 +415,7 @@ export const TimelineView = memo(function TimelineView({
               <TimelineGroupList
                 items={items}
                 turnActive={turnActive}
+                attachedRunning={attachedRunning}
                 loading={showRing || readerLoadingOlder}
                 activeTurnStartedAt={activeTurnStartedAt}
                 overrides={overrides}

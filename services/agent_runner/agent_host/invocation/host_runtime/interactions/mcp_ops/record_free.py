@@ -1,0 +1,109 @@
+"""Record-free MCP callers use the same writable home and question receipts as other agents."""
+
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from sqlite3 import Connection
+from uuid import UUID
+
+from base.agents.inbox.sqlite_store import (
+    HostInboundFact,
+    read_inbound_fact,
+    read_inbound_received_times,
+)
+from base.agents.messages.envelope import wrap_inbound
+from base.agents.messages.quote import host_chat_quote, quoted_context
+from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.runtime_event import MAX_SEQ
+from base.host.boundary.untyped import object_sequence
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, record_free_home
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnInput,
+    SenderLookup,
+    inbound_content,
+    inbound_peer,
+    inbound_source,
+)
+
+
+def require_record_free(conn: Connection) -> None:
+    if not record_free_home(conn):
+        raise PermissionError("The caller has no record-free home here")
+
+
+@dataclass(frozen=True, slots=True)
+class RecordFreeInbox:
+    writes: HostLocalWrites
+    sender_lookup: SenderLookup
+
+    @contextmanager
+    def open(self, agent: UUID, *, write: bool) -> Generator[Connection]:
+        with self.writes.local_turn_transaction(agent, write=write) as (conn, state):
+            if not state.writable:
+                raise PermissionError("The client requires its writable home")
+            require_record_free(conn)
+            yield conn
+
+    def message(self, agent: UUID, inbox_id: int) -> dict[str, object]:
+        with self.open(agent, write=False) as conn:
+            fact = _require_fact(conn, agent, inbox_id)
+            received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
+        return self._render(fact, received)
+
+    def _render(self, fact: HostInboundFact, received: str | None) -> dict[str, object]:
+        source = inbound_source(fact)
+        peer = inbound_peer(source, HostTurnInput(fact, None, sender_lookup=self.sender_lookup))
+        quote = host_chat_quote(fact.payload_json)
+        return {
+            "id": fact.receipt.inbox_id,
+            "from_principal": source,
+            "from_alias": None if peer is None else peer.alias,
+            "content": wrap_inbound(
+                quoted_context(inbound_content(fact), quote),
+                source,
+                inputs=TimestampPolicy.off(),
+                peer=peer,
+            ),
+            "created_at": received,
+            "operation_key": fact.receipt.operation_key.value,
+            "quote": None if quote is None else quote.model_dump(mode="json"),
+        }
+
+    def pull(
+        self, agent: UUID, *, unread_only: bool, after_id: int, limit: int
+    ) -> list[dict[str, object]]:
+        if not 0 <= after_id <= MAX_SEQ or not 1 <= limit <= 100:
+            raise ValueError("Invalid ordinary inbox page")
+        with self.open(agent, write=False) as conn:
+            rows = object_sequence(
+                conn.execute(
+                    "SELECT i.id FROM host_inbox i WHERE i.id>? AND (? OR NOT EXISTS "
+                    "(SELECT 1 FROM host_client_inbox_ack a WHERE a.inbox_id=i.id)) ORDER BY i.id LIMIT ?",
+                    (after_id, not unread_only, limit),
+                ).fetchall()
+            )
+            ids: list[int] = []
+            for row in rows:
+                match row:
+                    case (int() as identifier,):
+                        ids.append(identifier)
+                    case _:
+                        raise ValueError("Invalid record-free inbox row")
+            facts = [_require_fact(conn, agent, inbox_id) for inbox_id in ids]
+            received = read_inbound_received_times(conn, tuple(ids))
+        return [self._render(fact, received.get(fact.receipt.inbox_id)) for fact in facts]
+
+    def ack(self, agent: UUID, inbox_ids: Sequence[int]) -> int:
+        with self.open(agent, write=True) as conn:
+            return conn.executemany(
+                "INSERT INTO host_client_inbox_ack (inbox_id) SELECT id FROM host_inbox WHERE id=? "
+                "ON CONFLICT DO NOTHING",
+                ((inbox_id,) for inbox_id in inbox_ids),
+            ).rowcount
+
+
+def _require_fact(conn: Connection, agent: UUID, inbox_id: int) -> HostInboundFact:
+    fact = read_inbound_fact(conn, agent, inbox_id)
+    if fact is None:
+        raise ValueError("Ordinary inbox item is unavailable")
+    return fact

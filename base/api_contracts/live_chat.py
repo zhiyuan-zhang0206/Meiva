@@ -14,6 +14,7 @@ type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r
 type _RosterHarness = Annotated[str, Field(min_length=1, max_length=64)]
 MAX_DRAFT_CHARS = 2_048
 MAX_WATCH_EVENTS = 16
+AttachedRunStatus = Literal["running", "idle", "unavailable"]
 
 
 def _unset(value: object) -> bool:

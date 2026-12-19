@@ -23,27 +23,6 @@ _ASK_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
 )
 _ASK_OPTION_KEYS: Final[frozenset[str]] = frozenset({"id", "label", "description"})
 _ASK_TYPES: Final[frozenset[str]] = frozenset({"text", "single_select", "multi_select"})
-_WORK_STEP_KINDS: Final[frozenset[str]] = frozenset(
-    {"agent_reasoning", "agent_code", "code_output"}
-)
-_RUNTIME_STATUS_VALUES: Final[frozenset[str]] = frozenset({"online", "running", "idling"})
-_SUBAGENT_STATUS_VALUES: Final[frozenset[str]] = frozenset({"running", "idling"})
-_SUBAGENT_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
-    {"external_id", "label", "status", "started_at", "last_active_at", "active_workers_count"}
-)
-_WORK_STEP_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "item_id",
-        "kind",
-        "payload",
-        "summary",
-        "source",
-        "created_at",
-        "started_at",
-        "ended_at",
-        "activity_pending",
-    }
-)
 
 
 class McpArgs:
@@ -129,32 +108,6 @@ class McpArgs:
             return None
         return cls.target(args, key)
 
-    @classmethod
-    def runtime_state(
-        cls,
-        args: Mapping[str, object],
-    ) -> tuple[str | None, list[dict[str, object]] | None]:
-        unknown = set(args) - {"status", "subagents"}
-        if unknown:
-            raise ValueError(f"Unknown report_runtime_state argument keys: {sorted(unknown)}")
-        raw_status = args.get("status")
-        status: str | None = None
-        if raw_status is not None:
-            status = cls.req_str(args, "status").strip()
-            if status not in _RUNTIME_STATUS_VALUES:
-                raise ValueError(f"status must be one of {sorted(_RUNTIME_STATUS_VALUES)}")
-        raw_subagents = args.get("subagents")
-        subagents: list[dict[str, object]] | None = None
-        if raw_subagents is not None:
-            if not is_object_list(raw_subagents):
-                raise TypeError("subagents must be an array of objects")
-            subagents = [
-                _validate_runtime_subagent(item, idx) for idx, item in enumerate(raw_subagents)
-            ]
-        if status is None and subagents is None:
-            raise ValueError("report_runtime_state requires status or subagents")
-        return status, subagents
-
 
 def _validate_ask_options(raw_options: object, index: int) -> list[dict[str, object]]:
     if not is_object_list(raw_options) or not 1 <= len(raw_options) <= 20:
@@ -218,38 +171,6 @@ def validate_ask_questions(raw_questions: object) -> list[dict[str, object]]:
     return [_validate_single_ask_question(raw, index) for index, raw in enumerate(raw_questions)]
 
 
-def _validate_work_step(raw: object, index: int) -> dict[str, object]:
-    if not is_object_dict(raw):
-        raise TypeError(f"steps[{index}] must be an object")
-    unknown = set(raw) - _WORK_STEP_ALLOWED_KEYS
-    if unknown:
-        raise ValueError(f"steps[{index}] has unknown keys: {sorted(unknown)}")
-    item_id = McpArgs.req_str(raw, "item_id").strip()
-    kind = McpArgs.req_str(raw, "kind").strip()
-    if kind not in _WORK_STEP_KINDS:
-        raise ValueError(f"steps[{index}].kind must be one of {sorted(_WORK_STEP_KINDS)}")
-    payload = McpArgs.opt_str(raw, "payload")
-    if payload is None:
-        payload = McpArgs.opt_str(raw, "summary")
-    if payload is None:
-        raise ValueError(f"steps[{index}] requires 'payload' (or 'summary') string")
-    step: dict[str, object] = {"item_id": item_id, "kind": kind, "payload": payload}
-    for key in ("source", "created_at", "started_at", "ended_at"):
-        val = McpArgs.opt_str(raw, key)
-        if val is not None:
-            step[key] = val
-    pending = McpArgs.opt_bool(raw, "activity_pending")
-    if pending is not None:
-        step["activity_pending"] = pending
-    return step
-
-
-def validate_work_steps(raw_steps: object) -> list[dict[str, object]]:
-    if not is_object_list(raw_steps) or not raw_steps:
-        raise ValueError("steps must be a non-empty array of work step objects")
-    return [_validate_work_step(raw, index) for index, raw in enumerate(raw_steps)]
-
-
 def validate_set_steps(args: Mapping[str, object]) -> list[dict[str, object]]:
     unknown = set(args) - {"steps"}
     if unknown:
@@ -259,49 +180,6 @@ def validate_set_steps(args: Mapping[str, object]) -> list[dict[str, object]]:
         raise TypeError("steps must be a list of step objects")
     req = SetStepsRequest.model_validate({"steps": raw_steps})
     return [item.model_dump(mode="json") for item in req.steps]
-
-
-def _normalize_aware_iso(raw: object, field: str) -> str:
-    if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"{field} must be a non-empty ISO-8601 timestamp string")
-    try:
-        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError(f"{field} must be a valid ISO-8601 timestamp") from exc
-    if parsed.utcoffset() is None:
-        raise ValueError(f"{field} must include a timezone offset")
-    return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
-
-
-def _validate_runtime_subagent(raw: object, index: int) -> dict[str, object]:
-    if not is_object_dict(raw):
-        raise TypeError(f"subagents[{index}] must be an object")
-    unknown = set(raw) - _SUBAGENT_ALLOWED_KEYS
-    if unknown:
-        raise ValueError(f"subagents[{index}] has unknown keys: {sorted(unknown)}")
-    external_id = McpArgs.req_str(raw, "external_id").strip()
-    if len(external_id) > 128:
-        raise ValueError(f"subagents[{index}].external_id exceeds 128 characters")
-    sub_status = McpArgs.req_str(raw, "status").strip()
-    if sub_status not in _SUBAGENT_STATUS_VALUES:
-        raise ValueError(
-            f"subagents[{index}].status must be one of {sorted(_SUBAGENT_STATUS_VALUES)}"
-        )
-    out: dict[str, object] = {"external_id": external_id, "status": sub_status}
-    if (raw_label := raw.get("label")) is not None:
-        if not isinstance(raw_label, str):
-            raise TypeError(f"Expected string for 'subagents[{index}].label'")
-        label = raw_label.strip()
-        if label:
-            out["label"] = label[:256]
-    for ts_field in ("started_at", "last_active_at"):
-        if (raw_ts := raw.get(ts_field)) is not None:
-            out[ts_field] = _normalize_aware_iso(raw_ts, f"subagents[{index}].{ts_field}")
-    if (workers_count := McpArgs.opt_int(raw, "active_workers_count")) is not None:
-        if workers_count < 0:
-            raise ValueError(f"subagents[{index}].active_workers_count must be >= 0")
-        out["active_workers_count"] = workers_count
-    return out
 
 
 def validate_relative_memory_path(raw_path: str) -> str:

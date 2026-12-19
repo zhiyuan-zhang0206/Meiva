@@ -1,6 +1,5 @@
 import asyncio
 import json
-from collections.abc import Mapping, Sequence
 from sqlite3 import Connection
 from typing import Literal, NamedTuple
 from uuid import UUID
@@ -8,10 +7,10 @@ from uuid import UUID
 from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.prior_messages import read_prior_chat_role
-from base.agents.messages.quote import HostChatQuote, quoted_context
+from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.delivery.sqlite_store import has_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
@@ -168,11 +167,24 @@ async def valid_host_quote(
             return False
         return await asyncio.to_thread(_valid_live_host_quote, writes, agent, ref, authorize)
 
+    attached = (
+        len(locator) == 5
+        and locator[:3] == ["host-attached", str(agent), "publication"]
+        and locator[4] == "1"
+        and quote.role == "assistant"
+    )
+    if locator[0] == "host-attached" and not attached:
+        return False
+
     def imported_history() -> bool:
         with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
             _,
         ):
+            if attached:
+                return _table_exists(conn, "agent_publications") and has_publication_reference(
+                    conn, locator[3]
+                )
             return _valid_imported_history_quote(conn, quote)
 
     return await asyncio.to_thread(imported_history)
@@ -193,55 +205,3 @@ def _has_work_step(conn: Connection, inbox_id: int, item_id: str) -> bool:
         )
         is not None
     )
-
-
-def parse_external_quote(quote_json: str | None) -> HostChatQuote | None:
-    if quote_json is None:
-        return None
-    return HostChatQuote.model_validate_json(quote_json)
-
-
-def format_external_inbox_content(content: str, quote_json: str | None) -> str:
-    return quoted_context(content, parse_external_quote(quote_json))
-
-
-def valid_external_quote(
-    entries: Sequence[Mapping[str, object]], agent_uuid: str, quote: HostChatQuote
-) -> bool:
-    ref = _live_ref(quote.source_item_id, agent_uuid)
-    if ref is None or quote.role != _side_role(ref.side):
-        return False
-    target = next((row for row in entries if row.get("inbox_id") == ref.inbox_id), None)
-    if target is None:
-        return False
-    if ref.side == "work":
-        work_items = target.get("work_items")
-        return is_object_list(work_items) and any(
-            is_object_dict(step) and step.get("item_id") == ref.work_item for step in work_items
-        )
-    if ref.side == "0":
-        return (
-            target.get("entry_kind") != "display_to_user"
-            and isinstance(target.get("input"), str)
-            and bool(target.get("input"))
-        )
-    return target.get("reply") is not None
-
-
-def check_external_send_quote(
-    conn: Connection,
-    entries: Sequence[Mapping[str, object]],
-    id_map: Mapping[int, int],
-    agent_uuid: str,
-    op_key: str,
-    quote: HostChatQuote,
-) -> tuple[int, int, bool] | bool | None:
-    existing = object_of(
-        conn.execute(
-            "SELECT id FROM external_agent_inbox WHERE agent_uuid = ? AND operation_key = ?",
-            (agent_uuid, op_key),
-        ).fetchone
-    )
-    if isinstance(existing, tuple) and existing and isinstance(existing[0], int):
-        return existing[0], id_map.get(existing[0], existing[0]), False
-    return True if valid_external_quote(entries, agent_uuid, quote) else None

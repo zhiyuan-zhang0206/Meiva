@@ -405,23 +405,11 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 await _reject_unauthorized(caller, b"interrupt")
             bridge = _sdk_test_bridge(home, writes, turns, aliases)
             sdk.register_external_bridge(bridge)
-            ext = await bridge.register_agent("External peer")
             with sdk.tools(claim, configs).register(caller.pid):
                 assert await _request(caller, b"alias-status:42") == str(AGENT)
-                assert (
-                    await _request(caller, f"alias-status:{ext['alias']}".encode()) == ext["uuid"]
-                )
-                compact_uuid = str(ext["uuid"]).replace("-", "")
-                assert (
-                    await _request(caller, f"alias-status:{compact_uuid}".encode()) == ext["uuid"]
-                )
+                compact = str(AGENT).replace("-", "")
+                assert await _request(caller, f"alias-status:{compact}".encode()) == str(AGENT)
                 assert (await _request(caller, b"alias-status:43")).endswith("unknown_alias")
-                with bridge.open_db() as conn:
-                    _ = conn.execute(
-                        "UPDATE external_agents SET alias = 42 WHERE uuid = ?", (ext["uuid"],)
-                    )
-                ambiguous = await _request(caller, b"alias-status:42")
-                assert str(AGENT) in ambiguous and str(ext["uuid"]) in ambiguous
     finally:
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
