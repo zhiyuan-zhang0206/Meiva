@@ -8,7 +8,6 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from base.api_contracts.user_delivery import SetStepsRequest
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 MCP_INBOX_EVENT_NAME: Final[str] = "inbox.message_received"
@@ -16,12 +15,6 @@ DEFAULT_SUBSCRIPTION_TTL_MS: Final[int] = 24 * 60 * 60 * 1000
 MIN_SUBSCRIPTION_TTL_MS: Final[int] = 60_000
 MAX_SUBSCRIPTION_TTL_MS: Final[int] = 30 * 24 * 60 * 60 * 1000
 MAX_WEBHOOK_EVENT_BYTES: Final[int] = 256 * 1024
-
-_ASK_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
-    {"title", "content", "type", "options", "note_suggestion"}
-)
-_ASK_OPTION_KEYS: Final[frozenset[str]] = frozenset({"id", "label", "description"})
-_ASK_TYPES: Final[frozenset[str]] = frozenset({"text", "single_select", "multi_select"})
 
 
 class McpArgs:
@@ -91,79 +84,6 @@ class McpArgs:
                 raise TypeError(f"{key!r} entries must be strings")
             out.append(item)
         return tuple(out)
-
-
-def _validate_ask_options(raw_options: object, index: int) -> list[dict[str, object]]:
-    if not is_object_list(raw_options) or not 1 <= len(raw_options) <= 20:
-        raise ValueError(f"questions[{index}].options must contain 1 to 20 options")
-    seen_ids: set[str] = set()
-    options: list[dict[str, object]] = []
-    for opt_idx, raw_opt in enumerate(raw_options):
-        if not is_object_dict(raw_opt):
-            raise TypeError(f"questions[{index}].options[{opt_idx}] must be an object")
-        unknown = set(raw_opt) - _ASK_OPTION_KEYS
-        if unknown:
-            raise ValueError(
-                f"questions[{index}].options[{opt_idx}] has unknown keys: {sorted(unknown)}"
-            )
-        opt_id = McpArgs.req_str(raw_opt, "id").strip()
-        if opt_id in seen_ids:
-            raise ValueError(f"questions[{index}] has duplicate option id {opt_id!r}")
-        seen_ids.add(opt_id)
-        label = McpArgs.req_str(raw_opt, "label").strip()
-        entry: dict[str, object] = {"id": opt_id, "label": label}
-        if "description" in raw_opt and raw_opt["description"] is not None:
-            entry["description"] = McpArgs.req_str(raw_opt, "description").strip()
-        options.append(entry)
-    return options
-
-
-def _validate_single_ask_question(raw: object, index: int) -> dict[str, object]:
-    if not is_object_dict(raw):
-        raise TypeError(f"questions[{index}] must be an object")
-    unknown = set(raw) - _ASK_ALLOWED_KEYS
-    if unknown:
-        raise ValueError(f"questions[{index}] has unknown keys: {sorted(unknown)}")
-    title = McpArgs.req_str(raw, "title").strip()
-    if len(title) > 1000:
-        raise ValueError(f"questions[{index}].title exceeds 1000 characters")
-    qtype = McpArgs.opt_str(raw, "type") or "text"
-    if qtype not in _ASK_TYPES:
-        raise ValueError(f"questions[{index}].type must be one of {sorted(_ASK_TYPES)}")
-    item: dict[str, object] = {"title": title, "type": qtype}
-    content = McpArgs.opt_str(raw, "content")
-    if content is not None:
-        if len(content) > 100_000:
-            raise ValueError(f"questions[{index}].content exceeds 100000 characters")
-        item["content"] = content
-    if qtype == "text":
-        if raw.get("options") is not None:
-            raise ValueError(f"questions[{index}] of type 'text' cannot specify options")
-    else:
-        item["options"] = _validate_ask_options(raw.get("options"), index)
-    if raw.get("note_suggestion") is not None:
-        note = McpArgs.req_str(raw, "note_suggestion").strip()
-        if len(note) > 2000:
-            raise ValueError(f"questions[{index}].note_suggestion exceeds 2000 characters")
-        item["note_suggestion"] = note
-    return item
-
-
-def validate_ask_questions(raw_questions: object) -> list[dict[str, object]]:
-    if not is_object_list(raw_questions) or not raw_questions:
-        raise ValueError("questions must be a non-empty array of question objects")
-    return [_validate_single_ask_question(raw, index) for index, raw in enumerate(raw_questions)]
-
-
-def validate_set_steps(args: Mapping[str, object]) -> tuple[str | None, list[dict[str, object]]]:
-    unknown = set(args) - {"goal", "steps"}
-    if unknown:
-        raise ValueError(f"Unknown set_steps argument keys: {sorted(unknown)}")
-    raw_steps = args.get("steps")
-    if not isinstance(raw_steps, list):
-        raise TypeError("steps must be a list of step objects")
-    req = SetStepsRequest.model_validate({"goal": args.get("goal"), "steps": raw_steps})
-    return req.goal, [item.model_dump(mode="json") for item in req.steps]
 
 
 class McpEventParams:

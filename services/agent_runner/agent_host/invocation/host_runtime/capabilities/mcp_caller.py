@@ -37,13 +37,21 @@ def validate_mcp_caller_query(key: str, query: type[BaseModel], caller: McpCalle
 async def admit_mcp_caller(
     rule: McpCallerRule, query: BaseModel, context: McpToolContext
 ) -> ExternalCaller:
+    def external(caller: str | None) -> ExternalCaller:
+        return ExternalCaller(
+            caller,
+            client_principal=context.principal,
+            client_pairing=context.client_pairing,
+            client_inbox=context.client_inbox,
+        )
+
     if rule == "none":
-        return ExternalCaller(None)
+        return external(None)
     if rule == "optional" and "caller" not in query.model_fields_set:
-        return ExternalCaller(None)
+        return external(None)
     raw = getattr(query, "caller", None)
     if not isinstance(raw, str):
         raise TypeError(
             f"MCP query {type(query).__name__} does not carry a verified caller identity"
         )
-    return ExternalCaller(await context.require_caller(raw))
+    return external(await context.require_caller(raw))

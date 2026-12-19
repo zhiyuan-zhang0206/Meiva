@@ -34,9 +34,19 @@ connector mount those same rows.
 | Search the memory pool | `memory_search(query, k=..., purpose=...)` | `SearchMemory` | `memory_search` | `meiva.memory.search`, passive recall |
 | Read a shared-memory note | `memory_read(path)` | (none) | `memory_read` | (none) |
 | Read the birth chain | `born_chain(agent)` | `ReadBornChain` | (none) | `meiva_memory` inheritance |
+| Identify the calling agent | caller identity (`workspace`, alias) | `IdentifyCaller` | (none) | `meiva.self.AGENT_UUID` / `AGENT_ID` |
+| Register an external identity | `register_agent(label)` | (none) | `register_agent` | (none) |
+| Set the caller's own label | `set_label(query, caller)` | (none) | `set_label` | (none) |
+| Read the caller's inbox | `get_inbox(query, caller)` | (none) | `get_inbox` | (none) |
+| Acknowledge inbox items | `ack_inbox(query, caller)` | (none) | `ack_inbox` | (none) |
+| Publish to the human user | `display_to_user(query, caller)` | (none) | `display_to_user` | (none) |
+| Ask the human user questions | `ask(query, caller)` | `AskUser` | `ask` | `meiva.ui.ask` |
+| Close an open question | `close_question(query, caller)` | `CloseUserQuestion` | `close_question` | `meiva.ui.close_question` |
+| List open questions | `list_open_questions(query, caller)` | (none) | `list_open_questions` | (none) |
+| Replace visible steps | `set_steps(query, caller)` / `apply_steps(...)` | `SetSteps` | `set_steps` | `meiva.ui.set_steps` |
 
-The external `set_label` self-scoped tool is not on this table yet; it remains a
-direct MCP self-tool with the other UI/self operations in the next cut.
+The harness lifecycle and shell operations (`self_restart`, `self_timeline`, shell
+sessions) remain direct SDK rows for the next cut.
 
 ## Layout
 
@@ -58,6 +68,19 @@ direct MCP self-tool with the other UI/self operations in the next cut.
   external-MCP send/spawn/interrupt effects moved from the deleted
   `interactions/mcp_ops/external_mcp_ops.py`, and the cluster machine
   snapshot. The service never imports the `/mcp` bridge or its interactions.
+- `self_capability.py` holds the `SelfAccess` port and the self/UI family:
+  identity, label, ordinary and paired-client inbox reads/acks, user
+  publications, questions (ask/close/list) and visible steps. The bridge
+  supplies the `RecordFreeInbox`, `HostQuestions`, `HostSteps` and client-claim
+  handles; SDK callers supply the live claim and question/steps stores the same
+  way. Behavior semantics stay in this one module for both transports.
+- `callers.py` holds the caller principals (`AgentCaller`,
+  `ScheduleProcessCaller`, `ExternalCaller`) and routing facts shared by the
+  table, routes and handlers.
+- `handlers.py` holds the transport adapters that shape one row's SDK socket or
+  `/mcp` request into a service call and its strict wire result. `bindings.py`
+  owns the row descriptions, grants, principal rules and contracts that mount
+  them.
 - `schedule_process.py` holds the SDK session record of one running schedule
   script: its authenticated process identity, schedule id, nominal slot, and the
   ordinal/call state its reserved sends use.
@@ -163,6 +186,21 @@ direct MCP self-tool with the other UI/self operations in the next cut.
   the external node path for a verified or callerless MCP request, whose local
   message/queue and cancel paths or remote default reason keep their distinct
   effect semantics.
+- Self/UI operations report only `agent_uuid`, `agent_alias` and `label` for
+  an agent row; no harness kind is exposed, and a caller self-identifies by
+  UUID. Over `/mcp`, every self/UI tool except `register_agent` requires a
+  verified `caller` (known agent UUID plus `X-Meiva-Agent-UUID` agreement when
+  supplied), and an ordinary cluster agent is refused its own runtime's tools
+  unless its home is record-free or it presents the current paired client
+  binding. `register_agent` is refused until the operator provisions the
+  identity; returning conversations reuse their UUID. Over the socket,
+  `identity`, `ask_user`, `close_user_question` and `set_steps` require an
+  agent principal (a schedule process is refused), honor their `self.AGENT_ID`
+  / `self.AGENT_UUID` (both) and `ui.*` grants, and carry the caller's live
+  claim into the question/steps stores. No MCP self-tool accepts unknown
+  fields or wrong types; their `inputSchema` and `outputSchema` come from the
+  strict contracts. The paired-client paths keep their binding/cascade/native
+  key rules, including one-id client-inbox ACKs and the proved-final claim.
 - A running schedule process reserves an ordinal and sends a message to any
   cluster agent by its legacy number. Only the process the engine lists as the
   run's current slot is admitted; an ordinary agent socket caller is refused,
@@ -182,7 +220,11 @@ and the socket routes over a real Unix socket, with a child interpreter calling
 service tests cover peer status, last message and machine reads; the bridge and
 external MCP tests drive the same operation table through authenticated `/mcp`
 calls and verify the generated descriptors. The SDK authority and socket tests
-drive the peer-read, peer-effect and schedule-process rows through the real
-socket with a running schedule slot and a bridge-mounted service. The peer
+drive the peer-read, peer-effect, self/UI and schedule-process rows through the
+real socket with a running schedule slot and a bridge-mounted service. The peer
 socket, bridge and direct service tests cover the strict contracts, caller
 claims, birth scope, remote status/spawn/interrupt calls and exact result keys.
+The external-MCP bridge and interactions tests cover the self/UI family through
+authenticated `/mcp`: record-free and paired-client success, strict output
+schemas, header disagreement, unknown caller and ordinary-agent refusal, plus
+the SDK agent/schedule-process refusals.

@@ -30,12 +30,22 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 
 Tools listed here describe the external connector's behavior. The collaboration
 directory, peer-read, peer-action (`send_message`, `spawn_agent`,
-`interrupt_agent`), schedule and shared-memory tools are mounted from the
-host's single capability operation table (`host_runtime/capabilities/bindings.py`);
+`interrupt_agent`), self/UI family (`register_agent`, `set_label`, `get_inbox`,
+`ack_inbox`, `display_to_user`, `ask`, `close_question`, `list_open_questions`,
+`set_steps`), schedule and shared-memory tools are mounted from the host's
+single capability operation table (`host_runtime/capabilities/bindings.py`);
 their `inputSchema` and `outputSchema` are generated from the shared strict
-contracts, so unknown fields and wrong types fail at the boundary.
+contracts in `base/api_contracts/self_capability.py` and its sibling
+capability modules, so unknown fields and wrong types fail at the boundary.
 
 ### Identity & Inbox
+
+Every self/UI tool below except `register_agent` requires a verified `caller`
+UUID (and must agree with `X-Meiva-Agent-UUID` when supplied); a paired
+Antigravity caller supplies its current `binding_id` and `cascade_id` and the
+pairing header. `register_agent` is refused until the operator provisions the
+identity; returning conversations reuse their UUID. Agent rows carry only
+`uuid`, `alias`, and `label` — never a harness kind.
 
 - `set_label(caller, label)`
   - Sets or clears (`""`) the calling agent's human-readable label displayed in Meiva's sidebar and agent directory.
