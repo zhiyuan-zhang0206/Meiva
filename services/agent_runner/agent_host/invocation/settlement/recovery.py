@@ -1,4 +1,3 @@
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
 """Three-way causal settlement for a turn that did not complete normally.
 
 - Path A, a planned stop: an operator interrupt, a quiesce or deploy SIGTERM. Once the writer is

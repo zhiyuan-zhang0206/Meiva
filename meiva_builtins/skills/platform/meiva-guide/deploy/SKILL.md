@@ -43,10 +43,8 @@ starts no service. Package-manager mirrors are configured separately; see
 
 Create the host home (the deployer's default is `~/.meiva/host`) and its `host.json`:
 the node name, its cluster and peer endpoints, its agents and their workspaces, the harness
-executables, the local API port and the private operator token file. The
-`services/agent_runner/agent_host/lifecycle/docs/host-local.md` in the source checkout
-gives the minimal `host.json` shape, the foreground run command,
-and how to create a new local agent. Secret values belong in private files or
+executables, the local API port and the private operator token file. `QUICKSTART.md` in the source checkout gives the minimal `host.json` shape,
+the foreground run command, and how to create a new local agent. Secret values belong in private files or
 environment input, not shell history, command arguments, or logs.
 
 ## Deploy and update

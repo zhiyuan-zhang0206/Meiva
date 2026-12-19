@@ -62,7 +62,7 @@ An interrupt of an agent with no running turn writes only its optional message a
 The Native foreground stop path handles an interrupt request. The external
 foreground watcher reads `kind='interrupt'`. A restart interrupts after the
 grace described below. An operator release drains and
-reclaims an agent's runtime resources. See [Host-local Runtime](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md).
+reclaims an agent's runtime resources.
 
 Node-level discard semantics differ, and deliberately so:
 

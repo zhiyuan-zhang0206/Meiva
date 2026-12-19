@@ -5,8 +5,7 @@ built-in is a declarative `cron` or `every` run-to-completion program. Public
 schedules also support one-shot `at` triggers. Schedules run in the host's
 `HostScheduleEngine`; manage them through `meiva.schedules`, `meiva schedules`, or
 the `/control/schedules` page. The engine is documented in
-[the host schedule engine decision](../docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md)
-and [the host runtime guide](../services/agent_runner/agent_host/lifecycle/docs/host-local.md#schedules).
+[the host schedule engine decision](../docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md).
 
 ## Where an entry script lives
 

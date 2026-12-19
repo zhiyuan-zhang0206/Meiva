@@ -85,7 +85,6 @@ def with_native_checkpoint[G: Hashable](ctx: MeivaContext, command: Command[G]) 
     final = command.goto == END
     checkpoint = turn.checkpoint(final=final, publish_deferrals=True)
     if final or checkpoint["stop_receipts"]:
-        # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
         update.setdefault("messages", [])
     update[NATIVE_CHECKPOINT_CHANNEL] = checkpoint
     return replace(command, update=update)

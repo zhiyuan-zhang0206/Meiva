@@ -1,5 +1,3 @@
-# meiva:link services/docs/agent_runner_side/checkpoint-writes.md
-
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 

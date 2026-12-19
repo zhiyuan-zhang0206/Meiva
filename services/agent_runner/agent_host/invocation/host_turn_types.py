@@ -74,7 +74,6 @@ class HostTurnNotSubmittedError(RuntimeError): ...
 # `HostTurnOutcomeUnknownError`: the host reaps the writer and reconciles from the record. Only our
 # own parser or contract rejecting a provider outcome raises `HostTurnContractError` (or any other
 # unexpected error), which quarantines the turn.
-# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
 class HostTurnOutcomeUnknownError(RuntimeError): ...
 
 
