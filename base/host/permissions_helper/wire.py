@@ -241,6 +241,7 @@ class SessionProc(TypedDict):
 class SpawnResult(TypedDict):
     pid: int
     reused: bool
+    create_time: float  # kernel process start time; PID + this value is the child identity
 
 
 class SessionListResult(TypedDict):

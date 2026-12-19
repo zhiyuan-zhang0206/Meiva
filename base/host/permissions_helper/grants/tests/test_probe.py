@@ -78,7 +78,7 @@ class FakeHelper:
         Path(argv[3]).write_text(
             json.dumps({service: {"code": self._codes[service]} for service in services})
         )
-        return {"pid": 4242, "reused": False}
+        return {"pid": 4242, "reused": False, "create_time": 123.5}
 
 
 class DeadHelper:
@@ -214,7 +214,7 @@ def test_a_preflight_that_finds_no_result_spends_its_poll_on_the_given_timers(
 ) -> None:
     class Silent(FakeHelper):
         def spawn_process(self, *args: object, **kwargs: object) -> Any:
-            return {"pid": 1, "reused": False}
+            return {"pid": 1, "reused": False, "create_time": 123.5}
 
     waits = ScriptedWaits([0.0, 0.0, 5.0])
     with pytest.raises(probe.PermissionsProbeError):
@@ -235,7 +235,7 @@ def test_a_preflight_that_finds_no_result_spends_its_poll_on_the_given_timers(
 def test_a_probe_child_that_never_writes_times_out(tmp_path: Path) -> None:
     class Silent(FakeHelper):
         def spawn_process(self, *args: object, **kwargs: object) -> Any:
-            return {"pid": 1, "reused": False}
+            return {"pid": 1, "reused": False, "create_time": 123.5}
 
     with pytest.raises(probe.PermissionsProbeError):
         probe.run_preflight(

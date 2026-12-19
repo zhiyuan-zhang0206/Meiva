@@ -587,7 +587,7 @@ class PermissionsHelperClient(StatefulCalls):
         stdout: str,
         stderr: str,
     ) -> SpawnResult:
-        """Spawn or reuse a named direct child of the permissions helper."""
+        """Spawn or reuse a named direct child; returns its PID, start time and reuse flag."""
         result: SpawnResult = self.call(
             "spawn",
             name=name,
