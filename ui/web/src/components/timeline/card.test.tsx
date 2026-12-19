@@ -340,7 +340,9 @@ describe("ItemTimestamp", () => {
 
   it("re-renders relative labels and the midnight rollover from one shared page clock", () => {
     vi.useFakeTimers();
-    onTestFinished(() => vi.useRealTimers());
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     let wall = Date.parse("2026-12-19T23:30:00Z");
     let reads = 0;
     const wallNow = () => {
