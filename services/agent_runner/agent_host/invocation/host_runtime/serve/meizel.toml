@@ -4,6 +4,6 @@ exports = ["delivery.py", "delivery_build.py", "host_process.py", "meiva_harness
 "birth_workers.py" = ["host_process.py", "delivery.py"]
 "process.py" = ["birth_workers.py", "delivery.py", "delivery_build.py", "host_process.py", "quota.py", "standing_context.py"]
 "quota.py" = ["host_process.py"]
-"delivery.py" = ["delivery_reads.py", "host_process.py"]
+"delivery.py" = ["delivery_reads.py"]
 "delivery_reads.py" = []
 "delivery_build.py" = ["delivery.py", "host_process.py"]

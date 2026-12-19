@@ -4,7 +4,6 @@ exports = ["cli.py", "core"]
 "__main__.py" = ["cli.py"]
 "cli.py" = ["core"]
 "tests" = ["core"]
-"tests/test_mcp_client_and_sse.py" = ["cli.py"]
 "tests/test_relaunch.py" = ["__init__.py", "__main__.py", "cli.py"]
 
 [roots]
