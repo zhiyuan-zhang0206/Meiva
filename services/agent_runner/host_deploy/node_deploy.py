@@ -15,6 +15,7 @@ import httpx
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
+from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
@@ -41,7 +42,6 @@ from .fs_ops import (
     write_bytes_atomic,
     write_deploy_status,
 )
-from .launchd import graceful_restart_launchd_service, stop_launchd_agent
 from .plist import render_host_plist
 
 _log = logging.getLogger(__name__)
@@ -244,6 +244,7 @@ class CoreHostDeployer:
     config_path: Path
     user_home: Path
     port: int
+    supervisor: ProcessSupervisor
     clock: Clock
     monotonic: Monotonic
     sleep: Sleep
@@ -372,22 +373,21 @@ class CoreHostDeployer:
     def _restart_service(
         self, release: Path | None = None, *, restart_running: bool = True
     ) -> None:
-        target = f"gui/{self.uid}/{self.label}"
+        service = ServiceRef(self.label, self.uid)
         plist = self.user_home / "Library" / "LaunchAgents" / f"{self.label}.plist"
         if release is not None:
             prepared = host_plist_path(HostLayout(self.home), release.name)
             if prepared.is_file():
                 plist = prepared
-        graceful_restart_launchd_service(
-            target,
-            run_subprocess=self.run_subprocess,
-            sleep=self.sleep,
-            monotonic=self.monotonic,
-            graceful_timeout_s=self.graceful_timeout_s,
-            phase=self._stage,
-            unloaded_plist=plist,
-            restart_running=restart_running,
-        )
+        if restart_running:
+            self.supervisor.restart(
+                service,
+                timeout_s=self.graceful_timeout_s,
+                unit_path=plist,
+                phase=self._stage,
+            )
+        else:
+            self.supervisor.start(service, unit_path=plist, phase=self._stage)
 
     def start(self, *, health_timeout_s: float = 30.0) -> None:
         """Start the installed host job and wait for its listeners."""
@@ -397,13 +397,7 @@ class CoreHostDeployer:
 
     def stop(self) -> None:
         """Unload the installed host job and wait for its process to exit."""
-        stop_launchd_agent(
-            f"gui/{self.uid}/{self.label}",
-            run_subprocess=self.run_subprocess,
-            sleep=self.sleep,
-            monotonic=self.monotonic,
-            timeout_s=self.graceful_timeout_s,
-        )
+        self.supervisor.stop(ServiceRef(self.label, self.uid), timeout_s=self.graceful_timeout_s)
 
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
         deadline = self.monotonic() + max(0.0, timeout_s)

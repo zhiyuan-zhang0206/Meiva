@@ -7,6 +7,7 @@ from uuid import UUID
 
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.clock import Clock
+from base.host.system.process_supervisor import ProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.browser_http.server import BrowserListenerConfig
 
@@ -63,3 +64,4 @@ class HostProcess:
     system_timezone: str | tzinfo | None = None
     input_environ: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
     native_fallbacks: NativeFallbacks | None = None
+    supervisor: ProcessSupervisor = field(kw_only=True)

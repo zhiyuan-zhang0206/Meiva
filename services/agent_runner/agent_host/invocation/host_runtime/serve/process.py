@@ -692,6 +692,7 @@ def _start_peer_tasks(
             clock=process.clock.now,
             extra_routes=peer_extra_routes,
             deploy_context=ctx,
+            supervisor=process.supervisor,
         )
     )
     _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))

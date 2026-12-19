@@ -1,4 +1,4 @@
-"""Build one staged release: materialize its git worktree and link pooled venv and web build."""
+"""Release building for host process releases and the reserved immutable OCI release-mode stub."""
 
 from __future__ import annotations
 
@@ -21,11 +21,25 @@ from .node_deploy import host_plist_path, run_backend_preflight, run_host_prefli
 from .shared_pools import ensure_shared_node_modules, ensure_shared_venv, ensure_web_build
 from .wire import ReleaseAnnouncement
 
+OCI_RELEASE_NOT_IMPLEMENTED = "immutable Docker OCI image releases are not implemented yet"
+
 
 @dataclass(frozen=True, slots=True)
 class BuildOutcome:
     release_dir: Path
     cache_hits: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ImmutableOciRelease:
+    """Reserved immutable Docker OCI release mode: the image is the release.
+
+    No release-build or activation call site supports this mode yet; selecting it fails loudly
+    instead of exposing speculative operations.
+    """
+
+    def __post_init__(self) -> None:
+        raise NotImplementedError(OCI_RELEASE_NOT_IMPLEMENTED)
 
 
 def base_release_available(
@@ -213,4 +227,10 @@ def _build(
     return BuildOutcome(release_dir, tuple(cache_hits))
 
 
-__all__ = ["BuildOutcome", "base_release_available", "build_release"]
+__all__ = [
+    "OCI_RELEASE_NOT_IMPLEMENTED",
+    "BuildOutcome",
+    "ImmutableOciRelease",
+    "base_release_available",
+    "build_release",
+]

@@ -12,6 +12,7 @@ import httpx
 from pydantic import ValidationError
 
 from base.daemon.http_transport import FileBody, RouteAnswer, ServedRoute
+from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef, UnitSpec
 from base.native_process.loaded_commit import read_release_record
 
 from .config import LocalDeployConfig
@@ -27,10 +28,8 @@ from .fs_ops import (
     default_run_subprocess,
     read_deploy_status,
     read_symlink_target,
-    write_bytes_atomic,
     write_deploy_status,
 )
-from .launchd import bootstrap_launchd_agent
 from .node_deploy import read_configured_token_file
 from .plist import deploy_plist_label, render_deploy_plist
 from .staging import copy_local_bundle, prepare_peer_release, stream_bundle_to_disk
@@ -67,6 +66,7 @@ class PeerDeployService:
     port: int
     uid: int
     deploy_config: LocalDeployConfig | None
+    supervisor: ProcessSupervisor
     clock: Callable[[], datetime]
     endpoints: dict[str, httpx.URL] = field(default_factory=dict)
     resolve_endpoint: Callable[[httpx.URL], Awaitable[httpx.URL]] | None = None
@@ -325,8 +325,6 @@ class PeerDeployService:
             label=deploy_label,
             extra_path=cfg.extra_path,
         )
-        write_bytes_atomic(plist_path, plist_bytes, mode=0o600)
-
         scheduled = DeployResult(
             release_id=release_id,
             status="scheduled",
@@ -336,22 +334,27 @@ class PeerDeployService:
             else None,
             message=f"Scheduled transient launchd updater {deploy_label}",
         )
-        write_deploy_status(
-            status_path,
-            scheduled,
-            now=self.clock(),
-            extra={
-                "commit_sha": commit_sha,
-                "deploy_label": deploy_label,
-            },
+        unit = UnitSpec(
+            ServiceRef(deploy_label, self.uid),
+            plist_path,
+            plist_bytes,
+            mode=0o600,
         )
         try:
-            bootstrap_launchd_agent(
-                uid=self.uid,
-                label=deploy_label,
-                plist_path=plist_path,
-                run_subprocess=self.run_subprocess,
-                xpc_service_name=self.xpc_service_name,
+            self.supervisor.install(unit, start=False)
+            write_deploy_status(
+                status_path,
+                scheduled,
+                now=self.clock(),
+                extra={
+                    "commit_sha": commit_sha,
+                    "deploy_label": deploy_label,
+                },
+            )
+            self.supervisor.install(
+                unit,
+                start=True,
+                replace_loaded=self.xpc_service_name != deploy_label,
             )
         except Exception as exc:
             plist_path.unlink(missing_ok=True)

@@ -14,12 +14,15 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.daemon.http_transport import start_daemon_http
+from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
+from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
     HostLayout,
+    SubprocessRunner,
 )
 from services.agent_runner.host_deploy.fs_ops import atomic_symlink
 from services.agent_runner.host_deploy.launchd import (
@@ -114,6 +117,7 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
         port=18281,
         uid=501,
         deploy_config=None,
+        supervisor=FakeProcessSupervisor(),
         clock=lambda: now,
     )
     table = build_deploy_route_table(svc)
@@ -175,31 +179,18 @@ def _run_updater_for_v2(
 ) -> None:
     spec_path = layout.deploy_runs_dir / "rel-v2.spec.json"
     spec = load_activate_spec(spec_path)
-    updater_calls: list[list[str]] = []
     mono = [0.0]
-    running_pids: dict[str, int | None] = {
-        "gui/501/io.meiva.host.mini": 1001,
-        "gui/501/io.meiva.web.mini": 2001,
-    }
+    supervisor = FakeProcessSupervisor(
+        initial={
+            ServiceRef("io.meiva.host.mini", 501): ProcessStatus(ServiceState.RUNNING, 1001),
+            ServiceRef("io.meiva.web.mini", 501): ProcessStatus(ServiceState.RUNNING, 2001),
+        }
+    )
 
     def updater_run(
         args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        updater_calls.append(list(args))
-        if args[:2] == ["launchctl", "print"]:
-            pid = running_pids.get(args[2])
-            return (
-                (0, f"\tstate = running\n\tpid = {pid}\n")
-                if pid
-                else (0, "\tstate = not running\n")
-            )
-        if args[:2] == ["launchctl", "bootout"]:
-            running_pids[args[2]] = None
-        elif args[:2] == ["launchctl", "bootstrap"]:
-            running_pids[f"gui/501/{Path(args[3]).stem}"] = 9999
-        elif args[0] == "kill":
-            return 1, ""
-        elif args[0] == "/usr/sbin/lsof":
+        if args[0] == "/usr/sbin/lsof":
             web_root = layout.current_link.resolve() / "ui" / "web"
             return (0, f"n{web_root}\n") if "-d" in args else (0, "n127.0.0.1:8290\n")
         return 0, ""
@@ -215,6 +206,7 @@ def _run_updater_for_v2(
         clock=lambda: now,
         monotonic=lambda: mono[0],
         sleep=updater_sleep,
+        supervisor=supervisor,
         run_subprocess=updater_run,
         probe_health=lambda _u, _t: (True, _COMMIT_V2),
         probe_url=lambda _u, _t: True,
@@ -222,14 +214,14 @@ def _run_updater_for_v2(
         spec_path=spec_path,
     )
     assert final.status == "active"
-    assert updater_calls[-1] == ["launchctl", "bootout", f"gui/501/{expected_label}"]
+    removed = [call for call in supervisor.calls if call.action == "remove"]
+    assert removed and removed[-1].service.label == expected_label
 
 
 def _setup_activate_fixture(
     tmp_path: Path,
     now: datetime,
-    launchctl_calls: list[list[str]],
-) -> tuple[HostLayout, Path, Path, PeerDeployService, Path]:
+) -> tuple[HostLayout, Path, Path, PeerDeployService, Path, FakeProcessSupervisor]:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     agents_dir = user_home / "Library" / "LaunchAgents"
@@ -247,14 +239,7 @@ def _setup_activate_fixture(
     for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
         _ = (agents_dir / f"{label}.plist").write_text("", encoding="utf-8")
     agent_db = _seed_databases(home)
-
-    def fake_launchctl(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
-    ) -> tuple[int, str]:
-        launchctl_calls.append(list(args))
-        if args[:2] == ["launchctl", "print"]:
-            return 0, "\tstate = running\n\tpid = 4242\n"
-        return 0, ""
+    supervisor = FakeProcessSupervisor()
 
     deploy_cfg = LocalDeployConfig(
         python_bin=Path("/opt/homebrew/bin/python3.12"),
@@ -275,21 +260,16 @@ def _setup_activate_fixture(
         port=18281,
         uid=501,
         deploy_config=deploy_cfg,
+        supervisor=supervisor,
         clock=lambda: now,
-        run_subprocess=fake_launchctl,
         launch_agents_dir=agents_dir,
     )
-    return layout, home, agent_db, svc, agents_dir
+    return layout, home, agent_db, svc, agents_dir, supervisor
 
 
-async def _exercise_activate_and_status(
-    client: httpx.AsyncClient,
-    port: int,
-    now: datetime,
-    layout: HostLayout,
-    agent_db: Path,
-    launchctl_calls: list[list[str]],
-) -> None:
+async def _activate_via_peer(
+    client: httpx.AsyncClient, port: int
+) -> tuple[DeployActionRequest, str, Path]:
     act_req = DeployActionRequest(
         target_node="mini",
         action="activate",
@@ -305,30 +285,49 @@ async def _exercise_activate_and_status(
     assert act_resp.status_code == 200
     act_body = _OBJ.validate_python(act_resp.json())
     assert act_body["status"] == "scheduled"
-    expected_label = deploy_plist_label("mini", "rel-v2")
-    plist_path = Path(str(act_body["plist_path"]))
+    return act_req, deploy_plist_label("mini", "rel-v2"), Path(str(act_body["plist_path"]))
+
+
+def _assert_deploy_unit_installed(
+    supervisor: FakeProcessSupervisor, expected_label: str, plist_path: Path
+) -> None:
     plist_doc = _OBJ.validate_python(plistlib.loads(plist_path.read_bytes()))
     mode = stat.S_IMODE(plist_path.stat().st_mode)
     assert (plist_doc["Label"], mode) == (expected_label, 0o600)
     assert (plist_doc["RunAtLoad"], plist_doc["KeepAlive"]) == (True, False)
-    assert launchctl_calls == [
-        ["launchctl", "bootout", f"gui/501/{expected_label}"],
-        ["launchctl", "bootstrap", "gui/501", str(plist_path)],
-    ]
+    installs = [call for call in supervisor.calls if call.action == "install"]
+    assert len(installs) == 2
+    for install in installs:
+        assert (install.service, install.unit_path) == (
+            ServiceRef(expected_label, 501),
+            plist_path,
+        )
+    assert not installs[0].started
+    assert installs[1].started and installs[1].replace_loaded
+    assert supervisor.current(ServiceRef(expected_label, 501)).state is ServiceState.RUNNING
 
+
+async def _exercise_activate_and_status(
+    client: httpx.AsyncClient,
+    port: int,
+    now: datetime,
+    layout: HostLayout,
+    agent_db: Path,
+    supervisor: FakeProcessSupervisor,
+) -> None:
+    act_req, expected_label, plist_path = await _activate_via_peer(client, port)
+    _assert_deploy_unit_installed(supervisor, expected_label, plist_path)
     dup_resp = await client.post(
         f"http://127.0.0.1:{port}{DEPLOY_ACTIVATE_PATH}",
         content=act_req.model_dump_json().encode(),
     )
     assert dup_resp.status_code == 409
-
     _run_updater_for_v2(layout, agent_db, now, expected_label)
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-v2").resolve()
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-v1").resolve()
     # The update prunes locally once it is active: current and previous stay, older goes.
     assert not (layout.releases_dir / "rel-v0").exists()
     assert not plist_path.exists()
-
     st_req = DeployActionRequest(
         target_node="mini",
         action="status",
@@ -348,10 +347,7 @@ async def test_deploy_activate_schedules_launchd_and_transient_updater_runs_end_
 ) -> None:
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     port = unused_tcp_port_factory()
-    launchctl_calls: list[list[str]] = []
-    layout, _home, agent_db, svc, _agents_dir = _setup_activate_fixture(
-        tmp_path, now, launchctl_calls
-    )
+    layout, _home, agent_db, svc, _agents_dir, supervisor = _setup_activate_fixture(tmp_path, now)
     table = build_deploy_route_table(svc)
     server = await start_daemon_http(
         host="127.0.0.1",
@@ -363,18 +359,15 @@ async def test_deploy_activate_schedules_launchd_and_transient_updater_runs_end_
     try:
         async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
             await _wait_ready(client, port)
-            await _exercise_activate_and_status(
-                client, port, now, layout, agent_db, launchctl_calls
-            )
+            await _exercise_activate_and_status(client, port, now, layout, agent_db, supervisor)
     finally:
         server.close()
         await server.wait_closed()
 
 
-def test_transient_updater_fails_on_sha_mismatch_stays_put_and_reaps_stale_plists(
+def _seed_transient_update(
     tmp_path: Path,
-) -> None:
-    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+) -> tuple[HostLayout, Path, Path, Path, Path, ActivateSpec]:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     agents_dir = user_home / "Library" / "LaunchAgents"
@@ -382,14 +375,12 @@ def test_transient_updater_fails_on_sha_mismatch_stays_put_and_reaps_stale_plist
     agents_dir.mkdir(parents=True)
     cfg_path = home / "node.json"
     _ = cfg_path.write_text(_NODE_JSON, encoding="utf-8")
-
     layout = HostLayout(home)
     _seed_staged_release(layout, "rel-v1", _COMMIT_V1)
     _seed_staged_release(layout, "rel-v2", _COMMIT_V2)
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-v1")
     for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
         _ = (agents_dir / f"{label}.plist").write_text("", encoding="utf-8")
-
     plist_path = agents_dir / f"{deploy_plist_label('mini', 'rel-v2')}.plist"
     _ = plist_path.write_bytes(b"<plist/>")
     spec = ActivateSpec(
@@ -412,28 +403,38 @@ def test_transient_updater_fails_on_sha_mismatch_stays_put_and_reaps_stale_plist
         web_health_timeout_s=0.3,
         force=True,
     )
-    mono = [0.0]
-    calls: list[list[str]] = []
+    return layout, home, user_home, agents_dir, plist_path, spec
 
+
+def _lsof_runner(layout: HostLayout) -> SubprocessRunner:
     def fake_run(
         args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
     ) -> tuple[int, str]:
-        calls.append(list(args))
-        if args[:2] == ["launchctl", "print"]:
-            return 0, "\tstate = running\n\tpid = 9999\n"
-        if args[0] == "kill":
-            return 1, ""
         if args[0] == "/usr/sbin/lsof":
             root = layout.current_link.resolve() / "ui" / "web"
             return (0, f"n{root}\n") if "-d" in args else (0, "n127.0.0.1:8290\n")
         return 0, ""
 
+    return fake_run
+
+
+def test_transient_updater_fails_on_sha_mismatch_and_stays_put(tmp_path: Path) -> None:
+    layout, _home, _user_home, _agents_dir, plist_path, spec = _seed_transient_update(tmp_path)
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+    mono = [0.0]
+    supervisor = FakeProcessSupervisor(
+        initial={
+            ServiceRef("io.meiva.host.mini", 501): ProcessStatus(ServiceState.RUNNING, 9999),
+            ServiceRef("io.meiva.web.mini", 501): ProcessStatus(ServiceState.RUNNING, 9999),
+        }
+    )
     res = run_transient_update(
         spec,
         clock=lambda: now,
         monotonic=lambda: mono[0],
         sleep=lambda secs: mono.__setitem__(0, mono[0] + secs),
-        run_subprocess=fake_run,
+        supervisor=supervisor,
+        run_subprocess=_lsof_runner(layout),
         probe_health=lambda _url, _t: (True, _COMMIT_V1),
         probe_url=lambda _url, _t: True,
     )
@@ -441,35 +442,37 @@ def test_transient_updater_fails_on_sha_mismatch_stays_put_and_reaps_stale_plist
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-v2").resolve()
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-v1").resolve()
     assert not plist_path.exists()
-    assert calls[-1] == ["launchctl", "bootout", f"gui/501/{spec.deploy_label}"]
+    removed = [call for call in supervisor.calls if call.action == "remove"]
+    assert removed and removed[-1].service.label == spec.deploy_label
     doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-v2.json").read_bytes())
-    assert doc["status"] == "failed"
-    assert doc["ok"] is False
+    assert doc["status"] == "failed" and doc["ok"] is False
     # The host failed its health probe, so the web was never reached.
     assert doc["restarted_services"] == ["host"] and doc["failed_service"] == "host"
-    assert not any("gui/501/io.meiva.web.mini" in c for c in calls)
+    assert not any(
+        call.service.label == "io.meiva.web.mini"
+        for call in supervisor.calls
+        if call.action in ("reload", "restart")
+    )
 
-    # Reap stale deploy plists, preserving an actively running scheduled updater
+
+def test_reap_preserves_active_updater_and_removes_stale_deploy_plist(tmp_path: Path) -> None:
+    layout, home, user_home, agents_dir, plist_path, _spec = _seed_transient_update(tmp_path)
+    plist_path.unlink()
     stale = agents_dir / f"{deploy_plist_label('mini', 'rel-stale')}.plist"
     active = agents_dir / f"{deploy_plist_label('mini', 'rel-active')}.plist"
     _ = stale.write_bytes(b"<plist/>")
     _ = active.write_bytes(b"<plist/>")
+    layout.deploy_runs_dir.mkdir(parents=True, exist_ok=True)
     _ = (layout.deploy_runs_dir / "rel-active.json").write_text('{"status":"activating"}\n')
     _ = (layout.deploy_runs_dir / "rel-stale.json").write_text('{"status":"active"}\n')
-
-    def reap_run(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
-    ) -> tuple[int, str]:
-        if args[:2] == ["launchctl", "print"] and "rel-active" in args[2]:
-            return 0, "\tstate = running\n\tpid = 7777\n"
-        return 0, "\tstate = not running\n"
-
+    supervisor = FakeProcessSupervisor()
+    supervisor.set_running(ServiceRef(deploy_plist_label("mini", "rel-active"), 501), 7777)
     reaped = reap_stale_deploy_plists(
         host_home=home,
         user_home=user_home,
         node="mini",
         uid=501,
-        run_subprocess=reap_run,
+        supervisor=supervisor,
         launch_agents_dir=agents_dir,
     )
     assert reaped == (deploy_plist_label("mini", "rel-stale"),)
@@ -632,10 +635,7 @@ async def test_deploy_activate_succeeds_with_toolchain_symlinked_venv(
 ) -> None:
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     port = unused_tcp_port_factory()
-    launchctl_calls: list[list[str]] = []
-    layout, _home, _agent_db, svc, _agents_dir = _setup_activate_fixture(
-        tmp_path, now, launchctl_calls
-    )
+    layout, _home, _agent_db, svc, _agents_dir, _supervisor = _setup_activate_fixture(tmp_path, now)
     toolchain_py = (
         tmp_path
         / ".codex"
