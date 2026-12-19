@@ -534,6 +534,7 @@ async def _run_live_services(
             memory_search_uri=config.memory_search_uri,
             memory_semantic=semantic_memory(process.environ, config.memory_search_uri),
             attached_status=_attached_run_status(process, writes),
+            send_schedule_message=HostScheduleSink(writes, delivery).from_node,
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         _bind_external_services(
@@ -721,7 +722,6 @@ async def _start_sdk(
         None if watch is None else lambda agent: watch.publish(agent, TimelineHead()),
         shells=shells,
         steps=steps,
-        node_send=HostScheduleSink(writes, delivery).from_node,
     )
     return await serving.enter_async_context(serve_host_sdk(authority, euid=process.euid))
 

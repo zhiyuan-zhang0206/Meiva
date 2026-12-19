@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncGenerator, Iterator, Mapping
+from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -292,6 +292,8 @@ def _sdk_test_bridge(
     writes: HostLocalWrites,
     turns: HostTurnExecutor,
     aliases: LegacyAgentAliases,
+    *,
+    send_schedule_message: Callable[[UUID, str, str], None] | None = None,
 ) -> HostExternalMcpBridge:
     now = datetime(2026, 12, 13, tzinfo=UTC)
     db = ensure_host_db(home / "state")
@@ -309,6 +311,7 @@ def _sdk_test_bridge(
         aliases=aliases,
         turns=turns,
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
+        send_schedule_message=send_schedule_message,
     )
 
 
@@ -381,6 +384,14 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
             launch = sdk.tools(claim, configs)
             assert launch.peer_tools.count("list_agents") == 1
             with launch.register(caller.pid):
+                for wire in (
+                    b'{"action":"schedule_reserve","target":42}',
+                    b'{"action":"schedule_send","target":42,"ordinal":1,"content":"tick"}',
+                ):
+                    assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+                        "result": "refused",
+                        "reason": "unauthorized",
+                    }
                 await _assert_mounted_directory(bridge, caller, aliases)
     finally:
         _ = processing.cancel()
@@ -567,6 +578,18 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
     slots = _Slots({})
     sent: list[tuple[UUID, str, str]] = []
+
+    async def unexpected(_request: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("a schedule process cannot run a host turn")
+
+    turns = HostTurnExecutor(writes, unexpected, lambda: nominal)
+    bridge = _sdk_test_bridge(
+        home,
+        writes,
+        turns,
+        aliases,
+        send_schedule_message=lambda target, key, content: sent.append((target, key, content)),
+    )
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(
@@ -576,8 +599,8 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
             writes,
             None,
             aliases=aliases,
-            node_send=lambda target, key, content: sent.append((target, key, content)),
         )
+        sdk.register_external_bridge(bridge)
         sdk.bind_schedules(slots)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
@@ -588,6 +611,23 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         # A refused call forgets the process; the engine registers it again on its next run.
         sdk.register_schedule_process(caller.pid, 3, nominal)
         slots.running[caller.pid] = (3, nominal)
+        for wire in (
+            b'{"action":"schedule_reserve","target":"42"}',
+            b'{"action":"schedule_reserve","target":42,"extra":true}',
+            b'{"action":"schedule_send","target":42,"ordinal":0,"content":"tick"}',
+        ):
+            assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+                "result": "refused",
+                "reason": "invalid_request",
+            }
+        assert object_of(
+            json.loads,
+            await _request(caller, b'wire:{"action":"schedule_reserve","target":999}'),
+        ) == {"result": "refused", "reason": "unknown_alias"}
+        assert object_of(
+            json.loads,
+            await _request(caller, b'wire:{"action":"schedule_reserve","target":42}'),
+        ) == {"result": "schedule_reserved", "ordinal": 1}
         assert await _request(caller, b"schedule-send") == "accepted"
         assert await _request(caller, b"schedule-send-remote") == "accepted"
         assert [(target, content) for target, _key, content in sent] == [

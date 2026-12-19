@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from base.agents.incarnation.host_capability_wire import ReserveScheduleCall, SendFromSchedule
 from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
 from base.api_contracts.schedule_capability import (
     CreateScheduleQuery,
@@ -36,6 +37,8 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "manage_schedule",
         "list_schedules",
         "get_schedule",
+        "schedule_reserve",
+        "schedule_send",
         "memory_search",
         "memory_read",
         "born_chain",
@@ -53,6 +56,11 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         assert by_key[key].sdk is not None and by_key[key].mcp is not None
     assert by_key["memory_read"].sdk is None and by_key["memory_read"].mcp is not None
     assert by_key["born_chain"].sdk is not None and by_key["born_chain"].mcp is None
+    for key in ("schedule_reserve", "schedule_send"):
+        operation = by_key[key]
+        binding = operation.sdk
+        assert binding is not None and binding.principal == "schedule_process"
+        assert operation.mcp is None
 
 
 def test_sdk_routes_mount_the_operation_rows() -> None:
@@ -257,3 +265,34 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
     assert isinstance(uuid.target_agent, str) and uuid.caller is not None
     read = MemoryReadQuery.model_validate({"path": " notes/a.md "})
     assert read.path == "notes/a.md"
+
+
+@pytest.mark.parametrize(
+    ("model", "args"),
+    [
+        (ReserveScheduleCall, {"target": "405"}),
+        (ReserveScheduleCall, {"target": True}),
+        (ReserveScheduleCall, {"target": 405, "extra": True}),
+        (SendFromSchedule, {"target": 405, "ordinal": 0, "content": "tick"}),
+        (SendFromSchedule, {"target": 405, "ordinal": 1}),
+        (SendFromSchedule, {"target": 405, "ordinal": 1, "content": 2}),
+        (SendFromSchedule, {"target": 405, "ordinal": 1, "content": "tick", "extra": True}),
+    ],
+)
+def test_schedule_process_requests_fail_fast_on_invalid_wire_arguments(
+    model: type[ReserveScheduleCall | SendFromSchedule], args: dict[str, object]
+) -> None:
+    with pytest.raises(ValidationError):
+        _ = model.model_validate(args)
+
+
+def test_schedule_process_requests_keep_their_wire_shape() -> None:
+    reserve = ReserveScheduleCall.model_validate({"target": 405})
+    send = SendFromSchedule.model_validate({"target": 405, "ordinal": 1, "content": "tick"})
+    assert reserve.model_dump(mode="json") == {"action": "schedule_reserve", "target": 405}
+    assert send.model_dump(mode="json") == {
+        "action": "schedule_send",
+        "target": 405,
+        "ordinal": 1,
+        "content": "tick",
+    }

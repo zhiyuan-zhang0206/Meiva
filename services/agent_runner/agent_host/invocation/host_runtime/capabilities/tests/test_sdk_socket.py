@@ -36,6 +36,7 @@ from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities import sdk_routes
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
+    AgentCaller,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     MemoryAccess,
@@ -57,7 +58,9 @@ async def _serving(tmp_path: Path, *, disabled: tuple[str, ...] = ()) -> AsyncGe
         request = HOST_SDK_REQUEST.validate_json(await reader.readline())
         assert sdk_routes.is_capability_request(request)
         answer = await sdk_routes.dispatch(
-            host.service, GRANDCHILD, request, lambda name: name not in disabled, lambda: None
+            host.service,
+            AgentCaller(GRANDCHILD, lambda name: name not in disabled, lambda: None),
+            request,
         )
         writer.write(answer.model_dump_json().encode() + b"\n")
         await writer.drain()
@@ -186,3 +189,12 @@ def test_each_request_names_the_sdk_member_that_grants_it() -> None:
     assert grant(ReadScheduleDetails(schedule_id=1)) == "schedules.get"
     assert grant(ReadBornChain()) is None
     assert isinstance(HostSDKRefusal(reason="schedule_not_found"), HostSDKRefusal)
+
+
+async def test_an_agent_caller_cannot_reserve_or_send_schedule_messages(tmp_path: Path) -> None:
+    async with _serving(tmp_path) as path:
+        client = HostSDKClient(path)
+        with pytest.raises(HostSDKError, match="unauthorized"):
+            _ = await asyncio.to_thread(client.reserve_schedule_call, 407)
+        with pytest.raises(HostSDKError, match="unauthorized"):
+            await asyncio.to_thread(client.send_from_schedule, 407, "tick", ordinal=1)

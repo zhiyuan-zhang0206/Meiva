@@ -1,6 +1,7 @@
 # meiva:note
 # The Unix-socket wire of the host capabilities an agent's SDK reaches through
-# `HostCapabilityService`: schedule writes, shared-memory search and the birth chain. The
+# `HostCapabilityService`: schedule writes, schedule-process reserve/send, shared-memory search
+# and the birth chain. The
 # `/mcp` tools of an external agent call the same service; this module is only the socket
 # shape of its requests and answers. `host_sdk.py` folds these into the one request and result
 # union its client and server speak.
@@ -17,7 +18,7 @@ from base.api_contracts.memory_search import (
     MEMORY_SEARCH_MAX_PATH_CHARS,
     MemorySearchPurpose,
 )
-from base.api_contracts.runtime_event import LegacyAgentAlias
+from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
 from base.api_contracts.schedule_capability import (
     ScheduleId,
     ScheduleOperation,
@@ -29,6 +30,7 @@ from base.api_contracts.schedule_capability import (
 MEMORY_SEARCH_MAX_K = 100
 
 type ScheduleReadFields = dict[str, int | str | bool | None]
+type ScheduleCallOrdinal = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
 
 class _Wire(BaseModel):
@@ -54,6 +56,18 @@ class ManageSchedule(_Wire):
     action: Literal["schedule_manage"] = "schedule_manage"
     schedule_id: ScheduleId
     operation: ScheduleOperation
+
+
+class ReserveScheduleCall(_Wire):
+    action: Literal["schedule_reserve"] = "schedule_reserve"
+    target: LegacyAgentAlias
+
+
+class SendFromSchedule(_Wire):
+    action: Literal["schedule_send"] = "schedule_send"
+    target: LegacyAgentAlias
+    ordinal: ScheduleCallOrdinal
+    content: str
 
 
 class ScheduleWritten(_Wire):
@@ -102,5 +116,19 @@ class BornChainRead(_Wire):
     ancestors: tuple[BornAncestor, ...]
 
 
-type HostCapabilityCall = CreateSchedule | ManageSchedule | SearchMemory | ReadBornChain
-type HostCapabilityResult = ScheduleWritten | MemorySearchRead | BornChainRead
+class ReservedScheduleCall(_Wire):
+    result: Literal["schedule_reserved"] = "schedule_reserved"
+    ordinal: ScheduleCallOrdinal
+
+
+type HostCapabilityCall = (
+    CreateSchedule
+    | ManageSchedule
+    | ReserveScheduleCall
+    | SendFromSchedule
+    | SearchMemory
+    | ReadBornChain
+)
+type HostCapabilityResult = (
+    ScheduleWritten | ReservedScheduleCall | MemorySearchRead | BornChainRead
+)

@@ -1,9 +1,9 @@
 # meiva:note
-# The Unix-socket transport of `HostCapabilityService`: one capability request of an agent the
-# host runs, answered in the socket's wire shape. `HostSDKServer` authenticates the caller and
-# checks each row's SDK grant before it hands the request here; the `/mcp` tools of an external
-# agent reach the same service through `HostExternalMcpBridge`. Both transports mount the
-# operation rows of `bindings.py`.
+# The Unix-socket transport of `HostCapabilityService`: one capability request of an agent or
+# schedule process the host runs, answered in the socket's wire shape. `HostSDKServer`
+# authenticates the caller and hands its principal here; the `/mcp` tools of an external agent
+# reach the same service through `HostExternalMcpBridge`. Both transports mount the operation
+# rows of `bindings.py`.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from uuid import UUID
 
 from pydantic import BaseModel
 from typing_extensions import TypeIs
@@ -26,7 +25,14 @@ from base.agents.incarnation.host_sdk import (
     ReadScheduleDirectory,
 )
 
-from .bindings import OPERATIONS, OperationBinding, SdkBinding
+from .bindings import (
+    OPERATIONS,
+    AgentCaller,
+    OperationBinding,
+    ScheduleProcessCaller,
+    SdkBinding,
+    SdkCaller,
+)
 from .service import HostCapabilityService
 
 type CapabilitySDKRequest = (
@@ -52,57 +58,54 @@ def _binding_for(request: HostSDKRequest) -> SdkBinding:
 @dataclass(frozen=True, slots=True)
 class _Admission:
     service: HostCapabilityService
-    agent: UUID | None
+    caller: SdkCaller
     require_active: Callable[[], None]
-
-
-def _denied(grant: str | None, allowed: Callable[[str], bool] | None) -> bool:
-    return allowed is None or (grant is not None and not allowed(grant))
 
 
 def _admit(
     binding: SdkBinding,
     service: HostCapabilityService | None,
-    agent: UUID | None,
-    grant: str | None,
-    allowed: Callable[[str], bool] | None,
-    require_active: Callable[[], None] | None,
+    caller: SdkCaller,
+    request: HostSDKRequest,
 ) -> HostSDKRefusal | _Admission:
-    if binding.grant_before_service:
-        if _denied(grant, allowed) or require_active is None:
+    if binding.principal == "schedule_process":
+        if not isinstance(caller, ScheduleProcessCaller):
             return HostSDKRefusal(reason="unauthorized")
         if service is None:
             return HostSDKRefusal(reason=binding.unavailable)
-        if binding.needs_agent and agent is None:
+        return _Admission(service=service, caller=caller, require_active=caller.require_active)
+    if not isinstance(caller, AgentCaller):
+        if binding.grant_before_service:
             return HostSDKRefusal(reason="unauthorized")
-        return _Admission(service=service, agent=agent, require_active=require_active)
+        if service is None:
+            return HostSDKRefusal(reason=binding.unavailable)
+        return HostSDKRefusal(reason="unauthorized")
+    grant = binding.grant(request)
+    denied = grant is not None and not caller.allowed(grant)
+    if binding.grant_before_service:
+        if denied:
+            return HostSDKRefusal(reason="unauthorized")
+        if service is None:
+            return HostSDKRefusal(reason=binding.unavailable)
+        return _Admission(service=service, caller=caller, require_active=caller.require_active)
     if service is None:
         return HostSDKRefusal(reason=binding.unavailable)
-    if agent is None or require_active is None or _denied(grant, allowed):
+    if denied:
         return HostSDKRefusal(reason="unauthorized")
-    return _Admission(service=service, agent=agent, require_active=require_active)
+    return _Admission(service=service, caller=caller, require_active=caller.require_active)
 
 
 async def dispatch(
     service: HostCapabilityService | None,
-    agent: UUID | None,
+    caller: SdkCaller,
     request: CapabilitySDKRequest,
-    allowed: Callable[[str], bool] | None,
-    require_active: Callable[[], None] | None,
 ) -> HostSDKResult | HostSDKRefusal:
     binding = _binding_for(request)
-    admitted = _admit(
-        binding,
-        service,
-        agent,
-        binding.grant(request),
-        allowed,
-        require_active,
-    )
+    admitted = _admit(binding, service, caller, request)
     if isinstance(admitted, HostSDKRefusal):
         return admitted
     await asyncio.to_thread(admitted.require_active)
-    result = await binding.call(admitted.service, admitted.agent, request)
+    result = await binding.call(admitted.service, admitted.caller, request)
     if binding.recheck_active:
         await asyncio.to_thread(admitted.require_active)
     return result

@@ -23,6 +23,8 @@ connector mount those same rows.
 | Read one schedule | `get_schedule(id, caller)` | `ReadScheduleDetails` | `get_schedule` | `meiva.schedules.get` |
 | Create a schedule | `create_schedule(spec, creator=...)` | `CreateSchedule` | `create_schedule` | `meiva.schedules.at` / `cron` / `every` |
 | Manage a schedule | `manage_schedule(id, action, caller=...)` | `ManageSchedule` | `manage_schedule` | `meiva.schedules.enable` / `disable` / `cancel` / `run_now` |
+| Reserve a schedule-process call ordinal | `reserve_schedule_call(process, peer, target)` | `ReserveScheduleCall` | (none) | `HostSDKClient.reserve_schedule_call` |
+| Send a schedule-process message | `send_from_schedule(process, peer, target, ordinal, content)` | `SendFromSchedule` | (none) | `HostSDKClient.send_from_schedule` |
 | Search the memory pool | `memory_search(query, k=..., purpose=...)` | `SearchMemory` | `memory_search` | `meiva.memory.search`, passive recall |
 | Read a shared-memory note | `memory_read(path)` | (none) | `memory_read` | (none) |
 | Read the birth chain | `born_chain(agent)` | `ReadBornChain` | (none) | `meiva_memory` inheritance |
@@ -34,12 +36,16 @@ direct MCP self-tool with the other UI/self operations in the next cut.
 
 - `bindings.py` is the one operation table. Each `OperationBinding` row carries
   the stable operation key, description, optional typed SDK route (strict request
-  class, grant metadata/rule, dispatch) and optional typed MCP tool (strict query
-  and result models, callable). `OPERATIONS` rejects duplicate keys, request types
-  or empty rows at composition; `sdk_routes.py` and `mcp_tools` mount the same
-  rows. The MCP descriptors are generated from the shared base contracts
+  class, allowed principal, grant metadata/rule, dispatch) and optional typed MCP
+  tool (strict query and result models, callable). `OPERATIONS` rejects duplicate
+  keys, request types or empty rows at composition; `sdk_routes.py` and
+  `mcp_tools` mount the same rows. The MCP descriptors are generated from the
+  shared base contracts
   (`base/api_contracts/schedule_capability.py`, `memory_search.py`,
   `agent_roster.py`).
+- `schedule_process.py` holds the SDK session record of one running schedule
+  script: its authenticated process identity, schedule id, nominal slot, and the
+  ordinal/call state its reserved sends use.
 - `decisions.py` (strict) decides which agent a new schedule targets, that it
   runs on this host, and how a stored schedule row reads as a
   `meiva.schedules.Schedule`.
@@ -56,18 +62,24 @@ direct MCP self-tool with the other UI/self operations in the next cut.
   the pool; `memory_read` resolves one relative note path inside the vault and
   refuses traversal, symlinks and non-files.
 - `service.py` is the effect shell. It creates, reads, lists and manages
-  schedules through the `HostScheduleEngine`, collects the peer directory, and
-  runs memory search/read. The schedule operations are scoped to their caller;
-  the bridge supplies its handles.
+  schedules through the `HostScheduleEngine`, reserves and sends
+  schedule-process messages through the host schedule sink, collects the peer
+  directory, and runs memory search/read. The schedule operations are scoped to
+  their caller; the bridge supplies its handles.
 - `directory.py` collects the provider roster and cluster summaries.
-- `sdk_routes.py` dispatches the table's SDK rows. It checks each row's caller
-  grant (`schedules.<trigger>`, `schedules.<operation>`, `schedules.list`,
-  `schedules.get`, `memory.search`; the birth chain is ungated), checks that the
-  caller's launch is still active, and mounts the row's dispatch. The binding
+- `sdk_routes.py` dispatches the table's SDK rows against an explicit caller
+  principal: `AgentCaller` (an agent process, with its disabled SDK grants and
+  live-claim check) or `ScheduleProcessCaller` (a schedule process, with its
+  running-slot check). It checks that the principal class matches the row,
+  checks an agent row's grant (`schedules.<trigger>`, `schedules.<operation>`,
+  `schedules.list`, `schedules.get`, `memory.search`; the birth chain is
+  ungated), checks that the caller is still active before the dispatch, and
+  mounts the row's dispatch. The binding
   handlers map `LookupError` to the refusal the client turns back into one
   (`unknown_alias`, `schedule_not_found`). The
   directory row keeps its service-unavailable reason (`unavailable` versus
-  `cluster_unavailable`) and rechecks the active claim after the read.
+  `cluster_unavailable`); the directory and schedule-send rows recheck the
+  active claim after the effect.
 - `schedule_engine.py` composes the `HostScheduleEngine` inside the host
   process: its database, delivery and script-launch ports, the engine task, the
   schedule routes.
@@ -98,6 +110,15 @@ direct MCP self-tool with the other UI/self operations in the next cut.
 - The birth chain lists the ancestors that have an agent number on this host,
   nearest first. `machine` is this host's node for an ancestor this host runs,
   and `None` for any other ancestor.
+- A running schedule process reserves an ordinal and sends a message to any
+  cluster agent by its legacy number. Only the process the engine lists as the
+  run's current slot is admitted; an ordinary agent socket caller and `/mcp`
+  are refused. An unknown target is `unknown_alias`. A send must reuse an
+  ordinal that process reserved for that target: a repeated ordinal and content
+  reuses the schedule delivery key, while another target or content is an
+  operation conflict. The reservation belongs to the calling peer process's
+  identity within the run. Delivery goes through the host schedule sink;
+  without one the call is unavailable.
 
 ## Tests
 
@@ -105,4 +126,6 @@ direct MCP self-tool with the other UI/self operations in the next cut.
 and the socket routes over a real Unix socket, with a child interpreter calling
 `meiva.schedules` as a launched agent would (`child_schedules.py`). The bridge
 and external MCP tests drive the same operation table through authenticated
-`/mcp` calls and verify the generated descriptors.
+`/mcp` calls and verify the generated descriptors. The SDK authority tests
+drive the schedule-process reserve/send rows through the real socket with a
+running schedule slot and a bridge-mounted service.
