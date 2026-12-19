@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
     HOST_SCHEDULES_DELETE_PATH,
@@ -23,8 +23,12 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
     HOST_SCHEDULES_RUNS_PATH,
     HOST_SCHEDULES_START_PATH,
     HOST_SCHEDULES_STOP_PATH,
+    HostScheduleAction,
+    HostScheduleLogsQuery,
     HostSchedulePeerRequest,
+    HostScheduleRunsQuery,
     HostSchedulesSnapshot,
+    HostScheduleTarget,
     entry_of,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.engine import (
@@ -123,7 +127,31 @@ def service(tmp_path: Path) -> HostSchedulesService:
 async def _post(
     service: HostSchedulesService, path: str, body: dict[str, object]
 ) -> tuple[int, object]:
-    status, raw, _ = await service.routes()[("POST", path)](json.dumps(body).encode())
+    raw_body = json.dumps(body).encode()
+    if path == "/host-local/host-schedules":
+        status, raw, _ = await service.list_schedules()
+        return status, json.loads(raw)
+    actions: dict[str, HostScheduleAction] = {
+        HOST_SCHEDULES_ITEM_PATH: "get",
+        HOST_SCHEDULES_START_PATH: "start",
+        HOST_SCHEDULES_STOP_PATH: "stop",
+        HOST_SCHEDULES_RUN_NOW_PATH: "run_now",
+        HOST_SCHEDULES_DELETE_PATH: "delete",
+    }
+    try:
+        if path in actions:
+            target = HostScheduleTarget.model_validate_json(raw_body)
+            status, raw, _ = await service.apply_target(actions[path], target)
+        elif path == HOST_SCHEDULES_RUNS_PATH:
+            query = HostScheduleRunsQuery.model_validate_json(raw_body)
+            status, raw, _ = await service.list_runs(query)
+        elif path == HOST_SCHEDULES_LOGS_PATH:
+            query = HostScheduleLogsQuery.model_validate_json(raw_body)
+            status, raw, _ = await service.read_logs(query)
+        else:
+            raise AssertionError(f"unknown schedule route {path}")
+    except ValidationError:
+        return 400, {"error": "invalid schedule request"}
     return status, json.loads(raw)
 
 

@@ -34,7 +34,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import HostScop
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 
-class _Send(BaseModel):
+class AttachmentSend(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
     agent: UUID7
     mode: Literal["send"]
@@ -76,7 +76,7 @@ class OperatorAttachments:
     ) -> AttachedReceipt | AttachmentWindow | _Staged | _Discarded:
         mode = _VALUES.validate_json(raw).get("mode")
         if mode == "send":
-            return await self._send(_Send.model_validate_json(raw), check_quote)
+            return await self._send(AttachmentSend.model_validate_json(raw), check_quote)
         query = (
             AttachmentPart.model_validate_json(raw)
             if mode == "stage"
@@ -100,7 +100,7 @@ class OperatorAttachments:
             return read_attachment(conn, query)
 
     async def _send(
-        self, message: _Send, check_quote: Callable[[HostChatQuote], Awaitable[bool]]
+        self, message: AttachmentSend, check_quote: Callable[[HostChatQuote], Awaitable[bool]]
     ) -> AttachedReceipt:
         if message.agent != self.agent or not message.attachment_ids:
             raise ValueError("operator attachment send requires the granted Agent and files")
@@ -142,7 +142,7 @@ class OperatorAttachments:
             raise NotCurrentHostError("operator send returned no committed receipt")
         return AttachedReceipt(result, payload)
 
-    def _payload(self, message: _Send) -> str:
+    def _payload(self, message: AttachmentSend) -> str:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
         ) as (conn, _):

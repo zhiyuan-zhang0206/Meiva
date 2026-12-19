@@ -50,7 +50,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.calle
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
     QuotaTransition,

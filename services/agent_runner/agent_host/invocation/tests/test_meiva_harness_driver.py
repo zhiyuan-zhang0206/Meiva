@@ -34,13 +34,13 @@ from services.agent_runner.agent_host.invocation.external.meiva_harness_config i
     MeivaHarnessConfig,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+    QuotaTransition,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NativeConfig,
     NodeConfig,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
-    QuotaTransition,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
     compose_handoff,

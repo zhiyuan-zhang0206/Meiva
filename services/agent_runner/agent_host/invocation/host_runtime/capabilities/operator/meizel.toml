@@ -1,0 +1,10 @@
+exports = ["bindings.py", "capability.py", "contracts.py", "table.py"]
+
+[uses]
+"bindings.py" = ["capability.py", "contracts.py", "table.py"]
+"capability.py" = ["contracts.py"]
+"contracts.py" = []
+"table.py" = []
+
+[purity]
+"__init__.py" = "strict"

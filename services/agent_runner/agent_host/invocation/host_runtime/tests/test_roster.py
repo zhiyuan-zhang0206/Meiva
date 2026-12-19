@@ -26,9 +26,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
+from ..capabilities.operator.capability import OperatorLabels
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
 from ..interactions.operator_routing.agent_ref import with_agent_refs
-from ..interactions.operator_routing.label_route import OperatorLabels
 from ..interactions.timeline_turn import timeline_sender_lookup
 from ..peer.agent_label import ShownLabels, birth_displays
 from ..routes import LocalRoutes

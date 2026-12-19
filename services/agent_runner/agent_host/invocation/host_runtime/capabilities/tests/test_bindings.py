@@ -66,6 +66,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindi
     OperationTable,
     mcp_tools,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.bindings import (
+    OPERATOR_BINDINGS,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,
     HostCapabilityService,
@@ -114,7 +117,7 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "shell_complete_background",
         "self_restart",
         "self_timeline",
-    ]
+    ] + [operation.key for operation in OPERATOR_BINDINGS]
     assert len(set(keys)) == len(keys)
 
 

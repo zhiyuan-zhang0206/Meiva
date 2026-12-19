@@ -1,20 +1,22 @@
 # Host capabilities
 
 `HostCapabilityService` (`service.py`) is the single owner, on one host, of the
-capabilities that both host transports offer:
+capabilities that the host transports offer:
 
 - the host SDK socket (`host_runtime/sdk/host_sdk.py`, `HostSDKServer`), which the
   agents this host launched dial through `HostSDKClient`
   (`base/agents/incarnation/host_sdk.py`);
 - the `/mcp` tools of the external MCP bridge
   (`host_runtime/interactions/external_mcp_bridge.py`, `HostExternalMcpBridge`),
-  which external sessions call.
+  which external sessions call;
+- the operator HTTP operations, used by Browser HTTP and the CLI, and relayed to a
+  peer by `OperatorRelay` when the Agent lives on another host.
 
 Neither transport holds capability logic of its own. Each validates its own wire
 and calls the service. `bindings.py` is the one operation table: every row lands
 the operation's key, description, strict input/result contract, principal rule and
-dispatch for its SDK socket and/or MCP binding. The socket routes and the MCP
-connector mount those same rows.
+dispatch for its SDK socket, MCP and/or operator HTTP binding. The socket routes,
+the MCP connector and the host-local operator routes mount those same rows.
 
 | Operation | Service method | SDK socket request | `/mcp` tool | SDK entry |
 |---|---|---|---|---|
@@ -52,21 +54,70 @@ connector mount those same rows.
 | Queue a harness switch | `restart_self(request, caller)` | `RestartSelf` | (none) | `meiva.self.restart` |
 | Read the agent's timeline | `read_self_timeline(request, caller)` | `ReadSelfTimeline` | (none) | `meiva.self.timeline` |
 
+### Operator HTTP bindings
+
+Operator operations are rows in the same table with an `operator` binding: the
+strict request contract in `operator/contracts.py`, the wire action (for an
+`operator-scoped` or peer call), the host-local route path, the placement rule
+(`local`, `current`, `routed` or `scoped`) and the `HostCapabilityService`
+method. `operator/bindings.py` owns the rows; `routes.py` mounts the local routes
+from the table, `CurrentPlacement` routes the current-placement rows and the
+`operator-scoped` handler dispatches by action from the same map. Browser HTTP
+and the CLI keep their paths, wire shapes and CLI output; they are the edge.
+
+| Operator operation | Action | Host-local route | Placement |
+|---|---|---|---|
+| Roster (`operator_roster`) | (none) | `/host-local/roster` | local |
+| Timeline (`operator_timeline`) | `timeline` | `/host-local/timeline` | routed |
+| Submit chat (`operator_send_message`) | `send` | `/host-local/inbox` | routed |
+| Agent activity (`operator_activity`) | `activity` | `/host-local/activity` | routed |
+| Agent history (`operator_history`) | (none) | `/host-local/history` | local |
+| Open questions / answers (`operator_questions`, `operator_answer_questions`) | `questions`, `answer_questions` | `/host-local/questions`, `/host-local/answer_questions` | current |
+| Agent steps (`operator_steps`) | `steps` | `/host-local/steps` | current |
+| Agent label (`operator_label`) | `label` | `/host-local/label` | current |
+| Workspace document / files / attachments (`operator_workspace_document`, `operator_workspace_files`, `operator_attachment`) | `workspace_document`, `workspace_files`, `attachment` | (scoped only) | scoped |
+| Slash commands (`operator_commands`) | `commands` | `/host-local/commands` | local |
+| Chat view actions (`operator_set_chat_visibility`, `operator_advance_chat_seen`, `operator_mark_chat_unread`, `operator_clear_chat_unread`) | each view action | (scoped only) | scoped |
+| Local agent send (`operator_local_send`) | (none) | `/host-local/send` | local |
+| Live roster / attention focus (`operator_live_roster`, `operator_attention_focus`) | (none) | `/host-local/operator-live-agents`, `/host-local/attention-focus` | local |
+| Host schedules (`operator_schedules_list`, `operator_schedule_item`, `operator_schedule_start`, `operator_schedule_stop`, `operator_schedule_run_now`, `operator_schedule_delete`, `operator_schedule_runs`, `operator_schedule_logs`) | (none) | `/host-local/host-schedules*` | local |
+| Host status / usage / balances (`operator_status`, `operator_usage`, `operator_balances`) | (none) | `/host-local/status`, `/host-local/usage`, `/host-local/balances` | local |
+
+`cancel`, `reconcile`, `settle` and `configure` remain on their existing routes
+for the later delivery-loop cut. `operator_routing/settle_route.py` stays with
+them. `operator_routing/current_placement.py` applies the table row's action and
+request model; `operator_routing/label_route.py` and `cluster_roster.py` were
+removed because the label write and roster merge now live in the operator
+capability. `operator_routing/route_actions.py` holds the LocalRoutes callback
+mixin that binds the host state to the rows.
+
 ## Layout
 
 - `bindings.py` is the one operation table. Each `OperationBinding` row carries
   the stable operation key, description, optional typed SDK route (strict request
-  class, allowed principal, grant metadata/rule, dispatch) and optional typed MCP
-  tool (strict query and result models, caller rule, callable). `table.py` holds
-  the row record types, the composition checks and the typed SDK/MCP row
-  builders. `OPERATIONS` rejects duplicate keys, request types or empty rows at
-  composition, and an MCP query whose `caller` field disagrees with its row's
-  caller rule; `mcp_tools` enforces that rule before dispatch, verifying a
-  supplied or required `caller` through the bridge. `sdk_routes.py` and
-  `mcp_tools` mount the same rows. The MCP descriptors are generated from the
-  shared base contracts
+  class, allowed principal, grant metadata/rule, dispatch), optional typed MCP
+  tool (strict query and result models, caller rule, callable) and optional typed
+  operator binding (strict request contract, action, route path, placement,
+  principal, dispatch). `operator/table.py` owns the row record types, the composition
+  checks and the row builders. `OPERATIONS` rejects duplicate keys, SDK request
+  types, operator actions or local paths, and empty rows at composition, and an
+  MCP query whose `caller` field disagrees with its row's caller rule;
+  `mcp_tools` enforces that rule before dispatch, verifying a supplied or
+  required `caller` through the bridge. `sdk_routes.py`, `mcp_tools` and the
+  host-local operator routes mount the same rows. The MCP descriptors are
+  generated from the shared base contracts
   (`base/api_contracts/schedule_capability.py`, `memory_search.py`,
-  `agent_roster.py`, `peer_capability.py`, `self_capability.py`).
+  `agent_roster.py`, `peer_capability.py`, `self_capability.py`); the operator
+  action vocabulary is in `base/api_contracts/web/operator_capability.py` and
+  its wire contracts in `operator/contracts.py`.
+- `operator/` is the operator HTTP family: `contracts.py` holds the strict
+  request/response models moved from `interactions/operator_contracts.py`,
+  `bindings.py` holds the operator binding rows, and `capability.py` holds the
+  `OperatorAccess` port, `OperatorCapability` and the `OperatorOperations`
+  service methods. The host root supplies the port with the existing effect
+  owners (roster, timeline, questions, steps, commands, files, relay, status,
+  schedules); the service never imports `routes.py` or the interactions layer.
+
 - `peer.py` holds the `PeerAccess` port the bridge supplies and the peer
   helpers: row resolution over the host directory, on-demand status and last
   message reads (local turn/attached state or node/agent peer calls), the
@@ -88,8 +139,9 @@ connector mount those same rows.
   `interactions/host_shells.py`, which no longer carries authorization
   callbacks.
 - `callers.py` holds the caller principals (`AgentCaller`,
-  `ScheduleProcessCaller`, `ExternalCaller`) and routing facts shared by the
-  table, routes and handlers.
+  `ScheduleProcessCaller`, `ExternalCaller`, `OperatorCaller`), the
+  `OperatorAuthorize` scope type and routing facts shared by the table, routes
+  and handlers.
 - `handlers.py` holds the transport adapters that shape one row's SDK socket or
   `/mcp` request into a service call and its strict wire result. `bindings.py`
   owns the row descriptions, grants, principal rules and contracts that mount
@@ -126,7 +178,12 @@ connector mount those same rows.
 - `sdk_routes.py` dispatches the table's SDK rows against an explicit caller
   principal: `AgentCaller` (an agent process, with its disabled SDK grants and
   live-claim check) or `ScheduleProcessCaller` (a schedule process, with its
-  running-slot check). It checks that the principal class matches the row,
+  running-slot check). The operator rows dispatch only for an `OperatorCaller`
+  (a Browser HTTP session, gateway bearer or cluster peer); `invoke_operator`
+  refuses an agent, schedule process or external MCP caller with `403` before
+  validating or calling a binding. `routes.py` gives the local rows the local
+  operator principal and `apply_operator` gives scoped/peer calls the
+  `OperatorCaller`; `OperatorAccess` supplies the effect owners. It checks that the principal class matches the row,
   checks an agent row's grant (`schedules.<trigger>`, `schedules.<operation>`,
   `schedules.list`, `schedules.get`, `memory.search`, `agents.list_agents`,
   `agents.get_status`, `agents.get_last_message`, `agents.send_message`,
@@ -233,6 +290,19 @@ connector mount those same rows.
   `unauthorized` without a restart hook; `self_timeline` honors `self.timeline`,
   answers `unavailable` without a reader, and rechecks the live claim after the
   read.
+- Operator HTTP operations keep their existing paths, wire shapes, CLI and
+  alias routing. The table row owns the strict request contract, placement and
+  authority rule: `current` rows resolve the Agent's current placement through
+  `CurrentPlacement` and authorize the local host scope; `routed` rows relay to
+  the Agent's host and fall back to the local effect; `scoped` rows are reached
+  only through `operator-scoped` (and a peer relay) with the expected Agent
+  checked centrally; `local` rows are host-only operator reads/commands. The
+  Agent's number is resolved in the host before the row runs; hidden workers
+  resolve like any Agent. The Browser HTTP session or bearer authenticates the
+  operator principal, while agents and external MCP callers have no operator
+  binding path. Status, usage, balances and host schedules are rows of the same
+  table. Agent rows expose only UUID, alias and label; no harness kind is
+  exposed to peers.
 - A running schedule process reserves an ordinal and sends a message to any
   cluster agent by its legacy number. Only the process the engine lists as the
   run's current slot is admitted; an ordinary agent socket caller is refused,
@@ -260,4 +330,9 @@ claims, birth scope, remote status/spawn/interrupt calls and exact result keys.
 The external-MCP bridge and interactions tests cover the self/UI family through
 authenticated `/mcp`: record-free and paired-client success, strict output
 schemas, header disagreement, unknown caller and ordinary-agent refusal, plus
-the SDK agent/schedule-process refusals.
+the SDK agent/schedule-process refusals. `tests/test_operator_bindings.py`
+covers the operator rows' strict contracts, unique action/route composition and
+per-principal refusal for agent, schedule-process and external MCP callers,
+plus the operator session gate; `tests/test_operator_steps.py` covers an
+operator route's scope and placement refusals, and the peer/browser tests drive
+the mounted operator routes and relays end to end.

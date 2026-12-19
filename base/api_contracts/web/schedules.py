@@ -118,3 +118,11 @@ class HostScheduleTarget(BaseModel):
     def key(self) -> str:
         agent = None if self.scope_agent is None else str(self.scope_agent)
         return schedule_key(self.host, self.scope, self.id, agent)
+
+
+class HostScheduleRunsQuery(HostScheduleTarget):
+    limit: Annotated[int, Field(ge=1, le=200)] = 50
+
+
+class HostScheduleLogsQuery(HostScheduleTarget):
+    lines: Annotated[int, Field(ge=1, le=2000)] = 200

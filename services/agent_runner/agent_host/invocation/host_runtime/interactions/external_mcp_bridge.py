@@ -40,6 +40,7 @@ from ..capabilities.callers import CapabilityRouting
 from ..capabilities.directory import DirectoryLabels
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import SemanticMemory
+from ..capabilities.operator.capability import OperatorAccess
 from ..capabilities.peer import HostDeliverFn, PeerAccess, peer_row
 from ..capabilities.self_capability import SelfAccess
 from ..capabilities.service import HostCapabilityService, MemoryAccess
@@ -98,6 +99,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     send_schedule_message: Callable[[UUID, str, str], None] | None = None
     notify: Callable[[UUID], None] | None = None
     lifecycle: LifecycleAccess = field(default_factory=LifecycleAccess)
+    operator: OperatorAccess = field(default_factory=OperatorAccess)
     capabilities: HostCapabilityService = field(init=False)
     labels: ShownLabels = field(init=False)
 
@@ -150,6 +152,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             send_schedule_message=self.send_schedule_message,
             self_access=self_access,
             lifecycle=self.lifecycle,
+            operator=self.operator,
         )
 
     def now_iso(self) -> str:
@@ -266,6 +269,7 @@ def build_external_mcp_router(
     client_inbox: ClientInbox | None = None,
     attached_status: AttachedRunStatusReader,
     lifecycle: LifecycleAccess | None = None,
+    operator: OperatorAccess | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin)
     hub = hub or EventHub(
@@ -299,6 +303,7 @@ def build_external_mcp_router(
         attached_run_status=attached_status,
         send_schedule_message=send_schedule_message,
         lifecycle=LifecycleAccess() if lifecycle is None else lifecycle,
+        operator=OperatorAccess() if operator is None else operator,
     )
     cfg = AuthConfig(
         gateway_token_digest=gateway_token_digest,

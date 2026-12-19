@@ -5,7 +5,6 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_valid
 
 from base.api_contracts.live_chat import (
     ActiveSchedule,
-    ChatViewAction,
     LiveHostModel,
     LiveOperations,
     LiveOperatorAgent,
@@ -17,6 +16,7 @@ from base.api_contracts.live_chat import (
     LiveNodeID as NodeID,
 )
 from base.api_contracts.runtime_event import ConfirmedSeq
+from base.api_contracts.web.operator_capability import OperatorAction
 from base.cluster.authority.peer_contract.trust import canonical_json
 
 OPERATOR_PEER_PATH = "/host-local/operator-peer"
@@ -26,27 +26,6 @@ OPERATOR_LINEAGE_PATH = "/host-local/operator-peer-lineage"
 OPERATOR_AGENTS_PATH = "/host-local/operator-peer-agents"
 MAX_OPERATOR_REQUEST = 64 << 10
 MAX_OPERATOR_REPLY = 8 << 20
-
-type OperatorAction = (
-    Literal[
-        "timeline",
-        "send",
-        "cancel",
-        "workspace_document",
-        "workspace_files",
-        "attachment",
-        "questions",
-        "answer_questions",
-        "steps",
-        "reconcile",
-        "settle",
-        "configure",
-        "activity",
-        "commands",
-        "label",
-    ]
-    | ChatViewAction
-)
 
 __all__ = [
     "MAX_OPERATOR_REPLY",

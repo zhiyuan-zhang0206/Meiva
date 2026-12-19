@@ -50,7 +50,7 @@ remaining built-in and adapter-kind gates are:
   touched by `s4/env-to-launch-specs`)
 - `services/agent_runner/agent_host/invocation/provider/host_turn.py:120`
   (host-harness admission; owned by `s4/env-to-launch-specs`)
-- `services/agent_runner/agent_host/invocation/host_runtime/interactions/operator_contracts.py:70`
+- `services/agent_runner/agent_host/invocation/host_runtime/capabilities/operator_contracts.py:100`
   (fallback ordering; owned by `feat/steer-or-queue`)
 - `services/agent_runner/agent_host/invocation/host_turn.py:463,647,656,731`,
   `services/agent_runner/agent_host/invocation/host_native.py:110,120,339,360,376`

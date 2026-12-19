@@ -27,6 +27,12 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
+    OPERATIONS,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+    OperatorSubmit,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     PeerConfig,
@@ -36,9 +42,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate im
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.sync_route import (
     host_sync_peer_route,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
-    OperatorSubmit,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_status import (
     HostStatusPeer,
@@ -362,13 +365,14 @@ async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: P
         clock=lambda: now,
         peer=None,
     )
-    status_routes = status_svc.routes()
-    assert set(status_routes) == {
-        ("POST", "/host-local/status"),
-        ("POST", "/host-local/balances"),
+    status_paths = {
+        operation.operator.local_path
+        for operation in OPERATIONS
+        if operation.operator is not None and operation.operator.local_path is not None
     }
-    assert (await status_routes["POST", "/host-local/status"](b"{}"))[0] == 200
-    assert (await status_routes["POST", "/host-local/balances"](b"{}"))[0] == 200
+    assert {"/status", "/balances"} <= status_paths
+    assert (await status_svc.read(b"{}"))[0] == 200
+    assert (await status_svc.read_balances(b"{}"))[0] == 200
 
 
 async def test_peer_listener_serves_host_local_routes_only(
