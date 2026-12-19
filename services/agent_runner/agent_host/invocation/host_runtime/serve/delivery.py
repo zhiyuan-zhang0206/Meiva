@@ -74,6 +74,7 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_evidence im
     build_projection_plans,
     normalize_observations,
     record_stop_note,
+    stage_delivery_reply_correction,
     stage_quota_retry,
     with_times,
 )
@@ -90,9 +91,6 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_store impor
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
     record_projection_gap,
-)
-from services.agent_runner.agent_host.invocation.settlement.recovery import (
-    stage_delivery_reply_correction,
 )
 
 from .delivery_reads import (

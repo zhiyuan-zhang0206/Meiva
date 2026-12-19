@@ -2,8 +2,7 @@
 
 The cache and its writer/reader API live in `settlement.projection_store`; callers import the
 store directly. This module resolves an inbox id to a projected turn and asks a record reader for
-the reply, work and input timestamp behind that turn's identity. Nothing here switches the live
-`host_turns` readers or writers; that cutover is S9.2b.
+the reply, work and input timestamp behind that turn's identity.
 """
 
 from __future__ import annotations

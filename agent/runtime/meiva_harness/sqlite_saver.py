@@ -19,6 +19,7 @@ from agent.runtime.meiva_harness.checkpoint_messages import (
     checkpoint_incarnation,
 )
 from agent.runtime.meiva_harness.seal import (
+    MEIVA_HARNESS_SETTLEMENT_MARKER,
     FinalWrites,
     final_checkpoint_writes,
     meiva_harness_checkpoint_metadata,
@@ -153,9 +154,19 @@ class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
         staged = final_checkpoint_writes(config)
         if self._access.settle is None:
             raise RuntimeError("Meiva Harness settlement checkpoint requires settlement")
-        if staged is not None and parent is not None:
-            for batch in staged.by_parent.get(parent, ()):
-                store.put_writes(config, batch.writes, batch.task_id, batch.task_path)
+        if staged is None:
+            raise ValueError("Meiva Harness settlement requires staged final writes")
+        stall = config.get("configurable", {}).get(MEIVA_HARNESS_SETTLEMENT_MARKER) is True
+        if parent is None:
+            if not stall:
+                raise ValueError("Meiva Harness settlement checkpoint has no parent")
+            batches: tuple[FinalWrites, ...] = ()
+        else:
+            batches = tuple(staged.by_parent.get(parent, ()))
+            if not batches and not stall:
+                raise ValueError("Meiva Harness settlement checkpoint has no staged final writes")
+        for batch in batches:
+            store.put_writes(config, batch.writes, batch.task_id, batch.task_path)
         self._access.settle(conn, checkpoint_id, seal)
 
     async def aput_writes(

@@ -19,6 +19,7 @@ import pytest
 from base.agents.context import HostedContext
 from base.agents.context.extensions import EMPTY
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.host_capability_wire import BornAncestor
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
@@ -61,25 +62,28 @@ from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery imp
 from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
     meiva_harness_configs,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.serve.startup import (
+    recover_startup,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
     fixed_now,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnContractError,
-    HostTurnFailure,
     HostTurnInput,
     HostTurnInterruptedError,
     HostTurnNotSubmittedError,
     HostTurnResult,
-    HostTurnStatus,
     ProjectedTurnFailure,
     ProjectedTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.context_window import ContextUsageStore
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
+    combined_input_key,
     read_delivery_batches,
+    record_delivery_batch,
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
@@ -320,6 +324,44 @@ async def _start(
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     return _Harness(home, config, driver, writes, delivery, wake, stop, worker)
+
+
+def _profiles(config: MeivaHarnessConfig) -> Callable[[UUID, str], RecordProfile]:
+    def profile_for(_agent: UUID, harness: str) -> RecordProfile:
+        return RecordProfile(
+            harness,  # pyright: ignore[reportArgumentType]
+            meiva_database=config.database,
+            meiva_thread_id=str(config.thread_id),
+            fallback_model=config.model,
+        )
+
+    return profile_for
+
+
+def _delivery_service(
+    writes: HostLocalWrites, config: MeivaHarnessConfig, driver: MeivaHarnessDriver
+) -> DeliveryService:
+    return DeliveryService(
+        writes,
+        _clock(),
+        driver,
+        profiles=_profiles(config),
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+        prices=PriceBook(load_archive(), {}),
+    )
+
+
+async def _recover(
+    writes: HostLocalWrites, config: MeivaHarnessConfig, driver: MeivaHarnessDriver
+) -> None:
+    await recover_startup(
+        writes,
+        _clock(),
+        _profiles(config),
+        PriceBook(load_archive(), {}),
+        lambda agent, keys: (driver.startup_observations(agent, keys), ()),
+        AGENT,
+    )
 
 
 async def _wait_turn(
@@ -846,88 +888,65 @@ async def test_a_hosted_context_with_ancestors_runs_a_real_turn(tmp_path: Path) 
         await harness.close()
 
 
-async def test_plain_startup_recovery_proves_a_completed_final_checkpoint(
+async def test_startup_projects_a_completed_final_checkpoint_and_skips_redelivery(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
     config = _config(home)
     driver = MeivaHarnessDriver(lambda _agent: config, writes, clock=_clock())
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        assert turn.previous is None
-        request = HarnessTurn(
-            key=turn.inbound.receipt.inbox_operation_id,
-            members=(turn.inbound,),
-            sender_lookup=turn.sender_lookup,
-            opening_notes=compose_handoff(turn),
-        )
-        _ = await driver.run_turn(request)
-        raise asyncio.CancelledError
-
-    earlier = HostTurnExecutor(writes, execute, fixed_now)
     inbox_id = _chat(writes, "Completes before the host crashes")
-    with pytest.raises(asyncio.CancelledError):
-        _ = await earlier.run_next(AGENT)
-    recovered = HostTurnExecutor(
-        writes,
-        execute,
-        fixed_now,
-        prove_completion=driver.prove_completion,
+    key = combined_input_key([inbox_id])
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_delivery_batch(conn, key, [inbox_id], created_at=fixed_now().isoformat())
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        fact = read_inbound_fact(conn, AGENT, inbox_id)
+    assert fact is not None
+    _ = await driver.run_turn(
+        HarnessTurn(key=key, members=(fact,), sender_lookup=lambda _uuid: (None, None))
     )
-    settled = recovered.recover_startup(AGENT)
-    assert settled is not None and settled.inbox_id == inbox_id
-    assert settled.status is HostTurnStatus.COMPLETED and settled.result is not None
-    assert settled.result.harness == "meiva"
-    assert settled.result.input_keys == (settled.inbox_operation_id,)
+    recovered_driver = MeivaHarnessDriver(lambda _agent: config, writes, clock=_clock())
+    service = _delivery_service(writes, config, recovered_driver)
+    await _recover(writes, config, recovered_driver)
+    turn = await _wait_turn(writes, inbox_id, status=ProjectedTurnStatus.COMPLETED)
+    assert turn.result.harness == "meiva" and turn.publication_id is not None
+    assert await service.read_reply(AGENT, inbox_id) == "Meiva harness reply"
+    assert service.running_count == 0
 
 
-async def test_interrupted_final_checkpoint_is_not_a_completion_proof(tmp_path: Path) -> None:
+async def test_startup_projects_an_interrupted_final_checkpoint_as_interrupted(
+    tmp_path: Path,
+) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
     config = _config(home, llm_override=_SLOW)
     driver = MeivaHarnessDriver(lambda _agent: config, writes, clock=_clock())
     inbox_id = _chat(writes, "Interrupted before the host crashes")
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        assert turn.previous is None
-        request = HarnessTurn(
-            key=turn.inbound.receipt.inbox_operation_id,
-            members=(turn.inbound,),
-            sender_lookup=turn.sender_lookup,
-            opening_notes=compose_handoff(turn),
+    key = combined_input_key([inbox_id])
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_delivery_batch(conn, key, [inbox_id], created_at=fixed_now().isoformat())
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        fact = read_inbound_fact(conn, AGENT, inbox_id)
+    assert fact is not None
+    task = asyncio.create_task(
+        driver.run_turn(
+            HarnessTurn(key=key, members=(fact,), sender_lookup=lambda _uuid: (None, None))
         )
-        task = asyncio.create_task(driver.run_turn(request))
-        try:
-            for _ in range(200):
-                if driver.interrupt(AGENT) and not task.done():
-                    break
-                await asyncio.sleep(0.02)
-            with suppress(HostTurnInterruptedError):
-                _ = await asyncio.wait_for(task, timeout=15)
-        finally:
-            if not task.done():
-                _ = task.cancel()
-        raise asyncio.CancelledError
-
-    earlier = HostTurnExecutor(writes, execute, fixed_now)
-    with pytest.raises(asyncio.CancelledError):
-        _ = await earlier.run_next(AGENT)
-    stored = earlier.read(AGENT, inbox_id)
-    assert stored is not None and stored.status is HostTurnStatus.RUNNING
-    assert driver.prove_completion(AGENT, None, stored.inbox_operation_id) is None
-    recovered = HostTurnExecutor(
-        writes,
-        execute,
-        fixed_now,
-        prove_completion=driver.prove_completion,
     )
-    settled = recovered.recover_startup(AGENT)
-    assert settled is not None and settled.inbox_id == inbox_id
-    assert (settled.status, settled.failure_reason) == (
-        HostTurnStatus.FAILED,
-        HostTurnFailure.INTERRUPTED,
-    )
+    try:
+        for _ in range(200):
+            if driver.interrupt(AGENT) and not task.done():
+                break
+            await asyncio.sleep(0.02)
+        with suppress(HostTurnInterruptedError):
+            _ = await asyncio.wait_for(task, timeout=15)
+    finally:
+        if not task.done():
+            _ = task.cancel()
+    recovered_driver = MeivaHarnessDriver(lambda _agent: config, writes, clock=_clock())
+    await _recover(writes, config, recovered_driver)
+    turn = await _wait_turn(writes, inbox_id, status=ProjectedTurnStatus.INTERRUPTED)
+    assert turn.publication_id is None
 
 
 def test_runtime_cleanup_removes_stale_spec_and_key_files(tmp_path: Path) -> None:

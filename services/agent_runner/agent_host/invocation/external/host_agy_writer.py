@@ -7,11 +7,8 @@ from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.runtime_events.host_provider_writer import (
     acquire_provider_writer,
     holds_provider_writer,
-    provider_writer_pending,
     release_provider_writer,
 )
-from base.host.boundary.untyped import object_of
-from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
@@ -40,27 +37,6 @@ class HostAgyWriter:
     def retired(self, agent: UUID, writer: UUID) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _authority):
             release_provider_writer(conn, writer=writer)
-
-    def retire_stale_writer(self, agent: UUID) -> bool:
-        """Retire a dead-process provider writer lock on startup recovery if writable."""
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
-            if not authority.writable or not provider_writer_pending(conn):
-                return False
-            row = object_of(
-                conn.execute("SELECT writer FROM host_provider_writer WHERE singleton = 1").fetchone
-            )
-            match row:
-                case (str() as raw_writer,):
-                    writer = UUID(raw_writer)
-                case _:
-                    raise ValueError("Invalid Antigravity provider writer row")
-            release_provider_writer(conn, writer=writer)
-        logger.warning(
-            "Retired stale Antigravity provider writer {} for agent {} on startup recovery",
-            writer,
-            agent,
-        )
-        return True
 
     def record_turn(self, agent: UUID, writer: UUID, result: HostTurnResult) -> int | None:
         """Record a turn of Antigravity's own: the inbox id it follows, or None if known."""

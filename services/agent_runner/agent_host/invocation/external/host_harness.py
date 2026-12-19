@@ -59,7 +59,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnNotSubmittedError,
-    HostTurnRecord,
     ProjectionGap,
     TurnObservation,
 )
@@ -90,13 +89,6 @@ from .host_commands import expand_external_slash_input as _expand_slash
 from .host_compact import compact_turn, is_compact_result
 from .host_projection import ExternalRecordSource, scan_external_record
 from .host_residents import CliTurnObserver, HostResidents
-from .host_turn_interruption import (
-    AgyTurnInterruption,
-    agy_isolation_digest,
-    dry_run_unknown_agy_turn,
-    interrupt_unknown_agy_turn,
-    prepare_agy_interruption,
-)
 from .host_writer_fence import WriterFence
 from .input_context import (
     compose_external_context,
@@ -752,64 +744,9 @@ class HostHarnessAdapter:
         retired = await self._retire(agent)
         return await asyncio.to_thread(self._fence.isolate, agent) and retired
 
-    def isolate_startup_writer(self, agent: UUID) -> bool:
-        """Writer isolation on daemon startup: reap the previous daemon's provider processes."""
-        if not self._fence.isolate(agent):
-            return False
-        _ = self.recover_startup(agent)
-        return True
-
     async def close(self) -> None:
         await self._cli.close()
         await self._agy.close()
-
-    def recover_startup(self, agent: UUID) -> bool:
-        config = self._configs.get(agent)
-        if config is None or config.harness is not Harness.ANTIGRAVITY or agent in self._agy:
-            return False
-        return self._writer.retire_stale_writer(agent)
-
-    async def reconcile_agy_turn(
-        self,
-        agent: UUID,
-        inbox_id: int,
-        *,
-        user: str,
-        decided_at: datetime,
-        session_id: str | None = None,
-        dry_run: bool = False,
-    ) -> tuple[HostTurnRecord, str]:
-        config = self._configs[agent]
-        if config.harness is not Harness.ANTIGRAVITY:
-            raise ValueError("Antigravity interruption requires an Antigravity agent")
-        interruption, resolved_session = await asyncio.to_thread(
-            prepare_agy_interruption,
-            self._writes,
-            agent,
-            inbox_id,
-            user=user,
-            decided_at=decided_at,
-            session_id=session_id,
-        )
-        if not dry_run and agent in self._agy:
-            await self.retire(agent)
-
-        def verify_isolation(request: AgyTurnInterruption) -> str:
-            if not dry_run and agent in self._agy:
-                raise ValueError("Antigravity resident is still active in this process")
-            return agy_isolation_digest(
-                request.agent,
-                request.writer,
-                request.writer_inbox_id,
-                request.inbox_id,
-                request.operation_id,
-            )
-
-        run = dry_run_unknown_agy_turn if dry_run else interrupt_unknown_agy_turn
-        settled = await asyncio.to_thread(
-            run, self._writes, interruption, verify_isolation=verify_isolation
-        )
-        return settled, resolved_session
 
 
 def _text_block(text: str) -> object:

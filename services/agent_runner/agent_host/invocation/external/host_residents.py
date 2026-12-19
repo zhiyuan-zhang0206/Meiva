@@ -52,7 +52,7 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
-from services.agent_runner.agent_host.invocation.settlement.recovery import stage_stop_note
+from services.agent_runner.agent_host.invocation.settlement.stop_note import stage_stop_note
 
 from .host_record import cli_turn_result, cli_turn_usage
 from .resident_policy import ResidentPolicy, ResidentState, evictions

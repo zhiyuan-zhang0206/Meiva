@@ -14,10 +14,13 @@ from base.agents.inbox.host_write import (
     InboundRequest,
     Insert,
     OperationKey,
+    OriginPrincipal,
     decide_inbound,
     request_digest,
 )
 from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.messages.envelope import sender_class
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.db.sqlite.write import read_transaction
 from base.lm.pricing import PriceBook
 from base.log import logger
@@ -28,12 +31,12 @@ from services.agent_runner.agent_host.invocation.host_local import (
     QUOTA_RETRY_PREFIX,
     HarnessOutcomeStatus,
     HarnessTurnOutcome,
+    HostLocalWrites,
+    inbound_source,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnFailure,
     HostTurnRecord,
     HostTurnResult,
-    HostTurnStatus,
     ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
@@ -237,6 +240,42 @@ def build_projection_plans(
     return plans, gaps
 
 
+def stage_reply_correction(
+    conn: Connection, writes: HostLocalWrites, agent: UUID, settled: HostTurnRecord
+) -> None:
+    inbound = sqlite_store.read_inbound_fact(conn, agent, settled.inbox_id)
+    if inbound is None or sender_class(inbound_source(inbound)) != "user":
+        return
+    result = settled.result
+    if result is None:
+        return
+    delivery_key = result.input_keys[-1] if result.input_keys else settled.inbox_operation_id
+    if settled.inbox_operation_id != delivery_key:
+        return
+    stage_delivery_reply_correction(conn, writes, agent, inbound)
+
+
+def stage_delivery_reply_correction(
+    conn: Connection,
+    writes: HostLocalWrites,
+    agent: UUID,
+    inbound: HostInboundFact,
+) -> None:
+    if sender_class(inbound_source(inbound)) != "user":
+        return
+    _ = writes.stage_inbound(
+        conn,
+        InboundRequest(
+            agent=agent,
+            principal=OriginPrincipal("system"),
+            operation_key=OperationKey(f"reply-visibility:{inbound.receipt.inbox_operation_id}"),
+            kind="chat",
+            content=REPLY_VISIBILITY_RESEND,
+        ),
+        target=agent,
+    )
+
+
 def record_stop_note(
     conn: Connection,
     agent: UUID,
@@ -246,22 +285,20 @@ def record_stop_note(
     outcome_status: HarnessOutcomeStatus,
     lost: tuple[str, ...],
 ) -> None:
+    from services.agent_runner.agent_host.invocation.settlement.stop_note import stage_stop_note
+
     if not shutdown and not lost:
         return
-    from services.agent_runner.agent_host.invocation.settlement.recovery import note_turn_stop
-
-    stopped = HostTurnRecord(
-        fact.receipt.inbox_id,
-        fact.receipt.inbox_operation_id,
-        fact.receipt.digest,
-        HostTurnStatus.FAILED,
-        failure_reason=(
-            HostTurnFailure.INTERRUPTED
-            if outcome_status is HarnessOutcomeStatus.INTERRUPTED
-            else None
-        ),
-    )
-    note_turn_stop(conn, agent, stopped, shutdown=shutdown, lost=lost)
+    if shutdown and outcome_status is HarnessOutcomeStatus.INTERRUPTED:
+        stage_stop_note(conn, agent, interrupted=fact, lost=lost)
+    else:
+        stage_stop_note(
+            conn,
+            agent,
+            interrupted=None,
+            lost=lost,
+            key=f"host-turn-stopped:{fact.receipt.inbox_operation_id}",
+        )
 
 
 def meiva_plan(reply_text: str | None, usage: Sequence[HostUsageRow]) -> TurnEvidencePlan:
@@ -332,7 +369,9 @@ __all__ = [
     "fallback_observation",
     "meiva_plan",
     "meiva_reply",
+    "stage_delivery_reply_correction",
     "stage_quota_retry",
+    "stage_reply_correction",
     "synthetic_meiva_result",
     "with_times",
 ]

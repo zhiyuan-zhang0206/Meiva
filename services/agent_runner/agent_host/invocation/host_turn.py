@@ -7,13 +7,13 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from sqlite3 import Connection
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 from uuid import UUID
 
 from loguru import logger
 
 from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.lm.harness import HarnessQuotaExhaustedError
 from services.agent_runner.agent_host.invocation.host_local import (
     QUOTA_RETRY_KIND,
@@ -26,9 +26,6 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
     claim_input,
     foreground_claim,
     next_steering_input,
-)
-from services.agent_runner.agent_host.invocation.host_turn_claims import (
-    is_restart_recoverable as _is_restart_recoverable,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     require_claim_receipt as _require_claim_receipt,
@@ -46,10 +43,8 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     ensure_turn_schema,
     finish_steered_group,
     has_turn_schema,
-    latest_completed,
     latest_turn,
     read_turn,
-    reconciled_outcomes,
     record_cancel_request,
     record_directory_activity,
     release_steered_turn,
@@ -76,35 +71,31 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.settlement.commit import finish_turn
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
-from services.agent_runner.agent_host.invocation.settlement.recovery import (
-    ConsumedInputs,
-    interrupted,
-    not_submitted,
-    note_turn_stop,
-    quarantine,
-    release_unconsumed,
-    stage_quota_retry,
-    startup_terminal,
-    unreadable,
-)
-from services.agent_runner.agent_host.invocation.settlement.replay import (
-    HostWorkOutput,
-    Replay,
-    SettledReplayCache,
-    replay_key,
-)
-
-type CompletionProof = Callable[[UUID, HostTurnResult | None, str], HostTurnResult | None]
+from services.agent_runner.agent_host.invocation.settlement.stop_note import stage_stop_note
 
 
-# meiva:note
-# The settled terminal and whether its writer is confirmed isolated, so a steered input that
-# never reached provider context settles interrupted instead of uncertain.
 class _Terminal(NamedTuple):
     record: HostTurnRecord
-    isolated: bool = False
-    retry_quota: bool = False
     submitted: bool = False
+
+
+def _not_submitted(running: HostTurnRecord, error: Exception) -> HostTurnRecord:
+    logger.warning("Turn {} was not submitted: {}", running.inbox_operation_id, error)
+    return replace(
+        running,
+        status=HostTurnStatus.FAILED,
+        failure_reason=HostTurnFailure.NOT_SUBMITTED,
+        failure_detail=str(error) or None,
+    )
+
+
+def _interrupted(running: HostTurnRecord, detail: str | None = None) -> HostTurnRecord:
+    return replace(
+        running,
+        status=HostTurnStatus.FAILED,
+        failure_reason=HostTurnFailure.INTERRUPTED,
+        failure_detail=detail,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,13 +103,6 @@ class HostTurnExecutor:
     writes: HostLocalWrites
     execute: Callable[[HostTurnInput], Awaitable[HostTurnResult]]
     now: Callable[[], datetime]
-    resolve_reply: Callable[[UUID, HostTurnResult], Awaitable[str]] | None = None
-    resolve_work_steps: Callable[[UUID, HostTurnResult, str], HostWorkOutput | None] | None = field(
-        default=None, kw_only=True
-    )
-    resolve_input_timestamp: Callable[[UUID, HostTurnResult, str], str | None] | None = field(
-        default=None, kw_only=True
-    )
     interrupt: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     on_timeline_head: Callable[[UUID], None] | None = field(default=None, kw_only=True)
     observe_activity: Callable[[UUID, HostTurnRecord], None] | None = field(
@@ -126,25 +110,12 @@ class HostTurnExecutor:
     )
     block_new_claims: Callable[[], bool] | None = field(default=None, kw_only=True)
     on_turn_finished: Callable[[], None] | None = field(default=None, kw_only=True)
-    # meiva:note
-    # Writer isolation (five-station decision, Station 2): reap the old provider process group and
-    # revoke its handles before a recovery settles the turn. None means no external writer.
-    isolate_writer: Callable[[UUID], Awaitable[bool]] | None = field(default=None, kw_only=True)
-    isolate_startup_writer: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
-    prove_completion: CompletionProof | None = field(default=None, kw_only=True)
-    # The background work a stop ended under the turn, for the one note its settlement writes.
-    stopped_work: Callable[[UUID], tuple[str, ...]] | None = field(default=None, kw_only=True)
-    consumed_inputs: ConsumedInputs | None = field(default=None, kw_only=True)
     active_handoff: Callable[[UUID], tuple[int | None, bool]] = field(
         default=lambda _: (None, False), kw_only=True
     )
-    quota_retry: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     admit_steering: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     _executions: dict[UUID, TurnExecution[_Terminal]] = field(
         default_factory=dict[UUID, TurnExecution[_Terminal]], init=False, compare=False
-    )
-    _replay_cache: SettledReplayCache = field(
-        default_factory=SettledReplayCache, init=False, compare=False, repr=False
     )
 
     async def run_next(self, agent: UUID, *, wake: Event | None = None) -> HostTurnRecord | None:
@@ -171,7 +142,7 @@ class HostTurnExecutor:
                     raise
                 if not (execution.shutdown_cancelling or execution.cancelling):
                     raise
-                outcome = await self._stopped(agent, running)
+                outcome = _Terminal(_interrupted(running))
             finally:
                 del self._executions[agent]
                 if self.on_turn_finished is not None:
@@ -197,8 +168,6 @@ class HostTurnExecutor:
         execution: TurnExecution[_Terminal],
     ) -> HostTurnRecord:
         agent = turn_input.inbound.receipt.agent
-        if outcome.isolated and not outcome.retry_quota:
-            await release_unconsumed(self.writes, running, turn_input, self.consumed_inputs)
         settled = self._settle(agent, running, outcome, turn_input.steering, execution)
         await self._observe_activity(agent, settled)
         self.notify_timeline(agent)
@@ -226,76 +195,27 @@ class HostTurnExecutor:
             self.on_timeline_head(agent)
 
     async def _execute_claim(self, running: HostTurnRecord, turn_input: HostTurnInput) -> _Terminal:
-        agent = turn_input.inbound.receipt.agent
         try:
             result = await self.execute(turn_input)
             result = HostTurnResult.model_validate(result)
         except HarnessQuotaExhaustedError as error:
-            recovery = await self._recover_unknown(agent, running, turn_input)
-            if recovery.record.status is not HostTurnStatus.FAILED:
-                return recovery
-            terminal = replace(recovery.record, failure_detail=f"Quota exhausted: {error}")
-            retry = error.replayable and self.quota_retry is not None and self.quota_retry(agent)
-            return _Terminal(terminal, isolated=recovery.isolated, retry_quota=retry)
+            return _Terminal(
+                replace(_interrupted(running), failure_detail=f"Quota exhausted: {error}")
+            )
         except HostTurnNotSubmittedError as error:
-            return _Terminal(not_submitted(running, error))
+            return _Terminal(_not_submitted(running, error))
         except (HostAgyStopWithoutProjectionError, HostTurnInterruptedError) as error:
             logger.warning("Host-local turn {}: {}", running.inbox_operation_id, error)
-            return _Terminal(interrupted(running), submitted=True)
+            return _Terminal(_interrupted(running), submitted=True)
         except HostTurnOutcomeUnknownError as error:
             logger.warning("Turn {} outcome is unknown: {}", running.inbox_operation_id, error)
-            return await self._recover_unknown(agent, running, turn_input)
+            return _Terminal(_interrupted(running, str(error) or None))
         except HostTurnContractError as error:
-            # The provider ended the turn and only our reading of it failed: its writer is done.
-            return _Terminal(unreadable(agent, running, str(error)), submitted=True)
+            return _Terminal(_interrupted(running, str(error) or None), submitted=True)
         except Exception as error:
             logger.opt(exception=True).warning("Turn {} failed", running.inbox_operation_id)
-            if not await self._isolate(agent):
-                return _Terminal(
-                    quarantine(agent, running, "provider writer isolation unconfirmed")
-                )
-            return _Terminal(
-                unreadable(agent, running, f"{type(error).__name__}: {error}"), isolated=True
-            )
+            return _Terminal(_interrupted(running, f"{type(error).__name__}: {error}"))
         return _Terminal(replace(running, status=HostTurnStatus.COMPLETED, result=result))
-
-    async def _isolate(self, agent: UUID) -> bool:
-        if self.isolate_writer is None:
-            return True
-        try:
-            return await self.isolate_writer(agent)
-        except (OSError, RuntimeError, ValueError):
-            logger.opt(exception=True).warning("Agent {} writer isolation failed", agent)
-            return False
-
-    async def _stopped(self, agent: UUID, running: HostTurnRecord) -> _Terminal:
-        if await self._isolate(agent):
-            return _Terminal(interrupted(running), isolated=True)
-        return _Terminal(quarantine(agent, running, "provider writer isolation unconfirmed"))
-
-    def _prove(
-        self, agent: UUID, previous: HostTurnResult | None, key: str, prove: CompletionProof | None
-    ) -> HostTurnResult | None:
-        try:
-            return None if prove is None else prove(agent, previous, key)
-        except (OSError, RuntimeError, ValueError) as error:
-            logger.info("Turn {} has no provable result: {}", key, type(error).__name__)
-            return None
-
-    async def _recover_unknown(
-        self, agent: UUID, running: HostTurnRecord, turn_input: HostTurnInput
-    ) -> _Terminal:
-        if not await self._isolate(agent):
-            return _Terminal(quarantine(agent, running, "provider writer isolation unconfirmed"))
-        key, prove = running.inbox_operation_id, self.prove_completion
-        proven = await asyncio.to_thread(self._prove, agent, turn_input.previous, key, prove)
-        if proven is None:
-            return _Terminal(interrupted(running), isolated=True)
-        if turn_input.steering is not None and proven.input_keys:
-            turn_input.steering.results.update(reconciled_outcomes(proven, proven.input_keys))
-        return _Terminal(
-            replace(running, status=HostTurnStatus.COMPLETED, result=proven), isolated=True
-        )
 
     def request_cancel(
         self,
@@ -368,208 +288,6 @@ class HostTurnExecutor:
         self.writes.waker.wake(request.agent)
         return result, stopped
 
-    def recover(self, agent: UUID) -> HostTurnRecord | None:
-        if self.is_drained(agent):
-            return None
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
-            current = latest_turn(conn) if has_turn_schema(conn) else None
-            if current is None or current.status is not HostTurnStatus.RUNNING:
-                return None
-            _require_claim_receipt(conn, agent, current)
-            recovered = finish_steered_group(
-                conn,
-                current,
-                replace(
-                    current,
-                    status=HostTurnStatus.RECONCILIATION_REQUIRED,
-                    failure_reason=HostTurnFailure.DAEMON_RESTART,
-                ),
-                partial(self.finish, agent=agent),
-            )
-        if self.observe_activity is not None:
-            self.observe_activity(agent, recovered)
-        return recovered
-
-    def recover_startup(
-        self, agent: UUID, *, prove_completion: CompletionProof | None = None
-    ) -> HostTurnRecord | None:
-        """Path B on host daemon startup: isolate the old writer, then settle from the record."""
-        isolated = self.isolate_startup_writer is None or self.isolate_startup_writer(agent)
-        proven: HostTurnResult | None = None
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            current = latest_turn(conn) if has_turn_schema(conn) else None
-            if not _is_restart_recoverable(current):
-                return None
-            _require_claim_receipt(conn, agent, current)
-            previous_record = latest_completed(conn)
-            previous = None if previous_record is None else previous_record.result
-        if isolated:
-            prove = prove_completion or self.prove_completion
-            proven = self._prove(agent, previous, current.inbox_operation_id, prove)
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
-            claimed = latest_turn(conn) if has_turn_schema(conn) else None
-            if not _is_restart_recoverable(claimed) or claimed != current:
-                return None
-            _require_claim_receipt(conn, agent, current)
-            terminal = startup_terminal(agent, current, isolated=isolated, proven=proven)
-            settled = finish_steered_group(
-                conn,
-                current,
-                terminal,
-                partial(self.finish, agent=agent),
-                settle_unconfirmed_interrupted=True,
-            )
-        if self.observe_activity is not None:
-            self.observe_activity(agent, settled)
-        return settled
-
-    def is_drained(self, agent: UUID) -> bool:
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            current = latest_turn(conn) if has_turn_schema(conn) else None
-            return current is None or current.status is not HostTurnStatus.RUNNING
-
-    def reconcile(
-        self,
-        agent: UUID,
-        inbox_id: int,
-        *,
-        proven_outcome: HostTurnResult | Literal[HostTurnFailure.NOT_SUBMITTED],
-    ) -> HostTurnRecord:
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            require_managed(conn)
-            if not state.writable:
-                raise NotCurrentHostError(f"agent {agent} is not active on this host; re-route")
-            current = latest_turn(conn) if has_turn_schema(conn) else None
-            if (
-                current is None
-                or current.inbox_id != inbox_id
-                or current.status is not HostTurnStatus.RECONCILIATION_REQUIRED
-            ):
-                raise LookupError("no unresolved host turn matches the inbox cursor")
-            _require_claim_receipt(conn, agent, current)
-            if proven_outcome is HostTurnFailure.NOT_SUBMITTED:
-                terminal = replace(
-                    current, status=HostTurnStatus.FAILED, failure_reason=proven_outcome
-                )
-            else:
-                result = HostTurnResult.model_validate(proven_outcome)
-                terminal = replace(
-                    current, status=HostTurnStatus.COMPLETED, result=result, failure_reason=None
-                )
-            settled = finish_steered_group(
-                conn, current, terminal, partial(self.finish, agent=agent)
-            )
-        self.record_external_settlement(agent, settled)
-        return settled
-
-    def record_external_settlement(self, agent: UUID, settled: HostTurnRecord) -> None:
-        if self.observe_activity is not None:
-            self.observe_activity(agent, settled)
-        self.writes.waker.wake(agent)
-        self.notify_timeline(agent)
-
-    def read(self, agent: UUID, inbox_id: int) -> HostTurnRecord | None:
-        if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:
-            raise ValueError("invalid numeric inbox cursor")
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            record = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
-            if record is not None:
-                _require_claim_receipt(conn, agent, record)
-            return record
-
-    async def read_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
-        turn = self.read(agent, inbox_id)
-        if turn is None:
-            return None
-        key = replay_key(agent, turn)
-        cached = self._replay_cache.get(key).reply
-        reply = cached if cached is not None else await self._reply(agent, turn)
-        if authorize is not None:
-            await asyncio.to_thread(self._recheck_timeline_input, agent, turn, authorize)
-        if cached is None and reply is not None:
-            self._replay_cache.put(key, Replay(reply=reply))
-        return reply
-
-    async def replay_input_timestamp(
-        self, agent: UUID, turn: HostTurnRecord, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
-        resolve, result = self.resolve_input_timestamp, turn.result
-        if resolve is None or result is None:
-            return None
-        key = replay_key(agent, turn)
-        cached = self._replay_cache.get(key).timestamp
-        try:
-            timestamp = (
-                await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
-                if cached is None
-                else cached[0]
-            )
-            if (cached is not None or timestamp is not None) and authorize is not None:
-                await asyncio.to_thread(self._recheck_timeline_input, agent, turn, authorize)
-            if cached is None:
-                self._replay_cache.put(key, Replay(timestamp=(timestamp,)))
-            return timestamp
-        except (LookupError, OSError, RuntimeError, ValueError) as error:
-            logger.debug("Host input timestamp evidence is unavailable: {}", type(error).__name__)
-            return None
-
-    def _recheck_timeline_input(
-        self, agent: UUID, turn: HostTurnRecord, authorize: HostScopeCheck
-    ) -> None:
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            _,
-        ):
-            _require_claim_receipt(conn, agent, turn)
-            if read_turn(conn, turn.inbox_id) != turn:
-                raise HostTurnNotFoundError("user input history no longer has this turn")
-
-    async def replay_timeline_work(
-        self, agent: UUID, turn: HostTurnRecord, *, authorize: HostScopeCheck
-    ) -> HostWorkOutput | None:
-        resolve, result = self.resolve_work_steps, turn.result
-        if resolve is None or result is None:
-            return None
-        key = replay_key(agent, turn)
-        cached = self._replay_cache.get(key).work
-        try:
-            output = (
-                cached
-                if cached is not None
-                else await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
-            )
-        except (LookupError, OSError, RuntimeError, ValueError) as error:
-            logger.debug("Host work evidence is unavailable: {}", type(error).__name__)
-            return None
-        if output is not None:
-            await asyncio.to_thread(self._recheck_timeline_work, agent, turn, authorize)
-            if cached is None:
-                self._replay_cache.put(key, Replay(work=output))
-        return output
-
-    def _recheck_timeline_work(
-        self, agent: UUID, turn: HostTurnRecord, authorize: HostScopeCheck
-    ) -> None:
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            _,
-        ):
-            _require_claim_receipt(conn, agent, turn)
-            if read_turn(conn, turn.inbox_id) != turn:
-                raise HostTurnNotFoundError("work history no longer has this turn")
-
-    async def _reply(
-        self, agent: UUID, record: HostTurnRecord | HostTurnResult | None
-    ) -> str | None:
-        result = record.result if isinstance(record, HostTurnRecord) else record
-        if result is None or result.reply_ref is None:
-            return None
-        if self.resolve_reply is None:
-            raise LookupError("host-local reply resolver is unavailable")
-        return await self.resolve_reply(agent, result)
-
     def _claim_next(self, agent: UUID) -> tuple[HostTurnRecord, HostTurnInput] | None:
         handoff_id, wake = self.active_handoff(agent)
         admit = partial(claim_input, handoff_id=handoff_id, handoff_wake=wake)
@@ -607,12 +325,21 @@ class HostTurnExecutor:
                 terminal,
                 partial(self.finish, agent=agent, submitted=outcome.submitted),
                 None if steering is None else steering.results,
-                settle_unconfirmed_interrupted=outcome.isolated,
             )
-            if outcome.retry_quota:
-                stage_quota_retry(conn, agent, settled)
-            lost = () if self.stopped_work is None else self.stopped_work(agent)
-            note_turn_stop(conn, agent, settled, shutdown=execution.shutdown_cancelling, lost=lost)
+            fact = read_inbound_fact(conn, agent, settled.inbox_id)
+            if fact is not None:
+                if execution.shutdown_cancelling and settled.failure_reason is (
+                    HostTurnFailure.INTERRUPTED
+                ):
+                    stage_stop_note(conn, agent, interrupted=fact, lost=())
+                else:
+                    stage_stop_note(
+                        conn,
+                        agent,
+                        interrupted=None,
+                        lost=(),
+                        key=f"host-turn-stopped:{settled.inbox_operation_id}",
+                    )
             return settled
 
     def _steering(self, agent: UUID, foreground: HostTurnRecord, wake: Event) -> HostChatSteering:

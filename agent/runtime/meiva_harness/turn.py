@@ -5,6 +5,7 @@ from langchain_core.runnables import RunnableConfig
 
 from agent.checkpoint import CHECKPOINT_INTERVAL_KEY
 from agent.runtime.meiva_harness.seal import (
+    MEIVA_HARNESS_SETTLEMENT_MARKER,
     MEIVA_HARNESS_TIMELINE_TURN,
     MEIVA_HARNESS_TIMELINE_TURN_STARTED_AT,
     with_final_checkpoint_writes,
@@ -53,8 +54,15 @@ async def bind_meiva_harness_turn(
     )
 
 
-def meiva_harness_checkpoint_config(config: RunnableConfig) -> RunnableConfig:
-    forced = {**config.get("configurable", {}), CHECKPOINT_INTERVAL_KEY: 1}
+def meiva_harness_checkpoint_config(
+    config: RunnableConfig, *, stall_settlement: bool = False
+) -> RunnableConfig:
+    forced: dict[str, object] = {
+        **config.get("configurable", {}),
+        CHECKPOINT_INTERVAL_KEY: 1,
+    }
+    if stall_settlement:
+        forced[MEIVA_HARNESS_SETTLEMENT_MARKER] = True
     return with_final_checkpoint_writes({**config, "configurable": forced})
 
 

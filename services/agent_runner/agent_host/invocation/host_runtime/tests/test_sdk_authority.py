@@ -120,7 +120,6 @@ async def test_empty_host_turn_scan_leaves_journal_uninitialized(tmp_path: Path)
         pytest.fail("an empty inbox cannot launch work")
 
     turns = HostTurnExecutor(writes, unexpected, lambda: datetime(2026, 12, 13, tzinfo=UTC))
-    assert turns.recover(AGENT) is None
     assert await turns.run_next(AGENT) is None
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
         assert (
@@ -232,7 +231,14 @@ def _sdk_test_bridge(
     births: ManagedBirthService | None = None,
 ) -> HostExternalMcpBridge:
     now = datetime(2026, 12, 13, tzinfo=UTC)
-    projection = ProjectionReader(writes, live_reply=turns.read_reply, now=lambda: now)
+
+    async def live_reply(
+        agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        del agent, inbox_id, authorize
+        return None
+
+    projection = ProjectionReader(writes, live_reply=live_reply, now=lambda: now)
     agent_calls = AgentPeerCalls(
         writes,
         turns,

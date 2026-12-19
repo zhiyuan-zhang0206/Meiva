@@ -13,6 +13,7 @@ from base.native_process.runtime_incarnation import (
 
 MEIVA_HARNESS_TIMELINE_TURN = "__meiva_harness_timeline_turn"
 MEIVA_HARNESS_TIMELINE_TURN_STARTED_AT = "__meiva_harness_timeline_turn_started_at"
+MEIVA_HARNESS_SETTLEMENT_MARKER = "__meiva_harness_stall_settlement"
 _FINAL_WRITES = "__meiva_harness_final_writes"
 
 

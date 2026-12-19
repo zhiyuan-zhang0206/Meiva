@@ -54,11 +54,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnContractError,
     HostTurnNotSubmittedError,
     HostTurnOutcomeUnknownError,
-    HostTurnResult,
     ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
     TurnObservation,
+    result_turn_key,
 )
 from services.agent_runner.agent_host.invocation.provider.context_window import ContextUsageStore
 from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
@@ -81,10 +81,9 @@ from services.meiva_harness.record import (
     HARNESS_DB_FILENAME,
     CheckpointReference,
     consumed_input_keys,
-    consumed_inputs_for_checkpoint,
-    find_final_checkpoint_for_key,
     read_harness_result,
     read_harness_turn_messages,
+    recover_final_checkpoint_for_key,
 )
 
 _SQLITE_TIMEOUT_S = 5.0
@@ -233,14 +232,6 @@ class MeivaHarnessDriver:
             raise ValueError("Meiva Harness checkpoint has no published reply")
         return reply
 
-    def read_reply_text(
-        self, agent: UUID, result: ProjectedTurnResult, inbox_id: int
-    ) -> str | None:
-        try:
-            return self.read_reply(agent, result, inbox_id)
-        except (OSError, SQLiteError, ValueError):
-            return None
-
     def read_turn_messages(
         self, agent: UUID, result: ProjectedTurnResult, inbox_id: int
     ) -> list[BaseMessage]:
@@ -261,53 +252,48 @@ class MeivaHarnessDriver:
         except (OSError, SQLiteError, ValueError):
             return []
 
-    def prove_completion(
-        self, agent: UUID, _previous: HostTurnResult | None, input_key: str
-    ) -> HostTurnResult | None:
+    def startup_observations(self, agent: UUID, keys: Sequence[str]) -> tuple[TurnObservation, ...]:
         config = self._configs(agent)
-        if config is None:
-            return None
+        if config is None or not keys:
+            return ()
         database = self._database(agent)
         if not database.is_file():
-            return None
+            return ()
+        observations: dict[str, TurnObservation] = {}
         try:
             with read_transaction(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
-                found = find_final_checkpoint_for_key(
-                    conn, session_id=str(config.thread_id), input_key=input_key
-                )
-                if found is None:
-                    return None
-                reference, turn = found
-                checked, _ = read_harness_result(
-                    conn,
-                    session_id=str(config.thread_id),
-                    provider_turn_id=str(turn),
-                    evidence_ref=reference.model_dump_json(),
-                )
-                consumed = consumed_inputs_for_checkpoint(conn, checked)
-                if not consumed:
-                    return None
-                keys = tuple(key for key, _inbox in consumed)
-                ref = CheckpointReference(
-                    checkpoint_id=reference.checkpoint_id,
-                    inbox_id=consumed[-1][1],
-                ).model_dump_json()
-                _, reply = read_harness_result(
-                    conn,
-                    session_id=str(config.thread_id),
-                    provider_turn_id=str(turn),
-                    evidence_ref=ref,
-                )
+                for input_key in keys:
+                    found = recover_final_checkpoint_for_key(
+                        conn,
+                        session_id=str(config.thread_id),
+                        input_key=input_key,
+                    )
+                    if found is None:
+                        continue
+                    reference, turn, consumed, interrupted = found
+                    result = ProjectedTurnResult(
+                        harness="meiva",
+                        session_id=str(config.thread_id),
+                        provider_turn_id=str(turn),
+                        checkpoint_id=reference.checkpoint_id,
+                    )
+                    if result_turn_key(result) in observations:
+                        continue
+                    status = (
+                        ProjectedTurnStatus.INTERRUPTED
+                        if interrupted
+                        else ProjectedTurnStatus.COMPLETED
+                    )
+                    observations[result_turn_key(result)] = TurnObservation(
+                        result,
+                        status,
+                        consumed,
+                        "input",
+                        failure_reason=(ProjectedTurnFailure.INTERRUPTED if interrupted else None),
+                    )
         except (OSError, SQLiteError, ValueError):
-            return None
-        return HostTurnResult(
-            harness="meiva",
-            session_id=str(config.thread_id),
-            provider_turn_id=str(turn),
-            evidence_ref=ref,
-            reply_ref=ref if reply is not None else None,
-            input_keys=keys,
-        )
+            return ()
+        return tuple(observations.values())
 
     async def run_turn(
         self,

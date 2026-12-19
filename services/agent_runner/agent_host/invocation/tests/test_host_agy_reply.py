@@ -1,8 +1,6 @@
 import asyncio
 import json
-import sqlite3
 import sys
-from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -13,7 +11,7 @@ from uuid import UUID, uuid5
 
 import pytest
 
-from base.agents.inbox.host_write import InboundRequest, NotHomeError, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 from base.agents.runtime_events.host_provider_writer import (
@@ -25,9 +23,8 @@ from base.clock import Clock
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.cluster.authority.tests.hosting_fixture import record_host, record_local
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.boundary.untyped import object_of
-from services.agent_runner.agent_host.invocation.external.host_agy_writer import HostAgyWriter
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
     HostHarnessProofs,
@@ -42,7 +39,6 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
 )
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import (
-    HARNESS_HANDOFF_KIND,
     ExternalHarnessHandoff,
     HostLocalNode,
     HostLocalWrites,
@@ -60,7 +56,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
-    HostTurnInput,
     HostTurnNotSubmittedError,
     HostTurnResult,
     HostTurnStatus,
@@ -575,121 +570,6 @@ async def _assert_reopened_session(
     )
     assert resolved.input_timestamp == "2026-12-12T00:00:00Z"
     assert codex_proofs.read_input_timestamp(AGENT, previous, "unbound") is None
-
-
-async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_turn(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path.resolve()
-    writes, config = _configured(home)
-    first_req = InboundRequest(
-        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("crashed"), "chat", "first"
-    )
-    second_req = InboundRequest(
-        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("follow-up"), "chat", "next"
-    )
-    first = writes.accept(first_req).receipt
-    _ = writes.accept(second_req).receipt
-
-    handoff = writes.accept(
-        InboundRequest(
-            AGENT,
-            OriginPrincipal("system"),
-            OperationKey("switch"),
-            HARNESS_HANDOFF_KIND,
-            "An Antigravity handoff letter",
-        )
-    ).receipt.inbox_id
-
-    async def crash_mid_turn(turn: HostTurnInput) -> HostTurnResult:
-        assert turn.handoff is not None and turn.handoff.receipt.inbox_id == handoff
-        HostAgyWriter(writes, system_clock().now).reserve(
-            AGENT, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
-        )
-        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            assert provider_writer_pending(conn)
-            assert holds_provider_writer(
-                conn, writer=uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
-            )
-        raise asyncio.CancelledError
-
-    crashed_turns = HostTurnExecutor(
-        writes, crash_mid_turn, system_clock().now, active_handoff=lambda _: (handoff, False)
-    )
-    with pytest.raises(asyncio.CancelledError):
-        _ = await crashed_turns.run_next(AGENT)
-
-    # Simulate daemon restart: turns.recover marks RUNNING -> RECONCILIATION_REQUIRED,
-    # and recover_startup retires the dead-process writable host_provider_writer.
-    _ = (home / "reply-blocks.json").write_text(
-        json.dumps([f"{HIDE_FROM_USER}\nprivate", f"{DISPLAY_TO_USER}\nreply 1: next"])
-    )
-    restarted = HostHarnessAdapter(
-        {AGENT: config},
-        writes,
-        clock=system_clock(),
-    )
-    proofs = HostHarnessProofs({AGENT: config}, writes, clock=system_clock())
-    executor = HostTurnExecutor(
-        writes,
-        crashed_turns.execute,
-        system_clock().now,
-        proofs.read_reply,
-        active_handoff=lambda _: (handoff, False),
-    )
-    recovered = executor.recover(AGENT)
-    assert recovered is not None and recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
-    assert recovered.failure_reason is HostTurnFailure.DAEMON_RESTART
-    assert restarted.recover_startup(AGENT) is True
-    assert restarted.recover_startup(AGENT) is False
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert not provider_writer_pending(conn)
-
-    # Unstick the Antigravity turn cleanly, then verify the queued turn admits without ProviderWriterOccupiedError.
-    settled, session_id = await restarted.reconcile_agy_turn(
-        AGENT,
-        first.inbox_id,
-        user=f"user:{CLUSTER}",
-        decided_at=datetime(2026, 12, 16, tzinfo=UTC),
-    )
-    assert settled.status is HostTurnStatus.FAILED
-    assert settled.failure_reason is HostTurnFailure.INTERRUPTED
-    assert session_id == "unconfirmed"
-    executor.record_external_settlement(AGENT, settled)
-
-    def active_handoff(_agent: UUID) -> tuple[int | None, bool]:
-        return handoff, False
-
-    run = DeliveryRun(
-        writes,
-        system_clock(),
-        restarted,
-        config,
-        active_handoff=active_handoff,
-    )
-    async with restarted.resident_scope():
-        admitted = await run.run_next(AGENT)
-    assert admitted is not None and admitted.inbox_id == 2
-    assert admitted.status is HostTurnStatus.COMPLETED
-    assert admitted.result is not None
-    assert await run.read_reply(AGENT, admitted) == "reply 1: next"
-
-
-def test_startup_recovery_leaves_a_moved_agent_writer_fence_alone(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
-    writes, config = _configured(home)
-    HostAgyWriter(writes, system_clock().now).reserve(AGENT, uuid5(AGENT, "before-handoff"))
-    record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
-    restarted = HostHarnessAdapter(
-        {AGENT: config},
-        writes,
-        clock=system_clock(),
-    )
-    with pytest.raises(NotHomeError):
-        _ = restarted.recover_startup(AGENT)
-    database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
-    with closing(sqlite3.connect(database)) as conn:
-        assert provider_writer_pending(conn)
 
 
 async def test_an_idle_antigravity_process_closes_after_its_ttl_and_releases_its_writer(

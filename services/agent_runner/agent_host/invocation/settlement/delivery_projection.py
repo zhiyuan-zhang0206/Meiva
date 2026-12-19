@@ -141,41 +141,6 @@ def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[tup
     return tuple((inbox_id, by_id[inbox_id]) for inbox_id in ids if inbox_id in by_id)
 
 
-def latest_projected_turn(conn: Connection) -> ProjectedTurn | None:
-    """The latest completed projected turn, skipping failed or interrupted attempts."""
-    if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_projected_turn_inputs'"
-        ).fetchone()
-        is None
-    ):
-        return None
-    row = object_of(
-        conn.execute(
-            """
-            SELECT t.turn_key
-            FROM host_projected_turns AS t
-            JOIN host_projected_turn_inputs AS i ON i.turn_key = t.turn_key
-            WHERE t.status = 'completed'
-            GROUP BY t.turn_key
-            ORDER BY MAX(i.inbox_id) DESC
-            LIMIT 1
-            """
-        ).fetchone
-    )
-    match row:
-        case (str() as turn_key,):
-            from services.agent_runner.agent_host.invocation.settlement.projection_store import (
-                read_projected_turn,
-            )
-
-            return read_projected_turn(conn, turn_key)
-        case None:
-            return None
-        case _:
-            raise ValueError("Malformed projected turn row")
-
-
 def _proof_result(
     harness: RecordHarness | Literal["meiva"],
     session_id: str,
@@ -499,7 +464,6 @@ __all__ = [
     "TurnEvidencePlan",
     "expand_members",
     "inbox_operations",
-    "latest_projected_turn",
     "plan_turn_evidence",
     "record_keys",
     "resolve_members",

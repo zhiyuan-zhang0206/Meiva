@@ -269,13 +269,17 @@ def stop_seal_interrupted(seal: CheckpointSeal) -> bool:
 
 
 def validate_final_seal(
-    seal: CheckpointSeal, *, inbox_id: int, turn: int | None = None
+    seal: CheckpointSeal,
+    *,
+    inbox_id: int,
+    turn: int | None = None,
+    allow_stopped: bool = False,
 ) -> CheckpointSeal:
     """Validate one final checkpoint seal as a completed turn proof.
 
     The shared check for ``read_harness_result``/``_verify_harness_result`` and
     ``find_final_checkpoint_for_key``: a final interrupted or stalled seal is a
-    stopped turn, never a completed one.
+    stopped turn, never a completed one unless the caller explicitly recovers it.
     """
     if not seal.final:
         raise ValueError("Meiva Harness reply checkpoint is not final")
@@ -286,7 +290,7 @@ def validate_final_seal(
         for verdict in seal.verdicts
     ):
         raise ValueError("Meiva Harness reply checkpoint does not settle the accepted chat")
-    if stop_seal_interrupted(seal):
+    if not allow_stopped and stop_seal_interrupted(seal):
         raise ValueError("Meiva Harness reply checkpoint records an interrupted or stalled turn")
     return seal
 
@@ -295,7 +299,10 @@ def consumed_inputs_for_checkpoint(
     conn: Connection, checkpoint: CheckpointTuple
 ) -> tuple[tuple[str, int], ...]:
     """Every consumed ``(input_key, inbox_id)`` in a final checkpoint seal, in seal order."""
-    seal = _seal_from_checkpoint(checkpoint)
+    return _consumed_entries(conn, _seal_from_checkpoint(checkpoint))
+
+
+def _consumed_entries(conn: Connection, seal: CheckpointSeal) -> tuple[tuple[str, int], ...]:
     inbox_ids = sorted(
         {
             verdict.attempt.row_id
@@ -334,6 +341,56 @@ def consumed_inputs_for_checkpoint(
             entries.append((key, inbox_id))
             seen.add(key)
     return tuple(entries)
+
+
+def recover_final_checkpoint_for_key(
+    conn: Connection, *, session_id: str, input_key: str
+) -> tuple[CheckpointReference, int, tuple[str, ...], bool] | None:
+    """A final checkpoint consuming ``input_key``, including an interrupted or stalled seal."""
+    wanted_uuid = input_uuid(input_key)
+    consumed = object_of(
+        conn.execute(
+            "SELECT inbox_id FROM consumed_inputs WHERE input_uuid = ? AND input_key = ?",
+            (wanted_uuid, input_key),
+        ).fetchone
+    )
+    if consumed is None:
+        return None
+    match consumed:
+        case (int() as inbox_id,):
+            pass
+        case _:
+            raise ValueError("invalid consumed input row")
+    rows = object_sequence(
+        conn.execute(
+            "SELECT checkpoint_id, metadata FROM meiva_harness_checkpoints "
+            "WHERE thread_id = ? AND checkpoint_ns = '' ORDER BY checkpoint_id DESC",
+            (session_id,),
+        ).fetchall()
+    )
+    for row in rows:
+        match row:
+            case (str() as checkpoint_id, str() as metadata):
+                pass
+            case _:
+                raise ValueError("invalid harness checkpoint row")
+        seal = _seal(metadata)
+        if seal is None or not seal.final:
+            continue
+        if not any(
+            verdict.attempt.row_id == inbox_id and verdict.disposition is RowDisposition.CONSUME
+            for verdict in seal.verdicts
+        ):
+            continue
+        _ = validate_final_seal(seal, inbox_id=inbox_id, turn=seal.turn, allow_stopped=True)
+        entries = _consumed_entries(conn, seal)
+        return (
+            CheckpointReference(checkpoint_id=checkpoint_id, inbox_id=inbox_id),
+            seal.turn,
+            tuple(key for key, _inbox in entries),
+            stop_seal_interrupted(seal),
+        )
+    return None
 
 
 def _seal_from_checkpoint(checkpoint: CheckpointTuple) -> CheckpointSeal:
@@ -412,6 +469,7 @@ __all__ = [
     "read_harness_result",
     "read_harness_turn_messages",
     "record_consumed_inputs",
+    "recover_final_checkpoint_for_key",
     "stop_seal_interrupted",
     "validate_final_seal",
 ]

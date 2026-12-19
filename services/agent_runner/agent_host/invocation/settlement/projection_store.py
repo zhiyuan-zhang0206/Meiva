@@ -2,8 +2,8 @@
 
 One row per closed input-bearing turn in `agent.db`, keyed by record identity, plus input
 attribution, work steps and projection gaps. An interrupted row is provisional: when the record
-later closes its turn, the row is replaced in place. The store is rebuilt from the record; it never
-switches the current `host_turns` readers or writers. Reply publications go through
+later closes its turn, the row is replaced in place. The store is rebuilt from the record; resume,
+runtime switch and handoff verification read it. Reply publications go through
 `append_publication_reference`, the stored timeline sequence hook.
 """
 
@@ -488,6 +488,58 @@ def read_projected_turns_for_inboxes(
         if turn is not None:
             turns[inbox_id] = turn
     return turns
+
+
+def latest_projected_turn(conn: Connection, *, harness: str | None = None) -> ProjectedTurn | None:
+    """The latest completed projected turn, skipping failed or interrupted attempts."""
+    if not has_projection_schema(conn):
+        return None
+    match object_of(
+        conn.execute(
+            """
+            SELECT t.turn_key
+            FROM host_projected_turns AS t
+            JOIN host_projected_turn_inputs AS i ON i.turn_key = t.turn_key
+            WHERE t.status = 'completed'
+              AND (? IS NULL OR json_extract(t.result_json, '$.harness') = ?)
+            GROUP BY t.turn_key
+            ORDER BY MAX(i.inbox_id) DESC
+            LIMIT 1
+            """,
+            (harness, harness),
+        ).fetchone
+    ):
+        case (str() as turn_key,):
+            return read_projected_turn(conn, turn_key)
+        case None:
+            return None
+        case _:
+            raise ValueError("Malformed projected turn row")
+
+
+def read_projected_sessions(conn: Connection, harness: ProjectedHarness) -> tuple[str, ...]:
+    """The session ids present in the projected-turn cache for one harness."""
+    if not _table_exists(conn, "host_projected_turns"):
+        return ()
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT DISTINCT json_extract(result_json, '$.session_id')
+            FROM host_projected_turns
+            WHERE json_extract(result_json, '$.harness') = ?
+            ORDER BY 1
+            """,
+            (harness,),
+        ).fetchall()
+    )
+    sessions: list[str] = []
+    for row in rows:
+        match row:
+            case (str() as session_id,):
+                sessions.append(session_id)
+            case _:
+                raise ValueError("Malformed projected session row")
+    return tuple(sessions)
 
 
 def read_projected_turn_inputs(conn: Connection, turn_key: str) -> tuple[int, ...]:

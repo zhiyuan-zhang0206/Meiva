@@ -439,7 +439,6 @@ async def _start_peer_node(
         writes,
         execute_override or default_execute,
         lambda: now_box[0],
-        resolve_reply=resolve,
     )
     aliases = (
         LegacyAgentAliases({CROSS_PARENT_ALIAS: AGENT}, {AGENT: CROSS_PARENT_ALIAS})

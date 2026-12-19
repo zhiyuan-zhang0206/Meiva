@@ -403,7 +403,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             mint_span_id=lambda: str(fresh_agent(process.clock)),
             system_timezone=process.system_timezone,
         )
-        delivery_service, provider_roster, quiesce = host_delivery(
+        delivery_service, provider_roster, quiesce, recover_startup = host_delivery(
             writes, process, home, active - client_owned, harness, sdk, watch, usage
         )
         harness.cli_turn_observers.append(_cli_turn_observer(usage, watch))
@@ -416,7 +416,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             }
         )
         for agent in active - client_owned:
-            _ = await asyncio.to_thread(harness.isolate_startup_writer, agent)
+            await recover_startup(agent)
         await _run_live_services(
             home,
             process,

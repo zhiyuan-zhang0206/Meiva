@@ -84,7 +84,6 @@ class BirthWorkers:
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent)
         self.harness.register_birth(entry, settings)
-        _ = await asyncio.to_thread(self.harness.recover_startup, entry.agent)
         self.roster[entry.agent] = entry.harness
         self.births[entry.agent] = facts
         worker = managed_worker(facts, settings.model)

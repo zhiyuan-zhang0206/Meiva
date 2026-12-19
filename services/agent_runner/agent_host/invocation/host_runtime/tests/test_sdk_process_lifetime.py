@@ -279,10 +279,7 @@ async def _settled_turn(
             reply_ref="reply:fixture",
         )
 
-    async def resolve(_agent: UUID, _result: HostTurnResult) -> str:
-        return "settled"
-
-    executor = HostTurnExecutor(writes, execute, lambda: _NOW, resolve_reply=resolve)
+    executor = HostTurnExecutor(writes, execute, lambda: _NOW)
     record = await executor.run_next(AGENT)
     assert record is not None and record.status is HostTurnStatus.COMPLETED
     return registration

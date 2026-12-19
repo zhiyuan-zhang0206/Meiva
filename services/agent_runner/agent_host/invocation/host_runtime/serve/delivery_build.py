@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
@@ -13,6 +13,10 @@ from base.agents.history.timeline_item import TimelineItem
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.lm.harness.session import BackgroundItem
+from services.agent_runner.agent_host.invocation.external.host_projection import (
+    ExternalRecordSource,
+    startup_external_scan,
+)
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     LiveReplyReader,
 )
@@ -50,6 +54,8 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
     ProjectedTurnResult,
+    ProjectionGap,
+    TurnObservation,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
@@ -57,6 +63,7 @@ from services.meiva_harness.record import CheckpointReference
 
 from .delivery import DeliveryService
 from .host_process import HostProcess
+from .startup import recover_startup
 
 
 @dataclass(slots=True)
@@ -99,6 +106,48 @@ class HostDrivers:
 
     async def quiesce(self, agent: UUID) -> None:
         await self.harness.quiesce_frozen(agent)
+
+    def startup_observations(
+        self, agent: UUID, keys: tuple[str, ...]
+    ) -> tuple[tuple[TurnObservation, ...], tuple[ProjectionGap, ...]]:
+        active = self.harness.active_harness(agent)
+        if active is not None and is_built_in(active):
+            return tuple(self.meiva.startup_observations(agent, keys)), ()
+        profile = self.harness.settings.get(agent)
+        if profile is None:
+            return (), ()
+        sources: list[ExternalRecordSource] = []
+        current_home = profile.record_provider_home(profile.harness.value)
+        if current_home is not None:
+            match profile.harness.value:
+                case "claude_code" | "codex" | "antigravity" as harness_name:
+                    sources.append(
+                        ExternalRecordSource(harness_name, current_home, profile.workspace)
+                    )
+                case other:
+                    raise ValueError(f"Unsupported external record harness: {other!r}")
+        handoff = profile.external_handoff
+        if (
+            handoff is not None
+            and handoff.from_provider_home is not None
+            and handoff.from_harness != profile.harness.value
+        ):
+            sources.append(
+                ExternalRecordSource(
+                    handoff.from_harness,
+                    handoff.from_provider_home,
+                    profile.workspace,
+                )
+            )
+        observations: list[TurnObservation] = []
+        gaps: list[ProjectionGap] = []
+        now = self.harness.clock.now()
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            for source in sources:
+                scan = startup_external_scan(conn, source, now=now)
+                observations.extend(scan.turns)
+                gaps.extend(scan.gaps)
+        return tuple(observations), tuple(gaps)
 
 
 def _draft_for(
@@ -170,7 +219,7 @@ def host_delivery(
     sdk: HostSDKServer | None,
     watch: LiveChatWatch | None,
     usage: HostUsageServices,
-) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate]:
+) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate, Callable[[UUID], Awaitable[None]]]:
     del home
     configured = {
         agent: config for agent, config in process.meiva_harness.items() if agent in active
@@ -297,4 +346,15 @@ def host_delivery(
     }
     for agent in active - provider_roster.keys():
         provider_roster[agent] = DEFAULT_HARNESS
-    return service, provider_roster, quiesce
+
+    async def startup(agent: UUID) -> None:
+        await recover_startup(
+            writes,
+            process.clock,
+            profiles,
+            usage.usage_ledger.prices,
+            drivers.startup_observations,
+            agent,
+        )
+
+    return service, provider_roster, quiesce, startup

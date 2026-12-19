@@ -347,9 +347,6 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
             reply_ref="reply:" + text,
         )
 
-    async def resolve(_agent: UUID, result: HostTurnResult) -> str:
-        return "verified " + result.provider_turn_id
-
     class _Evidence:
         def read_reply(self, query: ProjectedTurnQuery) -> str | None:
             turn = query.turn  # type: ignore[attr-defined]
@@ -364,7 +361,7 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
         def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
             return None
 
-    turns = HostTurnExecutor(host, execute, _now, resolve_reply=resolve)
+    turns = HostTurnExecutor(host, execute, _now)
     ingress_projection = ProjectionReader(
         ingress, evidence=lambda _agent, _conn: _Evidence(), now=_now
     )

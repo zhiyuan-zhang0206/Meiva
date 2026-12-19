@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
@@ -35,8 +36,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     inbound_source,
 )
-from services.agent_runner.agent_host.invocation.host_turn_claims import claim_input
-from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnStatus,
@@ -63,12 +62,8 @@ class _HandoffPayload(TypedDict):
 _PAYLOAD = TypeAdapter(_HandoffPayload)
 
 
-def _pending_inbox_count(conn: Connection) -> int:
+def _pending_inbox_count(conn: Connection, running: frozenset[int] = frozenset()) -> int:
     excluded: list[str] = []
-    if has_turn_schema(conn):
-        excluded.append(
-            "NOT EXISTS (SELECT 1 FROM host_turns AS turns WHERE turns.inbox_id = host_inbox.id)"
-        )
     if has_projection_schema(conn):
         excluded.append(
             "NOT EXISTS ("
@@ -76,10 +71,14 @@ def _pending_inbox_count(conn: Connection) -> int:
             "WHERE inputs.inbox_id = host_inbox.id"
             ")"
         )
+    if running:
+        excluded.append("host_inbox.id NOT IN (SELECT value FROM json_each(?))")
     where = " AND ".join(("kind IN ('chat', 'message')", *excluded))
+    values: tuple[object, ...] = (json.dumps(sorted(running)),) if running else ()
     match object_of(
         conn.execute(
-            f"SELECT count(*) FROM host_inbox WHERE {where}"  # noqa: S608
+            f"SELECT count(*) FROM host_inbox WHERE {where}",  # noqa: S608
+            values,
         ).fetchone
     ):
         case (int() as count,):
@@ -91,9 +90,12 @@ def _pending_inbox_count(conn: Connection) -> int:
 def _handoff_facts(
     reader: ProjectionReader, agent: UUID, transition: QuotaTransition, letter: str | None
 ) -> HandoffFacts:
+    running: frozenset[int] = (
+        frozenset() if reader.running_inboxes is None else reader.running_inboxes(agent)
+    )
     with reader.writes.local_turn_transaction(agent, write=False) as (conn, _):
         steps = read_agent_steps(conn)
-        pending = _pending_inbox_count(conn)
+        pending = _pending_inbox_count(conn, running)
     return HandoffFacts(
         transition.from_harness,
         transition.to_harness,
@@ -199,7 +201,7 @@ def switch_handoff(
         )
     if transition.wake:
         with writes.local_turn_transaction(agent, write=False) as (conn, _):
-            transition = transition.model_copy(update={"wake": claim_input(conn, agent) is None})
+            transition = transition.model_copy(update={"wake": _pending_inbox_count(conn) == 0})
     return pin.model_copy(update={"quota_transition": transition})
 
 

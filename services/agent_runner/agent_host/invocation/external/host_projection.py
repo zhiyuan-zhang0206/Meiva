@@ -8,6 +8,7 @@ record context, resolving work and timestamps per turn from its primary input.
 
 from __future__ import annotations
 
+import json
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -16,10 +17,13 @@ from pathlib import Path
 from sqlite3 import Connection
 from threading import Lock
 from typing import Literal
+from uuid import UUID
 
 from base.agents.history.runtime_locators import RecordHarness
 from base.agents.history.timeline_item import TimelineItem
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.host_local import (
     public_reply,
     public_reply_blocks,
@@ -72,13 +76,17 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_store impor
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     persist_record_scan,
     read_inbox_operation_ids,
+    read_projected_sessions,
 )
 
 __all__ = [
     "ExternalRecordReader",
     "ExternalRecordSource",
+    "discover_external_sessions",
     "follow_external_record",
     "scan_external_record",
+    "startup_external_scan",
+    "verify_external_turn",
 ]
 
 type ExternalHarness = RecordHarness
@@ -278,6 +286,147 @@ def follow_external_record(
         session=(source.harness, session_id),
         now=now,
     )
+
+
+def _record_keys(conn: Connection) -> tuple[tuple[str, ...], dict[str, int]]:
+    operations = read_inbox_operation_ids(conn)
+    batches = read_delivery_batches(conn)
+    keys = tuple(dict.fromkeys((*operations, *batches)))
+    known = {**operations, **{key: members[0] for key, members in batches.items() if members}}
+    return keys, known
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        return str(UUID(value)) == value
+    except ValueError:
+        return False
+
+
+def _codex_session_cwd(path: Path) -> str | None:
+    try:
+        with path.open("rb") as stream:
+            line = stream.readline(256 * 1024)
+        row = object_of(json.loads, line)
+    except (OSError, ValueError):
+        return None
+    if not is_object_dict(row) or row.get("type") != "session_meta":
+        return None
+    payload = row.get("payload")
+    if not is_object_dict(payload):
+        return None
+    cwd = payload.get("cwd")
+    return cwd if isinstance(cwd, str) else None
+
+
+def _claude_record_sessions(source: ExternalRecordSource) -> set[str]:
+    if source.workspace is None:
+        return set()
+    directory = project_record_path(source.provider_home, source.workspace, "_").parent
+    if not directory.is_dir():
+        return set()
+    return {path.stem for path in directory.glob("*.jsonl") if _is_uuid(path.stem)}
+
+
+def _codex_record_sessions(source: ExternalRecordSource) -> set[str]:
+    root = source.provider_home / "sessions"
+    if not root.is_dir():
+        return set()
+    workspace = None if source.workspace is None else str(source.workspace)
+    sessions: set[str] = set()
+    for path in root.glob("*/*/*/rollout-*.jsonl"):
+        session_id = path.stem[-36:]
+        if not _is_uuid(session_id):
+            continue
+        cwd = _codex_session_cwd(path)
+        if workspace is not None and cwd is not None and cwd != workspace:
+            continue
+        sessions.add(session_id)
+    return sessions
+
+
+def _agy_record_sessions(source: ExternalRecordSource, keys: Sequence[str]) -> set[str]:
+    root = source.provider_home / ".gemini" / "antigravity-cli" / "brain"
+    wanted = tuple(key for key in keys if key)
+    if not root.is_dir() or not wanted:
+        return set()
+    sessions: set[str] = set()
+    for directory in root.iterdir():
+        if not directory.is_dir() or not _is_uuid(directory.name):
+            continue
+        ledger = directory / ".system_generated" / "logs" / "meiva-inputs.jsonl"
+        try:
+            text = ledger.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if any(key in text for key in wanted):
+            sessions.add(directory.name)
+    return sessions
+
+
+def discover_external_sessions(
+    source: ExternalRecordSource, *, keys: Sequence[str]
+) -> tuple[str, ...]:
+    """Sessions present in the provider record home that belong to this Agent's workspace."""
+    if source.harness == "claude_code":
+        sessions = _claude_record_sessions(source)
+    elif source.harness == "codex":
+        sessions = _codex_record_sessions(source)
+    else:
+        sessions = _agy_record_sessions(source, keys)
+    return tuple(sorted(sessions))
+
+
+def startup_external_scan(
+    conn: Connection,
+    source: ExternalRecordSource,
+    *,
+    now: datetime,
+) -> RecordScan:
+    """Scan the closed turns of the Agent's record sessions at host startup."""
+    keys, _known = _record_keys(conn)
+    sessions = tuple(
+        dict.fromkeys(
+            (
+                *read_projected_sessions(conn, source.harness),
+                *discover_external_sessions(source, keys=keys),
+            )
+        )
+    )
+    wanted = set(keys)
+    turns: list[TurnObservation] = []
+    gaps: list[ProjectionGap] = []
+    seen: set[str] = set()
+    for session_id in sessions:
+        scan = scan_external_record(source, session_id, keys, now=now, writer_alive=True)
+        gaps.extend(scan.gaps)
+        for observation in scan.turns:
+            if observation.turn_key in seen:
+                continue
+            if not (wanted & set(observation.input_keys)):
+                continue
+            seen.add(observation.turn_key)
+            turns.append(observation)
+    return RecordScan(tuple(turns), tuple(gaps))
+
+
+def verify_external_turn(
+    conn: Connection,
+    source: ExternalRecordSource,
+    *,
+    session_id: str,
+    turn_key: str,
+    now: datetime,
+) -> None:
+    """Verify that the provider record still holds the projected completed turn."""
+    keys, _known = _record_keys(conn)
+    scan = scan_external_record(source, session_id, keys, now=now, writer_alive=True)
+    if any(
+        observation.turn_key == turn_key and observation.status is ProjectedTurnStatus.COMPLETED
+        for observation in scan.turns
+    ):
+        return
+    raise ValueError("The projected turn is missing from its provider record")
 
 
 class ExternalRecordCache:

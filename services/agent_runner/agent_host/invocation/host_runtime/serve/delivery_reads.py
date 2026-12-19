@@ -35,10 +35,10 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_evidence im
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     TurnEvidencePlan,
-    latest_projected_turn,
     plan_turn_evidence,
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    latest_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
 )

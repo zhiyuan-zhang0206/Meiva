@@ -3,7 +3,6 @@ import os
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, AsyncExitStack, suppress
 from dataclasses import dataclass, replace
-from datetime import datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
@@ -41,23 +40,19 @@ from services.agent_runner.agent_host.invocation.host_local import (
     PreviousTurn,
     QuotaWarningNote,
     SenderLookup,
+    TurnResultLike,
     client_owned_home,
 )
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    has_turn_schema,
-    latest_completed,
-    latest_completed_for_harness,
-    latest_turn,
-)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnRecord,
     HostTurnResult,
-    HostTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.context_window import ContextUsageStore
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    latest_projected_turn,
+)
 
 from ....external.host_projection import ExternalRecordSource
 from ....external.host_projection_reads import (
@@ -177,10 +172,10 @@ class RuntimeStore:
         if not database.is_file():
             return entry
         with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as conn:
-            if client_owned_home(conn) or not has_turn_schema(conn):
+            if client_owned_home(conn):
                 return entry
-            previous = latest_completed(conn)
-        if previous is None or previous.result is None:
+            previous = latest_projected_turn(conn)
+        if previous is None:
             return entry
         handoff = entry.external_handoff
         if is_built_in(previous.result.harness) or (
@@ -189,9 +184,9 @@ class RuntimeStore:
             return entry
         return _entry(self.config, entry, Harness(previous.result.harness))
 
-    def previous_in(self, agent: UUID, harness: Harness) -> HostTurnResult | None:
+    def previous_in(self, agent: UUID, harness: Harness) -> TurnResultLike | None:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            previous = latest_completed_for_harness(conn, harness.value)
+            previous = latest_projected_turn(conn, harness=harness.value)
         return None if previous is None else previous.result
 
     def effective(self, agent: UUID, pin: StoredRuntimePin | None) -> AgentConfig:
@@ -227,12 +222,6 @@ class RuntimeStore:
                 raise NotCurrentHostError("Agent has no writable local placement")
             if client_owned_home(conn):
                 raise RuntimeConflictError("The current session is owned by the attached client")
-            latest = latest_turn(conn) if has_turn_schema(conn) else None
-            if latest is not None and latest.status in (
-                HostTurnStatus.RUNNING,
-                HostTurnStatus.RECONCILIATION_REQUIRED,
-            ):
-                raise RuntimeConflictError("Agent has a running or unresolved turn")
             if check_writer and provider_writer_pending(conn):
                 raise RuntimeConflictError("Agent still has a retained provider writer")
 
@@ -370,7 +359,7 @@ class RuntimeHarnesses:
         revision = self.revisions.get(agent)
         return self.initial if revision is None else revision.adapter
 
-    def _record_profile(self, agent: UUID, harness: str) -> HostHarnessConfig | None:
+    def record_profile(self, agent: UUID, harness: str) -> HostHarnessConfig | None:
         profile = self.settings.get(agent)
         if profile is not None and profile.record_provider_home(harness) is not None:
             return profile
@@ -380,7 +369,7 @@ class RuntimeHarnesses:
         return self.make_settings(_entry(self.store.config, base, Harness(harness)))
 
     def _projection_source(self, agent: UUID, harness: str) -> ExternalRecordSource | None:
-        profile = self._record_profile(agent, harness)
+        profile = self.record_profile(agent, harness)
         return None if profile is None else projection_sources(profile).get(harness)
 
     async def _live_reply(
@@ -425,50 +414,6 @@ class RuntimeHarnesses:
 
     def read_input_timestamp(self, agent: UUID, result: HostTurnResult, key: str) -> str | None:
         return self._proofs(agent, result).read_input_timestamp(agent, result, key)
-
-    def recover_startup(self, agent: UUID) -> bool:
-        return self._adapter(agent).recover_startup(agent)
-
-    async def isolate_writer(self, agent: UUID) -> bool:
-        return await self._adapter(agent).isolate_writer(agent)
-
-    def isolate_startup_writer(self, agent: UUID) -> bool:
-        return self._adapter(agent).isolate_startup_writer(agent)
-
-    async def reconcile_agy_turn(
-        self,
-        agent: UUID,
-        inbox_id: int,
-        *,
-        user: str,
-        decided_at: datetime,
-        session_id: str | None = None,
-        dry_run: bool = False,
-    ) -> tuple[HostTurnRecord, str]:
-        return await self._adapter(agent).reconcile_agy_turn(
-            agent,
-            inbox_id,
-            user=user,
-            decided_at=decided_at,
-            session_id=session_id,
-            dry_run=dry_run,
-        )
-
-    def prove_startup_completion(
-        self, agent: UUID, previous: HostTurnResult | None, input_key: str
-    ) -> HostTurnResult | None:
-        return self._proofs(agent).prove_startup_completion(agent, previous, input_key)
-
-    def prove_reconciliation(
-        self,
-        agent: UUID,
-        session_id: str,
-        provider_turn_id: str | None,
-        input_key: str,
-    ) -> HostTurnResult:
-        return self._proofs(agent).prove_reconciliation(
-            agent, session_id, provider_turn_id, input_key
-        )
 
     def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
         return self._adapter(agent).schedule_work(agent)

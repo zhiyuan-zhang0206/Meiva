@@ -33,7 +33,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
-from services.agent_runner.agent_host.invocation.settlement.recovery import stage_stop_note
+from services.agent_runner.agent_host.invocation.settlement.stop_note import stage_stop_note
 
 from .host_agy_writer import HostAgyWriter
 from .host_record import agy_turn_result

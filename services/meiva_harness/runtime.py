@@ -400,7 +400,9 @@ class HarnessRuntime:
                 (str(self._spec.thread_id), "", ""),
                 "stall had no Meiva Harness turn",
             )
-        config = meiva_harness_checkpoint_config(hooks.configure(self._spec.thread_id, ctx))
+        config = meiva_harness_checkpoint_config(
+            hooks.configure(self._spec.thread_id, ctx), stall_settlement=True
+        )
         _ = await graph.aupdate_state(
             config,
             {

@@ -4,7 +4,6 @@ from asyncio import CancelledError, Event, create_task, sleep, wait_for
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
-from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -13,7 +12,6 @@ import pytest
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     InboundRequest,
-    NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
 )
@@ -23,7 +21,6 @@ from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import TimelineHead
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from base.cluster.authority.tests.hosting_fixture import record_host
 from base.lm.harness.session import BackgroundItem
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
@@ -40,9 +37,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.quiesce import Qui
 from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
-    HostTurnNotFoundError,
 )
 from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
+from services.agent_runner.agent_host.invocation.host_turn_store import read_turn
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
     HostTurnInput,
@@ -81,77 +78,6 @@ def _timeline_entries(
         )
         if isinstance(entry, ProjectedTimelineEntry)
     )
-
-
-async def test_user_cancel_matches_only_the_explicit_claim_and_host(tmp_path: Path) -> None:
-    writes = fixture_host(tmp_path)
-    first, queued = submit_chat(writes, "running"), submit_chat(writes, "queued")
-    launched = Event()
-    clean_exit = Event()
-    attempts: list[int] = []
-
-    isolations: list[UUID] = []
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        attempts.append(turn.inbound.receipt.inbox_id)
-        if turn.inbound.receipt.inbox_id == queued:
-            assert turn.previous is None
-            return fixed_reply("queued")
-        launched.set()
-        try:
-            _ = await Event().wait()
-        except CancelledError:
-            _ = await clean_exit.wait()
-            raise
-        raise AssertionError("test provider unexpectedly completed")
-
-    async def isolate(agent: UUID) -> bool:
-        isolations.append(agent)
-        return True
-
-    turns = HostTurnExecutor(writes, execute, fixed_now, isolate_writer=isolate)
-    processing = create_task(turns.run_next(AGENT))
-    _ = await launched.wait()
-    with pytest.raises(HostTurnNotFoundError):
-        _ = turns.request_cancel(AGENT, queued)
-    request = turns.request_cancel(AGENT, first)
-    assert request.status is HostTurnStatus.RUNNING and request.cancel_requested
-    assert turns.request_cancel(AGENT, first) == request
-    clean_exit.set()
-    settled = await processing
-    assert settled is not None and settled.cancel_requested and isolations == [AGENT]
-    assert settled.status is HostTurnStatus.FAILED
-    assert settled.failure_reason is HostTurnFailure.INTERRUPTED
-    assert turns.request_cancel(AGENT, first) == settled
-    following = await turns.run_next(AGENT)
-    assert following is not None and following.inbox_id == queued
-    assert following.status is HostTurnStatus.COMPLETED and attempts == [first, queued]
-    record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
-    with pytest.raises(NotCurrentHostError):
-        _ = turns.request_cancel(AGENT, first)
-
-
-async def test_user_stop_quarantines_when_the_writer_survives(tmp_path: Path) -> None:
-    writes = fixture_host(tmp_path)
-    first, queued = submit_chat(writes, "running"), submit_chat(writes, "queued")
-    launched = Event()
-
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        launched.set()
-        _ = await Event().wait()
-        raise AssertionError("test provider unexpectedly completed")
-
-    async def survives(_agent: UUID) -> bool:
-        return False
-
-    turns = HostTurnExecutor(writes, execute, fixed_now, isolate_writer=survives)
-    processing = create_task(turns.run_next(AGENT))
-    _ = await launched.wait()
-    _ = turns.request_cancel(AGENT, first)
-    settled = await processing
-    assert settled is not None and settled.status is HostTurnStatus.RECONCILIATION_REQUIRED
-    assert settled.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
-    assert await turns.run_next(AGENT) is None and turns.read(AGENT, queued) is None
 
 
 async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_alone(
@@ -194,108 +120,6 @@ async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_al
     next_completed = await next_turn
     assert next_completed is not None and next_completed.inbox_id == second
     assert next_completed.status is HostTurnStatus.COMPLETED and not next_completed.cancel_requested
-
-
-async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
-    tmp_path: Path,
-) -> None:
-    writes = fixture_host(tmp_path)
-    first, second = submit_chat(writes, "interrupted"), submit_chat(writes, "next")
-    launched, interrupted = Event(), Event()
-
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        launched.set()
-        try:
-            _ = await Event().wait()
-        except CancelledError:
-            interrupted.set()
-            _ = await Event().wait()
-            raise
-        raise AssertionError("test provider unexpectedly completed")
-
-    previous = HostTurnExecutor(writes, execute, fixed_now)
-    processing = create_task(previous.run_next(AGENT))
-    _ = await launched.wait()
-    assert previous.request_cancel(AGENT, first).cancel_requested
-    _ = await interrupted.wait()
-    _ = processing.cancel()
-    with pytest.raises(CancelledError):
-        _ = await processing
-
-    cold = HostTurnExecutor(writes, execute, fixed_now)
-    recovered = cold.recover(AGENT)
-    assert recovered is not None and recovered.cancel_requested
-    assert recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
-    assert recovered.failure_reason is HostTurnFailure.DAEMON_RESTART
-    assert cold.request_cancel(AGENT, first) == recovered
-    assert cold.read(AGENT, second) is None
-    assert await cold.run_next(AGENT) is None
-
-
-@pytest.mark.parametrize("fenced", [False, True])
-async def test_user_enqueue_wakes_chat_watch_behind_existing_turn(
-    tmp_path: Path, fenced: bool
-) -> None:
-    writes = fixture_host(tmp_path)
-    first = submit_chat(writes, "first")
-    launched, finish = Event(), Event()
-    watch = LiveChatWatch([AGENT], "a" * 32)
-    watch_head = partial(publish_timeline_head, watch)
-
-    async def execute(_: HostTurnInput) -> HostTurnResult:
-        launched.set()
-        await finish.wait()
-        return fixed_reply("first")
-
-    turns = HostTurnExecutor(writes, execute, fixed_now, on_timeline_head=watch_head)
-    processing = create_task(turns.run_next(AGENT))
-    _ = await launched.wait()
-    if fenced:
-        _ = processing.cancel()
-        with pytest.raises(CancelledError):
-            _ = await processing
-
-    try:
-        if fenced:
-            assert turns.recover(AGENT) is not None
-        routes = LocalRoutes(
-            writes,
-            turns,
-            {AGENT: Harness.CLAUDE_CODE},
-            OriginPrincipal("user:fixture"),
-            projection=ProjectionReader(writes, now=fixed_now),
-            watch=watch,
-        )
-        before = await watch.wait(AGENT, None)
-        listening = create_task(watch.wait(AGENT, before.cursor))
-        await sleep(0)
-        body = json.dumps(
-            {
-                "agent": str(AGENT),
-                "operation_key": "node-send-v2:0190a000-0000-4840-8b4d-71db5a30c58f",
-                "content": "queued",
-            }
-        ).encode()
-        status, response, _ = await routes.submit(body)
-        assert status == 200
-        receipt = json.loads(response)
-        assert receipt["inserted"] is True
-        assert turns.read(AGENT, receipt["inbox_id"]) is None
-        queued = await wait_for(listening, timeout=1)
-        assert queued.events == (TimelineHead(),)
-        _, replay, _ = await routes.submit(body)
-        assert json.loads(replay)["inserted"] is False
-
-        if fenced:
-            _ = turns.reconcile(AGENT, first, proven_outcome=HostTurnFailure.NOT_SUBMITTED)
-        else:
-            assert turns.request_cancel(AGENT, first).cancel_requested
-        changed = await wait_for(watch.wait(AGENT, queued.cursor), timeout=1)
-        assert changed.events[0] == TimelineHead()
-    finally:
-        finish.set()
-        if not fenced:
-            _ = await processing
 
 
 def publish_timeline_head(watch: LiveChatWatch, agent: UUID) -> None:
@@ -636,7 +460,8 @@ async def test_boundary_refusal_releases_the_original_receipt_for_the_next_host_
     turns = HostTurnExecutor(writes, execute, fixed_now)
     opening = await turns.run_next(AGENT, wake=wake)
     assert opening is not None and opening.inbox_id == first
-    assert turns.read(AGENT, second) is None
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_turn(conn, second) is None
     following = await turns.run_next(AGENT, wake=wake)
     assert following is not None and following.inbox_id == second
     assert following.publication_id != opening.publication_id
@@ -676,9 +501,11 @@ async def test_quiesce_fences_new_claims_and_shutdown_settles_the_running_turn(
     assert settled.status is HostTurnStatus.FAILED
     assert settled.failure_reason is HostTurnFailure.INTERRUPTED
     assert await waiting is True and turns.running_count == 0
-    stored = turns.read(AGENT, first)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        stored = read_turn(conn, first)
+        queued_row = read_turn(conn, queued)
     assert stored is not None and stored.status is HostTurnStatus.FAILED
-    assert turns.read(AGENT, queued) is None and attempts == [first]
+    assert queued_row is None and attempts == [first]
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         notes = read_inbound_facts(conn, AGENT, after_id=queued, limit=8)
     assert [(note.receipt.principal.value, note.kind) for note in notes] == [("system", "chat")]
@@ -724,59 +551,3 @@ async def test_a_restart_that_interrupts_a_restart_note_queues_a_fresh_one_up_to
         assert f"inbox #{before}" in note.content
     assert "itself the note of an earlier restart" not in notes[0].content
     assert all("itself the note of an earlier restart" in note.content for note in notes[1:])
-
-
-# meiva:note
-# Decision 2026-12-18, rule 3: once the CLI is gone, an input steered into its turn is consumed only
-# if the provider record shows it. The record decides: unseen inputs are delivered again in inbox
-# order, seen ones settle with their turn, and an unreadable record keeps the old settlement.
-@pytest.mark.parametrize("record", ["unseen", "seen", "unreadable"])
-async def test_a_shutdown_redelivers_the_steered_input_the_record_shows_unconsumed(
-    tmp_path: Path, record: str
-) -> None:
-    writes = fixture_host(tmp_path)
-    first = submit_chat(writes, "running")
-    steered = _peer_chat(writes, "sent to the CLI, never echoed")
-    sent, asked = Event(), list[tuple[str, ...]]()
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        if turn.inbound.receipt.inbox_id != first:
-            return fixed_reply("delivered again")
-        steering = turn.steering
-        assert steering is not None
-        while steering.reserve() is None:
-            await sleep(0.01)
-        sent.set()
-        _ = await Event().wait()
-        raise AssertionError("test provider unexpectedly completed")
-
-    def consumed(
-        _agent: UUID, _previous: HostTurnResult | None, keys: tuple[str, ...]
-    ) -> frozenset[str] | None:
-        asked.append(keys)
-        answers: dict[str, frozenset[str] | None] = {
-            "unseen": frozenset[str](),
-            "seen": frozenset(keys),
-            "unreadable": None,
-        }
-        return answers[record]
-
-    turns = HostTurnExecutor(writes, execute, fixed_now, consumed_inputs=consumed)
-    wake = Event()
-    wake.set()
-    processing = create_task(turns.run_next(AGENT, wake=wake))
-    _ = await wait_for(sent.wait(), 5)
-    turns.cancel_for_shutdown()
-    root = await processing
-    assert root is not None and root.inbox_id == first
-    assert root.failure_reason is HostTurnFailure.INTERRUPTED
-    assert len(asked) == 1 and len(asked[0]) == 1
-    child = turns.read(AGENT, steered)
-    if record == "unseen":
-        assert child is None, "the reservation is released"
-        again = await turns.run_next(AGENT)
-        assert again is not None and again.inbox_id == steered
-        assert again.status is HostTurnStatus.COMPLETED
-    else:
-        assert child is not None and child.status is HostTurnStatus.FAILED
-        assert child.failure_reason is HostTurnFailure.INTERRUPTED

@@ -30,22 +30,19 @@ from ..host_turn_types import (
     ProjectedTurnStatus,
     result_turn_key,
 )
+from .delivery_evidence import stage_reply_correction
 from .projection_store import read_projected_turn, write_projected_turn
-from .recovery import stage_reply_correction
 
 
 def _projected_result(result: HostTurnResult) -> ProjectedTurnResult | None:
     if result.harness == "meiva":
         return None
-    try:
-        return ProjectedTurnResult(
-            harness=result.harness,
-            session_id=result.session_id,
-            provider_turn_id=result.provider_turn_id,
-            provider_status=result.provider_status,
-        )
-    except ValueError:
-        return None
+    return ProjectedTurnResult(
+        harness=result.harness,
+        session_id=result.session_id,
+        provider_turn_id=result.provider_turn_id,
+        provider_status=result.provider_status,
+    )
 
 
 def _write_projected_turn(conn: Connection, record: HostTurnRecord) -> None:

@@ -1,16 +1,16 @@
+"""Startup recovery on the delivery loop: record-tail projection and redelivery."""
+
 from __future__ import annotations
 
+import asyncio
 import json
-from asyncio import CancelledError
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid5
 
-import pytest
-
 from base.agents.inbox.host_write import (
-    DeliveryReceipt,
     InboundRequest,
     OperationKey,
     OriginPrincipal,
@@ -20,43 +20,65 @@ from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.db.sqlite.write import read_transaction
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
-from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
-    HostHarnessProofs,
+from base.lm.harness.session import BackgroundItem
+from services.agent_runner.agent_host.invocation.external.host_projection import (
+    ExternalRecordSource,
+    startup_external_scan,
 )
 from services.agent_runner.agent_host.invocation.host_local import (
-    HARNESS_HANDOFF_KIND,
+    HarnessOutcomeStatus,
+    HarnessTurn,
+    HarnessTurnOutcome,
     HostLocalNode,
     HostLocalWrites,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from services.agent_runner.agent_host.invocation.host_runtime.serve.startup import (
+    recover_startup,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnFailure,
-    HostTurnInput,
-    HostTurnResult,
-    HostTurnStatus,
+    ProjectedTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
+from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
+    combined_input_key,
+    record_delivery_batch,
+)
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
+)
 
 _SESSION = "00000000-0000-4000-b000-00000000f028"
 
 
+def _now() -> datetime:
+    return datetime(2026, 12, 16, tzinfo=UTC)
+
+
 class _Wake:
+    def __init__(self) -> None:
+        self.event = asyncio.Event()
+        self.loop = asyncio.get_running_loop()
+
     def wake(self, agent: UUID) -> None:
         assert agent == AGENT
+        _ = self.loop.call_soon_threadsafe(self.event.set)
 
 
-def _now() -> datetime:
-    return datetime(2026, 12, 14, tzinfo=UTC)
-
-
-def _host(path: Path) -> HostLocalWrites:
+def _host(path: Path, wake: _Wake) -> HostLocalWrites:
     (path / str(AGENT)).mkdir(exist_ok=True)
-    config = HostLocalNode(
+    node = HostLocalNode(
         path, path / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    return HostLocalWrites(config, lambda _, target: target == AGENT, _Wake())
+    writes = HostLocalWrites(node, lambda _, target: target == AGENT, wake)
+    writes.activate(AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
+    return writes
 
 
 def _inbound(text: str) -> InboundRequest:
@@ -65,191 +87,239 @@ def _inbound(text: str) -> InboundRequest:
     )
 
 
-def _append_claude_closed_turn(
-    path: Path, receipt: DeliveryReceipt, *, parent: str | None, side: str, text: str
-) -> None:
+def _record_row(
+    kind: str,
+    uuid: str,
+    parent: str | None,
+    content: object,
+    *,
+    message_id: str,
+    stop_reason: str | None = None,
+    block: int = 0,
+) -> dict[str, object]:
     common = {"sessionId": _SESSION, "isSidechain": False, "timestamp": _now().isoformat()}
-    input_id = key_uuid(receipt.inbox_operation_id)
-    final_id, end_id = (
-        str(uuid5(UUID(input_id), suffix)) for suffix in ("assistant-final", "assistant-end")
-    )
-    assistant = {**common, "type": "assistant"}
-    message = {"role": "assistant", "id": f"msg_{final_id}", "model": "claude-fixture"}
-    latch = {"type": "isolation-latch", "sessionId": _SESSION, "side": side}
-    rows = (
-        {
-            **common,
-            "type": "user",
-            "uuid": input_id,
-            "parentUuid": parent,
-            "message": {"role": "user", "content": f"User input for {text}"},
-        },
-        latch,
-        {
-            **assistant,
-            "uuid": final_id,
-            "parentUuid": input_id,
-            "apiBlockIndex": 0,
-            "message": {
-                **message,
-                "stop_reason": None,
-                "content": [{"type": "text", "text": f"{DISPLAY_TO_USER}\n{text}"}],
-            },
-        },
-        latch,
-        {
-            **assistant,
-            "uuid": end_id,
-            "parentUuid": final_id,
-            "apiBlockIndex": 1,
-            "message": {
-                **message,
-                "stop_reason": "end_turn",
-                "content": [{"type": "thinking", "thinking": "fixture-private"}],
-            },
-        },
-        latch,
-        {"type": "file-history-delta"},
-    )
-    data = b"".join(json.dumps(row).encode() + b"\n" for row in rows)
-    with path.open("ab") as record:
-        _ = record.write(data)
+    message: dict[str, object] = {
+        "role": "assistant" if kind == "assistant" else "user",
+        "content": content,
+    }
+    if kind == "assistant":
+        message |= {
+            "id": message_id,
+            "model": "claude-fixture",
+            "stop_reason": stop_reason,
+        }
+    row: dict[str, object] = {
+        **common,
+        "type": kind,
+        "uuid": uuid,
+        "parentUuid": parent,
+        "message": message,
+    }
+    if kind == "assistant":
+        row["apiBlockIndex"] = block
+    return row
 
 
-async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
-    writes = _host(home)
-    writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    first = writes.accept(_inbound("Interrupted before completion")).receipt
-    second = writes.accept(_inbound("Completed on disk before restart")).receipt
-    third = writes.accept(_inbound("Queued after restart")).receipt
-    handoff = InboundRequest(
+def _write_turn(
+    path: Path,
+    input_key: str,
+    text: str,
+    *,
+    closed: bool = True,
+) -> None:
+    input_id = key_uuid(input_key)
+    rows: list[dict[str, object]] = [
+        _record_row("user", input_id, None, [{"type": "text", "text": text}], message_id="")
+    ]
+    if closed:
+        final_id, end_id = (str(uuid5(UUID(input_id), suffix)) for suffix in ("final", "end"))
+        message_id = f"msg_{final_id}"
+        rows.extend(
+            (
+                _record_row(
+                    "assistant",
+                    final_id,
+                    input_id,
+                    [{"type": "text", "text": f"{DISPLAY_TO_USER}\n{text} reply"}],
+                    message_id=message_id,
+                ),
+                _record_row(
+                    "assistant",
+                    end_id,
+                    final_id,
+                    [{"type": "thinking", "thinking": "private"}],
+                    message_id=message_id,
+                    stop_reason="end_turn",
+                    block=1,
+                ),
+            )
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        for row in rows:
+            _ = stream.write(json.dumps(row) + "\n")
+
+
+class _Driver:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def run_turn(
+        self,
+        request: HarnessTurn,
+        *,
+        draft: VisibleDraft | None = None,
+        on_work_step: object = None,
+    ) -> HarnessTurnOutcome:
+        del draft, on_work_step
+        self.calls.append(request.key)
+        return HarnessTurnOutcome(
+            HarnessOutcomeStatus.COMPLETED,
+            "claude_code",
+            session_id=_SESSION,
+            provider_turn_id="redelivered-turn",
+        )
+
+    def interrupt(self, agent: UUID) -> bool:
+        del agent
+        return False
+
+    def stopped_work(self, agent: UUID) -> tuple[str, ...]:
+        del agent
+        return ()
+
+    def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
+        del agent
+        return ()
+
+
+def _profiles(config: HostHarnessConfig) -> Callable[[UUID, str], RecordProfile]:
+    def profile_for(_agent: UUID, harness: str) -> RecordProfile:
+        return RecordProfile(
+            harness,  # pyright: ignore[reportArgumentType]
+            provider_home=config.provider_home,
+            workspace=config.workspace,
+            fallback_model="claude-fixture",
+        )
+
+    return profile_for
+
+
+def _service(
+    writes: HostLocalWrites,
+    driver: _Driver,
+    config: HostHarnessConfig,
+) -> DeliveryService:
+    return DeliveryService(
+        writes,
+        system_clock(),
+        driver,
+        profiles=_profiles(config),
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+    )
+
+
+async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
+    source = ExternalRecordSource("claude_code", config.provider_home, config.workspace)
+
+    def startup_observations(agent: UUID, keys: tuple[str, ...]):
+        del agent, keys
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            scan = startup_external_scan(conn, source, now=_now())
+        return scan.turns, scan.gaps
+
+    await recover_startup(
+        writes,
+        system_clock(),
+        _profiles(config),
+        None,
+        startup_observations,
         AGENT,
-        OriginPrincipal("system"),
-        OperationKey("switch"),
-        HARNESS_HANDOFF_KIND,
-        "A predecessor letter",
     )
+
+
+def _config(home: Path) -> HostHarnessConfig:
     provider, workspace = home / "claude", home / "workspace"
-    fresh_session = key_uuid(f"host-session:{first.inbox_operation_id}")
-    provider.mkdir(parents=True)
-    workspace.mkdir(parents=True)
-
-    async def crash_mid_turn(_turn: HostTurnInput) -> HostTurnResult:
-        raise CancelledError
-
-    earlier = HostTurnExecutor(writes, crash_mid_turn, _now)
-    with pytest.raises(CancelledError):
-        _ = await earlier.run_next(AGENT)
-
-    config = HostHarnessConfig(
+    provider.mkdir()
+    workspace.mkdir()
+    return HostHarnessConfig(
         Harness.CLAUDE_CODE,
         workspace,
         {"HOME": str(home)},
         home / "never-launch",
         provider,
     )
-    observed: list[HostTurnStatus] = []
-    reopened = _host(home)
-    proofs = HostHarnessProofs({AGENT: config}, reopened, clock=system_clock())
-
-    async def complete_turn(turn: HostTurnInput) -> HostTurnResult:
-        if turn.inbound.receipt == second:
-            assert turn.handoff is not None and turn.handoff.content == handoff.content
-            record_path = project_record_path(provider, workspace, _SESSION)
-            record_path.parent.mkdir(parents=True, exist_ok=True)
-            _append_claude_closed_turn(
-                record_path, second, parent=None, side="web", text="Proved startup reply"
-            )
-            raise CancelledError
-        assert turn.inbound.receipt == third and turn.previous is not None
-        assert turn.previous.session_id == _SESSION and turn.handoff is None
-        return HostTurnResult(
-            harness="claude_code",
-            session_id=_SESSION,
-            provider_turn_id="final-turn",
-            evidence_ref="final-ev",
-        )
-
-    assert fresh_session != _SESSION
-    active_id: int | None = None
-    turns = HostTurnExecutor(
-        reopened,
-        complete_turn,
-        _now,
-        proofs.read_reply,
-        observe_activity=lambda _agent, record: observed.append(record.status),
-        active_handoff=lambda _: (active_id, False),
-    )
-    # 1. Interrupted turn with no completed record settles cleanly as FAILED/INTERRUPTED.
-    settled = turns.recover_startup(AGENT, prove_completion=proofs.prove_startup_completion)
-    assert settled is not None
-    assert settled.status is HostTurnStatus.FAILED
-    assert settled.failure_reason is HostTurnFailure.INTERRUPTED
-    assert HostTurnStatus.RECONCILIATION_REQUIRED not in observed
-
-    # 2. Second turn writes sealed Claude record and crashes before settlement;
-    #    startup recovery proves and completes it via explicit previous or deterministic session.
-    active_id = reopened.accept(handoff).receipt.inbox_id
-    with pytest.raises(CancelledError):
-        _ = await turns.run_next(AGENT)
-    proved = turns.recover_startup(
-        AGENT,
-        prove_completion=lambda agent, _prev, key: proofs.prove_reconciliation(
-            agent, _SESSION, None, key
-        ),
-    )
-    assert proved is not None and proved.status is HostTurnStatus.COMPLETED
-    assert proved.result is not None and proved.result.handoff_inbox_id == active_id
-    assert await turns.read_reply(AGENT, second.inbox_id) == "Proved startup reply"
-
-    # 3. Third turn proceeds immediately without manual reconciliation.
-    final = await turns.run_next(AGENT)
-    assert final is not None and final.inbox_id == third.inbox_id
-    assert final.status is HostTurnStatus.COMPLETED
 
 
-async def test_startup_recovery_ignores_execution_uncertain_and_clears_legacy_daemon_restart(
+def _record_path(config: HostHarnessConfig) -> Path:
+    return project_record_path(config.provider_home, config.workspace, _SESSION)
+
+
+async def test_startup_projects_a_closed_delivered_turn_and_does_not_redeliver(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _host(home)
-    writes.activate(AGENT)
-    record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    legacy = writes.accept(_inbound("Legacy daemon restart")).receipt
+    wake = _Wake()
+    writes = _host(home, wake)
+    config = _config(home)
+    inbox_id = writes.accept(_inbound("Completed before the host crashed")).receipt.inbox_id
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        key = combined_input_key([inbox_id])
+        record_delivery_batch(conn, key, [inbox_id], created_at=_now().isoformat())
+    _write_turn(_record_path(config), key, "Completed before the host crashed")
 
-    async def crash(_turn: HostTurnInput) -> HostTurnResult:
-        raise CancelledError
-
-    earlier = HostTurnExecutor(writes, crash, _now)
-    with pytest.raises(CancelledError):
-        _ = await earlier.run_next(AGENT)
-    assert (fenced := earlier.recover(AGENT)) is not None
-    assert fenced.status is HostTurnStatus.RECONCILIATION_REQUIRED
-    assert fenced.failure_reason is HostTurnFailure.DAEMON_RESTART
-
-    turns = HostTurnExecutor(writes, crash, _now)
-    settled = turns.recover_startup(AGENT)
-    assert settled is not None and settled.inbox_id == legacy.inbox_id
-    assert settled.status is HostTurnStatus.FAILED
-    assert settled.failure_reason is HostTurnFailure.INTERRUPTED
-
-    uncertain_receipt = writes.accept(_inbound("Explicit uncertain failure")).receipt
-
-    async def fail_uncertain(_turn: HostTurnInput) -> HostTurnResult:
-        raise RuntimeError("lost connection")
-
-    turns_uncertain = HostTurnExecutor(
-        writes, fail_uncertain, _now, isolate_writer=_writer_survives
-    )
-    uncertain = await turns_uncertain.run_next(AGENT)
-    assert uncertain is not None and uncertain.inbox_id == uncertain_receipt.inbox_id
-    assert uncertain.status is HostTurnStatus.RECONCILIATION_REQUIRED
-    assert uncertain.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
-    assert turns_uncertain.recover_startup(AGENT) is None
+    driver = _Driver()
+    service = _service(writes, driver, config)
+    # Recover after a new host starts: no running worker yet.
+    await _recover(writes, config)
+    with read_transaction(
+        writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+    ) as conn:
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+    assert turn is not None and turn.status is ProjectedTurnStatus.COMPLETED
+    assert turn.result.session_id == _SESSION
+    assert turn.publication_id is not None
+    assert await service.read_reply(AGENT, inbox_id) == "Completed before the host crashed reply"
+    assert driver.calls == []
 
 
-async def _writer_survives(_agent: UUID) -> bool:
-    """An old provider writer survives isolation: the one state that quarantines a turn."""
-    return False
+async def test_startup_leaves_an_open_turn_unprojected_so_delivery_redelivers_it(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    wake = _Wake()
+    writes = _host(home, wake)
+    config = _config(home)
+    inbox_id = writes.accept(_inbound("Crashed mid-turn")).receipt.inbox_id
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        key = combined_input_key([inbox_id])
+        record_delivery_batch(conn, key, [inbox_id], created_at=_now().isoformat())
+    _write_turn(_record_path(config), key, "Crashed mid-turn", closed=False)
+
+    driver = _Driver()
+    service = _service(writes, driver, config)
+    await _recover(writes, config)
+    with read_transaction(
+        writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+    ) as conn:
+        assert read_projected_turn_for_inbox(conn, inbox_id) is None
+
+    stop = asyncio.Event()
+    wake.event.set()
+    worker = asyncio.create_task(service.run_inbox(AGENT, wake.event, stop))
+    try:
+        turn = None
+        for _ in range(300):
+            with read_transaction(
+                writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+            ) as conn:
+                turn = read_projected_turn_for_inbox(conn, inbox_id)
+            if turn is not None:
+                break
+            await asyncio.sleep(0.01)
+        assert turn is not None
+    finally:
+        stop.set()
+        wake.event.set()
+        _ = await asyncio.gather(worker, return_exceptions=True)
+    assert driver.calls == [key]

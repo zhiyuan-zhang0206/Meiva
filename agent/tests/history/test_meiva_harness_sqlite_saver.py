@@ -33,6 +33,7 @@ from agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
 from agent.runtime.meiva_harness.sqlite_saver import SQLiteCheckpointAccess, SQLiteMeivaHarnessSaver
+from agent.runtime.meiva_harness.turn import meiva_harness_checkpoint_config
 from base.agents.messages.guard import guarded_delta_reducer
 from base.agents.messages.inbound import InterruptReason
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
@@ -218,6 +219,45 @@ async def test_checkpoint_receipt_and_staged_pending_writes_roll_back_together(
         reloaded is not None
         and object_mapping(reloaded.metadata)[MEIVA_HARNESS_CHECKPOINT_CHANNEL] == value
     )
+
+
+async def test_final_settlement_requires_staged_writes(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    _setup(database)
+    saver = _saver(database, settle=_record_receipt)
+    graph_config = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
+    first = empty_checkpoint()
+    parent = await saver.aput(graph_config, first, _METADATA, {})
+    stage = with_final_checkpoint_writes(parent)
+    seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
+    value = seal.model_dump(mode="json")
+    last = empty_checkpoint()
+    last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
+    last["channel_versions"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = "1"
+    versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
+    with pytest.raises(ValueError, match="no staged final writes"):
+        _ = await saver.aput(stage, last, _METADATA, versions)
+    with read_transaction(database, timeout_s=1) as conn:
+        assert object_of(conn.execute("SELECT count() FROM receipt_evidence").fetchone) == (0,)
+
+
+async def test_stall_settlement_accepts_no_staged_writes(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    _setup(database)
+    saver = _saver(database, settle=_record_receipt)
+    graph_config = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
+    first = empty_checkpoint()
+    parent = await saver.aput(graph_config, first, _METADATA, {})
+    stage = meiva_harness_checkpoint_config(parent, stall_settlement=True)
+    seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
+    value = seal.model_dump(mode="json")
+    last = empty_checkpoint()
+    last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
+    last["channel_versions"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = "1"
+    versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
+    _ = await saver.aput(stage, last, _METADATA, versions)
+    with read_transaction(database, timeout_s=1) as conn:
+        assert object_of(conn.execute("SELECT count() FROM receipt_evidence").fetchone) == (1,)
 
 
 async def test_rejected_parent_checkpoint_writer(tmp_path: Path) -> None:

@@ -29,7 +29,11 @@ from base.cluster.authority.tests.hosting_fixture import record_hosts, record_lo
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    HostScopeCheck,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
     apply_external_runtime_overrides,
 )
@@ -231,6 +235,13 @@ def setup_bridge_app(
         mint_secret=lambda: next(secrets_iter),
     )
     turns = HostTurnExecutor(writes, default_exec, lambda: now)
+
+    async def live_reply(
+        agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        del agent, inbox_id, authorize
+        return None
+
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(home / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -246,7 +257,7 @@ def setup_bridge_app(
         provider_roster=roster,
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         delivery=turns,
-        projection=ProjectionReader(writes, live_reply=turns.read_reply, now=lambda: now),
+        projection=ProjectionReader(writes, live_reply=live_reply, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         birth_service=birth,
         memory_root=memory_root,
