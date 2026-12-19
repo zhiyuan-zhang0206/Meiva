@@ -23,8 +23,10 @@ def violation_refusal(violations: tuple[str, ...]) -> ExecCrashed | None:
         return None
     output = (
         "exec editable install is invalid and no child was started. "
-        "Do not retry this execute_code call. Ask the operator to run meiva converge "
-        "on this host and inspect the source records before starting new work.\n\n"
+        "Do not retry this execute_code call. Ask the operator to repair this checkout's "
+        "editable install with the locked dependency sync "
+        "(`python cli/python_install.py --locked --inexact`) and inspect the source "
+        "records before starting new work.\n\n"
         "Invalid records:\n" + "\n".join(f"- {violation}" for violation in violations)
     )
     return ExecCrashed(

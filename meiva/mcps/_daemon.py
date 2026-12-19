@@ -1,9 +1,10 @@
 """MCP daemon — long-running MCP server management process.
 
-One per-machine daemon subprocess (ops roster session "mcp-daemon") manages
+One per-machine daemon subprocess (`python -m meiva.mcps._daemon`) manages
 the lifecycle of all MCP servers. Agent execute_code subprocesses connect to
 the daemon via Unix socket to call tools; sessions are isolated per client
-connection so agent A can never reach agent B's MCP state.
+connection so agent A can never reach agent B's MCP state. The repo provides
+this entrypoint but no installer or supervisor for it.
 
 Protocol (JSON-line, one request/response per line):
   Request:  {"id": 1, "method": "list_tools", "params": {"server": "chrome"}}
@@ -533,9 +534,8 @@ async def run_daemon(
 ) -> None:
     """Start the shared MCP daemon, listening on one Unix socket.
 
-    A single per-machine process (ops roster session "mcp-daemon") serves every
-    agent. Sessions are isolated per client connection, so the shared process is
-    not a shared state.
+    A single per-machine process serves every agent. Sessions are isolated per
+    client connection, so the shared process is not a shared state.
     """
     # Reap this unit's stale daemons + drop a stale socket file, then bind.
     # The live-socket guard already ran in main(); anything still at
@@ -595,7 +595,7 @@ def daemon_config_from_process() -> DaemonConfig:
 
 
 # meiva:note
-# Entry point: python -m meiva.mcps._daemon [socket_path]. No argument binds the shared per-machine socket (normal operation, run as the "mcp-daemon" ops service); one argument binds that path (tests, migration); two or more fail fast. It refuses to start over a LIVE socket, since unlinking and rebinding is what turns the serving daemon into a ghost when a respawn storm races the previous instance's exit: the healthcheck's probe answers a ping, so an alive daemon keeps the watchdog from respawning over it, and a stray launch exits cleanly instead of stealing the socket.
+# Entry point: python -m meiva.mcps._daemon [socket_path]. No argument binds the shared per-machine socket (normal operation, launched outside this repo); one argument binds that path (tests, migration); two or more fail fast. It refuses to start over a LIVE socket, since unlinking and rebinding turns the serving daemon into a ghost while another instance still holds the path: `_guards.socket_is_live` dials the socket and sends a ping, so a live occupant makes a stray launch exit instead of stealing the socket.
 def main(*, browser_factory: BrowserFactory | None = None) -> None:
     config = daemon_config_from_process()
     socket_path = socket_for_args(sys.argv[1:], str(mcp_daemon_shared_socket(config.home)))

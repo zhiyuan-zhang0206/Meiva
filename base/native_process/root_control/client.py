@@ -1,9 +1,9 @@
 """A blocking client for the K1 control plane.
 
-The server (`services.supervision.meiva_root.server`) is asyncio; this client is a plain
-blocking Unix socket — call sites (tooling, gates, tests) are
-synchronous, and one request/response pair per connection is all the protocol
-needs. Transport failures raise RootClientError; business
+The retired root supervisor server was asyncio; this client is a plain blocking
+Unix socket — call sites (tooling, gates, tests) are synchronous, and one
+request/response pair per connection is all the protocol needs. Transport
+failures raise RootClientError; business
 failures come back as a `{"ok": false, ...}` response for the caller to read.
 """
 

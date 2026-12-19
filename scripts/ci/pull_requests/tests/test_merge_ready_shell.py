@@ -89,6 +89,37 @@ def test_the_shell_returns_the_gates_exit_code(tmp_path: Path) -> None:
 
 
 # meiva:note
+# The retired deployed checkout under `~/.meiva/source` must not win over the `~/Meiva`
+# development checkout: an operator's stale deployed tree would otherwise judge pull requests by
+# old rules behind a path the doc no longer names. HOME is redirected so both candidates resolve
+# inside the test.
+def test_the_shell_ignores_the_retired_deployed_checkout(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    retired = home / ".meiva/source"
+    development = home / "Meiva"
+    for checkout in (retired, development):
+        target = checkout / "scripts/ci/pull_requests/gate/merge_gate.py"
+        target.parent.mkdir(parents=True)
+        _ = target.write_text(_STUB.read_text(encoding="utf-8"), encoding="utf-8")
+        (checkout / ".git").mkdir()
+    env = _env(tmp_path, HOME=str(home))
+    env.pop("MEIVA_GATE_MODULE")
+
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, str(_SHELL), "4242"],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=tmp_path,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _calls(tmp_path) == [str(development)]
+    assert str(retired) not in result.stderr
+
+
+# meiva:note
 # A host with no authority table must refuse, not merge for nobody and look healthy: the refusal is
 # what tells an operator the install step was skipped. HOME is redirected so the default path
 # resolves inside the test, never against the machine's real grant file.

@@ -76,9 +76,9 @@ class SessionRegistry(Protocol):
 # file plus `os.replace` so a reader never sees a half-written record. A corrupt
 # document raises instead of silently resuming a fresh session under an id that
 # already has history. The layout before one record per harness was a single
-# `<agent_id>.json`; `migrate_single_slot_records` converts those once, from host
-# converge, and a file still in that layout makes every read refuse instead of
-# resuming nothing. `delete` removes every record of the agent and is for moving the
+# `<agent_id>.json`; `migrate_single_slot_records` converts those once, during the
+# one-time migration, and a file still in that layout makes every read refuse
+# instead of resuming nothing. `delete` removes every record of the agent and is for moving the
 # agent to another machine, never for a switch; `delete_harnesses` removes the records of the
 # named harnesses, which a transfer uses for the sessions it carried to the other machine.
 # meiva:link base/lm/harness/docs/harness.md
@@ -121,7 +121,7 @@ class FileSessionRegistry:
         if legacy.exists():
             raise ValueError(
                 f"session record {legacy} is in the single-slot layout from before records were "
-                "kept per harness; run `meiva converge` to migrate it"
+                "kept per harness; old-layout records are converted by the one-time migration"
             )
 
     def latest(self, agent_id: int) -> SessionRecord | None:
@@ -215,8 +215,7 @@ def migrate_single_slot_records(root: Path) -> list[Path]:
 # meiva:note
 # What the registry would refuse in `root`, one line per file: a record still in the single-slot
 # layout, or one the current code cannot read (a missing required field, malformed JSON). Empty
-# on a converged home. The fleet update runs it on every host after the start, so a migration
-# that did not run fails the window instead of surfacing as an agent that cannot start a session.
+# on a migrated home. `meiva harness verify-sessions` calls it; nothing else in the tree runs it.
 # meiva:link base/lm/harness/docs/harness.md
 def unreadable_records(root: Path) -> list[str]:
     if not root.is_dir():

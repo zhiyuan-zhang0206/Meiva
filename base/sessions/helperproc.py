@@ -166,7 +166,7 @@ def spawn_via_helper(
     except (RuntimeError, OSError) as exc:
         raise RuntimeError(
             f"permissions helper is down or refused spawn for session {name!r}; "
-            "run `meiva converge` and inspect the permissions helper log "
+            "run `meiva permissions status` and inspect the permissions helper log "
             f"before retrying: {exc}"
         ) from exc
     return result["pid"]

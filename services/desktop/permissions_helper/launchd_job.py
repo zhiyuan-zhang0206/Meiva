@@ -3,18 +3,16 @@
 One home for the per-cluster LaunchAgent identity — label, plist path, launchd
 domain — and for bounded ``launchctl print`` inspection of the job. The
 build/cert/repair steps stay in ``lifecycle``; that module delegates the job
-identity here so the label formula exists once, and the helper healthcheck
- reads and parses the job here so the ``launchctl print`` field
-vocabulary exists once too. Exact-home retirement (``meiva stop``) lives here, and
-so does ``require_retired_helper``, which admits replacing a stale installed
-artifact only once that retirement is complete.
+identity here so the label formula exists once, and ``lifecycle`` reads the job
+through ``helper_job_loaded`` so the ``launchctl print`` field vocabulary exists
+once too. ``scripts/host_ops/tcc/helper-signing.py`` also reads the job and its
+facts here. Exact-home retirement lives here, and so does
+``require_retired_helper``, which admits replacing a stale installed artifact
+only once that retirement is complete.
 
 The parse reads the ``job state`` line deliberately: a stuck job's top-level
 ``state`` still reads ``spawn scheduled``/``xpcproxy`` — ``spawn failed`` lives
-only in ``job state`` (F5 findings section 6; an earlier PR review). Reads are
-bounded and total: a hung tool or an absent job folds into a sentinel result,
-never an exception — the callers are healthchecks whose whole point is to
-answer even when the system under them does not.
+only in ``job state`` (F5 findings section 6; an earlier PR review).
 """
 
 from __future__ import annotations
@@ -220,9 +218,9 @@ def require_retired_helper(
 ) -> None:
     """Refuse replacing this home's installed helper executable while it may still run.
 
-    The helper is meiva-root's parent, so its artifact is replaced only after
-    ``meiva stop`` retired it: launchd holds no job under this home's label, the
-    job's plist is gone, and no live process runs ``executable``. An unknown
+    The helper is the ancestor of this home's host tree, so its artifact is
+    replaced only after retirement: launchd holds no job under this home's label,
+    the job's plist is gone, and no live process runs ``executable``. An unknown
     launchd answer raises from ``retirement_query``; it never reads as absence.
     """
     plist = helper_job_plist_path(home, facts=facts)

@@ -145,7 +145,7 @@ def test_an_unusable_harness_name_is_refused(tmp_path: Path) -> None:
 
 
 # meiva:note
-# The single-slot layout (`<agent_id>.json`) is gone from the code: one converge-time migration
+# The single-slot layout (`<agent_id>.json`) is gone from the code: a one-time migration
 # converts it, and a file left in it makes a read refuse instead of looking like no session.
 # meiva:link base/lm/harness/docs/harness.md
 def single_slot(root: Path, agent_id: int = 6984, **overrides: object) -> Path:
@@ -253,7 +253,7 @@ def test_the_migration_of_a_missing_directory_is_a_no_op(tmp_path: Path) -> None
 def test_an_unmigrated_single_slot_file_makes_a_read_refuse(tmp_path: Path) -> None:
     root = tmp_path / "sessions"
     single_slot(root)
-    with pytest.raises(ValueError, match="meiva converge"):
+    with pytest.raises(ValueError, match="one-time migration"):
         FileSessionRegistry(root).load(6984, harness="codex")
 
 

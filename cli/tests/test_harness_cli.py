@@ -21,7 +21,10 @@ def test_verify_sessions_fails_naming_a_record_left_in_the_old_layout(
     assert cmd_harness_verify_sessions(home=tmp_path) == 1
 
     err = capsys.readouterr().err
-    assert "7509.json: single-slot layout" in err and "meiva converge" in err
+    assert (
+        "7509.json: single-slot layout" in err
+        and "old-layout records are converted by the one-time migration" in err
+    )
     assert (
         build_parser().parse_args(["harness", "verify-sessions"]).harness_cmd == "verify-sessions"
     )
