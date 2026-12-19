@@ -27,6 +27,11 @@ Child thread notifications update background work before the bridge filters by p
 The parent's own tool calls and results stay on the bridge stream. Completion reports sent into the parent
 conversation come from its rollout, using the provider's origin metadata. See [rollout rows](rollout.md#rows).
 
+While a `thread/compact/start` is pending, the first new `turn/started` is attributed to that
+compaction: its `item/completed` (`contextCompaction`) emits `ContextCompacted` and its
+`turn/completed` completes the pending `compact()` call, without opening, settling or billing a
+harness turn.
+
 Plan, image, queue and rate-limit notifications have no timeline activity mapping.
 
 The authoritative `turn/start` response binds the turn before

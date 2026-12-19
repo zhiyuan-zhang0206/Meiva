@@ -12,6 +12,7 @@ from base.lm.harness.codex.frames import (
     NotificationHandler,
     RequestHandler,
     RequestParams,
+    TransportClosedError,
 )
 
 CODEX_PID = 4242
@@ -58,6 +59,9 @@ class FakeAppServer:
         self.forked_thread_ids: list[str] = []
         self.steer_error: JsonRpcError | None = None
         self.compact_error: JsonRpcError | None = None
+        self.compact_no_item = False
+        self.compact_gate: asyncio.Future[None] | None = None
+        self.compact_turn_ids: list[str] = []
         self.on_interrupt: Callable[[], None] | None = None
         # meiva:note
         # A gate a test can hold shut to keep `turn/start` unanswered, so it can push a
@@ -119,6 +123,9 @@ class FakeAppServer:
         if method == "thread/compact/start":
             if self.compact_error is not None:
                 raise self.compact_error
+            if self.compact_gate is not None:
+                await self.compact_gate
+            self._emit_compaction_turn()
             return {}
         return {}
 
@@ -126,7 +133,6 @@ class FakeAppServer:
         self.notifications.append((method, params))
 
     async def close(self) -> None:
-        self.closed = True
         # meiva:note
         # The real app-server process ends with the transport; a fake that stayed
         # "alive" would make every close test pay the adapter's settle window and stop
@@ -134,8 +140,43 @@ class FakeAppServer:
         # meiva:link base/lm/harness/docs/harness.md
         if self.probe is not None and self._pid is not None:
             self.probe.reap(self._pid)
+        self.disconnect("closed by client")
+
+    def disconnect(self, reason: str = "app-server closed its stdout") -> None:
+        if self.closed:
+            return
+        self.closed = True
+        if self.compact_gate is not None and not self.compact_gate.done():
+            self.compact_gate.set_exception(TransportClosedError(reason))
         if self._closed_handler is not None:
-            self._closed_handler("closed by client")
+            self._closed_handler(reason)
+
+    def _emit_compaction_turn(self) -> None:
+        turn_id = f"compact-turn-{len(self.compact_turn_ids) + 1}"
+        self.compact_turn_ids.append(turn_id)
+        self.emit(
+            "turn/started",
+            {
+                "threadId": self.thread_id,
+                "turn": {"id": turn_id, "status": "inProgress", "items": []},
+            },
+        )
+        if not self.compact_no_item:
+            self.emit(
+                "item/completed",
+                {
+                    "threadId": self.thread_id,
+                    "turnId": turn_id,
+                    "item": {"type": "contextCompaction", "id": f"compact-item-{turn_id}"},
+                },
+            )
+        self.emit(
+            "turn/completed",
+            {
+                "threadId": self.thread_id,
+                "turn": {"id": turn_id, "status": "completed", "durationMs": 5, "items": []},
+            },
+        )
 
     async def ask(self, method: str, params: JsonObject) -> JsonObject:
         assert self._request_handler is not None, "session registered no request handler"

@@ -13,6 +13,7 @@ from base.lm.harness.codex.tests.support import start
 from base.lm.harness.delivery.tests.sent import send
 from base.lm.harness.events import (
     AssistantText,
+    ContextCompacted,
     ContextUsage,
     ReasoningDelta,
     SessionBound,
@@ -24,6 +25,7 @@ from base.lm.harness.events import (
     TurnStarted,
 )
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.lm.harness.session.failure import CompactWhileRunningError, HarnessCompactError
 
 
 @pytest.mark.parametrize("resume", [None, "previous-thread"])
@@ -453,6 +455,12 @@ async def test_compact_sends_thread_compact_start(tmp_path: Path) -> None:
         await harness.session.compact()
         assert harness.server.methods()[-1] == "thread/compact/start"
         assert harness.server.params_for("thread/compact/start") == [{"threadId": "thread-1"}]
+        await harness.wait_for(lambda event: isinstance(event, ContextCompacted))
+        (compacted,) = harness.of(ContextCompacted)
+        assert compacted.turn_id is None
+        assert not harness.of(TurnStarted)
+        assert not harness.of(TurnCompleted)
+        assert harness.session.totals.turns == 0
     finally:
         await harness.stop()
 
@@ -464,7 +472,62 @@ async def test_compact_names_the_minimum_codex_version_when_the_method_is_missin
     server.compact_error = JsonRpcError(-32601, "Method not found")
     harness = await start(tmp_path, server=server)
     try:
-        with pytest.raises(RuntimeError, match=r"codex app-server 0\.166\.0 or later"):
+        with pytest.raises(HarnessCompactError, match=r"codex app-server 0\.166\.0 or later"):
             await harness.session.compact()
+    finally:
+        await harness.stop()
+
+
+async def test_compact_cli_error_raises_harness_compact_error(tmp_path: Path) -> None:
+    server = FakeAppServer()
+    server.compact_error = JsonRpcError(-32603, "compaction refused")
+    harness = await start(tmp_path, server=server)
+    try:
+        with pytest.raises(HarnessCompactError, match="compaction refused"):
+            await harness.session.compact()
+        assert not harness.of(ContextCompacted)
+        assert harness.session.totals.turns == 0
+    finally:
+        await harness.stop()
+
+
+async def test_compact_without_context_compaction_item_raises(tmp_path: Path) -> None:
+    server = FakeAppServer()
+    server.compact_no_item = True
+    harness = await start(tmp_path, server=server)
+    try:
+        with pytest.raises(HarnessCompactError, match="contextCompaction"):
+            await harness.session.compact()
+        assert not harness.of(ContextCompacted)
+        assert not harness.of(TurnStarted)
+        assert harness.session.totals.turns == 0
+    finally:
+        await harness.stop()
+
+
+async def test_compact_refuses_while_a_turn_is_running(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    try:
+        ticket = await send(harness, "turn")
+        await harness.turn_started()
+        with pytest.raises(CompactWhileRunningError):
+            await harness.session.compact()
+        assert "thread/compact/start" not in harness.server.methods()
+        harness.server.complete()
+        _ = await asyncio.wait_for(ticket.outcome(), 2)
+    finally:
+        await harness.stop()
+
+
+async def test_compact_transport_close_during_request_raises(tmp_path: Path) -> None:
+    server = FakeAppServer()
+    server.compact_gate = asyncio.get_running_loop().create_future()
+    harness = await start(tmp_path, server=server)
+    try:
+        task = asyncio.create_task(harness.session.compact())
+        await harness.wait_until(lambda: "thread/compact/start" in server.methods())
+        server.disconnect("app-server closed its stdout")
+        with pytest.raises(HarnessCompactError, match="closed during compaction"):
+            await task
     finally:
         await harness.stop()

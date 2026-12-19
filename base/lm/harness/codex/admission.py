@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from base.lm.harness.codex.frames import (
     INVALID_PARAMS,
     INVALID_REQUEST,
@@ -19,6 +21,21 @@ from base.lm.harness.codex.frames import (
 def observed_turn_name(params: RequestParams) -> str | None:
     turn = as_object(params.get("turn"))
     return as_text(turn.get("id")) if turn.get("status") == "inProgress" else None
+
+
+def observed_interrupt_target(
+    turn_id: str | None,
+    *,
+    open_turns: Mapping[str, str],
+    observed: set[str],
+    interrupting: set[str],
+) -> str | None:
+    name = next((name for name, local in open_turns.items() if local in observed), None)
+    if name is None or name in interrupting:
+        return None
+    if turn_id is not None and open_turns[name] != turn_id:
+        return None
+    return name
 
 
 # meiva:note

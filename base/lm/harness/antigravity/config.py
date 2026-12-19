@@ -19,18 +19,45 @@ from base.lm.harness.antigravity.background import (
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 DEFAULT_MODEL = "gemini-4-neon-high"
 MINIMUM_ACP_VERSION = (1, 5, 14)
+# meiva:note
+# Verified against the published `agy` binaries: 1.5.0, the first release with `agy acp`,
+# dispatches a leading `/compact` prompt as the CLI's compaction command (1.5.14 through 1.6.1 do
+# the same). The existing 1.5.14 startup gate keeps every started session above this floor.
+# meiva:link base/lm/harness/antigravity/docs/antigravity.md
+MINIMUM_COMPACT_VERSION = (1, 5, 0)
 
 
-def require_steering_version(initialized: dict[str, object]) -> None:
+def agent_version(initialized: dict[str, object]) -> str | None:
     info = initialized.get("agentInfo")
     version = info.get("version") if is_object_dict(info) else None
+    return version if isinstance(version, str) else None
+
+
+def _version_tuple(version: str | None) -> tuple[int, int, int] | None:
     match = (
         re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\+.+)?", version) if isinstance(version, str) else None
     )
-    if match is None or tuple(map(int, match.groups())) < MINIMUM_ACP_VERSION:
+    return (
+        None if match is None else (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    )
+
+
+def require_steering_version(initialized: dict[str, object]) -> None:
+    version = agent_version(initialized)
+    parsed = _version_tuple(version)
+    if parsed is None or parsed < MINIMUM_ACP_VERSION:
         minimum = ".".join(map(str, MINIMUM_ACP_VERSION))
         raise RuntimeError(
             f"lossless ACP steering requires agy {minimum} or later, got {version!r}"
+        )
+
+
+def require_compact_version(version: str | None) -> None:
+    parsed = _version_tuple(version)
+    if parsed is None or parsed < MINIMUM_COMPACT_VERSION:
+        minimum = ".".join(map(str, MINIMUM_COMPACT_VERSION))
+        raise RuntimeError(
+            f"Antigravity context compaction over ACP requires agy {minimum} or later, got {version!r}"
         )
 
 

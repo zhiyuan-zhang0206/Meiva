@@ -4,6 +4,8 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.claude.config import BridgeConfig
@@ -11,14 +13,18 @@ from base.lm.harness.claude.context import context_usage_from, context_window_fr
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.tests.fake_sdk import (
     AssistantMessage,
+    Block,
     Emit,
+    EndStream,
     FakeSDK,
     Finish,
     ResultMessage,
+    SystemMessage,
     TextBlock,
 )
 from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.events import ContextUsage, TurnCompleted
+from base.lm.harness.events import ContextCompacted, ContextUsage, TurnCompleted, TurnStarted
+from base.lm.harness.session.failure import CompactWhileRunningError, HarnessCompactError
 
 
 async def _events(session: ClaudeSession) -> tuple[list[Any], asyncio.Task[None]]:
@@ -42,9 +48,9 @@ async def _wait_for(events: list[Any], kind: type) -> Any:
             await asyncio.sleep(0.002)
 
 
-async def test_compact_sends_the_slash_command_as_a_user_message(tmp_path: Path) -> None:
-    sdk = FakeSDK()
-    sdk.passive = True
+async def _started_session(
+    tmp_path: Path, sdk: FakeSDK
+) -> tuple[ClaudeSession, list[Any], asyncio.Task[None]]:
     session = ClaudeSession(
         BridgeConfig(cwd=tmp_path),
         environ={"HOME": str(tmp_path)},
@@ -52,10 +58,26 @@ async def test_compact_sends_the_slash_command_as_a_user_message(tmp_path: Path)
         sdk=sdk,
         clock=system_clock(),
     )
+    events, drain = await _events(session)
     await session.start()
+    return session, events, drain
+
+
+async def _close(session: ClaudeSession, drain: asyncio.Task[None]) -> None:
+    await session.close()
+    drain.cancel()
+    await asyncio.gather(drain, return_exceptions=True)
+
+
+async def test_compact_sends_the_slash_command_and_waits_for_confirmation(
+    tmp_path: Path,
+) -> None:
+    sdk = FakeSDK()
+    session, events, drain = await _started_session(tmp_path, sdk)
     try:
         await session.compact()
         client = sdk.clients[-1]
+        await _wait_for(events, ContextCompacted)
         assert client.sent == [
             {
                 "type": "user",
@@ -63,8 +85,72 @@ async def test_compact_sends_the_slash_command_as_a_user_message(tmp_path: Path)
                 "parent_tool_use_id": None,
             }
         ]
+        assert not [event for event in events if isinstance(event, TurnStarted | TurnCompleted)]
+        assert session.totals.turns == 0
+        assert session.totals.input_tokens == 0
     finally:
-        await session.close()
+        await _close(session, drain)
+
+
+async def test_compact_cli_error_raises_harness_compact_error(tmp_path: Path) -> None:
+    sdk = FakeSDK(
+        compact_scripts=[
+            [
+                Finish(
+                    ResultMessage(
+                        subtype="error_during_execution",
+                        is_error=True,
+                        errors=["compaction refused"],
+                        result="compaction refused",
+                    )
+                )
+            ]
+        ]
+    )
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        with pytest.raises(HarnessCompactError, match="compaction refused"):
+            await session.compact()
+        assert not [event for event in events if isinstance(event, ContextCompacted)]
+        assert session.totals.turns == 0
+    finally:
+        await _close(session, drain)
+
+
+async def test_compact_without_a_compact_boundary_raises(tmp_path: Path) -> None:
+    sdk = FakeSDK(compact_scripts=[[Finish(ResultMessage(subtype="success"))]])
+    session, _events_list, drain = await _started_session(tmp_path, sdk)
+    try:
+        with pytest.raises(HarnessCompactError, match="compact_boundary"):
+            await session.compact()
+    finally:
+        await _close(session, drain)
+
+
+async def test_compact_refuses_while_a_turn_is_running(tmp_path: Path) -> None:
+    sdk = FakeSDK(scripts=[[Block()]])
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        await session.deliver([HarnessInput.of(key="k1", text="hello")])
+        await _wait_for(events, TurnStarted)
+        with pytest.raises(CompactWhileRunningError):
+            await session.compact()
+        assert sdk.clients[-1].queries == ["hello"]
+    finally:
+        await _close(session, drain)
+
+
+async def test_compact_stream_end_before_result_raises(tmp_path: Path) -> None:
+    sdk = FakeSDK(
+        compact_scripts=[[Emit(SystemMessage(subtype="compact_boundary", data={})), EndStream()]]
+    )
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        with pytest.raises(HarnessCompactError, match="ended during compaction"):
+            await session.compact()
+        await _wait_for(events, ContextCompacted)
+    finally:
+        await _close(session, drain)
 
 
 async def test_context_usage_comes_from_message_usage_and_result_window(tmp_path: Path) -> None:
@@ -150,6 +236,13 @@ def test_context_window_reads_the_result_model_usage() -> None:
             "model-b": {"contextWindow": 2000},
         }
     )
-    assert context_window_from(message) == 2000
+    assert context_window_from(message) is None
     assert context_window_from(message, model="model-a") == 1000
-    assert context_window_from(ResultMessage(model_usage={"model-a": {"contextWindow": 0}})) is None
+    assert context_window_from(message, model="model-b") == 2000
+    assert context_window_from(message, model="model-c") is None
+    assert (
+        context_window_from(
+            ResultMessage(model_usage={"model-a": {"contextWindow": 0}}), model="model-a"
+        )
+        is None
+    )

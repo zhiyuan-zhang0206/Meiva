@@ -40,9 +40,9 @@ directly: the uniform surface is this adapter, not a shared wire protocol.
 | `transport.py` | `StdioAppServer`, the shell of the child's pipes: spawn, write a line, read newline-delimited frames in 64 KiB chunks, correlate a reply |
 | `frames.py` | the JSON-RPC wire: frames, the compact one-line encoding, what an inbound line is (`classify`), the reply-to-result rule, the two errors |
 | `requests.py` | what the session sends (`initialize`, `thread/*`, `turn/start`, `turn/steer`, `turn/interrupt`) and the frame it answers a server request with |
-| `operations.py` | operations outside a turn: the `thread/compact/start` request and the `thread/tokenUsage/updated` → `ContextUsage` mapping |
+| `operations.py` | operations outside a turn: the `thread/compact/start` request, pending-compaction state and process-tree gated background commands |
 | `turns.py` | what a message means and what a settled turn is: `inbound`, `item`, `binding`, `error_report`, `unclaimed_text`, `TurnRecord`, `settle` |
-| `mapping.py` | pure `ThreadItem` → event translation and usage extraction |
+| `mapping.py` | pure `ThreadItem` → event translation and single-pass `tokenUsage` → `Usage`/`ContextUsage` extraction |
 | `config.py` | `CodexConfig` and the command line |
 | `auth.py` | the credential environment the child receives: which variables are removed, and the explicit opt-in that keeps them |
 
@@ -114,10 +114,14 @@ Details: [delivery](../../docs/delivery.md).
 ## Compaction and context usage
 
 `CodexSession.compact()` sends `thread/compact/start` with `{"threadId": thread_id}`. The
-empty response acknowledges the request; completion is the existing `contextCompaction`
-item mapping to `ContextCompacted`. A server that answers the method as unknown
-(JSON-RPC `-32601`) is reported as requiring `codex app-server 0.166.0 or later`, the
-version whose generated schema the request is verified against.
+empty response acknowledges the request; the compaction turn and its completed
+`contextCompaction` item attribute to the pending compaction, emit `ContextCompacted` and
+never open, settle or bill a harness turn. It returns only after that item and the
+compaction turn complete, refuses with `CompactWhileRunningError` while a turn is active,
+and raises `HarnessCompactError` on a rejection, failed turn, missing item or transport
+exit. A server that answers the method as unknown (JSON-RPC `-32601`) is reported as
+requiring `codex app-server 0.166.0 or later`, the version whose generated schema the
+request is verified against.
 
 Each `thread/tokenUsage/updated` notification for a turn this session owns emits
 `ContextUsage(used_tokens=tokenUsage.last.totalTokens, window_tokens=tokenUsage.modelContextWindow)`.

@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from base.lm.harness.claude.mapping import AssistantError, ResultFields, sanitize_error_text
+from base.lm.harness.claude.mapping import (
+    AssistantError,
+    ResultFields,
+    parse_result,
+    sanitize_error_text,
+)
 from base.lm.harness.events import TurnCompleted
 from base.lm.harness.session import SessionTotals
+from base.lm.harness.session.failure import CompactCompletion
 
 # meiva:note
 # How one result message settles a turn: what the outcome is, what the stream is told, and what
@@ -29,6 +35,30 @@ class ResultSettlement:
     totals: SessionTotals
     session_id: str | None
     completed: TurnCompleted
+
+
+# meiva:note
+# The slash-command result of one on-demand compaction: it confirms the operation only when the
+# CLI reports success and `compact_boundary` already emitted `ContextCompacted`, and never
+# settles, opens or bills a harness turn.
+# meiva:link base/lm/harness/docs/harness.md
+@dataclass(frozen=True, slots=True)
+class PendingCompact:
+    completion: CompactCompletion = field(default_factory=CompactCompletion)
+
+    def fail(self, message: str) -> None:
+        self.completion.fail(message)
+
+    def result(self, message: object) -> None:
+        fields = parse_result(message)
+        if fields.is_error or fields.errors:
+            detail = "; ".join(fields.errors) or fields.result_text or fields.subtype
+            self.completion.fail(f"Claude compaction failed: {detail}")
+            return
+        if not self.completion.compacted:
+            self.completion.fail("Claude compaction finished without a compact_boundary")
+            return
+        self.completion.mark_confirmed()
 
 
 # meiva:note
