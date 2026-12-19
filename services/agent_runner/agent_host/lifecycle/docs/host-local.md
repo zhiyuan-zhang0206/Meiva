@@ -67,9 +67,8 @@ MH exec/SDK child environments get `CLAUDE_CODE_OAUTH_TOKEN` and the web-search
 keys (`BRAVE_API_KEY`, `JINA_API_KEY`, `DEEPSEEK_API_KEY`) from this file,
 Native `ProviderKeys` and semantic-memory locators are built from it, and the
 `embeddinggemma` and `memory-indexer` sidecars read it themselves through
-`--credentials-file`. The sidecar takes `--credentials-file` (and
-`--require-api-key`); until `host_deploy` renders sidecar units, the installed
-plist must carry them.
+`--credentials-file` and `--require-api-key`; `host_deploy` renders both into
+their unit specs from `host.json` `credentials_file`.
 
 An Agent defaults to `harness: "claude_code"` and uses the node's `claude`
 executable with OS `$HOME/.claude`. Set `harness: "codex"` for an Agent that
@@ -630,8 +629,10 @@ The peer fleet deploy (`python -m scripts.host_ops.host_deploy fleet`, see the
 [runbook](../../../../../docs/conventions/runbook.md#updating-a-networked-cluster)) derives the host
 plist inside prepare: the staged release checks that it can read the host bootstrap and
 Agent registry, then its `host preflight` writes `state/deploy-runs/<release>.host.plist`
-with the installed interpreter and `PATH`. Agent provider settings are validated by the runtime. The
-updater installs that plist and the release's entrypoints after the flip and reloads each
+with the installed interpreter and `PATH` and validates the rendered host, web and installed
+sidecar unit specs. Agent provider settings are validated by the runtime. The
+updater renders and installs every unit spec through `ProcessSupervisor` and the release's
+entrypoints after the flip and reloads each
 installed release LaunchAgent through `bootout` and `bootstrap`. Before acknowledging a
 healthy cutover, it verifies the Agent Host commit, checks sidecar startup and requires Web's
 loopback `/login` to return 200 from the target release's Web process. A failed check leaves the pointers and unit files

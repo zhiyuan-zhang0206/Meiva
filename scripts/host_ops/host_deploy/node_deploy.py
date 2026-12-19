@@ -145,6 +145,14 @@ def activate_prepared_release(
         web_health_timeout_s=cfg.web_health_timeout_s,
         keep_releases=cfg.keep_releases,
         force=force,
+        python_bin=str(cfg.python_bin),
+        extra_path=cfg.extra_path,
+        node_bin=None if cfg.node_bin is None else str(cfg.node_bin),
+        credentials_file=(
+            None
+            if host.credentials_file is None
+            else str((deployer.home / host.credentials_file).resolve())
+        ),
     )
     if update is not None:
         return update(spec)

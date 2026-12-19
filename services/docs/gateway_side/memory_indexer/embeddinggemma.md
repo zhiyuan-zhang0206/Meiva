@@ -1,12 +1,12 @@
 # EmbeddingGemma 2 HTTP Provider
 
 `--embedding-backend embeddinggemma` selects the text-only, 768-dimensional provider on the
-memory-indexer and memory-search sidecars (the installed plist carries the flag; `gemini`
+memory-indexer and memory-search sidecars (the unit spec carries the flag; `gemini`
 remains the default). The indexer and search services use HTTP only; neither imports a model
 runtime or downloads weights. The inference server is either an external, operator-run service
 (the explicit `MEIVA_EMBEDDINGGEMMA_ENDPOINT` launch-environment form) or the
 [managed sidecar](#managed-hosting): the `embeddinggemma` host sidecar launched by launchd from
-its installed plist, whose argv carries the model path, device, revision, model locator, cache,
+its rendered unit spec, whose argv carries the model path, device, revision, model locator, cache,
 bind host, port, optional LiteRT path, `--credentials-file` and `--require-api-key`.
 
 ## Configuration and artifact identity
@@ -73,9 +73,11 @@ The `embeddinggemma` sidecar unit (`services.derived.embeddinggemma.daemon`) rea
 | `--credentials-file` | Absolute path to the host credentials file named by `host.json`; reads only `MEIVA_EMBEDDINGGEMMA_API_KEY` |
 | `--require-api-key` | Fail the start fast when `MEIVA_EMBEDDINGGEMMA_API_KEY` is absent |
 
-The installed plist's `ProgramArguments[0]` is the interpreter that runs the server. **The sidecar
-takes `--credentials-file` (and `--require-api-key`); until `host_deploy` renders sidecar units,
-the installed plist must carry them.** Client units carry the endpoint, model locator and revision
+The rendered plist's `ProgramArguments[0]` is the interpreter that runs the server.
+`host_deploy` renders `--credentials-file <absolute path>` (from `host.json`
+`credentials_file`) and `--require-api-key` into the `embeddinggemma` and
+`memory-indexer` unit specs; a spec cannot be built without them. Client units
+carry the endpoint, model locator and revision
 in their own launch specs: the host unit's launch environment (`MEIVA_EMBEDDINGGEMMA_ENDPOINT`,
 `MEIVA_EMBEDDINGGEMMA_MODEL`, `MEIVA_EMBEDDINGGEMMA_REVISION`); the memory-indexer sidecar flags
 (`--embedding-backend embeddinggemma`, `--embedding-url`, `--embedding-model`,
@@ -83,13 +85,13 @@ in their own launch specs: the host unit's launch environment (`MEIVA_EMBEDDINGG
 flags (`--embedding-backend embeddinggemma`, `--embedding-revision`).
 
 `MEIVA_EMBEDDINGGEMMA_API_KEY` is optional: it lives in the host credentials file named by
-`host.json` and never in a unit's environment, argv or logs. When it is set, add
-`--credentials-file <absolute path>` and `--require-api-key` to the installed EmbeddingGemma
-sidecar plist argv; the server then requires the bearer token.
+`host.json` and never in a unit's environment, argv or logs. The `embeddinggemma`
+unit spec always carries `--credentials-file <absolute path>` and
+`--require-api-key`; the server then requires the bearer token.
 
 ### Switching `cpu` and `gpu`
 
-Change `--device` in the hosting machine's installed `embeddinggemma` sidecar plist and restart
+Change `--device` in the hosting machine's `embeddinggemma` unit spec and restart
 that sidecar. Only the `--device` argument of the unit changes. The served artifact, the model
 locator, the endpoint and the embedding-space fingerprint (which hashes the revision and the retrieval
 protocol, never the device, host or locator) are unchanged, so the gateway, the indexer and
@@ -135,8 +137,8 @@ the package.
   `--require-api-key`. The sidecar reads only that key with the shared strict
   credentials reader (0600, owned by the host user, allowlisted name); a missing
   key with `--require-api-key` fails the start fast, and the key never appears in
-  argv or logs. **The sidecar takes `--credentials-file` (and `--require-api-key`); until
-  `host_deploy` renders sidecar units, the installed plist must carry them.** Semantic recall
+  argv or logs. `host_deploy` renders both flags into the `embeddinggemma` and
+  `memory-indexer` unit specs from `host.json` `credentials_file`. Semantic recall
   receives the key from the host credentials file, and the memory-indexer sidecar reads its
   keys from its own `--credentials-file`. Prefer `--bind-host` on a private address, or
   `127.0.0.1` when every client is on the hosting machine.
@@ -152,10 +154,10 @@ client is local) before relying on a remote host there.
 
 ### Migrating from a hand-run service
 
-1. Put the model file on the hosting machine, point the sidecar plist's `--model-path` at it,
-   and set `--revision` to its SHA256. Install or locate `litert_lm` as above; the plist's
+1. Put the model file on the hosting machine, point the sidecar unit spec's `--model-path` at it,
+   and set `--revision` to its SHA256. Install or locate `litert_lm` as above; the unit spec's
    interpreter and `--litert-path` select it.
-2. Write the hosting machine's installed `embeddinggemma` sidecar plist with its full argv
+2. Give the hosting machine's `embeddinggemma` unit spec its full argv
    (`--model-path`, `--device`, `--revision`, `--model`, `--cache-dir`, `--max-input-length`,
    `--bind-host`, `--port`, optional `--litert-path`, and `--credentials-file <absolute path>`
    plus `--require-api-key` when the host credentials file carries the bearer token). Set each

@@ -60,10 +60,10 @@ launch spec:
   `JINA_API_KEY` and `DEEPSEEK_API_KEY`, alongside the launch facts those
   processes need;
 - Native `ProviderKeys` and semantic-memory locators, built from the same file;
-- `--credentials-file <abs path>` argv for launchd sidecars that read the file
-  themselves: the `embeddinggemma` and `memory-indexer` sidecars. Each sidecar
-  takes `--credentials-file` (and `--require-api-key`); until `host_deploy`
-  renders sidecar units, the installed plist must carry them.
+- `--credentials-file <abs path>` argv and `--require-api-key` for launchd
+  sidecars that read the file themselves: the `embeddinggemma` and
+  `memory-indexer` sidecars. `host_deploy` renders both flags from `host.json`
+  `credentials_file`; a missing `credentials_file` refuses their unit specs.
 
 The credentials file accepts UTF-8 without a byte-order mark (BOM), one
 `NAME=value` line per file line, blank lines and lines whose first

@@ -9,8 +9,8 @@ in-memory matrix (~2k rows x 3072 dims float32 ≈ 24MB) and its npz
 persistence.
 
 **Deployment**: runs as the `memory-search` launchd sidecar
-(`io.meiva.host.<node>.sidecar.memory-search`); its plist is installed outside
-this repo, and `host_deploy` discovers and reloads the installed unit. See
+(`io.meiva.host.<node>.sidecar.memory-search`); `host_deploy` renders and
+installs its plist from the unit-spec table and reloads the unit. See
 [Background services](../../services.md).
 
 ## Core Responsibilities

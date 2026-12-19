@@ -71,9 +71,9 @@ identity check. Durable names and cluster role tokens remain unchanged.
 | `observability-station` | legacy role label accepted by the machine identity contract; no services |
 
 Launchd owns the deployed host and the installed web and sidecar units;
-`host_deploy` derives and installs the host plist, copies the release
-entrypoints, and reloads the installed units it discovers. The capability flags
-do not select a service roster. See
+`host_deploy` renders every unit spec from one table, installs the specs through
+`ProcessSupervisor`, copies the release entrypoints, and reloads the installed
+units. The capability flags do not select a service roster. See
 [Background services](../../../../services/docs/services.md).
 
 ## The `machines` table

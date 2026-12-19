@@ -4,8 +4,9 @@ This directory indexes the memory and embedding services that were historically
 grouped with the gateway capability. The capability flags are legacy labels in
 the machine identity; the services are launchd-managed sidecars on hosts where
 their plists are installed, and the Agent Host serves the HTTP API and browser
-origin on every host. `host_deploy` discovers the installed sidecar units
-(`services/agent_runner/host_deploy/plist.py`).
+origin on every host. `host_deploy` renders and installs each installed sidecar
+unit's plist from its unit-spec table
+(`services/agent_runner/host_deploy/plist.py:UNIT_SPECS`).
 
 | Sidecar kind | Responsibility | File |
 |---|---|---|

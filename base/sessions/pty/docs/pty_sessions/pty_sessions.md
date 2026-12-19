@@ -6,9 +6,9 @@
 
 Every agent interactive shell and background job runs in the machine's `pty-sessions`
 service (`services/agent_runner/pty_sessions/`), the launchd sidecar
-`io.meiva.host.<node>.sidecar.pty-sessions` where its plist is installed (the plist
-is installed outside this repo; `host_deploy` discovers and reloads the installed
-unit). It has no database. It holds each session's pty master and an in-memory
+`io.meiva.host.<node>.sidecar.pty-sessions` where its plist is installed
+(`host_deploy` renders and installs the plist from the unit-spec table and
+reloads the unit). It has no database. It holds each session's pty master and an in-memory
 session table; `base/sessions/backend.PtySessionBackend` is its client, and the
 SDK keeps its named-session surface (`meiva.shell.sessions`, background jobs,
 schedules) unchanged. Decision:

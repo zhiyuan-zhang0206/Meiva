@@ -453,7 +453,7 @@ def _reloaded_labels(supervisor: FakeProcessSupervisor) -> list[str]:
     return [call.service.label for call in supervisor.calls if call.action == "reload"]
 
 
-def test_update_refuses_browser_plist_without_machine_name_before_any_restart(
+def test_update_renders_and_installs_sidecar_specs_before_restart(
     tmp_path: Path,
 ) -> None:
     layout = _activate_env(tmp_path)
@@ -486,12 +486,52 @@ def test_update_refuses_browser_plist_without_machine_name_before_any_restart(
         diff_paths=lambda *_a, **_k: (),
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
+    assert res.status == "active" and doc is not None and doc["ok"] is True
+    rendered = _OBJ.validate_python(plistlib.loads(browser_plist.read_bytes()))
+    args = TypeAdapter(list[str]).validate_python(rendered["ProgramArguments"])
+    assert "services.desktop.browser.daemon" in args
+    assert args[-2:] == ["--machine-name", "mini"]
+    installed = {call.service.label for call in supervisor.calls if call.action == "install"}
+    assert installed == {
+        "io.meiva.host.mini",
+        "io.meiva.web.mini",
+        browser_label,
+    }
+    assert _reloaded_labels(supervisor) == [
+        "io.meiva.host.mini",
+        "io.meiva.web.mini",
+        browser_label,
+    ]
+    assert doc["restarted_services"] == ["host", "web", "browser"]
+
+
+def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
+    tmp_path: Path,
+) -> None:
+    layout = _activate_env(tmp_path)
+    spec = _spec(tmp_path)
+    memory_label = sidecar_plist_label("mini", "memory-indexer")
+    memory_plist = Path(str(spec.launch_agents_dir)) / f"{memory_label}.plist"
+    _ = memory_plist.write_bytes(plistlib.dumps({"Label": memory_label}))
+    supervisor = FakeProcessSupervisor()
+    res = run_transient_update(
+        spec,
+        clock=lambda: _NOW,
+        monotonic=_Ticker(),
+        sleep=lambda _s: None,
+        supervisor=supervisor,
+        run_subprocess=_probe_commands(layout),
+        probe_health=lambda _u, _t: (True, "n" * 40),
+        probe_url=lambda _u, _t: True,
+        http_post=lambda _u, _b, _t, _s: (200, {"ready_at": _NOW.timestamp() + 1.5}),
+        diff_paths=lambda *_a, **_k: (),
+    )
+    doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert res.status == "failed" and doc is not None and doc["ok"] is False
-    assert str(browser_plist) in res.message and "--machine-name" in res.message
+    assert "credentials_file" in res.message
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
     assert doc["restarted_services"] == [] and doc["failed_service"] is None
-    assert supervisor.status_calls == []
     assert [call.action for call in supervisor.calls] == ["remove"]
 
 

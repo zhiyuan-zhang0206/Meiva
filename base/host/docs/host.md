@@ -68,6 +68,13 @@ and `cli`, a component never builds a second launchd path of its own; the deskto
 helper (the TCC ancestor unit) and desktop readiness probes still call `launchctl` directly as
 explicit exceptions.
 
+`host_deploy`'s unit-spec table (`services/agent_runner/host_deploy/plist.py:UNIT_SPECS`)
+renders the host, web and installed managed-sidecar specs and installs each through
+`ProcessSupervisor.install`. A spec declares its required value flags and switches; the renderer
+refuses to build one missing them (the browser and computer-mcp specs carry `--machine-name`,
+and the embeddinggemma and memory-indexer specs carry `--credentials-file` and
+`--require-api-key` from `host.json` `credentials_file`).
+
 `base/host/net/resilience.py` owns the shared retry primitives: immutable `Policy`
 parameters, the `retry` / `aretry` executors and the wait seam a caller passes its
 own clock through. [Retry primitives and the wait seam](resilience.md) is the current node.

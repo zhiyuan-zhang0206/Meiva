@@ -3,9 +3,12 @@
 The agent-host deployer (`python -m scripts.host_ops.host_deploy`, implementation
 in `services/agent_runner/host_deploy/`) stages each release under
 `<host_home>/releases/<release_id>`, switches `current` and `previous`, derives
-and installs the host plist, copies the release `*_entry.py` launchers into
-`<host_home>/bin`, and reloads the installed launchd units it discovers. It
-discovers the installed units rather than reading a central roster.
+and installs every unit spec through the `ProcessSupervisor` port, copies the
+release `*_entry.py` launchers into `<host_home>/bin`, and reloads the installed
+launchd units. The unit-spec table in
+`services/agent_runner/host_deploy/plist.py:UNIT_SPECS` covers the host, the web
+unit and every sidecar; the host config names the unit labels and the installed
+sidecar plists name which sidecars a host runs.
 
 - **Agent Host** (`io.meiva.host.<node>`) —
   `services/agent_runner/agent_host/`: one daemon per machine runs local agents
@@ -16,23 +19,23 @@ discovers the installed units rather than reading a central roster.
   and [Host Agent registry in host.db](../agent_runner/agent_host/lifecycle/docs/host-registry.md).
 - **Web** (`io.meiva.web.<node>`) — `ui/web`: the loopback Next.js server on
   `127.0.0.1:8290`, started by the release's `web_entry.py`. Its plist is
-  installed outside this repo; the deployer discovers and reloads the installed
-  unit.
+  rendered and installed by the deployer.
 - **Managed sidecars** (`io.meiva.host.<node>.sidecar.<kind>`) — entry modules
-  listed in `services/agent_runner/host_deploy/plist.py:SIDECAR_MODULES`; their
-  plists are installed outside this repo, and the deployer discovers and reloads
-  the installed units:
+  listed in `services/agent_runner/host_deploy/plist.py:SIDECAR_MODULES`; for
+  every installed sidecar unit the deployer renders and installs its plist from
+  the unit-spec table:
   - `browser` — `services.desktop.browser.daemon`: the shared headed Chrome
-    and its in-unit `browser-mcp` child;
+    and its in-unit `browser-mcp` child; the spec carries `--machine-name`
+    (`computer-mcp` carries it too);
     [Browser service](agent_runner_side/browser/browser/browser.md).
   - `computer-mcp` — `services.desktop.computer.mcp_daemon`: desktop actions
     through the permissions helper;
     [Computer-mcp](agent_runner_side/computer-mcp/computer-mcp.md).
   - `embeddinggemma` — `services.derived.embeddinggemma.daemon`: local text
-    embeddings;
+    embeddings; the spec carries `--credentials-file` and `--require-api-key`;
     [EmbeddingGemma](gateway_side/memory_indexer/embeddinggemma.md).
   - `memory-indexer` — `services.derived.memory_indexer.daemon`: the memory-pool
-    vector index;
+    vector index; the spec carries `--credentials-file` and `--require-api-key`;
     [Memory-Indexer](gateway_side/memory_indexer/memory-indexer.md).
   - `memory-search` — `services.derived.memory_search.daemon`: the local NumPy
     vector store; [Memory Search](gateway_side/memory_search/memory-search.md).

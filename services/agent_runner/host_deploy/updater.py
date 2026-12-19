@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, overload
+from typing import Final, Literal, overload
 
 from pydantic import TypeAdapter
 
@@ -62,9 +62,19 @@ from .node_deploy import (
     count_running_turns,
     default_http_post,
     host_plist_path,
+    read_configured_credentials_file,
+    read_configured_deploy,
+    read_configured_node,
     read_local_token,
 )
-from .plist import BRIDGE_PLIST_PREFIX, discover_bridge_labels, discover_installed_services
+from .plist import (
+    BRIDGE_PLIST_PREFIX,
+    SIDECAR_MODULES,
+    UnitSpecContext,
+    discover_bridge_labels,
+    discover_installed_services,
+    render_unit_spec,
+)
 from .release_build import ImmutableOciRelease
 
 _log = logging.getLogger(__name__)
@@ -77,6 +87,7 @@ _RELOAD_EXIT_TIMEOUT_S = 60.0
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
+_FALLBACK_PYTHON_BIN: Final[Path] = Path("/usr/bin/python3")
 
 
 @overload
@@ -185,7 +196,7 @@ class _Activation:
 
     def installed(self) -> dict[str, str]:
         spec = self.spec
-        installed = (
+        discovered = (
             discover_installed_services(
                 self.agents_dir(),
                 spec.node_name,
@@ -193,10 +204,14 @@ class _Activation:
                 web_label=spec.web_label,
             )
             if spec.node_name
-            else {"host": spec.host_label, **({"web": spec.web_label} if spec.web_label else {})}
+            else {}
         )
-        if "host" not in installed or (spec.web_label is not None and "web" not in installed):
-            raise RuntimeError("configured host or web LaunchAgent plist is missing")
+        web_label = spec.web_label if spec.web_label is not None else discovered.get("web")
+        installed = {
+            "host": spec.host_label,
+            **({"web": web_label} if web_label is not None else {}),
+            **{kind: discovered[kind] for kind in SIDECAR_MODULES if kind in discovered},
+        }
         bridges = discover_bridge_labels(
             self.agents_dir(),
             self.layout.host_home,
@@ -215,19 +230,55 @@ class _Activation:
             return
         write_bytes_atomic(path, data, mode=mode)
 
-    def install_units(self, release_dir: Path, host_plist: bytes | None) -> None:
-        """Install the release's entrypoints and, when the host reloads, its derived host plist."""
+    def _unit_context(self, host_plist: bytes | None, installed: dict[str, str]) -> UnitSpecContext:
+        spec = self.spec
+        home = Path(spec.host_home).resolve()
+        config_path = Path(spec.config_path).resolve()
+        deploy = read_configured_deploy(config_path)
+        node = spec.node_name or read_configured_node(config_path) or ""
+        python_value = spec.python_bin or (str(deploy.python_bin) if deploy is not None else None)
+        extra_path = spec.extra_path or (
+            deploy.extra_path if deploy is not None else DEFAULT_EXTRA_PATH
+        )
+        node_bin_value = spec.node_bin or (
+            str(deploy.node_bin) if deploy is not None and deploy.node_bin is not None else None
+        )
+        credentials_value = spec.credentials_file or read_configured_credentials_file(
+            config_path, home=home
+        )
+        return UnitSpecContext(
+            host_home=home,
+            user_home=Path(spec.user_home).resolve(),
+            config_path=config_path,
+            node=node,
+            host_label=spec.host_label,
+            python_bin=Path(python_value) if python_value else _FALLBACK_PYTHON_BIN,
+            agents_dir=self.agents_dir(),
+            web_label=installed.get("web", spec.web_label),
+            web_port=spec.web_port,
+            browser_port=spec.browser_port,
+            node_bin=Path(node_bin_value) if node_bin_value else None,
+            extra_path=extra_path,
+            credentials_file=Path(credentials_value) if credentials_value else None,
+            host_plist=host_plist,
+        )
+
+    def _rendered_units(
+        self, installed: dict[str, str], host_plist: bytes | None
+    ) -> tuple[UnitSpec, ...]:
+        context = self._unit_context(host_plist, installed)
+        kinds = ["host"]
+        if "web" in installed:
+            kinds.append("web")
+        kinds.extend(kind for kind in SIDECAR_MODULES if kind in installed)
+        return tuple(render_unit_spec(kind, context, uid=self.spec.uid) for kind in kinds)
+
+    def install_units(self, release_dir: Path, units: Sequence[UnitSpec]) -> None:
+        """Install the release's entrypoints and every rendered unit spec."""
         for source in sorted((release_dir / _ENTRYPOINT_SOURCE).glob("*_entry.py")):
             self._replace(self.layout.bin_dir / source.name, source.read_bytes(), mode=0o755)
-        if host_plist is not None and self.host_plist is not None:
-            self.supervisor.install(
-                UnitSpec(
-                    ServiceRef(self.spec.host_label, self.spec.uid),
-                    self.host_plist,
-                    host_plist,
-                    mode=0o600,
-                )
-            )
+        for unit in units:
+            self.supervisor.install(unit)
 
     def _wait_for_drain(self) -> None:
         deadline = self.monotonic() + max(0.0, self.spec.drain_timeout_s)
@@ -446,13 +497,14 @@ class _Activation:
         host_plist = self.derived_host_plist()
         if host_plist is not None:
             self.host_plist = self.agents_dir() / f"{spec.host_label}.plist"
+        units = self._rendered_units(installed, host_plist)
         extra = self.plan_diff(prior)
         self.stop_admitting()
         if prior is not None and prior != release_dir:
             atomic_symlink(layout.previous_link, prior)
         atomic_symlink(layout.current_link, release_dir)
         self.point_cli_entry()
-        self.install_units(release_dir, host_plist)
+        self.install_units(release_dir, units)
         extra.update(self.verify(installed, release_dir))
         extra["restarted_services"] = list(self.restarted)
         return self.result("active", f"Activated release {spec.release_id}"), extra
