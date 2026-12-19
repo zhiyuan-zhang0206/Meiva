@@ -8,6 +8,10 @@ from base.host.net.peer_exchange import (
     PeerErrorReply,
     PeerNotHomeReply,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
+    PeerNotificationsReply,
+    PeerNotificationsRequest,
+)
 
 
 def test_peer_error_and_not_home_bodies_are_strict() -> None:
@@ -56,3 +60,17 @@ def test_quiesce_request_and_reply_are_strict() -> None:
         _ = HostQuiesceReply.model_validate_json(
             '{"ok":true,"quiescing":false,"drained":true,"running_turns":-1}'
         )
+
+
+def test_notification_peer_request_and_reply_are_strict_owner_models() -> None:
+    request = PeerNotificationsRequest(ingress="air")
+    assert request.wire() == b'{"ingress":"air"}'
+    assert PeerNotificationsRequest.model_validate_json(request.wire()) == request
+    for raw in ("{}", '{"ingress":"air","focus":"7"}', '{"ingress":1}'):
+        with pytest.raises(ValidationError):
+            _ = PeerNotificationsRequest.model_validate_json(raw)
+    reply = PeerNotificationsReply(node="air", notifications=())
+    assert reply.wire() == b'{"node":"air","notifications":[]}'
+    assert PeerNotificationsReply.model_validate_json(reply.wire()) == reply
+    with pytest.raises(ValidationError):
+        _ = PeerNotificationsReply.model_validate_json('{"node":"air","notifications":[],"x":1}')

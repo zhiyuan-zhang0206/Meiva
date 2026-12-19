@@ -39,6 +39,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from ..config import HostConfig
 from ..registry_store import read_archived_parents
 from .directory import PeerDirectory
+from .listener import PeerRoute
 from .user_activity import UserActivity, WorkerIdentity, inactive_parent_links
 from .user_roster import (
     AgentRoute,
@@ -56,6 +57,7 @@ from .user_wire import (
     MAX_USER_REPLY,
     MAX_USER_REQUEST,
     USER_AGENTS_PATH,
+    USER_DIRECTORY_PATH,
     USER_LINEAGE_PATH,
     USER_NOTIFICATIONS_PATH,
     USER_PEER_PATH,
@@ -507,6 +509,17 @@ class UserRelay:
         return PeerNotificationRead(
             snapshots=cache.ordered(remote),
             failed=frozenset(cache.failed),
+        )
+
+    def routes(self) -> tuple[PeerRoute, ...]:
+        """Every user relay route served on the private peer listener."""
+        return (
+            PeerRoute(USER_PEER_PATH, self.receive, RESTART_REQUEST_LIMIT),
+            PeerRoute(USER_DIRECTORY_PATH, self.receive_directory, MAX_USER_REQUEST),
+            PeerRoute(USER_ROSTER_PATH, self.receive_roster, MAX_USER_REQUEST),
+            PeerRoute(USER_LINEAGE_PATH, self.receive_lineage, MAX_USER_REQUEST),
+            PeerRoute(USER_AGENTS_PATH, self.receive_agents, MAX_USER_REQUEST),
+            PeerRoute(USER_NOTIFICATIONS_PATH, self.receive_notifications, MAX_USER_REQUEST),
         )
 
     async def warm(self) -> None:

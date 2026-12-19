@@ -11,7 +11,6 @@ from pathlib import Path
 
 import httpx
 
-from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.host.system.process_supervisor import ProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
@@ -40,15 +39,6 @@ from .host_status import HostStatusPeer
 from .listener import PeerRoute, StreamPeerRoute, serve_peer_listener
 from .user_relay import UserRelay
 from .user_roster import UserWorkersPeer
-from .user_wire import (
-    MAX_USER_REQUEST,
-    USER_AGENTS_PATH,
-    USER_DIRECTORY_PATH,
-    USER_LINEAGE_PATH,
-    USER_NOTIFICATIONS_PATH,
-    USER_PEER_PATH,
-    USER_ROSTER_PATH,
-)
 
 
 def read_cluster_token(peer: PeerConfig, home: Path) -> str:
@@ -191,22 +181,7 @@ async def serve_peer_worker(
         host_deliver_peer_route(
             peer.delivery.writes, local_node=peer.delivery.writes.node.local_node
         ),
-        None if user is None else PeerRoute(USER_PEER_PATH, user.receive, RESTART_REQUEST_LIMIT),
-        None
-        if user is None
-        else PeerRoute(USER_DIRECTORY_PATH, user.receive_directory, MAX_USER_REQUEST),
-        None
-        if user is None
-        else PeerRoute(USER_ROSTER_PATH, user.receive_roster, MAX_USER_REQUEST),
-        None
-        if user is None
-        else PeerRoute(USER_LINEAGE_PATH, user.receive_lineage, MAX_USER_REQUEST),
-        None
-        if user is None
-        else PeerRoute(USER_AGENTS_PATH, user.receive_agents, MAX_USER_REQUEST),
-        None
-        if user is None
-        else PeerRoute(USER_NOTIFICATIONS_PATH, user.receive_notifications, MAX_USER_REQUEST),
+        *(() if user is None else user.routes()),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
         *_deploy_peer_routes(peer, home, route_clock, deploy_context, supervisor),

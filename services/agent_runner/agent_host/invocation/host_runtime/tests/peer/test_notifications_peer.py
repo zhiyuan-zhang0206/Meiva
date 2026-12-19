@@ -30,6 +30,7 @@ from base.api_contracts.question import QuestionType, TextQuestion
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.health import start_health_server, stop_health_server
+from base.host.net.peer_exchange import PeerErrorReply
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
@@ -264,6 +265,30 @@ async def _wait_peer(port: int) -> None:
             if response.status_code == 200:
                 return
     pytest.fail("peer listener did not become ready")
+
+
+@asynccontextmanager
+async def _stub_peer(
+    tmp_path: Path,
+    port: int,
+    handler: Callable[[bytes], Awaitable[tuple[int, bytes, str]]],
+) -> AsyncGenerator[str, None]:
+    home = (tmp_path / f"stub-{port}").resolve()
+    home.mkdir(parents=True)
+    route = ("POST", USER_NOTIFICATIONS_PATH)
+    server = await start_health_server(
+        "host_peer",
+        port,
+        home=home,
+        extra_routes={route: handler},
+        body_limits={route: MAX_USER_REQUEST},
+        auth_digests=frozenset({hashlib.sha256(_TOKEN.encode()).hexdigest()}),
+        image=LoadedCommit(source_root=home, sha="a" * 40),
+    )
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        await stop_health_server(server)
 
 
 @asynccontextmanager
@@ -552,7 +577,9 @@ async def test_peer_route_authorization_and_route_absence_from_public_listeners(
             reply = PeerNotificationsReply.model_validate_json(ok.content)
             assert reply.node == "air"
             assert [item.tag for item in reply.notifications] == [unread_tag(AGENT)]
-        assert (await air.relay.receive_notifications(b" " * (MAX_USER_REQUEST + 1)))[0] == 403
+            oversized = await client.post(url, headers=auth, content=b" " * (MAX_USER_REQUEST + 1))
+            assert oversized.status_code == 400
+            assert "body too large" in PeerErrorReply.model_validate_json(oversized.content).error
 
         health_port = unused_tcp_port_factory()
         handlers = local_user_routes(_entry_routes(air), None, air.relay)
@@ -583,40 +610,48 @@ async def test_peer_route_authorization_and_route_absence_from_public_listeners(
 
 
 async def test_peer_notifications_resolve_tag_conflicts_by_node_order(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     writes = _bare_writes(tmp_path, "air")
     seen: list[str] = []
 
-    async def transport(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == USER_NOTIFICATIONS_PATH
-        assert PeerNotificationsRequest.model_validate_json(request.content) == (
-            PeerNotificationsRequest(ingress="air")
-        )
-        node = request.url.host
-        seen.append(node)
-        notification = Notification(
-            tag=unread_tag(AGENT),
-            kind="unread",
-            agent=AGENT,
-            alias=7,
-            subject=f"From {node}",
-            body="body",
-        )
-        return httpx.Response(
-            200,
-            stream=httpx.ByteStream(
-                PeerNotificationsReply(node=node, notifications=(notification,)).wire()
-            ),
-        )
+    def handler_for(node: str) -> Callable[[bytes], Awaitable[tuple[int, bytes, str]]]:
+        async def handler(raw: bytes) -> tuple[int, bytes, str]:
+            assert PeerNotificationsRequest.model_validate_json(raw) == (
+                PeerNotificationsRequest(ingress="air")
+            )
+            seen.append(node)
+            notification = Notification(
+                tag=unread_tag(AGENT),
+                kind="unread",
+                agent=AGENT,
+                alias=7,
+                subject=f"From {node}",
+                body="body",
+            )
+            return (
+                200,
+                PeerNotificationsReply(node=node, notifications=(notification,)).wire(),
+                "application/json",
+            )
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(transport), trust_env=False
-    ) as client:
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}"))
-        relay = _bare_relay(writes, exchange, peer_nodes=frozenset({"air", "mini", "laptop-air"}))
-        read = await relay.peer_notifications()
-    assert seen == ["laptop-air", "mini"]
+        return handler
+
+    ports = {"mini": unused_tcp_port_factory(), "laptop-air": unused_tcp_port_factory()}
+    async with AsyncExitStack() as stack:
+        urls = {
+            node: await stack.enter_async_context(_stub_peer(tmp_path, port, handler_for(node)))
+            for node, port in ports.items()
+        }
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+            exchange = AgentMessagePeerExchange(
+                client, lambda node: httpx.URL(urls[node]), bearer_token=_TOKEN
+            )
+            relay = _bare_relay(writes, exchange, peer_nodes=frozenset({"air", "mini", "laptop-air"}))
+            read = await relay.peer_notifications()
+    assert set(seen) == {"laptop-air", "mini"}
     assert read.failed == frozenset()
     assert [snapshot.notifications[0].subject for snapshot in read.snapshots] == [
         "From laptop-air",
@@ -647,10 +682,10 @@ async def test_peer_notifications_resolve_tag_conflicts_by_node_order(
 
 
 async def test_peer_notifications_prune_removed_nodes_keep_cache_and_reject_oversized_replies(
-    tmp_path: Path,
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     writes = _bare_writes(tmp_path, "air")
-    mode = "fail"
+    mode = "offline"
     notification = Notification(
         tag=unread_tag(OTHER_AGENT),
         kind="unread",
@@ -660,36 +695,40 @@ async def test_peer_notifications_prune_removed_nodes_keep_cache_and_reject_over
         body="Remote",
     )
 
-    async def transport(request: httpx.Request) -> httpx.Response:
-        if mode == "fail":
-            raise httpx.ConnectError("peer offline")
-        if mode == "oversize":
-            return httpx.Response(200, stream=httpx.ByteStream(b"x" * (MAX_USER_REPLY + 1)))
-        if mode == "wrong-node":
-            return httpx.Response(
-                200,
-                stream=httpx.ByteStream(
-                    PeerNotificationsReply(node="other", notifications=(notification,)).wire()
-                ),
+    async def handler(raw: bytes) -> tuple[int, bytes, str]:
+        assert PeerNotificationsRequest.model_validate_json(raw) == (
+            PeerNotificationsRequest(ingress="air")
+        )
+        if mode == "offline":
+            return (
+                503,
+                PeerErrorReply(error="peer offline").model_dump_json().encode(),
+                "application/json",
             )
-        return httpx.Response(
+        if mode == "oversize":
+            return 200, b"x" * (MAX_USER_REPLY + 1), "application/json"
+        node = "other" if mode == "wrong-node" else "mini"
+        return (
             200,
-            stream=httpx.ByteStream(
-                PeerNotificationsReply(node="mini", notifications=(notification,)).wire()
-            ),
+            PeerNotificationsReply(node=node, notifications=(notification,)).wire(),
+            "application/json",
         )
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(transport), trust_env=False
-    ) as client:
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}"))
+    port = unused_tcp_port_factory()
+    async with (
+        _stub_peer(tmp_path, port, handler) as url,
+        httpx.AsyncClient(timeout=2.0, trust_env=False) as client,
+    ):
+        exchange = AgentMessagePeerExchange(
+            client, lambda _node: httpx.URL(url), bearer_token=_TOKEN
+        )
         relay = _bare_relay(writes, exchange, peer_nodes=frozenset({"air", "mini"}))
         never = await relay.peer_notifications()
         assert never == PeerNotificationRead(snapshots=(), failed=frozenset({"mini"}))
 
         mode = "ok"
         assert (await relay.peer_notifications()).failed == frozenset()
-        for failure_mode in ("fail", "oversize", "wrong-node"):
+        for failure_mode in ("offline", "oversize", "wrong-node"):
             mode = failure_mode
             failed = await relay.peer_notifications()
             assert failed.failed == frozenset({"mini"}), failure_mode
@@ -710,7 +749,9 @@ async def test_peer_notifications_prune_removed_nodes_keep_cache_and_reject_over
         assert pruned_read == PeerNotificationRead(snapshots=(), failed=frozenset())
 
 
-async def test_receive_notifications_refuses_a_reply_over_the_limit(tmp_path: Path) -> None:
+async def test_receive_notifications_refuses_a_reply_over_the_limit(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
     writes = _bare_writes(tmp_path, "air")
     notifications = tuple(
         Notification(
@@ -728,20 +769,23 @@ async def test_receive_notifications_refuses_a_reply_over_the_limit(tmp_path: Pa
     async def local() -> NotificationSnapshot:
         return snapshot
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda _request: httpx.Response(500)),
-        trust_env=False,
-    ) as client:
-        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}"))
+    port = unused_tcp_port_factory()
+    async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("http://127.0.0.1"))
         relay = _bare_relay(
             writes,
             exchange,
             peer_nodes=frozenset({"mini"}),
             local_notifications=local,
         )
-        status, body, _ = await relay.receive_notifications(b'{"ingress":"mini"}')
-    assert status == 503
-    assert b"unavailable" in body
+        async with _stub_peer(tmp_path, port, relay.receive_notifications) as url:
+            response = await client.post(
+                f"{url}{USER_NOTIFICATIONS_PATH}",
+                headers={"Authorization": f"Bearer {_TOKEN}"},
+                content=b'{"ingress":"mini"}',
+            )
+    assert response.status_code == 503
+    assert "unavailable" in PeerErrorReply.model_validate_json(response.content).error
 
 
 async def test_concurrent_snapshot_readers_share_one_computation(tmp_path: Path) -> None:

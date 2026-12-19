@@ -6,10 +6,10 @@ exports = ["agent_call_wire.py", "agent_calls.py", "agent_label.py", "chat_view.
 "directory.py" = ["user_wire.py"]
 "host_deliver.py" = ["listener.py"]
 "user_activity.py" = ["agent_label.py", "chat_view.py", "user_wire.py"]
-"user_relay.py" = ["directory.py", "user_activity.py", "user_roster.py", "user_wire.py"]
+"user_relay.py" = ["directory.py", "listener.py", "user_activity.py", "user_roster.py", "user_wire.py"]
 "user_roster.py" = ["listener.py", "user_activity.py", "user_wire.py"]
 "host_status.py" = ["listener.py", "subscription_balances.py"]
-"peer_worker.py" = ["agent_calls.py", "directory.py", "endpoint.py", "host_deliver.py", "listener.py", "user_relay.py", "user_roster.py", "user_wire.py", "host_status.py"]
+"peer_worker.py" = ["agent_calls.py", "directory.py", "endpoint.py", "host_deliver.py", "listener.py", "user_relay.py", "user_roster.py", "host_status.py"]
 
 [purity]
 "__init__.py" = "strict"
