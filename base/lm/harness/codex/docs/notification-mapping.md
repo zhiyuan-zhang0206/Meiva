@@ -15,7 +15,8 @@ into.
 | `item/started` / `item/completed` (`collabAgentToolCall`) | `ToolUse` / `ToolResult`, keyed by item ID with the operation and receiver status |
 | `item/reasoning/summaryTextDelta`, `item/reasoning/textDelta` | nothing: a summary arrives whole just before its item completes, so streaming it shows nothing `item/completed` does not |
 | `item/completed` (`reasoning`) | `ReasoningText` when text is available |
-| `thread/tokenUsage/updated` | per-turn `Usage`, accumulated by `turns.TurnRecord` into `SessionTotals` |
+| `item/completed` (`contextCompaction`) | `ContextCompacted` |
+| `thread/tokenUsage/updated` | per-turn `Usage`, accumulated by `turns.TurnRecord` into `SessionTotals`; `ContextUsage` from `last.totalTokens` and `modelContextWindow` |
 | `turn/started` during launch | provisional interrupt target |
 | `turn/completed` naming our turn | `TurnCompleted` (`status` → `subtype`, `interrupted` from the provider status) |
 | `turn/completed` naming any other turn | `UnsolicitedOutput(source="turn/completed")` carrying that turn's reply |

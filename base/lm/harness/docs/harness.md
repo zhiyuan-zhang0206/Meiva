@@ -10,9 +10,10 @@ This contract is the narrow waist between the turn loop and the
 [Meiva Meta-Harness (MMH)](../../../../docs/conventions/architecture/vocabulary.md#agent-stack-and-deployment).
 It carries MMH's prepared input and turn controls down and the harness event stream up.
 
-The adapters implement one contract — `connect(resume)` / `send(text)` /
-`interrupt()` / `stream()` / `close()` — and are expected to preserve nine
-invariants the host relies on:
+The adapters implement one contract, `protocol.HarnessSession`: `start(resume)` /
+`close()` / `events()` / `deliver()` / `steer()` / `interrupt()` / `compact()` /
+`context_usage()` plus the existing `reconcile()` and `background_work()`. They are
+expected to preserve ten invariants the host relies on:
 
 1. an input is handed over with `deliver()` and reported only by events; the session
    keeps no queue, and the caller decides what to hand over next;
@@ -39,6 +40,10 @@ invariants the host relies on:
    `CloseResidueError` when the adapter's settle window still observes residue; the
    error names the pids and can be asked again whether any still runs. An unobservable
    tree remains explicitly unknown; it is not proof that every descendant exited.
+10. `compact()` asks the CLI to compact its own context through the provider's own
+    channel, and progress/completion is reported by `ContextCompacted`; `context_usage()`
+    returns the last `ContextUsage` reading the CLI reported, and the event names the
+    whole prompt's used tokens (cache included) and the model window when the CLI names it.
 
 ## What an interrupt stops
 
@@ -76,6 +81,7 @@ and open questions are recorded in
 | Module | Owns |
 |---|---|
 | `base_session.py` | `BaseHarnessSession`, `ActiveTurn` and `SessionBinding`: the shared session state (the turn an input of ours started in an idle session, the delivery ledger, bounded event queue with delta dropping, background `TaskGroup` management, `SessionRegistry` persistence, injected `Clock`). There is no queue and no outcome: a turn is reported only by its events, and what to deliver next is the caller's decision |
+| `protocol.py` | `HarnessSession`, the Protocol every adapter session implements: session lifecycle, event stream, delivery/steering, interrupt, on-demand compaction and the last context-usage reading |
 | `cancel.py` | `CancelReport`, `ProcessObservation`, `describe`, `Sweep`, and the pure functions that cut a report from them |
 | `events.py` | `BridgeEvent` and its members, plus the droppable (text delta) versus control split. A delta's optional `block` is the adapter's stable id of the output block (Claude `<message.id>:<block index>`, Codex the item id, `None` where the CLI gives none): the live overlay's block identity and, when the record carries the same id, the exact key that retires it |
 | `turn.py` | `SessionTotals`, `add_cost` |
@@ -140,6 +146,24 @@ A session that holds background work (a CLI background command, sub-agent, timer
 job) is not idle: the host's idle TTL skips it and the LRU bound takes it last, and a CLI
 process that is closed anyway records what was lost. The adapters answer
 `background_work()`. See [background work](background-work.md).
+
+## Compaction and context usage
+
+Every adapter exposes the same two operations on its session.
+
+| Adapter | `compact()` asks for | `ContextUsage` comes from |
+|---|---|---|
+| Claude Code | a stream-json user message whose text is `/compact`; the SDK's streaming `query()` leaves `client_composed` unset, so the CLI dispatches the slash command | each assistant message's usage (`input_tokens` plus cache read/write), with `window_tokens` from the result's `model_usage.contextWindow` |
+| Codex | `thread/compact/start {threadId}`; completion is the `contextCompaction` item | `thread/tokenUsage/updated`: `tokenUsage.last.totalTokens` and `modelContextWindow` (nullable) |
+| Antigravity | an ACP `session/prompt` with text `/compact` | ACP `usage_update`: `used` and `size` |
+
+`ContextCompacted` is the completion signal in all three. Claude maps the
+`compact_boundary` system message, Codex maps the completed `contextCompaction` item and
+Antigravity watches its transcript for a completed `CHECKPOINT` row (historical
+checkpoints present before the session starts are not replayed). `ContextUsage` is emitted
+whenever the provider reports a new reading; `session.context_usage()` returns the last
+one. Codex's `thread/compact/start` is verified in the 0.166.0 app-server schema and
+Antigravity requires `agy` 1.5.14 or later, matching the adapter's startup version gate.
 
 ## Linux OOM isolation
 

@@ -7,10 +7,19 @@ from __future__ import annotations
 
 from base.lm.harness.antigravity.transcript.parse import (
     ParseState,
+    completed_checkpoint,
     parse_row,
     parse_rows,
     wire_id,
 )
 from base.lm.harness.antigravity.transcript.paths import cli_record_root, record_paths
 
-__all__ = ["ParseState", "cli_record_root", "parse_row", "parse_rows", "record_paths", "wire_id"]
+__all__ = [
+    "ParseState",
+    "cli_record_root",
+    "completed_checkpoint",
+    "parse_row",
+    "parse_rows",
+    "record_paths",
+    "wire_id",
+]

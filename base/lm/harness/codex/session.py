@@ -32,6 +32,7 @@ from base.lm.harness.codex.mapping import (
     text_delta,
     usage_from,
 )
+from base.lm.harness.codex.operations import compact_thread, context_usage_from
 from base.lm.harness.codex.probe import CodexAppServerProbe as CodexAppServerProbe
 from base.lm.harness.codex.probe import probe_account_and_models as probe_account_and_models
 from base.lm.harness.codex.reconciliation.rollout import codex_home, reconcile_inputs
@@ -366,6 +367,17 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             killed=killed,
         )
 
+    # meiva:note
+    # Ask the app-server to compact the thread; completion is the existing `contextCompaction`
+    # item mapping to `ContextCompacted`.
+    # meiva:link base/lm/harness/codex/docs/codex.md
+    async def compact(self) -> None:
+        if self._closed:
+            raise SessionClosedError("session is closed")
+        if not self._started or self._session_id is None:
+            raise SessionClosedError("session is not started")
+        await compact_thread(self._call, self._session_id)
+
     def _observed_name(self) -> str | None:
         for name, local in self._ledger.open_turns.items():
             if local in self._observed:
@@ -605,6 +617,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         if local is None:
             return
         self._records[local] = self._turn_record(local).with_usage(usage_from(params))
+        if (usage := context_usage_from(params, turn_id=local)) is not None:
+            self._emit(replace(usage, generation=self.generation))
 
     # meiva:note
     # An error the server will not retry, on a turn this session is not running, is

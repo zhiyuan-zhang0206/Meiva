@@ -41,6 +41,7 @@ from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
 from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
 from base.lm.harness.events import (
+    ContextUsage,
     HarnessQuotaExhaustedError,
     SessionFailed,
     StreamEnd,
@@ -87,6 +88,23 @@ class WaitSample:
     observed: float
     expires: float
     confirmed: bool
+
+
+# meiva:note
+# Antigravity's ACP `usage_update` reports the CLI's own context occupancy (`used`) and
+# window size (`size`). A malformed update says nothing rather than guessing a number.
+# meiva:link base/lm/harness/antigravity/docs/antigravity.md
+def context_usage_from(
+    update: Mapping[str, object], *, turn_id: str | None = None
+) -> ContextUsage | None:
+    if update.get("sessionUpdate") != "usage_update":
+        return None
+    used = update.get("used")
+    if type(used) is not int or used < 0:
+        return None
+    size = update.get("size")
+    window = size if type(size) is int and size > 0 else None
+    return ContextUsage(used_tokens=used, window_tokens=window, turn_id=turn_id)
 
 
 class AgyTransport:
@@ -278,6 +296,17 @@ class AgyTransport:
     def cancel(self) -> None:
         self.invalidate_background_wait()
         self.acp.cancel()
+
+    # meiva:note
+    # Ask the running CLI to compact the active conversation through an ACP prompt whose text
+    # is the CLI's `/compact` slash command; completion is observed by the session from the
+    # CHECKPOINT transcript row.
+    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
+    async def compact(self) -> None:
+        request = self.acp.next_request_id()
+        self.acp.prompt(request, [{"type": "text", "text": "/compact"}], before_write=lambda: None)
+        async with asyncio.timeout(self._config.prompt_write_seconds):
+            await self.acp.flush()
 
     async def report_cancel(
         self,

@@ -25,8 +25,10 @@ from base.lm.harness.cancel import (
     unobserved_cancel,
 )
 from base.lm.harness.claude.config import BridgeConfig
+from base.lm.harness.claude.context import ContextMeter
 from base.lm.harness.claude.delivery import (
     OpenTurn,
+    compact_message,
     harness_cause,
     key_uuid,
     user_message,
@@ -183,6 +185,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._echo_seen = False
         self._answering: tuple[AwaitedAnswer, ...] = ()
         self._auth_invalidated = False
+        self._context = ContextMeter()
 
     async def start(self, *, resume: str | None = None) -> None:
         if self._client is not None:
@@ -390,6 +393,18 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         )
 
     # meiva:note
+    # Ask the CLI to compact its own conversation through its stream-json input. The
+    # `compact_boundary` system message remains the completion signal (`ContextCompacted`).
+    # meiva:link base/lm/harness/claude/docs/claude.md
+    async def compact(self) -> None:
+        if self._closed:
+            raise SessionClosedError("session is closed")
+        if self._auth_invalidated:
+            raise SessionClosedError("Claude session authentication failed; start a new session")
+        client = self._require_client()
+        await client.query(_one_message(compact_message()))
+
+    # meiva:note
     # The result may reach the bridge before the SDK sees its control reply.
     # Let the session finish that exchange so the SDK can clear its request
     # bookkeeping even when the foreground no longer needs to await the ACK.
@@ -507,6 +522,12 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         )
         for event in mapped:
             self._emit(event)
+        if (
+            usage := self._context.usage_event(
+                message, turn_id=turn.turn_id, generation=self.generation
+            )
+        ) is not None:
+            self._emit(usage)
         self._track_scheduling(message, mapped)
 
     def _handle_echo(self, message: object) -> None:
@@ -722,6 +743,16 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             self._emit(SessionFailed(error=error))
             return
         turn = self._open or self._open_harness_turn(fields.origin_kind)
+        if (
+            update := self._context.note_result(
+                message,
+                model=self._model,
+                last=self.context_usage(),
+                turn_id=turn.turn_id,
+                generation=self.generation,
+            )
+        ) is not None:
+            self._emit(update)
         settlement = settle_result(
             fields,
             turn=RunningTurn(
