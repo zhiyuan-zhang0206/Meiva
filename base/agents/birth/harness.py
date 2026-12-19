@@ -97,7 +97,7 @@ def _refuse_unforkable_source(
             f"config_overlay={{'harness': {source.value!r}}} instead."
         )
     if (
-        harness_adapter_facts(source).fork_requires_source_host
+        harness_adapter_facts(source).kind is HarnessAdapterKind.EXTERNAL_CLI
         and target_machine is not None
         and source_machine != target_machine
     ):

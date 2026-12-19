@@ -430,6 +430,20 @@ def test_other_harnesses_keep_their_user_tone_omitted(harness: Harness) -> None:
     )
 
 
+@pytest.mark.parametrize("harness", list(Harness))
+def test_non_gemini_model_omits_user_tone_for_every_harness(harness: Harness) -> None:
+    assert (
+        user_tone_section(
+            _inputs(
+                agent__prompt_user_tone_enabled=True,
+                llm_model=_first_spawnable_model("gpt"),
+                harness=harness,
+            )
+        )
+        == ""
+    )
+
+
 @pytest.mark.parametrize(
     ("enabled", "expect_section"),
     [

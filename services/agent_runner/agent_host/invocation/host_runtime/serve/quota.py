@@ -24,10 +24,8 @@ from base.agents.inbox.host_write import (
 from base.agents.inbox.sqlite_store import read_receipt
 from base.agents.incarnation.host_sdk import RestartSelf
 from base.api_contracts.agent_contract import (
-    HARNESS_BILLING,
     Harness,
     HarnessAdapterKind,
-    HarnessBilling,
     harness_adapter_facts,
 )
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
@@ -410,7 +408,7 @@ class QuotaFallback:
 
     async def _available(self, agent: UUID, entry: QuotaFallbackEntry) -> bool:
         state = await self.accounts.state(entry.harness)
-        if HARNESS_BILLING[entry.harness] is HarnessBilling.SUBSCRIPTION and (
+        if harness_adapter_facts(entry.harness).kind is HarnessAdapterKind.EXTERNAL_CLI and (
             state is None or state.exhausted is not None
         ):
             return False

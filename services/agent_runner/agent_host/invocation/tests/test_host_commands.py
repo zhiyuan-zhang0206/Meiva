@@ -93,7 +93,19 @@ def test_list_host_commands_filters_compact(tmp_path: Path) -> None:
     assert {"recap", "custom", "demo-skill"} <= external_names
 
 
-def test_agent_commands_follow_the_harness_compact_capability(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("harness", "has_compact"),
+    [
+        (Harness.MEIVA, True),
+        (Harness.CLAUDE_CODE, False),
+        (Harness.CODEX, False),
+        (Harness.ANTIGRAVITY, False),
+        (None, False),
+    ],
+)
+def test_agent_commands_follow_the_harness_compact_capability(
+    tmp_path: Path, harness: Harness | None, has_compact: bool
+) -> None:
     skill = _fake_skill(tmp_path / "skills" / "demo-skill")
     loader = _skill_loader([skill])
     (tmp_path / "commands").mkdir(parents=True, exist_ok=True)
@@ -103,9 +115,8 @@ def test_agent_commands_follow_the_harness_compact_capability(tmp_path: Path) ->
     )
     commands = HostCommands(home=tmp_path, environ={}, load_skills=loader)
 
-    assert "compact" in {item.name for item in commands.for_agent(harness=Harness.MEIVA)}
-    for harness in (Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY, None):
-        assert "compact" not in {item.name for item in commands.for_agent(harness=harness)}
+    names = {item.name for item in commands.for_agent(harness=harness)}
+    assert ("compact" in names) is has_compact
 
 
 async def test_external_harness_prepare_input_expands_commands_and_skills(

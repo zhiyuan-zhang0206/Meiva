@@ -17,16 +17,29 @@ rows are not rewritten or rejected on upgrade).
 
 ## Typed harness facts
 
-`base/api_contracts/agent_contract.py` is the one declaration of per-harness
-facts. `HarnessAdapterFacts` (`HARNESS_ADAPTER_FACTS`) names the adapter kind
-(`built_in` or `external_cli`), launchability, whether the timeline is read
-from the CLI record, and whether a fork requires the source machine.
-`HarnessCapabilities` (`HARNESS_CAPABILITIES`) declares the feature grid every
-caller reads for gates and help visibility (`can_fork`, `can_compact`,
-`can_attach`, `can_restart_while_running`, `has_context_meter`);
-`UNKNOWN_HARNESS_CAPABILITIES` answers a caller whose harness name this build
-does not know. `HARNESS_BILLING` owns billing. Code selects behavior through
-these typed facts rather than comparing harness names.
+`base/api_contracts/agent_contract.py` owns the adapter and capability facts.
+`HarnessAdapterFacts` (`HARNESS_ADAPTER_FACTS`) names the adapter kind
+(`built_in` or `external_cli`) and launchability. `HarnessCapabilities`
+(`HARNESS_CAPABILITIES`) declares the feature grid every caller reads for gates and help visibility
+(`can_fork`, `can_compact`, `can_attach`, `can_restart_while_running`,
+`has_context_meter`); fork locality is derived from the adapter kind and
+`can_fork`, so a harness that cannot fork has no source-host rule.
+`UNKNOWN_HARNESS_CAPABILITIES` answers a caller whose harness name this build does not know.
+`HARNESS_BILLING` owns billing. Prompt
+profile facts (file tool, prompt tone variant, built-in timeout note) live in
+`INPUT_PROFILES` (`meiva/input_composer/profile.py`).
+
+Adapter and capability gates read these typed facts instead of comparing
+harness names. Known remaining `Harness.MEIVA` gates belong to other in-flight
+changes:
+
+- `agent/runtime/native/turn.py` (native turn binding; moves with the native
+  runtime change N1)
+- `services/agent_runner/agent_host/invocation/host_runtime/config.py` (host
+  config validation; rewritten by L2.2)
+
+Record-read eligibility is owned by the dispatcher in
+`base/agents/history/transcript_timeline/record/harness.py`.
 
 ## How a harness bills
 
@@ -130,7 +143,8 @@ one only onto its own machine, because the CLI session it clones is a local file
 [forking an external harness agent](../../../lm/harness/docs/fork.md)). Naming another harness on a
 fork, forking an external source onto another machine, or forking an `antigravity` source raises
 `ForkHarnessMismatch` (`fork_harness_mismatch`, HTTP 400) in prechecks and the birth transaction,
-rolling the birth back; the adapter fact `fork_requires_source_host` states that locality rule.
+rolling the birth back; a forkable external source's locality rule is derived from the
+adapter kind and `can_fork` and requires the target on that source host.
 A source with no launcher raises `HarnessNotLaunchable`.
 
 ## No launcher, no birth

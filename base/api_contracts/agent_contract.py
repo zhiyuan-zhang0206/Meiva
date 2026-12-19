@@ -57,18 +57,6 @@ class Harness(StrEnum):
 
 
 # meiva:note
-# Whether a harness's timeline is read from the CLI's own record file on demand rather than
-# from native checkpoints. Every external harness (`claude_code`, `codex`, `antigravity`)
-# reads from its CLI record; one owner answers for the gateway and runner read operations.
-# meiva:link docs/decisions/agents/graph/2026-11-13-timeline-read-from-the-record.md
-def reads_timeline_from_record(harness: str) -> bool:
-    try:
-        return harness_adapter_facts(harness).reads_timeline_from_record
-    except ValueError:
-        return False
-
-
-# meiva:note
 # How a harness bills the work it runs, as the user states it (2026-10-20): a
 # subscription pays nothing per token, so a per-million-token price is not the
 # cost of choosing it; an API harness is metered, so its rates are the decision.
@@ -150,8 +138,9 @@ def coerce_harness(value: object) -> Harness:
 
 # meiva:note
 # Which adapter implements a harness: the built-in in-process runtime or an external CLI.
-# Adapter selection and launch, record and fork-locality facts live here so callers never
-# compare a harness name to decide how that harness runs.
+# Adapter selection and launch facts live here; prompt-profile facts (file tool, prompt tone
+# variant, built-in timeout note) live in `meiva/input_composer/profile.py` (`INPUT_PROFILES`).
+# The harness doc names the remaining gates that still compare `Harness.MEIVA`.
 # meiva:link base/agents/docs/harness/harness.md
 class HarnessAdapterKind(StrEnum):
     BUILT_IN = "built_in"
@@ -162,34 +151,24 @@ class HarnessAdapterKind(StrEnum):
 class HarnessAdapterFacts:
     kind: HarnessAdapterKind
     launchable: bool
-    reads_timeline_from_record: bool
-    fork_requires_source_host: bool
 
 
 HARNESS_ADAPTER_FACTS: dict[Harness, HarnessAdapterFacts] = {
     Harness.MEIVA: HarnessAdapterFacts(
         kind=HarnessAdapterKind.BUILT_IN,
         launchable=True,
-        reads_timeline_from_record=False,
-        fork_requires_source_host=False,
     ),
     Harness.CLAUDE_CODE: HarnessAdapterFacts(
         kind=HarnessAdapterKind.EXTERNAL_CLI,
         launchable=True,
-        reads_timeline_from_record=True,
-        fork_requires_source_host=True,
     ),
     Harness.CODEX: HarnessAdapterFacts(
         kind=HarnessAdapterKind.EXTERNAL_CLI,
         launchable=True,
-        reads_timeline_from_record=True,
-        fork_requires_source_host=True,
     ),
     Harness.ANTIGRAVITY: HarnessAdapterFacts(
         kind=HarnessAdapterKind.EXTERNAL_CLI,
         launchable=True,
-        reads_timeline_from_record=True,
-        fork_requires_source_host=True,
     ),
 }
 if set(HARNESS_ADAPTER_FACTS) != set(Harness):
@@ -201,6 +180,16 @@ if set(HARNESS_ADAPTER_FACTS) != set(Harness):
 
 def harness_adapter_facts(harness: Harness | str | None) -> HarnessAdapterFacts:
     return HARNESS_ADAPTER_FACTS[coerce_harness(harness)]
+
+
+# meiva:note
+# Whether a named harness runs on the built-in in-process runtime. Unlike the fact lookup, None
+# here means no harness is named and is not built in.
+# meiva:link base/agents/docs/harness/harness.md
+def is_built_in(harness: Harness | str | None) -> bool:
+    return (
+        harness is not None and harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN
+    )
 
 
 # meiva:note

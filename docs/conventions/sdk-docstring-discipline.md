@@ -127,9 +127,10 @@ both are declared data — never a second copy of a contract:
   omits; the render merges them with the capability gate (a text-only model's help drops
   `meiva.self.attach` on its own). A hidden member still exists and still calls — hide what the
   model should not read, not what it cannot use (`MEIVA_SDK_DISABLE` is the removal knob).
-  The harness gates through the same profile: `meiva.self.attach` and `compact` are hidden when
-  the harness capabilities omit `can_attach` or `can_compact`
-  (`meiva/sdk_surface/pure/render/hidden.py` reads `harness_capabilities`); the hidden entry
+  The harness gates through the same profile: `ModelHelpProfile` computes
+  `harness_capabilities(harness)` in `meiva/sdk_surface/help.py` and passes it to
+  `hidden_self_members`, which hides `meiva.self.attach` and `compact` when the capabilities omit
+  `can_attach` or `can_compact` (`meiva/sdk_surface/pure/render/hidden.py`); the hidden entry
   also refuses the call, naming who it is for.
 - **Text.** `@doc_variants(terse="...")` on a function, class or module declares alternative
   contracts; `ModelSpec.sdk_doc_style` selects one per model. The docstring stays the default,

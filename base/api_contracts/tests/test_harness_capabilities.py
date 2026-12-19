@@ -13,7 +13,7 @@ from base.api_contracts.agent_contract import (
     HarnessCapabilities,
     harness_adapter_facts,
     harness_capabilities,
-    reads_timeline_from_record,
+    is_built_in,
 )
 
 
@@ -80,37 +80,40 @@ def test_harness_capabilities_defaults_none_and_rejects_unknown() -> None:
 def test_harness_adapter_facts_cover_every_harness() -> None:
     assert set(HARNESS_ADAPTER_FACTS) == set(Harness)
     assert (
-        frozenset(harness for harness, facts in HARNESS_ADAPTER_FACTS.items() if facts.launchable)
+        frozenset({Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY})
         == LAUNCHABLE_HARNESSES
     )
 
 
+@pytest.mark.parametrize(
+    ("harness", "kind", "launchable", "expected_source_host_rule"),
+    [
+        (Harness.MEIVA, HarnessAdapterKind.BUILT_IN, True, False),
+        (Harness.CLAUDE_CODE, HarnessAdapterKind.EXTERNAL_CLI, True, True),
+        (Harness.CODEX, HarnessAdapterKind.EXTERNAL_CLI, True, True),
+        (Harness.ANTIGRAVITY, HarnessAdapterKind.EXTERNAL_CLI, True, False),
+    ],
+)
+def test_harness_adapter_fact_matrix(
+    harness: Harness,
+    kind: HarnessAdapterKind,
+    launchable: bool,
+    expected_source_host_rule: bool,
+) -> None:
+    assert harness_adapter_facts(harness) == HarnessAdapterFacts(kind=kind, launchable=launchable)
+    assert harness_adapter_facts(harness.value) == harness_adapter_facts(harness)
+    assert is_built_in(harness) is (kind is HarnessAdapterKind.BUILT_IN)
+    assert (
+        kind is HarnessAdapterKind.EXTERNAL_CLI and harness_capabilities(harness).can_fork
+    ) is expected_source_host_rule
+
+
 def test_harness_adapter_facts_select_the_adapter_and_its_contract() -> None:
     assert harness_adapter_facts(None) == HARNESS_ADAPTER_FACTS[Harness.MEIVA]
+    assert is_built_in(None) is False
     assert harness_adapter_facts("claude_code") == HARNESS_ADAPTER_FACTS[Harness.CLAUDE_CODE]
-    assert {
-        harness
-        for harness, facts in HARNESS_ADAPTER_FACTS.items()
-        if facts.kind is HarnessAdapterKind.BUILT_IN
-    } == {Harness.MEIVA}
-    assert {
-        harness
-        for harness, facts in HARNESS_ADAPTER_FACTS.items()
-        if facts.reads_timeline_from_record
-    } == {Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY}
-    assert {
-        harness
-        for harness, facts in HARNESS_ADAPTER_FACTS.items()
-        if facts.fork_requires_source_host
-    } == {Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY}
     with pytest.raises(ValueError, match="unknown harness"):
         harness_adapter_facts("unknown")
-
-
-def test_reads_timeline_from_record_matches_the_adapter_fact() -> None:
-    for harness, facts in HARNESS_ADAPTER_FACTS.items():
-        assert reads_timeline_from_record(harness.value) is facts.reads_timeline_from_record
-    assert reads_timeline_from_record("unknown") is False
 
 
 def test_unknown_harness_capabilities_deny_every_feature() -> None:

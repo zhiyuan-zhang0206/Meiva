@@ -18,6 +18,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
+from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.system_note import unwrap_system_note
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
@@ -376,3 +377,72 @@ async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: 
     request = await prepare_handoff(executor, AGENT, transition, None)
     assert request.payload_json is not None
     assert "Unprocessed inbox: 1." in request.payload_json
+
+
+def _quota_fallback(accounts: AccountQuotas, home: Path) -> QuotaFallback:
+    async def available(_agent: UUID, _entry: QuotaFallbackEntry) -> bool:
+        return True
+
+    async def switch(
+        _agent: UUID, _entry: QuotaFallbackEntry, _transition: QuotaTransition
+    ) -> bool:
+        return True
+
+    async def queue_restart(
+        _agent: UUID,
+        _restart: PendingHarnessRestart,
+        _letter: str,
+        _authorize: Callable[[], None],
+    ) -> None:
+        return None
+
+    return QuotaFallback(
+        accounts,
+        _host(home),
+        lambda _agent: None,
+        available,
+        switch,
+        _Wake().wake,
+        timeline=_Wake().wake,
+        pending=lambda _agent: None,
+        queue_restart=queue_restart,
+        current=lambda _agent: None,
+        self_restart=False,
+    )
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+async def test_quota_availability_follows_adapter_kind_when_the_account_state_is_missing(
+    tmp_path: Path, harness: Harness
+) -> None:
+    home = tmp_path.resolve()
+    accounts = AccountQuotas(
+        tuple(
+            SubscriptionAccount(provider=provider, account=account)
+            for provider in ("claude", "codex", "antigravity")
+            for account in ("one", "two")
+        ),
+        None,
+        home,
+        lambda: _NOW,
+        lambda: (),
+    )
+    entry = QuotaFallbackEntry(harness=harness, model="fixture-model")
+
+    assert await _quota_fallback(accounts, home)._available(AGENT, entry) is (
+        harness is Harness.MEIVA
+    )
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+async def test_quota_availability_rejects_an_exhausted_external_account(
+    tmp_path: Path, harness: Harness
+) -> None:
+    home = tmp_path.resolve()
+    accounts = AccountQuotas((), None, home, lambda: _NOW, lambda: ())
+    fallback = _quota_fallback(accounts, home)
+    entry = QuotaFallbackEntry(harness=harness, model="fixture-model")
+
+    assert await fallback._available(AGENT, entry) is True
+    await accounts.fault(harness, HarnessQuotaExhaustedError("fixture exhausted"))
+    assert await fallback._available(AGENT, entry) is (harness is Harness.MEIVA)

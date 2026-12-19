@@ -21,8 +21,8 @@ from base.lm.harness.session.transcript.record_file import (
 # What differs between the CLIs whose timeline is read from their own record, chosen by the harness: where the record
 # file is, how the id we sent an input with is spelled in it, which rows are inputs, how a run of rows is read into
 # entries, and the key a reply is delivered under. Everything after that (the window read, the projection, the inbound
-# mapping, the live sink, the operation, the gateway) is one piece of code for all of them. A harness whose timeline is
-# not read from its record is refused here, where the answer is decided once (`reads_timeline_from_record`).
+# mapping, the live sink, the operation, the gateway) is one piece of code for all of them. The dispatch here is the
+# one owner of record-read eligibility: a harness without a CLI record is refused.
 # meiva:link base/lm/harness/docs/transcript-projection.md
 
 

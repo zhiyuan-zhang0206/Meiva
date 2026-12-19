@@ -12,8 +12,8 @@ supports; admission, slash-command exposure and SDK help all read the same facts
   hidden from `meiva.help()` by the same capability facts.
 - `can_fork` is true for `meiva`, `claude_code` and `codex` and false for
   `antigravity` ([how](../../../base/lm/harness/docs/fork.md)). A fork keeps its
-  source's harness, and `fork_requires_source_host` also requires an external
-  source's clone to run on its own machine because the CLI session is a local file.
+  source's harness, and a forkable external source's clone must run on its own
+  machine because the CLI session is a local file.
 - A harness switch, running self-restart and quota fallback keep the agent UUID,
   workspace and session records. A switch shares no conversation; the successor
   receives the handoff letter and mechanical note. Running self-restart is distinct
