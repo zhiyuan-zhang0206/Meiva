@@ -1,451 +1,58 @@
 from __future__ import annotations
 
-import uuid
-from dataclasses import replace
-
 import pytest
 
-from base.cluster.authority.peer_contract.authority import (
-    AuthorityState,
-    AuthorityStatus,
-    AuthorityUpdate,
-    activate_authority,
-    freeze_authority,
-    observe_supersession,
-)
-from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
-from base.cluster.authority.peer_contract.placement import (
-    BrokenPlacementChainError,
-    LinkKind,
-    PlacementConflictError,
-    PlacementLink,
-    PlacementPrefix,
-    Reconciliation,
-    reconcile_placement,
-    verify_placement_chain,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    EMPTY,
-    KEYS,
-    OTHER_AGENT,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    cluster_trust as _trust,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    public_key as _public,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    signed_handoff as _handoff,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    signed_link as _link,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    signed_membership as _membership,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    signed_origin as _origin,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    verified_placement as _verified,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    verify_document as _verify_membership,
-)
+from base.api_contracts.runtime_event import MAX_SEQ
+from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.peer_contract.trust import (
-    OPERATOR,
-    InvalidSignatureError,
-    MembershipConflictError,
-    MembershipGapError,
-    NodeKey,
+    AgentNumbering,
     PeerContractError,
-    RevokedNodeError,
-    StaleMembershipError,
-    UnknownNodeError,
-    WrongClusterError,
-    verify_membership,
+    body_digest,
+    canonical_json,
 )
 
-ABSENT = AuthorityState(EMPTY)
+
+def test_canonical_json_and_body_digest_are_stable() -> None:
+    document: dict[str, object] = {"b": 1, "a": ["x", "y"]}
+    assert canonical_json(document) == b'{"a":["x","y"],"b":1}'
+    assert body_digest(b"abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
 
-def test_signed_origin_and_handoff_chain_verifies() -> None:
-    origin = _origin()
-    handoff = _handoff(origin, "air")
-    verified = _verified(origin, handoff)
-    assert (len(verified.digests), verified.host_node) == (2, "air")
-
-
-def test_birth_is_attested_by_the_hosting_runner() -> None:
-    birth = _link(index=0, host="air", kind=LinkKind.BIRTH, previous=None, signer="air")
-    assert _verified(birth).host_node == "air"
-    forged = _link(index=0, host="air", kind=LinkKind.BIRTH, previous=None, signer="mini")
-    with pytest.raises(BrokenPlacementChainError):
-        _ = _verified(forged)
-
-
-def test_tampered_or_foreign_signature_is_rejected() -> None:
-    origin = _origin()
-    with pytest.raises(InvalidSignatureError):
-        _ = _verified(replace(origin, host_node="air"))
-    with pytest.raises(InvalidSignatureError):
-        _ = _verified(origin, replace(_handoff(origin, "air"), signature=b"\1" * 64))
-    with pytest.raises(InvalidSignatureError):
-        _ = _verified(replace(origin, signature=KEYS["evil"].sign(origin.signing_bytes())))
-
-
-def test_handoff_must_come_from_the_previous_host() -> None:
-    origin = _origin("mini")
-    with pytest.raises(BrokenPlacementChainError):
-        _ = _verified(origin, _handoff(origin, "air", signer="laptop-air"))
-
-
-def test_wrong_cluster_is_rejected_for_links_and_membership() -> None:
-    foreign = _link(
-        index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, cluster="other"
-    )
-    with pytest.raises(WrongClusterError):
-        _ = _verified(foreign)
-    with pytest.raises(WrongClusterError):
-        _ = _verify_membership(_membership(cluster="other"))
-
-
-def test_chain_for_another_agent_or_with_a_gap_is_rejected() -> None:
-    origin = _origin()
-    with pytest.raises(BrokenPlacementChainError):
-        _ = verify_placement_chain(
-            _trust(), held=PlacementPrefix(CLUSTER, OTHER_AGENT), chain=(origin,)
-        )
-    gap = _link(index=2, host="air", kind=LinkKind.HANDOFF, previous=origin, signer="mini")
-    with pytest.raises(BrokenPlacementChainError):
-        _ = _verified(origin, gap)
-    with pytest.raises(BrokenPlacementChainError):
-        _ = _verified()
-
-
-def test_membership_signed_by_a_non_operator_or_rolled_back_is_rejected() -> None:
-    with pytest.raises(InvalidSignatureError):
-        _ = _verify_membership(_membership(signer="evil"))
-    genesis = _trust().revision
-    held = _verify_membership(_membership(version=2, previous=genesis), held=genesis).revision
-    with pytest.raises(StaleMembershipError):
-        _ = _verify_membership(_membership(version=1), held=held)
-
-
-def test_offline_runner_must_replay_the_intervening_revocation() -> None:
-    original = _verify_membership(_membership())
-    second = _membership(version=2, previous=original.revision, revoked=frozenset({"air"}))
-    revoked = _verify_membership(second, held=original.revision)
-    reused_key = _membership(version=3, previous=revoked.revision)
-    with pytest.raises(MembershipGapError, match="expected membership v2"):
-        _ = _verify_membership(reused_key, held=original.revision)
-    with pytest.raises(RevokedNodeError, match="retired public key"):
-        _ = _verify_membership(reused_key, held=revoked.revision)
-
-    rotated_keys = tuple(
-        NodeKey("air", _public(KEYS["evil"])) if node.node_id == "air" else node
-        for node in second.nodes
-    )
-    rotated = _membership(version=3, previous=revoked.revision, nodes=rotated_keys)
-    restored = _verify_membership(rotated, held=revoked.revision)
-    assert restored.revision.version == 3
-    assert restored.require_active("air") == _public(KEYS["evil"])
-    assert NodeKey("air", _public(KEYS["air"])) in restored.revision.retired_keys
-
-
-def test_membership_bootstrap_requires_the_initial_signed_revision() -> None:
-    genesis = _trust()
-    future = _membership(version=2, previous=genesis.revision)
-    with pytest.raises(MembershipGapError, match="expected membership v1"):
-        _ = _verify_membership(future)
-    with pytest.raises(MembershipConflictError, match="does not extend"):
-        _ = _verify_membership(_membership(previous=genesis.revision))
-
-
-def test_membership_successor_is_bound_to_one_predecessor() -> None:
-    genesis = _trust().revision
-    left = _verify_membership(_membership(version=2, previous=genesis), held=genesis).revision
-    right = _verify_membership(
-        _membership(version=2, previous=genesis, revoked=frozenset({"laptop-air"})), held=genesis
-    ).revision
-    successor = _membership(version=3, previous=left)
-    assert _verify_membership(successor, held=left).revision.version == 3
-    with pytest.raises(MembershipConflictError, match="does not extend"):
-        _ = _verify_membership(successor, held=right)
-    with pytest.raises(InvalidSignatureError):
-        _ = _verify_membership(replace(successor, previous_digest=right.digest), held=right)
-
-
-def test_same_membership_version_requires_the_same_canonical_digest() -> None:
-    original = _membership()
-    held = _verify_membership(original).revision
-    reordered = replace(original, nodes=original.nodes[::-1])
-    assert _verify_membership(reordered, held=held).revision == held
-    with pytest.raises(MembershipConflictError):
-        _ = _verify_membership(_membership(revoked=frozenset({"air"})), held=held)
-    newer = _verify_membership(
-        _membership(version=2, previous=held, revoked=frozenset({"air"})), held=held
-    )
-    assert newer.revision.version == 2
-    assert newer.revision.digest != held.digest
-    with pytest.raises(RevokedNodeError):
-        _ = newer.require_active("air")
-
-
-def test_duplicate_member_keys_cannot_change_meaning_when_reordered() -> None:
-    document = _membership()
-    duplicate = replace(document, nodes=(*document.nodes, NodeKey("mini", _public(KEYS["evil"]))))
-    signed = replace(duplicate, signature=KEYS["operator"].sign(duplicate.signing_bytes()))
-    with pytest.raises(PeerContractError, match="repeats a node id"):
-        _ = _verify_membership(signed)
-
-
-@pytest.mark.parametrize("revoke_original", [False, True])
-def test_a_public_key_cannot_authenticate_two_nodes(revoke_original: bool) -> None:
-    revoked: frozenset[str] = frozenset({"air"}) if revoke_original else frozenset()
-    nodes = (*_membership().nodes, NodeKey("air-alias", _public(KEYS["air"])))
-    with pytest.raises(PeerContractError, match="shares a public key"):
-        _ = _verify_membership(_membership(nodes=nodes, revoked=revoked))
-
-
-@pytest.mark.parametrize("node_id", ["air", "air-alias"])
-def test_retired_key_cannot_reenroll_after_its_record_leaves_the_roster(node_id: str) -> None:
-    original = _verify_membership(_membership())
-    revoked = _verify_membership(
-        _membership(version=2, previous=original.revision, revoked=frozenset({"air"})),
-        held=original.revision,
-    )
-    remaining = tuple(node for node in original.revision.keys if node.node_id != "air")
-    pruned = _verify_membership(
-        _membership(version=3, previous=revoked.revision, nodes=remaining), held=revoked.revision
-    )
-    retired = NodeKey("air", _public(KEYS["air"]))
-    assert pruned.revision.retired_keys == frozenset({retired})
-
-    attempted = _membership(
-        version=4,
-        previous=pruned.revision,
-        nodes=(*remaining, NodeKey(node_id, retired.public_key)),
-    )
-    with pytest.raises(RevokedNodeError, match="retired public key"):
-        _ = _verify_membership(attempted, held=pruned.revision)
-    if node_id != retired.node_id:
-        with pytest.raises(PeerContractError, match="changes the node id"):
-            _ = _verify_membership(
-                _membership(
-                    version=4,
-                    previous=pruned.revision,
-                    nodes=attempted.nodes,
-                    revoked=frozenset({node_id}),
-                ),
-                held=pruned.revision,
-            )
-
-    replacement = NodeKey(node_id, _public(KEYS["evil"]))
-    reenrolled = _verify_membership(
-        _membership(version=4, previous=pruned.revision, nodes=(*remaining, replacement)),
-        held=pruned.revision,
-    )
-    historical = _link(index=0, host="air", kind=LinkKind.BIRTH, previous=None, signer="air")
-    assert (
-        verify_placement_chain(
-            reenrolled, held=_verified(historical), chain=(historical,)
-        ).host_node
-        == "air"
-    )
-
-    assert reenrolled.require_active(node_id) == _public(KEYS["evil"])
-    assert reenrolled.require_active(node_id) != retired.public_key
-
-
-def test_reassignment_cannot_skip_the_key_retirement_boundary() -> None:
-    held = _trust().revision
-    renamed = tuple(
-        replace(node, node_id="air-alias") if node.node_id == "air" else node for node in held.keys
-    )
-    with pytest.raises(RevokedNodeError, match="retired public key"):
-        _ = _verify_membership(_membership(version=2, previous=held, nodes=renamed), held=held)
-
-
-def test_revoked_or_unknown_head_host_cannot_be_first_accepted() -> None:
-    origin = _origin("air")
-    with pytest.raises(RevokedNodeError):
-        _ = verify_placement_chain(_trust(revoked=frozenset({"air"})), held=EMPTY, chain=(origin,))
-    with pytest.raises(UnknownNodeError):
-        _ = _verified(_origin("ghost"))
-
-
-def test_revoked_signature_is_grandfathered_only_in_the_durable_prefix() -> None:
-    origin = _origin("mini")
-    handoff = _handoff(origin, "air")
-    onward = _handoff(handoff, "laptop-air")
-    chain = (origin, handoff, onward)
-    held_membership = _trust().revision
-    revoked = _verify_membership(
-        _membership(version=2, previous=held_membership, revoked=frozenset({"mini"})),
-        held=held_membership,
-    )
-    with pytest.raises(RevokedNodeError):
-        _ = verify_placement_chain(revoked, held=_verified(origin), chain=chain)
-
-    held = _verified(origin, handoff)
-    assert verify_placement_chain(revoked, held=held, chain=chain).host_node == "laptop-air"
-    assert verify_placement_chain(revoked, held=held, chain=chain[:2]) == held
-    with pytest.raises(RevokedNodeError):
-        _ = verify_placement_chain(revoked, held=held, chain=(origin, _handoff(origin, "laptop-air")))
-
-
-def test_accepted_revoked_head_can_be_loaded_and_recovered_by_operator() -> None:
-    origin = _origin("mini")
-    held = _verified(origin)
-    trust = _trust(revoked=frozenset({"mini"}))
-    assert verify_placement_chain(trust, held=held, chain=(origin,)) == held
-    with pytest.raises(RevokedNodeError):
-        _ = activate_authority(
-            trust,
-            local_node="mini",
-            current=AuthorityState(held, AuthorityStatus.ACTIVE),
-            chain=(origin,),
-        )
-    recovery = _link(index=1, host="laptop-air", kind=LinkKind.RECOVERY, previous=origin, signer=OPERATOR)
-    assert verify_placement_chain(trust, held=held, chain=(origin, recovery)).host_node == "laptop-air"
-
-
-def test_extension_prefix_and_equal_chains_reconcile() -> None:
-    origin = _origin()
-    handoff = _handoff(origin, "air")
-    short, long = _verified(origin), _verified(origin, handoff)
-    assert reconcile_placement(short, long) is Reconciliation.NEWER
-    assert reconcile_placement(long, short) is Reconciliation.STALE
-    assert reconcile_placement(long, _verified(origin, handoff)) is Reconciliation.SAME
-
-
-def _read_committed(update: AuthorityUpdate | None) -> AuthorityState:
-    assert update is not None
-    head = update.placement.host_node
-    return AuthorityState(update.placement, update.status, local_node=head, host_node=head)
-
-
-def _active(*chain: PlacementLink) -> AuthorityState:
-    return _read_committed(
-        activate_authority(_trust(), local_node=chain[-1].host_node, current=ABSENT, chain=chain)
-    )
-
-
-@pytest.mark.parametrize("depth", [1, 2])
-def test_all_placement_transitions_reject_a_signed_fork(depth: int) -> None:
-    origin = _origin()
-    air = _handoff(origin, "air")
-    current = _active(origin, air)
-    laptop-air = _handoff(origin, "laptop-air")
-    fork = (origin, laptop-air) if depth == 1 else (origin, laptop-air, _handoff(laptop-air, "mini"))
-    assert reconcile_placement(current.placement, _verified(*fork)) is Reconciliation.CONFLICT
-    assert reconcile_placement(_verified(*fork), current.placement) is Reconciliation.CONFLICT
-    with pytest.raises(PlacementConflictError):
-        _ = activate_authority(_trust(), local_node=fork[-1].host_node, current=current, chain=fork)
-    with pytest.raises(PlacementConflictError):
-        _ = observe_supersession(_trust(), current=current, chain=fork)
-    assert not _read_committed(freeze_authority(current)).writable
+def test_agent_numbering_binds_disjoint_slots_and_allocates_aliases() -> None:
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0), ("air", 1)))
+    assert numbering.wire_fields() == {
+        "source_sha256": "a" * 64,
+        "frozen_maximum": 100,
+        "slots": [("air", 1), ("mini", 0)],
+    }
+    assert numbering.alias("mini", 0) == 101
+    assert numbering.alias("air", 0) == 102
+    assert numbering.alias("mini", 1) == 117
+    with pytest.raises(PeerContractError):
+        _ = numbering.alias("laptop-air", 0)
+    with pytest.raises(PeerContractError):
+        _ = numbering.alias("mini", -1)
+    with pytest.raises(PeerContractError):
+        _ = numbering.alias("mini", MAX_SEQ)
 
 
 @pytest.mark.parametrize(
-    ("cluster", "agent", "error"),
-    [("other", AGENT, WrongClusterError), (CLUSTER, OTHER_AGENT, BrokenPlacementChainError)],
+    "fields",
+    [
+        ("xyz", 100, (("mini", 0),)),
+        ("a" * 64, True, (("mini", 0),)),
+        ("a" * 64, -1, (("mini", 0),)),
+        ("a" * 64, MAX_SEQ, (("mini", 0),)),
+        ("a" * 64, 100, ()),
+        ("a" * 64, 100, (("mini", 0), ("air", 0))),
+        ("a" * 64, 100, (("mini", 0), ("mini", 1))),
+        ("a" * 64, 100, (("mini", 16),)),
+    ],
 )
-def test_placement_transitions_reject_wrong_scope_even_at_bootstrap(
-    cluster: str, agent: uuid.UUID, error: type[PeerContractError]
-) -> None:
-    link = _link(
-        index=0,
-        host="mini",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        cluster=cluster,
-        agent=agent,
-    )
-    with pytest.raises(error):
-        _ = activate_authority(_trust(), local_node="mini", current=ABSENT, chain=(link,))
-    with pytest.raises(error):
-        _ = observe_supersession(_trust(), current=ABSENT, chain=(link,))
+def test_agent_numbering_rejects_invalid_assignments(fields: tuple[object, ...]) -> None:
+    with pytest.raises(PeerContractError):
+        _ = AgentNumbering(*fields)  # type: ignore[arg-type]
 
 
-def test_activation_requires_the_head_host_and_cannot_unfreeze() -> None:
-    origin = _origin("mini")
-    with pytest.raises(PeerContractError, match="head host"):
-        _ = activate_authority(_trust(), local_node="air", current=ABSENT, chain=(origin,))
-    current = _active(origin)
-    assert activate_authority(_trust(), local_node="mini", current=current, chain=(origin,)) is None
-    frozen = _read_committed(freeze_authority(current))
-    with pytest.raises(PeerContractError, match="frozen"):
-        _ = activate_authority(_trust(), local_node="mini", current=frozen, chain=(origin,))
-
-
-def test_observing_a_handoff_relinquishes_the_old_generation() -> None:
-    origin = _origin()
-    handoff = _handoff(origin, "air")
-    current = _active(origin)
-    after = _read_committed(
-        observe_supersession(_trust(), current=current, chain=(origin, handoff))
-    )
-    assert after.status is AuthorityStatus.RELINQUISHED and not after.writable
-    assert (len(after.placement.digests), after.placement.host_node) == (2, "air")
-    assert observe_supersession(_trust(), current=after, chain=(origin,)) is None
-    assert observe_supersession(_trust(), current=after, chain=(origin, handoff)) is None
-
-
-def test_handoff_back_to_local_requires_committing_the_new_activation() -> None:
-    origin = _origin()
-    outbound = _handoff(origin, "air")
-    chain = (origin, outbound, _handoff(outbound, "mini"))
-    current = _read_committed(observe_supersession(_trust(), current=_active(origin), chain=chain))
-    assert (len(current.placement.digests), current.placement.host_node) == (3, "mini")
-    assert current.status is AuthorityStatus.RELINQUISHED
-    with pytest.raises(PeerContractError, match="stale"):
-        _ = activate_authority(_trust(), local_node="mini", current=current, chain=(origin,))
-
-    candidate = activate_authority(_trust(), local_node="mini", current=current, chain=chain)
-    assert candidate is not None and not hasattr(candidate, "writable")
-    assert not current.writable
-    committed = _read_committed(candidate)
-    assert committed.writable and len(committed.placement.digests) == 3
-    assert activate_authority(_trust(), local_node="mini", current=committed, chain=chain) is None
-
-
-def test_authority_storage_uses_lowercase_and_rejects_unknown_status() -> None:
-    held = _verified(_origin())
-    assert not AuthorityState(held, AuthorityStatus("active")).writable
-    assert AuthorityState(
-        held, AuthorityStatus("active"), local_node="mini", host_node="mini"
-    ).writable
-    # The agent's host decides, not the chain: a registry that names another node refuses writes.
-    assert not AuthorityState(
-        held, AuthorityStatus("active"), local_node="mini", host_node="air"
-    ).writable
-    assert AuthorityState(held, AuthorityStatus("frozen")).status is AuthorityStatus.FROZEN
-    assert not AuthorityState(held, AuthorityStatus("relinquished"), local_node="mini").writable
-    with pytest.raises(ValueError):
-        _ = AuthorityStatus("ACTIVE")
-    with pytest.raises(ValueError):
-        _ = AuthorityStatus("unknown")
-
-
-def test_the_verifier_is_the_only_trust_source_and_the_adapter_rejects_malformed_input() -> None:
-    document = _membership()
-    with pytest.raises(InvalidSignatureError):
-        _ = verify_membership(
-            cluster_id=CLUSTER,
-            operator_key=_public(KEYS["operator"]),
-            document=document,
-            held=None,
-            verify=lambda _key, _message, _signature: False,
-        )
-    message = b"m"
-    signature = KEYS["mini"].sign(message)
-    assert verify_ed25519(_public(KEYS["mini"]), message, signature)
-    assert not verify_ed25519(_public(KEYS["mini"]), message, signature[:-1])
-    assert not verify_ed25519(b"short", message, signature)
-    assert not verify_ed25519(_public(KEYS["air"]), message, signature)
+def test_cluster_is_a_plain_identifier() -> None:
+    assert CLUSTER == "preview-a"

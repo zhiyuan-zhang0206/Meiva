@@ -22,20 +22,9 @@ from base.api_contracts.ask import AskBatch, AskQuestion
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OPERATOR,
-    public_key,
-    signed_link,
-    signed_membership,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.peer_contract.trust import canonical_json
-from base.cluster.authority.tests.hosting_fixture import record_local
+from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.health import RouteHandler
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
@@ -100,27 +89,17 @@ async def _no_execute(_request: HostTurnInput) -> HostTurnResult:
 
 def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrites:
     home.mkdir(parents=True, exist_ok=True)
-    membership = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), node_name, False, 2, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, node_name, False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
-    writes.append_membership(membership)
     (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
-    origin = signed_link(
-        index=0,
-        host=host_node,
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=_RELAY_AGENT,
-    )
     if node_name == host_node:
-        writes.activate(_RELAY_AGENT, (origin,))
+        writes.activate(_RELAY_AGENT)
         record_local(writes.node.host_db, writes.node.local_node, _RELAY_AGENT)
     else:
-        writes.observe(_RELAY_AGENT, (origin,))
+        record_host(writes.node.host_db, _RELAY_AGENT, host_node, local_node=node_name)
+        writes.activate(_RELAY_AGENT)
     return writes
 
 
@@ -186,7 +165,7 @@ def _build_remote_host_relay(
         writes_b,
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: harness},
-        OriginPrincipal(f"operator:{writes_b.node.membership.cluster_id}"),
+        OriginPrincipal(f"operator:{writes_b.node.cluster_id}"),
         {},
         0,
         {},
@@ -285,7 +264,7 @@ async def _relay_http(
             writes_a,
             HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
             {},
-            OriginPrincipal(f"operator:{writes_a.node.membership.cluster_id}"),
+            OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
             {},
             0,
             {},
@@ -580,7 +559,7 @@ async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -
         writes_a,
         HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CLAUDE_CODE},
-        OriginPrincipal(f"operator:{writes_a.node.membership.cluster_id}"),
+        OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
         {},
         0,
         {},
@@ -612,7 +591,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         writes_b,
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CODEX},
-        OriginPrincipal(f"operator:{writes_b.node.membership.cluster_id}"),
+        OriginPrincipal(f"operator:{writes_b.node.cluster_id}"),
         {},
         0,
         {},
@@ -654,7 +633,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             writes_a,
             HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
             {},
-            OriginPrincipal(f"operator:{writes_a.node.membership.cluster_id}"),
+            OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
             {},
             0,
             {},

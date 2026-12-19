@@ -7,7 +7,6 @@ stopped: the controller reports each host's state and never sends a restore comm
 from __future__ import annotations
 
 import re
-import secrets
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -25,12 +24,12 @@ from services.agent_runner.host_deploy import (
     Clock,
     Monotonic,
     PeerControllerConfig,
-    SignedReleaseAnnouncement,
+    ReleaseAnnouncement,
     Sleep,
     StageRecord,
     StageRecorder,
     activate_and_wait_via_peer,
-    build_signed_announcement,
+    build_release_announcement,
     prepare_target_via_peer,
     stage_release_artifacts,
     status_via_peer,
@@ -157,9 +156,8 @@ def _resolve_controller(
     )
     if raw is None:
         return None
-    if owner_uid is None:
-        raise ValueError("owner_uid is required when loading controller_home")
-    return load_peer_controller(raw, owner_uid=owner_uid)
+    del owner_uid
+    return load_peer_controller(raw)
 
 
 def _str_tuple(raw: object) -> tuple[str, ...]:
@@ -209,7 +207,7 @@ class _HostRun:
 
     def __init__(self, target: FleetHostTarget, peer_host: str, peer_url: str, rec: StageRecorder):
         self.target, self.peer_host, self.peer_url, self.rec = target, peer_host, peer_url, rec
-        self.signed: SignedReleaseAnnouncement | None = None
+        self.announcement: ReleaseAnnouncement | None = None
         self.prepared: dict[str, object] = {}
         self.final: dict[str, object] | None = None
         self.error: str | None = None
@@ -227,7 +225,6 @@ class _Ctx:
     clock: Clock
     monotonic: Monotonic
     sleep: Sleep
-    nonce: Callable[[], str]
     force_rebuild: bool
     prepare_fn: PrepareFn
     activate_fn: ActivateFn
@@ -245,16 +242,14 @@ def _timed(run: _HostRun, phase: str, ctx: _Ctx, step: Callable[[], None]) -> No
 
 
 def _prepare(run: _HostRun, ctx: _Ctx) -> None:
-    run.signed = build_signed_announcement(
+    run.announcement = build_release_announcement(
         controller=ctx.controller,
         release_id=ctx.release_id,
         commit_sha=ctx.sha,
         bundles=ctx.bundles,
         base_release_id=ctx.base_release_id,
-        clock=ctx.clock,
-        mint_nonce=ctx.nonce,
     )
-    signed = run.signed
+    announcement = run.announcement
 
     def step() -> None:
         run.prepared = ctx.prepare_fn(
@@ -262,7 +257,7 @@ def _prepare(run: _HostRun, ctx: _Ctx) -> None:
             controller=ctx.controller,
             target_node=run.peer_host,
             target_peer_url=run.peer_url,
-            signed_announcement=signed,
+            announcement=announcement,
             force_rebuild=ctx.force_rebuild,
             recorder=run.rec,
         )
@@ -282,10 +277,8 @@ def _activate(run: _HostRun, ctx: _Ctx) -> None:
             health_timeout_s=run.target.health_timeout_s,
             web_health_timeout_s=run.target.web_health_timeout_s,
             force=run.target.force,
-            clock=ctx.clock,
             monotonic=ctx.monotonic,
             sleep=ctx.sleep,
-            mint_nonce=ctx.nonce,
             recorder=run.rec,
         )
 
@@ -302,8 +295,6 @@ def _confirm(run: _HostRun, ctx: _Ctx) -> None:
             target_host=run.peer_host,
             target_peer_url=run.peer_url,
             release_id=ctx.release_id,
-            clock=ctx.clock,
-            mint_nonce=ctx.nonce,
         )
 
     _timed(run, "status", ctx, step)
@@ -375,7 +366,6 @@ def deploy_fleet(
     clock: Clock | None = None,
     monotonic: Monotonic | None = None,
     sleep: Sleep | None = None,
-    mint_nonce: Callable[[], str] | None = None,
     peer_client: httpx.Client | None = None,
     force_rebuild: bool = False,
     stage_bundles: BundleStager = default_bundle_stager,
@@ -387,7 +377,6 @@ def deploy_fleet(
     eff_clock: Clock = (lambda: datetime.now(UTC)) if clock is None else clock
     eff_mono: Monotonic = time.monotonic if monotonic is None else monotonic
     eff_sleep: Sleep = time.sleep if sleep is None else sleep
-    nonce: Callable[[], str] = (lambda: secrets.token_hex(16)) if mint_nonce is None else mint_nonce
     fleet_started = eff_mono()
     eff_controller = _resolve_controller(
         config,
@@ -417,7 +406,7 @@ def deploy_fleet(
         sha=sha,
         git_sha_s=git_sha_s,
         fleet_started=fleet_started,
-        env=_Env(eff_clock, eff_mono, eff_sleep, nonce),
+        env=_Env(eff_clock, eff_mono, eff_sleep),
         peer_client=peer_client,
         force_rebuild=force_rebuild,
         stage_bundles=stage_bundles,
@@ -430,7 +419,6 @@ class _Env:
     clock: Clock
     monotonic: Monotonic
     sleep: Sleep
-    nonce: Callable[[], str]
 
 
 def _rollout(
@@ -450,7 +438,7 @@ def _rollout(
 ) -> FleetRolloutResult:
     cleaned_ref = ref
     release_id = f"rel-{sha[:10]}"
-    eff_clock, eff_mono, eff_sleep, nonce = env.clock, env.monotonic, env.sleep, env.nonce
+    eff_clock, eff_mono, eff_sleep = env.clock, env.monotonic, env.sleep
     if eff_controller is None:
         raise ValueError("Peer controller config is required for a fleet rollout")
     missing = [t.name for t in selected if _peer_url(t, eff_controller) is None]
@@ -499,7 +487,6 @@ def _rollout(
         clock=eff_clock,
         monotonic=eff_mono,
         sleep=eff_sleep,
-        nonce=nonce,
         force_rebuild=force_rebuild,
         prepare_fn=steps[0],
         activate_fn=steps[1],

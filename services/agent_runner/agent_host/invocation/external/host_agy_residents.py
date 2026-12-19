@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
-from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.delivery import InputPreparation
@@ -236,7 +236,7 @@ class HostAgyResidents:
         try:
             result = await asyncio.to_thread(agy_turn_result, home, proof)
             after = await asyncio.to_thread(self._writer.record_turn, agent, writer, result)
-        except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             logger.opt(exception=True).warning("Antigravity turn of its own could not be recorded")
             return
         if after is None or self.on_cli_turn is None:
@@ -259,7 +259,7 @@ class HostAgyResidents:
 
         try:
             await asyncio.to_thread(stage)
-        except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             logger.opt(exception=True).warning("The stop note could not reach the inbox")
 
     async def close(self) -> None:

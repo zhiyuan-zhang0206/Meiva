@@ -7,24 +7,12 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
+from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.authority import AuthorityState
+from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind, PlacementPrefix
-from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OPERATOR,
-    public_key,
-    signed_link,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_hosts
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -38,7 +26,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts, SignedDocument
+from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
 from ..interactions.operator_routing.agent_ref import with_agent_refs
 from ..interactions.operator_routing.label_route import OperatorLabels
 from ..interactions.timeline_turn import timeline_sender_lookup
@@ -69,36 +57,26 @@ def _agent(index: int) -> UUID:
 
 
 def _seed_roster(home: Path, count: int, *, darwin: bool) -> HostLocalWrites:
-    document = signed_membership()
-    trust = verify_document(document)
-    membership = MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest)
-    node = HostLocalNode(home, home / "host.db", membership, "mini", darwin, 0, _RejectCommitGate())
-    with write_transaction(node.host_db, darwin=darwin, timeout_s=0) as conn:
-        membership.create_schema(conn)
-        membership.append(conn, document)
+    node = HostLocalNode(
+        home,
+        home / "host.db",
+        CLUSTER,
+        frozenset({"mini", "air"}),
+        "mini",
+        darwin,
+        0,
+        _RejectCommitGate(),
+    )
     for index in range(count + 2):
         agent = _agent(index)
         directory = home / str(agent)
         directory.mkdir()
-        authority = AgentAuthorityStore(CLUSTER, agent, node.local_node)
-        with write_transaction(directory / "agent.db", darwin=darwin, timeout_s=0) as conn:
-            authority.create_schema(conn)
-            if index == count:
-                continue
-            host = "air" if index == count + 1 else node.local_node
-            origin = signed_link(
-                index=0,
-                host=host,
-                kind=LinkKind.ORIGIN,
-                previous=None,
-                signer=OPERATOR,
-                agent=agent,
-            )
-            if host == node.local_node:
-                authority.activate(conn, trust=trust, chain=[origin])
-            else:
-                authority.observe(conn, trust=trust, chain=[origin])
-        record_hosts(node.host_db, node.local_node, origin)
+        if index != count:
+            authority = AgentAuthorityStore(CLUSTER, agent, node.local_node)
+            with write_transaction(directory / "agent.db", darwin=darwin, timeout_s=0) as conn:
+                authority.create_schema(conn)
+        host = "air" if index == count + 1 else node.local_node
+        record_hosts(node.host_db, node.local_node, (agent, host))
     return HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())
 
 
@@ -116,15 +94,6 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
     assert [placement.agent for placement in roster] == candidates[:_ROSTER_SIZE]
     assert all(placement.host_node == "mini" for placement in roster)
     assert not (home / str(candidates[-1])).exists()
-
-
-def test_roster_requires_local_membership(tmp_path: Path) -> None:
-    writes = _seed_roster(tmp_path.resolve(), 0, darwin=False)
-    with write_transaction(writes.node.host_db, darwin=False, timeout_s=0) as conn:
-        _ = conn.execute("DELETE FROM membership_head")
-        _ = conn.execute("DELETE FROM membership_log")
-    with pytest.raises(NotCurrentHostError, match="signed node membership"):
-        _ = list(writes.read_roster_placements([_agent(0)]))
 
 
 def test_build_schedule_environment_injects_node_machine_name(tmp_path: Path) -> None:
@@ -242,16 +211,11 @@ async def test_local_roster_logs_and_skips_a_row_with_an_invalid_alias(
 
 
 def _directory_import(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
-    origin = signed_origin("mini")
     return AgentConfig(
         agent=AGENT,
+        host_node="mini",
         workspace=tmp_path,
         activate=True,
-        placement=[
-            SignedDocument(
-                payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
-            )
-        ],
         directory_facts=DirectoryFacts(
             label="Update smoke test",
             spawner="user",
@@ -328,13 +292,13 @@ def test_a_cached_roster_opens_only_the_agent_databases_that_changed(tmp_path: P
     agents = [_agent(index) for index in range(3)]
     opened: list[UUID] = []
 
-    def project(agent: UUID, _conn: object, state: AuthorityState) -> PlacementPrefix:
+    def project(agent: UUID, _conn: object, state: AuthorityState) -> UUID:
         opened.append(agent)
-        return state.placement
+        return state.agent
 
-    cache = RosterCache[PlacementPrefix]()
+    cache = RosterCache[UUID]()
 
-    def read() -> list[PlacementPrefix]:
+    def read() -> list[UUID]:
         return list(writes.read_roster_snapshots(agents, project, cache=cache))
 
     first = read()

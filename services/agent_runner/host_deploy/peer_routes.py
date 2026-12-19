@@ -11,7 +11,6 @@ from typing import Literal
 import httpx
 from pydantic import ValidationError
 
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.http_transport import FileBody, RouteAnswer, ServedRoute
 from base.native_process.loaded_commit import read_release_record
 
@@ -46,12 +45,8 @@ from .wire import (
     DeployPrepareRequest,
     DeployWireError,
     ReleaseAnnouncement,
-    ReplayCache,
-    SignedDeployAction,
     json_error,
-    sign_deploy_action,
     verify_deploy_action,
-    verify_release_announcement,
 )
 
 _JSON = "application/json"
@@ -72,13 +67,10 @@ class PeerDeployService:
     port: int
     uid: int
     deploy_config: LocalDeployConfig | None
-    read_trust: Callable[[], ClusterTrust]
     clock: Callable[[], datetime]
-    mint_nonce: Callable[[], str]
     endpoints: dict[str, httpx.URL] = field(default_factory=dict)
     resolve_endpoint: Callable[[httpx.URL], Awaitable[httpx.URL]] | None = None
     http_client: httpx.AsyncClient | None = None
-    sign: Callable[[bytes], bytes] | None = None
     bearer_token: str | None = None
     run_subprocess: SubprocessRunner = default_run_subprocess
     disk_free_bytes: DiskFreeLookup = default_disk_free_bytes
@@ -86,11 +78,6 @@ class PeerDeployService:
     xpc_service_name: str | None = None
     fallback_python: Path | None = None
     fallback_source_root: Path = field(default_factory=lambda: Path(__file__).resolve().parents[3])
-    replay_cache: ReplayCache = field(init=False)
-
-    def __post_init__(self) -> None:
-        layout = HostLayout(self.host_home.resolve())
-        self.replay_cache = ReplayCache(persist_path=layout.state_dir / "deploy-nonces.json")
 
     def _require_deploy_config(self) -> LocalDeployConfig:
         if self.deploy_config is None:
@@ -104,20 +91,14 @@ class PeerDeployService:
 
     async def handle_bundle(self, raw: bytes) -> RouteAnswer:
         try:
-            signed = SignedDeployAction.model_validate_json(raw)
-        except ValidationError:
-            return 400, json_error("invalid deploy-bundle request"), _JSON
-        try:
-            trust = await asyncio.to_thread(self.read_trust)
+            request = DeployActionRequest.model_validate_json(raw)
             req = verify_deploy_action(
-                signed,
+                request,
                 expected_action="bundle",
                 local_node=self.local_node,
-                trust=trust,
-                allowed_nodes=None,
-                clock=self.clock,
-                replay_cache=self.replay_cache,
             )
+        except ValidationError:
+            return 400, json_error("invalid deploy-bundle request"), _JSON
         except DeployWireError as exc:
             return exc.status, json_error(str(exc)), _JSON
 
@@ -154,8 +135,8 @@ class PeerDeployService:
                 expected_bytes=expected_bytes,
             )
             return
-        if self.http_client is None or self.sign is None:
-            raise RuntimeError("peer http client and signer are required to fetch bundles")
+        if self.http_client is None:
+            raise RuntimeError("peer http client is required to fetch bundles")
         endpoint = self.endpoints.get(source_host)
         if endpoint is None:
             raise ConnectionError(f"source node {source_host!r} has no configured peer endpoint")
@@ -164,20 +145,15 @@ class PeerDeployService:
         )
         url = resolved.copy_with(path=DEPLOY_BUNDLE_PATH, query=None, fragment=None)
         req = DeployActionRequest(
-            cluster=announcement.cluster,
             target_node=source_host,
             action="bundle",
             release_id=announcement.release_id,
             bundle_kind=bundle_kind,
-            source_node=this_host,
-            issued_at_ms=int(self.clock().timestamp() * 1000),
-            nonce=self.mint_nonce(),
         )
-        signed = sign_deploy_action(req, self.sign, signer_kind="node", signer_node=this_host)
         await stream_bundle_to_disk(
             self.http_client,
             url,
-            signed,
+            req,
             dest_tar,
             expected_sha256=expected_sha,
             expected_bytes=expected_bytes,
@@ -189,14 +165,7 @@ class PeerDeployService:
         try:
             cfg = self._require_deploy_config()
             payload = DeployPrepareRequest.model_validate_json(raw)
-            trust = await asyncio.to_thread(self.read_trust)
-            announcement = verify_release_announcement(
-                payload.signed_announcement,
-                trust=trust,
-                controller_nodes=cfg.controller_nodes,
-                clock=self.clock,
-                replay_cache=self.replay_cache,
-            )
+            announcement = payload.announcement
         except ValidationError:
             return 400, json_error("invalid deploy-prepare request"), _JSON
         except DeployWireError as exc:
@@ -277,29 +246,22 @@ class PeerDeployService:
         record = read_release_record(release_dir)
         return venv_python, release_dir, None if record is None else record.commit
 
-    async def _verify_controller_action(
+    def _verify_action(
         self,
-        signed: SignedDeployAction,
-        cfg: LocalDeployConfig,
+        request: DeployActionRequest,
         action: DeployAction,
     ) -> DeployActionRequest:
-        """Verify a deploy action that only a configured controller may send to this host."""
-        trust = await asyncio.to_thread(self.read_trust)
         return verify_deploy_action(
-            signed,
+            request,
             expected_action=action,
             local_node=self.local_node,
-            trust=trust,
-            allowed_nodes=cfg.controller_nodes,
-            clock=self.clock,
-            replay_cache=self.replay_cache,
         )
 
     async def handle_activate(self, raw: bytes) -> RouteAnswer:
         try:
             cfg = self._require_deploy_config()
-            signed = SignedDeployAction.model_validate_json(raw)
-            req = await self._verify_controller_action(signed, cfg, "activate")
+            request = DeployActionRequest.model_validate_json(raw)
+            req = self._verify_action(request, "activate")
         except ValidationError:
             return 400, json_error("invalid deploy-activate request"), _JSON
         except DeployWireError as exc:
@@ -421,9 +383,9 @@ class PeerDeployService:
 
     async def handle_status(self, raw: bytes) -> RouteAnswer:
         try:
-            cfg = self._require_deploy_config()
-            signed = SignedDeployAction.model_validate_json(raw)
-            req = await self._verify_controller_action(signed, cfg, "status")
+            _ = self._require_deploy_config()
+            request = DeployActionRequest.model_validate_json(raw)
+            req = self._verify_action(request, "status")
         except ValidationError:
             return 400, json_error("invalid deploy-status request"), _JSON
         except DeployWireError as exc:

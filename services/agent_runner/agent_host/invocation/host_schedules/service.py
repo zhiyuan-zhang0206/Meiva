@@ -14,7 +14,6 @@ from pydantic import ValidationError
 
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.web.schedules import ScheduleLogsView, ScheduleRunView
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
@@ -91,7 +90,7 @@ class _Local:
 @dataclass(frozen=True, slots=True)
 class HostSchedulesService:
     node: str
-    read_trust: Callable[[], ClusterTrust]
+    known_hosts: frozenset[str]
     clock: Callable[[], datetime]
     engine: HostScheduleEngine
     agent_state_dir: Path
@@ -118,7 +117,7 @@ class HostSchedulesService:
         )
         return HostSchedulesService(
             node=self.node,
-            read_trust=self.read_trust,
+            known_hosts=self.known_hosts,
             clock=self.clock,
             engine=self.engine,
             agent_state_dir=self.agent_state_dir,
@@ -181,21 +180,16 @@ class HostSchedulesService:
             HostSchedulePeerRequest(action="logs", target=target, lines=query.lines)
         )
 
-    def _peer_names(self, trust: ClusterTrust) -> list[str]:
-        return sorted(
-            key.node_id
-            for key in trust.revision.keys
-            if key.node_id != self.node and key.node_id not in trust.revoked
-        )
+    def _peer_names(self) -> list[str]:
+        return sorted(host for host in self.known_hosts if host != self.node)
 
     async def read_list(self, raw: bytes) -> RouteAnswer:
         if raw != b"{}":
             return json_reply(400, {"error": "host schedules list takes no parameters"})
         try:
-            trust = await asyncio.to_thread(self.read_trust)
+            names = self._peer_names()
         except (ValueError, NotCurrentHostError, SQLiteError):
             return json_reply(503, {"error": "host schedules are unavailable"})
-        names = self._peer_names(trust)
         local_task = self._read_local_entries()
         if self.peer is None or not names:
             local = await local_task
@@ -235,10 +229,10 @@ class HostSchedulesService:
         if target is None or target.host == self.node:
             return await self._execute_local_target(request)
         try:
-            trust = await asyncio.to_thread(self.read_trust)
+            names = self._peer_names()
         except (ValueError, NotCurrentHostError, SQLiteError):
             return json_reply(503, {"error": "host schedules are unavailable"})
-        if target.host not in self._peer_names(trust):
+        if target.host not in names:
             return json_reply(404, {"error": f"unknown schedule host {target.host!r}"})
         if self.peer is None:
             return json_reply(503, {"error": f"host {target.host!r} is unreachable"})

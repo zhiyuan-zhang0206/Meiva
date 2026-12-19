@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Final, Protocol
 
 import httpx
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -187,23 +186,18 @@ def load_fleet_config(path: Path) -> FleetConfig:
     return FleetConfig(hosts=hosts, controller_home=controller_home)
 
 
-def load_peer_controller(controller_home: Path, *, owner_uid: int) -> PeerControllerConfig:
+def load_peer_controller(controller_home: Path) -> PeerControllerConfig:
     resolved_home = controller_home.resolve()
     cfg = read_deploy_config(resolve_host_config_path(resolved_home), home=resolved_home)
     if cfg.peer is None:
         raise ValueError(f"Controller node config at {resolved_home} has no 'peer' section")
-    key_bytes = cfg.peer.read_enrolled_key(home=resolved_home, owner_uid=owner_uid)
-    signer = Ed25519PrivateKey.from_private_bytes(key_bytes)
     bearer_token = read_local_token(cfg.peer.cluster_token_file, home=resolved_home)
     # A host's own peer endpoints never list itself; the controller reaches its own host through
     # the peer listener it serves, like every other host.
     own_endpoint = str(httpx.URL(scheme="http", host=cfg.peer.host, port=cfg.peer.port))
     return PeerControllerConfig(
         node=cfg.node,
-        cluster=cfg.cluster,
         host_home=resolved_home,
-        sign=signer.sign,
-        signer_kind="node",
         bearer_token=bearer_token,
         endpoints={**cfg.peer.endpoints, cfg.node: own_endpoint},
     )

@@ -5,15 +5,12 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAliasEntry
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import AGENT, signed_link
-from base.cluster.authority.peer_contract.trust import OPERATOR
+from base.cluster.authority.peer_contract.tests.ids import AGENT
 from services.agent_runner.agent_host.invocation.host_runtime.birth import BirthRequest
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NodeConfig,
     RouteConfig,
-    SignedDocument,
     read_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_json import node_bootstrap
@@ -27,13 +24,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.registry_
 from .birth_fixture import birth_fixture
 
 _OBJECT = TypeAdapter(dict[str, object])
-
-
-def placement(agent: UUID, host: str) -> list[SignedDocument]:
-    link = signed_link(
-        index=0, host=host, kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=agent
-    )
-    return [SignedDocument(payload=link.signing_bytes().decode(), signature=link.signature.hex())]
 
 
 def bulk_agent(index: int) -> UUID:
@@ -63,11 +53,11 @@ def legacy_home(
                 workspace=workspace,
                 activate=index < active,
                 model="claude-fixture",
-                placement=placement(agent, "mini"),
+                host_node="mini",
             )
         )
     remote = [
-        RouteConfig(agent=agent, placement=placement(agent, "air"))
+        RouteConfig(agent=agent, host_node="air")
         for agent in (UUID(f"0192a000-0000-7000-8000-{index:012x}") for index in range(routes))
     ]
     aliases = ((42, AGENT), *((1000 + index, bulk_agent(index)) for index in range(agents)))

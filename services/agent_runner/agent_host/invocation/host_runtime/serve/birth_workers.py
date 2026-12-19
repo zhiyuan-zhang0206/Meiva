@@ -82,7 +82,7 @@ class BirthWorkers:
             raise ValueError("New Agent has no permitted managed birth")
         settings = self.harness.make_settings(entry)
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
-        await asyncio.to_thread(self.writes.activate, entry.agent, entry.chain())
+        await asyncio.to_thread(self.writes.activate, entry.agent)
         self.harness.register_birth(entry, settings)
         _ = await asyncio.to_thread(self.turns.recover_startup, entry.agent)
         self.roster[entry.agent] = entry.harness
@@ -110,7 +110,6 @@ async def start_birth_service(
         ManagedBirthService,
         managed,
         workers.writes,
-        provisioned.trust,
         provisioned.aliases,
         clock.now,
         partial(fresh_agent, clock),

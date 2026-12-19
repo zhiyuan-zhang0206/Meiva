@@ -13,7 +13,6 @@ from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
 from base.paths import repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
@@ -200,7 +199,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         prepare_managed_birth,
         process.config,
         registry=HostRegistry(home, darwin=process.darwin, now=process.clock.now),
-        uid=process.euid,
         user_home=process.user_home,
     )
     if managed is not None:
@@ -221,11 +219,14 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
         # Any Agent, external identity or machine schedule of a cluster member may reach an
-        # Agent hosted here; the peer route has already checked the cluster token and membership.
+        # Agent hosted here; the peer route has already checked the cluster token and that the
+        # sender is a known cluster host.
         return agent in active and (principal in known or principal.value.startswith(_PEERS))
 
+    known_hosts = frozenset({config.node, *(() if config.peer is None else config.peer.endpoints)})
     boot = HostLocalBoot(
-        MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest),
+        config.cluster,
+        known_hosts,
         _SQLITE_TIMEOUT_S,
         admit,
         inbox,
@@ -269,13 +270,10 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         peer = await start_peer_worker(
             serving,
             config.peer,
-            provisioned.trust,
             writes,
             home,
-            owner_uid=process.euid,
             wake_outbox=outbox.wake,
             timeout_s=_PEER_TIMEOUT_S,
-            nonce=process.read_nonce,
             clock=process.clock.now,
         )
         delivery = (
@@ -466,7 +464,6 @@ async def _run_live_services(
             config,
             home,
             process.euid,
-            writes.read_membership_snapshot,
             process.clock.now,
             None if peer is None else peer.status,
             user_home=process.user_home,

@@ -1,5 +1,5 @@
 [uses]
-"test_birth.py" = ["birth_fixture.py", "registry_fixture.py"]
+"test_birth.py" = ["birth_fixture.py"]
 "registry_fixture.py" = ["birth_fixture.py"]
 "test_cancel.py" = ["host_fixture.py"]
 "test_native_model_credential.py" = ["host_fixture.py"]

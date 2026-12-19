@@ -18,17 +18,7 @@ from base.agents.inbox.host_write import (
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
@@ -58,11 +48,9 @@ def _now() -> datetime:
 
 def _host(path: Path) -> HostLocalWrites:
     (path / str(AGENT)).mkdir(exist_ok=True)
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    config = HostLocalNode(
+        path, path / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    config = HostLocalNode(path, path / "host.db", log, "mini", False, 2, Lock())
     return HostLocalWrites(config, lambda _, target: target == AGENT, _Wake())
 
 
@@ -126,8 +114,7 @@ def _append_claude_closed_turn(
 async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    writes.append_membership(signed_membership())
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     first = writes.accept(_inbound("Interrupted before completion")).receipt
     second = writes.accept(_inbound("Completed on disk before restart")).receipt
@@ -223,8 +210,7 @@ async def test_startup_recovery_ignores_execution_uncertain_and_clears_legacy_da
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    writes.append_membership(signed_membership())
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     legacy = writes.accept(_inbound("Legacy daemon restart")).receipt
 

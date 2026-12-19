@@ -6,7 +6,7 @@ from dataclasses import replace
 from functools import partial
 from uuid import UUID
 
-from base.agents.inbox.host_write import AgentFrozenError
+from base.agents.inbox.host_write import NotCurrentHostError
 from services.agent_runner.agent_host.invocation.host_local import require_managed
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
@@ -37,7 +37,7 @@ def settle_unresolved(
     with turns.writes.local_turn_transaction(agent, write=not dry_run) as (conn, state):
         require_managed(conn)
         if not state.writable:
-            raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
+            raise NotCurrentHostError(f"agent {agent} is not active on this host; re-route")
         current = latest_turn(conn) if has_turn_schema(conn) else None
         if current is None or current.inbox_id != inbox_id:
             raise HostTurnNotFoundError("host turn has no matching claim")

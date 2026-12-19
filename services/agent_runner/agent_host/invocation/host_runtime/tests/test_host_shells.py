@@ -17,17 +17,7 @@ import pytest
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.host_sdk import AllocateShellSession
 from base.api_contracts.agent_contract import Harness
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.tests.short_tmp import short_tmp as short_tmp
@@ -82,14 +72,11 @@ class _WakeRecorder:
 def _host(home: Path, waker: _WakeRecorder) -> HostLocalWrites:
     (home / str(AGENT)).mkdir(parents=True, exist_ok=True)
     run_dir(home).mkdir(parents=True, exist_ok=True)
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 5.0, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 5.0, Lock())
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, waker)
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     _ = writes.accept(
         InboundRequest(
@@ -209,7 +196,7 @@ async def _assert_activity_shell_count(activity: OperatorActivity, expected: int
     row = await activity.read(
         AGENT,
         LiveOperations(submit=True, stop=True),
-        lambda _t, _s: None,
+        lambda _state: None,
         include_schedules=False,
         include_workers=True,
     )

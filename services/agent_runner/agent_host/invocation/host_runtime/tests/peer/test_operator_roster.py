@@ -14,17 +14,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AgentRoster, LiveAgentParent, LiveSubagent
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    CLUSTER,
-    KEYS,
-    OPERATOR,
-    public_key,
-    signed_link,
-    signed_membership,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
@@ -60,13 +50,10 @@ class _Fleet(NamedTuple):
 
 
 def _roster_fixture(home: Path) -> tuple[HostLocalWrites, _Fleet]:
-    membership = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())
-    writes.append_membership(membership)
     hosted: dict[str, list[UUID]] = {"air": [], "laptop-air": [], "mini": []}
     for i, audience in enumerate(("air",) * 12 + ("laptop-air",) * 8 + ("mini",) * 2):
         agent = UUID(f"0190a000-0000-7000-8000-{i:012x}")
@@ -74,15 +61,7 @@ def _roster_fixture(home: Path) -> tuple[HostLocalWrites, _Fleet]:
         if audience != node.local_node:
             continue
         (home / str(agent)).mkdir()
-        origin = signed_link(
-            index=0,
-            host=audience,
-            kind=LinkKind.ORIGIN,
-            previous=None,
-            signer=OPERATOR,
-            agent=agent,
-        )
-        writes.activate(agent, (origin,))
+        writes.activate(agent)
         record_local(writes.node.host_db, writes.node.local_node, agent)
     return writes, _Fleet(tuple(hosted["air"]), tuple(hosted["laptop-air"]), tuple(hosted["mini"]))
 
@@ -188,10 +167,7 @@ async def test_live_roster_isolates_an_unavailable_host(
     async def transport(request: httpx.Request) -> httpx.Response:
         return await _peer_response_for_failure(request, fleet, failure, blocked, mark_cancelled)
 
-    async def children(
-        *roots: UUID, membership_verified: bool = False
-    ) -> tuple[WorkerObservation, ...]:
-        assert membership_verified
+    async def children(*roots: UUID) -> tuple[WorkerObservation, ...]:
         children_calls.append(roots)
         return _worker_observations(healthy[0])
 
@@ -271,7 +247,7 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
         for database in (node.host_db, node.agent_state_dir / str(agent) / "agent.db"):
             _ = locks.enter_context(write_transaction(database, timeout_s=0, darwin=False))
         async with asyncio.timeout(1):
-            _, placement, _ = await asyncio.to_thread(writes.read_route_snapshot, agent)
+            placement = await asyncio.to_thread(writes.read_route_snapshot, agent)
             status, body, _ = await relay.live_roster(b"{}")
         assert placement.host_node == node.local_node
         assert status == 200
@@ -295,13 +271,13 @@ async def test_operator_activity_caches_unchanged_worker_snapshots(tmp_path: Pat
         {},
         {child: WorkerIdentity(parent, 9001, "cached-worker", False, "gemini-4-neon")},
     )
-    first = await activity.children(parent, membership_verified=True)
+    first = await activity.children(parent)
     assert len(first) == 1 and first[0].worker.agent == child
 
     child_db = writes.node.agent_state_dir / str(child) / "agent.db"
     child_db.chmod(0)
     try:
-        second = await activity.children(parent, membership_verified=True)
+        second = await activity.children(parent)
         assert second == first
     finally:
         child_db.chmod(0o600)
@@ -310,7 +286,7 @@ async def test_operator_activity_caches_unchanged_worker_snapshots(tmp_path: Pat
         _ = conn.execute("PRAGMA user_version = 7")
     child_db.chmod(0)
     try:
-        third = await activity.children(parent, membership_verified=True)
+        third = await activity.children(parent)
         assert third == ()
     finally:
         child_db.chmod(0o600)
@@ -433,7 +409,7 @@ def _hidden_worker_relay(
             parent=LiveAgentParent(agent=parent) if agent == hidden else None,
         )
 
-    async def children(*_roots: UUID, membership_verified: bool = False):
+    async def children(*_roots: UUID):
         return ()
 
     return OperatorRelay(

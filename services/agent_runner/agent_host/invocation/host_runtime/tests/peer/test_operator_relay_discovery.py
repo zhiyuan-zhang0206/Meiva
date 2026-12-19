@@ -17,17 +17,7 @@ from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.user_delivery import StepItemIn
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    CLUSTER,
-    KEYS,
-    OPERATOR,
-    public_key,
-    signed_link,
-    signed_membership,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
@@ -80,17 +70,13 @@ async def _no_execute(_request: HostTurnInput) -> HostTurnResult:
 
 def _node(home: Path, name: str) -> HostLocalWrites:
     home.mkdir(parents=True)
-    membership = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
-    )
-    writes = HostLocalWrites(
-        HostLocalNode(home, home / "host.db", log, name, False, 2, Lock()),
+    return HostLocalWrites(
+        HostLocalNode(
+            home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), name, False, 2, Lock()
+        ),
         lambda _principal, _agent: True,
         _NoWake(),
     )
-    writes.append_membership(membership)
-    return writes
 
 
 def _routes(writes: HostLocalWrites, harnesses: dict[UUID, Harness]) -> LocalRoutes:
@@ -98,7 +84,7 @@ def _routes(writes: HostLocalWrites, harnesses: dict[UUID, Harness]) -> LocalRou
         writes,
         HostTurnExecutor(writes, _no_execute, lambda: _NOW),
         harnesses,
-        OriginPrincipal(f"operator:{writes.node.membership.cluster_id}"),
+        OriginPrincipal(f"operator:{writes.node.cluster_id}"),
         {},
         0,
         {},
@@ -142,11 +128,8 @@ class _Cluster:
     offline: set[str] = field(default_factory=set[str])
 
     def spawn(self, agent: UUID) -> None:
-        origin = signed_link(
-            index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=agent
-        )
         (self.home / str(agent)).mkdir()
-        self.host.activate(agent, (origin,))
+        self.host.activate(agent)
         record_local(self.host.node.host_db, self.host.node.local_node, agent)
         self.harnesses[agent] = Harness.CLAUDE_CODE
         with self.host.local_turn_transaction(agent, write=True) as (conn, _):

@@ -11,11 +11,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.db.sqlite.write import read_transaction, write_transaction
 from tests.integration.browser_http.node_fixture import (

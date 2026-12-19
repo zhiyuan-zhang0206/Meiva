@@ -12,18 +12,8 @@ from pydantic import ValidationError
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.incarnation.host_sdk import SetSteps
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    CLUSTER,
-    KEYS,
-    OPERATOR,
-    public_key,
-    signed_link,
-    signed_membership,
-    verify_document,
-)
-from base.cluster.authority.tests.hosting_fixture import record_local
+from base.cluster.authority.peer_contract.tests.ids import CLUSTER
+from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import (
     HostSteps,
@@ -43,18 +33,12 @@ class _NoWake:
 
 def _writes(home: Path) -> HostLocalWrites:
     home.mkdir(parents=True, exist_ok=True)
-    membership = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _p, _a: True, _NoWake())
-    writes.append_membership(membership)
     (home / str(_AGENT)).mkdir(parents=True, exist_ok=True)
-    origin = signed_link(
-        index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=_AGENT
-    )
-    writes.activate(_AGENT, (origin,))
+    writes.activate(_AGENT)
     record_local(writes.node.host_db, writes.node.local_node, _AGENT)
     return writes
 
@@ -66,7 +50,7 @@ def test_host_steps_read_write_and_apply_operator_steps(tmp_path: Path) -> None:
     body = json.dumps({"agent": str(_AGENT)}).encode()
 
     status, raw, _ = apply_operator_steps(
-        steps, lambda a: a, agent=_AGENT, body=body, authorize=lambda _t, _s: None
+        steps, lambda a: a, agent=_AGENT, body=body, authorize=lambda _state: None
     )
     assert status == 200
     empty = AgentStepsSnapshot.model_validate_json(raw)
@@ -103,7 +87,7 @@ def test_host_steps_read_write_and_apply_operator_steps(tmp_path: Path) -> None:
     assert [s.status_changed_at for s in snap2.steps] == [_T1, _T1]
 
     status2, raw2, _ = apply_operator_steps(
-        steps, lambda a: a, agent=_AGENT, body=body, authorize=lambda _t, _s: None
+        steps, lambda a: a, agent=_AGENT, body=body, authorize=lambda _state: None
     )
     assert status2 == 200
     loaded = AgentStepsSnapshot.model_validate_json(raw2)
@@ -127,7 +111,7 @@ def test_host_steps_clear_and_goal_validation(tmp_path: Path) -> None:
     assert cleared.steps == []
     assert cleared.updated_at is None
     status3, raw3, _ = apply_operator_steps(
-        steps, lambda a: a, agent=_AGENT, body=body, authorize=lambda _t, _s: None
+        steps, lambda a: a, agent=_AGENT, body=body, authorize=lambda _state: None
     )
     assert status3 == 200
     assert AgentStepsSnapshot.model_validate_json(raw3).goal is None
@@ -160,18 +144,18 @@ def test_host_steps_operator_errors(tmp_path: Path) -> None:
             lambda a: a,
             agent=_AGENT,
             body=json.dumps({"agent": str(_OTHER)}).encode(),
-            authorize=lambda _t, _s: None,
+            authorize=lambda _state: None,
         )
 
     status_missing, _, _ = apply_operator_steps(
-        None, lambda a: a, agent=_AGENT, body=body, authorize=lambda _t, _s: None
+        None, lambda a: a, agent=_AGENT, body=body, authorize=lambda _state: None
     )
     assert status_missing == 404
 
 
-def test_host_steps_rejects_frozen_agent(tmp_path: Path) -> None:
+def test_host_steps_rejects_an_agent_moved_to_another_host(tmp_path: Path) -> None:
     writes = _writes(tmp_path.resolve())
-    writes.freeze_for_transfer(_AGENT)
+    record_host(writes.node.host_db, _AGENT, "air", local_node=writes.node.local_node)
     steps = HostSteps(writes, lambda: _T0)
     with pytest.raises(NotCurrentHostError):
         _ = steps.set(

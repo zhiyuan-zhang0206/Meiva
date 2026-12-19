@@ -65,19 +65,15 @@ def test_the_derived_host_plist_keeps_the_installed_unit_but_not_the_oauth_token
 
 def test_host_preflight_reads_the_roster_without_loading_agent_settings(tmp_path: Path) -> None:
     config = tmp_path / "host.json"
-    document = {"payload": "{}", "signature": "0" * 128}
     _ = config.write_text(
         json.dumps(
             {
                 "node": "mini",
                 "cluster": "c",
-                "operator_key": "0" * 64,
-                "genesis_digest": "0" * 64,
-                "membership": [document],
                 "agents": [
                     {
                         "agent": "0190a000-0000-71d2-8976-cdbfbcb7dcfd",
-                        "placement": [document],
+                        "host_node": "mini",
                         "workspace": str(tmp_path / "workspace"),
                         "activate": True,
                         "harness": "unknown-harness",

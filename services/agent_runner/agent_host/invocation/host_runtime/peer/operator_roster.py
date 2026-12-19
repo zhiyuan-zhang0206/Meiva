@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import UUID7, BaseModel, ConfigDict
 
 from base.api_contracts.live_chat import LiveAgentParent, LiveSubagent
-from base.cluster.authority.peer_contract.trust import ClusterTrust, canonical_json
+from base.cluster.authority.peer_contract.trust import canonical_json
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from .listener import PeerRoute
@@ -32,13 +32,11 @@ class AgentRoute:
     audience: str
 
 
-type ReadRosterActivity = Callable[[AgentRoute, ClusterTrust], Awaitable[LiveOperatorAgent | None]]
+type ReadRosterActivity = Callable[[AgentRoute], Awaitable[LiveOperatorAgent | None]]
 
 
 class ReadWorkerObservations(Protocol):
-    async def __call__(
-        self, *roots: UUID, membership_verified: bool = False
-    ) -> tuple[WorkerObservation, ...]: ...
+    async def __call__(self, *roots: UUID) -> tuple[WorkerObservation, ...]: ...
 
 
 class ReadRemoteWorkerObservations(Protocol):
@@ -92,7 +90,7 @@ class OperatorWorkersPeer:
             request = OperatorWorkersRequest.model_validate_json(raw)
         except ValueError:
             return 400, b'{"error":"invalid operator workers request"}', _JSON
-        workers = await self.activity.children(*request.roots, membership_verified=True)
+        workers = await self.activity.children(*request.roots)
         body = OperatorWorkersReply(workers=workers).wire()
         if len(body) > OPERATOR_WORKERS_REPLY_LIMIT:
             return 503, b'{"error":"operator workers reply exceeds its limit"}', _JSON
@@ -111,7 +109,6 @@ def build_operator_workers(
 
 async def _collect_rows(
     routes: Sequence[AgentRoute],
-    trust: ClusterTrust,
     read_activity: ReadRosterActivity,
     local: str,
     cutoff: float,
@@ -128,7 +125,7 @@ async def _collect_rows(
     async def read(route: AgentRoute) -> None:
         try:
             async with limits[route.audience]:
-                row = await read_activity(route, trust)
+                row = await read_activity(route)
         except (OSError, asyncio.CancelledError) as error:
             incomplete.add(route.audience)
             if isinstance(error, asyncio.CancelledError):
@@ -262,7 +259,7 @@ async def _collect_local_children(
         return ()
     try:
         async with asyncio.timeout_at(cutoff):
-            return await local_children(*roots, membership_verified=True)
+            return await local_children(*roots)
     except TimeoutError:
         _log.debug("Roster worker observation deadline reached")
         return ()
@@ -270,7 +267,6 @@ async def _collect_local_children(
 
 async def collect_roster(
     local: str,
-    trust: ClusterTrust,
     routes: Sequence[AgentRoute],
     read_activity: ReadRosterActivity,
     local_children: ReadWorkerObservations,
@@ -287,7 +283,6 @@ async def collect_roster(
     reserve = min(0.2, deadline / 5) if has_remote else 0
     entries, incomplete = await _collect_rows(
         routes,
-        trust,
         read_activity,
         local,
         cutoff - reserve,

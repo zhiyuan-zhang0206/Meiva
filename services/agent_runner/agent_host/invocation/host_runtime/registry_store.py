@@ -25,7 +25,7 @@ type RegistryKind = Literal["configured", "managed", "route"]
 type RegistryStatus = Literal["active", "inactive", "remote"]
 
 REGISTRY_KINDS: Final[tuple[RegistryKind, ...]] = ("configured", "managed", "route")
-REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("membership", "legacy_aliases")
+REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("agent_numbering", "legacy_aliases")
 REGISTRY_FIELDS: Final[tuple[str, ...]] = ("agents", "routes", *REGISTRY_DOCUMENTS)
 _IMPORT_MARKER: Final[str] = "registry_import"
 

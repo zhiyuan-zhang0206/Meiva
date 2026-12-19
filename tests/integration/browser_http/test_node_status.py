@@ -11,7 +11,6 @@ from base.api_contracts.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
-from base.cluster.authority.peer_contract.tests.signing import KEYS
 from base.host.private_storage import write_private_bytes
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     UsageHourlyInput,
@@ -41,16 +40,12 @@ def _host_profile(
     data = _PARAMETERS.validate_json(config.read_bytes())
     data["node"] = node
     data["agents"] = []
-    key = home / "node-signing-key"
-    _ = key.write_text(KEYS[node].private_bytes_raw().hex())
-    key.chmod(0o600)
     token_file = home / "cluster-token"
     _ = token_file.write_text("cluster-peer-token-fixture-0123456789abcdef")
     token_file.chmod(0o600)
     data["peer"] = {
         "host": "127.0.0.1",
         "port": peer_port,
-        "node_key_file": str(key),
         "cluster_token_file": str(token_file),
         "endpoints": dict[str, JsonValue](endpoints),
     }
@@ -97,7 +92,6 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
             assert _states(response) == {
                 "mini": "responding",
                 "air": "responding",
-                "laptop-air": "unverified",
             }
             refused = await client.post(
                 f"http://127.0.0.1:{remote_peer}/host-local/status-peer", json={}
@@ -106,7 +100,6 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
         assert _states(await client.get(route)) == {
             "mini": "responding",
             "air": "unavailable",
-            "laptop-air": "unverified",
         }
         assert (await client.get(route + "?node=other")).status_code == 400
         assert (await client.post(route)).status_code == 405
@@ -125,7 +118,7 @@ def _balances_ready(response: httpx.Response) -> bool:
     if response.status_code != 200:
         return False
     parsed = LiveSubscriptionBalances.model_validate_json(response.content)
-    return len(parsed.entries) == 4 and set(parsed.unavailable_nodes) == {"laptop-air"}
+    return len(parsed.entries) == 4 and not parsed.unavailable_nodes
 
 
 def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalance) -> None:
@@ -143,10 +136,10 @@ def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalanc
     assert by_account["three"].node == "air"
     assert by_account["duplicate"].node in {"mini", "air"}
     assert all(not row.windows for row in data.entries if row.account != "one")
-    assert set(data.unavailable_nodes) == {"laptop-air"}
+    assert not data.unavailable_nodes
 
 
-async def test_subscription_balances_follow_signed_hosts_without_agent_history(
+async def test_subscription_balances_follow_known_hosts_without_agent_history(
     tmp_path: Path,
 ) -> None:
     mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"

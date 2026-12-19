@@ -113,8 +113,8 @@ def _verify_native_import_session(
         connection,
         agent_directory,
         entry.agent,
-        entry.chain(),
         pin,
+        this_host=config.node,
         thread_id=native.thread_id,
         euid=euid,
     )

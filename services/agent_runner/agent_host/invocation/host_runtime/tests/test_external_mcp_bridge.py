@@ -3,9 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import os
 from collections.abc import Mapping
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -21,17 +19,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_membership,
-    signed_origin,
-)
-from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from base.cluster.authority.peer_contract.trust import AgentNumbering
 from base.cluster.authority.tests.hosting_fixture import record_hosts, record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
@@ -52,7 +41,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NodeConfig,
     PeerConfig,
-    SignedDocument,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
@@ -102,7 +90,7 @@ class _NoWake:
         del agent
 
 
-def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, NodeConfig, str]:
+def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, NodeConfig]:
     home, user_home, ws_root, parent_ws = (
         base / "host",
         base / "user",
@@ -111,28 +99,10 @@ def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, N
     )
     for d in (home, user_home / ".claude", user_home / ".codex", ws_root, parent_ws):
         d.mkdir(parents=True, mode=0o700)
-    key_file = home / "node-key"
-    _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key_file.chmod(0o600)
-    membership = replace(
-        signed_membership(), agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),))
-    ).signing_bytes()
-    genesis, origin, exe = (
-        body_digest(membership),
-        signed_origin("mini"),
-        Path("/usr/bin/false").resolve(),
-    )
-    parent_doc = SignedDocument(
-        payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
-    )
-    member_doc = SignedDocument(
-        payload=membership.decode(), signature=KEYS[OPERATOR].sign(membership).hex()
-    )
     peer = (
         PeerConfig(
             port=18282,
-            node_key_file=key_file,
-            cluster_token_file=key_file.with_name("cluster-token"),
+            cluster_token_file=home / "cluster-token",
             endpoints={"air": "http://127.0.0.1:18282"},
         )
         if with_peer
@@ -141,23 +111,25 @@ def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, N
     cfg = NodeConfig(
         node="mini",
         cluster=CLUSTER,
-        operator_key=public_key(KEYS[OPERATOR]).hex(),
-        genesis_digest=genesis,
-        membership=[member_doc],
+        agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),)),
         agents=[
-            AgentConfig(agent=AGENT, workspace=parent_ws, activate=True, placement=[parent_doc])
+            AgentConfig(
+                agent=AGENT,
+                host_node="mini",
+                workspace=parent_ws,
+                activate=True,
+            )
         ],
-        claude=exe,
-        codex=exe,
-        antigravity=exe,
+        claude=Path("/usr/bin/false").resolve(),
+        codex=Path("/usr/bin/false").resolve(),
+        antigravity=Path("/usr/bin/false").resolve(),
         workspace_root=ws_root,
-        node_key_file=key_file,
         peer=peer,
         enable_sdk=True,
         port=18281,
         local_token_file=home / "token",
     )
-    return home, user_home, cfg, genesis
+    return home, user_home, cfg
 
 
 def setup_bridge_app(
@@ -168,12 +140,11 @@ def setup_bridge_app(
     with_peer: bool = False,
     extra_roster: Mapping[UUID, Harness] | None = None,
 ) -> tuple[FastAPI, HostExternalMcpBridge, list[AgentConfig]]:
-    home, user_home, config, genesis = _build_config(tmp_path, with_peer=with_peer)
+    home, user_home, config = _build_config(tmp_path, with_peer=with_peer)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     state = prepare_managed_birth(
         config,
         registry=HostRegistry(home.resolve(), darwin=False, now=lambda: now),
-        uid=os.geteuid(),
         user_home=user_home,
     )
     assert state is not None
@@ -189,7 +160,8 @@ def setup_bridge_app(
         HostLocalNode(
             agents_dir,
             agents_dir.parent / "host.db",
-            MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), genesis),
+            CLUSTER,
+            frozenset({"mini", "air"}),
             "mini",
             False,
             2,
@@ -198,7 +170,11 @@ def setup_bridge_app(
         lambda p, a: a in active and (p in known or p.value.startswith("external:")),
         _NoWake(),
     )
-    record_hosts(writes.node.host_db, "mini", *(entry.chain()[-1] for entry in state.config.agents))
+    record_hosts(
+        writes.node.host_db,
+        "mini",
+        *((entry.agent, entry.host_node) for entry in state.config.agents),
+    )
     provisioned = provision(writes, state.config, home=home, user_home=user_home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {AGENT: Harness.CLAUDE_CODE, **(extra_roster or {})}
@@ -206,7 +182,7 @@ def setup_bridge_app(
 
     async def register(entry: AgentConfig) -> None:
         _ = ensure_placement_directory(writes, entry.agent)
-        writes.activate(entry.agent, entry.chain())
+        writes.activate(entry.agent)
         record_local(writes.node.host_db, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         known.add(OriginPrincipal(f"agent:{entry.agent}"))
@@ -218,7 +194,6 @@ def setup_bridge_app(
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.trust,
         provisioned.aliases,
         lambda: now,
         lambda: next(uuids),
@@ -693,7 +668,7 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
 
 
 async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
-    _, _, cfg, _ = _build_config(tmp_path / "cfg")
+    _, _, cfg = _build_config(tmp_path / "cfg")
     over = apply_external_runtime_overrides(
         cfg,
         issuer_url="https://mini.example.ts.net/",

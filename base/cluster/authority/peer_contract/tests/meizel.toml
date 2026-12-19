@@ -1,7 +1,6 @@
-exports = ["signing.py"]
+exports = ["ids.py"]
 
 [uses]
-"signing.py" = []
-"test_peer_contract.py" = ["signing.py"]
-"test_stores.py" = ["signing.py"]
-"test_wire.py" = ["signing.py"]
+"ids.py" = []
+"test_peer_contract.py" = ["ids.py"]
+"test_stores.py" = ["ids.py"]

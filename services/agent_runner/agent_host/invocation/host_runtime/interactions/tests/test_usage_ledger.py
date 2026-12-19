@@ -11,17 +11,7 @@ from uuid import UUID, uuid4
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    CLUSTER,
-    KEYS,
-    OPERATOR,
-    public_key,
-    signed_link,
-    signed_membership,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.claude.delivery import key_uuid
@@ -82,23 +72,12 @@ class _NoWake:
 
 def _build_node(home: Path) -> HostLocalWrites:
     home.mkdir(parents=True, exist_ok=True)
-    membership = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
-    writes.append_membership(membership)
     (home / str(_AGENT)).mkdir(parents=True, exist_ok=True)
-    origin = signed_link(
-        index=0,
-        host="mini",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=_AGENT,
-    )
-    writes.activate(_AGENT, (origin,))
+    writes.activate(_AGENT)
     record_local(writes.node.host_db, writes.node.local_node, _AGENT)
     return writes
 

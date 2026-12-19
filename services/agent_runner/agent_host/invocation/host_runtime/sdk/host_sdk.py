@@ -11,7 +11,6 @@ from uuid import UUID
 import psutil
 
 from base.agents.inbox.host_write import (
-    AgentFrozenError,
     NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
@@ -703,7 +702,7 @@ class HostSDKServer:
             return HostSDKRefusal(reason="ambiguous_alias", candidates=exc.candidates)
         except (AgentNumberConflictError, OperationKeyConflictError):
             return HostSDKRefusal(reason="operation_conflict")
-        except (AgentFrozenError, NotCurrentHostError, Error, LookupError, OSError, RuntimeError):
+        except (NotCurrentHostError, Error, LookupError, OSError, RuntimeError):
             return HostSDKRefusal(reason="unavailable")
         except ValueError:
             return HostSDKRefusal(reason="invalid_request")

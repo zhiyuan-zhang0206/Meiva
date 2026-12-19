@@ -1,9 +1,9 @@
-"""Record agents' hosts in a test home's registry, as a host's boot backfill does.
+"""Record agents' hosts in a test home's registry.
 
 A host routes and writes an agent by `host_agent_registry.host_node`. A test that builds a node
-by activating or observing signed placements, without the registry import a real boot runs,
-records the host of each placement here. The columns are the registry's own, so a home whose
-`host.db` already holds the full registry accepts the same rows.
+without the registry import a real boot runs records the host of each agent here. The columns
+are the registry's own, so a home whose `host.db` already holds the full registry accepts the
+same rows.
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import UUID
 
-from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.db.sqlite.write import write_transaction
 
 _REGISTRY = """
@@ -55,10 +54,10 @@ def record_host(database: Path, agent: UUID, host_node: str | None, *, local_nod
         )
 
 
-def record_hosts(database: Path, local_node: str, *placements: PlacementLink) -> None:
-    """Record the host each signed placement names."""
-    for link in placements:
-        record_host(database, link.agent, link.host_node, local_node=local_node)
+def record_hosts(database: Path, local_node: str, *routes: tuple[UUID, str]) -> None:
+    """Record each configured Agent or route host."""
+    for agent, host_node in routes:
+        record_host(database, agent, host_node, local_node=local_node)
 
 
 def record_local(database: Path, local_node: str, *agents: UUID) -> None:

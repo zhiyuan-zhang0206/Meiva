@@ -169,10 +169,6 @@ def linked_file_policy(
         config.local_token_file,
     ]
     provider_roots: list[Path | None] = []
-    if config.peer is not None:
-        protected.append(config.peer.node_key_file)
-    if config.node_key_file is not None:
-        protected.append(config.node_key_file)
     for entry in config.agents:
         if entry.external_handoff is not None:
             provider_roots.append(entry.external_handoff.from_provider_home)
@@ -193,9 +189,6 @@ def linked_file_policy(
 def build_local_birth_profiles(
     config: NodeConfig, *, home: Path, user_home: Path
 ) -> tuple[ChatBirthConfig, ...]:
-    key_file = config.effective_node_key_file()
-    if key_file is None:
-        return ()
     workspace_root = config.workspace_root or (user_home / ".meiva" / "workspaces")
     workspace_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     verified_root = require_external_directory(workspace_root, home=home)
@@ -218,7 +211,6 @@ def build_local_birth_profiles(
                 harness=harness,
                 executable=executable,
                 workspace_root=verified_root,
-                node_key_file=key_file,
                 model=None,
                 reasoning_effort=None,
                 codex_workspace_tools=(harness is Harness.CODEX),

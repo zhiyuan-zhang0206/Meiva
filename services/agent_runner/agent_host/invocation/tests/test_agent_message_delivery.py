@@ -13,8 +13,8 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
-    AgentFrozenError,
     InboundRequest,
+    NotCurrentHostError,
     NotHomeError,
     OperationKey,
     OperationKeyConflictError,
@@ -25,20 +25,8 @@ from base.agents.inbox.sqlite_store import (
     install_inbox_schema,
     read_inbound_facts,
 )
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
-from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_link,
-    signed_membership,
-    signed_origin,
-)
-from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
+from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -101,37 +89,28 @@ def _delivery(
     revoked: frozenset[str] = frozenset(),
 ) -> AgentMessageDelivery:
     path.mkdir()
-    genesis = signed_membership(revoked=revoked)
-    log = MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), body_digest(genesis.signing_bytes()))
     writes = HostLocalWrites(
-        HostLocalNode(path, path / "host.db", log, node, False, 2, Lock()),
+        HostLocalNode(
+            path, path / "host.db", CLUSTER, frozenset({"mini", "air"}), node, False, 2, Lock()
+        ),
         lambda _principal, _target: True,
         _NoWake(),
     )
-    writes.append_membership(genesis)
     return AgentMessageDelivery(writes, locator=directory)
 
 
-def _activate(delivery: AgentMessageDelivery, chain: tuple[PlacementLink, ...]) -> None:
-    _database(delivery, chain[-1].agent).parent.mkdir(exist_ok=True)
-    delivery.writes.activate(chain[-1].agent, chain)
-    record_local(delivery.writes.node.host_db, delivery.writes.node.local_node, chain[-1].agent)
+def _activate(delivery: AgentMessageDelivery, agent: UUID) -> None:
+    _database(delivery, agent).parent.mkdir(exist_ok=True)
+    delivery.writes.activate(agent)
+    record_local(delivery.writes.node.host_db, delivery.writes.node.local_node, agent)
 
 
 def _pair(path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery, _Directory]:
     directory = _Directory({AGENT: AgentHome("air")})
     source = _delivery(path / "mini", "mini", directory)
     target = _delivery(path / "air", "air")
-    origin = signed_link(
-        index=0,
-        host="mini",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=OTHER_AGENT,
-    )
-    _activate(source, (origin,))
-    _activate(target, (signed_origin("air"),))
+    _activate(source, OTHER_AGENT)
+    _activate(target, AGENT)
     return source, target, directory
 
 
@@ -148,9 +127,7 @@ def _facts(delivery: AgentMessageDelivery, agent: UUID = AGENT) -> list[HostInbo
 
 
 def _move(previous: AgentMessageDelivery, successor: AgentMessageDelivery) -> None:
-    """Copy the target Agent's database to its next host and hand its placement over."""
-    origin = signed_origin(previous.writes.node.local_node)
-    previous.writes.freeze_for_transfer(AGENT)
+    """Copy the target Agent's database to its next host and record the new host."""
     dest = _database(successor, AGENT)
     dest.parent.mkdir(exist_ok=True)
     with (
@@ -158,16 +135,13 @@ def _move(previous: AgentMessageDelivery, successor: AgentMessageDelivery) -> No
         closing(sqlite3.connect(dest)) as target,
     ):
         source.backup(target)
-    handoff = signed_link(
-        index=1,
-        host=successor.writes.node.local_node,
-        kind=LinkKind.HANDOFF,
-        previous=origin,
-        signer=origin.host_node,
-        agent=AGENT,
+    record_host(
+        previous.writes.node.host_db,
+        AGENT,
+        successor.writes.node.local_node,
+        local_node=previous.writes.node.local_node,
     )
-    previous.writes.observe(AGENT, (origin, handoff))
-    successor.writes.activate(AGENT, (origin, handoff))
+    successor.writes.activate(AGENT)
     record_local(successor.writes.node.host_db, successor.writes.node.local_node, AGENT)
 
 
@@ -274,7 +248,7 @@ async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
     tmp_path: Path,
 ) -> None:
     target = _delivery(tmp_path / "air", "air", revoked=frozenset({"laptop-air"}))
-    _activate(target, (signed_origin("air"),))
+    _activate(target, AGENT)
     body = (
         b'{"agent":"' + str(AGENT).encode() + b'","operation_key":"k",'
         b'"kind":"message","content":"hi","payload_json":null}'
@@ -344,6 +318,13 @@ async def test_moved_target_is_located_again_and_keeps_its_original_receipt(
     tmp_path: Path,
 ) -> None:
     source, target, directory = _pair(tmp_path)
+    source = replace(
+        source,
+        writes=replace(
+            source.writes,
+            node=replace(source.writes.node, known_hosts=frozenset({"mini", "air", "laptop-air"})),
+        ),
+    )
     successor = _delivery(tmp_path / "laptop-air", "laptop-air")
     assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "moving target").receipt is None
 
@@ -385,10 +366,15 @@ async def test_same_node_and_fair_retry_when_first_target_has_no_host(tmp_path: 
     (local,) = _facts(source, OTHER_AGENT)
     assert local.content == "local"
     assert _facts(target) == []
-    source.writes.freeze_for_transfer(OTHER_AGENT)
+    record_host(
+        source.writes.node.host_db,
+        OTHER_AGENT,
+        "air",
+        local_node=source.writes.node.local_node,
+    )
     assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
-    with pytest.raises(AgentFrozenError):
-        _ = source.enqueue(OTHER_AGENT, OTHER_AGENT, OperationKey("too late"), "frozen")
+    with pytest.raises(NotCurrentHostError):
+        _ = source.enqueue(OTHER_AGENT, OTHER_AGENT, OperationKey("too late"), "moved")
 
 
 _GONE = UUID("0190a000-0000-7000-8000-000000000003")
@@ -422,7 +408,7 @@ def _inbound(key: str) -> bytes:
     return json.dumps({**fields, "payload_json": None}).encode()
 
 
-def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
+def test_an_agent_without_authority_tables_is_hosted_by_its_registry_row(
     tmp_path: Path,
 ) -> None:
     target = _delivery(tmp_path / "air", "air")
@@ -441,7 +427,7 @@ def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
         pass
     assert refused.value.host_node == "mini"
 
-    record_local(host_db, "air", AGENT)
+    record_local(target.writes.node.host_db, "air", AGENT)
     assert target.local_home(AGENT) == AgentHome("air")
     reply = target.receive(
         AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound("chainless"))

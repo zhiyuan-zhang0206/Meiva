@@ -14,7 +14,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from base.agents.context import HostedContext
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.host_write import AgentFrozenError, InboundRequest, NotCurrentHostError
+from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.api_contracts.agent_contract import Harness
@@ -504,7 +504,7 @@ class RuntimeHarnesses:
         while not stop.is_set():
             _ = await wake.wait()
             wake.clear()
-            with suppress(AgentFrozenError, NotCurrentHostError):
+            with suppress(NotCurrentHostError):
                 while not stop.is_set():
                     async with lock:
                         await self._adapter(agent).quiesce_frozen(agent)
@@ -742,7 +742,7 @@ class RuntimeHarnesses:
             )
         except RuntimeConflictError as exc:
             return json_response(409, {"error": str(exc)})
-        except (AgentFrozenError, NotCurrentHostError):
+        except NotCurrentHostError:
             return json_response(409, {"error": "Agent has no writable local placement"})
         except ValidationError:
             return json_response(400, {"error": "Invalid runtime configuration"})

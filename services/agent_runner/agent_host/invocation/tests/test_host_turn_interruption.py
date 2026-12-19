@@ -27,17 +27,7 @@ from base.agents.runtime_events.host_provider_writer import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.delivery import key_uuid
@@ -93,11 +83,9 @@ def _now() -> datetime:
 
 def _host(path: Path) -> HostLocalWrites:
     (path / str(AGENT)).mkdir(exist_ok=True)
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    config = HostLocalNode(
+        path, path / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 2, Lock()
     )
-    config = HostLocalNode(path, path / "host.db", log, "mini", False, 2, Lock())
     return HostLocalWrites(config, lambda _, target: target == AGENT, _Wake())
 
 
@@ -184,8 +172,7 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    writes.append_membership(signed_membership())
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     receipt = writes.accept(_inbound("Recover this public reply")).receipt
     successor = writes.accept(_inbound("Process the next input")).receipt
@@ -253,8 +240,7 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
 
 async def _seed(path: Path) -> tuple[HostLocalWrites, AgyTurnInterruption, DeliveryReceipt]:
     writes = _host(path)
-    writes.append_membership(signed_membership())
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
 
     first = writes.accept(_inbound("establish resident")).receipt
@@ -338,8 +324,7 @@ async def test_offline_interruption_preserves_receipt_and_resumes_only_new_input
 
 async def test_automatic_interruption_preserves_work_and_timing(tmp_path: Path) -> None:
     writes = _host(tmp_path)
-    writes.append_membership(signed_membership())
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     first = writes.accept(_inbound("previous sealed input")).receipt
     interrupted = writes.accept(_inbound("stop without projection")).receipt
@@ -485,8 +470,7 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    writes.append_membership(signed_membership())
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     first = writes.accept(_inbound("first turn crash before completing")).receipt
     writer = uuid5(AGENT, first.inbox_operation_id)

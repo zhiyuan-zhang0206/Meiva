@@ -60,10 +60,7 @@ async def list_machines_snapshot(
     peer_status: HostStatusPeer | None,
 ) -> list[dict[str, object]]:
     def _read() -> tuple[list[str], dict[str, bool], dict[str, set[str]]]:
-        trust = writes.read_membership_snapshot()
-        nodes = sorted(
-            {key.node_id for key in trust.revision.keys if key.node_id not in trust.revoked}
-        )
+        nodes = sorted(writes.node.known_hosts)
         with open_db() as conn:
             cursors = {
                 host: cursor.reachable for host, cursor in read_all_peer_cursors(conn).items()
@@ -152,7 +149,7 @@ async def cluster_get_last_message(
     agent_calls: AgentPeerCalls | None,
 ) -> str | None:
     if host_node == local_node or host_node is None:
-        return await turns.read_latest_reply(cluster_uuid, authorize=lambda _trust, _state: None)
+        return await turns.read_latest_reply(cluster_uuid, authorize=lambda _state: None)
     if agent_calls is not None:
         res = await agent_calls.call(
             NODE_CALLER, cluster_uuid, ReadAgentLastMessage(target=cluster_uuid)
@@ -187,7 +184,7 @@ def _resolve_send_route(
     """The target's host, and whether this node read it from its own registry."""
     target_node = host_node
     try:
-        _, place, _ = writes.read_route_snapshot(cluster_uuid)
+        place = writes.read_route_snapshot(cluster_uuid)
     except NotCurrentHostError:
         if target_node is None or target_node == local_node:
             raise
@@ -339,7 +336,7 @@ async def cluster_interrupt_agent(
                 stopped, record = turns.interrupt_with_reason(
                     req,
                     selected=running,
-                    authorize=lambda _trust, _state: None,
+                    authorize=lambda _state: None,
                 )
                 if record is not None:
                     turns.signal_cancel(cluster_uuid, record)

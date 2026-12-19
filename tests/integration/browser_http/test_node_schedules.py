@@ -10,7 +10,6 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.web.schedules import ScheduleLogsView
-from base.cluster.authority.peer_contract.tests.signing import KEYS
 from base.daemon.schedules.builtin_schedules import load_manifest
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
@@ -74,16 +73,12 @@ def _host_profile(
     data["node"] = node
     if not with_agent:
         data["agents"] = []
-    key = home / "node-signing-key"
-    _ = key.write_text(KEYS[node].private_bytes_raw().hex())
-    key.chmod(0o600)
     token_file = home / "cluster-token"
     _ = token_file.write_text("cluster-peer-token-fixture-0123456789abcdef")
     token_file.chmod(0o600)
     data["peer"] = {
         "host": "127.0.0.1",
         "port": peer_port,
-        "node_key_file": str(key),
         "cluster_token_file": str(token_file),
         "endpoints": dict[str, JsonValue](endpoints),
     }
@@ -237,7 +232,7 @@ async def _run_node_schedules_scenario(
             watched,
         )
         payload = _PARAMETERS.validate_json(res.content)
-        assert payload["unavailable_nodes"] == ["laptop-air"]
+        assert payload["unavailable_nodes"] == []
         listed = _ROWS.validate_python(payload["schedules"])
         # Each host reconciled the release's built-ins at start, every one disabled.
         builtins = sorted(
@@ -261,7 +256,7 @@ async def _run_node_schedules_scenario(
         degraded = await client.get(route)
         assert degraded.status_code == 200
         degraded_payload = _PARAMETERS.validate_json(degraded.content)
-        assert degraded_payload["unavailable_nodes"] == ["air", "laptop-air"]
+        assert degraded_payload["unavailable_nodes"] == ["air"]
 
 
 async def test_node_schedules_api_aggregates_peers_disambiguates_ids_and_controls(

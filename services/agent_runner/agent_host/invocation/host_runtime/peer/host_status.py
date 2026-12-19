@@ -18,7 +18,7 @@ from base.api_contracts.status import (
     LiveSubscriptionBalances,
     SubscriptionBalance,
 )
-from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
+from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
@@ -108,7 +108,7 @@ class _PeerBalanceCache:
 @dataclass(frozen=True, slots=True)
 class HostStatusService:
     node: str
-    read_trust: Callable[[], ClusterTrust]
+    known_hosts: frozenset[str]
     clock: Callable[[], datetime]
     peer: HostStatusPeer | None
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
@@ -128,28 +128,21 @@ class HostStatusService:
         if raw != b"{}":
             return 400, b'{"error":"host status takes no parameters"}', "application/json"
         try:
-            trust = await asyncio.to_thread(self.read_trust)
-            peers = await self._collect(trust)
-            if (await asyncio.to_thread(self.read_trust)).revision != trust.revision:
-                raise PeerContractError("host membership changed during observation")
+            peers = await self._collect()
         except (ValueError, NotCurrentHostError, SQLiteError):
             return 503, b'{"error":"host status is unavailable"}', "application/json"
         result = LiveHostStatus(node=self.node, observed_at=self.clock(), peers=peers)
         return 200, result.model_dump_json().encode(), "application/json"
 
-    async def _collect(self, trust: ClusterTrust) -> tuple[LiveHostPeerObservation, ...]:
-        names = self._peer_names(trust)
+    async def _collect(self) -> tuple[LiveHostPeerObservation, ...]:
+        names = self._peer_names()
         peer = self.peer
         if peer is None:
             return tuple(LiveHostPeerObservation(node=node, state="unverified") for node in names)
         return tuple(await asyncio.gather(*(peer.observe(node) for node in names)))
 
-    def _peer_names(self, trust: ClusterTrust) -> list[str]:
-        return sorted(
-            key.node_id
-            for key in trust.revision.keys
-            if key.node_id != self.node and key.node_id not in trust.revoked
-        )
+    def _peer_names(self) -> list[str]:
+        return sorted(host for host in self.known_hosts if host != self.node)
 
     async def sync_loop(self, stop: asyncio.Event) -> None:
         if self.local_refresh is None and self.peer is None:
@@ -165,8 +158,7 @@ class HostStatusService:
         while not stop.is_set():
             self._peer_cache.wake.clear()
             with suppress(OSError, ValueError, NotCurrentHostError, SQLiteError):
-                trust = await asyncio.to_thread(self.read_trust)
-                names = self._peer_names(trust)
+                names = self._peer_names()
                 if names:
                     self._peer_cache.last_refresh_started = self.clock()
                     await self._refresh_peers(names)
@@ -189,8 +181,7 @@ class HostStatusService:
         if raw != b"{}":
             return 400, b'{"error":"subscription balances take no parameters"}', "application/json"
         try:
-            trust = await asyncio.to_thread(self.read_trust)
-            names = self._peer_names(trust)
+            names = self._peer_names()
             local = await asyncio.to_thread(self.local_balances)
             replicated = await asyncio.to_thread(self.cluster_balances)
             now = self.clock()
@@ -396,7 +387,6 @@ def host_status(
     config: NodeConfig,
     home: Path,
     uid: int,
-    read_trust: Callable[[], ClusterTrust],
     clock: Callable[[], datetime],
     peer: HostStatusPeer | None,
     *,
@@ -424,9 +414,10 @@ def host_status(
         else lambda: _merge_local_sources(config.node, balances.read, local_host_balances, clock)
     )
     bound = None if peer is None else replace(peer, local_balances=local_reader)
+    known_hosts = frozenset({config.node, *(() if config.peer is None else config.peer.endpoints)})
     return HostStatusService(
         config.node,
-        read_trust,
+        known_hosts,
         clock,
         bound,
         local_reader,

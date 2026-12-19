@@ -8,17 +8,7 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.agents.messages.quote import HostChatQuote
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.linked_reply import (
@@ -49,19 +39,23 @@ class _Wake:
 
 def _writes(directory: Path) -> HostLocalWrites:
     (directory / str(AGENT)).mkdir(parents=True, exist_ok=True)
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    node = HostLocalNode(
+        directory,
+        directory / "host.db",
+        CLUSTER,
+        frozenset({"mini", "air"}),
+        "mini",
+        False,
+        0,
+        Lock(),
     )
-    node = HostLocalNode(directory, directory / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _Wake())
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
 
 
-def _authorize(_trust: object, _state: object) -> None:
+def _authorize(_state: object) -> None:
     return None
 
 

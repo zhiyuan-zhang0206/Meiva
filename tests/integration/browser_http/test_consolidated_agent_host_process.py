@@ -11,7 +11,7 @@ from typing import BinaryIO
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.signing import AGENT, KEYS
+from base.cluster.authority.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
@@ -27,14 +27,10 @@ _BROWSER_ORIGIN = "http://127.0.0.1:3000"
 
 def _configure_consolidated_host(home: Path, control_port: int, peer_port: int) -> Path:
     config_path = configure_node(home, control_port, legacy_aliases=True)
-    keyfile = home / "node-key"
-    _ = keyfile.write_text(KEYS["mini"].private_bytes_raw().hex(), encoding="ascii")
-    keyfile.chmod(0o600)
     data = _VALUES.validate_json(config_path.read_bytes())
     data["peer"] = {
         "host": "127.0.0.1",
         "port": peer_port,
-        "node_key_file": str(keyfile),
         "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }

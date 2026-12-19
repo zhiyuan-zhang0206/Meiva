@@ -34,7 +34,7 @@ from base.api_contracts.live_chat import (
     agent_run_status_from_attached,
 )
 from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
+from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.net.peer_exchange import PeerHTTPStatusError
 
@@ -218,7 +218,7 @@ class AgentPeerCalls:
                 with self._source(source, authorize_source, write=False):
                     pass
             if home.node != local:
-                _ = self.writes.read_membership_snapshot().require_active(home.node)
+                self.writes.require_known_host(home.node)
 
         await asyncio.to_thread(prepare)
         principal = EXTERNAL_MCP_PRINCIPAL if source is None else OriginPrincipal(f"agent:{source}")
@@ -270,7 +270,7 @@ class AgentPeerCalls:
 
     def _local_home(self, target: UUID) -> AgentHome | None:
         try:
-            _, route, _ = self.writes.read_route_snapshot(target)
+            route = self.writes.read_route_snapshot(target)
         except NotCurrentHostError:
             return None
         local = self.writes.node.local_node
@@ -313,7 +313,7 @@ class AgentPeerCalls:
             raise ValueError("Remote spawn requires a distinct target node")
 
         def prepare() -> AgentMessagePacket:
-            _ = self.writes.read_membership_snapshot().require_active(target_node)
+            self.writes.require_known_host(target_node)
             if source is not None:
                 with self._source(source, authorize_source, write=False):
                     pass
@@ -422,7 +422,7 @@ class AgentPeerCalls:
         )
 
     def _target_scope(self, query: AgentCall, principal: OriginPrincipal) -> HostScopeCheck:
-        def authorize(_trust: ClusterTrust, state: AuthorityState) -> None:
+        def authorize(state: AuthorityState) -> None:
             if not state.writable:
                 raise NotCurrentHostError("Agent operation target is not writable on this host")
             if not self.writes.admit_inbound(principal, query.target):

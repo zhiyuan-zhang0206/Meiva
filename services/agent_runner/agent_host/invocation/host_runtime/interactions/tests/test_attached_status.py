@@ -16,16 +16,7 @@ from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import PrincipalNotAuthorizedError
 from base.api_contracts.live_chat import AttachedRunStatus, agent_run_status_from_attached
 from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    public_key,
-    signed_membership,
-    signed_origin,
-)
-from base.cluster.authority.peer_contract.trust import ClusterTrust, body_digest
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.harness.antigravity.trajectory import AgyInterfaceError, UnknownRunStatusError
@@ -53,14 +44,12 @@ def _writes(root: Path) -> HostLocalWrites:
     home = root / "node"
     agents_dir = home / "agents"
     (agents_dir / str(AGENT)).mkdir(parents=True)
-    genesis = signed_membership()
     writes = HostLocalWrites(
         HostLocalNode(
             agents_dir,
             home / "host.db",
-            MembershipLog(
-                CLUSTER, public_key(KEYS["operator"]), body_digest(genesis.signing_bytes())
-            ),
+            CLUSTER,
+            frozenset({"mini"}),
             "mini",
             False,
             2,
@@ -69,8 +58,7 @@ def _writes(root: Path) -> HostLocalWrites:
         lambda _principal, _agent: True,
         _NoWake(),
     )
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin("mini"),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
 
@@ -329,7 +317,7 @@ async def test_attached_status_reader_binding_states(tmp_path: Path) -> None:
     _install_binding_schema(denied)
     denied_reader = AttachedRunStatusReader(denied, provider)
 
-    def authorize(_trust: ClusterTrust, _state: AuthorityState) -> None:
+    def authorize(_state: AuthorityState) -> None:
         raise PrincipalNotAuthorizedError("agent:fixture")
 
     with pytest.raises(PrincipalNotAuthorizedError):
@@ -359,7 +347,7 @@ async def test_attached_chat_page_isolates_failing_status_read(tmp_path: Path) -
         after=None,
         limit=5,
         operator="operator",
-        authorize=lambda _trust, _state: None,
+        authorize=lambda _state: None,
         clock=lambda: datetime(2026, 12, 19, tzinfo=UTC),
         read_status=failed_status,
     )

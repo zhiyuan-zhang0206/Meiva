@@ -6,7 +6,6 @@ from dataclasses import replace
 import pytest
 
 from base.agents.inbox.host_write import (
-    AgentFrozenError,
     InboundRequest,
     NotCurrentHostError,
     OperationKey,
@@ -18,7 +17,6 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.tests.fake_host_writer import FakeHostInboxWriter, RecordingWake
 from base.agents.incarnation.identity import InvalidAgentIdentityError
-from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 AGENT = "0190a000-0000-7000-8000-00000000f003"
 
@@ -97,25 +95,14 @@ def test_commit_precedes_wake_and_replay_wakes_again() -> None:
     assert writer.log == ["commit", "wake", "replay", "wake"]
 
 
-def test_relinquished_source_redirects_even_for_a_stored_receipt() -> None:
+def test_inactive_source_redirects_even_for_a_stored_receipt() -> None:
     writer = _writer()
     _ = writer.accept(_request())
-    writer.status = AuthorityStatus.RELINQUISHED
+    writer.status = None
     with pytest.raises(NotCurrentHostError):
         _ = writer.accept(_request())
     with pytest.raises(NotCurrentHostError):
         _ = writer.accept(_request(key="op-new"))
-
-
-def test_frozen_agent_accepts_and_replays_nothing() -> None:
-    writer = _writer()
-    _ = writer.accept(_request())
-    writer.status = AuthorityStatus.FROZEN
-    with pytest.raises(AgentFrozenError):
-        _ = writer.accept(_request())
-    with pytest.raises(AgentFrozenError):
-        _ = writer.accept(_request(key="op-new"))
-    assert len(writer.inbox) == 1
 
 
 def test_unauthorized_principal_is_rejected_before_receipt_lookup() -> None:

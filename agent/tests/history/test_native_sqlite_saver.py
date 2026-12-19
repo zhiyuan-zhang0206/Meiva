@@ -31,14 +31,8 @@ from agent.runtime.native.sqlite_checkpoint import (
 from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
 from base.agents.history.delta_read_compat import as_messages, bind_checkpoint_incarnation
 from base.agents.messages.guard import guarded_delta_reducer
-from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
@@ -70,17 +64,12 @@ def _write(database: Path):
 def _setup(database: Path) -> None:
     with _write(database) as conn:
         _SCOPE.create_schema(conn)
-        _SCOPE.activate(
-            conn, trust=verify_document(signed_membership()), chain=(signed_origin("laptop-air"),)
-        )
         ensure_native_checkpoint_schema(conn)
         _ = conn.execute("CREATE TABLE receipt_evidence (turn INTEGER PRIMARY KEY)")
 
 
 def _required_original_writer(conn: sqlite3.Connection) -> None:
-    authority = _SCOPE.read(conn)
-    if not authority.writable or len(authority.placement.digests) > 1:
-        raise StaleIncarnationError("the original checkpoint owner cannot write")
+    _ = _SCOPE.read(conn)
 
 
 def _saver(
@@ -236,7 +225,7 @@ async def test_checkpoint_receipt_and_staged_pending_writes_roll_back_together(
     )
 
 
-async def test_rejected_parent_and_frozen_original_checkpoint_writer(tmp_path: Path) -> None:
+async def test_rejected_parent_checkpoint_writer(tmp_path: Path) -> None:
     database = tmp_path / "agent.db"
     _setup(database)
     saver = _saver(database)
@@ -245,15 +234,9 @@ async def test_rejected_parent_and_frozen_original_checkpoint_writer(tmp_path: P
     with pytest.raises(InvalidNativeCheckpointError, match="missing checkpoint"):
         _ = await saver.aput(bad, first, _METADATA, {})
     parent = await saver.aput(_CONFIG, first, _METADATA, {})
-    with _write(database) as conn:
-        _SCOPE.freeze_for_transfer(conn)
-    with pytest.raises(StaleIncarnationError):
-        await saver.aput_writes(parent, [("some", "write")], "after-freeze")
-    with pytest.raises(StaleIncarnationError):
-        _ = await saver.aput(parent, empty_checkpoint(), _METADATA, {})
+    _ = await saver.aput_writes(parent, [("some", "write")], "after-parent")
     latest = await saver.aget_tuple(_CONFIG)
     assert latest is not None and latest.checkpoint["id"] == first["id"]
-    assert not latest.pending_writes
 
 
 async def test_early_start_writes_commit_with_their_input_checkpoint(tmp_path: Path) -> None:

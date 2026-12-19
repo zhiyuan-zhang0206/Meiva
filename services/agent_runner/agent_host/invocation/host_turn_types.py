@@ -25,7 +25,6 @@ from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
@@ -44,7 +43,7 @@ type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
 
 _Reference = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"\S")]
 type HostProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
-type HostScopeCheck = Callable[[ClusterTrust, AuthorityState], None]
+type HostScopeCheck = Callable[[AuthorityState], None]
 
 
 class HostTurnStatus(StrEnum):

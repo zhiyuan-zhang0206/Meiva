@@ -13,14 +13,6 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.signing import (
-    CLUSTER,
-    KEYS,
-    public_key,
-    signed_membership,
-    verify_document,
-)
-from base.cluster.authority.peer_contract.trust import NodeKey
 from base.daemon.http_transport import start_daemon_http
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from services.agent_runner.browser_http.app import create_browser_app
@@ -54,8 +46,6 @@ from services.agent_runner.host_deploy.wire import (
     DeployActionRequest,
     DeployPrepareRequest,
     ReleaseAnnouncement,
-    sign_deploy_action,
-    sign_release_announcement,
 )
 
 # A legacy host.json roster: the deployer reads the active Agents from it before the import.
@@ -113,15 +103,8 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
 ) -> None:
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     port = unused_tcp_port_factory()
-    membership = signed_membership(
-        nodes=(NodeKey("air", public_key(KEYS["air"])), NodeKey("mini", public_key(KEYS["mini"])))
-    )
-    trust = verify_document(membership)
     home = tmp_path / "host"
     home.mkdir()
-    key_file = home / "node-key.hex"
-    _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key_file.chmod(0o600)
 
     svc = PeerDeployService(
         host_home=home,
@@ -131,9 +114,7 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
         port=18281,
         uid=501,
         deploy_config=None,
-        read_trust=lambda: trust,
         clock=lambda: now,
-        mint_nonce=lambda: "nonce-1234",
     )
     table = build_deploy_route_table(svc)
     server = await start_daemon_http(
@@ -147,21 +128,13 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
         async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
             await _wait_ready(client, port)
             ann = ReleaseAnnouncement(
-                cluster=CLUSTER,
                 release_id="rel-v2",
                 commit_sha=_COMMIT_V2,
                 bundle_sha256="a" * 64,
                 bundle_bytes=10,
                 source_node="air",
-                issued_at_ms=int(now.timestamp() * 1000),
-                expires_at_ms=int(now.timestamp() * 1000) + 60_000,
-                nonce="n-12345678",
             )
-            prep = DeployPrepareRequest(
-                signed_announcement=sign_release_announcement(
-                    ann, KEYS["air"].sign, signer_kind="node", signer_node="air"
-                )
-            )
+            prep = DeployPrepareRequest(announcement=ann)
             resp = await client.post(
                 f"http://127.0.0.1:{port}{DEPLOY_PREPARE_PATH}",
                 content=prep.model_dump_json().encode(),
@@ -169,38 +142,24 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
             assert resp.status_code == 403
 
             act_req = DeployActionRequest(
-                cluster=CLUSTER,
                 target_node="mini",
                 action="activate",
                 release_id="rel-v2",
-                source_node="air",
-                issued_at_ms=int(now.timestamp() * 1000),
-                nonce="n-22345678",
-            )
-            act_signed = sign_deploy_action(
-                act_req, KEYS["air"].sign, signer_kind="node", signer_node="air"
             )
             act_resp = await client.post(
                 f"http://127.0.0.1:{port}{DEPLOY_ACTIVATE_PATH}",
-                content=act_signed.model_dump_json().encode(),
+                content=act_req.model_dump_json().encode(),
             )
             assert act_resp.status_code == 403
 
             st_req = DeployActionRequest(
-                cluster=CLUSTER,
                 target_node="mini",
                 action="status",
                 release_id="rel-v2",
-                source_node="air",
-                issued_at_ms=int(now.timestamp() * 1000),
-                nonce="n-32345678",
-            )
-            st_signed = sign_deploy_action(
-                st_req, KEYS["air"].sign, signer_kind="node", signer_node="air"
             )
             st_resp = await client.post(
                 f"http://127.0.0.1:{port}{DEPLOY_STATUS_PATH}",
-                content=st_signed.model_dump_json().encode(),
+                content=st_req.model_dump_json().encode(),
             )
             assert st_resp.status_code == 403
     finally:
@@ -270,11 +229,7 @@ def _setup_activate_fixture(
     tmp_path: Path,
     now: datetime,
     launchctl_calls: list[list[str]],
-) -> tuple[HostLayout, Path, Path, Path, PeerDeployService, Path]:
-    membership = signed_membership(
-        nodes=(NodeKey("air", public_key(KEYS["air"])), NodeKey("mini", public_key(KEYS["mini"])))
-    )
-    trust = verify_document(membership)
+) -> tuple[HostLayout, Path, Path, PeerDeployService, Path]:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     agents_dir = user_home / "Library" / "LaunchAgents"
@@ -282,9 +237,6 @@ def _setup_activate_fixture(
     agents_dir.mkdir(parents=True)
     cfg_path = home / "node.json"
     _ = cfg_path.write_text(_NODE_JSON, encoding="utf-8")
-    key_file = home / "node-key.hex"
-    _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key_file.chmod(0o600)
 
     layout = HostLayout(home)
     _seed_staged_release(layout, "rel-v0", _COMMIT_V1)
@@ -314,7 +266,6 @@ def _setup_activate_fixture(
         browser_port=8280,
         web_port=8290,
         keep_releases=2,
-        controller_nodes=("air",),
     )
     svc = PeerDeployService(
         host_home=home,
@@ -324,13 +275,11 @@ def _setup_activate_fixture(
         port=18281,
         uid=501,
         deploy_config=deploy_cfg,
-        read_trust=lambda: trust,
         clock=lambda: now,
-        mint_nonce=lambda: "nonce-1234",
         run_subprocess=fake_launchctl,
         launch_agents_dir=agents_dir,
     )
-    return layout, home, key_file, agent_db, svc, agents_dir
+    return layout, home, agent_db, svc, agents_dir
 
 
 async def _exercise_activate_and_status(
@@ -342,23 +291,16 @@ async def _exercise_activate_and_status(
     launchctl_calls: list[list[str]],
 ) -> None:
     act_req = DeployActionRequest(
-        cluster=CLUSTER,
         target_node="mini",
         action="activate",
         release_id="rel-v2",
         drain_timeout_s=5.0,
         health_timeout_s=2.0,
         web_health_timeout_s=2.0,
-        source_node="air",
-        issued_at_ms=int(now.timestamp() * 1000),
-        nonce="act-v2-0001",
-    )
-    act_signed = sign_deploy_action(
-        act_req, KEYS["air"].sign, signer_kind="node", signer_node="air"
     )
     act_resp = await client.post(
         f"http://127.0.0.1:{port}{DEPLOY_ACTIVATE_PATH}",
-        content=act_signed.model_dump_json().encode(),
+        content=act_req.model_dump_json().encode(),
     )
     assert act_resp.status_code == 200
     act_body = _OBJ.validate_python(act_resp.json())
@@ -376,14 +318,7 @@ async def _exercise_activate_and_status(
 
     dup_resp = await client.post(
         f"http://127.0.0.1:{port}{DEPLOY_ACTIVATE_PATH}",
-        content=sign_deploy_action(
-            act_req.model_copy(update={"nonce": "act-v2-0002"}),
-            KEYS["air"].sign,
-            signer_kind="node",
-            signer_node="air",
-        )
-        .model_dump_json()
-        .encode(),
+        content=act_req.model_dump_json().encode(),
     )
     assert dup_resp.status_code == 409
 
@@ -395,19 +330,13 @@ async def _exercise_activate_and_status(
     assert not plist_path.exists()
 
     st_req = DeployActionRequest(
-        cluster=CLUSTER,
         target_node="mini",
         action="status",
         release_id="rel-v2",
-        source_node="air",
-        issued_at_ms=int(now.timestamp() * 1000),
-        nonce="st-v2-0001",
     )
     st_resp = await client.post(
         f"http://127.0.0.1:{port}{DEPLOY_STATUS_PATH}",
-        content=sign_deploy_action(st_req, KEYS["air"].sign, signer_kind="node", signer_node="air")
-        .model_dump_json()
-        .encode(),
+        content=st_req.model_dump_json().encode(),
     )
     assert st_resp.status_code == 200
     st_doc = _OBJ.validate_python(st_resp.json())
@@ -420,7 +349,7 @@ async def test_deploy_activate_schedules_launchd_and_transient_updater_runs_end_
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     port = unused_tcp_port_factory()
     launchctl_calls: list[list[str]] = []
-    layout, _home, _key_file, agent_db, svc, _agents_dir = _setup_activate_fixture(
+    layout, _home, agent_db, svc, _agents_dir = _setup_activate_fixture(
         tmp_path, now, launchctl_calls
     )
     table = build_deploy_route_table(svc)
@@ -704,7 +633,7 @@ async def test_deploy_activate_succeeds_with_toolchain_symlinked_venv(
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
     port = unused_tcp_port_factory()
     launchctl_calls: list[list[str]] = []
-    layout, _home, _key_file, _agent_db, svc, _agents_dir = _setup_activate_fixture(
+    layout, _home, _agent_db, svc, _agents_dir = _setup_activate_fixture(
         tmp_path, now, launchctl_calls
     )
     toolchain_py = (
@@ -737,21 +666,13 @@ async def test_deploy_activate_succeeds_with_toolchain_symlinked_venv(
         async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
             await _wait_ready(client, port)
             act_req = DeployActionRequest(
-                cluster=CLUSTER,
                 target_node="mini",
                 action="activate",
                 release_id="rel-v2",
-                source_node="air",
-                issued_at_ms=int(now.timestamp() * 1000),
-                nonce="act-toolchain-0001",
             )
             resp = await client.post(
                 f"http://127.0.0.1:{port}{DEPLOY_ACTIVATE_PATH}",
-                content=sign_deploy_action(
-                    act_req, KEYS["air"].sign, signer_kind="node", signer_node="air"
-                )
-                .model_dump_json()
-                .encode(),
+                content=act_req.model_dump_json().encode(),
             )
             assert resp.status_code == 200
             body = _OBJ.validate_python(resp.json())

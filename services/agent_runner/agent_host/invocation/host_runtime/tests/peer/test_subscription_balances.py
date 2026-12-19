@@ -14,7 +14,6 @@ from base.api_contracts.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
-from base.cluster.authority.peer_contract.tests.signing import signed_membership, verify_document
 from base.lm.harness import RateLimitObserved
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_status import (
     HostStatusPeer,
@@ -120,8 +119,9 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
         expires_at=now - timedelta(hours=17, minutes=30),
         windows=live.windows[:1],
     )
-    trust = verify_document(signed_membership())
-    status = HostStatusService("main-mini", lambda: trust, lambda: now, None, lambda: (live,))
+    status = HostStatusService(
+        "main-mini", frozenset({"mini", "air", "laptop-air"}), lambda: now, None, lambda: (live,)
+    )
     merged = status._merge_balances(["laptop-air"], (live,), [(stale_laptop_air,)])
     assert [(entry.node, entry.account, len(entry.windows)) for entry in merged.entries] == [
         ("main-mini", "antigravity-388", 4)
@@ -192,7 +192,6 @@ async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
 
 def test_single_source_merge_picks_freshest_and_hides_unavailable_when_satisfied() -> None:
     now = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
-    trust = verify_document(signed_membership())
     older_codex = SubscriptionBalance(
         node="main-mini",
         provider="codex",
@@ -223,7 +222,9 @@ def test_single_source_merge_picks_freshest_and_hides_unavailable_when_satisfied
             ),
         ),
     )
-    status = HostStatusService("main-mini", lambda: trust, lambda: now, None, lambda: (older_codex,))
+    status = HostStatusService(
+        "main-mini", frozenset({"mini", "air", "laptop-air"}), lambda: now, None, lambda: (older_codex,)
+    )
     merged = status._merge_balances(
         ["office-air", "office-mini"],
         (older_codex,),
@@ -247,7 +248,6 @@ def test_single_source_merge_picks_freshest_and_hides_unavailable_when_satisfied
 
 async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cache() -> None:
     now = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
-    trust = verify_document(signed_membership())
     local_codex = SubscriptionBalance(
         node="mini",
         provider="codex",
@@ -293,7 +293,7 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
 
     status = HostStatusService(
         "mini",
-        lambda: trust,
+        frozenset({"mini", "air", "laptop-air"}),
         lambda: now,
         cast("HostStatusPeer", _FakePeer()),
         lambda: (local_codex,),
@@ -380,10 +380,9 @@ def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
             ),
         ),
     )
-    trust = verify_document(signed_membership())
     status = HostStatusService(
         "main-mini",
-        lambda: trust,
+        frozenset({"mini", "air", "laptop-air"}),
         lambda: now,
         None,
         store.read,
@@ -635,7 +634,6 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
 
 async def test_read_balances_merges_three_models_across_any_host() -> None:
     now = datetime(2026, 12, 16, 3, 0, tzinfo=UTC)
-    trust = verify_document(signed_membership())
     local_codex = SubscriptionBalance(
         node="mini",
         provider="codex",
@@ -673,7 +671,7 @@ async def test_read_balances_merges_three_models_across_any_host() -> None:
 
     status = HostStatusService(
         "mini",
-        lambda: trust,
+        frozenset({"mini", "air", "laptop-air"}),
         lambda: now,
         cast("HostStatusPeer", _FakePeer()),
         lambda: (local_codex,),

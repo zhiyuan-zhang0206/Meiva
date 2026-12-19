@@ -39,19 +39,7 @@ from base.agents.incarnation.host_sdk import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_link,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_hosts
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
@@ -128,23 +116,27 @@ async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> Attac
     return None
 
 
-def _node(path: Path, name: str, source: PlacementLink, target: PlacementLink) -> HostLocalWrites:
+def _node(path: Path, name: str, target_host: str) -> HostLocalWrites:
     path.mkdir()
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
-    )
     writes = HostLocalWrites(
-        HostLocalNode(path, path / "host.db", log, name, False, 2, Lock()),
+        HostLocalNode(
+            path,
+            path / "host.db",
+            CLUSTER,
+            frozenset({"mini", "air", "laptop-air"}),
+            name,
+            False,
+            2,
+            Lock(),
+        ),
         lambda caller, agent: caller.value == f"agent:{AGENT}" and agent == OTHER_AGENT,
         _Wake(),
     )
-    writes.append_membership(genesis)
-    for placement in (source, target):
-        (path / str(placement.agent)).mkdir()
-        change = writes.activate if placement.host_node == name else writes.observe
-        change(placement.agent, (placement,))
-    record_hosts(path / "host.db", name, source, target)
+    for agent, host in ((AGENT, "mini"), (OTHER_AGENT, target_host)):
+        (path / str(agent)).mkdir()
+        if host == name:
+            writes.activate(agent)
+        record_hosts(path / "host.db", name, (agent, host))
     return writes
 
 
@@ -269,17 +261,9 @@ async def _check_replay(
 async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running(
     tmp_path: Path, remote: bool
 ) -> None:
-    source = signed_origin("mini")
-    target = signed_link(
-        index=0,
-        host="air" if remote else "mini",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer="operator",
-        agent=OTHER_AGENT,
-    )
-    ingress = _node(tmp_path / "source", "mini", source, target)
-    host = _node(tmp_path / "target", "air", source, target) if remote else ingress
+    target_host = "air" if remote else "mini"
+    ingress = _node(tmp_path / "source", "mini", target_host)
+    host = _node(tmp_path / "target", "air", target_host) if remote else ingress
     entered: asyncio.Queue[str] = asyncio.Queue()
     finish = asyncio.Event()
 
@@ -682,16 +666,7 @@ class _MovingLocator:
 async def test_agent_call_names_its_home(
     tmp_path: Path,
 ) -> None:
-    source = signed_origin("mini")
-    target = signed_link(
-        index=0,
-        host="air",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer="operator",
-        agent=OTHER_AGENT,
-    )
-    host = _node(tmp_path / "air", "air", source, target)
+    host = _node(tmp_path / "air", "air", "air")
     service = AgentPeerCalls(
         host,
         HostTurnExecutor(host, _unexpected, _now),
@@ -717,17 +692,8 @@ async def test_agent_call_names_its_home(
 
 
 async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) -> None:
-    source = signed_origin("mini")
-    target = signed_link(
-        index=0,
-        host="air",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer="operator",
-        agent=OTHER_AGENT,
-    )
-    ingress = _node(tmp_path / "mini", "mini", source, target)
-    host = _node(tmp_path / "air", "air", source, target)
+    ingress = _node(tmp_path / "mini", "mini", "air")
+    host = _node(tmp_path / "air", "air", "air")
     turns = HostTurnExecutor(host, _unexpected, _now)
     locator = _MovingLocator()
     addressed: list[str] = []

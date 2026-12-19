@@ -14,19 +14,7 @@ import pytest
 
 from base.agents.incarnation.host_sdk import AgentStatusRead, ReadAgentStatus
 from base.api_contracts.live_chat import AgentRunStatus, AttachedRunStatus
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_link,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_hosts
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
@@ -78,23 +66,27 @@ class _Wake:
         assert agent == OTHER_AGENT
 
 
-def _node(path: Path, name: str, source: PlacementLink, target: PlacementLink) -> HostLocalWrites:
+def _node(path: Path, name: str, target_host: str) -> HostLocalWrites:
     path.mkdir()
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
-    )
     writes = HostLocalWrites(
-        HostLocalNode(path, path / "host.db", log, name, False, 2, Lock()),
+        HostLocalNode(
+            path,
+            path / "host.db",
+            CLUSTER,
+            frozenset({"mini", "air", "laptop-air"}),
+            name,
+            False,
+            2,
+            Lock(),
+        ),
         lambda caller, agent: caller.value == f"agent:{AGENT}" and agent == OTHER_AGENT,
         _Wake(),
     )
-    writes.append_membership(genesis)
-    for placement in (source, target):
-        (path / str(placement.agent)).mkdir()
-        change = writes.activate if placement.host_node == name else writes.observe
-        change(placement.agent, (placement,))
-    record_hosts(path / "host.db", name, source, target)
+    for agent, host in ((AGENT, "mini"), (OTHER_AGENT, target_host)):
+        (path / str(agent)).mkdir()
+        if host == name:
+            writes.activate(agent)
+        record_hosts(path / "host.db", name, (agent, host))
     return writes
 
 
@@ -180,17 +172,8 @@ def _bind_attached(writes: HostLocalWrites, agent: UUID, cascade: str) -> None:
 async def test_peer_status_read_uses_injected_attached_status(
     tmp_path: Path, attached: AttachedRunStatus, expected: AgentRunStatus
 ) -> None:
-    source = signed_origin("mini")
-    target = signed_link(
-        index=0,
-        host="air",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer="operator",
-        agent=OTHER_AGENT,
-    )
-    ingress = _node(tmp_path / "source", "mini", source, target)
-    host = _node(tmp_path / "target", "air", source, target)
+    ingress = _node(tmp_path / "source", "mini", "air")
+    host = _node(tmp_path / "target", "air", "air")
 
     async def read_attached_status(
         agent: UUID, _authorize: HostScopeCheck
@@ -218,17 +201,8 @@ async def test_peer_status_read_uses_injected_attached_status(
 async def test_peer_status_read_stalls_provider_and_returns_unavailable(
     tmp_path: Path,
 ) -> None:
-    source = signed_origin("mini")
-    target = signed_link(
-        index=0,
-        host="air",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer="operator",
-        agent=OTHER_AGENT,
-    )
-    ingress = _node(tmp_path / "source", "mini", source, target)
-    host = _node(tmp_path / "target", "air", source, target)
+    ingress = _node(tmp_path / "source", "mini", "air")
+    host = _node(tmp_path / "target", "air", "air")
     _bind_attached(host, OTHER_AGENT, "fixture-cascade")
 
     async def stalled(request: httpx.Request) -> httpx.Response:
@@ -289,16 +263,7 @@ async def test_cluster_get_status_without_agent_calls_returns_unavailable() -> N
 async def test_cluster_get_status_maps_failed_remote_status_to_unavailable(
     tmp_path: Path, failure: Exception
 ) -> None:
-    source = signed_origin("mini")
-    target = signed_link(
-        index=0,
-        host="air",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer="operator",
-        agent=OTHER_AGENT,
-    )
-    ingress = _node(tmp_path / "source", "mini", source, target)
+    ingress = _node(tmp_path / "source", "mini", "air")
 
     async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
         del packet

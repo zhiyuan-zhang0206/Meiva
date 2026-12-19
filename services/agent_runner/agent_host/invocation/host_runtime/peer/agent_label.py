@@ -15,7 +15,6 @@ from uuid import UUID
 from pydantic import AfterValidator
 
 from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
 
@@ -93,17 +92,17 @@ def birth_displays(
     return displayed
 
 
-type LabelledPlacement = tuple[PlacementPrefix, str | None]
+type LabelledAgent = tuple[UUID, str | None]
 
 
-def labelled_placement(
+def labelled_agent(
     birth_labels: Callable[[UUID], str | None],
-) -> Callable[[UUID, Connection, AuthorityState], LabelledPlacement]:
-    """A roster projection: the Agent's placement and the label it shows (a birth label is fixed
-    for the Agent, so a roster may cache the row until the Agent's database changes)."""
+) -> Callable[[UUID, Connection, AuthorityState], LabelledAgent]:
+    """A roster projection: the Agent and the label it shows (a birth label is fixed for the
+    Agent, so a roster may cache the row until the Agent's database changes)."""
 
-    def project(agent: UUID, conn: Connection, state: AuthorityState) -> LabelledPlacement:
-        return state.placement, effective_label(conn, birth_labels(agent))
+    def project(agent: UUID, conn: Connection, _state: AuthorityState) -> LabelledAgent:
+        return agent, effective_label(conn, birth_labels(agent))
 
     return project
 
@@ -113,17 +112,12 @@ def shown_labels(
     agents: Sequence[UUID],
     birth: Callable[[UUID], str | None],
     *,
-    cache: RosterCache[LabelledPlacement] | None = None,
+    cache: RosterCache[LabelledAgent] | None = None,
 ) -> dict[UUID, str | None]:
     """The label each Agent shows now, read from the store the roster reads. An Agent this host
-    does not hold (or cannot read) shows its birth label. A label is not a trust decision, so the
-    read skips the membership check; with `cache`, an unchanged agent.db is not reopened."""
-    shown = {
-        placement.agent: label
-        for placement, label in writes.read_roster_snapshots(
-            agents, labelled_placement(birth), membership_verified=True, cache=cache
-        )
-    }
+    does not hold (or cannot read) shows its birth label. With `cache`, an unchanged agent.db is
+    not reopened."""
+    shown = dict(writes.read_roster_snapshots(agents, labelled_agent(birth), cache=cache))
     return {agent: shown[agent] if agent in shown else birth(agent) for agent in agents}
 
 
@@ -134,7 +128,7 @@ class ShownLabels:
 
     writes: HostLocalWrites
     birth: Callable[[UUID], str | None]
-    cache: RosterCache[LabelledPlacement] = field(default_factory=RosterCache)
+    cache: RosterCache[LabelledAgent] = field(default_factory=RosterCache)
 
     def read(self, agents: Sequence[UUID]) -> dict[UUID, str | None]:
         return shown_labels(self.writes, agents, self.birth, cache=self.cache)

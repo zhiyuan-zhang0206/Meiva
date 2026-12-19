@@ -4,7 +4,6 @@ import json
 import os
 import re
 import stat
-from collections.abc import Sequence
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
 from pathlib import Path
 from typing import Annotated, Literal, Self
@@ -17,6 +16,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictInt,
+    StrictStr,
     field_validator,
     model_validator,
 )
@@ -30,8 +31,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAliasEntry,
     index_legacy_aliases,
 )
-from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
-from base.cluster.authority.peer_contract.wire import decode_placement_link
+from base.cluster.authority.peer_contract.trust import AgentNumbering
 from base.lm.effort import EFFORT_VOCAB
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.host_deploy import LocalDeployConfig
@@ -48,6 +48,7 @@ type Port = Annotated[int, Field(ge=1, le=65535)]
 type HexKey = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type PositiveSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
+type HostName = Annotated[str, Field(min_length=1)]
 
 _PROTECTED_STATE = frozenset({"run", "state"})
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}")
@@ -67,20 +68,9 @@ class StrictJSON(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-class SignedDocument(StrictJSON):
-    payload: str
-    signature: Annotated[str, Field(pattern=r"^[0-9a-f]{128}$")]
-
-    def evidence(self) -> tuple[bytes, bytes]:
-        return self.payload.encode(), bytes.fromhex(self.signature)
-
-
 class RouteConfig(StrictJSON):
     agent: UUID
-    placement: Annotated[list[SignedDocument], Field(min_length=1)]
-
-    def chain(self) -> Sequence[PlacementLink]:
-        return tuple(decode_placement_link(*item.evidence()) for item in self.placement)
+    host_node: HostName
 
 
 class NativeConfig(StrictJSON):
@@ -123,7 +113,6 @@ class ChatBirthConfig(StrictJSON):
     harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY]
     executable: Path
     workspace_root: Path
-    node_key_file: Path
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
 
@@ -227,9 +216,6 @@ class AgentConfig(_ConfiguredRoute):
             return self
         if self.migration_receipt_sha256 is None or self.activate or self.native is not None:
             raise ValueError("blocked history requires a pinned inactive import")
-        chain = self.chain()
-        if len(chain) != 1 or chain[0].kind is not LinkKind.ORIGIN:
-            raise ValueError("blocked history requires its original signed placement")
         return self
 
     @model_validator(mode="after")
@@ -249,27 +235,14 @@ class AgentConfig(_ConfiguredRoute):
     def _require_native_launch_profile(self) -> None:
         if self.native is None or self.model is None:
             raise ValueError("Native requires an explicit prefix profile and model")
-        chain = self.chain()
-        if self.migration_receipt_sha256 is None:
-            if chain[0].kind not in {LinkKind.BIRTH, LinkKind.ORIGIN}:
-                raise ValueError("Native requires a signed birth or original placement")
-        elif len(chain) != 1 or chain[0].kind is not LinkKind.ORIGIN:
-            raise ValueError("Native prefix profile requires its signed birth or pinned import")
 
 
 class PeerConfig(StrictJSON):
     host: str = "127.0.0.1"
     port: Port
-    node_key_file: Path
-    node_key_home: Path | None = None
     cluster_token_file: Path
     endpoints: dict[str, str]
     protected_peer_network: IPv4Network | IPv6Network | None = None
-
-    def read_enrolled_key(self, *, home: Path, owner_uid: int) -> bytes:
-        return read_node_key(
-            self.node_key_file, home=home, key_home=self.node_key_home, owner_uid=owner_uid
-        )
 
     def admits_plaintext(self, address: IPv4Address | IPv6Address) -> bool:
         network = self.protected_peer_network
@@ -304,18 +277,23 @@ class ClaudeBalanceSource(StrictJSON):
     agent: UUID
 
 
+class _AgentNumberingFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_sha256: StrictStr
+    frozen_maximum: StrictInt
+    slots: tuple[tuple[StrictStr, StrictInt], ...]
+
+
 class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
     node: str
     cluster: str
-    operator_key: HexKey
-    genesis_digest: HexKey
-    membership: Annotated[list[SignedDocument], Field(min_length=1)]
+    agent_numbering: AgentNumbering | None = None
     agents: list[AgentT]
     routes: list[RouteConfig] = Field(default_factory=list)
     port: Port
     local_token_file: Path
     workspace_root: Path | None = None
-    node_key_file: Path | None = None
     peer: PeerConfig | None = None
     legacy_aliases: list[LegacyAliasEntry] | None = None
     cluster_read: object | None = Field(default=None, exclude=True)
@@ -341,11 +319,23 @@ class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
             _ = index_legacy_aliases(value)
         return value
 
+    @field_validator("agent_numbering", mode="before")
+    @classmethod
+    def _validate_agent_numbering(cls, value: object) -> object:
+        if value is None or isinstance(value, AgentNumbering):
+            return value
+        fields = _AgentNumberingFields.model_validate(value)
+        return AgentNumbering(fields.source_sha256, fields.frozen_maximum, fields.slots)
+
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
         ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
         if len(set(ids)) != len(ids):
             raise ValueError("agent IDs in agents and routes must be unique")
+        if any(entry.host_node != self.node for entry in self.agents):
+            raise ValueError("a configured agent must be hosted on this node")
+        if any(route.host_node == self.node for route in self.routes):
+            raise ValueError("a route must name another node")
         if self.peer is not None and self.peer.port == self.port:
             raise ValueError("local and peer listeners must have distinct ports")
         return self
@@ -368,9 +358,6 @@ class NodeConfig(_HostBootstrap[AgentConfig]):
     subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
     claude_balance_source: ClaudeBalanceSource | None = None
     harness_skip_permissions: bool = False
-
-    def effective_node_key_file(self) -> Path | None:
-        return self.node_key_file or (None if self.peer is None else self.peer.node_key_file)
 
     def executable_for(self, harness: Harness) -> Path | None:
         if harness is Harness.CODEX:
@@ -536,43 +523,6 @@ def read_local_token(path: Path, *, home: Path) -> str:
     if _TOKEN.fullmatch(token) is None:
         raise ValueError("local token must be 32 to 256 URL-safe characters")
     return token
-
-
-def read_node_key(
-    path: Path,
-    *,
-    home: Path,
-    key_home: Path | None = None,
-    owner_uid: int | None = None,
-) -> bytes:
-    if key_home is None:
-        raw = _read_private_file(path, home=home)
-    else:
-        raw = _read_enrolled_node_key(path, home=home, key_home=key_home, owner_uid=owner_uid)
-    key = raw.decode("ascii").strip()
-    if re.fullmatch(r"[0-9a-f]{64}", key) is None:
-        raise ValueError("node key file must contain 32 bytes as lowercase hexadecimal")
-    return bytes.fromhex(key)
-
-
-def _read_enrolled_node_key(
-    path: Path, *, home: Path, key_home: Path, owner_uid: int | None
-) -> bytes:
-    directory = require_directory(key_home)
-    info = directory.stat()
-    if (
-        owner_uid is None
-        or directory != key_home
-        or directory.is_relative_to(home)
-        or home.is_relative_to(directory)
-        or info.st_uid != owner_uid
-        or stat.S_IMODE(info.st_mode) != 0o700
-        or path != directory / "node-key.hex"
-    ):
-        raise ValueError("enrolled node key requires a separate private custody directory")
-    return _read_private_file(
-        path, home=directory, max_bytes=65, owner_uid=owner_uid, exact_mode=0o600
-    )
 
 
 def read_native_model_key(path: Path, *, home: Path) -> str:

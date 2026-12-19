@@ -5,7 +5,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.inbox.host_write import NotCurrentHostError
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentMessageDelivery,
     OutboxSource,
@@ -53,7 +53,7 @@ async def run_inbox(
     while not stop.is_set():
         _ = await wake.wait()
         wake.clear()
-        with suppress(AgentFrozenError, NotCurrentHostError):
+        with suppress(NotCurrentHostError):
             while not stop.is_set():
                 await harness.quiesce_frozen(agent)
                 if await turns.run_next(agent, wake=wake) is None:

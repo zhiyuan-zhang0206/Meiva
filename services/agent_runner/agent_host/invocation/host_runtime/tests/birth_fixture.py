@@ -1,8 +1,7 @@
 import asyncio
-import os
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
@@ -16,16 +15,8 @@ from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    public_key,
-    signed_membership,
-    signed_origin,
-)
-from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
+from base.cluster.authority.peer_contract.trust import AgentNumbering
 from base.cluster.authority.tests.hosting_fixture import record_hosts, record_local
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
@@ -45,7 +36,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NodeConfig,
     PeerConfig,
-    SignedDocument,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
@@ -83,6 +73,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 CROSS_CHILD_ONE = UUID("0190a000-0000-7000-8000-000000000101")
 CROSS_CHILD_TWO = UUID("0190a000-0000-7000-8000-000000000102")
 CROSS_PARENT_ALIAS = 405
+_NUMBERING = AgentNumbering("a" * 64, 1000, (("mini", 0), ("air", 1)))
 type _BirthHarness = Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY]
 
 
@@ -104,38 +95,21 @@ def fixture_registry(home: Path) -> HostRegistry:
 def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     home = path / "node"
     home.mkdir()
-    key_file = home / "node-key"
-    _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key_file.chmod(0o600)
     root = home / "workspaces"
     root.mkdir()
     workspace = root / "prior"
     workspace.mkdir()
     (home / ".claude").mkdir(exist_ok=True)
     (home / ".codex").mkdir(exist_ok=True)
-    genesis = signed_membership()
-    placement = signed_origin("mini")
     old_agent = AgentConfig(
         agent=AGENT,
         workspace=workspace,
         activate=True,
-        placement=[
-            SignedDocument(
-                payload=placement.signing_bytes().decode(),
-                signature=placement.signature.hex(),
-            )
-        ],
+        host_node="mini",
     )
     config = NodeConfig(
         node="mini",
         cluster=CLUSTER,
-        operator_key=public_key(KEYS[OPERATOR]).hex(),
-        genesis_digest=body_digest(genesis.signing_bytes()),
-        membership=[
-            SignedDocument(
-                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
-            )
-        ],
         agents=[old_agent],
         claude=Path("/usr/bin/false"),
         port=45678,
@@ -143,9 +117,7 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     )
     config_path = home / "node.json"
     _ = config_path.write_text(config.model_dump_json(exclude_unset=True))
-    return BirthRequest(
-        home, config_path, root, OperationKey("create-next"), key_file, None
-    ), old_agent
+    return BirthRequest(home, config_path, root, OperationKey("create-next"), None), old_agent
 
 
 def birth_writer(request: BirthRequest, config: NodeConfig) -> HostLocalWrites:
@@ -154,17 +126,17 @@ def birth_writer(request: BirthRequest, config: NodeConfig) -> HostLocalWrites:
     node = HostLocalNode(
         agents,
         agents.parent / "host.db",
-        MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), config.genesis_digest),
+        CLUSTER,
+        frozenset({"mini"}),
         "mini",
         False,
         2,
         Lock(),
     )
-    # The registry import of a real boot records each configured placement's host.
     record_hosts(
         node.host_db,
         node.local_node,
-        *(entry.chain()[-1] for entry in (*config.agents, *config.routes)),
+        *((entry.agent, entry.host_node) for entry in (*config.agents, *config.routes)),
     )
     return HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
 
@@ -195,8 +167,6 @@ def _make_peer_config(
     *,
     name: str,
     peer_name: str,
-    membership_bytes: bytes,
-    genesis: str,
     now: datetime,
     include_parent: bool,
     harness: _BirthHarness = Harness.CLAUDE_CODE,
@@ -204,9 +174,6 @@ def _make_peer_config(
     del now, harness
     home = root / name
     home.mkdir()
-    key_file = home / "node-key"
-    _ = key_file.write_text(KEYS[name].private_bytes_raw().hex())
-    key_file.chmod(0o600)
     (home / ".claude").mkdir(mode=0o700)
     (home / ".codex").mkdir(mode=0o700)
     child_workspaces = home / "child-workspaces"
@@ -215,42 +182,27 @@ def _make_peer_config(
     if include_parent:
         parent_ws = home / "parent-workspace"
         parent_ws.mkdir(mode=0o700)
-        placement = signed_origin(name)
         agents.append(
             AgentConfig(
                 agent=AGENT,
                 workspace=parent_ws,
                 activate=True,
-                placement=[
-                    SignedDocument(
-                        payload=placement.signing_bytes().decode(),
-                        signature=placement.signature.hex(),
-                    )
-                ],
+                host_node=name,
             )
         )
     executable = Path("/usr/bin/false").resolve()
     config = NodeConfig(
         node=name,
         cluster=CLUSTER,
-        operator_key=public_key(KEYS[OPERATOR]).hex(),
-        genesis_digest=genesis,
-        membership=[
-            SignedDocument(
-                payload=membership_bytes.decode(),
-                signature=KEYS[OPERATOR].sign(membership_bytes).hex(),
-            )
-        ],
+        agent_numbering=_NUMBERING,
         agents=agents,
         claude=executable,
         codex=executable,
         workspace_root=child_workspaces,
-        node_key_file=key_file,
         port=45678 if name == "mini" else 45679,
         local_token_file=home / "local-token",
         peer=PeerConfig(
             port=46678 if name == "mini" else 46679,
-            node_key_file=key_file,
             cluster_token_file=home / "cluster-token",
             endpoints={peer_name: "http://127.0.0.1:1"},
         ),
@@ -262,7 +214,7 @@ def _make_peer_config(
 def _activate_hosted(writes: HostLocalWrites, entry: AgentConfig) -> None:
     """Activate a newborn here and record its host, as the registry of a real birth does."""
     _ = ensure_placement_directory(writes, entry.agent)
-    writes.activate(entry.agent, entry.chain())
+    writes.activate(entry.agent)
     record_local(writes.node.host_db, writes.node.local_node, entry.agent)
 
 
@@ -272,8 +224,6 @@ async def _start_peer_node(
     *,
     name: str,
     peer_name: str,
-    membership_bytes: bytes,
-    genesis: str,
     now: datetime,
     exchange: AgentMessagePeerExchange,
     urls: dict[str, httpx.URL],
@@ -285,14 +235,10 @@ async def _start_peer_node(
         tmp_path,
         name=name,
         peer_name=peer_name,
-        membership_bytes=membership_bytes,
-        genesis=genesis,
         now=now,
         include_parent=include_parent,
     )
-    state = prepare_managed_birth(
-        config, registry=fixture_registry(home), uid=os.geteuid(), user_home=home
-    )
+    state = prepare_managed_birth(config, registry=fixture_registry(home), user_home=home)
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
@@ -305,7 +251,8 @@ async def _start_peer_node(
         HostLocalNode(
             agents_dir,
             agents_dir.parent / "host.db",
-            MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), genesis),
+            CLUSTER,
+            frozenset({name, peer_name}),
             name,
             False,
             2,
@@ -314,11 +261,10 @@ async def _start_peer_node(
         lambda principal, agent: agent in active and principal in known,
         _NoWake(),
     )
-    # The registry import of a real boot records each configured placement's host.
     record_hosts(
         writes.node.host_db,
         name,
-        *(entry.chain()[-1] for entry in (*state.config.agents, *state.config.routes)),
+        *((entry.agent, entry.host_node) for entry in (*state.config.agents, *state.config.routes)),
     )
     provisioned = provision(writes, state.config, home=home, user_home=home)
     active.update(provisioned.local_agents)
@@ -344,7 +290,6 @@ async def _start_peer_node(
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.trust,
         provisioned.aliases,
         lambda: now_box[0],
         lambda: next(ids),
@@ -408,6 +353,7 @@ async def _start_peer_node(
         lambda: now_box[0],
         activity.read,
         activity.children,
+        peer_nodes=frozenset({peer_name}),
     )
     server = await start_daemon_http(
         host="127.0.0.1",
@@ -451,12 +397,6 @@ async def two_node_birth_cluster(
     air_execute: Callable[[HostTurnInput], Awaitable[HostTurnResult]] | None = None,
 ) -> AsyncGenerator[tuple[PeerNodeFixture, PeerNodeFixture]]:
     now = datetime(2026, 12, 13, tzinfo=UTC)
-    unsigned = replace(
-        signed_membership(),
-        agent_numbering=AgentNumbering("a" * 64, 1000, (("mini", 0), ("air", 1))),
-    )
-    membership_bytes = unsigned.signing_bytes()
-    genesis = body_digest(membership_bytes)
     urls: dict[str, httpx.URL] = {}
     async with AsyncExitStack() as stack:
         http = await stack.enter_async_context(httpx.AsyncClient(timeout=5, trust_env=False))
@@ -466,8 +406,6 @@ async def two_node_birth_cluster(
             tmp_path,
             name="mini",
             peer_name="air",
-            membership_bytes=membership_bytes,
-            genesis=genesis,
             now=now,
             exchange=exchange,
             urls=urls,
@@ -479,8 +417,6 @@ async def two_node_birth_cluster(
             tmp_path,
             name="air",
             peer_name="mini",
-            membership_bytes=membership_bytes,
-            genesis=genesis,
             now=now,
             exchange=exchange,
             urls=urls,

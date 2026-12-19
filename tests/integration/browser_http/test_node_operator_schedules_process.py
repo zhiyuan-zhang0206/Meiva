@@ -8,9 +8,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT, signed_link
-from base.cluster.authority.peer_contract.trust import OPERATOR
+from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
@@ -66,25 +64,15 @@ def _add_migrated_worker(
 ) -> None:
     workspace = config.parent / str(agent)
     workspace.mkdir()
-    origin = signed_link(
-        index=0,
-        host=node,
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=agent,
-    )
     value = _VALUES.validate_json(config.read_bytes())
     entries = _ROWS.validate_python(value["agents"])
     value["agents"] = [
         *entries,
         {
             "agent": str(agent),
+            "host_node": node,
             "activate": True,
             "workspace": str(workspace),
-            "placement": [
-                {"payload": origin.signing_bytes().decode(), "signature": origin.signature.hex()}
-            ],
             "directory_facts": {
                 "spawner": f"agent:{parent_alias}",
                 "display_to_user": False,
@@ -99,7 +87,7 @@ def _add_migrated_worker(
 
 
 @pytest.mark.parametrize("worker_node", ["mini", "air"])
-async def test_signed_live_roster_shows_current_agent_schedule_metadata(
+async def test_live_roster_shows_current_agent_schedule_metadata(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int], worker_node: str
 ) -> None:
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"

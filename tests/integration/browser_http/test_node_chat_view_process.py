@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.signing import AGENT
+from base.cluster.authority.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,

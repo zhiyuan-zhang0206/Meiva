@@ -22,19 +22,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryQuery
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_handoff,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
-from base.cluster.authority.tests.hosting_fixture import record_local
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
@@ -47,7 +36,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     DirectoryFacts,
     PeerConfig,
-    SignedDocument,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
@@ -104,21 +92,25 @@ def _setup_host(
     directory: Path, *, node_name: str = "mini", revoked: frozenset[str] = frozenset()
 ) -> tuple[HostLocalWrites, _WakeRecorder]:
     (directory / str(AGENT)).mkdir(parents=True, exist_ok=True)
-    genesis = signed_membership(revoked=revoked)
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
-    )
     waker = _WakeRecorder()
     writes = HostLocalWrites(
-        HostLocalNode(directory, directory / "host.db", log, node_name, False, 2.0, Lock()),
+        HostLocalNode(
+            directory,
+            directory / "host.db",
+            CLUSTER,
+            frozenset({"mini", "air"}),
+            node_name,
+            False,
+            2.0,
+            Lock(),
+        ),
         lambda principal, agent: (
             agent == AGENT and principal.value.startswith(("external:", "agent:"))
         ),
         waker,
     )
-    writes.append_membership(genesis)
     if node_name == "mini":
-        writes.activate(AGENT, (signed_origin("mini"),))
+        writes.activate(AGENT)
         record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes, waker
 
@@ -276,7 +268,7 @@ async def test_host_deliver_admits_only_members_for_agents_this_node_hosts(
     for outsider in ("laptop-air", "evil", "mini"):
         status, body, _ = await route.handler(_raw_envelope(sender_node=outsider))
         assert status == 403, outsider
-        assert b"active cluster member" in body
+        assert b"known cluster host" in body
 
     status, _, _ = await route.handler(_raw_envelope(sender_principal="rogue:user"))
     assert status == 403
@@ -284,8 +276,7 @@ async def test_host_deliver_admits_only_members_for_agents_this_node_hosts(
     status, _, _ = await route.handler(_raw_envelope(target_agent=str(OTHER_AGENT)))
     assert status == 404
 
-    origin = signed_origin("mini")
-    writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+    record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
     status, _, _ = await route.handler(_raw_envelope())
     assert status == 409
 
@@ -301,16 +292,6 @@ async def test_peer_worker_serves_host_deliver_over_http(
         path.mkdir(parents=True, mode=0o700)
     mini_writes, mini_waker = _setup_host(mini_dir, node_name="mini")
     air_writes, _ = _setup_host(air_dir, node_name="air")
-    mini_trust = mini_writes.read_membership_snapshot()
-    air_trust = air_writes.read_membership_snapshot()
-
-    mini_key = mini_home / "node.key"
-    air_key = air_home / "node.key"
-    _ = mini_key.write_text(KEYS["mini"].private_bytes_raw().hex())
-    _ = air_key.write_text(KEYS["air"].private_bytes_raw().hex())
-    mini_key.chmod(0o600)
-    air_key.chmod(0o600)
-
     mini_tok = mini_home / "cluster.token"
     air_tok = air_home / "cluster.token"
     _ = mini_tok.write_text(_TOKEN)
@@ -322,13 +303,11 @@ async def test_peer_worker_serves_host_deliver_over_http(
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     mini_peer_cfg = PeerConfig(
         port=port,
-        node_key_file=mini_key,
         cluster_token_file=mini_tok,
         endpoints={},
     )
     air_peer_cfg = PeerConfig(
         port=unused_tcp_port_factory(),
-        node_key_file=air_key,
         cluster_token_file=air_tok,
         endpoints={"mini": f"http://127.0.0.1:{port}"},
     )
@@ -337,20 +316,16 @@ async def test_peer_worker_serves_host_deliver_over_http(
         mini_worker = await start_peer_worker(
             stack,
             mini_peer_cfg,
-            mini_trust,
             mini_writes,
             mini_home,
-            owner_uid=0,
             wake_outbox=lambda _a: None,
             clock=lambda: now,
         )
         air_worker = await start_peer_worker(
             stack,
             air_peer_cfg,
-            air_trust,
             air_writes,
             air_home,
-            owner_uid=0,
             wake_outbox=lambda _a: None,
             clock=lambda: now,
         )
@@ -536,14 +511,9 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
 async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
     writes, _ = _setup_host(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
-    origin = signed_origin("mini")
-    placement_doc = SignedDocument(
-        payload=origin.signing_bytes().decode("utf-8"),
-        signature=origin.signature.hex(),
-    )
     cfg = AgentConfig(
         agent=AGENT,
-        placement=[placement_doc],
+        host_node="mini",
         workspace=tmp_path / "ws",
         activate=True,
         harness=Harness.ANTIGRAVITY,

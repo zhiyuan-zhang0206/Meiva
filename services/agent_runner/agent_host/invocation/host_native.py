@@ -25,7 +25,7 @@ from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.delta_read_compat import as_messages
 from base.agents.history.timeline import build_timeline_items
-from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
@@ -94,7 +94,7 @@ class HostNativeTurn:
         binding = cls(executor, request, incarnation, attempt, turn=1, serde=serde)
         with executor.writes.local_turn_transaction(binding._agent, write=True) as (conn, state):
             if not state.writable:
-                raise AgentFrozenError("Native admission is frozen for transfer")
+                raise NotCurrentHostError("Native admission requires an active local host")
             _ = require_running_claim(conn, request)
             binding._journal.admit(conn)
         return binding

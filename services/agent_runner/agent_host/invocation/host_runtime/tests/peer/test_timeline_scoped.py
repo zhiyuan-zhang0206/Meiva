@@ -14,9 +14,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.api_contracts.agent_contract import Harness
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT
 from base.lm.harness import AssistantText
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
@@ -84,7 +82,7 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
             "before_prior_id": "latest",
         }
         status, raw, _ = await routes.apply_operator(
-            "timeline", AGENT, json.dumps(request).encode(), lambda _trust, _state: None
+            "timeline", AGENT, json.dumps(request).encode(), lambda _state: None
         )
         assert status == 200
         page = objects.validate_json(raw)
@@ -163,7 +161,7 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
 
     async def read_entry() -> dict[str, JsonValue]:
         status, raw, _ = await routes.apply_operator(
-            "timeline", AGENT, request, lambda _trust, _state: None
+            "timeline", AGENT, request, lambda _state: None
         )
         assert status == 200
         (entry,) = rows.validate_python(objects.validate_json(raw)["entries"])

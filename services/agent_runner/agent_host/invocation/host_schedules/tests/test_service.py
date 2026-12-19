@@ -15,7 +15,6 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
     HOST_SCHEDULES_DELETE_PATH,
     HOST_SCHEDULES_ITEM_PATH,
@@ -86,10 +85,6 @@ class _Sink:
         self.sent.append((target, content))
 
 
-def _trust() -> ClusterTrust:
-    raise AssertionError("a request for this host reads no membership")
-
-
 @pytest.fixture
 def service(tmp_path: Path) -> HostSchedulesService:
     with closing(sqlite3.connect(tmp_path / "host.db")) as conn:
@@ -115,7 +110,7 @@ def service(tmp_path: Path) -> HostSchedulesService:
     )
     return HostSchedulesService(
         node="mini",
-        read_trust=_trust,
+        known_hosts=frozenset({"mini", "air"}),
         clock=lambda: _NOW,
         engine=engine,
         agent_state_dir=tmp_path,
