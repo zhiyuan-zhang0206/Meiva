@@ -132,7 +132,7 @@ async def test_exec_node_timeout_returns_a_marker_and_does_not_halt() -> None:
     assert result.goto == "claim"
     content = _tool_content(result)
     assert "Code execution output" in content
-    assert "[timeout after 60s]" in content
+    assert "[timeout after 300s]" in content
     assert "[cancelled by user]" not in content
     assert cast(dict[str, object], result.update)["halted"] is False
 
@@ -144,7 +144,7 @@ async def test_exec_node_timeout_empty_output() -> None:
     result = await exec_node(state, exec_runtime(), _CONFIG, process=process)
 
     content = _tool_content(result)
-    assert "[timeout after 60s]" in content
+    assert "[timeout after 300s]" in content
     assert "(no output)" in content
 
 
@@ -196,7 +196,7 @@ async def test_exec_node_terminate_and_restart_halt_without_a_marker() -> None:
     assert cast(dict[str, object], result.update)["halted"] is True
     content = _tool_content(result)
     assert "[cancelled by user]" not in content
-    assert "[timeout after 60s]" not in content
+    assert "[timeout after 300s]" not in content
     assert "[system halt]" not in content
 
 

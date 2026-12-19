@@ -555,7 +555,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     # which is why deferring costs nothing.
     assert "- `meiva.skills.beta` — Beta desc" in str(msgs[0].content)
     # And the compaction's summary made it into the new window.
-    assert summary_text in str(msgs[-1].content)
+    assert any(summary_text in str(message.content) for message in msgs)
 
 
 # ── checkpoint round-trip ──

@@ -43,14 +43,10 @@ from base.paths import meiva_home, resolve_meiva_home
 def pinned_slices(
     pins: Mapping[str, object] | None = None, *, timestamps_enabled: bool | None = None
 ) -> AgentSlices:
-    return fixture_slices(
-        pins,
-        default_reader=(
-            defaults()
-            if timestamps_enabled is None
-            else defaults(general__message_timestamps=timestamps_enabled)
-        ),
-    )
+    changes: dict[str, object] = {"agent__history_dump_enabled": False}
+    if timestamps_enabled is not None:
+        changes["general__message_timestamps"] = timestamps_enabled
+    return fixture_slices(pins, default_reader=defaults(**changes))
 
 
 def context_reset_of(update: Mapping[str, object]) -> ContextReset:
