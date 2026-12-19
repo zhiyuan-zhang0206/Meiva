@@ -31,7 +31,7 @@ class _ForkCursor:
         (Harness.MEIVA, True, True),
         (Harness.CLAUDE_CODE, True, False),
         (Harness.CODEX, True, False),
-        (Harness.ANTIGRAVITY, False, False),
+        (Harness.ANTIGRAVITY, True, False),
     ],
 )
 @pytest.mark.parametrize("cross_machine", [False, True], ids=["same-machine", "cross-machine"])
@@ -51,10 +51,7 @@ def test_fork_locality_by_harness(
 
     with pytest.raises(ForkHarnessMismatch) as error:
         _ = resolve_birth_harness(cursor, None, 7, machine=target_machine)
-    if harness is Harness.ANTIGRAVITY:
-        assert "no supported fork entry" in str(error.value)
-    else:
-        assert f"onto machine {target_machine!r}" in str(error.value)
+    assert f"onto machine {target_machine!r}" in str(error.value)
 
 
 def _stub_model_prober(

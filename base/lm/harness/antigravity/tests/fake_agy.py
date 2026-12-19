@@ -28,7 +28,9 @@ from base.lm.harness.antigravity.tests.fake_wire import (
     background_notice,
     compact_command,
     declare_child,
+    fork_session,
     frame,
+    initialize_result,
     message,
     planner_row,
     reactive_exit,
@@ -36,6 +38,7 @@ from base.lm.harness.antigravity.tests.fake_wire import (
     record,
     record_user_input,
     result,
+    transcript_file,
     update,
 )
 
@@ -745,12 +748,7 @@ def cancel_or_exit(transcript: Path, original: int | None) -> int | None:
 
 def main() -> None:
     home = Path(os.environ["HOME"])
-    transcript = (
-        home
-        / ".gemini/antigravity-cli/brain"
-        / SID
-        / ".system_generated/logs/transcript_full.jsonl"
-    )
+    transcript = transcript_file(home, SID)
     transcript.parent.mkdir(parents=True, exist_ok=True)
     peer = ThreadingHTTPServer(("127.0.0.1", 0), LocalRPC)
     threading.Thread(target=peer.serve_forever, daemon=True).start()
@@ -762,14 +760,11 @@ def main() -> None:
         method = data.get("method")
         request = data.get("id")
         if method == "initialize":
-            frame(
-                {
-                    "id": request,
-                    "result": {"protocolVersion": 1, "agentInfo": {"version": "1.5.14"}},
-                }
-            )
+            frame({"id": request, "result": initialize_result()})
         elif method in ("session/new", "session/load"):
             setup_session(method, request)
+        elif method == "session/fork":
+            transcript = fork_session(data, request)
         elif method == "session/set_model":
             frame({"id": request, "result": {}})
         elif method == "session/cancel":

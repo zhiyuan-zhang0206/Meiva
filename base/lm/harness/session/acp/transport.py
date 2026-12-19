@@ -247,6 +247,23 @@ class AcpTransport:
             raise RuntimeError(f"{self._label} does not support ACP protocol version 1")
         return result
 
+    def _open_params(
+        self,
+        *,
+        session_id: str | None = None,
+        mcp_servers: tuple[StdioMcpServer, ...] = (),
+        metadata: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        params: dict[str, object] = {
+            "cwd": str(self._cwd),
+            "mcpServers": [server.as_wire() for server in mcp_servers],
+        }
+        if session_id is not None:
+            params["sessionId"] = session_id
+        if metadata is not None:
+            params["_meta"] = metadata
+        return params
+
     async def open_session(
         self,
         *,
@@ -254,20 +271,30 @@ class AcpTransport:
         mcp_servers: tuple[StdioMcpServer, ...] = (),
         metadata: dict[str, object] | None = None,
     ) -> str:
-        params: dict[str, object] = {
-            "cwd": str(self._cwd),
-            "mcpServers": [server.as_wire() for server in mcp_servers],
-        }
-        if resume is not None:
-            params["sessionId"] = resume
-        if metadata is not None:
-            params["_meta"] = metadata
+        params = self._open_params(session_id=resume, mcp_servers=mcp_servers, metadata=metadata)
         result = await self.request("session/load" if resume else "session/new", params)
         session_id = result.get("sessionId", resume)
         if not isinstance(session_id, str) or not session_id:
             raise RuntimeError(f"{self._label} returned an unexpected ACP session id")
         if resume is not None and session_id != resume:
             raise ResumeIdentityMismatchError(f"{self._label} opened another ACP session")
+        self._conversation_id = session_id
+        return session_id
+
+    async def fork_session(
+        self,
+        *,
+        source: str,
+        mcp_servers: tuple[StdioMcpServer, ...] = (),
+        metadata: dict[str, object] | None = None,
+    ) -> str:
+        params = self._open_params(session_id=source, mcp_servers=mcp_servers, metadata=metadata)
+        result = await self.request("session/fork", params)
+        session_id = result.get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise RuntimeError(f"{self._label} returned an unexpected ACP session id")
+        if session_id == source:
+            raise RuntimeError(f"{self._label} forked into its source ACP session")
         self._conversation_id = session_id
         return session_id
 
@@ -282,7 +309,7 @@ class AcpTransport:
         request_id = self.next_request_id()
         future: asyncio.Future[dict[str, object]] = asyncio.get_running_loop().create_future()
         self._setup[request_id] = future
-        if method in ("session/load", "session/new"):
+        if method in ("session/load", "session/new", "session/fork"):
             self._open_request = request_id
         try:
             async with asyncio.timeout(self._request_seconds):

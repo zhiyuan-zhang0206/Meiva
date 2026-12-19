@@ -19,7 +19,11 @@ from base.lm.harness.antigravity.foreground import (
     unwritten,
 )
 from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection, ToolUpdates
-from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
+from base.lm.harness.antigravity.reconciliation.opening import (
+    AgyOpening,
+    SessionCleanup,
+    clone_agy,
+)
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
 from base.lm.harness.antigravity.session_ops import (
     CompactionWatcher,
@@ -65,6 +69,7 @@ from base.lm.harness.events import (
     TurnStarted,
 )
 from base.lm.harness.process import ChildProbe
+from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session import (
     BackgroundWork,
     InputsNotWrittenError,
@@ -72,6 +77,7 @@ from base.lm.harness.session import (
     SessionTotals,
 )
 from base.lm.harness.session.acp.frames import session_update
+from base.lm.harness.session.evidence.fork import CloneEvidence
 from base.lm.harness.session.transcript.record_file import RecordPrefix
 
 TRANSCRIPT_POLL_SECONDS = 0.5
@@ -159,29 +165,39 @@ class AgySession(SessionOperations):
         if self._closed:
             raise SessionClosedError("session is closed")
         resume = await self._resolve_resume(resume)
+        resume, origin = await self._fork_route(resume)
         await self._enter_tasks()
         try:
-            _ = await self._open_transport(resume)
+            _ = await self._open_transport(resume, fork_origin=origin)
         except BaseException:
             if not self._closed:
                 await self._close_tasks()
             raise
 
-    async def _open_transport(self, resume: str | None) -> AgyTransport:
+    async def _open_transport(
+        self, resume: str | None, *, fork_origin: SessionRecord | None = None
+    ) -> AgyTransport:
         if self._closed:
             raise SessionClosedError("session is closed")
         generation = self._begin_generation()
-        self._resume_projection = resume is not None
+        self._resume_projection = resume is not None or fork_origin is not None
+        fork = None if fork_origin is None else self._clone_fork(fork_origin, clone_agy, self._home)
         return await self._opening.run(
             resume,
             agent_id=self.agent_id,
             current=lambda: not self._closed and generation == self.generation,
             install=partial(self._install_transport, generation),
             retire=partial(self._close_transport, broken=True),
+            fork=fork,
         )
 
     async def _install_transport(
-        self, generation: int, transport: AgyTransport, session_id: str, prefix: RecordPrefix | None
+        self,
+        generation: int,
+        transport: AgyTransport,
+        session_id: str,
+        prefix: RecordPrefix | None,
+        evidence: CloneEvidence | None = None,
     ) -> None:
         if self.config.require_output_attribution and self._resume_projection and prefix is None:
             raise RuntimeError("Antigravity cannot verify the resumed provider record prefix")
@@ -193,7 +209,7 @@ class AgySession(SessionOperations):
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events, startup_prefix=prefix)
         self._model = self.config.model
         self._emit(SessionStarted(session_id, self.config.model, str(self.config.cwd)))
-        await self._bind()
+        await self._bind_installed(evidence)
         self._transport = transport
         for frame in transport.acp.buffered_events():
             self._handle(transport, frame)
