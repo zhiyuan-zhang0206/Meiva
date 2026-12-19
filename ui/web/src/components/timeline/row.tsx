@@ -45,8 +45,8 @@ export function cardConfigFor(item: BackendTimelineItem): CardConfig | null {
   return config;
 }
 
-function MessageDeliveryFailure() {
-  const detail = "This message did not reach the agent. Please send it again.";
+function MessageDeliveryFailure({ detail: failureDetail }: { readonly detail?: string }) {
+  const detail = failureDetail ?? "This message did not reach the agent. Please send it again.";
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -192,7 +192,7 @@ export const TimelineRow = memo(function TimelineRow({
         className="timeline-item"
       >
         <div className={cn("justify-end", FLEX, MIN_W_0)}>
-          {item.hostSendNotSubmitted && <MessageDeliveryFailure />}
+          {item.hostSendNotSubmitted && <MessageDeliveryFailure detail={item.hostSendFailureDetail} />}
           {item.queued && (
             <span
               data-testid="queued-message"

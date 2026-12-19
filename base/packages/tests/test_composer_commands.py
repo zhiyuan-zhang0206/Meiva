@@ -460,9 +460,11 @@ def test_expand_for_external_reads_skill_md_and_strips_frontmatter(
         expanded_cmd == "Command /recap:\nSummarize the thread.\nAdditional message: just the PRs"
     )
 
-    # /compact is excluded by default for external harnesses
-    assert catalog.expand_for_external("/compact") == "/compact"
-    assert catalog.expand_for_external("/compact please") == "/compact please"
+    assert catalog.expand_for_external("/compact") == "Command /compact:\nCompact now."
+    assert (
+        catalog.expand_for_external("/compact please")
+        == "Command /compact:\nCompact now.\nAdditional message: please"
+    )
 
     # Chaining file command + skill works
     chained = catalog.expand_for_external("/recap week /demo-skill check")

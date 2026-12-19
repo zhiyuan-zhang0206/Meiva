@@ -452,3 +452,31 @@ async def test_claude_host_hands_every_waiting_input_to_the_running_turn(
 
 def _unexpected_rejection(key: str) -> None:
     raise AssertionError(f"steered input {key} was rejected")
+
+
+async def test_claude_context_usage_reaches_the_resident_meter(config: HostHarnessConfig) -> None:
+    readings: list[tuple[int, int | None]] = []
+    resident = claude_resident(
+        config,
+        system_clock(),
+        "fixture context",
+        None,
+        identity=None,
+        live_reply=False,
+        report=_drop,
+        ended=_kept,
+        on_context_usage=lambda event: readings.append((event.used_tokens, event.window_tokens)),
+    )
+    assert not isinstance(resident, HostHarnessOutcome)
+    async with asyncio.TaskGroup() as tasks:
+        assert await resident.open(tasks) is None
+        try:
+            result = await resident.turn(
+                HarnessInput.of("fixture context", "fixture ordinary"),
+                tools=config.tools,
+                observe_claude_rate_limit=config.observe_claude_rate_limit,
+            )
+            assert result.status == "completed", result
+        finally:
+            _ = await resident.close()
+    assert readings and readings[-1] == (130, 1_000_000)

@@ -357,6 +357,10 @@ export interface components {
             reply_created_at: string;
             reply_unavailable?: true | null;
         };
+        LiveContextUsage: {
+            used_tokens: number;
+            window_tokens?: number | null;
+        };
         LiveHostModel: {
             model: components["schemas"]["_DisplayText"];
             reasoning_effort: components["schemas"]["_DisplayText"] | null;
@@ -410,6 +414,7 @@ export interface components {
             chat_view?: components["schemas"]["ChatViewState"] | null;
             active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
             host_model?: components["schemas"]["LiveHostModel"] | null;
+            context_usage?: components["schemas"]["LiveContextUsage"] | null;
             subagents?: components["schemas"]["LiveSubagent"][] | null;
             shells?: components["schemas"]["LiveShell"][] | null;
             active_shells_count: number;
@@ -440,6 +445,7 @@ export interface components {
             chat_view?: components["schemas"]["ChatViewState"] | null;
             active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
             host_model?: components["schemas"]["LiveHostModel"] | null;
+            context_usage?: components["schemas"]["LiveContextUsage"] | null;
             subagents?: components["schemas"]["LiveSubagent"][] | null;
             shells?: components["schemas"]["LiveShell"][] | null;
             active_shells_count: number;

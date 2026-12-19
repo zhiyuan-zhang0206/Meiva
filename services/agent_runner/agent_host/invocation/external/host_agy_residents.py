@@ -4,13 +4,14 @@ import asyncio
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
 from base.agents.inbox.host_write import NotCurrentHostError
-from base.lm.harness import HarnessInput
+from base.lm.harness import ContextUsage, HarnessCompactError, HarnessInput
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem
@@ -23,7 +24,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
 )
-from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
+from services.agent_runner.agent_host.invocation.provider.context_window import (
+    ContextUsageStore,
+    WindowRequest,
+)
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostAgyResident,
     HostHarnessConfig,
@@ -65,6 +69,7 @@ class HostAgyResidents:
         *,
         policy: ResidentPolicy | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        context_usage: ContextUsageStore | None = None,
     ) -> None:
         self._writes, self._clock, self._writer = writes, clock, writer
         # Told of each turn Antigravity ran by itself once it is on the timeline.
@@ -78,6 +83,7 @@ class HostAgyResidents:
         # Agents whose cancelled turn writes the stop's note, so their next close does not.
         self._noted: set[UUID] = set()
         self._tasks: asyncio.TaskGroup | None = None
+        self._context_usage = context_usage or ContextUsageStore()
 
     def bind(self, tasks: asyncio.TaskGroup | None) -> None:
         self._tasks = tasks
@@ -140,7 +146,14 @@ class HostAgyResidents:
             proof = proof.model_copy(update={"reply_mode": "prefix"})
             await self._report(agent, writer, config.provider_home, proof)
 
-        process = HostAgyResident(config, resume, self._clock, publish, self._tasks)
+        process = HostAgyResident(
+            config,
+            resume,
+            self._clock,
+            publish,
+            self._tasks,
+            on_context_usage=partial(self._context_usage.record, agent),
+        )
         await self._reserve_writer(agent, writer)
         resident = self._live[agent] = _Resident(writer, process)
         self._used[agent] = self._monotonic()
@@ -179,6 +192,23 @@ class HostAgyResidents:
     def stopped_work(self, agent: UUID) -> tuple[str, ...]:
         """Take the background work a stop ended under the agent's turn, for that turn's note."""
         return self._stopped.pop(agent, ())
+
+    def context_usage(self, agent: UUID) -> ContextUsage | None:
+        return self._context_usage.get(agent)
+
+    async def compact(
+        self, request: HostTurnInput, config: HostHarnessConfig, resume: str | None
+    ) -> str:
+        agent = request.inbound.receipt.agent
+        resident = self._live.get(agent) or await self._open(request, config, resume)
+        pid = await resident.process.open()
+        await asyncio.to_thread(self._record_writer, agent, pid)
+        if not await asyncio.to_thread(self._writer.writable, agent, resident.writer):
+            raise HarnessCompactError("Agent cannot compact an unavailable resident provider")
+        try:
+            return await resident.process.compact()
+        finally:
+            self._used[agent] = self._monotonic()
 
     def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
         resident = self._live.get(agent)

@@ -1,4 +1,5 @@
 import hashlib
+from collections.abc import Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -15,10 +16,12 @@ import pytest
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.ask import AskBatch, AskQuestion
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -26,12 +29,16 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.health import RouteHandler
+from base.lm.harness import ContextUsage
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentHome
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
+    OperatorSubmit,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
 )
@@ -104,7 +111,10 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
 
 
 def _build_remote_host_relay(
-    tmp_path: Path, *, harness: Harness = Harness.CLAUDE_CODE
+    tmp_path: Path,
+    *,
+    harness: Harness = Harness.CLAUDE_CODE,
+    context_usage: Callable[[UUID], ContextUsage | None] | None = None,
 ) -> tuple[LocalRoutes, OperatorRelay]:
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     prices = PriceBook(load_archive(), {})
@@ -174,7 +184,14 @@ def _build_remote_host_relay(
         ),
     )
     activity_b = OperatorActivity(
-        writes_b, {_RELAY_AGENT: harness}, None, _no_schedules, {}, {}, lambda _: 0
+        writes_b,
+        {_RELAY_AGENT: harness},
+        None,
+        _no_schedules,
+        {},
+        {},
+        lambda _: 0,
+        context_usage=context_usage,
     )
     return routes_b, OperatorRelay(
         writes_b,
@@ -239,8 +256,9 @@ async def _relay_http(
     routes_out: dict[tuple[str, str], RouteHandler] | None = None,
     peers: frozenset[str] = frozenset({"mini"}),
     legacy_live_roster: bytes | None = None,
+    context_usage: Callable[[UUID], ContextUsage | None] | None = None,
 ) -> "AsyncGenerator[httpx.AsyncClient]":
-    _, relay_b = _build_remote_host_relay(tmp_path)
+    _, relay_b = _build_remote_host_relay(tmp_path, context_usage=context_usage)
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
@@ -262,7 +280,9 @@ async def _relay_http(
             {},
             OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
         )
-        activity_a = OperatorActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
+        activity_a = OperatorActivity(
+            writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0, context_usage=context_usage
+        )
         directory = PeerDirectory(exchange, "air", frozenset({"mini"}))
         if stale_home is not None:
             directory.homes[_RELAY_AGENT] = stale_home
@@ -660,14 +680,14 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         relayed_names = {str(r["name"]) for r in rows.validate_json(relayed.content)}
         assert "remote-only" in relayed_names
         assert "local-only" not in relayed_names
-        assert "compact" not in relayed_names
+        assert "compact" in relayed_names
 
         reachable[0] = False
         fallback = await http.get(f"/api/agents/{_RELAY_AGENT}/commands")
         assert fallback.status_code == 200
         fallback_names = {str(r["name"]) for r in rows.validate_json(fallback.content)}
         assert "local-only" in fallback_names
-        assert "compact" not in fallback_names
+        assert "compact" in fallback_names
 
 
 async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> None:
@@ -679,6 +699,40 @@ async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> 
         assert len(rows) == 1
         agent = LiveOperatorAgent.model_validate_json(canonical_json(rows[0]))
         assert agent.capabilities.activity is True
+
+
+async def test_live_roster_carries_the_agent_context_meter(tmp_path: Path) -> None:
+    async with _relay_http(
+        tmp_path,
+        context_usage=lambda _agent: ContextUsage(used_tokens=321, window_tokens=1000),
+    ) as http:
+        response = await http.get("/api/chat/live/agents")
+    assert response.status_code == 200
+    payload = _JSON_OBJ.validate_json(response.content)
+    rows = TypeAdapter(list[dict[str, object]]).validate_python(payload["agents"])
+    assert rows[0]["context_usage"] == {"used_tokens": 321, "window_tokens": 1000}
+
+
+async def test_operator_compact_command_is_queued_for_an_external_agent(tmp_path: Path) -> None:
+    writes = _build_node(tmp_path / "node", "mini", host_node="mini")
+    routes = LocalRoutes(
+        writes,
+        HostTurnExecutor(writes, _no_execute, lambda: _NOW),
+        {_RELAY_AGENT: Harness.CODEX},
+        OriginPrincipal(f"operator:{writes.node.cluster_id}"),
+    )
+    submission = OperatorSubmit(
+        agent=_RELAY_AGENT, operation_key="compact", content="/compact", delivery=None
+    )
+    status, raw, _ = await routes.submit(submission.model_dump_json().encode())
+    assert status == 200
+    receipt = _JSON_OBJ.validate_json(raw)
+    assert receipt["inserted"] is True
+    inbox_id = receipt["inbox_id"]
+    assert isinstance(inbox_id, int)
+    with writes.local_turn_transaction(_RELAY_AGENT, write=False) as (conn, _):
+        fact = read_inbound_fact(conn, _RELAY_AGENT, inbox_id)
+    assert fact is not None and fact.delivery is InboxDelivery.QUEUE
 
 
 async def test_attached_activity_omits_stop_and_attachment_controls(tmp_path: Path) -> None:

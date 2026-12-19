@@ -6,15 +6,20 @@ from langchain_core.messages import HumanMessage
 
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
+from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import Clock
 from base.cluster.machine import MachineFacts
+from base.lm.harness import HarnessInput, ImageBlock
 from base.lm.system_note import context_window_note, unwrap_system_note
-from meiva.input_composer.compose import text_input, turn_guidance
+from meiva.input_composer.compose import note, text_input, turn_guidance
 from meiva.input_composer.prompt.note_text import RuntimeSelection
 from meiva.input_composer.skill_context import external_skill_recall
 from meiva.input_composer.startup import external_startup
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    ExternalHarnessHandoff,
+    HostTurnInput,
+)
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
 
@@ -130,3 +135,27 @@ async def render_external_window(
         "The harness compacted its context. The following is your standing MMH context "
         "for the new window. Continue your current work.\n\n" + standing,
     )
+
+
+def host_input(
+    key: str,
+    content: str,
+    *,
+    images: tuple[ImageBlock, ...],
+    policy: TimestampPolicy,
+    now: datetime,
+    notes: list[HumanMessage],
+    opening: tuple[HumanMessage, ...],
+    handoff_context: str | None = None,
+    steps_context: str | None = None,
+) -> HarnessInput:
+    if handoff_context is not None:
+        notes.append(note(handoff_context, NoteTag.HARNESS_SWITCH, now=now, inputs=policy))
+    if steps_context is not None:
+        notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy))
+    return HarnessInput.of(key, text_input((*opening, *notes), content), images)
+
+
+def external_handoff_context(handoff: ExternalHarnessHandoff) -> str:
+    who = "the same Agent" if handoff.alias is None else f"Agent #{handoff.alias}"
+    return f"Continue as {who} in a new provider session. Use the existing workspace and memory for any background needed by the new request below. Earlier turns are already recorded. Do not repeat them."

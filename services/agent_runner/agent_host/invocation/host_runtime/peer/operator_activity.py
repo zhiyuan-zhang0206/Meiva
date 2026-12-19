@@ -14,9 +14,15 @@ from uuid import UUID
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.incarnation.host_sdk import ShellSessionRow
 from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
-from base.api_contracts.live_chat import LiveAgentParent, LiveShell, LiveSubagent
+from base.api_contracts.live_chat import (
+    LiveAgentParent,
+    LiveContextUsage,
+    LiveShell,
+    LiveSubagent,
+)
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -139,6 +145,7 @@ class OperatorActivity:
     shell_rows: Callable[[UUID], tuple[ShellSessionRow, ...]] | None = None
     birth_labels: Callable[[UUID], str | None] | None = None
     birth_displays: Callable[[UUID], bool] | None = None
+    context_usage: Callable[[UUID], ContextUsage | None] | None = None
     _worker_cache: dict[UUID, tuple[_WorkerStamp, _CachedWorker]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -439,9 +446,20 @@ class OperatorActivity:
             label=effective_label(conn, birth),
             parent=self._parent(agent),
             host_model=self.models.get(agent),
+            context_usage=self._context_reading(agent),
             active_schedules=schedules,
             shells=platform_shells or None,
             active_shells_count=shell_count,
+        )
+
+    def _context_reading(self, agent: UUID) -> LiveContextUsage | None:
+        if self.context_usage is None:
+            return None
+        reading = self.context_usage(agent)
+        if reading is None:
+            return None
+        return LiveContextUsage(
+            used_tokens=reading.used_tokens, window_tokens=reading.window_tokens
         )
 
 

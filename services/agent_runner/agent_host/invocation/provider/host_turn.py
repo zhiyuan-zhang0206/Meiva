@@ -16,7 +16,10 @@ from base.host.env.agent_env import HARNESS_LAUNCH_ENV_KEYS, MEIVA_HOME_ENV, WEB
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
+    CompactWhileRunningError,
     ContextCompacted,
+    ContextUsage,
+    HarnessCompactError,
     HarnessInput,
     SessionFailed,
     TurnCompleted,
@@ -345,14 +348,17 @@ class HostAgyResident:
         clock: SessionClock,
         publish: Callable[[AgyBackgroundRecord], Awaitable[None]],
         tasks: asyncio.TaskGroup,
+        on_context_usage: Callable[[ContextUsage], None] | None = None,
     ) -> None:
         self._session = _agy(config, clock)
         self._home, self._resume, self._publish = config.provider_home, resume, publish
         self._display_to_user = config.display_to_user
         self._tasks = tasks
+        self._on_context_usage = on_context_usage
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
         self._identity: str | None = None
         self._ready = asyncio.Event()
+        self._changed = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._unconfirmed_isolation = False
         self._resume_mismatch = False
@@ -364,6 +370,10 @@ class HostAgyResident:
         # process keeps its background work.
         self._interrupted: str | None = None
 
+    def _record_context_usage(self, event: BridgeEvent) -> None:
+        if isinstance(event, ContextUsage) and self._on_context_usage is not None:
+            self._on_context_usage(event)
+
     async def _serve(self) -> None:
         background: TurnStarted | None = None
         try:
@@ -371,6 +381,7 @@ class HostAgyResident:
             self._identity = opened_identity(self._session, self._resume)
             self._ready.set()
             async for event in self._session.events():
+                self._record_context_usage(event)
                 # Antigravity's standing-context refresh is keyed by the transcript checkpoint
                 # boundary read during prepare; its live event must not advance it again.
                 if not isinstance(event, ContextCompacted):
@@ -388,12 +399,14 @@ class HostAgyResident:
                     background = None
                 elif self._wanted is not None:
                     self._wanted.put_nowait(event)
+                self._changed.set()
         except ResumeIdentityMismatchError:
             self._resume_mismatch = True
         except Exception:
             logger.opt(exception=True).warning("Resident Antigravity provider stopped")
         finally:
             self._ready.set()
+            self._changed.set()
             if self._wanted is not None:
                 self._wanted.put_nowait(
                     SessionFailed(error="Resident Antigravity provider stopped")
@@ -410,6 +423,43 @@ class HostAgyResident:
         except (AgyHostRecordError, OSError, ValueError):
             # Our parser failing never blocks the agent: the turn stays in the CLI's record only.
             logger.opt(exception=True).warning("Antigravity turn of its own could not be proved")
+
+    async def compact(self) -> str:
+        _ = await self.open()
+        while True:
+            identity = self._admit()
+            if isinstance(identity, HostHarnessOutcome):
+                if self._wanted is not None:
+                    self._changed.clear()
+                    _ = await self._changed.wait()
+                    continue
+                raise HarnessCompactError(
+                    identity.detail or "resident Antigravity provider is busy"
+                )
+            try:
+                await self._compact_session()
+                return identity
+            except CompactWhileRunningError as error:
+                if self._task is None or self._task.done():
+                    raise HarnessCompactError(
+                        "resident Antigravity provider is unavailable"
+                    ) from error
+                self._changed.clear()
+                try:
+                    await self._compact_session()
+                    return identity
+                except CompactWhileRunningError:
+                    _ = await self._changed.wait()
+
+    async def _compact_session(self) -> None:
+        try:
+            await self._session.compact()
+        except CompactWhileRunningError:
+            raise
+        except HarnessCompactError:
+            raise
+        except Exception as error:
+            raise HarnessCompactError(f"{type(error).__name__}: {error}") from error
 
     def _admit(self) -> str | HostHarnessOutcome:
         """The session a new foreground input goes to, or why it cannot be submitted now."""
@@ -490,6 +540,7 @@ class HostAgyResident:
                 self._unconfirmed_isolation = True
             if events is not None:
                 self._wanted = None
+            self._changed.set()
 
     @property
     def in_turn(self) -> bool:

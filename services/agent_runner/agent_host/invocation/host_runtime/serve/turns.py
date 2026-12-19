@@ -61,6 +61,7 @@ def host_turns(
         label_for=meiva_label,
         sdk=sdk if process.config.enable_sdk else None,
         fence=WriterFence(writes),
+        context_meter=harness.initial.context_usage_store,
     )
 
     async def execute(request: HostTurnInput) -> HostTurnResult:

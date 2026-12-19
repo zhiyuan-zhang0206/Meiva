@@ -598,6 +598,33 @@ async def test_agy_codeact_prompt_keeps_its_proven_input_key(tmp_path: Path) -> 
     assert "meiva.agents.send_message(" not in reply
 
 
+async def test_agy_context_usage_reaches_the_resident_meter(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    config = _fixture_config(root, root)
+    readings: list[tuple[int, int | None]] = []
+
+    async def publish(_: AgyBackgroundRecord) -> None:
+        pytest.fail("fixture has no detached publication")
+
+    async with asyncio.TaskGroup() as tasks:
+        resident = HostAgyResident(
+            config,
+            None,
+            system_clock(),
+            publish,
+            tasks,
+            on_context_usage=lambda event: readings.append(
+                (event.used_tokens, event.window_tokens)
+            ),
+        )
+        try:
+            result = await resident.turn(HarnessInput.of("input-one", "fixture text"))
+            assert result.status == "completed", result
+        finally:
+            assert await resident.close() is True
+    assert readings and readings[-1] == (13, 1024)
+
+
 def test_agy_seals_two_journal_bound_inputs_with_one_final_planner(tmp_path: Path) -> None:
     ledger = inputs_path_for(tmp_path, _WORK_SESSION)
     ledger.parent.mkdir(parents=True)

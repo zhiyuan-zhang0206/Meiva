@@ -47,9 +47,8 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     QuotaWarningNote,
     SenderLookup,
 )
-from services.agent_runner.agent_host.invocation.provider.host_turn import (
-    HostHarnessConfig,
-)
+from services.agent_runner.agent_host.invocation.provider.context_window import ContextUsageStore
+from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
@@ -765,7 +764,7 @@ async def open_runtime_harnesses(
     register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None,
     serving: AsyncExitStack,
 ) -> RuntimeHarnesses:
-    writes = runtime.writes
+    writes, meter = runtime.writes, ContextUsageStore()
     observers: list[CliTurnObserver] = []
 
     def observe(agent: UUID, after: int, usage: tuple[HostUsageRow, ...]) -> None:
@@ -780,6 +779,7 @@ async def open_runtime_harnesses(
             register_tools=register_tools,
             observe_cli_turn=observe,
             timestamps=TimestampSource(clock, timestamps_enabled=False),
+            context_usage=meter,
         )
 
     initial = adapter(configs)

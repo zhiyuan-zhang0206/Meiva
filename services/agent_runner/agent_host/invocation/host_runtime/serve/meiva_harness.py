@@ -183,6 +183,7 @@ def _entry_harness_config(
     if unavailable is None and credentials_path is None:
         alias = _model_key_alias(model, catalog)
         unavailable = f"missing model credential {alias} for {model}"
+    spec = catalog.models.get(model)
     return MeivaHarnessConfig(
         agent=entry.agent,
         thread_id=native.thread_id,
@@ -201,6 +202,7 @@ def _entry_harness_config(
         llm_override="",
         sdk_disable=disabled_sdk,
         birth_label=entry.birth_label(),
+        context_window=None if spec is None else spec.context_window,
     )
 
 

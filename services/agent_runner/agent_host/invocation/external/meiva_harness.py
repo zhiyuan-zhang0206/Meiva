@@ -26,6 +26,8 @@ from base.agents.upload_delivery.host_attachments import attachment_notice, inbo
 from base.clock import Clock
 from base.db.sqlite.write import read_transaction
 from base.host.private_storage import write_private_bytes
+from base.lm.attach.context_budget import latest_input_tokens
+from base.lm.harness import ContextUsage
 from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
 from services.agent_runner.agent_host.invocation.external.meiva_harness_config import (
@@ -45,6 +47,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     inbound_received_at,
     inbound_source,
 )
+from services.agent_runner.agent_host.invocation.provider.context_window import ContextUsageStore
 from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
 from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec
 from services.meiva_harness.protocol import (
@@ -109,6 +112,7 @@ class MeivaHarnessDriver:
         label_for: Callable[[UUID, MeivaHarnessConfig], str | None] | None = None,
         sdk: HarnessProcessSDK | None = None,
         fence: WriterFence | None = None,
+        context_meter: ContextUsageStore | None = None,
     ) -> None:
         self._configs = configs
         self._writes = writes
@@ -121,6 +125,7 @@ class MeivaHarnessDriver:
         )
         self._sdk = sdk
         self._fence = WriterFence(writes) if fence is None else fence
+        self._context_meter = context_meter
         self._running: dict[UUID, _Running] = {}
 
     def configured(self, agent: UUID) -> bool:
@@ -338,7 +343,12 @@ class MeivaHarnessDriver:
                         )
                     )
                 await self._write_frame(running, root)
-                return await self._driven(running, config, request, root)
+                result = await self._driven(running, config, request, root)
+                if self._context_meter is not None:
+                    reading = await asyncio.to_thread(self._context_reading, agent, config, result)
+                    if reading is not None:
+                        self._context_meter.record(agent, reading)
+                return result
         finally:
             if running is not None:
                 _ = self._running.pop(agent, None)
@@ -372,6 +382,14 @@ class MeivaHarnessDriver:
             if len(group.exceptions) == 1:
                 raise group.exceptions[0] from None
             raise
+
+    def _context_reading(
+        self, agent: UUID, config: MeivaHarnessConfig, result: HostTurnResult
+    ) -> ContextUsage | None:
+        used = latest_input_tokens(self.read_turn_messages(agent, result))
+        if used is None:
+            return None
+        return ContextUsage(used_tokens=used, window_tokens=config.context_window)
 
     async def _spawn(
         self, config: MeivaHarnessConfig, spec_path: Path, environment: Mapping[str, str]

@@ -4,11 +4,17 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
+from typing import cast
 from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.host_write import DeliveryReceipt, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import (
+    DeliveryReceipt,
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+)
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
@@ -17,15 +23,29 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.lm.harness import HarnessCompactError
 from base.packages.skills.tree import Skill
+from services.agent_runner.agent_host.invocation.external.host_agy_residents import HostAgyResidents
 from services.agent_runner.agent_host.invocation.external.host_commands import (
     HostCommands,
     SkillLoader,
     list_host_commands,
 )
+from services.agent_runner.agent_host.invocation.external.host_compact import (
+    compact_turn,
+    is_compact_composer_command,
+)
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_residents import HostResidents
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
+from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnFailure,
+    HostTurnInput,
+    HostTurnNotSubmittedError,
+    HostTurnResult,
+    HostTurnStatus,
+)
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
 _CODEX_AGENT = UUID("01967d00-0000-7000-8000-0000000000a2")
@@ -69,7 +89,7 @@ def _build_node(home: Path, agent: UUID) -> HostLocalWrites:
     return writes
 
 
-def test_list_host_commands_filters_compact(tmp_path: Path) -> None:
+def test_list_host_commands_includes_compact_for_every_harness(tmp_path: Path) -> None:
     skill = _fake_skill(tmp_path / "skills" / "demo-skill")
     loader = _skill_loader([skill])
     (tmp_path / "commands").mkdir(parents=True, exist_ok=True)
@@ -78,34 +98,22 @@ def test_list_host_commands_filters_compact(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    native_items = list_host_commands(
-        home=tmp_path, environ={}, allow_compact=True, load_skills=loader
-    )
+    native_items = list_host_commands(home=tmp_path, environ={}, load_skills=loader)
     native_names = {item.name for item in native_items}
     assert {"compact", "recap", "custom", "demo-skill"} <= native_names
     for item in native_items:
         assert set(item.model_dump().keys()) == {"name", "description", "instruction_hint"}
 
-    external_items = list_host_commands(
-        home=tmp_path, environ={}, allow_compact=False, load_skills=loader
-    )
+    external_items = list_host_commands(home=tmp_path, environ={}, load_skills=loader)
     external_names = {item.name for item in external_items}
-    assert "compact" not in external_names
-    assert {"recap", "custom", "demo-skill"} <= external_names
+    assert {"compact", "recap", "custom", "demo-skill"} <= external_names
 
 
 @pytest.mark.parametrize(
-    ("harness", "has_compact"),
-    [
-        (Harness.MEIVA, True),
-        (Harness.CLAUDE_CODE, False),
-        (Harness.CODEX, False),
-        (Harness.ANTIGRAVITY, False),
-        (None, False),
-    ],
+    "harness", [Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY, None]
 )
-def test_agent_commands_follow_the_harness_compact_capability(
-    tmp_path: Path, harness: Harness | None, has_compact: bool
+def test_agent_commands_offer_compact_for_every_harness(
+    tmp_path: Path, harness: Harness | None
 ) -> None:
     skill = _fake_skill(tmp_path / "skills" / "demo-skill")
     loader = _skill_loader([skill])
@@ -117,7 +125,7 @@ def test_agent_commands_follow_the_harness_compact_capability(
     commands = HostCommands(home=tmp_path, environ={}, load_skills=loader)
 
     names = {item.name for item in commands.for_agent(harness=harness)}
-    assert ("compact" in names) is has_compact
+    assert "compact" in names
 
 
 def test_host_commands_ignore_a_home_dotenv(tmp_path: Path) -> None:
@@ -197,7 +205,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
 
     compact_req = _turn_input("/compact")
     compact_prompt = await adapter._prepare_input(compact_req, config)
-    assert compact_prompt.text == "/compact", "an unknown command passes through"
+    assert "Command /compact:\nCompact this context now." in compact_prompt.text
 
 
 @pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
@@ -272,3 +280,132 @@ async def test_hosted_harness_receives_an_mmh_envelope(
         assert prompt.text == f"{stamp}\n\nInbound body"
     else:
         assert prompt.text == (f"<system_note>\n{heading} {stamp}:\n\nInbound body\n</system_note>")
+
+
+class _CompactCli:
+    def __init__(self, *, error: HarnessCompactError | None = None, session: str = "session-1"):
+        self.error = error
+        self.session = session
+        self.calls: list[UUID] = []
+
+    async def compact(
+        self,
+        agent: UUID,
+        config: HostHarnessConfig,
+        input: object,
+        resume: str | None,
+        *,
+        draft: object,
+    ) -> str:
+        del config, input, resume, draft
+        self.calls.append(agent)
+        if self.error is not None:
+            raise self.error
+        return self.session
+
+
+class _CompactAgy:
+    def __init__(self, session: str = "agy-session"):
+        self.session = session
+        self.calls: list[UUID] = []
+
+    async def compact(
+        self, request: HostTurnInput, config: HostHarnessConfig, resume: str | None
+    ) -> str:
+        del config, resume
+        self.calls.append(request.inbound.receipt.agent)
+        return self.session
+
+
+def _compact_input(content: str = "/compact", key: str = "op-1") -> HostTurnInput:
+    receipt = DeliveryReceipt(
+        _CODEX_AGENT,
+        OriginPrincipal(f"operator:{CLUSTER}"),
+        OperationKey(key),
+        "0" * 64,
+        1,
+    )
+    fact = HostInboundFact(receipt, "chat", content, "{}", InboxDelivery.STEER)
+    return HostTurnInput(fact, None)
+
+
+def _compact_config(harness: Harness, tmp_path: Path) -> HostHarnessConfig:
+    workspace, provider = tmp_path / "work", tmp_path / "provider"
+    workspace.mkdir(exist_ok=True)
+    provider.mkdir(exist_ok=True)
+    executable = tmp_path / "exe"
+    _ = executable.write_text("#!/bin/sh\n", encoding="utf-8")
+    executable.chmod(0o755)
+    return HostHarnessConfig(
+        harness, workspace, {"HOME": str(tmp_path)}, executable, provider, meiva_home=tmp_path
+    )
+
+
+def test_compact_command_matches_only_the_composer_command() -> None:
+    assert is_compact_composer_command("/compact")
+    assert is_compact_composer_command(" /compact ")
+    assert not is_compact_composer_command("/compact please")
+    assert not is_compact_composer_command("/recap /compact")
+    assert not is_compact_composer_command("compact")
+
+
+async def test_compact_turn_calls_the_resident_and_returns_its_session(tmp_path: Path) -> None:
+    cli = _CompactCli(session="claude-session")
+    agy = _CompactAgy()
+    result = await compact_turn(
+        cast(HostResidents, cli),
+        cast(HostAgyResidents, agy),
+        _compact_input(),
+        _compact_config(Harness.CLAUDE_CODE, tmp_path),
+        draft=None,
+    )
+    assert result.harness == "claude_code"
+    assert result.session_id == "claude-session"
+    assert result.provider_turn_id == "compact"
+    assert result.evidence_ref == "compact"
+    assert cli.calls == [_CODEX_AGENT]
+    assert agy.calls == []
+
+
+async def test_compact_turn_surfaces_a_compaction_failure(tmp_path: Path) -> None:
+    cli = _CompactCli(error=HarnessCompactError("provider rejected the compaction"))
+    with pytest.raises(HostTurnNotSubmittedError, match="provider rejected the compaction"):
+        _ = await compact_turn(
+            cast(HostResidents, cli),
+            cast(HostAgyResidents, _CompactAgy()),
+            _compact_input(),
+            _compact_config(Harness.CLAUDE_CODE, tmp_path),
+            draft=None,
+        )
+
+
+async def test_compaction_failure_surfaces_on_the_operator_row(tmp_path: Path) -> None:
+    writes = _build_node(tmp_path / "host", _CODEX_AGENT)
+    cli = _CompactCli(error=HarnessCompactError("provider rejected the compaction"))
+    config = _compact_config(Harness.CLAUDE_CODE, tmp_path)
+
+    async def execute(request: HostTurnInput) -> HostTurnResult:
+        return await compact_turn(
+            cast(HostResidents, cli),
+            cast(HostAgyResidents, _CompactAgy()),
+            request,
+            config,
+            draft=None,
+        )
+
+    turns = HostTurnExecutor(writes, execute, system_clock().now)
+    receipt = writes.accept(
+        InboundRequest(
+            _CODEX_AGENT,
+            OriginPrincipal(f"operator:{CLUSTER}"),
+            OperationKey("compact"),
+            "chat",
+            "/compact",
+            delivery=InboxDelivery.QUEUE,
+        )
+    ).receipt
+    record = await turns.run_next(_CODEX_AGENT)
+    assert record is not None and record.inbox_id == receipt.inbox_id
+    assert record.status is HostTurnStatus.FAILED
+    assert record.failure_reason is HostTurnFailure.NOT_SUBMITTED
+    assert record.failure_detail == "Context compaction failed: provider rejected the compaction"

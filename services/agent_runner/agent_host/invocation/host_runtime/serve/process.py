@@ -625,6 +625,7 @@ async def _run_live_services(
             shells.active_rows,
             birth_labels=mcp_bridge.labels.birth,
             birth_displays=displays,
+            context_usage=harness.initial.context_usage_store.get,
         )
         op_workers, op_relay = await configure_operator_peers(
             config,

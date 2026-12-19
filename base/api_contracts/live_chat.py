@@ -141,6 +141,11 @@ class LiveHostModel(_Wire):
     reasoning_effort: _DisplayText | None
 
 
+class LiveContextUsage(_Wire):
+    used_tokens: Annotated[int, Field(ge=0)]
+    window_tokens: Annotated[int, Field(gt=0)] | None = None
+
+
 class WorkerObservation(_Wire):
     parent: UUID7
     worker: LiveSubagent
@@ -236,6 +241,7 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     chat_view: ChatViewState | None = Field(default=None, exclude_if=_unset)
     active_schedules: tuple[ActiveSchedule, ...] | None = Field(default=None, exclude_if=_unset)
     host_model: LiveHostModel | None = Field(default=None, exclude_if=_unset)
+    context_usage: LiveContextUsage | None = Field(default=None, exclude_if=_unset)
     subagents: tuple[LiveSubagent, ...] | None = Field(default=None, exclude_if=_unset)
     shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)
     active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)

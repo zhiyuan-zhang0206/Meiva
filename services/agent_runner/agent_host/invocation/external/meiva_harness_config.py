@@ -34,6 +34,7 @@ class MeivaHarnessConfig:
     llm_override: str = ""
     sdk_disable: tuple[str, ...] = ()
     birth_label: str | None = None
+    context_window: int | None = None
 
     def __post_init__(self) -> None:
         for name, path in (
