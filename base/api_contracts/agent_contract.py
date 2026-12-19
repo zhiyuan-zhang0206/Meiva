@@ -140,7 +140,7 @@ def coerce_harness(value: object) -> Harness:
 # Which adapter implements a harness: the built-in in-process runtime or an external CLI.
 # Adapter selection and launch facts live here; prompt-profile facts (file tool, prompt tone
 # variant, built-in timeout note) live in `meiva/input_composer/profile.py` (`INPUT_PROFILES`).
-# The harness doc names the remaining gates that still compare `Harness.MEIVA`.
+# The harness doc names the remaining gates that still compare harness names.
 # meiva:link base/agents/docs/harness/harness.md
 class HarnessAdapterKind(StrEnum):
     BUILT_IN = "built_in"

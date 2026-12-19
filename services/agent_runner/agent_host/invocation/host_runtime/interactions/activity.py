@@ -8,7 +8,7 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import HARNESS_ADAPTER_FACTS, HarnessAdapterKind, is_built_in
 from base.api_contracts.status import (
     HostTurnActivity,
     HostUsageRequest,
@@ -661,7 +661,11 @@ def build_usage_ledger(
     on_rows_indexed: Callable[[UUID, Sequence[HostUsageRow]], None] | None = None,
 ) -> HostUsageLedgerService:
     config_by_agent = {entry.agent: entry for entry in config.agents}
-    external = (Harness.CLAUDE_CODE.value, Harness.CODEX.value, Harness.ANTIGRAVITY.value)
+    external = tuple(
+        harness.value
+        for harness, facts in HARNESS_ADAPTER_FACTS.items()
+        if facts.kind is HarnessAdapterKind.EXTERNAL_CLI
+    )
 
     def resolve_usage_harness(
         agent: UUID, turn_harness: str
@@ -675,7 +679,7 @@ def build_usage_ledger(
                 return provider_home, settings.workspace, settings.model
         entry = config_by_agent.get(agent)
         if entry is not None:
-            if turn_harness == Harness.MEIVA.value:
+            if is_built_in(turn_harness):
                 return home, entry.workspace, entry.model
             if turn_harness in external:
                 return (

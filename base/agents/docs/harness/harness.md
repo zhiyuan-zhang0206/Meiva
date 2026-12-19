@@ -30,13 +30,42 @@ profile facts (file tool, prompt tone variant, built-in timeout note) live in
 `INPUT_PROFILES` (`meiva/input_composer/profile.py`).
 
 Adapter and capability gates read these typed facts instead of comparing
-harness names. Known remaining `Harness.MEIVA` gates belong to other in-flight
-changes:
+harness names. Per-CLI behavior (binary lookup, login probes, record parsing,
+prompt and provider-home settings) still matches its own harness value. The
+remaining built-in and adapter-kind gates are:
 
-- `agent/runtime/native/turn.py` (native turn binding; moves with the native
-  runtime change N1)
-- `services/agent_runner/agent_host/invocation/host_runtime/config.py` (host
-  config validation; rewritten by L2.2)
+- `agent/runtime/native/turn.py:37` and `agent/runtime/native/seal.py:90`
+  (native turn and checkpoint binding; move with the native runtime change
+  N1)
+- `base/agents/epochs/native_slice.py:12,30` (the native epoch slice filters
+  `Harness` values against the built-in harness name)
+- `base/agents/birth/harness.py:349`,
+  `base/agents/birth/harness_cli_login.py:160` and
+  `base/agents/birth/harness_credentials.py:102` (exhaustive `match` arms
+  assert the built-in harness has no external CLI login or stored credential)
+- `base/agents/runtime_events/host_resume.py:93` (hardcoded external-harness
+  tuple for provider resume bindings)
+- `services/agent_runner/agent_host/invocation/host_runtime/config.py`
+  (`Harness.MEIVA` at lines 184, 201, 349 and 398; host config validation,
+  touched by `s4/env-to-launch-specs`)
+- `services/agent_runner/agent_host/invocation/provider/host_turn.py:120`
+  (host-harness admission; owned by `s4/env-to-launch-specs`)
+- `services/agent_runner/agent_host/invocation/host_runtime/interactions/operator_contracts.py:70`
+  (fallback ordering; owned by `feat/steer-or-queue`)
+- `services/agent_runner/agent_host/invocation/host_turn.py:463,647,656,731`,
+  `services/agent_runner/agent_host/invocation/host_native.py:110,120,339,360,376`
+  and
+  `services/agent_runner/agent_host/invocation/host_runtime/interactions/usage_ledger.py:293,652`
+  (`"meiva"` result and native-binding checks; owned by
+  `n1/meiva-harness-process`)
+- `services/agent_runner/agent_host/invocation/host_runtime/interactions/external_mcp_bridge.py:106,498`
+  (hardcoded default `available_harnesses`; owned by
+  `s35/slice5b-peer-effects`)
+
+The remaining harness-name literals are value definitions and defaults
+(`DEFAULT_HARNESS`, the adapter/capability/billing tables, `INPUT_PROFILES`,
+`NATIVE_HARNESS`, `_PRE_FIELD_HARNESS`, type literals and CLI choices) or
+per-CLI implementation dispatch, not adapter-kind gates.
 
 Record-read eligibility is owned by the dispatcher in
 `base/agents/history/transcript_timeline/record/harness.py`.
