@@ -51,9 +51,6 @@ _RULE = "ambient-state"
 @dataclass(frozen=True, slots=True)
 class AmbientAllowlist:
     skill_script_patterns: tuple[re.Pattern[str], ...]
-    config_modules: tuple[str, ...]
-    config_readers: frozenset[str]
-    settings_names: frozenset[str]
     sink_callees: frozenset[str]
     sink_callee_suffixes: tuple[str, ...]
     sink_facades: Mapping[str, str]
@@ -68,14 +65,10 @@ class AmbientAllowlist:
 # The rule's lists read off a policy its caller loaded and owns: this function decides nothing
 # about where the policy came from, so the reader that finds the repository stays in the caller.
 def from_policy(policy: Policy) -> AmbientAllowlist:
-    readers = policy.names(_RULE, "config-readers")
     return AmbientAllowlist(
         skill_script_patterns=tuple(
             re.compile(pattern) for pattern in policy.names(_RULE, "skill-script-patterns")
         ),
-        config_modules=policy.names(_RULE, "config-modules"),
-        config_readers=frozenset(readers),
-        settings_names=frozenset(readers[:1]),
         sink_callees=frozenset(policy.names(_RULE, "sink-callees")),
         sink_callee_suffixes=policy.names(_RULE, "sink-callee-suffixes"),
         sink_facades=policy.reasons(_RULE, "sink-facades"),

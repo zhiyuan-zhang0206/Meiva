@@ -170,7 +170,7 @@ def test_literal_process_and_resource_boundaries_select_the_consumer(
     _assert_selected(root, changed, "tests/security/test_argv.py")
 
 
-def test_finite_parametrized_plugin_imports_select_the_registry_consumer(tmp_path: Path) -> None:
+def test_finite_parametrized_feature_imports_select_the_registry_consumer(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _write(root, "meiva_builtins/features/memory/metrics.py")
     _write(
@@ -178,9 +178,9 @@ def test_finite_parametrized_plugin_imports_select_the_registry_consumer(tmp_pat
         "tests/registry/test_metrics.py",
         """import importlib
 import pytest
-@pytest.mark.parametrize("plugin", ["meiva_memory"])
-def test_metrics(plugin):
-    module_name = f"meiva_builtins.plugins.{plugin}.metrics"
+@pytest.mark.parametrize("feature", ["memory"])
+def test_metrics(feature):
+    module_name = f"meiva_builtins.features.{feature}.metrics"
     importlib.import_module(module_name)
 """,
     )
@@ -256,8 +256,8 @@ def test_base_archive_cannot_silently_omit_dependency_inputs(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     "legacy",
     [
-        '[sections.ambient-state]\nconfig-modules = "names"\n\n'
-        '[ambient-state]\nconfig-modules = ["base.config"]\n',
+        '[sections.ambient-state]\nskill-script-patterns = "names"\n\n'
+        '[ambient-state]\nskill-script-patterns = ["^meiva_builtins/skills/"]\n',
         '[sections.purity]\nfiles = "reasons"\n',
         "[ambient-state]\ndb-handles = [3]\n",
     ],

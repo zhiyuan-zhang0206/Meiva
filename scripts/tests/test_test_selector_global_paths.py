@@ -56,10 +56,10 @@ def _repo(root: Path) -> Path:
         "from pathlib import Path\n"
         "ROOT = Path(__file__).resolve().parents[2]\n"
         "def test_x():\n"
-        '    assert (ROOT / "deploy/lgtm/README.md").read_text()\n',
+        '    assert (ROOT / "deploy/fleet/README.md").read_text()\n',
     )
-    _write(root, "deploy/lgtm/README.md", "notes\n")
-    _write(root, "deploy/lgtm/config.yml", "key: value\n")
+    _write(root, "deploy/fleet/README.md", "notes\n")
+    _write(root, "deploy/fleet/config.yml", "key: value\n")
     _write(root, "commands/review.md", "prompt\n")
     _write(root, "tests/fixtures/README.md", "notes\n")
     _write(root, "db/schema.sql", "select 1;\n")
@@ -77,9 +77,9 @@ def test_prose_under_a_global_prefix_is_not_global(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     checkout = test_selector.load_checkout(root)
 
-    for path in ("deploy/lgtm/README.md", "commands/review.md", "tests/fixtures/README.md"):
+    for path in ("deploy/fleet/README.md", "commands/review.md", "tests/fixtures/README.md"):
         assert test_selector.classify_path(path, checkout) is PathClass.TREE_SCAN_ONLY, path
-    for path in ("deploy/lgtm/config.yml", "db/schema.sql"):
+    for path in ("deploy/fleet/config.yml", "db/schema.sql"):
         assert test_selector.classify_path(path, checkout) is PathClass.GLOBAL, path
 
 
@@ -88,12 +88,12 @@ def test_prose_under_a_global_prefix_runs_its_readers_and_the_tree_scan_tests(
 ) -> None:
     root = _repo(tmp_path)
 
-    result = test_selector.select_tests(["deploy/lgtm/README.md"], repo_root=root)
+    result = test_selector.select_tests(["deploy/fleet/README.md"], repo_root=root)
 
     assert (result.decision, result.reason) == ("SELECTED", "owner-tests")
     assert result.tests == (_LINT, "tests/unit/test_reads_deploy.py")
-    assert test_selector.select_tests(["deploy/lgtm/config.yml"], repo_root=root).reason == (
-        "global-path:deploy/lgtm/config.yml"
+    assert test_selector.select_tests(["deploy/fleet/config.yml"], repo_root=root).reason == (
+        "global-path:deploy/fleet/config.yml"
     )
 
 

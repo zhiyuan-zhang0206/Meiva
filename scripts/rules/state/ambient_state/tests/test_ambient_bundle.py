@@ -10,7 +10,7 @@ from scripts.rules.state.ambient_state.module import Tree
 from scripts.rules.state.ambient_state.tests.conftest import CONFIG
 
 _BUNDLE_SOURCE = """
-    from base.config.wiring import root_bundle
+    from ops.wiring_bundle import root_bundle
 
     @root_bundle
     class GatewayWiring:
@@ -128,7 +128,7 @@ def test_a_read_that_failed_is_asked_again(tmp_path: pathlib.Path) -> None:
     _define_bundle(tmp_path)
     other = tmp_path / "ops/other.py"
     other.write_text(
-        "from base.config.wiring import root_bundle\n\n\n"
+        "from ops.wiring_bundle import root_bundle\n\n\n"
         "@root_bundle\nclass OtherWiring:\n    db: object\n",
         encoding="utf-8",
     )

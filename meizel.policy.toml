@@ -8,8 +8,6 @@ wiring-callees = "names"
 pure-callees = "names"
 pure-chain-callees = "names"
 skill-script-patterns = "names"
-config-modules = "names"
-config-readers = "names"
 sink-facades = "reasons"
 pure-repo-callees = "reasons"
 sites = "reasons"
@@ -39,7 +37,6 @@ usage-ledger-writer-owners = "names"
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = "executes skill reference scripts up to a marker assignment"
 "base/agents/sdk/tests/test_sdk_telemetry.py" = "wraps builtins.__import__ so one import raises"
 "base/lm/factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
-"cli/commands/agents/impersonation.py" = "runs the Python the operator pipes in or names as a file"
 "cli/commands/harness.py" = "runs the Python file or stdin the operator names, inside a harness attachment: the operator-authored program is run content, not a dependency of this repository"
 "scripts/rules/state/ambient_state/tests/test_task_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/rules/state/ambient_state/tests/test_thread_owner.py" = "executes sample source the lint rule is exercised on"
@@ -54,12 +51,6 @@ usage-ledger-writer-owners = "names"
 "agent/state.py" = "plugin state handles read and write the graph-state channels named <plugin>__<field>; the fields come from each plugin's own declared state class, which exists only after the plugins load"
 "base/agents/context/clients.py" = "a lazy connection proxy that forwards every attribute to the connection it builds on first use; the names are whatever the driver exposes"
 "base/agents/context/external_attachment/state_schema.py" = "builds the meiva.state.<plugin> namespace from the fields each plugin declares; the plugins and their fields are known only at run time"
-"base/clock/configuration.py" = "_DynamicView is the structural type of the configuration view, which answers any domain name by forwarding to the live settings (base/config/_lite.py); a declaration with no body"
-"base/config/__init__.py" = "module __getattr__ forwards the eager-only names (Settings, the metadata and service-read re-exports) through the boot-lite gate; which names exist is decided by the build that installs them at run time"
-"base/config/_full.py" = "the Settings aggregate omits the domains its process profile does not construct; __getattr__ turns a read of an absent domain into a named error, so the attribute set depends on the profile chosen at run time"
-"base/config/_lite.py" = "the boot-lite configuration views forward any domain or field read to whichever backend (lite snapshot or full Settings) is live; the backend is chosen at run time"
-"base/config/service_read.py" = "_DeferredReadModel forwards every attribute read to the model it builds on first use, and the reader helpers read domain fields by registry name from whichever model is live"
-"base/db/protocols.py" = "_DynamicView is the structural type of the configuration view, which answers any slice name by forwarding to the live settings (base/config/_lite.py); a declaration with no body"
 "base/lm/factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is operator input"
 "meiva/__init__.py" = "the meiva package hook serves the settings constants and the names plugins contribute; the plugin names are known only after the plugins load, and a missing name triggers that load"
 "meiva/mcps/__init__.py" = "meiva.mcps.<server> returns a proxy for a configured MCP server; the server names come from the operator's MCP configuration"
@@ -68,7 +59,6 @@ usage-ledger-writer-owners = "names"
 "meiva/sdk_surface/help.py" = "finds the SDK namespace that holds a documented target by walking the live surface names; the namespaces include those plugins register"
 "meiva/sdk_surface/install.py" = "reverts wrap layers at the (parent, attr) pair recorded when a plugin's wrap was applied; the targets are plugin-declared SDK paths"
 "meiva/sdk_surface/metering.py" = "wraps and restores the (parent, attr) routines of the meter surface, which is the live SDK surface including plugin namespaces"
-"meiva/sdk_surface/plugins.py" = "installs and removes plugin namespaces on the meiva package; the names are what each plugin declares"
 "meiva/sdk_surface/sdk_disable.py" = "applies the operator's MEIVA_SDK_DISABLE entries by name, and DisabledSDKModule is a sentinel that answers any attribute with the disable error"
 "meiva/sdk_surface/settings.py" = "the plugin-config proxy meiva.sdk_surface.settings.plugins.<name> answers for the plugins registered at run time; the module hook also serves the lazy GATEWAY_URL constant"
 "meiva/sdk_surface/wraps.py" = "applies plugin wrap declarations to (parent, attr) targets that plugins name in the live SDK tree"
@@ -106,13 +96,6 @@ usage-ledger-writer-owners = "names"
 # kinds of the standard library (argv, environ, clock, home, cwd, platform, pid, random) are the
 # checker's and cannot be declared here.
 [ambient]
-settings = [
-    "settings",
-    "get_field()",
-    "set_field()",
-    "ensure_eager()",
-    "ConfigBoot()",
-]
 db = [
     "connect()",
     "pool()",
@@ -158,8 +141,6 @@ db = [
 "base.clock.Clock()" = "builds the clock a root hands down; its Timers decide what time it is"
 "base.clock.system_zone.system_clock()" = "builds the system wall clock: it reads the current instant to resolve the local zone, and runs on the system timers"
 "base.clock.SYSTEM_TIMERS" = "the real interval clock, sleep and wall-clock source of the process"
-
-[ambient-readers.settings]
 
 # ambient-state (scripts.rules.state.ambient_state): what module-level state may be let through.
 # Callees that build a write-only handle, framework wiring, or a constant fixed by its literals.
@@ -262,16 +243,7 @@ pure-chain-callees = [
     "hashlib.sha256",
 ]
 skill-script-patterns = [
-    "^meiva_builtins/(skills/|(features|plugins)/[^/]+/(.*/)?skills/)",
-]
-config-modules = [
-    "base.config",
-]
-config-readers = [
-    "settings",
-    "get_field",
-    "set_field",
-    "ensure_eager",
+    "^meiva_builtins/(skills/|features/[^/]+/(.*/)?skills/)",
 ]
 
 # Files that ARE a sink facade: the module-level state in them is the facade's own write-only
@@ -345,7 +317,7 @@ usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receip
 "base/lm/content.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "base/lm/factory.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
 "base/lm/pricing/__init__.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
-"cli/main.py" = "Settings-free entry: importing cli.main must not import base.log or base.config (the cli/tests/bootstrap defer_logging probe); the producer-factory types of run_command are annotation-only here."
+"cli/main.py" = "Settings-free entry: importing cli.main must not import base.log or boot the host configuration (the cli/tests/bootstrap defer_logging probe); the producer-factory types of run_command are annotation-only here."
 
 # approved-patches (meizel.contracts.analysis): test-support files that patch on purpose, none of whose
 # patches is recorded. Only fixture infrastructure qualifies: a guard that keeps the suite off the host, the

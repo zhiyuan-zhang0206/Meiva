@@ -34,7 +34,7 @@ _SCAN_DIRS = select_packages(
     "tooling",
 )
 _TEST_CLOCKS = frozenset({"ROLLOUT_NO_PROGRESS_S"})
-_FAMILY = ("base/deploy/timing.py", "base/native_process/stop_timing.py")
+_FAMILY = ("base/native_process/stop_timing.py",)
 _INDEPENDENT = {
     ("base/host/proc.py", "_TERMINATE_GRACE_S"): "independent: TERM->KILL ladder, no neighbour",
 }
@@ -90,7 +90,7 @@ def test_bare_lattice_clock_outside_family_is_rejected(scan_tmp: Path) -> None:
 def test_family_module_definition_is_allowed(scan_tmp: Path) -> None:
     errs = _errors(
         scan_tmp,
-        "base/deploy/timing.py",
+        "base/native_process/stop_timing.py",
         """
         CONTROLLER_SCAN_INTERVAL_S = 30.0
         """,
@@ -134,7 +134,7 @@ def test_independent_clock_without_lattice_vocabulary_is_allowed(scan_tmp: Path)
 def test_settings_field_in_class_body_is_not_scanned(scan_tmp: Path) -> None:
     errs = _errors(
         scan_tmp,
-        "base/config/domains/gateway.py",
+        "base/host/env/gateway.py",
         """
         class GatewaySettings(EnvSettings):
             launch_confirm_timeout_seconds: float = Field(
@@ -273,10 +273,10 @@ def test_exemption_for_a_removed_constant_is_stale(scan_tmp: Path) -> None:
 
 def test_live_exemption_and_family_module_are_current(scan_tmp: Path) -> None:
     _write(scan_tmp, "base/host/proc.py", "_TERMINATE_GRACE_S: float = 1.0\n")
-    _write(scan_tmp, "base/deploy/timing.py", "CLOCKS = {}\n")
+    _write(scan_tmp, "base/native_process/stop_timing.py", "CLOCKS = {}\n")
     assert (
         clock_lattice.stale_allowlist_entries(
-            {"base/host/proc.py", "base/deploy/timing.py", "base/native_process/stop_timing.py"},
+            {"base/host/proc.py", "base/native_process/stop_timing.py"},
             {"base/host/proc.py": "_TERMINATE_GRACE_S: float = 1.0\n"},
             lattice=_lattice(),
         )
@@ -355,7 +355,7 @@ def test_every_way_of_binding_a_literal_counts(scan_tmp: Path, body: str) -> Non
     "body",
     [
         "def go(cfg, config):\n    return cfg(startup_grace_s=config.startup_grace_s)\n",
-        "from base.deploy.timing import TERMINATE_GRACE_S\n\ndef go(cfg):\n    return cfg(grace_s=TERMINATE_GRACE_S)\n",
+        "from base.native_process.stop_timing import TERMINATE_GRACE_S\n\ndef go(cfg):\n    return cfg(grace_s=TERMINATE_GRACE_S)\n",
         "def go(cfg):\n    return cfg(grace_s=None)\n",
         "def go(cfg):\n    return cfg(grace_s=cfg.default() + 1)\n",
         "class Cfg:\n    grace_s: float\n",

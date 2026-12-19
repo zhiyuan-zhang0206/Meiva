@@ -388,7 +388,7 @@ repos:
         entry: .venv/bin/python scripts/content_lint/lint_skill_descriptions.py
         language: system
         stages: [pre-push, manual]
-        files: '((\.meiva/)?skills|plugins)/.*/SKILL\.md$'
+        files: '(\.meiva/)?skills/.*/SKILL\.md$'
         pass_filenames: false
 
       # Every CLI flag written as a command invocation, and every relative
@@ -468,11 +468,6 @@ repos:
         language: system
         stages: [pre-push, manual]
         files: ^(.*\.py|pyproject\.toml)$
-
-      # (Config-scope ownership is now enforced at import by the config package's
-      # registry builder — base/config/__init__.py:build_registry fails fast on
-      # a field with a missing/invalid scope, so the former standalone
-      # lint-config-scope hook retired.)
 
       # A commit judges staged facts, every manifest and global role-list freshness/copies.
       # Python or manifest changes need the full graph at push; metadata-only changes keep
