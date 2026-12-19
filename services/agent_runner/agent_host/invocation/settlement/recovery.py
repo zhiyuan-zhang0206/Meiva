@@ -17,14 +17,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from sqlite3 import Connection
 from uuid import UUID
-
-from pydantic import TypeAdapter, ValidationError
 
 from base.agents.inbox import sqlite_store
 from base.agents.inbox.host_write import (
@@ -38,16 +35,9 @@ from base.agents.inbox.host_write import (
 from base.agents.inbox.host_write import decide_inbound as _decide_inbound
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
-from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.system_note import wrap_system_note
 from base.log import logger
-from base.native_process.runtime_incarnation import (
-    NATIVE_CHECKPOINT_METADATA,
-    CheckpointSeal,
-    RowDisposition,
-)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn_claims import uncertain_turn
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     release_steered_turn,
@@ -75,7 +65,6 @@ _RESTART_NOTE_KEY = "host-restart-interrupted:"
 # input. Each note needs another restart to interrupt it, so the bound only stops a host that
 # restarts on every turn from feeding the agent notes forever.
 MAX_RESTART_NOTES_IN_A_ROW = 3
-_METADATA = TypeAdapter(dict[str, object])
 
 
 def not_submitted(running: HostTurnRecord, error: Exception) -> HostTurnRecord:
@@ -273,11 +262,7 @@ def note_turn_stop(
     lost: tuple[str, ...],
 ) -> None:
     """The stop note of a settled turn: its interruption by a shutdown, or the work a stop ended."""
-    if (
-        shutdown
-        and settled.failure_reason is HostTurnFailure.INTERRUPTED
-        and not has_native_admission(conn, settled.inbox_id)
-    ):
+    if shutdown and settled.failure_reason is HostTurnFailure.INTERRUPTED:
         stage_stop_note(conn, agent, interrupted=settled, lost=lost)
     else:
         key = f"host-turn-stopped:{settled.inbox_operation_id}"
@@ -357,73 +342,3 @@ def _note_chain(interrupted: DeliveryReceipt, operation_id: str) -> tuple[int, s
     while key.startswith(_RESTART_NOTE_KEY):
         key, count = key.removeprefix(_RESTART_NOTE_KEY), count + 1
     return count, key
-
-
-def native_admission_seal(conn: Connection, inbox_id: int) -> HostTurnResult | None:
-    """The committed final Native checkpoint that consumed this admission, if one exists.
-
-    A final seal commits its turn in the same transaction, so a running admission normally has
-    none; reading it keeps startup recovery from interrupting a turn the record completed. The
-    backfilled result carries no reply reference: the reply stays in the checkpoint history.
-    """
-    admission = object_of(
-        conn.execute(
-            "SELECT agent_id, lease_id, turn FROM host_native_admissions WHERE inbox_id = ?",
-            (inbox_id,),
-        ).fetchone
-    )
-    has_checkpoints = object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'native_checkpoints'"
-        ).fetchone
-    ) == (1,)
-    match admission:
-        case (int() as agent_id, str() as lease_id, int() as turn) if has_checkpoints:
-            thread = str(agent_id)
-        case _:
-            return None
-    rows = object_sequence(
-        conn.execute(
-            "SELECT checkpoint_id, metadata FROM native_checkpoints "
-            "WHERE thread_id = ? AND checkpoint_ns = '' ORDER BY checkpoint_id DESC",
-            (thread,),
-        ).fetchall()
-    )
-    for row in rows:
-        match row:
-            case (str() as checkpoint_id, str() as metadata):
-                pass
-            case _:
-                raise ValueError("Invalid Native checkpoint row")
-        if _final_seal(metadata, lease_id, turn, inbox_id) is not None:
-            ref = json.dumps(
-                {"checkpoint_id": checkpoint_id, "inbox_id": inbox_id}, separators=(",", ":")
-            )
-            return HostTurnResult(
-                harness="meiva",
-                session_id=thread,
-                provider_turn_id=str(turn),
-                evidence_ref=ref,
-            )
-    return None
-
-
-def _final_seal(metadata: str, lease_id: str, turn: int, inbox_id: int) -> CheckpointSeal | None:
-    if NATIVE_CHECKPOINT_METADATA not in metadata:
-        return None
-    try:
-        fields = _METADATA.validate_json(metadata)
-        seal = CheckpointSeal.model_validate(fields.get(NATIVE_CHECKPOINT_METADATA))
-    except (ValidationError, ValueError):
-        return None
-    if (
-        seal.final
-        and seal.lease_id.hex == lease_id
-        and seal.turn == turn
-        and any(
-            row.attempt.row_id == inbox_id and row.disposition is RowDisposition.CONSUME
-            for row in seal.verdicts
-        )
-    ):
-        return seal
-    return None

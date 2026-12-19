@@ -19,7 +19,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 class TurnExecution[T]:
     inbox_id: int
     task: asyncio.Task[T]
-    cooperative_cancel: bool
     interrupt: Callable[[], bool] | None = None
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.get_running_loop)
     cancelling: bool = False
@@ -38,7 +37,7 @@ class TurnExecution[T]:
             _ = self.loop.call_soon_threadsafe(self._cancel)
 
     def _cancel(self) -> None:
-        if self.cooperative_cancel or self.cancelling or self.task.done():
+        if self.cancelling or self.task.done():
             return
         self.cancelling = True
         if self.interrupt is None or not self.interrupt():

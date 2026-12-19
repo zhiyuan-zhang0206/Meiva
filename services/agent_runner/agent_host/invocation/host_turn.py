@@ -22,7 +22,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     client_owned_home,
     require_managed,
 )
-from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     claim_input,
     foreground_claim,
@@ -84,7 +83,6 @@ from services.agent_runner.agent_host.invocation.settlement.execution import Tur
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
     ConsumedInputs,
     interrupted,
-    native_admission_seal,
     not_submitted,
     note_turn_stop,
     quarantine,
@@ -125,7 +123,6 @@ class HostTurnExecutor:
     resolve_input_timestamp: Callable[[UUID, HostTurnResult, str], str | None] | None = field(
         default=None, kw_only=True
     )
-    cooperative_cancel: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     interrupt: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     on_timeline_head: Callable[[UUID], None] | None = field(default=None, kw_only=True)
     observe_activity: Callable[[UUID, HostTurnRecord], None] | None = field(
@@ -165,11 +162,10 @@ class HostTurnExecutor:
         turn_input = replace(turn_input, steering=steering)
         await self._observe_activity(agent, running)
         self.notify_timeline(agent)
-        cooperative = self.cooperative_cancel is not None and self.cooperative_cancel(agent)
         async with asyncio.TaskGroup() as tasks:
             child = tasks.create_task(self._execute_claim(running, turn_input))
             interrupt = None if self.interrupt is None else partial(self.interrupt, agent)
-            execution = TurnExecution(running.inbox_id, child, cooperative, interrupt)
+            execution = TurnExecution(running.inbox_id, child, interrupt)
             self._executions[agent] = execution
             try:
                 outcome = await child
@@ -399,16 +395,15 @@ class HostTurnExecutor:
     ) -> HostTurnRecord | None:
         """Path B on host daemon startup: isolate the old writer, then settle from the record."""
         isolated = self.isolate_startup_writer is None or self.isolate_startup_writer(agent)
+        proven: HostTurnResult | None = None
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             current = latest_turn(conn) if has_turn_schema(conn) else None
             if not _is_restart_recoverable(current):
                 return None
             _require_claim_receipt(conn, agent, current)
-            native = has_native_admission(conn, current.inbox_id)
-            proven = native_admission_seal(conn, current.inbox_id) if native else None
             previous_record = latest_completed(conn)
             previous = None if previous_record is None else previous_record.result
-        if isolated and not native:
+        if isolated:
             prove = prove_completion or self.prove_completion
             proven = self._prove(agent, previous, current.inbox_operation_id, prove)
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
@@ -452,16 +447,12 @@ class HostTurnExecutor:
             ):
                 raise LookupError("no unresolved host turn matches the inbox cursor")
             _require_claim_receipt(conn, agent, current)
-            if has_native_admission(conn, inbox_id):
-                raise ValueError("An admitted Native turn requires checkpoint reconciliation")
             if proven_outcome is HostTurnFailure.NOT_SUBMITTED:
                 terminal = replace(
                     current, status=HostTurnStatus.FAILED, failure_reason=proven_outcome
                 )
             else:
                 result = HostTurnResult.model_validate(proven_outcome)
-                if result.harness == "meiva":
-                    raise ValueError("Native completion must commit with its checkpoint")
                 terminal = replace(
                     current, status=HostTurnStatus.COMPLETED, result=result, failure_reason=None
                 )
@@ -639,22 +630,6 @@ class HostTurnExecutor:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
             require_managed(conn)
             _require_claim_receipt(conn, agent, running)
-            committed = read_turn(conn, running.inbox_id)
-            if (
-                committed is not None
-                and committed.status is HostTurnStatus.COMPLETED
-                and committed.result is not None
-                and committed.result.harness == "meiva"
-            ):
-                _require_claim_receipt(conn, agent, committed)
-                without_handoff = {"handoff_inbox_id": None}
-                if terminal.result is not None and terminal.result.model_copy(
-                    update=without_handoff
-                ) != committed.result.model_copy(update=without_handoff):
-                    raise ValueError("Native outcome differs from the committed checkpoint")
-                return committed
-            if terminal.result is not None and terminal.result.harness == "meiva":
-                terminal = quarantine(agent, running, "Native result outside its checkpoint")
             settled = finish_steered_group(
                 conn,
                 running,
@@ -724,15 +699,6 @@ class HostTurnExecutor:
                 release_steered_turn(conn, turn)
         if accepted:
             self.notify_timeline(agent)
-
-    def commit_native_checkpoint(
-        self, conn: Connection, request: HostTurnInput, result: HostTurnResult
-    ) -> None:
-        if result.harness != "meiva":
-            raise ValueError("Native checkpoint requires a Native turn result")
-        claim = require_running_claim(conn, request)
-        terminal = replace(claim, status=HostTurnStatus.COMPLETED, result=result)
-        _ = self.finish(conn, claim, terminal, agent=request.inbound.receipt.agent)
 
     def finish(
         self,

@@ -182,6 +182,14 @@ class HostSDKServer:
             yield
 
     @contextmanager
+    def register_harness_process(
+        self, agent: UUID, workspace: Path, pid: int, *, disabled: tuple[str, ...]
+    ) -> Generator[None]:
+        """Register one Meiva Harness process for its whole life; its exec children inherit it."""
+        with self._register(agent, workspace, pid, disabled=disabled):
+            yield
+
+    @contextmanager
     def _register(
         self,
         agent: UUID,
