@@ -53,8 +53,8 @@ from services.meiva_harness.record import CheckpointReference, read_harness_resu
 def with_times(
     observation: TurnObservation, started_at: datetime, ended_at: datetime
 ) -> TurnObservation:
-    started = observation.started_at or started_at.astimezone(UTC).isoformat()
-    ended = observation.ended_at or ended_at.astimezone(UTC).isoformat()
+    started = started_at.astimezone(UTC).isoformat()
+    ended = ended_at.astimezone(UTC).isoformat()
     if started == observation.started_at and ended == observation.ended_at:
         return observation
     return replace(observation, started_at=started, ended_at=ended)
@@ -220,7 +220,8 @@ def build_projection_plans(
                         now,
                     )
                 )
-            work = plan.work_steps or (outcome.work_steps if observation is observations[0] else ())
+            live_work = outcome.work_steps if observation is observations[0] else ()
+            work = live_work or plan.work_steps
             plans.append(
                 (
                     observed,

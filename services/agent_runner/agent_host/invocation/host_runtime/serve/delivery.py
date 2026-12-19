@@ -48,8 +48,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     PreviousTurn,
     SenderLookup,
     client_owned_home,
-    inbound_content,
-    is_compact_composer_command,
     is_quota_warning,
     require_managed,
 )
@@ -99,9 +97,11 @@ from services.agent_runner.agent_host.invocation.settlement.recovery import (
 
 from .delivery_reads import (
     meiva_evidence,
+    pending_batch,
     previous_turn,
     read_latest_reply,
     read_reply,
+    restore_pending,
 )
 
 _PAGE = 128
@@ -236,6 +236,14 @@ class DeliveryService:
         work = tuple(item for _, item in sorted(active.work, key=lambda entry: entry[0]))
         return {fact.receipt.inbox_id: work for batch in active.batches for fact in batch.members}
 
+    def running_timing(self, agent: UUID) -> dict[int, tuple[str, str | None]]:
+        state = self._agents.get(agent)
+        if state is None or state.active is None:
+            return {}
+        active = state.active
+        timing = (active.started_at.astimezone(UTC).isoformat(), None)
+        return {fact.receipt.inbox_id: timing for batch in active.batches for fact in batch.members}
+
     def notify_timeline(self, agent: UUID) -> None:
         if self._timeline_changed is not None:
             self._timeline_changed(agent)
@@ -252,33 +260,19 @@ class DeliveryService:
             return False
         return fact.kind in _DELIVERABLE_KINDS
 
-    def _pending_batch(
-        self, pending: Sequence[HostInboundFact], *, steering: bool
-    ) -> tuple[HostInboundFact, ...]:
-        """The next delivery batch; a composer compact command is always its own input."""
-        for index, fact in enumerate(pending):
-            if fact.kind != "chat" or not is_compact_composer_command(inbound_content(fact)):
-                continue
-            if index == 0:
-                return () if steering else (fact,)
-            return tuple(pending[:index])
-        return tuple(pending)
-
     @staticmethod
     def _restore_pending(state: _AgentState, batches: Sequence[HarnessTurn]) -> None:
         returned = [fact for batch in batches for fact in batch.members]
         if not returned:
             return
-        merged = [*returned, *state.pending]
-        merged.sort(key=lambda fact: fact.receipt.inbox_id)
-        state.pending = merged
+        state.pending = restore_pending(returned, state.pending)
 
     def _take_start(self, state: _AgentState) -> tuple[tuple[HostInboundFact, ...], bool] | None:
         if self._block_new_claims is not None and self._block_new_claims():
             return None
         if state.handoff is not None and state.handoff_wake:
             return (state.handoff,), True
-        facts = self._pending_batch(state.pending, steering=False)
+        facts = pending_batch(state.pending, steering=False)
         return None if not facts else (facts, False)
 
     def _drain(self, agent: UUID, state: _AgentState) -> bool:
@@ -404,7 +398,7 @@ class DeliveryService:
         root_kind = active.turn.members[0].kind
         if root_kind in (HARNESS_HANDOFF_KIND, QUOTA_RETRY_KIND):
             return None
-        facts = self._pending_batch(state.pending, steering=True)
+        facts = pending_batch(state.pending, steering=True)
         if not facts:
             return None
         key = combined_input_key([fact.receipt.inbox_id for fact in facts])

@@ -288,6 +288,7 @@ def host_delivery(
         harness.projection,
         running_inboxes=service.running_inboxes,
         running_work=service.running_work,
+        running_timing=service.running_timing,
     )
     harness.store.running = service.running_inbox
     provider_roster = {

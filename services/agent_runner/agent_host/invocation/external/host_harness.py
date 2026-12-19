@@ -293,7 +293,7 @@ class HostHarnessAdapter:
                 session_id=result.session_id,
                 provider_turn_id=result.provider_turn_id,
                 input_keys=tuple(dict.fromkeys(delivered)),
-                work_steps=tuple(work_items),
+                work_steps=tuple(work_items.values()),
                 detail=f"Provider record evidence unavailable: {detail}",
             )
         if record_gaps and not observations:
@@ -303,7 +303,7 @@ class HostHarnessAdapter:
                 session_id=result.session_id,
                 provider_turn_id=result.provider_turn_id,
                 input_keys=tuple(dict.fromkeys(delivered)),
-                work_steps=tuple(work_items),
+                work_steps=tuple(work_items.values()),
                 detail=f"Provider record evidence unavailable: {record_gaps[0].detail}",
                 projection_gaps=record_gaps,
             )
@@ -314,7 +314,7 @@ class HostHarnessAdapter:
             provider_turn_id=result.provider_turn_id,
             input_keys=tuple(dict.fromkeys(delivered)),
             observations=observations,
-            work_steps=tuple(work_items),
+            work_steps=tuple(work_items.values()),
             detail=detail,
             quota=quota,
             projection_gaps=record_gaps,
@@ -584,13 +584,13 @@ class HostHarnessAdapter:
         self,
         request: HarnessTurn,
         on_work_step: Callable[[TimelineItem, int | None], None] | None,
-    ) -> tuple[ProviderWorkSteps, list[TimelineItem]]:
+    ) -> tuple[ProviderWorkSteps, dict[str, TimelineItem]]:
         del request
-        items: list[TimelineItem] = []
+        items: dict[str, TimelineItem] = {}
         work: ProviderWorkSteps | None = None
 
         async def publish(step: TimelineItem) -> None:
-            items.append(step)
+            items[step.item_id] = step
             if on_work_step is not None:
                 ordinal = None if work is None else work.ordinal_of(step.item_id)
                 on_work_step(step, ordinal)

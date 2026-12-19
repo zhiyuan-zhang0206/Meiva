@@ -295,6 +295,7 @@ def _projected_entry(
     hide_reserved_steering: bool = True,
     running: Callable[[UUID], frozenset[int]] | None = None,
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
+    running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None,
 ) -> ProjectedTimelineEntry:
     inbox_id = fact.receipt.inbox_id
     projected = read_projected_turn_for_inbox(conn, inbox_id)
@@ -329,6 +330,8 @@ def _projected_entry(
             )
             if running_work is not None:
                 work = running_work(agent).get(inbox_id, ())
+            if running_timing is not None:
+                timing = running_timing(agent).get(inbox_id)
     received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
     seq = getattr(row, "seq", None)
     if type(seq) is not int:
@@ -356,6 +359,7 @@ def _row_candidate(
     may_replay_work: bool,
     running: Callable[[UUID], frozenset[int]] | None = None,
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
+    running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None,
 ) -> ProjectedTimelineEntry | CliTurn | None:
     if row.kind == "inbox":
         if row.inbox_id is None:
@@ -371,6 +375,7 @@ def _row_candidate(
             may_replay_work=may_replay_work,
             running=running,
             running_work=running_work,
+            running_timing=running_timing,
         )
     if row.publication_id is None:
         raise ValueError("Malformed timeline CLI turn candidate")
@@ -431,6 +436,7 @@ def read_timeline_entries(
     include_cli: bool = True,
     running: Callable[[UUID], frozenset[int]] | None = None,
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
+    running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None,
 ) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
     """Read inbox and CLI-turn candidates for one page in stored sequence order."""
     if type(limit) is not int or not 0 < limit <= MAX_SEQ:
@@ -451,6 +457,7 @@ def read_timeline_entries(
             may_replay_work=may_replay_work,
             running=running,
             running_work=running_work,
+            running_timing=running_timing,
         )
         if candidate is not None:
             candidates.append(candidate)
@@ -469,6 +476,7 @@ class ProjectionReader:
     running_inboxes: Callable[[UUID], frozenset[int]] | None = None
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None
     meiva_database: Callable[[UUID], Path | None] | None = None
+    running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None
 
     def read_candidates(
         self,
@@ -498,6 +506,7 @@ class ProjectionReader:
                 include_cli=include_cli,
                 running=self.running_inboxes,
                 running_work=self.running_work,
+                running_timing=self.running_timing,
             )
 
     def read_projected_entry(
@@ -537,6 +546,7 @@ class ProjectionReader:
                 hide_reserved_steering=False,
                 running=self.running_inboxes,
                 running_work=self.running_work,
+                running_timing=self.running_timing,
             )
 
     async def resolve_turn(

@@ -1,4 +1,4 @@
-"""Projection reads and Meiva checkpoint evidence used by the delivery service."""
+"""Projection reads, batch policy and Meiva checkpoint evidence used by the delivery service."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from uuid import UUID
 
+from base.agents.inbox.sqlite_store import HostInboundFact
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_sequence
 from base.lm.pricing import PriceBook
@@ -15,6 +16,8 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
     PreviousTurn,
+    inbound_content,
+    is_compact_composer_command,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
@@ -40,6 +43,27 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     read_projected_turn_inputs,
 )
 from services.meiva_harness.record import CheckpointReference, read_harness_result
+
+
+def pending_batch(
+    pending: Sequence[HostInboundFact], *, steering: bool
+) -> tuple[HostInboundFact, ...]:
+    """The next delivery batch; a composer compact command is always its own input."""
+    for index, fact in enumerate(pending):
+        if fact.kind != "chat" or not is_compact_composer_command(inbound_content(fact)):
+            continue
+        if index == 0:
+            return () if steering else (fact,)
+        return tuple(pending[:index])
+    return tuple(pending)
+
+
+def restore_pending(
+    returned: Sequence[HostInboundFact], pending: Sequence[HostInboundFact]
+) -> list[HostInboundFact]:
+    merged = [*returned, *pending]
+    merged.sort(key=lambda fact: fact.receipt.inbox_id)
+    return merged
 
 
 def _profile(
