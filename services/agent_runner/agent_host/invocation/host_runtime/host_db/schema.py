@@ -165,13 +165,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     """
-    CREATE TABLE IF NOT EXISTS mcp_principal_identities (
-        principal TEXT PRIMARY KEY,
-        agent_uuid TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
-    """
     CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
         client_id TEXT PRIMARY KEY,
         client_name TEXT NOT NULL,
