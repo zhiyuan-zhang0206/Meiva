@@ -11,12 +11,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Desktop entry default — the local single origin, which serves the console,
-/// gateway API and SSE. Android has no default: a phone is never the machine
-/// the cluster runs on, so it must be told.
-#[cfg(not(target_os = "android"))]
-pub const DEFAULT_ENTRY_URL: &str = "http://127.0.0.1:8280";
-
 /// File name inside the app config directory.
 const FILE_NAME: &str = "settings.json";
 
@@ -46,7 +40,7 @@ impl Default for Settings {
             #[cfg(target_os = "android")]
             entry_url: None,
             #[cfg(not(target_os = "android"))]
-            entry_url: Some(DEFAULT_ENTRY_URL.to_string()),
+            entry_url: Some(crate::app_origins::default_entry_url().to_string()),
             gateway_url: None,
             tailscale_host: None,
             auto_login: true,
@@ -147,7 +141,7 @@ mod tests {
     fn default_single_origin_is_the_desktop_entry() {
         assert_eq!(
             Settings::default().entry_url.as_deref(),
-            Some("http://127.0.0.1:8280")
+            Some(crate::app_origins::default_entry_url())
         );
     }
 }

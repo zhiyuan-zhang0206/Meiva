@@ -53,6 +53,21 @@ struct RawManifest {
     sha256: String,
 }
 
+/// The Kotlin update plugin's `info` reply; the payload fixture pins its field names.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PluginVersionInfo {
+    pub(crate) version_code: u64,
+}
+
+/// The Kotlin update plugin's `install` reply.
+#[derive(Deserialize)]
+pub(crate) struct PluginInstallResult {
+    pub(crate) status: String,
+    #[serde(default)]
+    pub(crate) reason: Option<String>,
+}
+
 /// Validate a manifest before anything trusts its build number or URL.
 ///
 /// Every rejection is a reason to fall back to the download page, never to
@@ -222,5 +237,83 @@ mod tests {
         assert!(digest_matches(DIGEST, &DIGEST.to_uppercase()));
         assert!(!digest_matches(DIGEST, &DIGEST[1..]));
         assert!(!digest_matches(DIGEST, &sha256_hex(b"abcd")));
+    }
+
+    #[test]
+    fn shared_manifest_cases_match_the_parser() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../scripts/codegen/tests/fixtures/android_update_manifest.json"
+        ))
+        .expect("shared manifest fixture must parse");
+        for case in fixture["valid_cases"].as_array().expect("valid_cases") {
+            let name = case["name"].as_str().expect("case name");
+            let text = serde_json::to_string(&case["manifest"]).expect("manifest text");
+            let parsed = parse_manifest(&text).unwrap_or_else(|err| panic!("{name}: {err}"));
+            let expected = &case["expected"];
+            assert_eq!(
+                parsed.version_code,
+                expected["version_code"].as_u64().expect("version_code"),
+                "{name}"
+            );
+            assert_eq!(
+                parsed.version_name,
+                expected["version_name"].as_str().expect("version_name"),
+                "{name}"
+            );
+            assert_eq!(
+                parsed.apk_url,
+                expected["apk_url"].as_str().expect("apk_url"),
+                "{name}"
+            );
+            assert_eq!(
+                parsed.sha256,
+                expected["sha256"].as_str().expect("sha256"),
+                "{name}"
+            );
+        }
+        for case in fixture["invalid_cases"].as_array().expect("invalid_cases") {
+            let name = case["name"].as_str().expect("case name");
+            let text = match case.get("text").and_then(serde_json::Value::as_str) {
+                Some(text) => text.to_string(),
+                None => serde_json::to_string(&case["manifest"]).expect("manifest text"),
+            };
+            let expected = match case["error"].as_str().expect("error") {
+                "json" => ManifestError::Json,
+                "version_code" => ManifestError::VersionCode,
+                "version_name" => ManifestError::VersionName,
+                "apk_url" => ManifestError::ApkUrl,
+                "sha256" => ManifestError::Sha256,
+                other => panic!("{name}: unknown expected error {other:?}"),
+            };
+            assert_eq!(parse_manifest(&text), Err(expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn android_update_plugin_payloads_match_the_mobile_bridge() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/app_ipc_payloads.json"))
+                .expect("shared IPC fixture must parse");
+        let plugin = &fixture["android_update_plugin"];
+        let info: super::PluginVersionInfo =
+            serde_json::from_value(plugin["info"]["response"].clone()).expect("info response");
+        assert_eq!(info.version_code, 1_000_007);
+        let outcomes = plugin["install"]["outcomes"]
+            .as_array()
+            .expect("install outcomes");
+        let mut parsed = Vec::new();
+        for case in outcomes {
+            let result: super::PluginInstallResult =
+                serde_json::from_value(case["response"].clone()).expect("install response");
+            parsed.push((result.status, result.reason));
+        }
+        assert_eq!(
+            parsed,
+            vec![
+                ("installer-opened".to_string(), None),
+                ("permission-required".to_string(), None),
+                ("rejected".to_string(), Some("digest".to_string())),
+            ]
+        );
     }
 }

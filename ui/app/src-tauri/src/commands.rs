@@ -55,34 +55,6 @@ impl AppConfig {
     }
 }
 
-/// Preserve desktop's arbitrary-address behavior while Android's onboarding
-/// field identifies a cluster and therefore normalizes its ports.
-fn entry_url_for_save(raw: &str) -> Result<String, String> {
-    #[cfg(target_os = "android")]
-    {
-        crate::urls::normalize_entry_address(raw)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        crate::urls::parse_entry(raw).ok_or_else(|| format!("'{raw}' is not a server address"))?;
-        Ok(raw.to_string())
-    }
-}
-
-/// Apply the same normalization rule to the optional gateway override:
-/// Android normalizes onboarding input; desktop keeps the entered value.
-fn gateway_url_for_save(raw: &str) -> Result<String, String> {
-    #[cfg(target_os = "android")]
-    {
-        crate::urls::normalize_gateway_address(raw)
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        crate::urls::parse_entry(raw).ok_or_else(|| format!("'{raw}' is not a server address"))?;
-        Ok(raw.to_string())
-    }
-}
-
 /// Fields the bundled onboarding page may change. Absent fields are untouched,
 /// so the page never has to round-trip settings it does not own.
 #[derive(Debug, Default, Deserialize)]
@@ -136,21 +108,17 @@ pub async fn app_save_settings(
     if let Some(raw) = patch.entry_url {
         // Validate before persisting: a stored address that cannot be parsed
         // would strand the app on the onboarding screen with no way back.
-        let entry_url = entry_url_for_save(&raw)?;
-        let url = crate::urls::parse_entry(&entry_url)
-            .ok_or_else(|| format!("'{entry_url}' is not a server address"))?;
+        let url = crate::urls::normalize_server_address(&raw)?;
         check_cleartext_target(&url)?;
-        settings.entry_url = Some(entry_url);
+        settings.entry_url = Some(url.to_string());
     }
     if let Some(raw) = patch.gateway_url {
         if raw.trim().is_empty() {
             settings.gateway_url = None;
         } else {
-            let gateway_url = gateway_url_for_save(&raw)?;
-            let url = crate::urls::parse_entry(&gateway_url)
-                .ok_or_else(|| format!("'{gateway_url}' is not a server address"))?;
+            let url = crate::urls::normalize_server_address(&raw)?;
             check_cleartext_target(&url)?;
-            settings.gateway_url = Some(gateway_url);
+            settings.gateway_url = Some(url.to_string());
         }
     }
     if let Some(value) = patch.auto_login {
@@ -399,9 +367,34 @@ pub async fn app_install_update(app: AppHandle) -> InstallOutcome {
 
 #[cfg(test)]
 mod tests {
-    use super::{entry_url_for_save, gateway_url_for_save};
+    use super::{AppConfig, InstallOutcome, SettingsPatch, UpdateCheck, UpdateInfo};
     use crate::command_names::COMMANDS;
     use crate::window::REMOTE_PERMISSIONS;
+
+    const IPC_FIXTURE: &str = include_str!("../tests/fixtures/app_ipc_payloads.json");
+
+    fn ipc_fixture() -> serde_json::Value {
+        serde_json::from_str(IPC_FIXTURE).expect("shared IPC fixture must parse")
+    }
+
+    fn static_str(value: &str) -> &'static str {
+        match value {
+            "available" => "available",
+            "current" => "current",
+            "failed" => "failed",
+            "unsupported" => "unsupported",
+            "installer-opened" => "installer-opened",
+            "permission-required" => "permission-required",
+            "network" => "network",
+            "bridge" => "bridge",
+            "digest" => "digest",
+            "install" => "install",
+            "manifest" => "manifest",
+            "storage" => "storage",
+            "too-large" => "too-large",
+            other => panic!("unexpected fixture status/reason {other:?}"),
+        }
+    }
 
     /// The static capability, read as text: a command is reachable from the
     /// app's own pages only if its `allow-*` permission is listed there.
@@ -450,20 +443,106 @@ mod tests {
             .any(|command| command.contains("secret") || command.contains("token")));
     }
 
-    #[cfg(not(target_os = "android"))]
     #[test]
-    fn desktop_keeps_custom_entry_and_gateway_addresses() {
+    fn ipc_fixture_commands_are_registered() {
+        let fixture = ipc_fixture();
+        for command in fixture["commands"].as_array().expect("commands") {
+            let name = command.as_str().expect("command name");
+            assert!(COMMANDS.contains(&name), "{name} is not registered");
+        }
+    }
+
+    #[test]
+    fn app_config_matches_the_shared_ipc_payload() {
+        let fixture = ipc_fixture();
+        let config = AppConfig {
+            version: "1.2.3".to_string(),
+            platform: "android",
+            entry_url: Some("http://127.0.0.1:8280/".to_string()),
+            gateway_url: Some("http://127.0.0.1:8280/".to_string()),
+            auto_login: true,
+        };
         assert_eq!(
-            entry_url_for_save("http://worktree.local:3100/api"),
-            Ok("http://worktree.local:3100/api".to_string())
+            serde_json::to_value(&config).expect("serialize AppConfig"),
+            fixture["app_config"]
         );
+    }
+
+    #[test]
+    fn settings_patch_matches_the_shared_ipc_payloads() {
+        let fixture = ipc_fixture();
+        let full: SettingsPatch = serde_json::from_value(fixture["settings_patch"].clone())
+            .expect("deserialize SettingsPatch");
+        assert_eq!(full.entry_url.as_deref(), Some("box.local"));
+        assert_eq!(full.gateway_url.as_deref(), Some("http://box.local:3100/"));
+        assert_eq!(full.access_token.as_deref(), Some("fixture-token"));
+        assert_eq!(full.auto_login, Some(false));
+        let partial: SettingsPatch =
+            serde_json::from_value(fixture["settings_patch_partial"].clone())
+                .expect("deserialize partial SettingsPatch");
+        assert_eq!(partial.entry_url.as_deref(), Some("box.local"));
+        assert_eq!(partial.gateway_url, None);
+        assert_eq!(partial.access_token, None);
+        assert_eq!(partial.auto_login, None);
+    }
+
+    #[test]
+    fn update_info_matches_the_shared_ipc_payloads() {
+        let fixture = ipc_fixture();
+        let android = UpdateInfo {
+            version_name: "1.2.3".to_string(),
+            version_code: Some(1_000_007),
+        };
         assert_eq!(
-            entry_url_for_save("http://worktree.local:8280"),
-            Ok("http://worktree.local:8280".to_string())
+            serde_json::to_value(&android).expect("serialize UpdateInfo"),
+            fixture["update_info"]
         );
+        let desktop = UpdateInfo {
+            version_name: "1.2.3".to_string(),
+            version_code: None,
+        };
         assert_eq!(
-            gateway_url_for_save("http://worktree.local:8443/api"),
-            Ok("http://worktree.local:8443/api".to_string())
+            serde_json::to_value(&desktop).expect("serialize desktop UpdateInfo"),
+            fixture["update_info_desktop"]
         );
+    }
+
+    #[test]
+    fn update_checks_and_install_outcomes_match_the_shared_ipc_payloads() {
+        let fixture = ipc_fixture();
+        for case in fixture["update_checks"].as_array().expect("update_checks") {
+            let value = &case["value"];
+            let check = UpdateCheck {
+                status: static_str(value["status"].as_str().expect("status")),
+                reason: value["reason"].as_str().map(static_str),
+                current_version_code: value["currentVersionCode"].as_u64(),
+                latest_version_name: value["latestVersionName"].as_str().map(str::to_string),
+                latest_version_code: value["latestVersionCode"].as_u64(),
+                download_page: super::UPDATE_DOWNLOAD_PAGE,
+            };
+            assert_eq!(
+                serde_json::to_value(&check).expect("serialize UpdateCheck"),
+                *value,
+                "{}",
+                case["name"]
+            );
+        }
+        for case in fixture["install_outcomes"]
+            .as_array()
+            .expect("install_outcomes")
+        {
+            let value = &case["value"];
+            let outcome = InstallOutcome {
+                status: static_str(value["status"].as_str().expect("status")),
+                reason: value["reason"].as_str().map(static_str),
+                download_page: super::UPDATE_DOWNLOAD_PAGE,
+            };
+            assert_eq!(
+                serde_json::to_value(&outcome).expect("serialize InstallOutcome"),
+                *value,
+                "{}",
+                case["name"]
+            );
+        }
     }
 }

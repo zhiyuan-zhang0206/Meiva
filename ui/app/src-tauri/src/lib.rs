@@ -8,6 +8,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod app_origins;
 mod autologin;
 mod command_names;
 mod commands;
@@ -15,6 +16,8 @@ mod commands;
 mod desktop;
 mod endpoint_candidates;
 mod external;
+#[cfg(desktop)]
+mod host_home;
 #[cfg(target_os = "macos")]
 mod macos_notify;
 mod notify;

@@ -7,6 +7,9 @@ from typing import cast
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO_ROOT / "ui" / "app" / "src-tauri" / "scripts" / "update-check.js"
+_IPC_FIXTURE = (
+    _REPO_ROOT / "ui" / "app" / "src-tauri" / "tests" / "fixtures" / "app_ipc_payloads.json"
+)
 
 _HARNESS = r"""
 const fs = require("fs");
@@ -68,6 +71,16 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
     actions: update ? [update.actionLabel, "Later"] : [],
     commands: invocations.map((call) => call.command),
     events: events.slice(),
+    prompt: update
+      ? {
+          status: update.status,
+          versionName: update.versionName,
+          versionCode: update.versionCode,
+          text: update.text,
+          actionLabel: update.actionLabel,
+          downloadPage: update.downloadPage,
+        }
+      : null,
   };
   if (update && scenario.interact) {
     update.install();
@@ -87,29 +100,32 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 })();
 """
 
-_DOWNLOAD_PAGE = "https://github.com/zhiyuan-zhang0206/Meiva/releases/latest"
+
+def _ipc_fixture() -> dict[str, object]:
+    return cast(dict[str, object], json.loads(_IPC_FIXTURE.read_text(encoding="utf-8")))
 
 
-def _available(version_name: str = "1.0.0", version_code: int = 4003) -> dict[str, object]:
-    return {
-        "status": "available",
-        "reason": None,
-        "currentVersionCode": 4002,
-        "latestVersionName": version_name,
-        "latestVersionCode": version_code,
-        "downloadPage": _DOWNLOAD_PAGE,
-    }
+def _update_check(name: str) -> dict[str, object]:
+    fixture = _ipc_fixture()
+    cases = cast(list[dict[str, object]], fixture["update_checks"])
+    return cast(dict[str, object], next(case["value"] for case in cases if case["name"] == name))
+
+
+def _install_outcome(name: str) -> dict[str, object]:
+    fixture = _ipc_fixture()
+    cases = cast(list[dict[str, object]], fixture["install_outcomes"])
+    return cast(dict[str, object], next(case["value"] for case in cases if case["name"] == name))
+
+
+_DOWNLOAD_PAGE = cast(str, cast(dict[str, object], _ipc_fixture()["update_prompt"])["downloadPage"])
+
+
+def _available() -> dict[str, object]:
+    return _update_check("available")
 
 
 def _settled(status: str) -> dict[str, object]:
-    return {
-        "status": status,
-        "reason": None if status == "current" else "network",
-        "currentVersionCode": 4002,
-        "latestVersionName": None,
-        "latestVersionCode": None,
-        "downloadPage": _DOWNLOAD_PAGE,
-    }
+    return _update_check(status)
 
 
 def _run(
@@ -149,9 +165,10 @@ def test_publishes_update_state_on_the_host_bridge_without_mutating_the_dom() ->
 def test_offers_a_newer_build_with_an_install_action() -> None:
     result = _run(check=_available())
     assert result["banner"] is True
-    assert result["text"] == "Meiva 1.0.0 (build 4003) is available"
+    assert result["text"] == "Meiva 1.2.4 (build 1000008) is available"
     assert result["actions"] == ["Update", "Later"]
     assert result["commands"] == ["app_check_update"]
+    assert result["prompt"] == _ipc_fixture()["update_prompt"]
 
 
 def test_never_raises_a_local_update_notification() -> None:
@@ -175,7 +192,7 @@ def test_desktop_never_runs_the_android_check() -> None:
 def test_a_failed_install_falls_back_to_the_download_page() -> None:
     result = _run(
         check=_available(),
-        install={"status": "failed", "reason": "network", "downloadPage": _DOWNLOAD_PAGE},
+        install=_install_outcome("failed_network"),
         interact=True,
     )
     assert result["afterInstall"] == "Open download page"
@@ -186,7 +203,7 @@ def test_a_failed_install_falls_back_to_the_download_page() -> None:
 def test_an_opened_installer_removes_the_bar() -> None:
     result = _run(
         check=_available(),
-        install={"status": "installer-opened", "reason": None, "downloadPage": _DOWNLOAD_PAGE},
+        install=_install_outcome("installer_opened"),
         interact=True,
     )
     assert result["removed"] is True

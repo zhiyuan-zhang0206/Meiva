@@ -14,6 +14,7 @@ placeholders filled in the way the generator fills them.
 from __future__ import annotations
 
 import importlib.util
+import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -352,3 +353,21 @@ def test_android_launcher_icons_keep_enlarged_brand_mark_proportions() -> None:
     assert 0.53 <= orange_width_ratio(mip / "ic_launcher_foreground.png") <= 0.57
     assert 0.74 <= orange_width_ratio(mip / "ic_launcher.png") <= 0.79
     assert 0.78 <= orange_width_ratio(mip / "ic_launcher_round.png") <= 0.83
+
+
+def test_android_update_plugin_source_matches_the_shared_ipc_fixture() -> None:
+    fixture_path = (
+        _REPO_ROOT / "ui" / "app" / "src-tauri" / "tests" / "fixtures" / "app_ipc_payloads.json"
+    )
+    plugin = json.loads(fixture_path.read_text(encoding="utf-8"))["android_update_plugin"]
+    source = (_OVERLAY.parent / "java" / "MeivaUpdatePlugin.kt").read_text(encoding="utf-8")
+    assert f"fun {plugin['info']['command']}(invoke: Invoke)" in source
+    assert f"fun {plugin['install']['command']}(invoke: Invoke)" in source
+    for field in plugin["info"]["response"]:
+        assert f'result.put("{field}"' in source
+    for field in plugin["install"]["args"]:
+        assert f"var {field}: String" in source
+    for outcome in plugin["install"]["outcomes"]:
+        assert outcome["response"]["status"] in source
+        if "reason" in outcome["response"]:
+            assert 'result.put("reason"' in source

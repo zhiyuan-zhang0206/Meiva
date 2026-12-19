@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 from scripts.host_ops.host_deploy import node_entry, web_entry
 
@@ -15,6 +16,25 @@ _DEPLOY = Path(__file__).resolve().parents[1] / "host_deploy"
 _NODE_ENTRY = _DEPLOY / "node_entry.py"
 _WEB_ENTRY = _DEPLOY / "web_entry.py"
 _ENTRIES = (_NODE_ENTRY, _WEB_ENTRY)
+_RELEASE_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "base"
+    / "host"
+    / "tests"
+    / "fixtures"
+    / "release_record_cases.json"
+)
+
+
+class _RecordCase(BaseModel):
+    name: str
+    text: str
+    expected: dict[str, object] | None = None
+
+
+class _RecordFixture(BaseModel):
+    valid_cases: list[_RecordCase]
+    invalid_cases: list[_RecordCase]
 
 
 def _imported_roots(path: Path) -> set[str]:
@@ -144,3 +164,17 @@ def test_node_entry_module_and_web_entry_current_tree(tmp_path: Path) -> None:
     assert web_root == web.resolve() and build_id == "abc"
     with pytest.raises(FileNotFoundError):
         _ = node_entry.resolve_entry_target(home, module="services.missing.daemon")
+
+
+def test_web_entry_release_reader_matches_the_shared_record_cases(tmp_path: Path) -> None:
+    fixture = _RecordFixture.model_validate_json(_RELEASE_FIXTURE.read_text(encoding="utf-8"))
+    marker = tmp_path / ".meiva-release.json"
+    for case in fixture.valid_cases:
+        _ = marker.write_text(case.text, encoding="utf-8")
+        expected = case.expected
+        assert expected is not None
+        assert web_entry.release_commit(marker) == expected["commit"], case.name
+    for case in fixture.invalid_cases:
+        _ = marker.write_text(case.text, encoding="utf-8")
+        with pytest.raises((TypeError, ValueError)):
+            _ = web_entry.release_commit(marker)

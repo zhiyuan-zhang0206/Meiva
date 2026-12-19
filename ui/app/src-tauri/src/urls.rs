@@ -13,10 +13,8 @@ use std::net::ToSocketAddrs;
 
 use tauri::Url;
 
+use crate::app_origins::default_browser_port;
 use crate::settings::Settings;
-
-/// Port of the single-origin front door (entry and gateway share it).
-pub const SINGLE_ORIGIN_PORT: u16 = 8280;
 
 /// The pair of URLs the app talks to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,54 +25,13 @@ pub struct Endpoints {
     pub gateway: Url,
 }
 
-/// Parse a user-supplied server address.
+/// One server-address normalization used by saving and resolving on both platforms.
 ///
-/// A bare host (`box.local`, `10.0.0.3`) or `host:port` is accepted and
-/// completed into `http://<host>:<port or 8280>`; anything with a scheme is
-/// parsed as-is. Returns `None` for input that cannot become an http(s) URL.
-pub fn parse_entry(raw: &str) -> Option<Url> {
-    let raw = raw.trim().trim_end_matches('/');
-    if raw.is_empty() {
-        return None;
-    }
-    let scheme_supplied = raw.contains("://");
-    let candidate = if scheme_supplied {
-        raw.to_string()
-    } else {
-        format!("http://{raw}")
-    };
-    let mut url = Url::parse(&candidate).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    url.host_str()?;
-    // A bare host means the single origin's own port, not the scheme default:
-    // someone typing `box.local` into the onboarding field means the console,
-    // and the console is not on port 80.
-    if url.port().is_none() && !scheme_supplied {
-        url.set_port(Some(SINGLE_ORIGIN_PORT)).ok()?;
-    }
-    Some(url)
-}
-
-/// Canonicalize the primary server field before persisting it.
-///
-/// A cluster has one user-facing origin. A bare host or an `http` URL without a
-/// port gets the single-origin port; an `https` URL without a port keeps the
-/// scheme default (a public domain); any explicit port is kept as entered.
-#[cfg(any(target_os = "android", test))]
-pub(crate) fn normalize_entry_address(raw: &str) -> Result<String, String> {
-    normalize_address(raw)
-}
-
-/// Canonicalize the optional advanced gateway override before persisting it.
-#[cfg(any(target_os = "android", test))]
-pub(crate) fn normalize_gateway_address(raw: &str) -> Result<String, String> {
-    normalize_address(raw)
-}
-
-#[cfg(any(target_os = "android", test))]
-fn normalize_address(raw: &str) -> Result<String, String> {
+/// A bare host or `http` URL without a port gets the host deploy owner's browser port; an
+/// `https` URL without a port keeps the scheme default; any explicit port is kept as entered.
+/// Onboarding stores origins, not deep links, so credentials, paths, queries and fragments are
+/// dropped.
+pub(crate) fn normalize_server_address(raw: &str) -> Result<Url, String> {
     let raw = raw.trim();
     let candidate = if raw.contains("://") {
         raw.to_string()
@@ -87,12 +44,10 @@ fn normalize_address(raw: &str) -> Result<String, String> {
         .ok_or_else(|| format!("'{raw}' is not a server address"))?;
 
     if url.port().is_none() && url.scheme() == "http" {
-        url.set_port(Some(SINGLE_ORIGIN_PORT))
+        url.set_port(Some(default_browser_port()))
             .expect("HTTP(S) URLs with a host can carry a port");
     }
 
-    // Onboarding stores origins, not deep links: the window must always load
-    // the console root and derive its gateway from the same authority.
     url.set_username("")
         .expect("HTTP(S) URLs with a host can remove a username");
     url.set_password(None)
@@ -100,7 +55,12 @@ fn normalize_address(raw: &str) -> Result<String, String> {
     url.set_path("");
     url.set_query(None);
     url.set_fragment(None);
-    Ok(url.to_string())
+    Ok(url)
+}
+
+/// Parse a user-supplied server address through the one normalization rule.
+pub fn parse_entry(raw: &str) -> Option<Url> {
+    normalize_server_address(raw).ok()
 }
 
 /// The gateway that goes with an entry URL: the entry's own origin.
@@ -256,48 +216,35 @@ mod tests {
     }
 
     #[test]
-    fn server_address_normalization_uses_the_single_origin_port() {
-        assert_eq!(
-            normalize_entry_address("10.0.0.72"),
-            Ok("http://10.0.0.72:8280/".to_string())
-        );
-        assert_eq!(
-            normalize_entry_address("http://box.local:8280"),
-            Ok("http://box.local:8280/".to_string())
-        );
-        assert_eq!(
-            normalize_entry_address("https://meiva.example.com/login"),
-            Ok("https://meiva.example.com/".to_string())
-        );
+    fn normalization_matches_the_shared_host_cases() {
+        for case in &crate::app_origins::fixture().normalize_cases {
+            let result = normalize_server_address(&case.input);
+            if case.error {
+                assert!(
+                    result.is_err(),
+                    "{}: expected an error, got {result:?}",
+                    case.name
+                );
+            } else {
+                let expected = case.expected.as_deref().expect("expected normalized URL");
+                let actual = result.unwrap_or_else(|err| panic!("{}: {err}", case.name));
+                assert_eq!(actual.to_string(), expected, "{}", case.name);
+            }
+        }
     }
 
     #[test]
     fn server_address_normalization_keeps_custom_ports_and_strips_routes() {
         assert_eq!(
-            normalize_entry_address("http://box.local:3100"),
+            normalize_server_address("http://box.local:3100").map(|url| url.to_string()),
             Ok("http://box.local:3100/".to_string())
         );
         assert_eq!(
-            normalize_entry_address("http://box.local:8443/login?next=%2F#top"),
+            normalize_server_address("http://box.local:8443/login?next=%2F#top")
+                .map(|url| url.to_string()),
             Ok("http://box.local:8443/".to_string())
         );
-        assert!(normalize_entry_address("ftp://box.local").is_err());
-    }
-
-    #[test]
-    fn gateway_override_normalization_mirrors_the_entry_rules() {
-        assert_eq!(
-            normalize_gateway_address("box.local"),
-            Ok("http://box.local:8280/".to_string())
-        );
-        assert_eq!(
-            normalize_gateway_address("https://box.local:3100/api"),
-            Ok("https://box.local:3100/".to_string())
-        );
-        assert_eq!(
-            normalize_gateway_address("https://box.local:8443/pages/home"),
-            Ok("https://box.local:8443/".to_string())
-        );
+        assert!(normalize_server_address("ftp://box.local").is_err());
     }
 
     #[test]

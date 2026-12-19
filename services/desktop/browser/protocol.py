@@ -66,3 +66,9 @@ class ErrResponse(TypedDict):
 
 
 Response = OkResponse | ErrResponse
+
+
+# meiva:note
+# The client-side reader for one response line: the same union the server writes, validated at
+# the boundary instead of hand-checking `ok` and `result` separately.
+RESPONSE: TypeAdapter[Response] = TypeAdapter(Response)

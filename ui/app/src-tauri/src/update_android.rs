@@ -12,12 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tauri::plugin::{Builder as PluginBuilder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::update::{self, Manifest};
+use crate::update::{self, Manifest, PluginInstallResult, PluginVersionInfo};
 
 const UPDATE_PLUGIN_CLASS: &str = "MeivaUpdatePlugin";
 const UPDATE_PLUGIN_NAME: &str = "avaupdate";
@@ -77,19 +76,6 @@ pub enum InstallState {
     Current,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct VersionInfo {
-    version_code: u64,
-}
-
-#[derive(Deserialize)]
-struct InstallResult {
-    status: String,
-    #[serde(default)]
-    reason: Option<String>,
-}
-
 /// Register the Kotlin installer bridge.
 pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
     PluginBuilder::new(UPDATE_PLUGIN_NAME)
@@ -115,7 +101,7 @@ pub async fn version_code<R: Runtime>(app: &AppHandle<R>) -> Result<u64, UpdateF
         .ok_or(UpdateFailure::Bridge)?;
     // See the main-thread rule in android.rs: never call this synchronously.
     plugin
-        .run_mobile_plugin_async::<VersionInfo>("info", serde_json::json!({}))
+        .run_mobile_plugin_async::<PluginVersionInfo>("info", serde_json::json!({}))
         .await
         .map(|info| info.version_code)
         .map_err(|err| {
@@ -163,7 +149,7 @@ async fn install_verified<R: Runtime>(app: &AppHandle<R>) -> Result<InstallState
         .ok_or(UpdateFailure::Bridge)?;
     // See the main-thread rule in android.rs: never call this synchronously.
     let result = plugin
-        .run_mobile_plugin_async::<InstallResult>(
+        .run_mobile_plugin_async::<PluginInstallResult>(
             "install",
             serde_json::json!({ "path": path.to_string_lossy() }),
         )

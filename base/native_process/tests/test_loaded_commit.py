@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 from base.native_process import code_version, loaded_commit
 
@@ -289,3 +290,150 @@ def test_a_record_round_trips_and_a_tree_without_one_is_not_a_release(tmp_path: 
     record = loaded_commit.ReleaseRecord(_COMMIT, 12, "2026-11-02T09:21:00+00:00")
     assert loaded_commit.ReleaseRecord.parse(record.to_json(), origin="r") == record
     assert loaded_commit.read_release_record(tmp_path) is None
+
+
+# meiva:note
+# The stdlib-only web entrypoint reads the same release-record cases through its own small
+# reader; this owner test keeps the checked-in fixture derived from `ReleaseRecord`.
+_RECORD_FIXTURE = (
+    Path(__file__).resolve().parents[2]
+    / "host"
+    / "tests"
+    / "fixtures"
+    / "release_record_cases.json"
+)
+_RECORD_BODY: dict[str, object] = {
+    "schema": loaded_commit.RELEASE_SCHEMA,
+    "commit": _COMMIT,
+    "code_version": 4821,
+    "committed_at": "2026-11-02T09:21:00+00:00",
+}
+
+
+def _record_text(value: object) -> str:
+    return json.dumps(value, sort_keys=True)
+
+
+def _build_record_fixture() -> dict[str, object]:
+    record = loaded_commit.ReleaseRecord(
+        commit=_COMMIT,
+        code_version=4821,
+        committed_at="2026-11-02T09:21:00+00:00",
+    )
+    expected = {
+        "commit": record.commit,
+        "code_version": record.code_version,
+        "committed_at": record.committed_at,
+    }
+    valid_cases = [
+        {"name": "owner_to_json_round_trips", "text": record.to_json(), "expected": expected},
+        {
+            "name": "field_order_is_not_significant",
+            "text": _record_text(
+                {
+                    "committed_at": _RECORD_BODY["committed_at"],
+                    "code_version": _RECORD_BODY["code_version"],
+                    "commit": _RECORD_BODY["commit"],
+                    "schema": _RECORD_BODY["schema"],
+                }
+            ),
+            "expected": expected,
+        },
+    ]
+    invalid_cases: list[dict[str, object]] = [
+        {"name": "non_json", "text": "not json"},
+        {"name": "not_an_object", "text": "[]"},
+        {"name": "extra_field", "text": _record_text({**_RECORD_BODY, "extra": 1})},
+        {
+            "name": "missing_field",
+            "text": _record_text(
+                {key: value for key, value in _RECORD_BODY.items() if key != "schema"}
+            ),
+        },
+        {
+            "name": "wrong_schema",
+            "text": _record_text({**_RECORD_BODY, "schema": "meiva-source-release/v0"}),
+        },
+        {"name": "short_commit", "text": _record_text({**_RECORD_BODY, "commit": "abc"})},
+        {
+            "name": "uppercase_commit",
+            "text": _record_text({**_RECORD_BODY, "commit": _COMMIT.upper()}),
+        },
+        {"name": "zero_code_version", "text": _record_text({**_RECORD_BODY, "code_version": 0})},
+        {
+            "name": "bool_code_version",
+            "text": _record_text({**_RECORD_BODY, "code_version": True}),
+        },
+        {
+            "name": "string_code_version",
+            "text": _record_text({**_RECORD_BODY, "code_version": "4821"}),
+        },
+        {
+            "name": "naive_timestamp",
+            "text": _record_text({**_RECORD_BODY, "committed_at": "2026-11-02T09:21:00"}),
+        },
+        {
+            "name": "non_utc_offset",
+            "text": _record_text({**_RECORD_BODY, "committed_at": "2026-11-02T17:21:00+08:00"}),
+        },
+        {
+            "name": "invalid_timestamp",
+            "text": _record_text({**_RECORD_BODY, "committed_at": "yesterday"}),
+        },
+        {
+            "name": "non_string_committed_at",
+            "text": _record_text({**_RECORD_BODY, "committed_at": 1}),
+        },
+    ]
+    return {"valid_cases": valid_cases, "invalid_cases": invalid_cases}
+
+
+class _RecordCase(BaseModel):
+    name: str
+    text: str
+    expected: dict[str, object] | None = None
+
+
+class _RecordFixture(BaseModel):
+    valid_cases: list[_RecordCase]
+    invalid_cases: list[_RecordCase]
+
+
+def _load_record_fixture() -> _RecordFixture:
+    return _RecordFixture.model_validate_json(_RECORD_FIXTURE.read_text(encoding="utf-8"))
+
+
+_RECORD_VALID_CASES = _load_record_fixture().valid_cases
+_RECORD_INVALID_CASES = _load_record_fixture().invalid_cases
+
+
+def test_release_record_fixture_is_fresh_from_the_owner() -> None:
+    assert _RECORD_FIXTURE.read_text(encoding="utf-8") == (
+        json.dumps(_build_record_fixture(), indent=2) + "\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    _RECORD_VALID_CASES,
+    ids=[case.name for case in _RECORD_VALID_CASES],
+)
+def test_release_record_valid_cases_parse_through_the_owner(case: _RecordCase) -> None:
+    record = loaded_commit.ReleaseRecord.parse(case.text, origin="fixture")
+    expected = case.expected
+    assert expected is not None
+    assert (record.commit, record.code_version, record.committed_at) == (
+        expected["commit"],
+        expected["code_version"],
+        expected["committed_at"],
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    _RECORD_INVALID_CASES,
+    ids=[case.name for case in _RECORD_INVALID_CASES],
+)
+def test_release_record_invalid_cases_are_refused_by_the_owner(case: _RecordCase) -> None:
+    with pytest.raises(loaded_commit.ReleaseRecordError):
+        _ = loaded_commit.ReleaseRecord.parse(case.text, origin="fixture")

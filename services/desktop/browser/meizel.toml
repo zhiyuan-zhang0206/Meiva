@@ -11,7 +11,7 @@ exports = ["mcp_daemon.py", "mcp_wrapper.py", "orphan.py", "probe.py", "profile.
 "routing" = ["mcp_upstream.py", "page_lifecycle.py", "protocol.py", "session.py"]
 "session_restore.py" = ["session.py", "tab_groups"]
 "tab_groups" = ["session.py"]
-"tests" = ["daemon.py", "macos_readiness.py", "mcp_companion.py", "mcp_daemon.py", "mcp_upstream.py", "mcp_wrapper.py", "orphan.py", "page_lifecycle.py", "probe.py", "profile.py", "session.py", "session_restore.py", "tab_groups"]
+"tests" = ["daemon.py", "macos_readiness.py", "mcp_companion.py", "mcp_daemon.py", "mcp_upstream.py", "mcp_wrapper.py", "orphan.py", "page_lifecycle.py", "probe.py", "profile.py", "protocol.py", "routing", "session.py", "session_restore.py", "tab_groups"]
 
 [purity]
 "__init__.py" = "strict"

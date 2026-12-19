@@ -10,11 +10,9 @@ use std::time::Duration;
 
 use tauri::Url;
 
+use crate::app_origins::{default_browser_port, public_origin as public_origin_fact};
 use crate::settings::Settings;
-use crate::urls::{is_private_host, parse_entry, Endpoints, SINGLE_ORIGIN_PORT};
-
-/// Public HTTPS front door of the cluster.
-pub const PUBLIC_ORIGIN: &str = "https://meiva.example.com";
+use crate::urls::{is_private_host, parse_entry, Endpoints};
 
 /// Per-candidate probe budget; a dead route must not stall the launch.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -35,7 +33,8 @@ pub fn ordered_candidates(settings: &Settings, desktop: bool) -> Vec<Url> {
     };
     if desktop {
         push(parse_entry(&format!(
-            "http://127.0.0.1:{SINGLE_ORIGIN_PORT}"
+            "http://127.0.0.1:{}",
+            default_browser_port()
         )));
     }
     let configured = settings
@@ -47,10 +46,10 @@ pub fn ordered_candidates(settings: &Settings, desktop: bool) -> Vec<Url> {
                 .entry_url
                 .as_deref()
                 .and_then(parse_entry)
-                .filter(|url| !is_loopback(url) && url.origin() != public_origin().origin())
+                .filter(|url| !is_loopback(url) && url.origin() != public_origin_url().origin())
         });
     push(configured);
-    push(Some(public_origin()));
+    push(Some(public_origin_url()));
     candidates
 }
 
@@ -93,8 +92,8 @@ pub fn probe_healthz(origin: &Url) -> bool {
         .is_ok_and(|response| response.status().is_success())
 }
 
-fn public_origin() -> Url {
-    Url::parse(PUBLIC_ORIGIN).expect("public origin constant is a URL")
+fn public_origin_url() -> Url {
+    Url::parse(public_origin_fact()).expect("public origin fixture value is a URL")
 }
 
 fn is_loopback(url: &Url) -> bool {
@@ -174,7 +173,7 @@ mod tests {
         let got = ordered_candidates(&settings, true);
         assert_eq!(got.len(), 2);
         let public = Settings {
-            entry_url: Some(PUBLIC_ORIGIN.into()),
+            entry_url: Some(crate::app_origins::public_origin().into()),
             ..Settings::default()
         };
         assert_eq!(ordered_candidates(&public, false).len(), 1);

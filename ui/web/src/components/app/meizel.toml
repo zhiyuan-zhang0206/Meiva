@@ -2,4 +2,5 @@ exports = ["app-settings.tsx", "bridge.ts"]
 
 [uses]
 "app-settings.test.tsx" = ["app-settings.tsx", "bridge.ts"]
+"bridge-contract.test.ts" = ["bridge.ts"]
 "app-settings.tsx" = ["bridge.ts"]
