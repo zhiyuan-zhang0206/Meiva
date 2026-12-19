@@ -191,9 +191,12 @@ external Agent on the node. Established host SDK grants, placement, and
 publication rules still apply. Native execution keeps its own policy.
 
 Per-Agent settings an older release stored (`sdk_disable`, `eval_isolation`,
-`eval_network_allowlist`, `user_delivery_mode`, `harness_skip_permissions`) are
-dropped on load while they hold their old default and rewritten away on the
-first start; any other value stops the load (`registry_store.py`).
+`eval_network_allowlist`, `user_delivery_mode`, `harness_skip_permissions`), and
+the retired schedule keys (`machine_schedules`, `enable_schedules`,
+`schedule_script_digests`, `schedule_message_targets`), are not accepted: the
+strict configuration rejects them at load, so remove them by hand from the Agent
+registry rows and any full `host.json` before this release starts (`config.py`,
+`host_json.py`).
 
 Claude Code normally uses `bypassPermissions` for this profile. With
 [offline managed provider credentials](#offline-managed-provider-credentials),

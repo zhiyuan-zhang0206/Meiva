@@ -100,7 +100,7 @@ class GeneralSettings(EnvSettings):
         title="Run gateway services on this machine",
         default=None,
         alias="MEIVA_MACHINE_SERVE_GATEWAY",
-        description="Whether this host serves the gateway capability (Postgres/Redis + HTTP gateway + gateway daemons). A host serves gateway and/or agent-runner and/or observability-station; at least one must be true. None = off.",
+        description="Whether this host serves the gateway capability (Postgres/Redis + HTTP gateway + gateway daemons). A host serves gateway and/or agent-runner; at least one must be true. None = off.",
         json_schema_extra={
             "restart_required": "all",
             "writable": False,
@@ -114,7 +114,7 @@ class GeneralSettings(EnvSettings):
         title="Run agent services on this machine",
         default=None,
         alias="MEIVA_MACHINE_SERVE_AGENT_RUNNER",
-        description="Whether this host serves the agent-runner capability (agent host, ops server, and watchdog). A host serves gateway and/or agent-runner and/or observability-station; at least one must be true. None = off.",
+        description="Whether this host serves the agent-runner capability (agent host, ops server, and watchdog). A host serves gateway and/or agent-runner; at least one must be true. None = off.",
         json_schema_extra={
             "restart_required": "all",
             "writable": False,
