@@ -67,7 +67,7 @@ function renderTurn(
     (path) => {
       if (path.endsWith("/cancel") && cancel) return cancel();
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
-      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       return timeline ? timeline(path) : Promise.resolve({ entries: [entry], next_before_id: null });
     },
     (_path, signal, emit) => new Promise<void>((resolve) => {
@@ -166,7 +166,7 @@ it("keeps counting Host work across SSE updates and freezes the proven duration"
     (path) => Promise.resolve(path.endsWith("/questions")
       ? { open: [] }
       : path.endsWith("/steps")
-        ? { steps: [], updated_at: null, max_visible_items: 6 }
+        ? { goal: null, steps: [], updated_at: null, max_visible_items: 6 }
         : {
           entries: [entry], next_before_id: null, server_now: new Date(Date.now() - clockSkewMs).toISOString(),
         }),
@@ -277,7 +277,7 @@ it("shows the selected Agent's cached timeline immediately while the network is 
     (path) => path.endsWith("/questions")
       ? Promise.resolve({ open: [] })
       : path.endsWith("/steps")
-        ? Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 })
+        ? Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 })
         : new Promise(() => undefined),
     (_path, signal) => new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => resolve(), { once: true });
@@ -354,7 +354,7 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
         return Promise.resolve({ open: [] });
       }
       if (url.pathname.endsWith("/steps")) {
-        return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+        return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       }
       const query = url.searchParams;
       queries.push(query);
@@ -412,7 +412,7 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
     (path) => Promise.resolve(path.endsWith("/questions")
       ? { open: [] }
       : path.endsWith("/steps")
-        ? { steps: [], updated_at: null, max_visible_items: 6 }
+        ? { goal: null, steps: [], updated_at: null, max_visible_items: 6 }
         : { entries: path.includes(agent.agent) ? [entry] : [], next_before_id: null }),
     (path, signal, emit) => new Promise<void>((resolve) => {
       const key = path.includes(agent.agent) ? agent.agent : nextAgent.agent;
@@ -505,7 +505,7 @@ function renderPendingConversation({ upload = false } = {}) {
         return await submission.promise;
       }
       if (path.endsWith("/questions")) return { open: [] };
-      if (path.endsWith("/steps")) return { steps: [], updated_at: null, max_visible_items: 6 };
+      if (path.endsWith("/steps")) return { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
       if (path.includes("/attachments/")) {
         attachmentReads.push(path);
         return { size: 1, content_type: "image/png", content_base64: "AA==", next_offset: null };
@@ -699,7 +699,7 @@ it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with
     () => scope,
     (path) => {
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
-      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       timelineFetches += 1;
       return Promise.resolve({ entries: [entry], next_before_id: null });
     },
@@ -813,7 +813,7 @@ it("renders at most one active Working block across steered operator and agent m
     (path) => Promise.resolve(path.endsWith("/questions")
       ? { open: [] }
       : path.endsWith("/steps")
-        ? { steps: [], updated_at: null, max_visible_items: 6 }
+        ? { goal: null, steps: [], updated_at: null, max_visible_items: 6 }
         : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:10Z" }),
     (_path, signal, emit) => new Promise<void>((resolve) => {
       publish = emit;
@@ -910,7 +910,7 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
       (path) => Promise.resolve(path.endsWith("/questions")
         ? { open: [] }
         : path.endsWith("/steps")
-          ? { steps: [], updated_at: null, max_visible_items: 6 }
+          ? { goal: null, steps: [], updated_at: null, max_visible_items: 6 }
           : { entries: entries.toReversed(), next_before_id: null, server_now: "2026-12-15T00:00:01Z" }),
       (_path, signal) => new Promise<void>((resolve) => {
         signal.addEventListener("abort", () => resolve(), { once: true });
@@ -1017,7 +1017,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
         return Promise.resolve({ agent: externalAgent.agent, operation_key: (body as { operation_key: string }).operation_key, inbox_id: 3 });
       }
       if (path.endsWith("/questions")) return Promise.resolve({ open: openQuestions });
-      if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       if (path.endsWith("/view")) {
         viewCalls.push(body);
         return Promise.resolve({
@@ -1093,10 +1093,12 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
 
 it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/405 legacy hosts", async () => {
   let stepsSnapshot: {
+    goal: string | null;
     steps: { title: string; status: string; status_changed_at: string }[];
     updated_at: string | null;
     max_visible_items: number;
   } | { status: 404 | 405 } = {
+    goal: "Inspect the host and run tests",
     steps: [
       { title: "Inspect host", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
       { title: "Run tests", status: "in_progress", status_changed_at: "2026-12-15T09:01:00Z" },
@@ -1142,6 +1144,7 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
   const initialTimelineReads = timelineReads;
 
   stepsSnapshot = {
+    goal: "Inspect the host and run tests",
     steps: [
       { title: "Inspect host", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
       { title: "Waiting for CI to finish", status: "in_progress", status_changed_at: "2026-12-15T09:02:00Z" },
@@ -1154,6 +1157,7 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
   expect(timelineReads).toBe(initialTimelineReads);
 
   stepsSnapshot = {
+    goal: "Inspect the host and run tests",
     steps: [
       { title: "Inspect host", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
       { title: "Run tests", status: "done", status_changed_at: "2026-12-15T09:03:00Z" },
@@ -1221,7 +1225,7 @@ it("fetches past steered running head pages to include the cohort root on initia
     (path) => {
       const url = new URL(path, "https://fixture.test");
       if (url.pathname.endsWith("/questions")) return Promise.resolve({ open: [] });
-      if (url.pathname.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
+      if (url.pathname.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       const before = url.searchParams.get("before_id");
       queries.push(before);
       if (before === "64") {

@@ -1,4 +1,4 @@
-"""User questioning and progress namespace — ask questions and show progress steps."""
+"""User questioning and steps namespace — ask questions and show steps."""
 
 from __future__ import annotations
 
@@ -60,19 +60,24 @@ def close_question(question_id: int) -> None:
 
 
 def set_steps(
-    steps: list[dict[str, object]], *, operation_key: str | None = None
+    steps: list[dict[str, object]],
+    goal: str | None = None,
+    *,
+    operation_key: str | None = None,
 ) -> dict[str, object]:
-    """Replace the user-visible progress checklist shown beside your conversation.
+    """Replace the user-visible steps shown beside your conversation.
 
-    Pass the full ordered list of high-level steps (pass [] to clear). Each item is a dict
-    with a concise ``title`` and a ``status`` of ``pending``, ``in_progress``, ``done``, or
-    ``skipped``. Describe a wait in the title, for example "Waiting for CI to finish".
-    Update at stage transitions, replans, completion, or cross-turn waits.
+    Pass the full ordered list of high-level steps (pass [] to clear) and a concise,
+    non-empty goal sentence stating what the steps accomplish. The goal is required
+    whenever the list is non-empty and omitted when clearing. Each item is a dict with
+    a concise title and a status of pending, in_progress, done, or skipped. Describe a
+    wait in the title, for example "Waiting for CI to finish". Update at stage
+    transitions, replans, completion, or cross-turn waits.
     Returns the updated checklist snapshot.
     """
-    from base.api_contracts.user_delivery import parse_steps_items
+    from base.api_contracts.user_delivery import parse_set_steps
 
-    items = parse_steps_items(steps)
+    request = parse_set_steps(goal, steps)
     host = attachment_transport.require_node_host_client("meiva.ui.set_steps")
     context = process_context.bound_context()
     key = (
@@ -80,5 +85,5 @@ def set_steps(
         if operation_key is None and context is not None
         else operation_key
     )
-    snapshot = host.set_steps(items, operation_key=key)
+    snapshot = host.set_steps(request.steps, request.goal, operation_key=key)
     return snapshot.model_dump(mode="json")

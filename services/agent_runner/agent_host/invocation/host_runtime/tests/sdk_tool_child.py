@@ -15,7 +15,7 @@ def _set_steps(client: HostSDKClient) -> str:
 
     from meiva import ui
 
-    snapshot = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])
+    snapshot = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}], goal="Ship phase 1")
     items = TypeAdapter(list[dict[str, object]]).validate_python(snapshot["steps"])
     return str(len(items))
 

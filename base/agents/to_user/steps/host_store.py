@@ -13,6 +13,7 @@ from base.api_contracts.user_delivery import (
     AgentStepsSnapshot,
     StepItem,
     StepItemIn,
+    parse_step_goal,
 )
 from base.host.boundary.untyped import object_of
 
@@ -21,6 +22,7 @@ from .model import EMPTY_STEPS, AgentStep, AgentSteps, merge_step_timestamps
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS host_agent_steps (
     id INTEGER PRIMARY KEY CHECK (id = 1),
+    goal TEXT NOT NULL,
     steps_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 ) STRICT
@@ -55,14 +57,20 @@ def read_agent_steps(conn: sqlite3.Connection) -> AgentSteps:
     if not _table_exists(conn):
         return EMPTY_STEPS
     row = object_of(
-        conn.execute("SELECT steps_json, updated_at FROM host_agent_steps WHERE id = 1").fetchone
+        conn.execute(
+            "SELECT goal, steps_json, updated_at FROM host_agent_steps WHERE id = 1"
+        ).fetchone
     )
     if row is None:
         return EMPTY_STEPS
     match row:
-        case (str() as steps_json, str() as updated_at):
+        case (str() as goal, str() as steps_json, str() as updated_at):
+            steps = _parse_steps(steps_json)
+            if not steps:
+                raise ValueError("Invalid persisted host_agent_steps row")
             return AgentSteps(
-                steps=_parse_steps(steps_json),
+                goal=parse_step_goal(goal),
+                steps=steps,
                 updated_at=datetime.fromisoformat(updated_at),
             )
         case _:
@@ -73,6 +81,7 @@ def write_agent_steps(
     conn: sqlite3.Connection,
     items: Sequence[StepItemIn],
     *,
+    goal: str | None = None,
     now: datetime,
     max_visible_items: int = 6,
 ) -> AgentStepsSnapshot:
@@ -82,16 +91,25 @@ def write_agent_steps(
         raise ValueError(f"steps must contain at most {MAX_AGENT_STEPS} items")
     utc_now = now.astimezone(UTC)
     _ = conn.execute(_SCHEMA)
+    if not items:
+        if goal is not None:
+            raise ValueError("clearing steps takes no goal")
+        _ = conn.execute("DELETE FROM host_agent_steps WHERE id = 1")
+        return EMPTY_STEPS.to_snapshot(max_visible_items=max_visible_items)
+    if goal is None:
+        raise ValueError("steps require a non-empty goal; pass goal with the steps")
+    normalized_goal = parse_step_goal(goal)
     previous = read_agent_steps(conn)
     merged = merge_step_timestamps(previous.steps, items, now=utc_now)
-    snapshot = AgentSteps(steps=merged, updated_at=utc_now).to_snapshot(
+    snapshot = AgentSteps(goal=normalized_goal, steps=merged, updated_at=utc_now).to_snapshot(
         max_visible_items=max_visible_items
     )
     steps_json = json.dumps([item.model_dump(mode="json") for item in snapshot.steps])
     _ = conn.execute(
-        "INSERT INTO host_agent_steps (id, steps_json, updated_at) "
-        "VALUES (1, ?, ?) "
-        "ON CONFLICT(id) DO UPDATE SET steps_json = excluded.steps_json, updated_at = excluded.updated_at",
-        (steps_json, utc_now.isoformat()),
+        "INSERT INTO host_agent_steps (id, goal, steps_json, updated_at) "
+        "VALUES (1, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET goal = excluded.goal, "
+        "steps_json = excluded.steps_json, updated_at = excluded.updated_at",
+        (normalized_goal, steps_json, utc_now.isoformat()),
     )
     return snapshot

@@ -14,7 +14,7 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.to_user.steps.model import EMPTY_STEPS
+from base.agents.to_user.steps.model import EMPTY_STEPS, AgentStep, AgentSteps
 from base.api_contracts.agent_contract import Harness
 from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentSlices
@@ -163,3 +163,28 @@ def test_letter_uses_a_utf8_budget_and_fits_the_sdk_frame() -> None:
     assert len(request.model_dump_json().encode() + b"\n") <= HOST_SDK_FRAME_LIMIT
     with pytest.raises(ValidationError, match="at most 64 KiB"):
         _ = RestartSelf(message="\u754c" * MAX_RESTART_LETTER_BYTES, config_overlay=target)
+
+
+def test_handoff_note_includes_the_steps_goal_and_items() -> None:
+    facts = HandoffFacts(
+        Harness.CLAUDE_CODE,
+        Harness.CODEX,
+        "Provider quota limit.",
+        AgentSteps(
+            goal="Ship the steps goal change",
+            steps=(
+                AgentStep(
+                    title="Waiting for review sign-off",
+                    status="in_progress",
+                    status_changed_at=_NOW,
+                ),
+            ),
+            updated_at=_NOW,
+        ),
+        (),
+        (),
+        0,
+    )
+    mechanical = handoff_notes(facts, now=_NOW, inputs=_INPUTS)[-1].text
+    assert "Ship the steps goal change" in mechanical
+    assert "[~] (in_progress) Waiting for review sign-off" in mechanical

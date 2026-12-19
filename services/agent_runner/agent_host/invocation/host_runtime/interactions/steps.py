@@ -32,13 +32,18 @@ class HostSteps:
             return read_agent_steps(conn).to_snapshot()
 
     def set(
-        self, agent: UUID, items: Sequence[StepItemIn], authorize: StepsClaimCheck
+        self,
+        agent: UUID,
+        items: Sequence[StepItemIn],
+        authorize: StepsClaimCheck,
+        *,
+        goal: str | None = None,
     ) -> AgentStepsSnapshot:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Steps require the current writable Host")
             authorize(conn)
-            return write_agent_steps(conn, items, now=self.now())
+            return write_agent_steps(conn, items, goal=goal, now=self.now())
 
 
 def apply_operator_steps(

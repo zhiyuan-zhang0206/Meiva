@@ -169,6 +169,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
                 StepItemIn(title="Audit routes", status="done"),
                 StepItemIn(title="Waiting for review sign-off", status="in_progress"),
             ],
+            goal="Audit the routes and get review sign-off",
             now=_T0,
         )
 
@@ -198,15 +199,6 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         display_to_user=True,
         input_settings=settings,
     )
-    hidden_cfg = HostHarnessConfig(
-        Harness.CLAUDE_CODE,
-        home,
-        {"HOME": str(home)},
-        Path(sys.executable),
-        home,
-        tools=tools,
-        display_to_user=False,
-    )
     adapter = HostHarnessAdapter({AGENT: visible_cfg}, writes, clock=system_clock())
 
     user_delivery = writes.accept(
@@ -226,12 +218,64 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
     assert ("# Responding to the user" in prompt_fresh.text) == with_startup_guidelines
     assert prompt_fresh.text.count(REPLY_VISIBILITY_RULE) == 1
+    assert "Audit the routes and get review sign-off" in prompt_fresh.text
     assert "Audit routes" in prompt_fresh.text
     assert "[~] (in_progress) Waiting for review sign-off" in prompt_fresh.text
     assert STEPS_COMPACT_REMINDER in prompt_fresh.text
 
+
+async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _setup_writes(home)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = write_agent_steps(
+            conn,
+            [
+                StepItemIn(title="Audit routes", status="done"),
+                StepItemIn(title="Waiting for review sign-off", status="in_progress"),
+            ],
+            goal="Audit the routes and get review sign-off",
+            now=_T0,
+        )
+    tools = HostToolLaunch(
+        home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
+    )
+    visible_cfg = HostHarnessConfig(
+        Harness.CLAUDE_CODE,
+        home,
+        {"HOME": str(home)},
+        Path(sys.executable),
+        home,
+        tools=tools,
+        meiva_home=home / "meiva-home",
+        display_to_user=True,
+    )
+    hidden_cfg = HostHarnessConfig(
+        Harness.CLAUDE_CODE,
+        home,
+        {"HOME": str(home)},
+        Path(sys.executable),
+        home,
+        tools=tools,
+        display_to_user=False,
+    )
+    adapter = HostHarnessAdapter({AGENT: visible_cfg}, writes, clock=system_clock())
+    user_delivery = writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("operator:fixture"),
+            OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
+            "chat",
+            "Please ship this",
+        )
+    )
+    user_req = HostTurnInput(
+        HostInboundFact(user_delivery.receipt, "chat", "Please ship this", None),
+        None,
+    )
     prompt_hidden = await adapter._prepare_input(user_req, hidden_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_hidden.text
+    assert "Audit the routes and get review sign-off" not in prompt_hidden.text
     assert "Audit routes" not in prompt_hidden.text
 
     peer_delivery = writes.accept(
@@ -265,6 +309,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         display_to_user=True,
     )
     prompt_disabled = await adapter._prepare_input(user_req, disabled_cfg, fresh_session=True)
+    assert "Audit the routes and get review sign-off" not in prompt_disabled.text
     assert "Audit routes" not in prompt_disabled.text
     assert STEPS_COMPACT_REMINDER not in prompt_disabled.text
 

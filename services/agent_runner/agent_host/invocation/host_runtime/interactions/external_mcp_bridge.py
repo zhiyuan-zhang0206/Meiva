@@ -26,7 +26,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryRow
 from base.api_contracts.ask import parse_ask_items
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.api_contracts.user_delivery import parse_steps_items
+from base.api_contracts.user_delivery import parse_set_steps
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules import HostScheduleEngine
@@ -353,14 +353,17 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         agent_uuid: str,
         steps: Sequence[Mapping[str, object]],
         *,
+        goal: str | None = None,
         client: ClientScope | None = None,
     ) -> dict[str, object]:
         agent = UUID(agent_uuid)
+        request = parse_set_steps(goal, list(steps))
         snapshot = await asyncio.to_thread(
             HostSteps(self.writes, self.clock).set,
             agent,
-            parse_steps_items(list(steps)),
+            request.steps,
             _claim_client(client),
+            goal=request.goal,
         )
         self._notify_watch(agent_uuid)
         return {

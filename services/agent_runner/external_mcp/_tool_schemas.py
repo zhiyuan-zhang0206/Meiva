@@ -3,7 +3,12 @@ from __future__ import annotations
 from typing import Final, get_args
 
 from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
-from base.api_contracts.user_delivery import MAX_AGENT_STEPS, MAX_STEP_TITLE_CHARS, StepStatus
+from base.api_contracts.user_delivery import (
+    MAX_AGENT_STEPS,
+    MAX_STEP_GOAL_CHARS,
+    MAX_STEP_TITLE_CHARS,
+    StepStatus,
+)
 
 IDENTITY_INSTRUCTIONS: Final[str] = (
     "Each conversation is its own Meiva agent. If you already have its UUID, reuse it. "
@@ -317,15 +322,26 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "set_steps",
         "description": (
-            "Replace (or clear with []) the calling external agent's pinned user-facing progress "
-            "checklist shown above the Meiva UI composer. Each item has title, status "
-            "('pending', 'in_progress', 'done', 'skipped'). Describe waits in the title. "
-            "Update at stage transitions, replans, completion, or external waits."
+            "Replace (or clear with []) the calling external agent's pinned user-facing steps "
+            "checklist shown above the Meiva UI composer. Pass a concise goal sentence stating "
+            "what the steps accomplish whenever steps is non-empty; clearing with [] takes no "
+            "goal. Each item has title and status ('pending', 'in_progress', 'done', 'skipped'). "
+            "Describe waits in the title. Update at stage transitions, replans, completion, or "
+            "external waits."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "caller": _CALLER_SCHEMA,
+                "goal": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": MAX_STEP_GOAL_CHARS,
+                    "description": (
+                        "Concise natural-language sentence stating what these steps accomplish. "
+                        "Required when steps is non-empty; omit when clearing with []."
+                    ),
+                },
                 "steps": {
                     "type": "array",
                     "maxItems": MAX_AGENT_STEPS,
@@ -348,6 +364,16 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 },
             },
             "required": ["caller", "steps"],
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {"steps": {"minItems": 1}},
+                        "required": ["steps"],
+                    },
+                    "then": {"required": ["goal"]},
+                    "else": {"not": {"required": ["goal"]}},
+                }
+            ],
             "additionalProperties": False,
         },
     },

@@ -413,6 +413,7 @@ function renderStepsHome(pending: boolean) {
       ? [{ id: 1, source: "user", sender: "user", content: "queued while working", images: null }]
       : [],
     steps: {
+      goal: "Build and verify the UI",
       steps: [
         { title: "Build UI", status: "done", status_changed_at: "2026-12-15T09:00:00Z" },
         { title: "Verify tests", status: "in_progress", status_changed_at: "2026-12-15T09:01:00Z" },

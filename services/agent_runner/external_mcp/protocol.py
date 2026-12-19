@@ -101,6 +101,7 @@ class ClusterMcpBackend(Protocol):
         agent_uuid: str,
         steps: Sequence[Mapping[str, object]],
         *,
+        goal: str | None = None,
         client: ClientScope | None = None,
     ) -> dict[str, object]: ...
 
@@ -485,9 +486,8 @@ class McpService:
                 "questions": await self.backend.list_open_questions(caller_uuid, client=client),
             }
         if name == "set_steps":
-            return await self.backend.set_steps(
-                caller_uuid, validate_set_steps(args), client=client
-            )
+            goal, steps = validate_set_steps(args)
+            return await self.backend.set_steps(caller_uuid, steps, goal=goal, client=client)
         raise ValueError(f"Unknown tool: {name}")
 
     async def _dispatch_agent_tool(

@@ -24,6 +24,7 @@ class AgentStep:
 
 @dataclass(frozen=True, slots=True)
 class AgentSteps:
+    goal: str | None
     steps: tuple[AgentStep, ...]
     updated_at: datetime | None
 
@@ -37,13 +38,14 @@ class AgentSteps:
 
     def to_snapshot(self, *, max_visible_items: int = 6) -> AgentStepsSnapshot:
         return AgentStepsSnapshot(
+            goal=self.goal,
             steps=[step.to_item() for step in self.steps],
             updated_at=self.updated_at,
             max_visible_items=max_visible_items,
         )
 
 
-EMPTY_STEPS = AgentSteps(steps=(), updated_at=None)
+EMPTY_STEPS = AgentSteps(goal=None, steps=(), updated_at=None)
 
 
 def merge_step_timestamps(

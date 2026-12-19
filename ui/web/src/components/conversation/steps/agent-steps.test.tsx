@@ -1,12 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AgentStepsSnapshot, StepItem } from "@/lib/contracts/types";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { AgentStepsCard } from "./agent-steps";
 
-const messages = { toUser: { stepsLabel: "Progress steps" } };
+const GOAL = "Inspect the change and verify it";
 
 function makeStep(index: number, status: StepItem["status"] = "pending", title = `Step ${index}`): StepItem {
   return {
@@ -17,11 +16,7 @@ function makeStep(index: number, status: StepItem["status"] = "pending", title =
 }
 
 function renderCard(snapshot: AgentStepsSnapshot | undefined) {
-  return render(
-    <NextIntlClientProvider locale="en" messages={messages}>
-      <AgentStepsCard snapshot={snapshot} maxWidthCss="768px" />
-    </NextIntlClientProvider>,
-  );
+  return render(<AgentStepsCard snapshot={snapshot} maxWidthCss="768px" />);
 }
 
 describe("AgentStepsCard", () => {
@@ -29,15 +24,14 @@ describe("AgentStepsCard", () => {
     const { container, rerender } = renderCard(undefined);
     expect(container.firstChild).toBeNull();
     rerender(
-      <NextIntlClientProvider locale="en" messages={messages}>
-        <AgentStepsCard snapshot={{ steps: [], updated_at: null, max_visible_items: 6 }} />
-      </NextIntlClientProvider>,
+      <AgentStepsCard snapshot={{ goal: null, steps: [], updated_at: null, max_visible_items: 6 }} />,
     );
     expect(container.firstChild).toBeNull();
   });
 
   it("shows a waiting title with the neutral active styling and no scrolling", () => {
     renderCard({
+      goal: GOAL,
       steps: [
         makeStep(1, "done"),
         makeStep(2, "in_progress", "Waiting for CI to finish"),
@@ -62,6 +56,7 @@ describe("AgentStepsCard", () => {
 
   it("enables internal scrolling when steps exceed max_visible_items", async () => {
     renderCard({
+      goal: GOAL,
       steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1, i === 6 ? "in_progress" : "done")),
       updated_at: "2026-12-15T09:05:00Z",
       max_visible_items: 6,
@@ -87,12 +82,12 @@ describe("AgentStepsCard", () => {
   });
 
   it("puts the collapse toggle in a full-width header above the list, visible while collapsed", () => {
-    renderCard({ steps: [makeStep(1, "in_progress")], updated_at: null, max_visible_items: 6 });
+    renderCard({ goal: GOAL, steps: [makeStep(1, "in_progress")], updated_at: null, max_visible_items: 6 });
     const toggle = screen.getByTestId("agent-steps-toggle");
     const list = screen.getByTestId("agent-steps-list");
     expect(Boolean(toggle.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
     expect(toggle.className).toContain("w-full");
-    expect(toggle.textContent).toBe("Progress steps");
+    expect(toggle.textContent).toBe(GOAL);
 
     fireEvent.click(toggle);
     expect(screen.getByTestId("agent-steps").contains(toggle)).toBe(true);
@@ -102,12 +97,12 @@ describe("AgentStepsCard", () => {
 
   it("scrolls inside the shared ScrollArea with no scrollbar styling of its own", () => {
     render(
-      <NextIntlClientProvider locale="en" messages={messages}>
+      <>
         <ScrollArea data-testid="reference" viewportClassName="max-h-24"><div style={{ height: 500 }} /></ScrollArea>
         <AgentStepsCard
-          snapshot={{ steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1)), updated_at: null, max_visible_items: 6 }}
+          snapshot={{ goal: GOAL, steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1)), updated_at: null, max_visible_items: 6 }}
         />
-      </NextIntlClientProvider>,
+      </>,
     );
     const stepsArea = screen.getByTestId("agent-steps-viewport").closest<HTMLElement>('[data-slot="scroll-area"]')!;
     const reference = screen.getByTestId("reference");
@@ -126,6 +121,7 @@ describe("AgentStepsCard", () => {
 
   it("shows no tooltips: no title attribute, SVG title or tooltip element anywhere in the card, hover included", () => {
     renderCard({
+      goal: GOAL,
       steps: [
         makeStep(1, "done"), makeStep(2, "done"), makeStep(3, "in_progress", "Waiting for CI to finish"),
         makeStep(4, "pending"), makeStep(5, "skipped"), makeStep(6), makeStep(7),
@@ -149,13 +145,13 @@ describe("AgentStepsCard", () => {
     }
     noTooltips();
     // The toggle stays named for assistive tech without a tooltip.
-    expect(toggle.getAttribute("aria-label")).toBe("Progress steps");
+    expect(toggle.getAttribute("aria-label")).toBe(GOAL);
   });
 
   it("can collapse and reopen without losing updates received while collapsed", () => {
-    const snapshot = { steps: [makeStep(1)], updated_at: null, max_visible_items: 6 };
+    const snapshot = { goal: GOAL, steps: [makeStep(1)], updated_at: null, max_visible_items: 6 };
     const { rerender } = renderCard(snapshot);
-    const toggle = screen.getByRole("button", { name: "Progress steps" });
+    const toggle = screen.getByRole("button", { name: GOAL });
     const panel = document.getElementById(toggle.getAttribute("aria-controls")!);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
@@ -163,9 +159,7 @@ describe("AgentStepsCard", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(panel?.hidden).toBe(true);
     rerender(
-      <NextIntlClientProvider locale="en" messages={messages}>
-        <AgentStepsCard snapshot={{ ...snapshot, steps: [makeStep(1, "done"), makeStep(2)] }} />
-      </NextIntlClientProvider>,
+      <AgentStepsCard snapshot={{ ...snapshot, steps: [makeStep(1, "done"), makeStep(2)] }} />,
     );
     expect(screen.queryByRole("list")).toBeNull();
 
@@ -178,6 +172,7 @@ describe("AgentStepsCard", () => {
 
   it("draws the working ring on the in-progress row inside the scrollable viewport", () => {
     renderCard({
+      goal: GOAL,
       steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1, i === 6 ? "in_progress" : "done")),
       updated_at: "2026-12-15T09:05:00Z",
       max_visible_items: 6,

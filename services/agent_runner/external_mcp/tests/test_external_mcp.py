@@ -8,6 +8,7 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
+import jsonschema
 import pytest
 from pydantic import TypeAdapter
 
@@ -155,6 +156,18 @@ def _assert_caller_name_schema(tools: dict[str, dict[str, object]]) -> None:
     assert "register_agent" in str(caller["caller"])
 
 
+def _assert_set_steps_schema(tools: dict[str, dict[str, object]]) -> None:
+    schema = OBJ.validate_python(tools["set_steps"]["inputSchema"])
+    caller = "0190a000-0000-7000-8000-000000000305"
+    step = {"title": "Inspect", "status": "in_progress"}
+    jsonschema.validate({"caller": caller, "goal": "Ship it", "steps": [step]}, schema)
+    jsonschema.validate({"caller": caller, "steps": []}, schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"caller": caller, "steps": [step]}, schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"caller": caller, "goal": "Ship it", "steps": []}, schema)
+
+
 async def test_mcp_tools_list_and_spawn_unit() -> None:
     app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
@@ -176,6 +189,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
         assert "report_runtime_state" not in by_name
         await _assert_tools_catalog_and_removed_tools(client, session_hdrs, by_name)
         _assert_caller_name_schema(by_name)
+        _assert_set_steps_schema(by_name)
 
         removed = await call_tool(client, 3, "post_reply", {"content": "nope"}, session_hdrs)
         assert removed["isError"] is True

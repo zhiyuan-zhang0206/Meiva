@@ -651,6 +651,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
 
 it("parses live agent steps snapshots and degrades gracefully on 404 and 405", async () => {
   const snapshot = {
+    goal: "Inspect the change and wait for the CI check",
     steps: [
       { title: "Inspect", status: "done", status_changed_at: "2026-12-15T08:00:00Z" },
       { title: "Waiting for the CI check", status: "in_progress", status_changed_at: "2026-12-15T08:01:00+00:00" },
@@ -664,7 +665,7 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
     if (path === `${base}/steps`) {
       if (mode === 404 || mode === 405 || mode === 500) return Promise.resolve(new Response(null, { status: mode }));
-      if (mode === "bad") return Promise.resolve(Response.json({ steps: [{ title: "x", status: "bogus" }], updated_at: null, max_visible_items: 6 }));
+      if (mode === "bad") return Promise.resolve(Response.json({ goal: "x", steps: [{ title: "x", status: "bogus", status_changed_at: "2026-12-15T08:00:00Z" }], updated_at: null, max_visible_items: 6 }));
       return Promise.resolve(Response.json(snapshot));
     }
     return Promise.resolve(new Response(null, { status: 404 }));
@@ -686,9 +687,11 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
   mode = "bad";
   await expect(client.steps(row, signalled)).rejects.toThrow("Invalid agent steps snapshot");
 
-  expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 6 })).toBe(true);
-  expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 0 })).toBe(false);
-  expect(isAgentStepsSnapshot({ steps: [{ title: "Step", status: "pending", status_changed_at: "not-a-date" }], updated_at: null, max_visible_items: 6 })).toBe(false);
+  expect(isAgentStepsSnapshot({ goal: null, steps: [], updated_at: null, max_visible_items: 6 })).toBe(true);
+  expect(isAgentStepsSnapshot({ goal: null, steps: [], updated_at: null, max_visible_items: 0 })).toBe(false);
+  expect(isAgentStepsSnapshot({ goal: "Step", steps: [{ title: "Step", status: "pending", status_changed_at: "not-a-date" }], updated_at: null, max_visible_items: 6 })).toBe(false);
+  expect(isAgentStepsSnapshot({ goal: null, steps: snapshot.steps, updated_at: null, max_visible_items: 6 })).toBe(false);
+  expect(isAgentStepsSnapshot({ goal: "Goal", steps: [], updated_at: null, max_visible_items: 6 })).toBe(false);
   expect(isAgentStepsSnapshot({
     ...snapshot,
     steps: [{ title: "Step", status: "blocked", status_changed_at: "2026-12-15T08:00:00Z" }],

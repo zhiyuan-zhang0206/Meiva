@@ -136,6 +136,7 @@ def _build_remote_host_relay(
                 StepItemIn(title="Collect metrics", status="done"),
                 StepItemIn(title="Waiting for operator approval to deploy", status="in_progress"),
             ],
+            goal="Collect metrics and deploy after approval",
             now=_NOW,
         )
         _ = upsert_usage_rows(
@@ -397,6 +398,7 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
         r_steps = await http.get(f"/api/agents/{_RELAY_AGENT}/steps")
         assert r_steps.status_code == 200
         snap = AgentStepsSnapshot.model_validate_json(r_steps.content)
+        assert snap.goal == "Collect metrics and deploy after approval"
         assert [step.title for step in snap.steps] == [
             "Collect metrics",
             "Waiting for operator approval to deploy",
@@ -551,7 +553,9 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
     assert [question["id"] for question in open_questions] == [1]
     status, raw, _ = await handlers["POST", "/host-local/steps"](body)
     assert status == 200
-    assert AgentStepsSnapshot.model_validate_json(raw).steps[0].title == "Collect metrics"
+    snapshot = AgentStepsSnapshot.model_validate_json(raw)
+    assert snapshot.goal == "Collect metrics and deploy after approval"
+    assert snapshot.steps[0].title == "Collect metrics"
     key = "node-send-v2:00000000-0000-4000-8000-00000000f01f"
     answer = {"expected_ids": [1], "results": [{"id": 1, "skip": True}]}
     submission = canonical_json(

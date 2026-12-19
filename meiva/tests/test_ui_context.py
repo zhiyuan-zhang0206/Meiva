@@ -93,17 +93,23 @@ def test_ui_ask_retry_reuses_the_runtime_operation_key_and_close_reaches_the_hos
 @pytest.mark.usefixtures("restore_context")
 async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_sdk() -> None:
     with pytest.raises(ValidationError, match="'pending', 'in_progress', 'done' or 'skipped'"):
-        _ = ui.set_steps([{"title": "Wait CI", "status": "blocked"}])
+        _ = ui.set_steps([{"title": "Wait CI", "status": "blocked"}], goal="Wait for CI")
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
-        _ = ui.set_steps([{"title": "Run tests", "status": "done", "blocked_reason": "no"}])
+        _ = ui.set_steps(
+            [{"title": "Run tests", "status": "done", "blocked_reason": "no"}],
+            goal="Run tests",
+        )
     with pytest.raises(ValueError, match="at most 30"):
-        _ = ui.set_steps([{"title": f"Step {i}", "status": "pending"} for i in range(31)])
+        _ = ui.set_steps(
+            [{"title": f"Step {i}", "status": "pending"} for i in range(31)],
+            goal="Run all steps",
+        )
     with pytest.raises(TypeError, match="list of dicts"):
-        _ = ui.set_steps(cast(list[dict[str, object]], cast(object, "not-a-list")))
+        _ = ui.set_steps(cast(list[dict[str, object]], cast(object, "not-a-list")), goal="Goal")
 
     if HOST_SDK_SOCKET_ENV not in os.environ:
         with pytest.raises(RuntimeError, match="node host SDK socket"):
-            _ = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])
+            _ = ui.set_steps([{"title": "Phase 1", "status": "in_progress"}], goal="Ship phase 1")
     else:
         missing_env = {k: v for k, v in os.environ.items() if k != HOST_SDK_SOCKET_ENV}
         proc_missing = await asyncio.create_subprocess_exec(
@@ -133,6 +139,7 @@ async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_s
                 reply = {
                     "result": "steps_updated",
                     "snapshot": {
+                        "goal": "Ship phase 1",
                         "steps": [
                             {
                                 "title": "Phase 1",
@@ -172,6 +179,7 @@ async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_s
     assert received == [
         {
             "action": "set_steps",
+            "goal": "Ship phase 1",
             "operation_key": None,
             "steps": [{"title": "Phase 1", "status": "in_progress"}],
         }
@@ -180,5 +188,22 @@ async def test_ui_set_steps_validates_requires_host_socket_and_routes_via_host_s
     assert len(TypeAdapter(list[dict[str, object]]).validate_python(snapshot["steps"])) == 1
 
 
+def test_ui_set_steps_requires_a_coherent_goal() -> None:
+    phase: list[dict[str, object]] = [{"title": "Phase 1", "status": "in_progress"}]
+    with pytest.raises(ValueError, match="pass goal with the steps"):
+        _ = ui.set_steps(phase)
+    with pytest.raises(ValueError, match="pass goal with the steps"):
+        _ = ui.set_steps(phase, goal="   ")
+    with pytest.raises(ValueError, match="at most 200"):
+        _ = ui.set_steps(phase, goal="g" * 201)
+    for goal in ("", "   ", "Nothing to do"):
+        with pytest.raises(ValueError, match="clearing steps takes no goal"):
+            _ = ui.set_steps([], goal=goal)
+
+
 if __name__ == "__main__":
-    _ = sys.stdout.write(json.dumps(ui.set_steps([{"title": "Phase 1", "status": "in_progress"}])))
+    _ = sys.stdout.write(
+        json.dumps(
+            ui.set_steps([{"title": "Phase 1", "status": "in_progress"}], goal="Ship phase 1")
+        )
+    )
