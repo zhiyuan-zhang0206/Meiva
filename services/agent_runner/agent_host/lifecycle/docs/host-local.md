@@ -63,8 +63,9 @@ allowlist in `base/host/credentials.py`; the host reads it once at boot and
 refuses an unknown name, a missing named file, a symlink, or a wrong mode or
 owner. Names and values are never logged. The host hands each child process only
 the credential names it needs, in the child's launch spec: the harness CLI and
-MH exec/SDK child environments get `CLAUDE_CODE_OAUTH_TOKEN` and the web-search
-keys (`BRAVE_API_KEY`, `JINA_API_KEY`, `DEEPSEEK_API_KEY`) from this file,
+MH exec/SDK child environments get the web-search keys (`BRAVE_API_KEY`,
+`JINA_API_KEY`, `DEEPSEEK_API_KEY`) from this file, and the external CLIs use
+their own default login and config home,
 Native `ProviderKeys` and semantic-memory locators are built from it, and the
 `embeddinggemma` and `memory-indexer` sidecars read it themselves through
 `--credentials-file` and `--require-api-key`; `host_deploy` renders both into
@@ -257,14 +258,13 @@ evidence before resuming.
 
 Start from the selected checkout and pass the node home explicitly.
 
-Claude Code uses the login in its configured provider home, or the Claude
-subscription token `CLAUDE_CODE_OAUTH_TOKEN` in the host credentials file named
-by `host.json`. The host keeps the token in the harness CLI environment allowlist
-for the Claude session launcher; the host LaunchAgent plist no longer carries the
-token (`host preflight` strips it). The SDK's version probe, other providers, and
-scheduled processes inherit no model credential; the harness/SDK child
-allowlist carries only the credential names they need. Supply the subscription
-token in the host credentials file.
+Claude Code, Codex and Antigravity use the user's own default CLI login and
+config home (`$HOME/.claude`, `$HOME/.codex`, `$HOME/.gemini`); Meiva supplies no
+provider token, API key or config-dir override. The host LaunchAgent plist does
+not carry the retired Claude subscription-token entry (`host preflight` strips
+an installed copy). The SDK's version probe, other providers, and scheduled
+processes inherit no model credential; the harness/SDK child allowlist carries
+only the credential names they need.
 
 An external Agent validates its executable, workspace and provider home at its
 own startup. If validation fails, the host logs the Agent ID and the original

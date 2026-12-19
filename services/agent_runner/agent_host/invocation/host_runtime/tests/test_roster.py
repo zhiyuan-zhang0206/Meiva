@@ -127,7 +127,7 @@ def test_build_schedule_environment_injects_node_machine_name(tmp_path: Path) ->
     }
 
 
-def test_build_harness_environment_takes_the_claude_token_only_from_host_credentials(
+def test_build_harness_environment_carries_web_keys_and_no_cli_credential(
     tmp_path: Path,
 ) -> None:
     from base.host.credentials import HostCredentials
@@ -144,21 +144,27 @@ def test_build_harness_environment_takes_the_claude_token_only_from_host_credent
     environment = build_harness_environment(
         tmp_path / "user",
         launch,
-        HostCredentials({"CLAUDE_CODE_OAUTH_TOKEN": "file-token"}),
+        HostCredentials(
+            {
+                "CLAUDE_CODE_OAUTH_TOKEN": "file-token",
+                "OPENAI_API_KEY": "file-key",
+                "BRAVE_API_KEY": "brave-fixture",
+            }
+        ),
     )
     assert environment == {
         "PATH": "/usr/bin",
         "HTTPS_PROXY": "https://proxy.example:8443",
         "HOME": str(tmp_path / "user"),
-        "CLAUDE_CODE_OAUTH_TOKEN": "file-token",
+        "BRAVE_API_KEY": "brave-fixture",
     }
-    without_token = build_harness_environment(
+    without_credentials = build_harness_environment(
         tmp_path / "user",
         launch,
         HostCredentials({"OPENAI_API_KEY": "file-key"}),
     )
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in without_token
-    assert "OPENAI_API_KEY" not in without_token
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in without_credentials
+    assert "OPENAI_API_KEY" not in without_credentials
 
 
 def test_build_harness_environment_delivers_web_keys_only_from_host_credentials(

@@ -31,11 +31,15 @@ The store has to belong to the CLI: Antigravity's IDE writes
 `antigravity-cli/antigravity-oauth-token`, and an IDE-only machine answers
 `authentication required` — so only the CLI's file is read.
 
+All three CLIs use the user's own default login and config home: the probe and a
+session read `$HOME/.claude`, `$HOME/.codex` and `$HOME/.gemini` directly. Meiva
+supplies no subscription token, API key, config-dir override, or copied login.
+
 The probe asks the CLI, then reads the store. It runs `claude auth status --json`,
 `codex login status` or `agy models` — the one that belongs to that
 harness — through the environment a session would be handed (preserving caller
-`PATH`, `HOME`, and CLI auth/config directory variables alongside the install
-directories, plus the harness's own subscription token — see below) and under a
+`PATH`, `HOME`, and the XDG/DBus environment alongside the install
+directories, with credentials stripped) and under a
 bounded timeout, falling back to the stored credential
 only when the CLI cannot answer: a timeout, a binary that will not run, or
 output that names no login state. The CLI is asked first because only it can read
@@ -78,22 +82,6 @@ harness that probes `unavailable` is accepted, and its first turn then fails. Th
 readers are `meiva harness status` and the onboarding `doctor`
 (`scripts/host_ops/onboarding/harness_onboarding.py`).
 
-## Claude Code subscription token
-
-`claude setup-token` issues a one-year subscription token that the CLI reads from
-`CLAUDE_CODE_OAUTH_TOKEN` and never rotates. Configured once per host in the host
-credentials file named by `host.json`; the host never reads it from `.env`. The
-host launcher hands it to Claude Code sessions in subscription mode
-(`base/lm/harness/claude/auth.py:build_env`) — so no machine depends on its own
-interactive login, which expires on its own and whose single-use refresh token
-cannot be shared between machines. Only the Claude Code launch, its probe and its
-credential checks carry it (`harness_credentials.launch_environ`); codex and agy
-sessions never see it, and a credential a CLI never reads does not make that CLI's
-probe row `unknown`. The per-token billing variables (`ANTHROPIC_API_KEY`,
-`ANTHROPIC_AUTH_TOKEN`) stay blank beside it. With the token configured, the
-`claude-auth-keepalive` schedule skips its round; without it, the round warns
-(`expires_soon`) once the interactive login is within seven days of its end.
-
 ## Resuming after a provider authentication failure
 
 The hosted runner records the credential revision that failed and the original
@@ -107,8 +95,7 @@ credential that failed never clears its own halt.
 
 A revision fingerprints every piece of evidence of which login the CLI uses:
 Codex's `auth.json`, Antigravity's CLI OAuth store, and for Claude Code the
-configured `CLAUDE_CODE_OAUTH_TOKEN` (which the CLI prefers), the tokens in
-`.credentials.json`, and the login `claude auth status --json` reports (auth
+tokens in `.credentials.json` and the login `claude auth status --json` reports (auth
 method, account, organisation, `loginExpiresAt`). The last is how a macOS login
 kept in the Keychain is seen without reading the Keychain, which could raise an
 authorization prompt: a fresh login changes `loginExpiresAt` even where

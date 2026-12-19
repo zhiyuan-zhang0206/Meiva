@@ -1,7 +1,7 @@
 # What a Codex rollout holds
 
 The rollout is the file `codex app-server` writes for a thread:
-`<codex home>/sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl`, the home being `CODEX_HOME` or `$HOME/.codex`
+`<codex home>/sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl`, the home being `$HOME/.codex`
 of the environment the session runs in. It is not a published interface; everything here was observed on codex-cli
 0.166.0 with the app-server protocol, on real threads (`gpt-5.6-luna`, low reasoning), and is what the read-time timeline
 ([the decision](../../../../../docs/decisions/agents/graph/2026-11-13-timeline-read-from-the-record.md),

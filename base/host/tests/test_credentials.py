@@ -60,7 +60,6 @@ def test_one_file_holds_name_value_lines_without_dotenv_semantics(tmp_path: Path
             "\n"
             f"OPENAI_API_KEY={_SECRET}\n"
             "ANTHROPIC_CUSTOM_HEADERS=anthropic-beta: value=kept\n"
-            f"CLAUDE_CODE_OAUTH_TOKEN=fixture-quoted-looking='{_SECRET}'\n"
         ),
     )
 
@@ -68,7 +67,7 @@ def test_one_file_holds_name_value_lines_without_dotenv_semantics(tmp_path: Path
 
     assert credentials.get("OPENAI_API_KEY") == _SECRET
     assert credentials.get("ANTHROPIC_CUSTOM_HEADERS") == "anthropic-beta: value=kept"
-    assert credentials.get("CLAUDE_CODE_OAUTH_TOKEN") == f"fixture-quoted-looking='{_SECRET}'"
+    assert credentials.get("CLAUDE_CODE_OAUTH_TOKEN") is None
     assert credentials.get("GEMINI_API_KEY") is None
     assert _SECRET not in repr(credentials)
     assert "OPENAI_API_KEY" in repr(credentials)
@@ -79,12 +78,12 @@ def test_the_allowlist_is_the_consumers_own_vocabulary() -> None:
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_CUSTOM_HEADERS",
         "ANTHROPIC_WORKSPACE_ID",
-        "CLAUDE_CODE_OAUTH_TOKEN",
         "DASHSCOPE_API_KEY",
         "GEMINI_API_KEY",
         "MEIVA_EMBEDDINGGEMMA_API_KEY",
         "OPENAI_API_KEY",
     } <= CREDENTIAL_NAMES
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in CREDENTIAL_NAMES
     assert "MEIVA_DASHSCOPE_BASE_URL" not in CREDENTIAL_NAMES
     assert "MEIVA_CLUSTER_SECRET" not in CREDENTIAL_NAMES
 
@@ -98,6 +97,12 @@ def test_an_unknown_name_fails_fast(tmp_path: Path) -> None:
     assert f"{path}:1: unknown credential name" in message
     assert "NOT_A_CREDENTIAL" not in message
     assert _SECRET not in message
+
+
+def test_the_retired_claude_subscription_token_is_not_an_allowed_name(tmp_path: Path) -> None:
+    path = _file(tmp_path, text=f"CLAUDE_CODE_OAUTH_TOKEN={_SECRET}\n")
+
+    _refusal(path, "unknown credential name")
 
 
 def test_an_unknown_name_never_echoes_the_left_side_of_the_line(tmp_path: Path) -> None:

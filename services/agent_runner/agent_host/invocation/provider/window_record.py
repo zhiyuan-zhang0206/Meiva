@@ -32,7 +32,7 @@ class WindowRecord:
         return marker[0] if marker is not None and marker[1] else None
 
     def codex_pending(self, home: Path, session: str) -> int | None:
-        path = session_file({"CODEX_HOME": str(home)}, session)
+        path = session_file(home, session)
         marker = self._latest(path, _codex_marker) if path is not None else None
         return marker[0] if marker is not None and marker[1] else None
 

@@ -38,9 +38,6 @@ from base.host.env.harness.catalog import (
     UpdateSource as UpdateSource,
 )
 from base.host.env.harness.catalog import (
-    credential_risk as credential_risk,
-)
-from base.host.env.harness.catalog import (
     install_command as install_command,
 )
 from base.host.env.harness.catalog import (
@@ -80,7 +77,6 @@ __all__ = [
     "Store",
     "UpdateSource",
     "converge_local_harness_clis",
-    "credential_risk",
     "install_command",
     "needs_cli_update",
     "parse_cli_version",

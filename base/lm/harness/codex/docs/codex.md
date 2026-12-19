@@ -44,7 +44,7 @@ directly: the uniform surface is this adapter, not a shared wire protocol.
 | `turns.py` | what a message means and what a settled turn is: `inbound`, `item`, `binding`, `error_report`, `unclaimed_text`, `TurnRecord`, `settle` |
 | `mapping.py` | pure `ThreadItem` → event translation and single-pass `tokenUsage` → `Usage`/`ContextUsage` extraction |
 | `config.py` | `CodexConfig` and the command line |
-| `auth.py` | the credential environment the child receives: which variables are removed, and the explicit opt-in that keeps them |
+| `auth.py` | the credential environment the child receives: which credential variables and config-dir override are removed |
 
 `events.py`, `process.py` and `registry.py` are the shared harness
 modules; this package does not restate them.
@@ -78,7 +78,6 @@ caller opts into it.
 | `approval_policy` | `never` | headless: no prompt to park on |
 | `approval_decision` | `accept` | only consulted when the policy produces requests |
 | `binary` / `extra_args` | `codex` / `()` | the CLI on `PATH`; tests substitute a peer |
-| `api_key_mode` | `False` | off means the child gets no credential variables; on is the explicit choice of per-token billing |
 | `startup_timeout_seconds` | 120 | `initialize`/`thread/*` are local round trips; a wedged server is a fault |
 | `cancel_settle_seconds` | 5 | reaping is milliseconds; 5s tolerates load without hiding a leak |
 | `max_buffered_events` | 256 | thread-scoped notification limit during session opening; during a turn launch this limit only makes text deltas droppable |

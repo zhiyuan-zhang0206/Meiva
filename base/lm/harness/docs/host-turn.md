@@ -7,11 +7,11 @@ transport directly with an explicit child environment. No Postgres, Redis,
 or gateway is needed for the dispatch and record read. Provider authentication
 and any tools invoked during a turn keep their own dependencies.
 
-The standalone host passes an allowlisted environment. The configured
-provider home supplies the login profile. The Claude adapter also accepts the
-explicit `CLAUDE_CODE_OAUTH_TOKEN` from the host credentials file through that
-allowlisted environment and neither provider adopts an ambient API key. The same
-allowlist carries the web-search keys (`BRAVE_API_KEY`, `JINA_API_KEY`,
+The standalone host passes an allowlisted environment. Each provider CLI runs on
+the user's default login and config home (`$HOME/.claude`, `$HOME/.codex`,
+`$HOME/.gemini`); Meiva supplies no token, API key or config-dir override, and
+neither provider adopts an ambient API key. The allowlist carries the
+web-search keys (`BRAVE_API_KEY`, `JINA_API_KEY`,
 `DEEPSEEK_API_KEY`) from the host credentials file for an SDK child's
 `meiva.web` calls; model provider keys stay out. Network proxy settings use the
 explicit environment passed to the session. Custom provider endpoints and trust
@@ -50,8 +50,8 @@ with its turn.
 
 ## Claude Code
 
-`HostHarnessConfig.provider_home` is the Claude configuration directory, separate
-from the workspace. An existing agent supplies its migrated provider session UUID
+`HostHarnessConfig.provider_home` is the Claude provider home (the default
+`$HOME/.claude`), separate from the workspace. An existing agent supplies its migrated provider session UUID
 for the first local turn. Later turns resume the last confirmed session in that
 same workspace. A fresh launch gets a deterministic provider UUID in the input
 key's namespace. Input and session UUIDs are distinct. An already existing fresh
@@ -139,8 +139,8 @@ out of this projection. A missing result leaves the last observed phase.
 
 ## Codex
 
-The host sets `CODEX_HOME` to the configured provider home and opens the real
-Codex app-server on stdio in the workspace. Every turn of an agent runs in that
+The host opens the real Codex app-server on stdio in the workspace, on the CLI's
+default `$HOME/.codex` home; it never sets `CODEX_HOME`. Every turn of an agent runs in that
 agent's one resident app-server (`HostCodexResident`), which stays open after
 the turn settles so its `unified_exec` commands and `spawnAgent` child threads
 keep running; `HostResidents` closes it by the same policy as a Claude CLI
@@ -185,7 +185,7 @@ submitting it.
 ## Antigravity
 
 The host points the normal ACP transport at the explicitly configured
-executable and an isolated provider login home. Antigravity supplies the
+executable and the user's default home. Antigravity supplies the
 conversation UUID through `session/new` or confirms loading that UUID through
 `session/load`. The host requires ACP v1 and the transport's configured minimum
 Antigravity version. It uses ordinary permission handling.

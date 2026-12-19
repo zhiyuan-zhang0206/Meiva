@@ -4,6 +4,7 @@ import sys
 import tomllib
 from contextlib import nullcontext
 from pathlib import Path
+from typing import Protocol, cast
 
 import pytest
 
@@ -14,6 +15,10 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
     open_host_codex_session,
 )
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
+
+
+class _TransportWithEnviron(Protocol):
+    _environ: dict[str, str]
 
 
 @pytest.fixture
@@ -56,6 +61,34 @@ def test_ordinary_codex_keeps_the_legacy_thread_profile(
         "stdio://",
         *search_override,
     )
+
+
+def test_codex_session_runs_on_the_default_home_and_no_credential(
+    executable: Path,
+) -> None:
+    root = executable.parent
+    session = open_host_codex_session(
+        HostHarnessConfig(
+            Harness.CODEX,
+            root,
+            {
+                "HOME": str(root),
+                "CODEX_HOME": str(root / "custom-codex"),
+                "OPENAI_API_KEY": "fixture-key",
+                "CLAUDE_CODE_OAUTH_TOKEN": "fixture-token",
+            },
+            executable,
+            root / ".codex",
+        ),
+        system_clock(),
+        live_reply=False,
+    )
+    transport = session._transport
+    child = cast(_TransportWithEnviron, transport)._environ
+    assert child["HOME"] == str(root)
+    assert "CODEX_HOME" not in child
+    assert "OPENAI_API_KEY" not in child
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in child
 
 
 @pytest.mark.parametrize("full_access", [False, True])

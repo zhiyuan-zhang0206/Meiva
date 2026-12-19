@@ -18,13 +18,12 @@ SECRET_ENV_NAMES: tuple[str, ...] = ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_A
 # with no plan quota. Removal is what keeps that key out, not an empty value: this CLI
 # asks whether the variable is *present*, and an empty string is still present (the
 # Claude CLI treats an empty value as absent, which is why that adapter blanks instead).
-# `api_key_mode` is the one explicit choice of per-token billing; only then do the
-# variables ride along.
+# Meiva supplies no API-key mode, and the CLI runs on its default config home: the
+# session always uses the CLI's own stored login.
 # meiva:link base/lm/harness/codex/docs/codex.md
-def build_env(environ: Mapping[str, str], *, api_key_mode: bool = False) -> dict[str, str]:
+def build_env(environ: Mapping[str, str]) -> dict[str, str]:
     env = dict(environ)
-    if api_key_mode:
-        return env
     for name in SECRET_ENV_NAMES:
         env.pop(name, None)
+    env.pop("CODEX_HOME", None)
     return env
