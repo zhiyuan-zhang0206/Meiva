@@ -13,9 +13,10 @@ import json
 import socket
 import sys
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -24,8 +25,44 @@ from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.host.system.hostport import Host
 from base.host.system.tests.fake_commands import DARWIN_ARM64, fake_host
+from base.paths import chrome_mcp_socket
 from services.desktop.browser import session_restore
 from services.desktop.browser.macos_readiness import StartupReadiness
+from services.desktop.browser.mcp_companion import McpCompanion
+from services.desktop.browser.mcp_daemon import parse_args as parse_mcp_args
+from services.desktop.sidecar_launch import SidecarLaunch
+
+_COMPANION_CHILD = Path(__file__).with_name("companion_child.py")
+_LAUNCH = SidecarLaunch("desk")
+
+
+def _sleeping_companion(_argv: list[str]) -> McpCompanion:
+    return McpCompanion([sys.executable, str(_COMPANION_CHILD), "sleep"])
+
+
+class _FakeCompanion:
+    def __init__(self, started: list[bool], stopped: list[bool]) -> None:
+        self.started = started
+        self.stopped = stopped
+
+    def start(self) -> None:
+        self.started.append(True)
+
+    def exit_code(self) -> int | None:
+        return None
+
+    def stop(self) -> None:
+        self.stopped.append(True)
+
+
+def _recording_companion(
+    captured: list[str], started: list[bool], stopped: list[bool]
+) -> Callable[[list[str]], McpCompanion]:
+    def factory(argv: list[str]) -> McpCompanion:
+        captured.extend(argv)
+        return cast(McpCompanion, _FakeCompanion(started, stopped))
+
+    return factory
 
 
 @contextmanager
@@ -138,8 +175,10 @@ def test_main_asserts_capable_then_execvps_chrome(tmp_path: Path, restore: bool)
             profile=tmp_path / "prof",
             logs=tmp_path,
             clock=system_clock(),
+            launch=_LAUNCH,
             readiness_sequence=[StartupReadiness(True)],
             poll_interval_s=0.01,
+            companion_factory=_sleeping_companion,
         )
     assert exc.value.code == 1
     captured_args: list[str] = json.loads(argv_out.read_text(encoding="utf-8"))
@@ -186,10 +225,12 @@ def test_the_readiness_wait_precedes_the_profile_directory(tmp_path: Path) -> No
             profile=profile,
             logs=tmp_path,
             clock=clock,
+            launch=_LAUNCH,
             readiness_sequence=[
                 StartupReadiness(False, "no GUI login session"),
                 StartupReadiness(True),
             ],
+            companion_factory=_sleeping_companion,
         )
     assert timers.profile_existed_at_each_sleep[0] is False
     assert profile.is_dir()
@@ -206,6 +247,7 @@ def test_main_propagates_capability_failure(tmp_path: Path) -> None:
             profile=tmp_path / "prof",
             logs=tmp_path,
             clock=system_clock(),
+            launch=_LAUNCH,
         )
 
 
@@ -234,6 +276,7 @@ def test_main_refuses_when_cdp_port_already_served(
             profile=tmp_path / "chrome-profile",
             logs=tmp_path,
             clock=system_clock(),
+            launch=_LAUNCH,
         )
     assert exc.value.code == 1
     assert "already served" in capsys.readouterr().err
@@ -292,7 +335,13 @@ def test_watch_chrome_exits_zero_on_sigterm_without_killing_browser(tmp_path: Pa
     child_script.chmod(0o755)
     proc = bd.spawn_chrome(str(child_script), [str(child_script)])
     try:
-        bd.watch_chrome(tmp_path, proc, timers=system_clock(), poll_interval_s=0.01)
+        bd.watch_chrome(
+            tmp_path,
+            proc,
+            timers=system_clock(),
+            poll_interval_s=0.01,
+            companion=_sleeping_companion([]),
+        )
         assert proc.poll() is None
     finally:
         proc.terminate()
@@ -311,7 +360,13 @@ def test_watch_chrome_exits_nonzero_when_browser_disappears(tmp_path: Path) -> N
     child_script.chmod(0o755)
     proc = bd.spawn_chrome(str(child_script), [str(child_script)])
     with pytest.raises(SystemExit) as exc:
-        bd.watch_chrome(tmp_path, proc, timers=system_clock(), poll_interval_s=0.01)
+        bd.watch_chrome(
+            tmp_path,
+            proc,
+            timers=system_clock(),
+            poll_interval_s=0.01,
+            companion=_sleeping_companion([]),
+        )
     assert exc.value.code == 1
 
 
@@ -320,3 +375,75 @@ def test_chrome_args_restores_the_last_session_only_on_request(tmp_path: Path) -
     assert "--restore-last-session" not in plain
     restoring = bd.chrome_args("/chrome", 9222, tmp_path / "prof", restore_last_session=True)
     assert restoring[-1] == "--restore-last-session"
+
+
+def test_fresh_launch_hosts_the_mcp_child_on_the_derived_socket(tmp_path: Path) -> None:
+    port = _closed_port()
+    fake_chrome = tmp_path / "chrome"
+    fake_chrome.write_text(
+        f"#!{sys.executable}\nimport time\ntime.sleep(0.3)\nraise SystemExit(0)\n",
+        encoding="utf-8",
+    )
+    fake_chrome.chmod(0o755)
+    captured: list[str] = []
+    started: list[bool] = []
+    stopped: list[bool] = []
+    with pytest.raises(SystemExit) as exc:
+        bd.run_browser_daemon(
+            host=_capable_host(fake_chrome),
+            cdp_port=port,
+            chrome_binary=str(fake_chrome),
+            home=tmp_path,
+            profile=tmp_path / "prof",
+            logs=tmp_path,
+            clock=system_clock(),
+            launch=_LAUNCH,
+            poll_interval_s=0.01,
+            companion_factory=_recording_companion(captured, started, stopped),
+        )
+    assert exc.value.code == 1
+    assert started == [True]
+    assert stopped == [True]
+    assert captured[1:3] == ["-m", "services.desktop.browser.mcp_daemon"]
+    parsed = parse_mcp_args(captured[3:])
+    assert parsed.socket == chrome_mcp_socket(tmp_path, port)
+    assert parsed.cdp_port == port
+    assert parsed.machine_name == "desk"
+
+
+def test_adopt_launch_hosts_the_mcp_child_on_the_derived_socket(tmp_path: Path) -> None:
+    port = _closed_port()
+    fake_chrome = tmp_path / "chrome"
+    chrome_marker = tmp_path / "chrome-ran"
+    fake_chrome.write_text(
+        f"#!{sys.executable}\n"
+        "from pathlib import Path\n"
+        f"Path({str(chrome_marker)!r}).write_text('ran', encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    fake_chrome.chmod(0o755)
+    captured: list[str] = []
+    started: list[bool] = []
+    stopped: list[bool] = []
+    with pytest.raises(SystemExit) as exc:
+        bd.run_browser_daemon(
+            host=_capable_host(fake_chrome),
+            cdp_port=port,
+            chrome_binary=str(fake_chrome),
+            home=tmp_path,
+            profile=tmp_path / "prof",
+            logs=tmp_path,
+            clock=system_clock(),
+            launch=_LAUNCH,
+            poll_interval_s=0.01,
+            probe_occupancy=lambda _port, _profile: ("adopt", 4242),
+            companion_factory=_recording_companion(captured, started, stopped),
+        )
+    assert exc.value.code == 1
+    assert started == [True]
+    assert stopped == [True]
+    assert not chrome_marker.exists()
+    parsed = parse_mcp_args(captured[3:])
+    assert parsed.socket == chrome_mcp_socket(tmp_path, port)
+    assert parsed.cdp_port == port
+    assert parsed.machine_name == "desk"

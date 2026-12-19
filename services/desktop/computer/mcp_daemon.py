@@ -619,7 +619,7 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     parser = argparse.ArgumentParser(description="Shared computer-use MCP daemon")
     _ = parser.add_argument("--home", type=Path, default=None)
     _ = parser.add_argument("--socket", type=Path, default=None)
-    add_launch_arguments(parser, required=True)
+    add_launch_arguments(parser)
     ns = vars(parser.parse_args(argv))
     return ComputerMcpArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
@@ -644,8 +644,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     env, process_home = _boot_environment(args.home)
-    launch = resolve_launch(machine_name=args.machine_name)
-    machine = MachineFacts.of(name=launch.machine_name, role=())
+    launch = resolve_launch(name=args.machine_name)
+    machine = MachineFacts.of(name=launch.name, role=())
     clock = system_clock(env)
     init_gateway_process(
         name="computer-mcp",

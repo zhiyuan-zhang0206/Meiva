@@ -42,7 +42,11 @@ from services.agent_runner.host_deploy import (
 )
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 from services.agent_runner.host_deploy.fs_ops import write_bytes_atomic
-from services.agent_runner.host_deploy.plist import derive_host_plist
+from services.agent_runner.host_deploy.plist import (
+    derive_host_plist,
+    sidecar_plist_label,
+    validate_browser_sidecar_plist,
+)
 
 __all__ = [
     "LEGACY_STAGING_MARKERS",
@@ -160,6 +164,17 @@ def run_host_preflight(
     config = read_deploy_config(resolve_host_config_path(resolved), home=resolved)
     if config.deploy is None:
         raise ValueError(f"{resolved} host.json has no deploy section")
+    browser_plist = (
+        Path(user_home)
+        / "Library"
+        / "LaunchAgents"
+        / f"{sidecar_plist_label(config.node, 'browser')}.plist"
+    )
+    if browser_plist.is_file():
+        raw_browser = read(str(browser_plist))
+        if raw_browser is None:
+            raise ValueError(f"Cannot read installed browser sidecar plist {browser_plist}")
+        validate_browser_sidecar_plist(browser_plist, raw_browser, host_name=config.node)
     plan = plan_installed_host(resolved, user_home, config.deploy, read=read)
     if plan.error is not None or plan.rendered is None:
         raise ValueError(f"host plist refused: {plan.error}")

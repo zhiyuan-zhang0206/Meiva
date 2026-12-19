@@ -667,7 +667,7 @@ def build_entry_wiring(
         process_name="browser-mcp",
         image=image,
         process_home=process_home,
-        machine=MachineFacts.of(name=launch.machine_name, role=()),
+        machine=MachineFacts.of(name=launch.name, role=()),
         browser_cdp_port=cdp_port,
         clock=system_clock(env),
         launch=launch,
@@ -691,7 +691,7 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
     _ = parser.add_argument(
         "--socket", type=Path, default=None, help="Listen on this Unix socket path"
     )
-    add_launch_arguments(parser, required=True)
+    add_launch_arguments(parser)
     ns = vars(parser.parse_args(argv))
     return BrowserMcpArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
@@ -718,7 +718,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     env, home = _boot_environment(args.home)
-    launch = resolve_launch(machine_name=args.machine_name)
+    launch = resolve_launch(name=args.machine_name)
     wiring = build_entry_wiring(
         env=env, image=image, home=home, launch=launch, cdp_port=args.cdp_port
     )

@@ -324,6 +324,6 @@ def mcp_daemon_shared_socket(home: Path) -> str:
     single source of truth for the naming convention: the daemon binds here and
     the client (meiva.mcps) connects here. Lives in base/ so the agent kernel
     can import it without going through the agent-facing `meiva.mcps`, which
-    MEIVA_SDK_DISABLE may replace with a stub. Run as an agent-runner service
-    (ops roster session "mcp-daemon"), watchdog-managed like browser-mcp."""
+    MEIVA_SDK_DISABLE may replace with a stub. Runs as an agent-runner
+    service."""
     return str(_mcp_socket_path(home, "mcp_daemon.sock", "mcp-daemon"))

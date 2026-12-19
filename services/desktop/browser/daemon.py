@@ -7,8 +7,9 @@ process become Chrome. Agents reach the browser over
 localhost CDP through the chrome-devtools-mcp plugin (`--browserUrl`).
 
 Flags (from the launchd unit): `--cdp-port` (default 9222, the fixed `browser` port),
-`--chrome-binary` (else the platform default), `--chrome-profile`, and `--mcp-socket` with the
-`--machine-name` it hands on to the in-unit `browser-mcp`.
+`--chrome-binary` (else the platform default), `--chrome-profile`, and the required launch fact
+it hands on to its in-unit `browser-mcp` child. The unit always hosts that child on the shared
+Chrome MCP socket derived from the home and CDP port.
 
 The profile lives at `$MEIVA_HOME/chrome-profile/` — dedicated and persistent,
 separate from the user's daily Chrome profile (isolated cookie jar; the user
@@ -26,7 +27,7 @@ import signal
 import subprocess
 import sys
 import urllib.error
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -39,8 +40,13 @@ from base.host.env.boot_actions import boot_process_environment
 from base.host.env.port_table import FIXED_PORTS
 from base.host.system.hostport import Host
 from base.host.system.probes import browser_incapability, resolve_chrome_binary
-from base.paths import logs_dir, meiva_home
-from services.desktop.sidecar_launch import add_launch_arguments, launch_argv
+from base.paths import chrome_mcp_socket, logs_dir, meiva_home
+from services.desktop.sidecar_launch import (
+    SidecarLaunch,
+    add_launch_arguments,
+    launch_argv,
+    resolve_launch,
+)
 
 from . import macos_readiness, session_restore
 from . import profile as browser_profile
@@ -51,6 +57,7 @@ from .profile import profile_dir as profile_dir
 
 _CDP_TIMEOUT_S = 2.0
 _WATCH_POLL_S = 0.5
+PortOccupancy = Literal["launch", "adopt", "refuse", "reap_and_launch"]
 
 
 def assert_browser_capable(*, host: Host, chrome_binary: str | None = None) -> None:
@@ -133,7 +140,7 @@ def spawn_chrome(
 # endpoint is wedged, or launch directly when the port is free.
 def plan_port_occupancy(
     *, reachable: bool, holder_pid: int | None, cdp_healthy: bool
-) -> Literal["launch", "adopt", "refuse", "reap_and_launch"]:
+) -> PortOccupancy:
     if not reachable:
         return "launch"
     if holder_pid is None:
@@ -141,6 +148,16 @@ def plan_port_occupancy(
     if cdp_healthy:
         return "adopt"
     return "reap_and_launch"
+
+
+# meiva:note
+# Observe the CDP port and decide how this launch treats it: adopt our healthy cluster Chrome,
+# refuse a foreign occupant, reap and relaunch our wedged Chrome, or launch on a free port.
+def probe_port_occupancy(cdp_port: int, profile: Path) -> tuple[PortOccupancy, int | None]:
+    reachable = cdp_reachable(cdp_port)
+    holder = our_chrome_holds_port(cdp_port, profile) if reachable else None
+    healthy = (cdp_unreachable(cdp_port).reason is None) if holder is not None else False
+    return plan_port_occupancy(reachable=reachable, holder_pid=holder, cdp_healthy=healthy), holder
 
 
 # meiva:note
@@ -164,14 +181,15 @@ def watch_step(
 # Keep the supervised unit alive while this cluster's Chrome runs. Exits 0 on SIGTERM/SIGINT
 # without signalling Chrome so `meiva stop --keep-browser`, `meiva restart --keep-browser` and
 # `meiva-root` replacements leave the browser open; exits non-zero when Chrome exits so
-# `meiva-root` respawns the unit.
+# `meiva-root` respawns the unit. The in-unit browser-mcp child runs for the same lifetime:
+# it is started with this loop, stopped before returning, and its death exits the unit non-zero.
 def watch_chrome(
     profile: Path,
     proc: subprocess.Popen[bytes] | None = None,
     *,
     timers: Timers,
+    companion: McpCompanion,
     poll_interval_s: float = _WATCH_POLL_S,
-    companion: McpCompanion | None = None,
 ) -> None:
     stopping = False
 
@@ -181,11 +199,10 @@ def watch_chrome(
 
     prev_term = signal.signal(signal.SIGTERM, _handle_stop)
     prev_int = signal.signal(signal.SIGINT, _handle_stop)
-    if companion is not None:
-        companion.start()
+    companion.start()
     try:
         while True:
-            companion_rc = companion.exit_code() if companion is not None and not stopping else None
+            companion_rc = None if stopping else companion.exit_code()
             if companion_rc is not None:
                 logger.error("meiva-browser: in-unit browser-mcp exited ({})", companion_rc)
                 sys.exit(companion_rc)
@@ -208,10 +225,16 @@ def watch_chrome(
                 return
             sys.exit(decision)
     finally:
-        if companion is not None:
-            companion.stop()
+        companion.stop()
         signal.signal(signal.SIGTERM, prev_term)
         signal.signal(signal.SIGINT, prev_int)
+
+
+# meiva:note
+# The production companion constructor; tests inject `companion_factory` to observe the child argv
+# or stand in a deterministic child.
+def _new_companion(argv: list[str]) -> McpCompanion:
+    return McpCompanion(argv)
 
 
 # meiva:note
@@ -225,37 +248,28 @@ def run_browser_daemon(
     profile: Path,
     logs: Path,
     clock: Clock,
+    launch: SidecarLaunch,
     readiness_sequence: Iterable[macos_readiness.StartupReadiness] = (),
     poll_interval_s: float = _WATCH_POLL_S,
-    mcp_socket: Path | None = None,
-    mcp_launch: Sequence[str] = (),
+    probe_occupancy: Callable[[int, Path], tuple[PortOccupancy, int | None]] = (
+        probe_port_occupancy
+    ),
+    companion_factory: Callable[[list[str]], McpCompanion] = _new_companion,
 ) -> None:
-    companion = (
-        McpCompanion(
-            companion_argv(
-                python=sys.executable,
-                home=home,
-                cdp_port=cdp_port,
-                socket=mcp_socket,
-                launch=mcp_launch,
-            )
+    companion = companion_factory(
+        companion_argv(
+            python=sys.executable,
+            home=home,
+            cdp_port=cdp_port,
+            socket=chrome_mcp_socket(home, cdp_port),
+            launch=launch_argv(launch=launch),
         )
-        if mcp_socket is not None
-        else None
     )
     # meiva:note
     # Fail loud BEFORE the log redirect so the reason is visible in the
-    # session log — this also guards healthcheck-triggered respawns, not just the first
-    # launch (the converge preflight only runs at `meiva start`).
+    # session log — this also guards launchd respawns, not just the first launch.
     assert_browser_capable(host=host, chrome_binary=chrome_binary)
-    reachable = cdp_reachable(cdp_port)
-    holder = our_chrome_holds_port(cdp_port, profile) if reachable else None
-    healthy = (cdp_unreachable(cdp_port).reason is None) if holder is not None else False
-    occupancy = plan_port_occupancy(
-        reachable=reachable,
-        holder_pid=holder,
-        cdp_healthy=healthy,
-    )
+    occupancy, holder = probe_occupancy(cdp_port, profile)
     if occupancy == "adopt":
         logger.info(
             "meiva-browser: adopting running cluster Chrome (pid {}) on CDP port {}",
@@ -296,8 +310,8 @@ def run_browser_daemon(
     # On macOS a detached process can see a display while lacking the active GUI
     # login session and Keychain context Chrome needs for encrypted profile data.
     # Wait in this supervised process instead of launching an unusable browser;
-    # the matching marker lets the healthcheck report degraded state without
-    # killing and respawning this deliberate wait.
+    # the daemon stays alive and logs DEGRADED while waiting instead of exiting
+    # into a launchd respawn loop.
     macos_readiness.wait_for_browser_startup_readiness(
         timers=clock, readiness_sequence=readiness_sequence
     )
@@ -315,12 +329,11 @@ def run_browser_daemon(
 
 @dataclass(frozen=True)
 class BrowserDaemonArgs:
+    launch: SidecarLaunch
     home: Path | None = None
     cdp_port: int | None = None
     chrome_profile: Path | None = None
     chrome_binary: str | None = None
-    mcp_socket: Path | None = None
-    machine_name: str | None = None
 
 
 def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
@@ -333,21 +346,20 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
     _ = parser.add_argument(
         "--chrome-binary", type=str, default=None, help="Override Chrome binary"
     )
-    _ = parser.add_argument(
-        "--mcp-socket",
-        type=Path,
-        default=None,
-        help="Also host the Chrome MCP Unix socket service at this path inside this unit",
-    )
-    add_launch_arguments(parser, required=False)
+    add_launch_arguments(parser)
     ns = vars(parser.parse_args(argv))
+    try:
+        launch = resolve_launch(
+            name=ns["machine_name"] if isinstance(ns["machine_name"], str) else ""
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
     return BrowserDaemonArgs(
+        launch=launch,
         home=ns["home"] if isinstance(ns["home"], Path) else None,
         cdp_port=ns["cdp_port"] if isinstance(ns["cdp_port"], int) else None,
         chrome_profile=ns["chrome_profile"] if isinstance(ns["chrome_profile"], Path) else None,
         chrome_binary=ns["chrome_binary"] if isinstance(ns["chrome_binary"], str) else None,
-        mcp_socket=ns["mcp_socket"] if isinstance(ns["mcp_socket"], Path) else None,
-        machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else None,
     )
 
 
@@ -373,8 +385,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         profile=profile,
         logs=logs_dir(home=home),
         clock=system_clock(env),
-        mcp_socket=args.mcp_socket.expanduser().resolve() if args.mcp_socket is not None else None,
-        mcp_launch=launch_argv(machine_name=args.machine_name),
+        launch=args.launch,
     )
 
 

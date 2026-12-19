@@ -110,3 +110,72 @@ def test_host_preflight_reads_the_roster_without_loading_agent_settings(tmp_path
     _ = config.write_text(invalid_port, encoding="utf-8")
     with pytest.raises(ValueError, match="port"):
         _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
+
+
+def test_host_preflight_refuses_browser_plist_without_machine_name(tmp_path: Path) -> None:
+    home = (tmp_path / "host").resolve()
+    user_home = tmp_path / "user"
+    agents = user_home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    home.mkdir()
+    config = home / "host.json"
+    _ = config.write_text(
+        json.dumps(
+            {
+                "node": "mini",
+                "cluster": "c",
+                "agents": [],
+                "port": 8280,
+                "local_token_file": str(home / "local-token"),
+                "deploy": _deploy().model_dump(mode="json"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    _ = (agents / f"{_HOST}.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "Label": _HOST,
+                "ProgramArguments": [
+                    "/opt/toolchain/bin/interpreter",
+                    str(home / "bin" / "node_entry.py"),
+                    "--home",
+                    str(home),
+                    "--config",
+                    str(config),
+                ],
+            }
+        )
+    )
+    browser_plist = agents / "io.meiva.host.mini.sidecar.browser.plist"
+    _ = browser_plist.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": browser_plist.stem,
+                "ProgramArguments": [
+                    "/usr/bin/browser-unit",
+                ],
+            }
+        )
+    )
+    out = tmp_path / "staged.plist"
+    with pytest.raises(ValueError) as exc:
+        _ = run_host_preflight(home, out, user_home=user_home)
+    assert str(browser_plist) in str(exc.value)
+    assert "--machine-name" in str(exc.value)
+    assert not out.exists()
+
+    _ = browser_plist.write_bytes(
+        plistlib.dumps(
+            {
+                "Label": browser_plist.stem,
+                "ProgramArguments": [
+                    "/usr/bin/browser-unit",
+                    "--machine-name",
+                    "mini",
+                ],
+            }
+        )
+    )
+    _ = run_host_preflight(home, out, user_home=user_home)
+    assert out.is_file()

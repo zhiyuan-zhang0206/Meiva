@@ -177,7 +177,7 @@ def _raise_for_traceback(exc: BaseException) -> NoReturn:
 
 def test_probe_always_returns_a_verdict(caplog: pytest.LogCaptureFixture) -> None:
     """The probe contract: an unforeseen failure is reported down with a logged
-    traceback, never raised at the watchdog and never called alive."""
+    traceback, never raised at a caller and never called alive."""
     with caplog.at_level(logging.ERROR, logger="services.desktop.browser.probe"):
         try:
             _raise_for_traceback(RuntimeError("nobody predicted this"))
@@ -332,8 +332,8 @@ def test_cdp_200_with_valid_version_body_is_reachable() -> None:
 
 def test_fake_alive_verdict_is_down_even_when_our_chrome_listens() -> None:
     """2026-09-09 main-mini: our orphaned Chrome still LISTENs on the port and
-    answers 200 with an empty body. The probe must read DOWN (so the
-    healthcheck's sweep + rebuild runs), never ALIVE."""
+    answers 200 with an empty body. The probe must read DOWN so the daemon's
+    launch path can reap and relaunch it, never ALIVE."""
     answer = probe_mod.parse_cdp_version_body(probe_mod.cdp_url(9222), 200, b"")
     verdict = probe_mod.decide_browser_probe(
         9222,
@@ -424,8 +424,8 @@ def test_unanswered_cdp_stays_the_plain_respawnable_down() -> None:
 
 
 def test_cdp_url_is_the_one_definition() -> None:
-    """The daemon's port guard, the healthcheck and this probe all dial the same
-    endpoint; a second spelling is how they would drift apart."""
+    """The daemon's port guard and this probe dial the same endpoint; a second
+    spelling is how they would drift apart."""
     import services.desktop.browser.daemon as daemon_mod
 
     assert probe_mod.cdp_url(9222) == "http://127.0.0.1:9222/json/version"

@@ -3,7 +3,7 @@
 Every other Meiva service answers a `/healthz` carrying `name`/`home`/`pid`, and
 `base.daemon.health.probe_daemon` refuses to call a 200 healthy until those
 identify this unit's own daemon. That check exists because a pytest-leaked
-restarter on prod's default port kept a healthcheck green for 98 minutes while
+restarter on prod's default port kept a health probe green for 98 minutes while
 the real restarter was dead.
 
 The browser had no equivalent. It is probed by dialling Chrome's DevTools
@@ -27,10 +27,10 @@ keeps the port answered while its DevTools endpoint is wedged serves a 200 with
 an empty or invalid body (the main-mini swap-pressure outage: ~8 minutes
 of CDP silence from exactly that shape), and reads as DOWN. That verdict is
 chosen by identity, not by the body: an unusable answer still proves the port has
-an occupant, so our own wedged endpoint heals through the sweep + rebuild (DOWN),
-while an occupant that is not this cluster's Chrome is terminal (PORT_TAKEN)
-instead of churning a respawn every round — the same line the valid-payload path
-draws.
+an occupant, so our own wedged endpoint is reported DOWN for the daemon's launch
+path to reap and relaunch, while an occupant that is not this cluster's Chrome
+is terminal (PORT_TAKEN) instead of churning a launchd respawn loop — the same
+line the valid-payload path draws.
 
 ## Identity comes from the profile, and the port ties it to the answer
 
@@ -68,12 +68,15 @@ walk so the gain never becomes a dependency.
 
 Only what runs on THIS machine. `find_cluster_chrome` walks this host's process
 table, so the probe is machine-local by construction — which is the right scope
-(`meiva status`, the health probe and the watchdog all run beside the browser they
+(`meiva status` and the browser daemon's launch path run beside the browser they
 are asking about) but means a remote caller cannot use it.
 
 Nothing here supervises. A Chrome that is ours and holds the port can still have
 left the `meiva-browser` session on a `SingletonLock` handoff; identity and
-supervision are two questions and `services/supervision/healthchecks/browser.py` asks both.
+supervision are two questions. The `browser` launchd unit owns the lifecycle: its
+launch path adopts a healthy Chrome, reaps one of ours whose endpoint is wedged,
+or refuses a foreign occupant, and launchd (or host_deploy on a release reload)
+restarts the unit when the daemon exits non-zero.
 """
 
 from __future__ import annotations
@@ -103,7 +106,7 @@ _log = logging.getLogger("services.desktop.browser.probe")
 
 # meiva:note
 # CDP is a loopback JSON dump; anything slower is a wedged browser, which is
-# "dead" for watchdog purposes. Matches the healthcheck timeout it replaces.
+# "down" for probe purposes.
 _CDP_TIMEOUT_S = 3.0
 
 # meiva:note
@@ -118,8 +121,7 @@ _UNREADABLE = (psutil.NoSuchProcess, psutil.AccessDenied, OSError, SystemError)
 
 def cdp_url(port: int) -> str:
     """The CDP version endpoint for `port` — the one HTTP surface Chrome serves
-    without a websocket. Single source for the daemon's port guard, the
-    healthcheck and this probe."""
+    without a websocket. Single source for the daemon's port guard and this probe."""
     return f"http://127.0.0.1:{port}/json/version"
 
 
@@ -186,7 +188,7 @@ def cdp_unreachable(port: int) -> CdpAnswer:
     EMPTY body, browser unusable for ~8 minutes) can keep the port answered
     while its DevTools endpoint is wedged. The body must therefore parse as
     JSON and carry the `Browser` field real Chrome always serves, or the
-    endpoint is dead for watchdog purposes.
+    endpoint is dead for probe purposes.
 
     Deliberately does not say *whose* Chrome — that is the next question, and
     keeping the two separate is what lets a foreign occupant be reported as a
@@ -340,19 +342,18 @@ def probe_browser(port: int, profile: Path) -> DaemonProbe:
     """Probe the shared headed browser and verify the Chrome answering is ours,
     ALWAYS returning a verdict.
 
-    The total wrapper (the probe contract every healthcheck obeys); `_probe_browser`
-    is the probe. Fails closed: an unforeseen failure is reported down, never alive.
+    The total wrapper; `_probe_browser` is the probe. Fails closed: an unforeseen
+    failure is reported down, never alive.
 
     The one sub-class of failure that does not read as down is an `_UNREADABLE`
     escape: the inspection itself failed, so this round holds no evidence about
-    the browser and the verdict is UNAVAILABLE — reported, never restarted (the
-    supervisor respawns only on DOWN). A restart cannot clear an inspection
-    failure anyway, because the probe and the process table it reads live
-    outside the browser unit; for this unit a false restart costs the Chrome
-    generation and every agent's open pages (2026-10-12/13: a SystemError from
-    the profile walk restarted a healthy browser twice). UNAVAILABLE is
-    single-round and self-clearing — the next ordinary round re-observes, and
-    reads DOWN normally if the browser really is gone.
+    the browser and the verdict is UNAVAILABLE rather than a restartable DOWN.
+    A restart cannot clear an inspection failure anyway, because the probe and
+    the process table it reads live outside the browser unit; a false restart
+    costs the Chrome generation and every agent's open pages (2026-10-12/13: a
+    SystemError from the profile walk restarted a healthy browser twice).
+    UNAVAILABLE is single-round and self-clearing — the next ordinary round
+    re-observes, and reads DOWN normally if the browser really is gone.
     """
     try:
         return _probe_browser(port, profile)
@@ -379,8 +380,7 @@ def _decide_unreachable_probe(
     )
     if not answer.answered:
         # meiva:note
-        # Nothing answered: no occupant to clear, so a respawn (and the
-        # healthcheck's sweep + rebuild behind it) is the remedy.
+        # Nothing answered: no occupant to clear, so a relaunch is the remedy.
         return DaemonProbe.down(prefix + reason)
     # meiva:note
     # Something answered, so the port has an occupant even though its
@@ -396,7 +396,8 @@ def _decide_unreachable_probe(
     if ours is not None:
         return DaemonProbe.down(
             f"{prefix}{reason}; the LISTEN socket is this cluster's Chrome "
-            f"(pid {ours}) — its endpoint is dead, and the sweep + rebuild clears it"
+            f"(pid {ours}) — its endpoint is dead, and the daemon's launch path "
+            "reaps and relaunches it"
         )
     return DaemonProbe.port_taken(
         f"identity mismatch on CDP :{port}: {reason}, and the listener is not a "
@@ -492,17 +493,16 @@ def _probe_browser(port: int, profile: Path) -> DaemonProbe:
     - **CDP unreachable — refused, timed out, or a 200 whose `/json/version`
       body is not valid JSON carrying `Browser` (the wedged-DevTools shape of
       the swap-pressure outage)** → `DOWN` when nothing answered or
-      when the occupant identified as this cluster's Chrome (`respawn_service`
-      kills the stale session and relaunches; with the session already gone the
-      healthcheck sweeps this cluster's Chrome before rebuilding — either way a
+      when the occupant identified as this cluster's Chrome (the daemon's
+      launch path reaps the wedged Chrome and relaunches it — either way a
       wedged endpoint is not called alive). An unusable answer whose occupant
-      is NOT ours → `PORT_TAKEN`: something else holds the port, so a respawn
-      cannot win and only churns once per round.
+      is NOT ours → `PORT_TAKEN`: something else holds the port, so relaunching
+      cannot win and only churns a launchd respawn loop.
     - **CDP answers, but no Chrome of this cluster's profile listens there** →
       `PORT_TAKEN`, terminal. The occupant is another unit's browser or a Chrome
       on someone else's profile, and `services/desktop/browser/daemon.py` refuses to
-      launch while the port is served — so a respawn is not remediation, it is a
-      crash loop once every 60s. An operator has to free the port.
+      launch while the port is served — so relaunching is not remediation, it is
+      a launchd crash loop every 5s. An operator has to free the port.
     - **both hold** → `ALIVE`, with the pid in the detail.
     """
     answer = cdp_unreachable(port)

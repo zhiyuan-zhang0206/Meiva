@@ -36,7 +36,6 @@ def host_plist_label(node_name: str) -> str:
 
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "services.desktop.browser.daemon",
-    "browser-mcp": "services.desktop.browser.mcp_daemon",
     "computer-mcp": "services.desktop.computer.mcp_daemon",
     "embeddinggemma": "services.derived.embeddinggemma.daemon",
     "memory-indexer": "services.derived.memory_indexer.daemon",
@@ -51,19 +50,69 @@ def sidecar_plist_label(node_name: str, kind: str) -> str:
     return f"io.meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
 
 
+def _browser_machine_name(argv: Sequence[str]) -> str | None:
+    value: str | None = None
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--machine-name":
+            if index + 1 >= len(argv):
+                return None
+            value = argv[index + 1]
+            index += 2
+            continue
+        if arg.startswith("--machine-name="):
+            value = arg.partition("=")[2]
+        index += 1
+    if value is None:
+        return None
+    name = value.strip()
+    if not name or name.startswith("-"):
+        return None
+    return name
+
+
+def validate_browser_sidecar_plist(plist: Path, raw: bytes, *, host_name: str) -> None:
+    """Refuse an installed browser sidecar plist whose ProgramArguments lack the launch flag."""
+    try:
+        doc = object_of(plistlib.loads, raw)
+    except (plistlib.InvalidFileException, ValueError) as exc:
+        raise ValueError(
+            f"Installed browser sidecar plist {plist} is unreadable; its ProgramArguments "
+            f"must carry a non-blank `--machine-name <node>` (expected `--machine-name {host_name}`)"
+        ) from exc
+    args = doc.get("ProgramArguments") if is_object_dict(doc) else None
+    argv = [arg for arg in args if isinstance(arg, str)] if is_object_list(args) else []
+    if not is_object_list(args) or len(argv) != len(args) or _browser_machine_name(argv) is None:
+        raise ValueError(
+            f"Installed browser sidecar plist {plist} ProgramArguments are missing a non-blank "
+            f"`--machine-name <node>`; add `--machine-name {host_name}` before restarting the "
+            "browser unit"
+        )
+
+
 def discover_installed_services(
-    agents_dir: Path, node_name: str, *, host_label: str, web_label: str | None
+    agents_dir: Path, host_name: str, *, host_label: str, web_label: str | None
 ) -> dict[str, str]:
     """Installed managed service kinds mapped to their launchd labels."""
     found: dict[str, str] = {}
     if (agents_dir / f"{host_label}.plist").is_file():
         found["host"] = host_label
-    web = web_label if web_label is not None else web_plist_label(node_name)
+    web = web_label if web_label is not None else web_plist_label(host_name)
     if (agents_dir / f"{web}.plist").is_file():
         found["web"] = web
     for kind in SIDECAR_MODULES:
-        label = sidecar_plist_label(node_name, kind)
-        if (agents_dir / f"{label}.plist").is_file():
+        label = sidecar_plist_label(host_name, kind)
+        plist = agents_dir / f"{label}.plist"
+        if plist.is_file():
+            if kind == "browser":
+                try:
+                    raw = plist.read_bytes()
+                except OSError as exc:
+                    raise ValueError(
+                        f"Cannot read installed browser sidecar plist {plist}: {exc}"
+                    ) from exc
+                validate_browser_sidecar_plist(plist, raw, host_name=host_name)
             found[kind] = label
     return found
 

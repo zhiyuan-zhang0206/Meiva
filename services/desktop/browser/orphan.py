@@ -192,19 +192,11 @@ def reap_cluster_chrome_from(procs: Iterable[psutil.Process], profile: Path) -> 
 def reap_cluster_chrome(profile: Path) -> list[int]:
     """Kill any Chrome running on this cluster's profile. Returns the pids killed.
 
-    Two callers:
-
-    - the teardown paths that explicitly asked for the browser down
-      (`meiva stop`, `meiva cluster destroy`), and only after the
-      `meiva-browser` session and the watchdog are already dead — a live watchdog
-      would relaunch Chrome straight back onto the port we just cleared. It does
-      not fight the daemon's port guard either: no launch is in flight during a
-      teardown, and the guard's whole complaint is the Chrome this removes.
-    - the browser healthcheck's unsupervised-Chrome branch
-      (`services/supervision/healthchecks/browser.py`), which sweeps an orphan of ours that
-      holds the CDP port while the session is gone, then respawns the session in
-      the same round — the operator remedy, automated. There the watchdog IS the
-      caller and the respawn is the point.
+    The browser daemon's launch path is the caller: when CDP answers on this
+    cluster's port from a Chrome on this profile whose DevTools endpoint is
+    wedged (`reap_and_launch`), it sweeps that orphan and launches a fresh
+    Chrome. Explicit teardown of the browser belonged to the retired legacy
+    cluster lifecycle CLI.
 
     A no-op in the overwhelmingly common case: with nothing to reap it costs one
     process-table pass, kills nothing, logs nothing, and returns `[]`. Idempotent

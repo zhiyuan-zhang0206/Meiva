@@ -1,9 +1,8 @@
 # meiva:note
-# The launch fact a desktop MCP sidecar (`browser-mcp`, `computer-mcp`) gets from its launcher on
-# the command line: the machine the unit serves. Every other tunable of these sidecars is a
-# constant in the module that uses it.
+# The launch fact a desktop unit (`browser`, `computer-mcp`) gets from its launcher on the command
+# line: the machine the unit serves. `browser` hands it on to its in-unit `browser-mcp` child.
+# Every other tunable of these units is a constant in the module that uses it.
 #
-# Existing plists may still include the ignored collector flag during a release restart.
 # meiva:link services/desktop/browser/docs/operations.md
 
 from __future__ import annotations
@@ -16,29 +15,27 @@ from dataclasses import dataclass
 class SidecarLaunch:
     """What the launcher named."""
 
-    machine_name: str
+    name: str
 
 
 # meiva:note
-# `required` is for a sidecar that serves a machine (`browser-mcp`, `computer-mcp`); the browser
-# unit only hands the flag on to its in-unit `browser-mcp` and takes it optionally.
-def add_launch_arguments(parser: argparse.ArgumentParser, *, required: bool) -> None:
+# Every desktop unit that serves a machine (`browser`, `computer-mcp`) requires the flag, and
+# `browser` hands the validated value on to its in-unit `browser-mcp` child.
+def add_launch_arguments(parser: argparse.ArgumentParser) -> None:
     _ = parser.add_argument(
         "--machine-name",
-        required=required,
-        default=None,
+        required=True,
         help="The machine (host.json `node`) this unit serves",
     )
-    _ = parser.add_argument("--otlp-endpoint", default=None, help=argparse.SUPPRESS)
 
 
-def resolve_launch(*, machine_name: str) -> SidecarLaunch:
-    """The launch facts the flags name. Raises ValueError for a blank machine name."""
-    if not machine_name.strip():
+def resolve_launch(*, name: str) -> SidecarLaunch:
+    """The launch facts the flags name. Raises ValueError for a blank name."""
+    if not name.strip():
         raise ValueError("--machine-name must name the machine this unit serves")
-    return SidecarLaunch(machine_name=machine_name.strip())
+    return SidecarLaunch(name=name.strip())
 
 
-def launch_argv(*, machine_name: str | None) -> list[str]:
-    """The flags that hand the facts a launcher was itself given on to a sidecar it starts."""
-    return [] if machine_name is None else ["--machine-name", machine_name]
+def launch_argv(*, launch: SidecarLaunch) -> list[str]:
+    """The flags that hand the launch name on to the in-unit MCP child."""
+    return ["--machine-name", launch.name]

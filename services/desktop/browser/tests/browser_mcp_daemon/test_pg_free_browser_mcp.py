@@ -22,11 +22,21 @@ def test_browser_daemon_parse_args_supports_home_cdp_port_and_profile(tmp_path: 
     home = tmp_path / "node"
     profile = tmp_path / "custom-profile"
     args = browser_daemon.parse_args(
-        ["--home", str(home), "--cdp-port", "9333", "--chrome-profile", str(profile)]
+        [
+            "--home",
+            str(home),
+            "--cdp-port",
+            "9333",
+            "--chrome-profile",
+            str(profile),
+            "--machine-name",
+            "desk",
+        ]
     )
     assert args.home == home
     assert args.cdp_port == 9333
     assert args.chrome_profile == profile
+    assert args.launch.name == "desk"
 
 
 def test_browser_mcp_daemon_parse_args_supports_home_and_cdp_port(tmp_path: Path) -> None:
