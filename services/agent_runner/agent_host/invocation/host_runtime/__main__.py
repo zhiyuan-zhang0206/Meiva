@@ -30,15 +30,15 @@ from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.log import guard_default_logging, install_stdlib_intercept, prepare_process_logging
 from base.log.sinks import RotationPolicy, add_flat_json_sink
 from base.native_process.loaded_commit import LoadedCommit
-from base.native_process.os_platform import DAEMON_FD_LIMIT, raise_fd_limit
+from base.native_process.os_platform import DAEMON_FD_LIMIT, Platform, raise_fd_limit
 from base.paths import logs_dir
 from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
 from services.agent_runner.host_deploy import (
-    LaunchdSupervisor,
     default_run_subprocess,
     reap_stale_deploy_plists,
+    select_deployment,
 )
 
 from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot, release_of
@@ -467,7 +467,8 @@ def main() -> None:
             user_home=user_home,
             node=config.node,
             uid=os.geteuid(),
-            supervisor=LaunchdSupervisor(
+            supervisor=select_deployment(
+                platform=Platform.current().system,
                 run_subprocess=default_run_subprocess,
                 sleep=clock.sleep,
                 monotonic=clock.monotonic,

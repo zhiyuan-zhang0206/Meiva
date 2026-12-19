@@ -20,7 +20,7 @@ from services.agent_runner.browser_http.server import (
     maybe_start_browser_server,
 )
 from services.agent_runner.external_mcp import EventHub
-from services.agent_runner.host_deploy import LaunchdSupervisor, default_run_subprocess
+from services.agent_runner.host_deploy import default_run_subprocess, select_deployment
 
 from ...agent_message_delivery import AgentMessageDelivery
 from ...external.harness_skills import HarnessSkills
@@ -693,7 +693,8 @@ def _start_peer_tasks(
             clock=process.clock.now,
             extra_routes=peer_extra_routes,
             deploy_context=ctx,
-            supervisor=LaunchdSupervisor(
+            supervisor=select_deployment(
+                platform="darwin" if process.darwin else "linux",
                 run_subprocess=default_run_subprocess,
                 sleep=process.clock.sleep,
                 monotonic=process.clock.monotonic,

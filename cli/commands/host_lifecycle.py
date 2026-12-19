@@ -18,10 +18,10 @@ from base.host.host_bootstrap import DEFAULT_HOST_PORT
 from cli.database.runtime import CommandRuntime
 from services.agent_runner.host_deploy import (
     CoreHostDeployer,
-    LaunchdSupervisor,
     host_plist_label,
     resolve_host_config_path,
     running_host_local_endpoint,
+    select_deployment,
 )
 
 _ARGS = TypeAdapter(list[str])
@@ -76,7 +76,8 @@ def cmd_host_lifecycle(runtime: CommandRuntime, *, start: bool) -> int:
             monotonic=runtime.timers.monotonic,
             sleep=runtime.timers.sleep,
             uid=runtime.host.uid,
-            supervisor=LaunchdSupervisor(
+            supervisor=select_deployment(
+                platform=runtime.host.platform.system,
                 run_subprocess=run,
                 sleep=runtime.timers.sleep,
                 monotonic=runtime.timers.monotonic,

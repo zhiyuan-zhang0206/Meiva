@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from base.native_process.loaded_commit import read_release_record
+from base.native_process.os_platform import Platform
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_deploy_config
 from services.agent_runner.host_deploy import (
     DEFAULT_HOST_LABEL,
@@ -18,7 +19,6 @@ from services.agent_runner.host_deploy import (
     CoreHostDeployer,
     DetachedSpawner,
     HealthProbe,
-    LaunchdSupervisor,
     Monotonic,
     Sleep,
     SubprocessRunner,
@@ -30,6 +30,7 @@ from services.agent_runner.host_deploy import (
     host_plist_label,
     read_symlink_target,
     run_transient_update,
+    select_deployment,
 )
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
@@ -80,7 +81,8 @@ def build_default_deployer(
         browser_port=browser_port,
         label=resolved_label,
         uid=os.geteuid(),
-        supervisor=LaunchdSupervisor(
+        supervisor=select_deployment(
+            platform=Platform.current().system,
             run_subprocess=default_run_subprocess,
             sleep=time.sleep,
             monotonic=time.monotonic,

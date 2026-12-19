@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from base.host.system.systemd_supervisor import SystemdSupervisor
+
 from .config import DEFAULT_EXTRA_PATH, LocalDeployConfig
 from .contracts import (
     ActivateSpec,
     Clock,
+    DeploymentMode,
     DeployResult,
     DetachedSpawner,
     DiskFreeLookup,
@@ -81,8 +84,14 @@ from .plist import (
     validate_clean_plist,
     web_plist_label,
 )
+from .release_build import ImmutableOciRelease
 from .staging import ensure_disk_headroom, prepare_peer_release, stream_bundle_to_disk
-from .updater import load_activate_spec, run_transient_update, write_activate_spec
+from .updater import (
+    load_activate_spec,
+    run_transient_update,
+    select_deployment,
+    write_activate_spec,
+)
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
     DEPLOY_BUNDLE_PATH,
@@ -113,10 +122,12 @@ __all__ = [
     "DeployPrepareRequest",
     "DeployResult",
     "DeployWireError",
+    "DeploymentMode",
     "DetachedSpawner",
     "DiskFreeLookup",
     "HealthProbe",
     "HostLayout",
+    "ImmutableOciRelease",
     "LaunchdSupervisor",
     "LocalDeployConfig",
     "Monotonic",
@@ -129,6 +140,7 @@ __all__ = [
     "StageRecord",
     "StageRecorder",
     "SubprocessRunner",
+    "SystemdSupervisor",
     "UrlProbe",
     "activate_and_wait_via_peer",
     "atomic_symlink",
@@ -167,6 +179,7 @@ __all__ = [
     "run_transient_update",
     "running_host_local_endpoint",
     "safe_extract_tar_gz",
+    "select_deployment",
     "select_releases_to_prune",
     "stage_release_artifacts",
     "status_via_peer",

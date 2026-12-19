@@ -1,4 +1,4 @@
-"""Transient launchd updater: flips the single release tree and restarts its managed services."""
+"""Transient host updater and deployment-mode selection for the installed release services."""
 
 from __future__ import annotations
 
@@ -12,16 +12,19 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal, overload
 
 from pydantic import TypeAdapter
 
 from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef, UnitSpec
-from base.native_process.os_platform import file_lock
+from base.host.system.systemd_supervisor import SystemdSupervisor
+from base.native_process.os_platform import Platform, file_lock
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
     ActivateSpec,
     Clock,
+    DeploymentMode,
     DeployResult,
     HealthProbe,
     HostLayout,
@@ -62,6 +65,7 @@ from .node_deploy import (
     read_local_token,
 )
 from .plist import BRIDGE_PLIST_PREFIX, discover_bridge_labels, discover_installed_services
+from .release_build import ImmutableOciRelease
 
 _log = logging.getLogger(__name__)
 
@@ -73,6 +77,56 @@ _RELOAD_EXIT_TIMEOUT_S = 60.0
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
+
+
+@overload
+def select_deployment(
+    platform: str,
+    *,
+    mode: Literal[DeploymentMode.PROCESS] = DeploymentMode.PROCESS,
+    run_subprocess: SubprocessRunner,
+    sleep: Sleep,
+    monotonic: Monotonic,
+) -> ProcessSupervisor: ...
+
+
+@overload
+def select_deployment(
+    platform: str,
+    *,
+    mode: Literal[DeploymentMode.OCI],
+    run_subprocess: SubprocessRunner,
+    sleep: Sleep,
+    monotonic: Monotonic,
+) -> ImmutableOciRelease: ...
+
+
+def select_deployment(
+    platform: str,
+    *,
+    mode: DeploymentMode | str = DeploymentMode.PROCESS,
+    run_subprocess: SubprocessRunner,
+    sleep: Sleep,
+    monotonic: Monotonic,
+) -> ProcessSupervisor | ImmutableOciRelease:
+    """Select the host deployment implementation from explicit platform and mode inputs.
+
+    `darwin` selects `LaunchdSupervisor`; `linux` selects the reserved `SystemdSupervisor` stub;
+    `DeploymentMode.OCI` selects the reserved immutable OCI release-mode stub on either platform.
+    Selecting a stub never falls back to launchd; its first operation raises.
+    """
+    if platform not in ("darwin", "linux"):
+        raise ValueError(f"unsupported host platform {platform!r}: expected 'darwin' or 'linux'")
+    resolved_mode = DeploymentMode(mode)
+    if resolved_mode is DeploymentMode.OCI:
+        return ImmutableOciRelease()
+    if platform == "darwin":
+        return LaunchdSupervisor(
+            run_subprocess=run_subprocess,
+            sleep=sleep,
+            monotonic=monotonic,
+        )
+    return SystemdSupervisor()
 
 
 def _parse_ts(value: object) -> float | None:
@@ -543,7 +597,8 @@ def main(argv: Sequence[str]) -> int:
     _ = parser.parse_args(list(argv), namespace=args)
     _ = os.environ.setdefault("PATH", DEFAULT_EXTRA_PATH)
     spec = load_activate_spec(args.spec)
-    supervisor = LaunchdSupervisor(
+    supervisor = select_deployment(
+        platform=Platform.current().system,
         run_subprocess=default_run_subprocess,
         sleep=time.sleep,
         monotonic=time.monotonic,

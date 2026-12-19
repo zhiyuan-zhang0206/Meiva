@@ -43,13 +43,26 @@ policy with the one `AtomicWriter` its test builds.
 `base/host/system/process_supervisor.py` is the port for publishing a unit definition and
 controlling the service it describes: install/replace, start, stop, restart, reload, status/pid
 and remove. A component that performs one of those operations takes a required
-`supervisor: ProcessSupervisor`; the `host_deploy` composition roots build
-`LaunchdSupervisor` (`services/agent_runner/host_deploy/launchd.py`) on macOS. Tests pass
-`FakeProcessSupervisor` from `base/host/system/tests/fake_process_supervisor.py`, which keeps
-service states and pids in memory, writes installed unit files, and records lifecycle calls.
-The fake replaces subprocess-level `launchctl` scripting in the host-deploy tests; one thin
-`LaunchdSupervisor` test keeps the launchd command lines. A component never builds a second
-launchd path of its own.
+`supervisor: ProcessSupervisor`. `host_deploy` names three deployment implementations, and
+`select_deployment` (`services/agent_runner/host_deploy/updater.py`) picks one from explicit
+platform and mode inputs; an unknown platform raises `ValueError`:
+
+- `LaunchdSupervisor` (`services/agent_runner/host_deploy/launchd.py`) is the implemented macOS
+  host-process mode.
+- `SystemdSupervisor` (`base/host/system/systemd_supervisor.py`) is reserved for the Linux
+  host-process mode and is not implemented yet: every port method raises
+  `NotImplementedError("systemd supervision is not implemented yet")`.
+- `ImmutableOciRelease` (`services/agent_runner/host_deploy/release_build.py`) is reserved for
+  the immutable Docker OCI mode where the image is the release. It is a release-mode stub, not a
+  supervisor: its release build and activation operations raise `NotImplementedError`
+  (`"immutable Docker OCI image releases are not implemented yet"`).
+
+Selecting a reserved implementation never falls back to launchd; its first operation fails
+loudly. Tests pass `FakeProcessSupervisor` from
+`base/host/system/tests/fake_process_supervisor.py`, which keeps service states and pids in
+memory, writes installed unit files, and records lifecycle calls. The fake replaces
+subprocess-level `launchctl` scripting in the host-deploy tests; one thin `LaunchdSupervisor`
+test keeps the launchd command lines. A component never builds a second launchd path of its own.
 
 `base/host/net/resilience.py` owns the shared retry primitives: immutable `Policy`
 parameters, the `retry` / `aretry` executors and the wait seam a caller passes its
