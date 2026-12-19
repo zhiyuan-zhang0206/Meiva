@@ -12,8 +12,6 @@ from base.lm.harness.antigravity.background import (
     parent_background_commands,
     parent_completed_commands,
 )
-from base.lm.harness.antigravity.background.tracker import BackgroundTracker
-from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import (
     BackgroundNotice,
@@ -23,162 +21,14 @@ from base.lm.harness.antigravity.mapping import (
     OutputProjection,
 )
 from base.lm.harness.antigravity.subagents import Child, parent_spawns, parse_child
-from base.lm.harness.antigravity.transcript import completed_checkpoint
-from base.lm.harness.antigravity.transcript.input_store import observe_inputs
 from base.lm.harness.antigravity.transcript.snapshot import (
     IncrementalTranscriptReader,
     TranscriptSnapshot,
     transcript_path,
 )
-from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
-from base.lm.harness.base_session import BaseHarnessSession
-from base.lm.harness.events import BridgeEvent, ContextCompacted, ToolResult, ToolUse
-from base.lm.harness.session import SessionClosedError
+from base.lm.harness.events import BridgeEvent
 from base.lm.harness.session.transcript.record_file import RecordFile, RecordPrefix
 from base.log import logger
-
-
-class CompactionWatcher:
-    def __init__(self) -> None:
-        self._count: int = 0
-        self._scanned_rows: int = 0
-        self._file_id: tuple[int, int] | None = None
-
-    def reset(self) -> None:
-        self._count = 0
-        self._scanned_rows = 0
-        self._file_id = None
-
-    def observe(self, transcript: TranscriptSnapshot, *, baseline: bool = False) -> int:
-        rows = transcript.rows
-        old_count = self._count
-        if transcript.file_id != self._file_id or self._scanned_rows > len(rows):
-            count = sum(1 for row in rows if completed_checkpoint(row))
-            new = max(0, count - old_count)
-            self._count = max(old_count, count)
-        else:
-            new = sum(1 for row in rows[self._scanned_rows :] if completed_checkpoint(row))
-            self._count = old_count + new
-        self._scanned_rows = len(rows)
-        self._file_id = transcript.file_id
-        return 0 if baseline else new
-
-
-# meiva:note
-# Session-side operations over the parent transcript: live compaction observation/request,
-# input acknowledgement, idle replay and parent background activity. Kept beside the reader
-# that owns the same record so `AgySession` stays an orchestrator under its file budget.
-# meiva:link base/lm/harness/antigravity/docs/antigravity.md
-class SessionOperations(BaseHarnessSession[AntigravityConfig]):
-    _compactions: CompactionWatcher
-    _prompt_turn: PromptTurn | None
-    _transport: AgyTransport | None
-    _idle_replies: IdleReplies
-    _projection: OutputProjection | None
-    _adopted: set[str]
-    _subagents: SubagentReader
-    _background: BackgroundTracker
-
-    async def _await_background_reply(self) -> None:
-        raise NotImplementedError
-
-    def _retire_transport(
-        self, transport: AgyTransport, error: BaseException | None = None
-    ) -> None:
-        raise NotImplementedError
-
-    async def _await_retirement(self) -> None:
-        raise NotImplementedError
-
-    async def _open_transport(self, resume: str | None) -> AgyTransport:
-        raise NotImplementedError
-
-    def _finish_background_reply(self, reply: NativeReply) -> None:
-        raise NotImplementedError
-
-    def _live_transport(self) -> AgyTransport | None:
-        raise NotImplementedError
-
-    def _ack_input(self, turn: PromptTurn, key: str) -> None:
-        raise NotImplementedError
-
-    def _observe_compaction(self, transcript: TranscriptSnapshot, *, emit: bool = True) -> None:
-        new = self._compactions.observe(transcript, baseline=not emit)
-        if not new:
-            return
-        turn = self._prompt_turn
-        turn_id = turn.ticket.turn_id if turn is not None else None
-        for _ in range(new):
-            self._emit(ContextCompacted(turn_id=turn_id))
-
-    async def compact(self) -> None:
-        if self._closed:
-            raise SessionClosedError("session is closed")
-        if self._session_id is None:
-            raise SessionClosedError("session is not started")
-        await self._await_background_reply()
-        transport = self._transport
-        if transport is None:
-            await self._await_retirement()
-            transport = await self._open_transport(self._session_id)
-        try:
-            await transport.compact()
-        except (TimeoutError, TransportClosedError, OSError) as exc:
-            self._retire_transport(transport, exc)
-            raise SessionClosedError("agy ACP compact failed") from exc
-
-    def _observe_transcript_inputs(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
-        self._observe_compaction(transcript)
-        for key in observe_inputs(transcript.rows, transcript.fresh, (*turn.keys, *self._adopted)):
-            self._ack_input(turn, key)
-
-    def _replay_idle(self) -> None:
-        if result := self._subagents.replay_idle(
-            self._idle_replies, self._projection, self._session_id
-        ):
-            projection, replies, needed = result
-            for reply in replies:
-                self._finish_background_reply(reply)
-            self._projection = projection if needed or self._background.has_detached else None
-            self._background.signal()
-
-    async def _ack_adopted(self, transport: AgyTransport) -> None:
-        try:
-            trajectory = await transport.trajectory(conversation_id=self._session_id)
-        except (OSError, RuntimeError):
-            return
-        keys = self._adopted.intersection(trajectory.client_message_ids())
-        if self._live_transport() is not transport or not keys:
-            return
-        turn = self._active
-        turn_id = turn.turn_id if turn is not None else self._mint_turn_id()
-        for key in keys:
-            self._apply(self._ledger.in_context(key, turn_id))
-        self._adopted.difference_update(keys)
-
-    def _observe_parent_activity(
-        self, turn: PromptTurn, rows: list[dict[str, object]] | None
-    ) -> None:
-        resolved = self._subagents.observe_parent(
-            turn,
-            rows,
-            self._session_id,
-            self._emit_parent_tool,
-            limit=self.config.max_buffered_events,
-            on_command=self._background.observe_launched_command,
-            on_command_done=self._background.observe_completed_command,
-        )
-        for row_index, notice in resolved:
-            self._background.on_wakeup(turn.ticket.turn_id)
-            self._background.observe_notice(notice.sender, notice.prompt, row_index=row_index)
-
-    def _emit_parent_tool(self, event: BridgeEvent) -> None:
-        self._emit(event)
-        if isinstance(event, ToolUse | ToolResult):
-            self._background.observe_tool(event, include_schedules=False)
-
-    def _track_schedule(self, event: ToolUse | ToolResult) -> None:
-        self._background.observe_tool(event)
 
 
 @dataclass(slots=True)

@@ -1,17 +1,30 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 
-from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.codex.frames import JsonObject, JsonRpcError, RequestParams
-from base.lm.harness.events import ContextUsage
+from base.lm.harness.cancel import spawned_since
+from base.lm.harness.codex.frames import (
+    JsonObject,
+    JsonRpcError,
+    RequestParams,
+    TransportClosedError,
+    as_object,
+    as_text,
+)
+from base.lm.harness.codex.mapping import TurnFields
+from base.lm.harness.events import ContextCompacted
+from base.lm.harness.process import ChildProbe, snapshot
+from base.lm.harness.session import BackgroundItem
+from base.lm.harness.session.failure import CompactCompletion, HarnessCompactError
 
 type RequestCall = Callable[[str, RequestParams], Awaitable[JsonObject]]
 
 # meiva:note
-# The app-server operations outside a turn: asking the thread to compact and mapping its token
-# usage notification into the shared `ContextUsage` reading. The request shape is verified in
-# the 0.166.0 schema; an unknown method reports that minimum version.
+# The app-server operations outside a turn: asking the thread to compact and holding the
+# compaction turn's state until both the completed `contextCompaction` item and the completed turn
+# confirm it. The request shape is verified in the 0.166.0 schema; an unknown method reports that
+# minimum version.
 # meiva:link base/lm/harness/codex/docs/codex.md
 
 
@@ -24,31 +37,86 @@ async def compact_thread(call: RequestCall, thread_id: str) -> None:
         _ = await call(*compact_request(thread_id))
     except JsonRpcError as exc:
         if exc.code == -32601:
-            raise RuntimeError(
+            raise HarnessCompactError(
                 "Codex context compaction requires codex app-server 0.166.0 or later"
             ) from exc
+        raise HarnessCompactError(f"Codex compaction rejected: {exc}") from exc
+    except TransportClosedError as exc:
+        raise HarnessCompactError(f"Codex app-server closed during compaction: {exc}") from exc
+    except TimeoutError as exc:
+        raise HarnessCompactError("Codex compaction request timed out") from exc
+
+
+async def compact_operation(call: RequestCall, thread_id: str, pending: PendingCompact) -> None:
+    try:
+        await compact_thread(call, thread_id)
+    except HarnessCompactError:
         raise
+    except Exception as exc:
+        raise HarnessCompactError(f"Codex compaction failed: {exc}") from exc
+    await pending.completion.done.wait()
+    pending.completion.raise_if_failed()
 
 
-def _as_object(value: object) -> dict[str, object]:
-    return value if is_object_dict(value) else {}
+# meiva:note
+# A command item still `inProgress` is pending only while the process tree agrees: the
+# app-server's descendants beyond those it had when it started. An app-server whose tree
+# cannot be observed (no pid) is taken at its word, because forgetting a live command is the
+# failure this exists to prevent.
+# meiva:link base/lm/harness/codex/docs/codex.md
+def pending_commands(
+    items: tuple[BackgroundItem, ...],
+    *,
+    pid: int | None,
+    probe: ChildProbe,
+    start_tree: dict[int, str],
+) -> tuple[BackgroundItem, ...]:
+    if not items or pid is None:
+        return items
+    grown = spawned_since(snapshot(probe, pid), start_tree)
+    return items if grown else ()
 
 
-def _as_int(value: object) -> int | None:
-    if isinstance(value, bool):
-        return None
-    return value if isinstance(value, int) else None
+@dataclass(slots=True)
+class PendingCompact:
+    completion: CompactCompletion = field(default_factory=CompactCompletion)
+    turn_name: str | None = None
+    item_seen: bool = False
+    turn_completed: bool = False
 
+    def owns(self, name: str | None) -> bool:
+        return self.turn_name is not None and name == self.turn_name
 
-def context_usage_from(params: RequestParams, *, turn_id: str | None = None) -> ContextUsage | None:
-    token_usage = _as_object(params.get("tokenUsage"))
-    last = _as_object(token_usage.get("last"))
-    used = _as_int(last.get("totalTokens"))
-    if used is None or used < 0:
-        return None
-    window = _as_int(token_usage.get("modelContextWindow"))
-    return ContextUsage(
-        used_tokens=used,
-        window_tokens=window if window is not None and window > 0 else None,
-        turn_id=turn_id,
-    )
+    def start(self, name: str | None) -> bool:
+        if self.turn_name is not None or name is None:
+            return False
+        self.turn_name = name
+        return True
+
+    def fail(self, message: str) -> None:
+        self.completion.fail(message)
+
+    def item(self, params: RequestParams, *, completed: bool) -> ContextCompacted | None:
+        if not completed:
+            return None
+        payload = as_object(params.get("item"))
+        if as_text(payload.get("type")) != "contextCompaction":
+            return None
+        self.item_seen = True
+        return ContextCompacted(turn_id=None)
+
+    def settle(self) -> None:
+        if self.item_seen and self.turn_completed:
+            self.completion.mark_confirmed()
+
+    def complete(self, turn: RequestParams) -> None:
+        fields = TurnFields.parse(turn)
+        if fields.status != "completed" or fields.error_message is not None:
+            self.fail(f"Codex compaction failed: {fields.error_message or fields.status}")
+            return
+        self.turn_completed = True
+        if not self.item_seen:
+            self.fail("Codex compaction completed without a contextCompaction item")
+            return
+        if self.completion.compacted:
+            self.completion.mark_confirmed()

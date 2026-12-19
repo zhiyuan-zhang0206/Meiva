@@ -200,6 +200,11 @@ class Finish:
     result: ResultMessage
 
 
+@dataclass(frozen=True)
+class EndStream:
+    pass
+
+
 _END = object()
 
 
@@ -294,11 +299,25 @@ class FakeClaudeSDKClient:
                 self.on_query(text)
             if self.passive:
                 continue
+            if text == "/compact" and "uuid" not in message:
+                self._start_compact()
+                continue
             entry: tuple[str | None, Any] = (message.get("uuid"), content)
             if self._turn is not None and not self._turn.done():
                 self.waiting.append(entry)
             else:
                 self._start_turn([entry])
+
+    def _start_compact(self) -> None:
+        script = (
+            self._sdk.compact_scripts.pop(0)
+            if self._sdk.compact_scripts
+            else [
+                Emit(SystemMessage(subtype="compact_boundary", data={})),
+                Finish(ResultMessage(subtype="success", num_turns=0, stop_reason=None)),
+            ]
+        )
+        self._turn = asyncio.create_task(self._run(script, []))
 
     def _start_turn(self, echoes: list[tuple[str | None, Any]]) -> None:
         self._blocker = asyncio.Event()
@@ -358,6 +377,9 @@ class FakeClaudeSDKClient:
                 elif isinstance(step, Finish):
                     self._finish(result=step.result)
                     self._revive_waiting()
+                    return
+                elif isinstance(step, EndStream):
+                    self._queue.put_nowait(_END)
                     return
                 else:
                     raise TypeError(f"unknown script step: {step!r}")
@@ -435,11 +457,13 @@ class FakeSDK:
     def __init__(
         self,
         scripts: list[list[Any]] | None = None,
+        compact_scripts: list[list[Any]] | None = None,
         *,
         cli_pid: int = 4242,
         defer_init: bool = False,
     ) -> None:
         self.scripts: list[list[Any]] = list(scripts or [])
+        self.compact_scripts: list[list[Any]] = list(compact_scripts or [])
         self.cli_pid = cli_pid
         self.defer_init = defer_init
         # meiva:note

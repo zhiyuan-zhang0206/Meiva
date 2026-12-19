@@ -16,6 +16,8 @@ from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
+    agent_version,
+    require_compact_version,
     require_steering_version,
 )
 from base.lm.harness.antigravity.rpc import (
@@ -62,6 +64,7 @@ from base.lm.harness.session.acp.transport import (
 from base.lm.harness.session.acp.transport import (
     TransportClosedError as TransportClosedError,
 )
+from base.lm.harness.session.failure import HarnessCompactError
 from base.log import logger
 
 CANCEL_POLL_SECONDS = 0.02
@@ -160,6 +163,7 @@ class AgyTransport:
         self._parent_sample: WaitSample | None = None
         self._watchdog_tasks: asyncio.TaskGroup | None = None
         self._wait_probe: asyncio.Task[None] | None = None
+        self._agent_version: str | None = None
 
     @classmethod
     def create(
@@ -250,6 +254,7 @@ class AgyTransport:
             initialized = await self.acp.initialize()
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
+        self._agent_version = agent_version(initialized)
         require_steering_version(initialized)
         caps = initialized.get("agentCapabilities")
         prompt = caps.get("promptCapabilities") if is_object_dict(caps) else None
@@ -299,14 +304,17 @@ class AgyTransport:
 
     # meiva:note
     # Ask the running CLI to compact the active conversation through an ACP prompt whose text
-    # is the CLI's `/compact` slash command; completion is observed by the session from the
-    # CHECKPOINT transcript row.
+    # is the CLI's `/compact` slash command. Returns the registered ACP request id for the session;
+    # the session awaits both the ACP response and the new CHECKPOINT transcript row.
     # meiva:link base/lm/harness/antigravity/docs/antigravity.md
-    async def compact(self) -> None:
+    def compact(self) -> int:
+        try:
+            require_compact_version(self._agent_version)
+        except RuntimeError as exc:
+            raise HarnessCompactError(str(exc)) from exc
         request = self.acp.next_request_id()
         self.acp.prompt(request, [{"type": "text", "text": "/compact"}], before_write=lambda: None)
-        async with asyncio.timeout(self._config.prompt_write_seconds):
-            await self.acp.flush()
+        return request
 
     async def report_cancel(
         self,

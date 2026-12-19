@@ -21,13 +21,13 @@ from base.lm.harness.antigravity.foreground import (
 from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection, ToolUpdates
 from base.lm.harness.antigravity.reconciliation.opening import AgyOpening, SessionCleanup
 from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
-from base.lm.harness.antigravity.subagent_files import (
+from base.lm.harness.antigravity.session_ops import (
     CompactionWatcher,
-    IdleReplies,
     SessionOperations,
-    SubagentReader,
+    TimingRefresh,
+    fetch_descendants,
 )
-from base.lm.harness.antigravity.timing_refresh import TimingRefresh, fetch_descendants
+from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
 from base.lm.harness.antigravity.transcript.input_store import (
     drop_input,
     log_prompt,
@@ -134,6 +134,7 @@ class AgySession(SessionOperations):
             clock, self._spawn, agent_id=self.agent_id, interval=timing_refresh_interval
         )
         self._compactions = CompactionWatcher()
+        self._compact = None
 
     def _read_records(
         self, session_id: str, keys: Sequence[str]
@@ -214,6 +215,7 @@ class AgySession(SessionOperations):
                 self._apply(self._ledger.rejected(ticket.input_key, reason))
             ticket.interrupt_ready.set()
         self._background.signal()
+        self._fail_compact("Antigravity session closed during compaction")
         transport = self._transport
         self._active = self._prompt_turn = self._transport = None
         try:
@@ -443,6 +445,7 @@ class AgySession(SessionOperations):
     ) -> None:
         if self._transport is not transport or self._closed:
             return
+        self._fail_compact(f"agy ACP transport exited during compaction: {error or 'stream ended'}")
         self._transport = None
         self._transport_failed, self._recycle_when_idle = error is not None, False
         self._timing_refresh.cancel()
@@ -607,6 +610,11 @@ class AgySession(SessionOperations):
             self._emit(event)
 
     def _handle_result(self, request: int, response: dict[str, object]) -> None:
+        if self._handle_compact_result(request, response):
+            return
+        self._handle_prompt_result(request, response)
+
+    def _handle_prompt_result(self, request: int, response: dict[str, object]) -> None:
         turn = self._prompt_turn
         if turn is None or request not in turn.requests:
             return

@@ -255,14 +255,6 @@ def _parse_done(
     return state, (_unknown(key, order, str(kind)),)
 
 
-# meiva:note
-# A completed checkpoint row in the provider transcript, the one shape whose parsed form is
-# `Compaction`; the session watches these rows for live `ContextCompacted` emission.
-# meiva:link base/lm/harness/antigravity/docs/antigravity.md
-def completed_checkpoint(row: Mapping[str, object]) -> bool:
-    return row.get("type") == "CHECKPOINT" and row.get("status") == "DONE"
-
-
 def parse_row(
     state: ParseState, raw: Mapping[str, object], *, offset: int
 ) -> tuple[ParseState, tuple[AnyEntry, ...]]:

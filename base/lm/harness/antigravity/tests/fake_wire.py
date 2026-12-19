@@ -45,6 +45,20 @@ def result(request: int, reason: str = "end_turn", *, usage: bool = True) -> Non
     frame({"id": request, "result": fields})
 
 
+def compact_command(transcript: Path, request: int) -> None:
+    if "--test-compact-exit" in sys.argv:
+        os._exit(17)
+    if "--test-compact-error" in sys.argv:
+        frame({"id": request, "error": {"code": -32603, "message": "compaction failed"}})
+        return
+    if "--test-compact-no-checkpoint" in sys.argv:
+        result(request)
+        return
+    record(transcript, {"type": "CHECKPOINT", "status": "DONE", "content": "compacted"})
+    update("usage_update", used=10, size=100)
+    result(request)
+
+
 def record(path: Path, row: dict[str, Any]) -> None:
     with path.open("a") as stream:
         _ = stream.write(json.dumps(row) + "\n")

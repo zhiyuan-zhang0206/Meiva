@@ -4,6 +4,12 @@ from dataclasses import dataclass
 from typing import Literal
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.lm.harness.claude.fields import (
+    float_or_none,
+    int_or_none,
+    text,
+)
+from base.lm.harness.claude.usage import usage_from
 from base.lm.harness.events import (
     AssistantText,
     BridgeEvent,
@@ -21,7 +27,7 @@ from base.lm.harness.events import (
 )
 from base.lm.harness.faults import sanitize_error_text
 
-_SYNTHETIC_MODEL = "<synthetic>"
+SYNTHETIC_MODEL = "<synthetic>"
 
 # meiva:note
 # Dispatch is by class name rather than `isinstance`: the SDK is injected, and a
@@ -123,7 +129,7 @@ def map_message(
 def parse_assistant_error(message: object) -> AssistantError | None:
     if type(message).__name__ != "AssistantMessage":
         return None
-    raw_error = _text(getattr(message, "error", None))
+    raw_error = text(getattr(message, "error", None))
     error = sanitize_error_text(raw_error) if raw_error is not None and raw_error.strip() else None
     is_api_error = (
         getattr(message, "isApiErrorMessage", None) is True
@@ -141,9 +147,9 @@ def parse_assistant_error(message: object) -> AssistantError | None:
 def _assistant_error_text(message: object) -> str | None:
     parts: list[str] = []
     for block in _as_list(getattr(message, "content", None)):
-        text = _block_text(block)
-        if text:
-            parts.append(text)
+        block_text = _block_text(block)
+        if block_text:
+            parts.append(block_text)
     if not parts:
         return None
     return sanitize_error_text("\n".join(parts)) or None
@@ -159,25 +165,25 @@ def _block_text(block: object) -> str | None:
 
 
 def _assistant_api_status(message: object) -> int | None:
-    status = _int_or_none(getattr(message, "api_error_status", None))
+    status = int_or_none(getattr(message, "api_error_status", None))
     if status is not None:
         return status
-    return _int_or_none(getattr(message, "apiErrorStatus", None))
+    return int_or_none(getattr(message, "apiErrorStatus", None))
 
 
 def parse_result(message: object) -> ResultFields:
-    result_text = _text(getattr(message, "result", None))
-    api_error_status = _int_or_none(getattr(message, "api_error_status", None))
+    result_text = text(getattr(message, "result", None))
+    api_error_status = int_or_none(getattr(message, "api_error_status", None))
     errors = _messages(getattr(message, "errors", None))
     return ResultFields(
-        session_id=_text(getattr(message, "session_id", None)),
-        subtype=_text(getattr(message, "subtype", None)) or "unknown",
+        session_id=text(getattr(message, "session_id", None)),
+        subtype=text(getattr(message, "subtype", None)) or "unknown",
         is_error=bool(getattr(message, "is_error", False)),
-        stop_reason=_text(getattr(message, "stop_reason", None)),
+        stop_reason=text(getattr(message, "stop_reason", None)),
         num_turns=int(getattr(message, "num_turns", 0) or 0),
         duration_ms=int(getattr(message, "duration_ms", 0) or 0),
-        usage=_usage(getattr(message, "usage", None)),
-        cost_usd=_float_or_none(getattr(message, "total_cost_usd", None)),
+        usage=usage_from(getattr(message, "usage", None)),
+        cost_usd=float_or_none(getattr(message, "total_cost_usd", None)),
         result_text=result_text,
         permission_denials=_denials(getattr(message, "permission_denials", None)),
         api_error_status=api_error_status,
@@ -211,9 +217,9 @@ def _system(message: object, turn_id: str | None) -> list[BridgeEvent]:
     return [
         SessionStarted(
             session_id=str(data.get("session_id", "")),
-            model=_text(data.get("model")),
-            cwd=_text(data.get("cwd")),
-            api_key_source=_text(data.get("apiKeySource")),
+            model=text(data.get("model")),
+            cwd=text(data.get("cwd")),
+            api_key_source=text(data.get("apiKeySource")),
             turn_id=turn_id,
         )
     ]
@@ -269,26 +275,26 @@ def _assistant(
         return []
     if parse_assistant_error(message) is not None:
         return []
-    if _text(getattr(message, "model", None)) == _SYNTHETIC_MODEL:
+    if text(getattr(message, "model", None)) == SYNTHETIC_MODEL:
         return []
     events: list[BridgeEvent] = []
     blocks = _as_list(getattr(message, "content", None))
-    message_id = _text(getattr(message, "message_id", None))
+    message_id = text(getattr(message, "message_id", None))
     covered = streamed.seen if streamed is not None and streamed.message_id == message_id else ()
     for index, block in enumerate(blocks):
         block_id = _assistant_block_id(message_id, index) if len(blocks) > 1 else None
         kind = type(block).__name__
         if kind == "ThinkingBlock":
-            thinking = _text(getattr(block, "thinking", None))
+            thinking = text(getattr(block, "thinking", None))
             if thinking:
                 events.append(ReasoningText(turn_id, thinking, block_id, "reasoning" in covered))
         elif kind == "TextBlock":
-            text = _text(getattr(block, "text", None))
-            if text:
+            block_text = text(getattr(block, "text", None))
+            if block_text:
                 events.append(
                     AssistantText(
                         turn_id,
-                        text,
+                        block_text,
                         block=_assistant_block_id(message_id, index),
                         already_streamed="reply" in covered,
                     )
@@ -338,11 +344,11 @@ def _rate_limit(message: object, turn_id: str | None) -> list[BridgeEvent]:
         return []
     top = RateLimitObserved(
         status=str(getattr(info, "status", "unknown")),
-        utilization=_float_or_none(getattr(info, "utilization", None)),
-        resets_at=_int_or_none(getattr(info, "resets_at", None)),
-        rate_limit_type=_text(getattr(info, "rate_limit_type", None)),
+        utilization=float_or_none(getattr(info, "utilization", None)),
+        resets_at=int_or_none(getattr(info, "resets_at", None)),
+        rate_limit_type=text(getattr(info, "rate_limit_type", None)),
         turn_id=turn_id,
-        session_id=_text(getattr(message, "session_id", None)),
+        session_id=text(getattr(message, "session_id", None)),
     )
     events = _unified_rate_limit_windows(info, top=top)
     seen_types = {event.rate_limit_type for event in events if isinstance(event, RateLimitObserved)}
@@ -360,16 +366,16 @@ def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list
     for window_type, window in unified.items():
         if not is_object_dict(window):
             continue
-        utilization = _float_or_none(window.get("utilization"))
-        resets_at = _int_or_none(window.get("resetsAt"))
+        utilization = float_or_none(window.get("utilization"))
+        resets_at = int_or_none(window.get("resetsAt"))
         if resets_at is None:
-            resets_at = _int_or_none(window.get("resets_at"))
+            resets_at = int_or_none(window.get("resets_at"))
         if window_type == top.rate_limit_type:
             utilization = top.utilization if utilization is None else utilization
             resets_at = top.resets_at if resets_at is None else resets_at
         events.append(
             RateLimitObserved(
-                status=_text(window.get("status"))
+                status=text(window.get("status"))
                 or (top.status if window_type == top.rate_limit_type else "unknown"),
                 utilization=utilization,
                 resets_at=resets_at,
@@ -392,13 +398,13 @@ def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list
 # meiva:link base/lm/harness/claude/docs/claude.md
 def _task_notification(message: object, turn_id: str | None) -> list[BridgeEvent]:
     del turn_id
-    task_id = _text(getattr(message, "task_id", None)) or "unknown"
-    status = _text(getattr(message, "status", None)) or "unknown"
+    task_id = text(getattr(message, "task_id", None)) or "unknown"
+    status = text(getattr(message, "status", None)) or "unknown"
     lines = [f"Background task {task_id} reported {status}."]
-    summary = _text(getattr(message, "summary", None))
+    summary = text(getattr(message, "summary", None))
     if summary:
         lines.append(summary)
-    output_file = _text(getattr(message, "output_file", None))
+    output_file = text(getattr(message, "output_file", None))
     if output_file:
         lines.append(f"Output file: {output_file}")
     return [
@@ -415,7 +421,7 @@ def _task_notification(message: object, turn_id: str | None) -> list[BridgeEvent
 # is still stopped by `close()` rather than left running under a dead session.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
 def task_update_status(message: object) -> str | None:
-    return _text(_as_dict(getattr(message, "patch", None)).get("status"))
+    return text(_as_dict(getattr(message, "patch", None)).get("status"))
 
 
 def _origin_kind(raw: object) -> str | None:
@@ -429,26 +435,6 @@ _HANDLERS = {
     "UserMessage": _user,
     "RateLimitEvent": _rate_limit,
 }
-
-
-# meiva:note
-# Anthropic reports `input_tokens` as what was billed at the full rate: the
-# uncached remainder. `cache_read_input_tokens` and `cache_creation_input_tokens`
-# are charged separately and sit outside it, so the turn's total input is their
-# sum — a live turn read as 8 in, 17391 cache-read, 6621 cache-write, which is a
-# 24020-token prompt. Reporting the remainder alone understates the prompt and
-# trips the pricing invariant that cached tokens cannot exceed input.
-# meiva:link base/lm/harness/docs/harness.md
-def _usage(raw: object) -> Usage:
-    data = _as_dict(raw)
-    cache_read = _int_or_zero(data.get("cache_read_input_tokens"))
-    cache_creation = _int_or_zero(data.get("cache_creation_input_tokens"))
-    return Usage(
-        input_tokens=_int_or_zero(data.get("input_tokens")) + cache_read + cache_creation,
-        output_tokens=_int_or_zero(data.get("output_tokens")),
-        cache_creation_input_tokens=cache_creation,
-        cache_read_input_tokens=cache_read,
-    )
 
 
 def _denials(raw: object) -> tuple[str, ...]:
@@ -501,36 +487,3 @@ def _as_dict(value: object) -> dict[str, object]:
 
 def _as_list(value: object) -> list[object]:
     return value if is_object_list(value) else []
-
-
-def _text(value: object) -> str | None:
-    if value is None:
-        return None
-    return str(value)
-
-
-def _int_or_zero(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int | float | str):
-        return 0
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _int_or_none(value: object) -> int | None:
-    if value is None or isinstance(value, bool) or not isinstance(value, int | float | str):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _float_or_none(value: object) -> float | None:
-    if value is None or isinstance(value, bool) or not isinstance(value, int | float | str):
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None

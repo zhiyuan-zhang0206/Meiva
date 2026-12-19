@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Sequence
 from typing import Protocol
 
 from base.lm.harness.cancel import CancelReport
-from base.lm.harness.delivery import HarnessInput, Reconciliation
+from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import BridgeEvent, ContextUsage
 from base.lm.harness.session import BackgroundWork
 
@@ -37,7 +37,5 @@ class HarnessSession(Protocol):
     async def compact(self) -> None: ...
 
     def context_usage(self) -> ContextUsage | None: ...
-
-    async def reconcile(self, keys: Sequence[str]) -> dict[str, Reconciliation]: ...
 
     def background_work(self) -> BackgroundWork: ...

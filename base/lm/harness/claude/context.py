@@ -3,37 +3,16 @@ from __future__ import annotations
 from dataclasses import replace
 
 from base.host.boundary.json_values import is_object_dict
+from base.lm.harness.claude.fields import int_or_none
+from base.lm.harness.claude.mapping import SYNTHETIC_MODEL, parse_assistant_error
+from base.lm.harness.claude.usage import usage_from
 from base.lm.harness.events import ContextUsage
-
-_SYNTHETIC_MODEL = "<synthetic>"
 
 # meiva:note
 # What a Claude SDK message reports about context occupancy: assistant messages carry the
-# prompt's usage (uncached input plus cache read and creation, the same whole-prompt fold as
-# `mapping._usage`), and result messages name each model's context window under `model_usage`.
+# prompt's usage (the same whole-prompt fold as `mapping.usage_from`), and result messages name
+# each model's context window under `model_usage`.
 # meiva:link base/lm/harness/claude/docs/claude.md
-
-
-def _text(value: object) -> str | None:
-    return None if value is None else str(value)
-
-
-def _int_or_zero(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int | float | str):
-        return 0
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
-def _int_or_none(value: object) -> int | None:
-    if value is None or isinstance(value, bool) or not isinstance(value, int | float | str):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def context_usage_from(
@@ -44,14 +23,9 @@ def context_usage_from(
 ) -> ContextUsage | None:
     if type(message).__name__ != "AssistantMessage":
         return None
-    if getattr(message, "isApiErrorMessage", None) is True or (
-        getattr(message, "is_api_error_message", None) is True
-    ):
+    if parse_assistant_error(message) is not None:
         return None
-    raw_error = _text(getattr(message, "error", None))
-    if raw_error is not None and raw_error.strip():
-        return None
-    if _text(getattr(message, "model", None)) == _SYNTHETIC_MODEL:
+    if getattr(message, "model", None) == SYNTHETIC_MODEL:
         return None
     raw = getattr(message, "usage", None)
     if not is_object_dict(raw):
@@ -61,32 +35,24 @@ def context_usage_from(
         for name in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
     ):
         return None
-    cache_read = _int_or_zero(raw.get("cache_read_input_tokens"))
-    cache_creation = _int_or_zero(raw.get("cache_creation_input_tokens"))
     return ContextUsage(
-        used_tokens=_int_or_zero(raw.get("input_tokens")) + cache_read + cache_creation,
+        used_tokens=usage_from(raw).input_tokens,
         window_tokens=window_tokens,
         turn_id=turn_id,
     )
 
 
 def context_window_from(message: object, *, model: str | None = None) -> int | None:
-    if type(message).__name__ != "ResultMessage":
+    if type(message).__name__ != "ResultMessage" or model is None:
         return None
     raw = getattr(message, "model_usage", None)
     if not is_object_dict(raw):
         return None
-    windows: list[int] = []
-    for name, entry in raw.items():
-        if not is_object_dict(entry):
-            continue
-        window = _int_or_none(entry.get("contextWindow"))
-        if window is None or window <= 0:
-            continue
-        if model is not None and name == model:
-            return window
-        windows.append(window)
-    return max(windows) if windows else None
+    entry = raw.get(model)
+    if not is_object_dict(entry):
+        return None
+    window = int_or_none(entry.get("contextWindow"))
+    return window if window is not None and window > 0 else None
 
 
 class ContextMeter:

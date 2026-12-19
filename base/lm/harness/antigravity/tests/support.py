@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -226,6 +226,7 @@ def streaming_session(
 async def start(
     tmp_path: Path,
     *,
+    pre_rows: Sequence[dict[str, object]] = (),
     resume: str | None = None,
     unsolicited: UnsolicitedSink | None = None,
     extra_args: tuple[str, ...] = (),
@@ -236,6 +237,16 @@ async def start(
     registry: SessionRegistry | None = None,
     rpc_address: str | None = None,
 ) -> Harness:
+    if pre_rows:
+        transcript = (
+            tmp_path
+            / "home/.gemini/antigravity-cli/brain/conv-acp"
+            / ".system_generated/logs/transcript_full.jsonl"
+        )
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        _ = transcript.write_text(
+            "".join(json.dumps(row) + "\n" for row in pre_rows), encoding="utf-8"
+        )
     session = make_session(
         tmp_path,
         unsolicited=unsolicited,

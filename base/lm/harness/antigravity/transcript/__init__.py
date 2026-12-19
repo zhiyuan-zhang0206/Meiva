@@ -8,7 +8,6 @@ from __future__ import annotations
 from base.lm.harness.antigravity.transcript.ledger import AgyLedgerTurn, agy_ledger
 from base.lm.harness.antigravity.transcript.parse import (
     ParseState,
-    completed_checkpoint,
     parse_row,
     parse_rows,
     wire_id,
@@ -20,7 +19,6 @@ __all__ = [
     "ParseState",
     "agy_ledger",
     "cli_record_root",
-    "completed_checkpoint",
     "parse_row",
     "parse_rows",
     "record_paths",

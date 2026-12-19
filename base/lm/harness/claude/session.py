@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
-from typing import Protocol, assert_never
+from typing import assert_never
 
 import claude_agent_sdk
 from croniter import croniter
@@ -24,6 +24,7 @@ from base.lm.harness.cancel import (
     observed_cancel,
     unobserved_cancel,
 )
+from base.lm.harness.claude.client import ClaudeClientProtocol, ClaudeSdkProtocol
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.context import ContextMeter
 from base.lm.harness.claude.delivery import (
@@ -33,6 +34,7 @@ from base.lm.harness.claude.delivery import (
     key_uuid,
     user_message,
 )
+from base.lm.harness.claude.fields import origin_kind, task_id
 from base.lm.harness.claude.fork import clone_claude, fork_source_available
 from base.lm.harness.claude.inbound import (
     AwaitedAnswer,
@@ -55,7 +57,7 @@ from base.lm.harness.claude.mapping import (
 )
 from base.lm.harness.claude.options import option_values
 from base.lm.harness.claude.reconciliation.transcript import claude_home, reconcile_inputs
-from base.lm.harness.claude.settle import RunningTurn, settle_result
+from base.lm.harness.claude.settle import PendingCompact, RunningTurn, settle_result
 from base.lm.harness.claude.transcript.window import OpeningInputRecord
 from base.lm.harness.delivery import HarnessInput, InputPhase, Reconciliation, validated_batch
 from base.lm.harness.events import (
@@ -77,7 +79,6 @@ from base.lm.harness.events import (
 from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.process import (
     ChildProbe,
-    SdkClient,
     apply_process_oom_score_adj,
     client_pid,
     client_process,
@@ -94,6 +95,15 @@ from base.lm.harness.session import (
     SessionClosedError,
     describe,
 )
+from base.lm.harness.session.failure import (
+    CompactWhileRunningError,
+    HarnessCompactError,
+)
+
+
+async def _one_message(message: dict[str, object]) -> AsyncIterator[dict[str, object]]:
+    yield message
+
 
 # meiva:note
 # Claude supplies turn evidence through live events or a recorded opening input.
@@ -106,45 +116,6 @@ CANCEL_POLL_SECONDS = 0.02
 # extra idle TTL at most.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
 ANSWER_WAIT_SECONDS = 120.0
-
-
-class ClaudeClientProtocol(SdkClient, Protocol):
-    def connect(self) -> Awaitable[None]: ...
-    def disconnect(self) -> Awaitable[None]: ...
-    def query(self, prompt: str | AsyncIterator[dict[str, object]]) -> Awaitable[None]: ...
-    def interrupt(self) -> Awaitable[None]: ...
-    def stop_task(self, task_id: str) -> Awaitable[None]: ...
-    def receive_messages(self) -> AsyncIterator[object]: ...
-
-
-class ClaudeSdkProtocol(Protocol):
-    @property
-    def ClaudeAgentOptions(self) -> Callable[..., object]:  # noqa: N802
-        # meiva:note
-        # Property name matches the `ClaudeAgentOptions` class exported by `claude_agent_sdk`.
-        ...
-
-    @property
-    def ClaudeSDKClient(self) -> Callable[..., ClaudeClientProtocol]:  # noqa: N802
-        # meiva:note
-        # Property name matches the `ClaudeSDKClient` class exported by `claude_agent_sdk`.
-        ...
-
-
-async def _one_message(message: dict[str, object]) -> AsyncIterator[dict[str, object]]:
-    yield message
-
-
-def _origin_kind(message: object) -> str | None:
-    origin: object = getattr(message, "origin", None)
-    if not is_object_dict(origin):
-        return None
-    value = origin.get("kind")
-    return value if isinstance(value, str) else None
-
-
-def _task_id(message: object) -> str:
-    return str(getattr(message, "task_id", ""))
 
 
 class ClaudeSession(BaseHarnessSession[BridgeConfig]):
@@ -186,6 +157,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._answering: tuple[AwaitedAnswer, ...] = ()
         self._auth_invalidated = False
         self._context = ContextMeter()
+        self._compact: PendingCompact | None = None
 
     async def start(self, *, resume: str | None = None) -> None:
         if self._client is not None:
@@ -230,6 +202,8 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._background = BackgroundTasks()
         self._scheduled = ScheduledWork()
         self._open = None
+        if self._compact is not None:
+            self._compact.fail("Claude session closed during compaction")
         if client is not None and live:
             await self._stop_while_read(client, live)
         await self._close_tasks()
@@ -393,16 +367,32 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         )
 
     # meiva:note
-    # Ask the CLI to compact its own conversation through its stream-json input. The
-    # `compact_boundary` system message remains the completion signal (`ContextCompacted`).
+    # Ask the CLI to compact through its stream-json input; waits for its result plus `ContextCompacted`.
     # meiva:link base/lm/harness/claude/docs/claude.md
     async def compact(self) -> None:
         if self._closed:
             raise SessionClosedError("session is closed")
         if self._auth_invalidated:
             raise SessionClosedError("Claude session authentication failed; start a new session")
+        if self._open is not None:
+            raise CompactWhileRunningError("Claude cannot compact while a turn is running")
+        if self._compact is not None:
+            raise HarnessCompactError("Claude compaction is already in progress")
         client = self._require_client()
-        await client.query(_one_message(compact_message()))
+        pending = PendingCompact()
+        self._compact = pending
+        try:
+            await client.query(_one_message(compact_message()))
+        except Exception as exc:
+            if self._compact is pending:
+                self._compact = None
+            raise HarnessCompactError(f"Claude compact request failed: {exc}") from exc
+        try:
+            await pending.completion.done.wait()
+            pending.completion.raise_if_failed()
+        finally:
+            if self._compact is pending:
+                self._compact = None
 
     # meiva:note
     # The result may reach the bridge before the SDK sees its control reply.
@@ -448,6 +438,8 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         except Exception as exc:
             code = process_returncode(client_process(client))
             reason = StreamEndReason.PROCESS_ERROR if code else StreamEndReason.PROTOCOL_ERROR
+            if self._compact is not None:
+                self._compact.fail(f"Claude CLI exited during compaction: {exc}")
             self._emit(
                 SessionFailed(
                     f"session stream failed: {exc}",
@@ -456,6 +448,8 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             )
         else:
             code = process_returncode(client_process(client))
+            if self._compact is not None:
+                self._compact.fail(f"Claude stream ended during compaction (exit {code})")
             self._emit(
                 SessionFailed(
                     f"Claude event stream ended (exit code: {code})",
@@ -490,6 +484,8 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         for event in map_message(message, turn_id=None):
             if isinstance(event, ContextCompacted):
                 self._emit(replace(event, turn_id=self._open_id()))
+                if self._compact is not None:
+                    self._compact.completion.mark_compacted()
                 continue
             if isinstance(event, SessionStarted):
                 identity = started_identity(event, session_id=self._session_id, model=self._model)
@@ -533,7 +529,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     def _handle_echo(self, message: object) -> None:
         key = self._uuid_keys.get(str(getattr(message, "uuid", "") or ""))
         if key is None:
-            origin = _origin_kind(message)
+            origin = origin_kind(message)
             if self._open is None and origin not in (None, "human"):
                 _ = self._open_harness_turn(origin)
             return
@@ -603,7 +599,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         return turn is not None and (turn_id is None or turn_id == turn.turn_id)
 
     def _handle_task_notification(self, message: object) -> None:
-        self._background = self._background.reported(_task_id(message))
+        self._background = self._background.reported(task_id(message))
         # meiva:note
         # An idle notification is recorded in the event stream, never delivered while the CLI can still
         # answer it: the CLI reads it itself in a turn of its own (recorded for a finished, a failed
@@ -619,7 +615,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             and report is not None
             and getattr(message, "status", None) != "stopped"
         ):
-            self._expect_answer(_task_id(message), report.text)
+            self._expect_answer(task_id(message), report.text)
 
     # meiva:note
     # Between a task notification that reaches an idle session and the first frame of the CLI's own
@@ -656,14 +652,14 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         claimed = self._claimed_by_background | frozenset(tool_snapshot(self._probe, self._cli_pid))
         self._claimed_by_background = frozenset(pid for pid in claimed if self._probe.is_alive(pid))
         self._background = self._background.started(
-            _task_id(message),
+            task_id(message),
             description=str(getattr(message, "description", "") or ""),
             task_type=str(getattr(message, "task_type", "") or ""),
             started_at=self._clock.now().timestamp(),
         )
 
     def _track_task_update(self, message: object) -> None:
-        self._background = self._background.updated(_task_id(message), task_update_status(message))
+        self._background = self._background.updated(task_id(message), task_update_status(message))
 
     # meiva:note
     # Follow the model's own timer tools through the stream: a call is remembered when the model makes
@@ -733,6 +729,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     # first input ran without its required echo.
     # meiva:link base/lm/harness/docs/delivery.md
     def _handle_result(self, message: object) -> None:
+        if self._compact is not None:
+            self._compact.result(message)
+            return
         fields = parse_result(message)
         if (
             fields.origin_kind in (None, "", "human")

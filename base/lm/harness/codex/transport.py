@@ -5,9 +5,12 @@ import contextlib
 import inspect
 import os
 from collections.abc import AsyncIterator, Awaitable, Coroutine, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Protocol
 
+from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.codex.auth import SECRET_ENV_NAMES
+from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import (
     ClosedHandler,
     JsonObject,
@@ -38,6 +41,35 @@ READ_CHUNK_BYTES = 65536
 # stream from a wedged child cannot grow memory without bound.
 # meiva:link base/lm/harness/codex/docs/codex.md
 MAX_FRAME_BYTES = 256 * 1024 * 1024
+
+
+# meiva:note
+# The CLI this session spawns, resolved through the directories a harness installs into as well as
+# PATH: the session environment it is handed need not carry a PATH at all, and a bare name would
+# then resolve against the OS default.
+# meiva:link base/lm/harness/docs/harness.md
+def resolved_binary(
+    config: CodexConfig, environ: Mapping[str, str], *, bin_dirs: Sequence[str] | None = None
+) -> str:
+    return resolve_harness_binary(config.binary, path_env=environ.get("PATH"), bin_dirs=bin_dirs)
+
+
+@dataclass(slots=True)
+class OpeningNotifications:
+    limit: int
+    _frames: list[tuple[str, dict[str, object]]] = field(default_factory=list)
+    _overflow: bool = False
+
+    def append(self, method: str, params: dict[str, object]) -> None:
+        if len(self._frames) >= self.limit:
+            self._overflow = True
+            return
+        self._frames.append((method, params))
+
+    def frames(self) -> list[tuple[str, dict[str, object]]]:
+        if self._overflow:
+            raise RuntimeError("too many notifications before the Codex thread was opened")
+        return self._frames
 
 
 async def _iter_frames(

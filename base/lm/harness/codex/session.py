@@ -2,19 +2,21 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 
-from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness.base_session import ActiveTurn, BaseHarnessSession, SessionBinding
 from base.lm.harness.cancel import (
     CancelReport,
     Sweep,
     foreground_work,
     observed_cancel,
-    spawned_since,
     unobserved_cancel,
 )
-from base.lm.harness.codex.admission import observed_turn_name, rejection_reason
+from base.lm.harness.codex.admission import (
+    observed_interrupt_target,
+    observed_turn_name,
+    rejection_reason,
+)
 from base.lm.harness.codex.auth import build_env
 from base.lm.harness.codex.commands import OpenCommands
 from base.lm.harness.codex.config import CodexConfig
@@ -30,9 +32,9 @@ from base.lm.harness.codex.frames import (
 from base.lm.harness.codex.mapping import (
     item_event,
     text_delta,
-    usage_from,
+    token_usage_from,
 )
-from base.lm.harness.codex.operations import compact_thread, context_usage_from
+from base.lm.harness.codex.operations import PendingCompact, compact_operation, pending_commands
 from base.lm.harness.codex.probe import CodexAppServerProbe as CodexAppServerProbe
 from base.lm.harness.codex.probe import probe_account_and_models as probe_account_and_models
 from base.lm.harness.codex.reconciliation.rollout import codex_home, reconcile_inputs
@@ -47,7 +49,12 @@ from base.lm.harness.codex.requests import (
     turn_start_request,
 )
 from base.lm.harness.codex.subagents import SubagentThreads
-from base.lm.harness.codex.transport import AppServerTransport, StdioAppServer
+from base.lm.harness.codex.transport import (
+    AppServerTransport,
+    OpeningNotifications,
+    StdioAppServer,
+    resolved_binary,
+)
 from base.lm.harness.codex.turns import (
     Inbound,
     NotificationKind,
@@ -85,13 +92,13 @@ from base.lm.harness.process import (
 )
 from base.lm.harness.session import (
     EVENT_STREAM_END,
-    BackgroundItem,
     BackgroundWork,
     ResumeIdentityMismatchError,
     SessionClock,
     SessionClosedError,
     SessionTotals,
 )
+from base.lm.harness.session.failure import CompactWhileRunningError, HarnessCompactError
 
 # meiva:note
 # The three boundaries are the ones every harness bridge has, expressed in
@@ -102,35 +109,6 @@ from base.lm.harness.session import (
 # the app-server pid is unobservable — never a silent pass.
 # meiva:link base/lm/harness/codex/docs/codex.md
 CANCEL_POLL_SECONDS = 0.02
-
-
-# meiva:note
-# The CLI this session spawns, resolved through the directories a harness installs into as well as
-# PATH: the session environment it is handed need not carry a PATH at all, and a bare name would
-# then resolve against the OS default.
-# meiva:link base/lm/harness/docs/harness.md
-def resolved_binary(
-    config: CodexConfig, environ: Mapping[str, str], *, bin_dirs: Sequence[str] | None = None
-) -> str:
-    return resolve_harness_binary(config.binary, path_env=environ.get("PATH"), bin_dirs=bin_dirs)
-
-
-@dataclass(slots=True)
-class _OpeningNotifications:
-    limit: int
-    _frames: list[tuple[str, JsonObject]] = field(default_factory=list)
-    _overflow: bool = False
-
-    def append(self, method: str, params: JsonObject) -> None:
-        if len(self._frames) >= self.limit:
-            self._overflow = True
-            return
-        self._frames.append((method, params))
-
-    def frames(self) -> list[tuple[str, JsonObject]]:
-        if self._overflow:
-            raise RuntimeError("too many notifications before the Codex thread was opened")
-        return self._frames
 
 
 class CodexSession(BaseHarnessSession[CodexConfig]):
@@ -164,7 +142,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         )
         self._home_environ = dict(environ)
         self._starting = False
-        self._opening: _OpeningNotifications | None = None
+        self._opening: OpeningNotifications | None = None
         self._early_notifications: list[tuple[Inbound, JsonObject]] = []
         self._records: dict[str, TurnRecord] = {}
         self._inherited_turns: frozenset[str] = frozenset()
@@ -176,6 +154,7 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._app_server_gone = False
         self._start_tree: dict[int, str] = {}
         self._opened_rollout_path: str | None = None
+        self._compact: PendingCompact | None = None
 
     def _read_records(
         self, session_id: str, keys: Sequence[str]
@@ -187,14 +166,14 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             raise RuntimeError("session already started")
         if self._closed:
             raise SessionClosedError("session is closed")
-        opening = _OpeningNotifications(self.config.max_buffered_events)
+        opening = OpeningNotifications(self.config.max_buffered_events)
         self._opening = opening
         try:
             await self._open_thread(resume, opening)
         finally:
             self._opening = None
 
-    async def _open_thread(self, resume: str | None, opening: _OpeningNotifications) -> None:
+    async def _open_thread(self, resume: str | None, opening: OpeningNotifications) -> None:
         _ = self._begin_generation()
         self._transport.on_notification(self._on_notification)
         self._transport.on_request(self._on_request)
@@ -271,6 +250,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         observable = pid is not None and self._probe.started_at(pid) is not None
         watched = watch_tree(self._probe, pid)
         self._commands = OpenCommands()
+        if self._compact is not None:
+            self._compact.fail("Codex session closed during compaction")
         await self._close_tasks()
         await self._transport.close()
         self._exit_code = self._transport.returncode
@@ -294,17 +275,6 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         return self._transport.pid
 
     # meiva:note
-    # A turn the server began on its own can be interrupted too: when no ticket of ours runs, the
-    # running observed turn is the foreground. A caller that names a turn id must name that one.
-    def _observed_interrupt(self, turn_id: str | None) -> str | None:
-        name = self._observed_name()
-        if name is None or name in self._interrupting:
-            return None
-        if turn_id is not None and self._ledger.local_turn(name) != turn_id:
-            return None
-        return name
-
-    # meiva:note
     # An interrupt ends the turn's work, like a native agent's cancel: the commands the turn started
     # and still has running stop with it. `turn/interrupt` ends the turn but leaves the app-server's
     # `unified_exec` commands running, and the protocol has no request that stops one the model
@@ -317,7 +287,16 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
     # meiva:link base/lm/harness/docs/harness.md
     async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
         ticket = await self._interrupt_target(turn_id)
-        name = ticket.provider_turn_id if ticket is not None else self._observed_interrupt(turn_id)
+        name = (
+            ticket.provider_turn_id
+            if ticket is not None
+            else observed_interrupt_target(
+                turn_id,
+                open_turns=self._ledger.open_turns,
+                observed=self._observed,
+                interrupting=self._interrupting,
+            )
+        )
         if name is None or self._session_id is None:
             return unobserved_cancel(turn_id=turn_id)
         pid = self._transport.pid
@@ -368,15 +347,25 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         )
 
     # meiva:note
-    # Ask the app-server to compact the thread; completion is the existing `contextCompaction`
-    # item mapping to `ContextCompacted`.
+    # Ask the app-server to compact the thread; waits for its compaction turn and item, refuses
+    # while a turn runs, and never opens, settles or bills a harness turn.
     # meiva:link base/lm/harness/codex/docs/codex.md
     async def compact(self) -> None:
         if self._closed:
             raise SessionClosedError("session is closed")
         if not self._started or self._session_id is None:
             raise SessionClosedError("session is not started")
-        await compact_thread(self._call, self._session_id)
+        if self._active is not None or self._observed_name() is not None:
+            raise CompactWhileRunningError("Codex cannot compact while a turn is running")
+        if self._compact is not None:
+            raise HarnessCompactError("Codex compaction is already in progress")
+        pending = PendingCompact()
+        self._compact = pending
+        try:
+            await compact_operation(self._call, self._session_id, pending)
+        finally:
+            if self._compact is pending:
+                self._compact = None
 
     def _observed_name(self) -> str | None:
         for name, local in self._ledger.open_turns.items():
@@ -594,6 +583,13 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             self._emit(event)
 
     def _on_item(self, message: Inbound, params: JsonObject) -> None:
+        if (pending := self._compact) is not None and pending.owns(message.turn_id):
+            completed = message.kind is NotificationKind.ITEM_COMPLETED
+            if (event := pending.item(params, completed=completed)) is not None:
+                self._emit(event)
+                pending.completion.mark_compacted()
+            pending.settle()
+            return
         phase = "completed" if message.kind is NotificationKind.ITEM_COMPLETED else "started"
         self._commands = self._commands.seen(phase, message.turn_id, as_object(params.get("item")))
         local = self._attribute(message.turn_id)
@@ -616,9 +612,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         local = self._attribute(message.turn_id)
         if local is None:
             return
-        self._records[local] = self._turn_record(local).with_usage(usage_from(params))
-        if (usage := context_usage_from(params, turn_id=local)) is not None:
-            self._emit(replace(usage, generation=self.generation))
+        reading = token_usage_from(params, turn_id=local)
+        self._records[local] = self._turn_record(local).with_usage(reading.usage)
+        if reading.context is not None:
+            self._emit(replace(reading.context, generation=self.generation))
 
     # meiva:note
     # An error the server will not retry, on a turn this session is not running, is
@@ -628,6 +625,9 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
     def _on_error(self, params: JsonObject) -> None:
         report = error_report(params)
         if report is None:
+            return
+        if (pending := self._compact) is not None and pending.owns(report.turn_id):
+            pending.fail(f"Codex compaction failed: {report.text}")
             return
         local = self._attribute(report.turn_id)
         if local is None:
@@ -645,6 +645,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
     # text and tools are attributed to it and the next turn we submit waits for it.
     # meiva:link base/lm/harness/docs/delivery.md
     def _on_turn_started(self, params: JsonObject) -> None:
+        if (pending := self._compact) is not None and pending.start(observed_turn_name(params)):
+            return
         ticket = self._active
         if ticket is not None:
             _ = self._bind_turn(ticket, params, starting=self._starting)
@@ -670,6 +672,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
 
     def _on_turn_completed(self, message: Inbound) -> None:
         name = message.turn_id
+        if (pending := self._compact) is not None and pending.owns(name):
+            self._compact = None
+            pending.complete(message.turn)
+            return
         survived = message.turn.get("status") == "completed"
         self._commands = self._commands.turn_ended(name, survived=survived)
         ticket = self._claim(name)
@@ -709,27 +715,18 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         else:
             self._observed.discard(local)
 
-    # meiva:note
-    # A command item still `inProgress` is pending only while the process tree agrees: the
-    # app-server's descendants beyond those it had when it started. An app-server whose tree
-    # cannot be observed (no pid) is taken at its word, because forgetting a live command is the
-    # failure this exists to prevent.
-    # meiva:link base/lm/harness/codex/docs/codex.md
-    def _pending_commands(self) -> tuple[BackgroundItem, ...]:
-        items = self._commands.items
-        pid = self._transport.pid
-        if not items or pid is None:
-            return items
-        grown = spawned_since(snapshot(self._probe, pid), self._start_tree)
-        return items if grown else ()
-
     def background_work(self) -> BackgroundWork:
         if self._closed or self._app_server_gone:
             return BackgroundWork()
         now = self._clock.now().timestamp()
         return BackgroundWork(
             (
-                *self._pending_commands(),
+                *pending_commands(
+                    self._commands.items,
+                    pid=self._transport.pid,
+                    probe=self._probe,
+                    start_tree=self._start_tree,
+                ),
                 *self._subagents.background(now),
                 *self._observed_turn_items(),
             )
@@ -759,6 +756,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
     def _on_transport_closed(self, reason: str) -> None:
         if self._closed:
             return
+        if self._compact is not None:
+            self._compact.fail(f"Codex app-server closed during compaction: {reason}")
         self._observed.clear()
         self._app_server_gone = True
         code = self._transport.returncode
