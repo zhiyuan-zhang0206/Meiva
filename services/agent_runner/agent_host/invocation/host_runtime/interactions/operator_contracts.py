@@ -9,11 +9,11 @@ from pydantic import Field, model_validator
 from base.agents.history.live_cursor import LiveCursor
 from base.agents.inbox.host_write import DeliveryReceipt
 from base.agents.incarnation.host_sdk import RestartLetter
-from base.agents.messages.inbound import StrictInboxDelivery
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
+from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours

@@ -20,6 +20,7 @@ from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.host_sdk import InterruptAgent, SpawnAgent
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
@@ -273,7 +274,9 @@ async def test_sdk_send_enqueues_through_the_agent_outbox_with_its_claim(tmp_pat
     result = await host.service.send_message(405, "hello", caller, operation_key="sdk-op")
     assert result is None
     assert host.peer.delivery is not None
-    assert host.peer.delivery.enqueued == [(CHILD, ROOT, OperationKey("sdk-op"), "hello", "chat")]
+    assert host.peer.delivery.enqueued == [
+        (CHILD, ROOT, OperationKey("sdk-op"), "hello", "chat", None)
+    ]
     assert len(claims) == 1
     with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.send_message(999, "hello", caller, operation_key="sdk-op")
@@ -297,7 +300,9 @@ async def test_sdk_peer_effects_trust_a_remote_uuid_unknown_to_routing(tmp_path:
         await host.service.send_message(REMOTE, "hello", caller, operation_key="remote-send")
         is None
     )
-    assert delivery.enqueued == [(CHILD, REMOTE, OperationKey("remote-send"), "hello", "chat")]
+    assert delivery.enqueued == [
+        (CHILD, REMOTE, OperationKey("remote-send"), "hello", "chat", None)
+    ]
     assert (
         await host.service.interrupt_agent(
             REMOTE, caller, message="stop", operation_key="remote-int"
@@ -310,7 +315,14 @@ async def test_sdk_peer_effects_trust_a_remote_uuid_unknown_to_routing(tmp_path:
     assert (
         await host.service.send_message("405", "alias", caller, operation_key="alias-send") is None
     )
-    assert delivery.enqueued[-1] == (CHILD, ROOT, OperationKey("alias-send"), "alias", "chat")
+    assert delivery.enqueued[-1] == (
+        CHILD,
+        ROOT,
+        OperationKey("alias-send"),
+        "alias",
+        "chat",
+        None,
+    )
     with pytest.raises(LookupError, match=f"Unknown agent: {REMOTE}"):
         _ = await host.service.send_message(
             str(REMOTE), "hello", ExternalCaller(str(CHILD)), operation_key="ext-send"
@@ -369,6 +381,7 @@ async def test_external_send_accepts_locally_or_delivers_to_a_peer(tmp_path: Pat
             "content": "remote ping",
             "kind": "chat",
             "payload_json": None,
+            "delivery": None,
         }
     ]
     with pytest.raises(LookupError, match="Unknown agent: 999"):
@@ -382,6 +395,56 @@ async def test_external_send_accepts_locally_or_delivers_to_a_peer(tmp_path: Pat
         _ = await missing.service.send_message(
             407, "ping", ExternalCaller(caller), operation_key="op"
         )
+
+
+@pytest.mark.parametrize("delivery", [None, InboxDelivery.STEER, InboxDelivery.QUEUE])
+async def test_sdk_send_carries_the_delivery_choice_to_the_agent_outbox(
+    tmp_path: Path, delivery: InboxDelivery | None
+) -> None:
+    recorded = RecordedDelivery()
+    host = capability_host(tmp_path, peer=RecordedPeer(delivery=recorded))
+    result = await host.service.send_message(
+        405, "hello", _agent_caller(CHILD), operation_key="sdk-delivery", delivery=delivery
+    )
+    assert result is None
+    assert recorded.enqueued == [
+        (CHILD, ROOT, OperationKey("sdk-delivery"), "hello", "chat", delivery)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("delivery", "stored"),
+    [
+        (None, InboxDelivery.STEER),
+        (InboxDelivery.STEER, InboxDelivery.STEER),
+        (InboxDelivery.QUEUE, InboxDelivery.QUEUE),
+    ],
+)
+async def test_external_send_carries_delivery_locally_and_remotely(
+    tmp_path: Path, delivery: InboxDelivery | None, stored: InboxDelivery
+) -> None:
+    host = capability_host(
+        tmp_path / "local", peer=RecordedPeer(host_deliver=RecordedHostDeliver())
+    )
+    caller = str(CHILD)
+    result = await host.service.send_message(
+        405, "local ping", ExternalCaller(caller), operation_key="mcp-local", delivery=delivery
+    )
+    assert result.inbox_id is not None
+    with host.writes.local_turn_transaction(ROOT, write=False) as (conn, _):
+        facts = read_inbound_facts(conn, ROOT, after_id=0, limit=10)
+    assert [(fact.content, fact.delivery) for fact in facts] == [("local ping", stored)]
+    assert host.peer.host_deliver is not None and host.peer.host_deliver.calls == []
+
+    remote = capability_host(
+        tmp_path / "remote", peer=RecordedPeer(host_deliver=RecordedHostDeliver())
+    )
+    sent = await remote.service.send_message(
+        407, "remote ping", ExternalCaller(caller), operation_key="mcp-remote", delivery=delivery
+    )
+    assert sent.inbox_id == 77
+    assert remote.peer.host_deliver is not None
+    assert remote.peer.host_deliver.calls[-1]["delivery"] == delivery
 
 
 async def test_sdk_spawn_uses_the_live_scope_for_local_and_remote_children(

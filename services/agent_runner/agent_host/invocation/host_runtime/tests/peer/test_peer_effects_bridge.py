@@ -6,11 +6,13 @@ from uuid import UUID
 
 import httpx
 import jsonschema
+import pytest
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.peer_capability import InterruptAgentResult, SpawnAgentQuery
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
@@ -101,6 +103,37 @@ async def test_bridge_peer_send_and_interrupt_validate_strict_outputs(tmp_path: 
         ):
             output_schema = _OBJ.validate_python(tools[name]["outputSchema"])
             jsonschema.validate(payload, output_schema)
+
+
+@pytest.mark.parametrize(
+    ("delivery", "stored"),
+    [
+        (None, InboxDelivery.STEER),
+        ("steer", InboxDelivery.STEER),
+        ("queue", InboxDelivery.QUEUE),
+    ],
+)
+async def test_bridge_peer_send_stores_the_chosen_delivery(
+    tmp_path: Path, delivery: str | None, stored: InboxDelivery
+) -> None:
+    app, bridge, _reg = setup_bridge_app(tmp_path)
+    async with mcp_client(app) as client:
+        await _init_session(client)
+        arguments: dict[str, object] = {
+            "caller": str(AGENT),
+            "to": "405",
+            "content": "delivery ping",
+            "operation_key": f"delivery-send-{delivery}",
+        }
+        if delivery is not None:
+            arguments["delivery"] = delivery
+        sent = await tool_call(client, "send_message", arguments)
+        assert sent["delivered"] is True
+    with bridge.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_inbound_facts(conn, AGENT, after_id=0, limit=20)
+    assert [(fact.content, fact.delivery) for fact in facts if fact.content == "delivery ping"] == [
+        ("delivery ping", stored)
+    ]
 
 
 async def test_bridge_peer_effects_admit_only_matching_known_callers(tmp_path: Path) -> None:

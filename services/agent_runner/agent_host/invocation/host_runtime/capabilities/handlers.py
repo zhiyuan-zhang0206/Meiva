@@ -178,7 +178,11 @@ async def send_message_sdk(
 ) -> HostSDKResult | HostSDKRefusal:
     try:
         await service.send_message(
-            request.target, request.content, caller, operation_key=request.operation_key
+            request.target,
+            request.content,
+            caller,
+            operation_key=request.operation_key,
+            delivery=request.delivery,
         )
     except UnknownAgentError:
         return HostSDKRefusal(reason="unknown_alias")
@@ -189,7 +193,11 @@ async def send_message_mcp(
     service: HostCapabilityService, query: SendMessageQuery, caller: ExternalCaller
 ) -> SendMessageResult:
     return await service.send_message(
-        query.to, query.content, caller, operation_key=query.operation_key
+        query.to,
+        query.content,
+        caller,
+        operation_key=query.operation_key,
+        delivery=query.delivery,
     )
 
 

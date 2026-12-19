@@ -44,6 +44,7 @@ from base.api_contracts.agent_roster import (
     AgentDirectoryRow,
 )
 from base.api_contracts.ask import AskBatch
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.memory_search import MemorySearchPurpose
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
@@ -405,6 +406,7 @@ class HostCapabilityService:
         caller: AgentCaller,
         *,
         operation_key: str | None,
+        delivery: InboxDelivery | None = None,
     ) -> None: ...
 
     @overload
@@ -415,6 +417,7 @@ class HostCapabilityService:
         caller: ExternalCaller,
         *,
         operation_key: str | None,
+        delivery: InboxDelivery | None = None,
     ) -> SendMessageResult: ...
 
     async def send_message(
@@ -424,22 +427,24 @@ class HostCapabilityService:
         caller: AgentCaller | ExternalCaller,
         *,
         operation_key: str | None,
+        delivery: InboxDelivery | None = None,
     ) -> SendMessageResult | None:
         if isinstance(caller, AgentCaller):
             resolved = await asyncio.to_thread(self._agent_peer_target, target)
-            delivery = self._peer.delivery
-            if delivery is None:
+            outbox = self._peer.delivery
+            if outbox is None:
                 raise NotCurrentHostError("This host has no agent delivery configured")
             if operation_key is None:
                 raise ValueError("An agent message requires an operation key")
             key = OperationKey(operation_key)
             _ = await asyncio.to_thread(
-                delivery.enqueue,
+                outbox.enqueue,
                 caller.agent,
                 resolved,
                 key,
                 content,
                 kind="chat",
+                delivery=delivery,
                 authorize_source=caller.authorize_source,
             )
             return None
@@ -456,6 +461,7 @@ class HostCapabilityService:
             principal=f"agent:{caller.caller}",
             op_key=op_key,
             content=content,
+            delivery=delivery,
         )
         return SendMessageResult(
             uuid=row.uuid,

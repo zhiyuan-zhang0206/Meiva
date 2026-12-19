@@ -104,8 +104,8 @@ identity; returning conversations reuse their UUID. Agent rows carry only
     Bearer authentication is sufficient and no `caller` is accepted; unknown
     fields and wrong types are rejected by the strict schema, and the peer row
     carries only `uuid`, `alias`, and `label`.
-- `send_message(caller, to, content, operation_key?)`
-  - Sends an agent-to-agent message to a cluster agent or external peer by numeric alias or UUID (sender is identified by a verified `caller`; fails with candidate UUIDs if a numeric alias is ambiguous). It is a strict capability row: unknown fields and wrong types are rejected, and the result carries the peer row (`uuid`, `alias`, `label`), `delivered: true`, and the inbox id. Never use this for human replies.
+- `send_message(caller, to, content, operation_key?, delivery?)`
+  - Sends an agent-to-agent message to a cluster agent or external peer by numeric alias or UUID (sender is identified by a verified `caller`; fails with candidate UUIDs if a numeric alias is ambiguous). `delivery` is optional: `steer` (the default when omitted) joins the target's running turn, while `queue` waits for its next turn. It is a strict capability row: unknown fields, wrong types and unknown `delivery` values are rejected, and the result carries the peer row (`uuid`, `alias`, `label`), `delivered: true`, and the inbox id. Never use this for human replies.
 - `spawn_agent(caller, model, harness?, prompt?, label?, reasoning_effort?, machine?, fork_from?, display_to_user?, operation_key?)`
   - Spawns a new worker agent across configured harnesses (`meiva`, `claude_code`, `codex`, `antigravity`), or forks from an existing agent via `fork_from`. `caller` is required and verified (header agreement plus a known agent); strict schema validation rejects unknown fields and wrong types.
   - A worker spawned on the caller's host records the caller as its spawner, so the live roster and Inspector list it under the calling external agent (`fork_from` still names the parent when given, and is omitted from the result when absent). Remote-machine spawns carry the spawner through the node peer call; their result `uuid` may be `null`.

@@ -31,7 +31,7 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
    - For status updates, answers, or results for a human user: call `display_to_user(caller, content=..., suggestions=[...], inbox_id=..., operation_key=...)`.
    - For a high-level user-facing steps checklist above the composer: call `set_steps(caller, goal="...", steps=[{"title": ..., "status": ...}])` at stage transitions, replans, completion, or external waits. The goal is required when steps is non-empty; clearing with `steps=[]` takes no goal. Describe waits in the title.
    - For structured decisions or clarifications from a human user: call `ask(caller, questions=[...], operation_key=...)`.
-   - For delegating or coordinating with cluster or peer agents: call `send_message(caller, to=..., content=..., operation_key=...)`, `spawn_agent(caller, ...)`, `get_status(agent=...)`, `get_last_message(agent=...)`, or `interrupt_agent(agent=..., message=...)`.
+   - For delegating or coordinating with cluster or peer agents: call `send_message(caller, to=..., content=..., operation_key=..., delivery=...)`, `spawn_agent(caller, ...)`, `get_status(agent=...)`, `get_last_message(agent=...)`, or `interrupt_agent(agent=..., message=...)`. The optional `delivery` is `steer` (the default) to join a running turn, or `queue` to wait for the next turn.
 4. **Pass files by the handoff protocol:** A cloud client passes files through Google Drive with a size and SHA-256 check, never as message content; see [the file handoff protocol](../SKILL.md#cloud-personal-agent---cluster-file-handoff-protocol).
 
 ## Tool Capabilities Reference

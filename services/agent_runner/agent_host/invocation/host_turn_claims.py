@@ -16,7 +16,7 @@ from base.agents.inbox.sqlite_store import (
     read_inbound_facts,
     read_receipt,
 )
-from base.agents.messages.inbound import InboxDelivery
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,

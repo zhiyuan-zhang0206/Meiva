@@ -15,7 +15,6 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from base.agents.messages.inbound import StrictInboxDelivery, delivery_argument
 from base.agents.messages.quote import HostChatQuote, host_chat_payload
 from base.agents.upload_delivery.host_attachments import (
     AttachmentIds,
@@ -28,6 +27,7 @@ from base.agents.upload_delivery.host_attachments import (
     read_attachment,
     stage_attachment,
 )
+from base.api_contracts.inbox_delivery import StrictInboxDelivery, delivery_argument
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 

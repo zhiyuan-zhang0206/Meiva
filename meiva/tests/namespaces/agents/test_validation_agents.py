@@ -18,6 +18,7 @@ from base.agents.incarnation.host_sdk import (
     SpawnAccepted,
     SpawnAgent,
 )
+from base.api_contracts.inbox_delivery import InboxDelivery
 from meiva import agents
 from meiva.sdk_surface import process_context
 from meiva.tests.fixtures.host_sdk import bound_host
@@ -89,6 +90,29 @@ class TestAgentsEntries:
     def test_send_message_content_unwraps(self, host_requests: list[HostSDKRequest]) -> None:
         agents.send_message(7, ("hi",), operation_key="op-1")  # pyright: ignore[reportArgumentType]
         assert host_requests == [SendToAgent(target=7, operation_key="op-1", content="hi")]
+
+    def test_send_message_forwards_delivery_choice(
+        self, host_requests: list[HostSDKRequest]
+    ) -> None:
+        agents.send_message(7, "hi", operation_key="op-steer", delivery="steer")
+        agents.send_message(7, "hi", operation_key="op-queue", delivery="queue")
+        agents.send_message(7, "hi", operation_key="op-default")
+        assert host_requests == [
+            SendToAgent(
+                target=7, operation_key="op-steer", content="hi", delivery=InboxDelivery.STEER
+            ),
+            SendToAgent(
+                target=7, operation_key="op-queue", content="hi", delivery=InboxDelivery.QUEUE
+            ),
+            SendToAgent(target=7, operation_key="op-default", content="hi"),
+        ]
+
+    def test_send_message_unknown_delivery_fails_before_the_host(
+        self, host_requests: list[HostSDKRequest]
+    ) -> None:
+        with pytest.raises(ValueError, match="delivery must be steer or queue"):
+            agents.send_message(7, "hi", operation_key="op-bad", delivery=cast(Any, "later"))
+        assert host_requests == []
 
     def test_send_message_multi_element_type_errors(
         self, host_requests: list[HostSDKRequest]

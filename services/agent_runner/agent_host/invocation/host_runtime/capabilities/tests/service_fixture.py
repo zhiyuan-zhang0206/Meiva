@@ -26,6 +26,7 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.status import LiveHostPeerObservation, LiveHostState
 from base.cluster.authority.tests.hosting_fixture import record_hosts
@@ -325,8 +326,8 @@ class RecordedBirths:
 
 @dataclass
 class RecordedDelivery:
-    enqueued: list[tuple[UUID, UUID, OperationKey, str, str]] = field(
-        default_factory=list[tuple[UUID, UUID, OperationKey, str, str]]
+    enqueued: list[tuple[UUID, UUID, OperationKey, str, str, InboxDelivery | None]] = field(
+        default_factory=list[tuple[UUID, UUID, OperationKey, str, str, InboxDelivery | None]]
     )
 
     def enqueue(
@@ -338,12 +339,13 @@ class RecordedDelivery:
         *,
         kind: str = "message",
         payload_json: str | None = None,
+        delivery: InboxDelivery | None = None,
         authorize_source: Callable[[Connection], None] | None = None,
     ) -> object:
         del payload_json
         if authorize_source is not None:
             _claim(authorize_source)
-        self.enqueued.append((source, target, operation_key, content, kind))
+        self.enqueued.append((source, target, operation_key, content, kind, delivery))
         return None
 
 
@@ -362,6 +364,7 @@ class RecordedHostDeliver:
         content: str,
         kind: str = "chat",
         payload_json: str | None = None,
+        delivery: InboxDelivery | None = None,
     ) -> dict[str, object]:
         self.calls.append(
             {
@@ -372,6 +375,7 @@ class RecordedHostDeliver:
                 "content": content,
                 "kind": kind,
                 "payload_json": payload_json,
+                "delivery": delivery,
             }
         )
         result: dict[str, object] = {"delivered": True, "host": target_node}

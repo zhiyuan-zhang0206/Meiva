@@ -15,11 +15,11 @@ from base.agents.inbox.host_write import (
     inbox_operation_id,
     request_digest,
 )
-from base.agents.messages.inbound import InboxDelivery
 from base.agents.to_user.delivery.timeline_row import (
     install_timeline_row_schema,
     record_inbox_timeline_row,
 )
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 

@@ -7,12 +7,19 @@ Two paths for direct agent-to-agent communication: `send_message` pushes a messa
 ## `send_message`
 
 ```python
-def send_message(agent_id: int | UUID | str, content: str, *, operation_key: str | None = None) -> None
+def send_message(
+    agent_id: int | UUID | str,
+    content: str,
+    *,
+    operation_key: str | None = None,
+    delivery: Literal["steer", "queue"] | None = None,
+) -> None
 ```
 
 ### Semantics
 
 - **Delivery** — accepts the message and wakes the target if idle. The call returns without waiting for a reply.
+- **Steer or queue** — `delivery="steer"` (the default) joins the peer's running turn; `delivery="queue"` waits for its next turn. An idle peer starts a turn either way.
 - Address any peer by UUID or numeric alias. In a Node turn, supply an operation key and keep it for retries.
 
 ### Typical Use

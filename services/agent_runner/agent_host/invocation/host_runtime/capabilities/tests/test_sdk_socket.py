@@ -44,6 +44,7 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.api_contracts.ask import parse_ask_items
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.peer_capability import AgentMessageRow, AgentStatusRow
 from base.api_contracts.user_delivery import parse_set_steps
 from base.host.boundary.json_values import is_object_dict
@@ -474,7 +475,9 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
             client.interrupt, 405, "stop", operation_key="sdk-interrupt"
         )
     assert peer.delivery is not None
-    assert peer.delivery.enqueued == [(GRANDCHILD, ROOT, OperationKey("sdk-send"), "hello", "chat")]
+    assert peer.delivery.enqueued == [
+        (GRANDCHILD, ROOT, OperationKey("sdk-send"), "hello", "chat", None)
+    ]
     assert local_alias == 501
     assert remote_alias == 601
     assert births.children[0][0] == GRANDCHILD
@@ -502,7 +505,7 @@ async def test_the_socket_sends_and_interrupts_an_unknown_remote_uuid(tmp_path: 
         )
     assert interrupted is True
     assert delivery.enqueued == [
-        (GRANDCHILD, REMOTE, OperationKey("sdk-remote-send"), "hi", "chat")
+        (GRANDCHILD, REMOTE, OperationKey("sdk-remote-send"), "hi", "chat", None)
     ]
     assert calls.requests == [
         (
@@ -510,6 +513,28 @@ async def test_the_socket_sends_and_interrupts_an_unknown_remote_uuid(tmp_path: 
             REMOTE,
             InterruptAgent(target=REMOTE, message="stop", operation_key="sdk-remote-interrupt"),
         )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("delivery", "stored"),
+    [
+        (None, None),
+        (InboxDelivery.STEER, InboxDelivery.STEER),
+        (InboxDelivery.QUEUE, InboxDelivery.QUEUE),
+    ],
+)
+async def test_the_socket_carries_send_message_delivery(
+    tmp_path: Path, delivery: InboxDelivery | None, stored: InboxDelivery | None
+) -> None:
+    recorded = RecordedDelivery()
+    async with _serving(tmp_path, peer=RecordedPeer(delivery=recorded)) as (path, _host):
+        client = HostSDKClient(path)
+        await asyncio.to_thread(
+            client.send, 405, "hi", operation_key="sdk-delivery", delivery=delivery
+        )
+    assert recorded.enqueued == [
+        (GRANDCHILD, ROOT, OperationKey("sdk-delivery"), "hi", "chat", stored)
     ]
 
 
@@ -597,9 +622,10 @@ class _InternalLookupDelivery(RecordedDelivery):
         *,
         kind: str = "message",
         payload_json: str | None = None,
+        delivery: InboxDelivery | None = None,
         authorize_source: Callable[[Connection], None] | None = None,
     ) -> object:
-        del source, target, operation_key, content, kind, payload_json, authorize_source
+        del source, target, operation_key, content, kind, payload_json, delivery, authorize_source
         raise LookupError("internal delivery failure")
 
 

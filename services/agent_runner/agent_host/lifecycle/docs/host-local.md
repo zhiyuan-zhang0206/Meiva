@@ -458,7 +458,8 @@ launcher. Use CodeAct from the harness's command tool:
   or a configured legacy Agent number. Peer delivery is required. The host
   resolves a number once and records the UUID in the Agent outbox. Reuse
   the same operation key and content to retry a send, including when switching
-  from a number to its UUID.
+  from a number to its UUID. The optional `delivery` chooses `steer` (the
+  default) or `queue` for the target's inbox row.
 - `meiva.self.AGENT_ID` gives the configured legacy number for an imported Agent.
   For Agents without an imported number, use `meiva.self.AGENT_UUID`.
 
