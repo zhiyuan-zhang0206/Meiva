@@ -4,8 +4,9 @@
 A shared headed Chrome management service on agent-runner — a three-component architecture that enables one Chrome instance to be reused by all agents, replacing the previous N-fold memory waste of each agent spawning its own Chrome.
 
 **Role**: runs as the `browser` launchd sidecar
-(`io.meiva.host.<node>.sidecar.browser`); its plist is installed outside this
-repo, and `host_deploy` discovers and reloads the installed unit. The `browser`
+(`io.meiva.host.<node>.sidecar.browser`); `host_deploy` renders and installs its
+plist from the unit-spec table (with `--machine-name <node>`) and reloads the
+unit. The `browser`
 unit always hosts the shared `chrome-devtools-mcp` upstream as its in-unit
 `browser-mcp` child on the Chrome MCP socket derived from the home and CDP port;
 there is no standalone `browser-mcp` sidecar.
@@ -27,7 +28,7 @@ See [Browser Service Gating](gating.md). Per-agent tab groups: [tab-groups](tab-
 
 ## Key Dependencies
 - [MCP Server System](../../../../../meiva/mcps/docs/mcps.md) — `chrome-devtools-mcp` is the upstream
-- Launchd unit (`browser`; plist installed outside this repo, discovered and validated by `host_deploy`) — one unit owns Chrome and its in-unit MCP child; `KeepAlive` restarts the unit when Chrome or the child exits; CDP and profile/process checks distinguish our supervised Chrome from an orphan holding the port or another unit's browser
+- Launchd unit (`browser`; plist rendered and installed by `host_deploy` from the unit-spec table with `--machine-name <node>`) — one unit owns Chrome and its in-unit MCP child; `KeepAlive` restarts the unit when Chrome or the child exits; CDP and profile/process checks distinguish our supervised Chrome from an orphan holding the port or another unit's browser
 
 ## Entry Points
 - `services/desktop/browser/daemon.py` — Chrome launch, configured by its unit's flags ([launch flags](../../../../desktop/browser/docs/operations.md#launch-flags)); `browser_incapability()` refuses machines lacking display/Chrome/npx

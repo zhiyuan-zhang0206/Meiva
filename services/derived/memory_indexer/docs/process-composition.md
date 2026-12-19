@@ -5,8 +5,8 @@ The service entry is the explicit launch: every input comes from its flags
 the host credentials file named by `--credentials-file`, read with the shared strict reader
 (`base/host/credentials.py`) for `GEMINI_API_KEY` and `MEIVA_EMBEDDINGGEMMA_API_KEY`.
 `--require-api-key` fails the start when the selected embedding backend's key is missing. The
-sidecar takes `--credentials-file` (and `--require-api-key`); until `host_deploy` renders sidecar
-units, the installed plist must carry them. The unit's plist carries those flags; there is no
+sidecar spec carries `--credentials-file` (and `--require-api-key`), rendered by `host_deploy`
+from `host.json` `credentials_file`. The unit's plist carries those flags; there is no
 configuration owner, no secret in the plist environment and no remote configuration fetch. The
 pidfile and health port come from the flag-built `ServiceEndpoint`. Before running, the entry
 opens the stderr sink and `<home>/logs/memory_indexer.log` and routes stdlib logging into them

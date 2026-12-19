@@ -152,7 +152,9 @@ class.
   `--chrome-profile`, `--chrome-binary` (else the platform default) and the required
   `--machine-name`, which it hands on to its in-unit `browser-mcp` child. It no longer takes
   `--mcp-socket`: the child listens on `chrome_mcp_socket(home, cdp_port)`.
-- `computer-mcp`: `--home`, `--socket` and `--machine-name`.
+- `computer-mcp`: `--home`, `--socket` and `--machine-name`; the rendered spec
+  supplies `--machine-name`, `--home` defaults from `MEIVA_HOME` and the socket
+  from the host home.
 
 The in-unit `browser-mcp` child takes `--home`, `--cdp-port`, `--socket` and
 `--machine-name` from `browser`'s companion launch line.
@@ -163,16 +165,14 @@ required and must be non-blank: a `browser` or `computer-mcp` unit without it
 fails at argument parsing before anything spawns, and `browser` hands the same
 flag on to its `browser-mcp` child.
 
-The installed `io.meiva.host.<node>.sidecar.browser` LaunchAgent plist must
-carry `--machine-name <node>` in its `ProgramArguments`. `host_deploy` preflight
-and activation refuse an installed `browser` plist missing a non-blank
-`--machine-name`, naming the plist and the missing flag before restarting any
-service, instead of letting launchd respawn a unit that exits at argument
-parsing. Add the flag to the installed plist by hand; this repository has no
-sidecar plist renderer yet.
+The `io.meiva.host.<node>.sidecar.browser` LaunchAgent plist is rendered by
+`host_deploy` from the unit-spec table and always carries `--machine-name <node>`
+in its `ProgramArguments`; a browser spec cannot be built without a non-blank
+machine name, and `computer-mcp` carries the same flag. The renderer replaces
+old hand-written sidecar plists, and the final migration re-renders them.
 
 The units are long-lived: a deploy flips `<host_home>/current` and restarts
-them with the arguments their plist already carries.
+them with the arguments in their rendered unit spec.
 
 Every other tunable is a constant in the module that uses it: the CDP and
 permissions-helper ports (`base.host.env.port_table.FIXED_PORTS`), the MCP call

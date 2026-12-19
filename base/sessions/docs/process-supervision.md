@@ -4,9 +4,9 @@
 `base/daemon/shutdown.py`, `base/daemon/health.py`: services, orchestration sessions and agent
 processes are **native** sessions; agent shells are held by the machine's **pty-sessions
 sidecar** ([PTY sessions — every agent interactive shell lives in the pty-sessions service](../pty/docs/pty_sessions/pty_sessions.md)).
-Launchd owns the host, web and sidecar units; `host_deploy` derives and installs the
-host plist, copies the release entrypoints, and reloads the installed units it discovers,
-while web and sidecar plists are installed outside this repo. Daemon health
+Launchd owns the host, web and sidecar units; `host_deploy` renders every unit spec from
+one table, installs the specs through `ProcessSupervisor`, copies the release entrypoints,
+and reloads the installed units. Daemon health
 accepts either one `Liveness` heartbeat or a worst-case `LivenessGroup` whose
 per-loop progress snapshots make concurrent-loop failures attributable. OS
 schedulers own boot autostart; `meiva logs rotate` and `meiva logs retention`

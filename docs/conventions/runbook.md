@@ -31,10 +31,11 @@ and UI with a local bearer token
 ([reachability and credentials](data/reachability-and-credentials.md)).
 After a credential leak follow [credential rotation](#credential-rotation).
 
-Host, web and sidecar processes are launchd LaunchAgents. `host_deploy`
-derives and installs the host plist, copies the release entrypoints, and reloads
-the installed launchd units it discovers; web and sidecar plists are installed
-outside this repo. Persistent PTYs have separate custody. See
+Host, web and sidecar processes are launchd LaunchAgents. `host_deploy` renders
+every unit spec (host, web and every installed managed sidecar) from one table
+and installs the specs through `ProcessSupervisor`; it copies the release
+entrypoints and reloads the installed units. External bridge jobs keep their
+own plists. Persistent PTYs have separate custody. See
 [host and web release lifecycle](#host-and-web-release-lifecycle).
 CI provisions a separate isolated test surface; neither tests nor build
 tooling may target a production home. See [CI](#ci-continuous-integration).
@@ -106,10 +107,11 @@ Two operational consequences worth stating here:
 
 ## Long-running processes: one service per session
 
-Launchd owns the host process, the loopback web server and the managed sidecars
-it discovers; `host_deploy` derives and installs the host plist, copies the
-release entrypoints, and reloads the installed units. Web and sidecar plists are
-installed outside this repo. Their labels and logs are described under
+Launchd owns the host process, the loopback web server and the managed sidecars;
+`host_deploy` renders and installs their plists from its unit-spec table (an
+installed sidecar plist marks the sidecars a host runs, and the renderer
+replaces it), copies the release entrypoints, and reloads the installed units.
+Their labels and logs are described under
 [Is this process supervised, and by which home?](#is-this-process-supervised-and-by-which-home).
 Persistent interactive shells use the
 [PTY generation boundary](../../base/sessions/pty/docs/generation-boundary.md).
@@ -220,16 +222,13 @@ staged and activated by the agent-host deployer; see
 `python -m scripts.host_ops.host_deploy status` prints a host's current and previous
 host and web releases.
 
-The installed `io.meiva.host.<node>.sidecar.browser` LaunchAgent plist must carry
-`--machine-name <node>` in its `ProgramArguments`. `host_deploy` refuses to
-prepare or activate a release when that installed plist lacks a non-blank
-`--machine-name`, naming the plist and the missing flag before restarting any
-service; add the flag to the installed plist first. The repository has no
-sidecar plist renderer yet. The installed `embeddinggemma` and `memory-indexer`
-sidecar plists must also carry `--credentials-file <absolute path>` and
-`--require-api-key`: the sidecar takes `--credentials-file` (and
-`--require-api-key`); until `host_deploy` renders sidecar units, the installed
-plist must carry them.
+`host_deploy` renders every host, web and installed managed-sidecar plist from
+one unit-spec table. The `browser` and `computer-mcp` specs always carry
+`--machine-name <node>`; the `embeddinggemma` and `memory-indexer` specs always
+carry `--credentials-file <absolute path>` (from `host.json` `credentials_file`)
+and `--require-api-key`. A spec whose required input is missing fails prepare
+and activation before any service restarts. The renderer replaces hand-written
+sidecar plists; the final migration re-renders them.
 
 ### Updating a networked cluster
 
@@ -245,7 +244,7 @@ python -m scripts.host_ops.host_deploy fleet --ref <sha>
 The fleet config holds `controller_home` and a `hosts` map. Each host can override its
 `node_name`, `peer_url`, `drain_timeout_s`, `health_timeout_s`, `web_health_timeout_s` or
 `force`. An optional `name` must match the map key. Each peer uses its own `host.json`
-deploy settings and discovers its installed units.
+deploy settings and renders its installed units.
 
 Every host prepares while serving. It fetches and builds the release, checks that the
 host bootstrap and Agent registry can be read, and runs the staged release's
@@ -661,7 +660,9 @@ running or kept as `previous`. Launchd owns the running
 processes: the Agent Host (`io.meiva.host.<node>`), the loopback web server
 (`io.meiva.web.<node>`), the managed sidecars
 (`io.meiva.host.<node>.sidecar.<kind>`) and external bridge jobs
-(`io.meiva.bridge.*`). The native evidence that matters is the loaded launchd
+(`io.meiva.bridge.*`). `host_deploy` renders and installs the host, web and
+installed managed-sidecar plists through `ProcessSupervisor`. The native
+evidence that matters is the loaded launchd
 job and its listener: `launchctl print gui/<uid>/<label>` shows the loaded pid
 and arguments, and `host_deploy status` prints current and previous releases.
 
