@@ -1,4 +1,4 @@
-"""The claim node's container mode: with no Native inbox it dispatches nothing."""
+"""The claim node's container mode: with no Meiva Harness inbox it dispatches nothing."""
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END
@@ -10,7 +10,7 @@ from agent.state import AgentState
 
 
 async def test_container_mode_continues_without_touching_messages():
-    """No Native inbox → container mode skips all inbound dispatch and heads to
+    """No Meiva Harness inbox → container mode skips all inbound dispatch and heads to
     before_llm without writing messages. The system prompt an eval starts from is
     laid down by `init_context`, which runs before claim (see
     agent/graph/tests/test_init_context.py)."""
@@ -25,7 +25,7 @@ async def test_container_mode_continues_without_touching_messages():
 
 
 async def test_container_mode_halted_routes_to_end():
-    """No Native inbox + state.halted=True → goto END (after eval finishes one round exec exit 42/43 →
+    """No Meiva Harness inbox + state.halted=True → goto END (after eval finishes one round exec exit 42/43 →
     halted=True means this ainvoke should end, no dispatch, no inject)."""
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys")], halted=True),
@@ -39,7 +39,7 @@ async def test_container_mode_halted_routes_to_end():
 
 
 async def test_container_mode_continue_clears_halted():
-    """No Native inbox + state.messages non-empty + halted=False → goto before_llm,
+    """No Meiva Harness inbox + state.messages non-empty + halted=False → goto before_llm,
     update={'halted': False} (clear halted state to enter next LLM round)."""
     cmd = await claim_node(
         AgentState(messages=[SystemMessage(content="sys"), HumanMessage(content="hi")]),

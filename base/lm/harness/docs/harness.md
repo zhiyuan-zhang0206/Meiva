@@ -51,7 +51,7 @@ host relies on:
 
 ## What an interrupt stops
 
-`interrupt()` means "stop the current turn's work", as a native agent's cancel does: a command the turn
+`interrupt()` means "stop the current turn's work", as a Meiva Harness agent's cancel does: a command the turn
 started in the foreground does not keep running after it. Two things are not the turn's work and the
 interrupt leaves them alone, neither signalling nor waiting for them: the CLI's own helpers (MCP servers,
 the Codex code-mode host, however late the CLI starts them) and background work that is meant to outlive

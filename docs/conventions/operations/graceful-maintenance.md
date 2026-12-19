@@ -72,7 +72,7 @@ That stop leaves one System Note (`stage_stop_note`) naming the interrupted inbo
 work the close stopped, with the same three-in-a-row bound. The next host takes every restart and
 continuation note the exit left, through its pending scan.
 
-Cold native admission consumes the saved checkpoints.
+Cold Meiva Harness admission consumes the saved checkpoints.
 Idle agents remain idle; pending work can continue; terminated agents remain
 terminated. A graceful exit preserves completed tool results. No lifecycle
 command can guarantee exactly-once external effects if a process crashes after

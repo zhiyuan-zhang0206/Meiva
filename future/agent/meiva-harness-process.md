@@ -37,17 +37,17 @@ not in it.
 | # | Today (file:line) | Target | Notes |
 |---|---|---|---|
 | 1 | `HostNativeTurn.admit` / `_require_admission` (`invocation/host_native.py:79-127`): generation and frozen check, `require_running_claim`, `NativeStopJournal.admit` | delete | Design row confirmed |
-| 2 | `HostNativeTurn.claim_inbox` → `_inbound` (`host_native.py:157-188`), consumed by `claim_node_impl` through `MeivaContext.claim_native_inbox` (`agent/graph/claim/node.py:103`, `base/agents/context/__init__.py:286-296`) | delete the host claim. In the harness, `claim_native_inbox` drains the stdin queue without blocking | The context field and the claim node stay; only the provider changes. Empty drain ends the turn exactly as today |
+| 2 | `HostNativeTurn.claim_inbox` → `_inbound` (`host_native.py:157-188`), consumed by `claim_node_impl` through `MeivaContext.claim_meiva_harness_inbox` (`agent/graph/claim/node.py:103`, `base/agents/context/__init__.py:286-296`) | delete the host claim. In the harness, `claim_meiva_harness_inbox` drains the stdin queue without blocking | The context field and the claim node stay; only the provider changes. Empty drain ends the turn exactly as today |
 | 3 | `_inbound` shaping: `quoted_context(with_attachment_note(...), host_chat_quote(...))` and the principal-to-source mapping (`host_native.py:166-188`) | host, before the frame is written | The frame carries the rendered text, `source` and the inbox uuid |
 | 4 | `TimestampPolicy` (`host_native.py:459`, reply reading only) | harness-local, pure | Confirmed |
-| 5 | `_poll_stop` / `_poll_interrupt` / `_claim_interrupt` / `_claim_stall` / `_seal_unwound` (`host_native.py:194-275`) over `NativeStopJournal` (`invocation/host_native_stop.py`) and the `host_native_admissions` / `host_native_stops` tables | `interrupt` input frame plus the harness's own stall guard, behind the existing `NativeStopAuthority` (`agent/runtime/native_contract.py`) | See gap G2: there is no generic harness stop record yet |
-| 6 | `_settle` with `CheckpointSeal` → `HostTurnExecutor.commit_native_checkpoint` (`host_native.py:289-338`, `host_turn.py:761-768`) | the checkpoint transaction writes `consumed_inputs`; the host projects | See gap G1 |
+| 5 | `_poll_stop` / `_poll_interrupt` / `_claim_interrupt` / `_claim_stall` / `_seal_unwound` (`host_native.py:194-275`) over `NativeStopJournal` (`invocation/host_native_stop.py`) and the `host_native_admissions` / `host_native_stops` tables | `interrupt` input frame plus the harness's own stall guard, behind the existing `MeivaHarnessStopAuthority` (`agent/runtime/meiva_harness_contract.py`) | See gap G2: there is no generic harness stop record yet |
+| 6 | `_settle` with `CheckpointSeal` → `HostTurnExecutor.commit_meiva_harness_checkpoint` (`host_native.py:289-338`, `host_turn.py:761-768`) | the checkpoint transaction writes `consumed_inputs`; the host projects | See gap G1 |
 | 7 | `HostTurnExecutor` native branches: `recover_startup` (`host_turn.py:414-418`), `reconcile` refusal (`:457-466`), `_settle` checkpoint check and quarantine (`:681-692`), `cooperative_cancel=native.__contains__` (`host_runtime/serve/process.py:174`) | delete | All in files the harness redesign is changing; see gap G1 |
 | 8 | `read_native_host_reply` / `_chat_reply` via `build_timeline_items` (`host_native.py:340-365, 439-477`), used by `serve/process.py:150-158` | host reader over `meiva_harness.db`, read-only | Same code, different connection |
-| 9 | `read_native_turn_messages` (`host_native.py:368-381`) for `extract_native_turn_usage` (`host_runtime/interactions/usage_ledger.py:287-298`) | read-only over `meiva_harness.db` | **new** row |
-| 10 | `verify_native_host_checkpoint`, `native_import_head_digest` (`host_native.py:384-424`), used at boot by `verify_startup_session` (`host_runtime/history/resume.py:46-126, 212-233`) | read-only over `meiva_harness.db`; `_require_local_native_checkpoints` (`resume.py:78-92`) is deleted with the admissions | **new** row. No native import receipt exists on company-air (0 of 189) |
+| 9 | `read_meiva_harness_turn_messages` (`host_native.py:368-381`) for `extract_meiva_harness_turn_usage` (`host_runtime/interactions/usage_ledger.py:287-298`) | read-only over `meiva_harness.db` | **new** row |
+| 10 | `verify_native_host_checkpoint`, `native_import_head_digest` (`host_native.py:384-424`), used at boot by `verify_startup_session` (`host_runtime/history/resume.py:46-126, 212-233`) | read-only over `meiva_harness.db`; `_require_local_meiva_harness_checkpoints` (`resume.py:78-92`) is deleted with the admissions | **new** row. No native import receipt exists on company-air (0 of 189) |
 | 11 | `has_native_admission` callers: `host_turn.py:414, 457`, `settlement/recovery.py:203-205` (stop-note exclusion), `external/host_turn_interruption.py:177` (Antigravity guard), `resume.py:91` | delete | **new** row |
-| 12 | `native_admission_seal` (`settlement/recovery.py:290-357`) reads `native_checkpoints` in agent.db | delete | **new** row |
+| 12 | `native_admission_seal` (`settlement/recovery.py:290-357`) reads `meiva_harness_checkpoints` in agent.db | delete | **new** row |
 | 13 | `RuntimeWriteLease` / `RuntimeIncarnation` derived from `request.generation` (`host_runtime/native.py:121-136`) | a per-process incarnation; no placement generation | **new** row. New code must not read placement generations |
 | 14 | `shown_labels(executor.writes, …)` reads host.db / agent.db for the prompt label (`native.py:144-145`) | the input frame carries the shown label | **new** row: the harness may not open either database |
 | 15 | `HostQuestions(executor.writes).read` for open questions in the standing prompt (`native.py:140-142`) | the input frame carries the open questions at delivery time | **new** row. E6 allows no new SDK call, so the host supplies them |
@@ -58,7 +58,7 @@ not in it.
 | 20 | `ParentFacts(environment, workspace, executable, source_root, (), node)` (`native.py:365`) and `SubprocessExecProcess` (`agent/graph/exec/process.py:46-80`) | built inside the harness from the launch spec and its own environment; the seam is unchanged, so E1 can swap in an Execution Host adapter | Confirmed |
 | 21 | `HostedServiceResources`, `TurnCheckpoints`, `_GraphHooks`, `build_graph` (`native.py:71-100, 139, 189-214`) | harness-local, unchanged | Confirmed |
 | 22 | `CommandCatalog.system(skills=names_under(home))` (`native.py:157-167`) | harness-local, home path from the launch spec | Filesystem only |
-| 23 | Checkpoint schema and store (`agent/runtime/native/sqlite_checkpoint.py:44-60, 275`, `sqlite_saver.py:44-51`) in agent.db | same store on `meiva_harness.db`; `SQLiteCheckpointAccess` gets the harness's own connections and a `settle` that writes `consumed_inputs` | The access seam already fits |
+| 23 | Checkpoint schema and store (`agent/runtime/meiva_harness/sqlite_checkpoint.py:44-60, 275`, `sqlite_saver.py:44-51`) in agent.db | same store on `meiva_harness.db`; `SQLiteCheckpointAccess` gets the harness's own connections and a `settle` that writes `consumed_inputs` | The access seam already fits |
 | 24 | The one-shot `owner_native_*` → `host_native_*` renames (the deleted `agent_migration.py`) | done on every agent.db and deleted; a forward migration drops the tables | |
 
 ## Gaps that block the plan as written
@@ -102,5 +102,5 @@ Read-only, with `mode=ro` (never `immutable=1`, which ignores the WAL and can mi
 was created after the last checkpoint). A `mode=ro` connection is an ordinary WAL reader: it
 writes only its read mark in the `-shm` file, never the database or the WAL, and it is safe
 while the host is writing as long as it runs as the host's user. On company-air, 2026-12-18:
-189 `meiva` registry rows, 8019 agent databases, **0** with `native_checkpoints*`, **0** with
+189 `meiva` registry rows, 8019 agent databases, **0** with `meiva_harness_checkpoints*`, **0** with
 `host_native_*`, and no native agent has ever had an inbox row.

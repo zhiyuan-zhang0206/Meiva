@@ -45,23 +45,23 @@ def test_inbox_consumer_parity(source: str) -> None:
         created_at=_NOW,
         attachment_notice="Attached: draft.md",
     )
-    native = build_chat_inbound(
+    meiva_harness = build_chat_inbound(
         item, picked_up_at=_NOW, envelope_inputs=_INPUTS, expand_command=lambda value: value
     )
     external, _ = inbox_text(
         item.content, source, inputs=_INPUTS, created_at=_NOW, attachment=item.attachment_notice
     )
-    assert native.text == external
-    assert text_input((), external) == native.text
+    assert meiva_harness.text == external
+    assert text_input((), external) == meiva_harness.text
 
 
-def test_new_native_timeline_renders_the_inbox_body_without_its_timestamp() -> None:
+def test_new_meiva_harness_timeline_renders_the_inbox_body_without_its_timestamp() -> None:
     item = ClaimedInbound(1, 2, "First line\n\nSecond line", "chat", "user", created_at=_NOW)
-    native = build_chat_inbound(
+    meiva_harness = build_chat_inbound(
         item, picked_up_at=_NOW, envelope_inputs=_INPUTS, expand_command=lambda value: value
     )
-    assert native.text != item.content
-    items, _ = build_timeline_items([native], inputs=_INPUTS)
+    assert meiva_harness.text != item.content
+    items, _ = build_timeline_items([meiva_harness], inputs=_INPUTS)
     assert items[0].payload == item.content
 
 

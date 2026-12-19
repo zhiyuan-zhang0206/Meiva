@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 # meiva:note
-# The compiled graph's shape and native-only contract: every node receives the plugins' state
+# The compiled graph's shape and Meiva Harness-only contract: every node receives the plugins' state
 # channels (a node annotated with the static base class would silently drop them), the topology
-# contains only native nodes (no `harness_turn`), and every graph entry rejects external harnesses.
+# contains only Meiva Harness nodes (no `harness_turn`), and every graph entry rejects external harnesses.
 # meiva:link agent/graph/docs/graph.md
 import os
 import random
@@ -91,7 +91,7 @@ async def _stream(
         yield object_mapping(chunk)
 
 
-async def test_the_built_in_loop_runs_its_native_nodes() -> None:
+async def test_the_built_in_loop_runs_its_meiva_harness_nodes() -> None:
     graph = build_graph(None, EMPTY, parent=live_parent_facts(), rng=_rng())
     state = AgentState(
         messages=[
@@ -122,7 +122,7 @@ async def test_compiled_graph_rejects_external_harnesses(harness: Harness) -> No
     graph = build_graph(None, EMPTY, parent=live_parent_facts(), rng=_rng())
     state = AgentState(messages=[SystemMessage(content="prompt"), HumanMessage(content="hi")])
 
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         async for _ in _stream(graph, state, make_context(harness)):
             pass
 
@@ -134,17 +134,17 @@ async def test_every_graph_node_rejects_external_harnesses(harness: Harness) -> 
     cfg: RunnableConfig = {"configurable": {"thread_id": "6984"}}
     state = AgentState(messages=[SystemMessage(content="prompt"), HumanMessage(content="hi")])
 
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await init_context_node(state, rt, cfg)
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await claim_node(state, rt, cfg)
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await settle_claimed_batch(ctx, state, 6984, [])
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await hook_node("before_turn", "llm", [])(state, rt, cfg)
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await llm_node(state, rt, cfg, rng=_rng())
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await exec_node(
             state, rt, cfg, process=SubprocessExecProcess(live_parent_facts(), _rng())
         )

@@ -2,8 +2,8 @@
 
 [Provider harness](harness.md) supports same-machine forks of Claude Code,
 Codex and Antigravity sessions through `meiva.agents.spawn(fork_from=...)`. The
-child resumes an independent provider session in its own workspace. Native
-Meiva forks pin and seed a root checkpoint and keep the normal interrupted-tool
+child resumes an independent provider session in its own workspace. Meiva
+Harness forks pin and seed a root checkpoint and keep the normal interrupted-tool
 repair when the copied checkpoint is mid-turn.
 
 ## Birth

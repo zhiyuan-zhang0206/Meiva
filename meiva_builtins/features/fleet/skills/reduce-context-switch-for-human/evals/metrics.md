@@ -11,7 +11,7 @@ Acceptance: every case supported without a conflicting completion/routing rule;
 important answers, results, corrections and changed promises must remain visible.
 Suppression of more messages or shorter messages is not a quality metric.
 
-Prompt assembly tests check that all delivery modes and native/external callers
+Prompt assembly tests check that all delivery modes and Meiva Harness/external callers
 retain the same attention policy. They do not measure agent decisions. Record
 case-level reviews, source identities and test results outside the skill package.
 If a model execution comparison is authorized later, use the same cases, model,

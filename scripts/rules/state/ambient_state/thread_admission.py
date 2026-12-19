@@ -1,7 +1,7 @@
 # meiva:note
 # A deferred Thread constructor is admitted only by a visible, single-generation protocol.
 # This proof is deliberately local: straight-line guards and retention under one owner Lock,
-# followed immediately by native start outside it. Unknown control flow stays a finding.
+# followed immediately by Meiva Harness start outside it. Unknown control flow stays a finding.
 from __future__ import annotations
 
 import ast

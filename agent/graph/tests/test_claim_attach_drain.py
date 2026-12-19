@@ -50,7 +50,7 @@ def _blocks(message: HumanMessage) -> list[dict[str, object]]:
     return blocks
 
 
-def test_drain_builds_one_native_image_message(tmp_path: Path) -> None:
+def test_drain_builds_one_meiva_harness_image_message(tmp_path: Path) -> None:
     image = tmp_path / "render.png"
     _write_png(image)
     state = BaseAgentState(
@@ -96,7 +96,7 @@ def _claiming(model_name: str) -> Runtime[MeivaContext]:
     async def empty_inbox() -> list[ClaimedInbound]:
         return []
 
-    return Runtime(context=replace(_context(model_name), claim_native_inbox=empty_inbox))
+    return Runtime(context=replace(_context(model_name), claim_meiva_harness_inbox=empty_inbox))
 
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}

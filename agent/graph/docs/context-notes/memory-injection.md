@@ -13,7 +13,7 @@ hook. The `meiva.memory` SDK surface is `meiva/memory.py`.
 
 The built-in harness puts the discipline in its system prompt and the registered
 notes right after it. The Host-managed built-in graph installs the memory feature's
-standing contributions in native window initialization. External harnesses get
+standing contributions in Meiva Harness window initialization. External harnesses get
 the same ranked feature notes and portable discipline through the input composer.
 They receive standing context on a new provider session and after provider
 context compaction. On resume the provider record determines whether a

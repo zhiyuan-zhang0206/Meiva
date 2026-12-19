@@ -77,7 +77,7 @@ class _HostConfig(Protocol):
     def enable_sdk(self) -> bool: ...
 
 
-def native_child_environment(
+def meiva_harness_child_environment(
     environ: Mapping[str, str], *, node: str, timezone: str
 ) -> dict[str, str]:
     return {**environ, "MEIVA_MACHINE_NAME": node, "TZ": timezone}
@@ -120,7 +120,7 @@ def _model_source(
 ) -> tuple[str | None, str | None]:
     alias = _model_key_alias(model, catalog)
     if alias is None:
-        return None, f"native model {model} is not in the configured catalog"
+        return None, f"Meiva Harness model {model} is not in the configured catalog"
     key = credentials.get(alias)
     if not key:
         return None, f"missing model credential {alias} for {model}"
@@ -147,10 +147,12 @@ def meiva_harness_configs(
     darwin: bool,
 ) -> dict[UUID, MeivaHarnessConfig]:
     del rng
-    entries = [entry for entry in config.agents if entry.activate and entry.native is not None]
+    entries = [
+        entry for entry in config.agents if entry.activate and entry.meiva_harness is not None
+    ]
     if not entries:
         return {}
-    environment = native_child_environment(environ, node=config.node, timezone=timezone)
+    environment = meiva_harness_child_environment(environ, node=config.node, timezone=timezone)
     catalog = build_model_catalog(home=home)
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
@@ -158,12 +160,12 @@ def meiva_harness_configs(
     )
     executable_path = Path(executable)
     if not executable_path.is_absolute():
-        raise ValueError("Meiva harness executable must be an absolute path")
+        raise ValueError("Meiva Harness executable must be an absolute path")
     configs: dict[UUID, MeivaHarnessConfig] = {}
     for entry in entries:
-        native, model = entry.native, entry.model
-        if native is None or model is None:
-            raise ValueError("Native requires its explicit prefix profile and model")
+        profile, model = entry.meiva_harness, entry.model
+        if profile is None or model is None:
+            raise ValueError("Meiva Harness requires its explicit prefix profile and model")
         slices = _entry_slices(
             entry,
             model=model,
@@ -174,7 +176,7 @@ def meiva_harness_configs(
         key, unavailable = _model_source(model, catalog=catalog, credentials=credentials)
         configs[entry.agent] = MeivaHarnessConfig(
             agent=entry.agent,
-            thread_id=native.thread_id,
+            thread_id=profile.thread_id,
             workspace=workspace,
             meiva_home=home,
             database=home / "state" / "agents" / str(entry.agent) / HARNESS_DB_FILENAME,
@@ -195,6 +197,6 @@ def meiva_harness_configs(
 
 
 __all__ = [
+    "meiva_harness_child_environment",
     "meiva_harness_configs",
-    "native_child_environment",
 ]

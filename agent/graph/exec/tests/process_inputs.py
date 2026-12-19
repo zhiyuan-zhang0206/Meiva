@@ -112,7 +112,7 @@ def real_parent(
 
 
 # meiva:note
-# A turn context for the exec node. Without an admitted Native turn the exec runs
+# A turn context for the exec node. Without an admitted Meiva Harness turn the exec runs
 # uninterruptibly, like an eval or container turn; a test that must interrupt binds a scripted
 # stop authority to `hosted_resources` and queues the stop.
 def exec_runtime(

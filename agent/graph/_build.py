@@ -1,7 +1,7 @@
 # meiva:note
 # build_graph: assemble the self-cycling topology, all Command(goto=) routing.
 #
-# Deps (llm / the Native host hooks) are injected via `Runtime[MeivaContext]` —
+# Deps (llm / the Meiva Harness host hooks) are injected via `Runtime[MeivaContext]` —
 # build_graph does not take them; the caller passes them via
 # `graph.ainvoke(..., context=MeivaContext(...))`. Node functions access them via
 # `runtime.context.X`.
@@ -40,7 +40,7 @@ from base.agents.context.extensions import ExtensionRegistry
 
 from ._init_context import init_context_node
 from .claim.node import claim_node
-from .claim.turn_end import record_stop_evidence, with_native_checkpoint
+from .claim.turn_end import record_stop_evidence, with_meiva_harness_checkpoint
 from .exec.node import ExecGoto, exec_node
 from .exec.process import ParentFacts, SubprocessExecProcess
 from .llm.goto import LlmGoto
@@ -55,7 +55,7 @@ def build_graph(
     rng: random.Random,
 ) -> CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState]:
     # meiva:note
-    # Build the self-cycling native graph — deps injected via ainvoke(context=MeivaContext);
+    # Build the self-cycling Meiva Harness graph — deps injected via ainvoke(context=MeivaContext);
     #     this function takes the checkpointer and the plugin registry, plus what the process
     #     root read for it: the parent facts every exec child is launched from, and the
     #     generator the llm node's retry jitter and the exec envelope identities are drawn from.
@@ -112,7 +112,11 @@ def build_graph(
         state: BaseAgentState, runtime: Runtime[MeivaContext], config: RunnableConfig
     ) -> Command[NodeName]:
         command = await init_context_node(state, runtime, config)
-        return with_native_checkpoint(runtime.context, command) if command.goto == END else command
+        return (
+            with_meiva_harness_checkpoint(runtime.context, command)
+            if command.goto == END
+            else command
+        )
 
     g.add_node(  # type: ignore[arg-type]
         INIT_CONTEXT,

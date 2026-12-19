@@ -60,7 +60,7 @@ def verified_result(
     provider_status: HostProviderStatus | None = None
     if config.harness is Harness.CODEX:
         if outcome.provider_turn_id is None:
-            raise RuntimeError("Codex result has no native turn identity")
+            raise RuntimeError("Codex result has no provider turn identity")
         identity = (config.provider_home, outcome.session_id, outcome.provider_turn_id, input_key)
         codex = (
             recover_codex_host_turn(*identity, input_keys=outcome.input_keys)
@@ -73,7 +73,7 @@ def verified_result(
         evidence, harness = codex, "codex"
     elif config.harness is Harness.ANTIGRAVITY:
         if outcome.agy_projection is None or outcome.agy_stop_reason is None:
-            raise RuntimeError("Antigravity result has no native planner evidence")
+            raise RuntimeError("Antigravity result has no provider planner evidence")
         agy = prove_agy_host_turn(
             config.provider_home,
             outcome.session_id,
@@ -214,7 +214,7 @@ def read_external_reply_blocks(
         agy = AgyHostRecord.model_validate_json(result.evidence_ref)
         check_identity(result, agy.session_id, agy.turn_id)
         if agy.provider_status != result.provider_status:
-            raise RuntimeError("Antigravity provider stop disagrees with its native evidence")
+            raise RuntimeError("Antigravity provider stop disagrees with its provider evidence")
         return read_agy_reply_blocks(provider_home, agy)
     if result.harness != "claude_code":
         raise ValueError("The turn does not carry an external provider record")

@@ -72,7 +72,7 @@ MMH owns six duties:
    work. A smooth stop drains, checkpoints, and sends a continuation note. A
    fault retires the session. Close waits for the process tree to exit.
 6. **Records.** MMH reads each external harness's timeline from its CLI record
-   file and MH's timeline from its native checkpoints. It records work steps
+   file and MH's timeline from its Meiva Harness checkpoints. It records work steps
    and per-turn usage and cost, and maps harness-internal background work,
    subagents, and schedules for display.
 
@@ -91,8 +91,7 @@ MH's private transcripts move from the MMH `agent.db` into `meiva_harness.db`. M
 supported harness and continues on the Station 3 plan.
 
 Use **MMH** and **MH** after the first full mention in a document. MMH keeps the existing
-`agent_host`, `host_runtime`, SDK, and MCP identifiers. MH code follows the planned
-`meiva_harness` rename.
+`agent_host`, `host_runtime`, SDK, and MCP identifiers. MH code uses the `meiva_harness` names.
 
 ### Layer qualifiers
 

@@ -111,7 +111,7 @@ async def _compact_outcome(
 
 
 def _defer_compacted_chats(ctx: MeivaContext, row_ids: list[int]) -> None:
-    turn = ctx.native_turn
+    turn = ctx.meiva_harness_turn
     if turn is None:
         return
     for attempt in turn.unsettled_attempts(row_ids):

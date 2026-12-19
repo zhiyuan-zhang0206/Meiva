@@ -17,7 +17,7 @@ live: caching it would hide installations and file edits from a running process.
 
 The enabled setting is the `agent.commands_enabled` field, read through the
 reader the catalog's root hands in (`CommandCatalog.system(..., read_field=...)`).
-That reader is built from the root's launch facts: a native agent passes its
+That reader is built from the root's launch facts: a Meiva Harness agent passes its
 slices' `read`, an external harness root a reader over the environment the host
 launched it with. No `.env` file is read. An unparsable value fails rather than
 defaulting.

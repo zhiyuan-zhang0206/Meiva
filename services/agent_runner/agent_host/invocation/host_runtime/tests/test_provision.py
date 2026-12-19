@@ -1,4 +1,4 @@
-"""Cold and repeated host provisioning: legacy alias edits, native custody, idempotence."""
+"""Cold and repeated host provisioning: legacy alias edits, Meiva Harness custody, idempotence."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    NativeConfig,
+    MeivaHarnessProfile,
     NodeConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
@@ -53,7 +53,7 @@ def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize("state", ["local", "wrong_alias"])
-def test_native_original_identity_requires_its_alias(tmp_path: Path, state: str) -> None:
+def test_meiva_harness_original_identity_requires_its_alias(tmp_path: Path, state: str) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     alias = 43 if state == "wrong_alias" else 42
@@ -68,7 +68,7 @@ def test_native_original_identity_requires_its_alias(tmp_path: Path, state: str)
                 activate=True,
                 harness=Harness.MEIVA,
                 model="claude-haiku-4-5-20251001",
-                native=NativeConfig(thread_id=42, delivery="prefix"),
+                meiva_harness=MeivaHarnessProfile(thread_id=42, delivery="prefix"),
             )
         ],
         port=1,

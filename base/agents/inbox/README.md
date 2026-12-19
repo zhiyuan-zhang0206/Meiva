@@ -19,7 +19,7 @@ such as `fetch_one`.
   row or audit fact; post-commit emit and wake cannot run.
 - `wake.py` — `publish_inbound_wake`: best-effort Redis publish plus the durable wake-key
   breadcrumb. It returns whether the wake reached Redis; callers that meter delivery must read it.
-- `compact.py` — `insert_compact_request_inbound`, the native compact envelope.
+- `compact.py` — `insert_compact_request_inbound`, the Meiva Harness compact envelope.
 - `host_write.py` — the host-local write contract of the runner-local-authority design: UUIDv7 agent identity, origin principal, operation key and durable receipt values, the pure `decide_inbound` (idempotent replay, key-reuse conflict), the `HostInboxWriter`/`HostWake` ports with `accept_and_wake` (commit, wake, answer), and the SQLite writer's admission rules. `tests/fake_host_writer.py` is the shared fake. The SQLite writer and its single connection factory implement these ports.
 - `rows.py` — `InboundRow` and `list_pending_inbounds`.
   A Timeline V2 chat leaves the pending strip once the host selects its
@@ -39,7 +39,7 @@ such as `fetch_one`.
 
 Peer chats, spawn prompts and fork markers retain an optional W3C trace context
 alongside the inbound. The sender's audit event and stored context share the
-active producing span. A turn links to that span when it claims the native
+active producing span. A turn links to that span when it claims the Meiva Harness
 inbound or reserves it for an external harness. The carrier is stored apart
 from the message payload, so retry matching still compares only the original
 message identity.

@@ -108,7 +108,7 @@ first and ask "what changed that made it worth doing".
   a sandbox layer (linked to the "Sandbox" item)
 - **Agent cold-start parallelization beyond the MCP layer (fork-from-warm / zygote)**: an agent boots by a
   fresh `python -m agent` exec (~1.1s cold import — ~1400 modules, single-threaded, the pydantic
-  core-schema build dominates) as a detached native session. The MCP daemon's *second* cold start is now
+  core-schema build dominates) as a detached Meiva Harness session. The MCP daemon's *second* cold start is now
   overlapped with the rest of boot (#62); past that, a resident pre-warmed template process that `fork()`s
   per spawn to skip the import tax is **not done** — trigger: an actual workload appears where per-agent
   boot latency accumulates into a *caller's* wait. Reason it doesn't today: spawn/resurrect is a

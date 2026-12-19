@@ -1,5 +1,5 @@
 {
   "ambient_state": {
-    "agent/runtime/native/execution.py::asyncio-task:run_invocation_with_stall_guard": 1
+    "agent/runtime/meiva_harness/execution.py::asyncio-task:run_invocation_with_stall_guard": 1
   }
 }

@@ -38,7 +38,7 @@ class ClaimedInput:
 @dataclass
 class HostedTurnResources:
     service: HostedServiceResources | None = None
-    native_turn: NativeTurn | None = None
+    meiva_harness_turn: MeivaHarnessTurn | None = None
     observe_claimed_input: Callable[[ClaimedInput], None] | None = None
 
     def require_service(self) -> HostedServiceResources:
@@ -198,7 +198,7 @@ class HostedServiceResources:
             raise BaseExceptionGroup("late hosted resource failures", errors)
 
 
-class NativeTurn:
+class MeivaHarnessTurn:
     def __init__(
         self,
         agent_id: int,
@@ -234,7 +234,7 @@ class NativeTurn:
             if attempt.row_id in selected and disposition is RowDisposition.UNKNOWN
         )
         if len(attempts) != len(selected):
-            raise ValueError("Native graph did not reserve every row in its verdict")
+            raise ValueError("Meiva Harness graph did not reserve every row in its verdict")
         return attempts
 
     def accept_stop(self, request: StopRequest) -> bool:
@@ -244,13 +244,13 @@ class NativeTurn:
             return False
         saved = self._requests.setdefault(request.command_id, request)
         if saved != request:
-            raise ValueError("Native stop claim changed after assignment")
+            raise ValueError("Meiva Harness stop claim changed after assignment")
         self.active_stop = request
         return True
 
     def settle_stop(self, request: StopRequest, *, effective: bool) -> None:
         if self._requests.get(request.command_id) != request:
-            raise ValueError("Native stop must be claimed before settlement")
+            raise ValueError("Meiva Harness stop must be claimed before settlement")
         if self.active_stop == request:
             self.active_stop = None
         if effective:

@@ -7,10 +7,10 @@ exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "n
 "hooks" = ["messages", "nodes.py", "state.py"]
 "process_boot.py" = ["preparation"]
 "preparation" = ["messages"]
-"runtime/native" = ["checkpoint.py"]
+"runtime/meiva_harness" = ["checkpoint.py"]
 "state.py" = ["state_channels.py"]
 "tests" = ["execution", "graph", "hooks", "llm", "messages", "nodes.py", "runtime", "process_boot.py", "state.py"]
-"turn" = ["checkpoint.py", "runtime/native"]
+"turn" = ["checkpoint.py", "runtime/meiva_harness"]
 
 [dynamic-attrs]
 "state.py" = "feature state handles read and write the graph-state channels named <feature>__<field>; the fields come from each feature's own declared state class, which exists only once its agent-runtime module is loaded"

@@ -1,8 +1,8 @@
 # Timeline rendering
 
-`build_timeline_items` projects native checkpoint messages into logical blocks. The host indexes each committed block and the gateway resolves its body from the recorded checkpoint. Reply suggestions use the same source projection. The Web and CLI read `/api/agents/{id}/timeline/v2`, whose event sequences are independent of checkpoint positions.
+`build_timeline_items` projects Meiva Harness checkpoint messages into logical blocks. The host indexes each committed block and the gateway resolves its body from the recorded checkpoint. Reply suggestions use the same source projection. The Web and CLI read `/api/agents/{id}/timeline/v2`, whose event sequences are independent of checkpoint positions.
 
-Native body reads are grouped by agent, epoch and sealed checkpoint. Gateway workers
+Meiva Harness body reads are grouped by agent, epoch and sealed checkpoint. Gateway workers
 reuse one dictionary-row pool per Gateway lifespan and run at most four checkpoint
 reads concurrently across pages and quotes. Each batch still checks its epoch and
 manifest in a read-only transaction and verifies body locators before presenting
@@ -46,7 +46,7 @@ projection. Reply suggestions use only user-facing chat.
 
 ## Reasoning timing
 
-Each thinking block carries its own per-block duration (meiva_reasoning_ms_by_block, keyed by block_idx); the turn-level reasoning tokens attach to the FIRST thinking item only; historical messages keep None rather than an invented value. Provider-native reasoning is folded to canonical thinking blocks on a copy — the stored message stays native.
+Each thinking block carries its own per-block duration (meiva_reasoning_ms_by_block, keyed by block_idx); the turn-level reasoning tokens attach to the FIRST thinking item only; historical messages keep None rather than an invented value. Provider-native reasoning is folded to canonical thinking blocks on a copy — the stored message stays provider-native.
 
 ## Attach caption pairing
 
@@ -98,13 +98,13 @@ consumes only completed user-facing chat blocks.
 ## Runtime timeline reads
 
 The gateway pages by sequence using `before_seq`, `after_seq`, or `around_seq`.
-A native event names its source checkpoint and block. An external event names
+A Meiva Harness event names its source checkpoint and block. An external event names
 its provider record binding and verified byte range. The gateway can serve
 events from several harness epochs in one page while the current turn keeps its
 own context. Unavailable bodies carry their resolution status.
 
 The historical timing backfill reads measured durations from source records.
-Native checkpoint observations retain reasoning and execution durations.
+Meiva Harness checkpoint observations retain reasoning and execution durations.
 Provider timing evidence retains measured external reasoning durations.
 These observations can fill an indexed event's protocol timestamps when a
 source supplies the required time anchors.
@@ -124,7 +124,7 @@ remains its usage-attribution anchor.
 
 One opaque `next_cursor` continues the page: managed cursors encode `seq1:<seq>`; an attached
 home keeps `attached:<binding>:<signature>:<upper>:<native>:<mmh_seq>`, with one MMH sequence
-stream beside the native-record stream. Request `before` for a descending read or `after` for an
+stream beside the provider-record stream. Request `before` for a descending read or `after` for an
 ascending read; a cursor from another home, binding, record signature, direction or a malformed
 value is rejected. The page keeps at most `limit` rows and the managed 512 KiB complete-row byte
 budget; a cut resumes after the last accepted row, including a CLI turn. Hidden legacy

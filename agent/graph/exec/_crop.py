@@ -1,7 +1,7 @@
 """Size previews (lines / chars / bytes) with bounded archives protected by current context references.
 
 Soft crop files have their own namespace: the legacy hard-overflow ring cannot
-evict them. Native execs for one agent are serial. Only unreferenced soft files
+evict them. Meiva Harness execs for one agent are serial. Only unreferenced soft files
 are candidates for eviction, and an exhausted budget leaves the output inline.
 """
 

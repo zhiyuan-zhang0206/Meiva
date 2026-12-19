@@ -1,6 +1,6 @@
 # Project-local skills
 
-Beyond the built-in skills and the `~/.meiva/skills/` user skills ([Skill sources](skill-sources.md)), **project-local skills** mount at scan time via provider roots (`skill_sources` declared by the `meiva_code` feature's SDK surface): the working repo's `.claude/skills` (Claude Code compatibility), `.agents/skills` (the open Agent Skills standard directory) and `.meiva/skills` (Meiva-native, scanned last so it wins), resolved from `meiva.cwd` — see `base/packages/skills/project_roots.py:project_skill_roots`.
+Beyond the built-in skills and the `~/.meiva/skills/` user skills ([Skill sources](skill-sources.md)), **project-local skills** mount at scan time via provider roots (`skill_sources` declared by the `meiva_code` feature's SDK surface): the working repo's `.claude/skills` (Claude Code compatibility), `.agents/skills` (the open Agent Skills standard directory) and `.meiva/skills` (Meiva's own, scanned last so it wins), resolved from `meiva.cwd` — see `base/packages/skills/project_roots.py:project_skill_roots`.
 
 The standard directory is the open surface: a repo keeps its skills under `.agents/skills/` and links `.meiva/skills` / `.claude/skills` back to it, so Meiva, Claude Code and any Agent-Skills-standard client load the same set. The same content reached through several paths is deduped by content hash (`meiva/skills/__init__.py:_scan_tree`).
 

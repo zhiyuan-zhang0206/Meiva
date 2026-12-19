@@ -41,7 +41,7 @@ billing.
 `meiva.agents.send_message(agent_id, content)` wakes an idle agent on its current
 harness.
 
-Forking is supported only on the native `meiva` harness. Forking an agent
+Forking is supported only on the Meiva Harness (`meiva`). Forking an agent
 currently on an external harness or requesting an external harness for a fork
 fails with `fork_harness_mismatch`. A fork can switch harness after creation.
 

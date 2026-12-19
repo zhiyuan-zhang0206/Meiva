@@ -1,4 +1,4 @@
-"""The local stop authority turns frame interrupts and stall claims into native stop requests."""
+"""The local stop authority turns frame interrupts and stall claims into Meiva Harness stop requests."""
 
 from __future__ import annotations
 

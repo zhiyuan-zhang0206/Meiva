@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from agent.runtime.native.sqlite_checkpoint import read_native_checkpoint
+from agent.runtime.meiva_harness.sqlite_checkpoint import read_meiva_harness_checkpoint
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
@@ -36,7 +36,7 @@ from services.agent_runner.agent_host.invocation.external.meiva_harness_config i
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    NativeConfig,
+    MeivaHarnessProfile,
     NodeConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
@@ -48,7 +48,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.runti
     record_handoff,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage_ledger import (
-    extract_native_turn_usage,
+    extract_meiva_harness_turn_usage,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
     meiva_harness_configs,
@@ -132,7 +132,7 @@ def _node_config(home: Path) -> NodeConfig:
                 activate=True,
                 harness=Harness.MEIVA,
                 model=_MODEL,
-                native=NativeConfig(thread_id=42, delivery="prefix"),
+                meiva_harness=MeivaHarnessProfile(thread_id=42, delivery="prefix"),
             )
         ],
         port=1,
@@ -288,9 +288,7 @@ def _assert_agent_tables_clean(writes: HostLocalWrites) -> None:
                 "SELECT name FROM sqlite_schema WHERE type = 'table'"
             ).fetchall()
         }
-    assert "native_checkpoints" not in tables
-    assert "host_native_admissions" not in tables
-    assert "host_native_stops" not in tables
+    assert not any(name.startswith("meiva_harness_checkpoint") for name in tables)
 
 
 def _assert_checkpoint_content(
@@ -298,7 +296,7 @@ def _assert_checkpoint_content(
 ) -> None:
     messages = driver.read_turn_messages(AGENT, result)
     text = "\n".join(str(message.text) for message in messages)
-    assert "First Native input" in text
+    assert "First Meiva Harness input" in text
     assert ("A predecessor's letter" in text) == with_handoff
 
 
@@ -318,7 +316,7 @@ def _assert_consumed_and_proven(
 def _assert_usage_readable(config: MeivaHarnessConfig, completed: HostTurnRecord) -> None:
     prices = PriceBook(load_archive(), {})
     with read_transaction(config.database, timeout_s=2) as conn:
-        rows = extract_native_turn_usage(
+        rows = extract_meiva_harness_turn_usage(
             conn,
             completed,
             prices=prices,
@@ -374,7 +372,7 @@ async def test_first_turn_owns_a_harness_database_and_settles_its_checkpoint(
         return handoffs[0], False
 
     turns = _turns(writes, driver, active_handoff=active_handoff)
-    inbox_id = _chat(writes, "First Native input")
+    inbox_id = _chat(writes, "First Meiva Harness input")
     if with_handoff:
         handoffs[0] = await _record_handoff(turns, writes)
 
@@ -411,7 +409,7 @@ async def test_steering_writes_more_inputs_to_the_same_process_and_merges_them(
             if config.database.is_file():
                 try:
                     with read_transaction(config.database, timeout_s=1) as conn:
-                        checkpoint = read_native_checkpoint(conn, thread_id="42")
+                        checkpoint = read_meiva_harness_checkpoint(conn, thread_id="42")
                 except (OSError, sqlite3.Error):
                     checkpoint = None
                 if checkpoint is not None:

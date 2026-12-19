@@ -2,7 +2,7 @@
 
 `InboundKind` is the piece of the inbound queue that layers below the kernel
 reach for: the timeline renderer matches on it and the claim node dispatches
-on it. The Native host claims rows from the agent's own SQLite store and hands them over as
+on it. The Meiva Harness host claims rows from the agent's own SQLite store and hands them over as
 `ClaimedInbound`.
 """
 
@@ -70,7 +70,7 @@ class InboundPeer:
 
 
 # meiva:note
-# One inbound row handed to the claim node; the Native inbox reads it from the agent's SQLite store.
+# One inbound row handed to the claim node; the Meiva Harness inbox reads it from the agent's SQLite store.
 #
 # The claim node uses `source` to frame free human chat and MMH system notes. Lifecycle kinds
 # build their own system notes; pending question replies use the `reply` source.

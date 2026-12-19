@@ -22,11 +22,11 @@ and override readers at the existing admission, slice and runtime-build boundari
 The agent slices supply the owning default reader, operation-time
 clock factory and handoff note inputs.
 
-On the pre-lease schema, Native completion consumes claimed chats in the
+On the pre-lease schema, Meiva Harness completion consumes claimed chats in the
 transaction that parks the original owner. A checkpointed abort or a lifecycle
 release consumes outstanding legacy claims with an unknown execution result.
 Cold admission reconciles claims left by an unclassified crash before resuming
-work. With a write lease, Native publishes row and attempt verdicts with the
+work. With a write lease, Meiva Harness publishes row and attempt verdicts with the
 checkpoint and recovers retired attempts from checkpoint evidence. External
 harnesses reconcile their inputs against their own durable records.
 

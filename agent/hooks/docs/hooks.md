@@ -2,7 +2,7 @@
 
 ## What it is
 
-Meiva's **graph-edge hook system**—a single hook container node (`before_turn`) provides the extension point in the LangGraph execution graph before each turn (for both native `llm` and external `harness_turn` execution). Features register instances of `Hook` subclasses; the framework calls their typed `__call__` in registration order during graph node execution, with reducer arbitration for co-writes.
+Meiva's **graph-edge hook system**—a single hook container node (`before_turn`) provides the extension point in the LangGraph execution graph before each turn (for both Meiva Harness `llm` and external `harness_turn` execution). Features register instances of `Hook` subclasses; the framework calls their typed `__call__` in registration order during graph node execution, with reducer arbitration for co-writes.
 
 Together with SDK wraps (a feature's declared `SdkWrap`, applied by `meiva/sdk_surface/install.py` through `meiva/sdk_surface/wraps.py`), this forms the two layers a built-in feature can use: SDK wraps modify the behavior of the meiva namespace, while `before_turn` hooks intervene in the agent execution pipeline.
 

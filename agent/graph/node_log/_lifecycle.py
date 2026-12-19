@@ -9,7 +9,7 @@ from langchain_core.messages import BaseMessage
 
 from base.agents.observation.turn_progress import TurnProgress
 from base.log import logger
-from base.native_process.turn_identity import NativeTurn
+from base.native_process.turn_identity import MeivaHarnessTurn
 
 from ._plan import StallConfig
 from ._stall import stall_guard
@@ -65,11 +65,11 @@ async def node_lifecycle(
     agent_id: int,
     turn_progress: TurnProgress,
     stall: StallConfig,
-    native_turn: NativeTurn | None = None,
+    meiva_harness_turn: MeivaHarnessTurn | None = None,
     context_version: int = 0,
 ) -> AsyncGenerator[None]:
-    if native_turn is not None:
-        native_turn.context_version = context_version
+    if meiva_harness_turn is not None:
+        meiva_harness_turn.context_version = context_version
     turn_progress.mark(agent_id)
     with stall_guard(node_name, stall):
         t0 = time.monotonic()

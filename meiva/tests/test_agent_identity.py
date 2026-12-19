@@ -149,7 +149,7 @@ def test_compact_refuses_from_launched_script() -> None:
 
 
 @pytest.mark.parametrize("action", ["attach", "compact"])
-def test_native_only_self_actions_refuse_on_external_harness(action: str) -> None:
+def test_meiva_harness_only_self_actions_refuse_on_external_harness(action: str) -> None:
     from base.api_contracts.agent_contract import Harness
 
     pin_agent(1, owns_loop=True, harness=Harness.CLAUDE_CODE)
@@ -157,7 +157,7 @@ def test_native_only_self_actions_refuse_on_external_harness(action: str) -> Non
         "compact": meiva.self.compact,
         "attach": meiva.self.attach,
     }[action]
-    with pytest.raises(RuntimeError, match="only supported on the native 'meiva' harness"):
+    with pytest.raises(RuntimeError, match=r"only supported on the Meiva Harness \('meiva'\)"):
         if action == "compact":
             fn("summary")
         else:

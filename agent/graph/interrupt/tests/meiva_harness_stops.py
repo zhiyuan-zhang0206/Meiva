@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from base.agents.messages.inbound import InterruptReason
 from base.native_process.runtime_incarnation import StopKind, StopRequest
-from base.native_process.turn_identity import HostedTurnResources, NativeTurn
+from base.native_process.turn_identity import HostedTurnResources, MeivaHarnessTurn
 
 __all__ = ["ParkedStops", "ScriptedStops"]
 
@@ -30,7 +30,7 @@ class ScriptedStops:
         self.generation = uuid4()
         self._pending: deque[StopRequest] = deque()
         self._ids = itertools.count(1)
-        self.native_turn = NativeTurn(
+        self.meiva_harness_turn = MeivaHarnessTurn(
             agent_id, self.lease_id, turn, self.poll, generation=self.generation
         )
 
@@ -46,7 +46,7 @@ class ScriptedStops:
             source=source,
             lease_id=self.lease_id,
             generation=self.generation,
-            turn=self.native_turn.turn if turn is None else turn,
+            turn=self.meiva_harness_turn.turn if turn is None else turn,
             scope="foreground",
             deadline=_ADMITTED_AT + timedelta(minutes=1),
             admission_at=_ADMITTED_AT,
@@ -58,7 +58,7 @@ class ScriptedStops:
         return self._pending.popleft() if self._pending else None
 
     def bind(self, resources: HostedTurnResources) -> HostedTurnResources:
-        resources.native_turn = self.native_turn
+        resources.meiva_harness_turn = self.meiva_harness_turn
         return resources
 
 

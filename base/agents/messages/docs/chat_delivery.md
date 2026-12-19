@@ -13,7 +13,7 @@ an explicit transaction, is refused before writing; implicit INSERT transaction
 creation is insufficient for the caller-owned contract.
 
 `insert_chat_inbound_once` remains the standalone compatibility owner. It opens
-its existing transaction context, invokes the native writer, explicitly commits,
+its existing transaction context, invokes the Meiva Harness writer, explicitly commits,
 emits the recorded event and wakes only a newly inserted inbound, in that order.
 `ChatInboundReceipt` return, source semantics, conflict detection and duplicate
 handling remain unchanged. If post-commit telemetry or wake raises, it propagates

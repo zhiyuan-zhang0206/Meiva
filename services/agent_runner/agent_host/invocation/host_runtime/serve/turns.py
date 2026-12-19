@@ -45,7 +45,7 @@ def host_turns(
         raise RuntimeError("An active agent is missing its configured runtime")
 
     def meiva_config(agent: UUID) -> MeivaHarnessConfig | None:
-        fallback = process.native_fallbacks
+        fallback = process.meiva_harness_fallbacks
         if fallback is not None and agent in fallback.configs:
             return fallback.configs[agent]
         return configured.get(agent)

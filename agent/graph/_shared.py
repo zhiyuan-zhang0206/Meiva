@@ -11,9 +11,9 @@ from base.api_contracts.agent_contract import (
 )
 
 
-def require_native_harness(harness: Harness) -> None:
+def require_meiva_harness(harness: Harness) -> None:
     if harness_adapter_facts(harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
         raise RuntimeError(
-            f"agent.graph only executes native meiva turns, not {harness.value!r}; "
+            f"agent.graph only executes Meiva Harness turns, not {harness.value!r}; "
             "external harnesses do not run on this graph"
         )

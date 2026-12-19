@@ -3,7 +3,7 @@
 #
 # When entering an interruptible section (the LLM stream or code execution), the node uses
 # `async with subscribe_interrupt(...) as event:` to get an asyncio.Event; the context manager
-# spawns a background task that polls the admitted Native turn's durable stop authority and sets
+# spawns a background task that polls the admitted Meiva Harness turn's durable stop authority and sets
 # the event when a stop for this turn is ready. The node races its work against `event.wait()`
 # and aborts when the event fires.
 #
@@ -17,7 +17,7 @@
 # Its original service retains a cancellation-lost poll until it returns; stop prevents a later
 # poll result from setting the old event.
 #
-# Container or eval execution without an admitted Native turn runs uninterruptibly.
+# Container or eval execution without an admitted Meiva Harness turn runs uninterruptibly.
 # meiva:link agent/graph/docs/turn-interrupts.md
 
 import asyncio
@@ -28,7 +28,7 @@ from contextlib import asynccontextmanager
 from base.agents.messages.inbound import InterruptReason, InterruptScope
 from base.log import logger
 from base.native_process.stop_timing import INTERRUPT_POLL_S
-from base.native_process.turn_identity import HostedTurnResources, NativeTurn
+from base.native_process.turn_identity import HostedTurnResources, MeivaHarnessTurn
 
 from ._model import InterruptEvent
 from ._plan import (
@@ -42,7 +42,7 @@ from .diagnostics import awaiter_chain_lines
 
 
 # meiva:note
-# Sets `event` when the admitted Native turn's stop authority hands this turn a stop, polling it
+# Sets `event` when the admitted Meiva Harness turn's stop authority hands this turn a stop, polling it
 # every `poll_s`. Between polls it waits on `stop`, so exit is prompt. `stop` is the belt to
 # cancellation's braces: a CancelledError can be lost in the cancel-vs-completion race, and a
 # watcher that survives its own cancellation would otherwise keep polling. Exit sets `stop` before
@@ -53,11 +53,11 @@ async def watch_for_interrupt(
     stop: asyncio.Event,
     *,
     poll_s: float,
-    native_turn: NativeTurn,
+    meiva_harness_turn: MeivaHarnessTurn,
 ) -> None:
     while not stop.is_set():
-        request = await native_turn.poll_stop(None)
-        if request is not None and not stop.is_set() and native_turn.deliver_stop(request):
+        request = await meiva_harness_turn.poll_stop(None)
+        if request is not None and not stop.is_set() and meiva_harness_turn.deliver_stop(request):
             event.set_request(request)
             return
         with contextlib.suppress(TimeoutError):
@@ -70,14 +70,14 @@ class _OwnedWatch:
     def __init__(
         self,
         resources: HostedTurnResources,
-        native_turn: NativeTurn,
+        meiva_harness_turn: MeivaHarnessTurn,
         agent_id: int,
         event: InterruptEvent,
         stop: asyncio.Event,
         exit_timeout_s: float,
     ) -> None:
         self.resources = resources
-        self.native_turn = native_turn
+        self.meiva_harness_turn = meiva_harness_turn
         self.agent_id = agent_id
         self.event = event
         self.stop = stop
@@ -90,7 +90,7 @@ class _OwnedWatch:
         cancelled = False
         try:
             await watch_for_interrupt(
-                self.event, self.stop, poll_s=poll_s, native_turn=self.native_turn
+                self.event, self.stop, poll_s=poll_s, meiva_harness_turn=self.meiva_harness_turn
             )
         except asyncio.CancelledError:
             cancelled = True
@@ -135,7 +135,9 @@ class _OwnedWatch:
             except asyncio.CancelledError as error:
                 cancellation = error
         if self.event.request is not None:
-            self.native_turn.settle_stop(self.event.request, effective=self.event.effect_confirmed)
+            self.meiva_harness_turn.settle_stop(
+                self.event.request, effective=self.event.effect_confirmed
+            )
         verdict = exit_verdict(
             unwound=task.done(), error=self.error, primary=primary, cancellation=cancellation
         )
@@ -160,8 +162,8 @@ class _OwnedWatch:
 
 
 # meiva:note
-# RAII watch for a durable stop of this agent's admitted Native turn, owned by the hosted service.
-# Yields the event the node races its work against. Without an admitted Native turn the event
+# RAII watch for a durable stop of this agent's admitted Meiva Harness turn, owned by the hosted service.
+# Yields the event the node races its work against. Without an admitted Meiva Harness turn the event
 # never fires and the wrapped action runs uninterruptibly. On exit (completion, exception or
 # cancel) the watcher is stopped and cancelled; if it does not unwind within `exit_timeout_s`, its
 # original service keeps the task through stop/join. An unknown in-flight failure reaches the
@@ -179,12 +181,14 @@ async def subscribe_interrupt(
     scope: InterruptScope = InterruptScope.ALL,
 ) -> AsyncGenerator[InterruptEvent]:
     event = InterruptEvent()
-    native_turn = resources.native_turn if resources is not None else None
-    if resources is None or native_turn is None:
+    meiva_harness_turn = resources.meiva_harness_turn if resources is not None else None
+    if resources is None or meiva_harness_turn is None:
         yield event
         return
     service = resources.require_service()
-    owned = _OwnedWatch(resources, native_turn, agent_id, event, asyncio.Event(), exit_timeout_s)
+    owned = _OwnedWatch(
+        resources, meiva_harness_turn, agent_id, event, asyncio.Event(), exit_timeout_s
+    )
     watcher = service.watch(owned.run(poll_s, scope), name=f"interrupt-watcher-{scope}-{agent_id}")
     primary: BaseException | None = None
     try:

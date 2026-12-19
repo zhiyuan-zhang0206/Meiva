@@ -14,7 +14,7 @@ no host state.
 
 When a graph-level no-progress timeout is configured, it measures silence.
 LangGraph node entry, completed LLM steps and streamed LLM chunks update the
-progress clock. Host-local Native leaves this timeout disabled. Explicit
+progress clock. Host-local Meiva Harness leaves this timeout disabled. Explicit
 stop delivery and bounded cancellation unwind are shared by both policies.
 """
 
@@ -28,8 +28,8 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
 from agent.checkpoint import AgentGraph
-from agent.runtime.native_contract import NativeStopAuthority, StallTiming
-from agent.runtime.native_faults import (
+from agent.runtime.meiva_harness_contract import MeivaHarnessStopAuthority, StallTiming
+from agent.runtime.meiva_harness_faults import (
     HostRestartRequiredError,
     TurnStallTimeoutError,
 )
@@ -38,11 +38,11 @@ from base.log import logger
 from base.native_process.runtime_incarnation import StopRequest
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 
-from .graph_hooks import NativeGraphHooks
+from .graph_hooks import MeivaHarnessGraphHooks
 from .turn import (
-    bind_native_turn,
-    finish_unwound_native_stop,
-    request_stalled_native_stop,
+    bind_meiva_harness_turn,
+    finish_unwound_meiva_harness_stop,
+    request_stalled_meiva_harness_stop,
 )
 
 
@@ -58,7 +58,7 @@ def _unwrap_invocation_result(
     service: HostedServiceResources,
     scope: HostedTurnResources,
     invoke_task: asyncio.Task[dict[str, object]],
-    hooks: NativeGraphHooks,
+    hooks: MeivaHarnessGraphHooks,
 ) -> dict[str, object]:
     try:
         return invoke_task.result()
@@ -95,8 +95,8 @@ async def run_invocation_with_stall_guard(
     input_update: dict[str, object],
     *,
     timing: StallTiming,
-    hooks: NativeGraphHooks,
-    stops: NativeStopAuthority | None = None,
+    hooks: MeivaHarnessGraphHooks,
+    stops: MeivaHarnessStopAuthority | None = None,
     deliver_stop: Callable[[StopRequest], bool] | None = None,
 ) -> dict[str, object]:
     ctx.turn_progress.reset(agent_id)
@@ -104,12 +104,12 @@ async def run_invocation_with_stall_guard(
     if scope is None:
         raise RuntimeError("a hosted invocation requires its original resource scope")
     service = scope.require_service()
-    config, input_update = await bind_native_turn(
+    config, input_update = await bind_meiva_harness_turn(
         scope, ctx, config, input_update, deliver_stop=deliver_stop, stops=stops
     )
     execution: _InvocationDurability = (
         {"durability": "sync"}
-        if scope.native_turn is not None and isinstance(graph, CompiledStateGraph)
+        if scope.meiva_harness_turn is not None and isinstance(graph, CompiledStateGraph)
         else {}
     )
     invoke_task = asyncio.create_task(
@@ -145,8 +145,8 @@ async def _monitor_invocation(
     scope: HostedTurnResources,
     invoke_task: asyncio.Task[dict[str, object]],
     timing: StallTiming,
-    hooks: NativeGraphHooks,
-    stops: NativeStopAuthority | None,
+    hooks: MeivaHarnessGraphHooks,
+    stops: MeivaHarnessStopAuthority | None,
 ) -> dict[str, object]:
     while True:
         done, _pending = await asyncio.wait(
@@ -155,7 +155,9 @@ async def _monitor_invocation(
         )
         if invoke_task in done:
             return _unwrap_invocation_result(service, scope, invoke_task, hooks)
-        stop = scope.native_turn.active_stop if scope.native_turn is not None else None
+        stop = (
+            scope.meiva_harness_turn.active_stop if scope.meiva_harness_turn is not None else None
+        )
         if stop is not None and ctx.require_clock().now() < stop.deadline:
             continue
         if stop is not None:
@@ -200,21 +202,26 @@ async def _abort_stalled_invocation(
     age_s: float,
     *,
     unwind_timeout_s: float,
-    hooks: NativeGraphHooks,
-    stops: NativeStopAuthority | None,
+    hooks: MeivaHarnessGraphHooks,
+    stops: MeivaHarnessStopAuthority | None,
     stop: StopRequest | None = None,
 ) -> dict[str, object]:
     stalled = stop is None
     if stalled:
-        stop = await request_stalled_native_stop(scope.native_turn, stops, unwind_timeout_s)
+        stop = await request_stalled_meiva_harness_stop(
+            scope.meiva_harness_turn, stops, unwind_timeout_s
+        )
     if invoke_task.done():
-        await finish_unwound_native_stop(scope.native_turn, stops, stop, effective=False)
+        await finish_unwound_meiva_harness_stop(
+            scope.meiva_harness_turn, stops, stop, effective=False
+        )
         return _unwrap_invocation_result(service, scope, invoke_task, hooks)
     if stalled:
         _log_stall_abort(agent_id, age_s)
     elif stop is not None:
         logger.warning(
-            "Native stop command {command_id} passed its deadline", command_id=stop.command_id
+            "Meiva Harness stop command {command_id} passed its deadline",
+            command_id=stop.command_id,
         )
     invoke_task.cancel()
     done, _pending = await asyncio.wait({invoke_task}, timeout=unwind_timeout_s)
@@ -230,8 +237,8 @@ async def _abort_stalled_invocation(
         raise HostRestartRequiredError(
             f"hosted turn for agent {agent_id} did not unwind after a stall-cancel"
         ) from None
-    await finish_unwound_native_stop(
-        scope.native_turn, stops, stop, effective=invoke_task.cancelled()
+    await finish_unwound_meiva_harness_stop(
+        scope.meiva_harness_turn, stops, stop, effective=invoke_task.cancelled()
     )
     try:
         return _unwrap_invocation_result(service, scope, invoke_task, hooks)

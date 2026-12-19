@@ -125,8 +125,8 @@ matched explicit final-answer item. Antigravity requires a block attributed
 to this foreground input by the native planner record. Antigravity releases
 only portions that satisfy the input acknowledgement gate while the turn is
 open, including buffered text once the same block gains planner evidence. Reasoning, tool content, child output, and unmarked commentary stay
-outside the stream. Native turns emit timeline updates on commit. Every
-durable final reply still requires the sealed provider record or Native checkpoint.
+outside the stream. Meiva Harness turns emit timeline updates on commit. Every
+durable final reply still requires the sealed provider record or Meiva Harness checkpoint.
 Completed public progress blocks are visible after reconnect during an external
 turn. Once the final reply is available, it represents the full public response.
 

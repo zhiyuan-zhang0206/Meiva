@@ -15,7 +15,7 @@ from base.paths import repo_root
 
 # meiva:link base/packages/docs/composer-commands.md
 # meiva:note
-# The flag comes from the caller's reader over its launch facts (a native agent's slices, an
+# The flag comes from the caller's reader over its launch facts (a Meiva Harness agent's slices, an
 # external harness's launch environment). No `.env` is read here: the value has one owner, the
 # launcher that resolved it (docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md).
 def _commands_enabled(read_field: Callable[[str, str], object]) -> bool:

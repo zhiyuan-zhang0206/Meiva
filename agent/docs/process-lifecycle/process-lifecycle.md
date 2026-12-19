@@ -1,7 +1,7 @@
 # Hosted Lifecycle Boundaries
 
 An agent is a durable identity, not an OS process. The host schedules its turns;
-idle has no task. Native restart replaces the agent's runtime incarnation and
+idle has no task. Meiva Harness restart replaces the agent's runtime incarnation and
 cached runtime while retaining its ID, checkpoint, workspace and shells.
 Agent release reclaims the agent's runtime resources and cancels its unfinished schedules.
 

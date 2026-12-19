@@ -67,7 +67,7 @@ orchestrator was woken only six times.
 
 ### 3. Fleet — a graph of peers, not a chain
 
-Multi-agent is native: any agent can `spawn` a peer, `fork` another agent's
+Multi-agent is built in: any agent can `spawn` a peer, `fork` another agent's
 explored context, and `send_message` it directly — all peers, no central
 scheduler. Search the directory by label or exact ID with `list_agents`.
 Each row includes the recorded `spawner`. The Fleet Graph shows spawn and

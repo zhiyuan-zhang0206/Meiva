@@ -348,7 +348,7 @@ def _whole(projected: Projected, cut: int) -> bool:
 
 
 # meiva:note
-# Native timing changes revise only reasoning items at their original row IDs. Filtering before
+# Provider timing changes revise only reasoning items at their original row IDs. Filtering before
 # projection keeps inputs, assistant text, tools, receipts and delivery outside the replay.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 def reasoning_refresh(

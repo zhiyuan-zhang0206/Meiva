@@ -60,9 +60,9 @@ async def test_claim_rejects_external_harness(harness_name: str) -> None:
     ext_ctx = replace(runtime.context, harness=Harness(harness_name))
     initial_state = AgentState(messages=[SystemMessage(content="sys")])
 
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await settle_claimed_batch(ext_ctx, initial_state, _TID, [])
-    with pytest.raises(RuntimeError, match="native meiva"):
+    with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await claim_node(initial_state, Runtime(context=ext_ctx), thread_config(_TID))
 
 
@@ -96,7 +96,7 @@ async def test_the_note_naming_the_interrupter_comes_before_its_message_and_a_he
 
 
 # meiva:note
-# A stop's note is passive but the gateway still wakes a native agent for it. The claim that wake starts
+# A stop's note is passive but the gateway still wakes a Meiva Harness agent for it. The claim that wake starts
 # puts the note into the message list and idles again: no model turn, and the row is consumed, so the
 # agent's next input does not carry it a second time.
 async def test_a_stops_passive_note_enters_the_history_and_the_agent_stays_idle() -> None:

@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
 
-from agent.graph.interrupt.tests.native_stops import ScriptedStops
+from agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from agent.graph.llm.node import llm_node
 from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.node_output import messages_of
