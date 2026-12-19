@@ -126,7 +126,12 @@ async def _assert_tools_catalog_and_removed_tools(
     assert len(by_name) == 22
     assert "human user" in str(by_name["display_to_user"]["description"]).lower()
     assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
-    for removed_tool in ("subscribe_events", "unsubscribe_events", "list_subscriptions"):
+    for removed_tool in (
+        "subscribe_events",
+        "unsubscribe_events",
+        "list_subscriptions",
+        "report_runtime_state",
+    ):
         assert removed_tool not in by_name
         unknown = await call_tool(client, 30, removed_tool, {}, session_hdrs)
         assert unknown["isError"] is True

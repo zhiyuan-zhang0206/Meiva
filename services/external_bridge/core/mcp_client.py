@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from services.agent_runner.external_mcp.client_inbox import PAIRING_HEADER
@@ -251,11 +250,6 @@ class McpStreamableClient:
         res = await self._call_as_self("ack_inbox", {"inbox_ids": list(inbox_ids)})
         acked = res.get("acked", 0)
         return acked if isinstance(acked, int) and not isinstance(acked, bool) else 0
-
-    async def report_runtime_state(self, status: AttachedRunStatus) -> None:
-        _ = await self._call_as_self(
-            "report_runtime_state", {**self._binding_args(), "status": status}
-        )
 
     async def ack_client_inbox(self, inbox_id: int, *, native_key: str | None = None) -> None:
         binding = self._binding_args()

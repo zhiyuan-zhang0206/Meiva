@@ -11,7 +11,6 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.system.cron.mechanics import write_launchd_plist
 from base.lm.harness.antigravity.rpc import (
@@ -20,7 +19,6 @@ from base.lm.harness.antigravity.rpc import (
     antigravity_rpc,
     antigravity_rpc_async,
     discover_antigravity_server,
-    read_cascade_running,
     wait_for_antigravity_server,
 )
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
@@ -252,16 +250,6 @@ class _CascadeConnection:
             self.server = None
             raise
 
-    async def read_status(self) -> AttachedRunStatus:
-        server = await self._endpoint()
-        try:
-            async with asyncio.timeout(8):
-                live = await read_cascade_running(server, self.cascade, timeout=8, client=self.http)
-        except Exception:
-            self.server = None
-            raise
-        return "running" if live else "idle"
-
 
 async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
     record = _resolve_transcript_path(args, ctx).resolve(strict=True)
@@ -279,7 +267,6 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
     async with httpx.AsyncClient(trust_env=False) as http:
         server = await resolve()
         delivery = _CascadeConnection(args.session_id, http, resolve, server)
-        status = _CascadeConnection(args.session_id, http, resolve, server)
         mcp = McpStreamableClient(
             args.mcp_url,
             make_token_provider(args.token_file, args.token, ctx.environ),
@@ -297,7 +284,7 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
             delivery.witnessed,
             delivery.reconnect,
             delivery.read_step_count,
-        ).run(read_status=status.read_status)
+        ).run()
 
 
 def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str) -> Path:

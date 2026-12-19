@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager
 from hashlib import sha256
 from sqlite3 import Connection
-from typing import Literal, Protocol
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import TypeAdapter
@@ -27,6 +27,11 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import (
+    AgentRunStatus,
+    AttachedRunStatus,
+    agent_run_status_from_attached,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 
@@ -113,23 +118,29 @@ async def cluster_get_status(
     host_node: str | None,
     local_node: str,
     read_running: Callable[[UUID], int | None],
+    read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None = None,
     agent_calls: AgentPeerCalls | None,
-    open_db: Callable[[], AbstractContextManager[Connection]],
-) -> Literal["running", "idling"]:
+) -> AgentRunStatus:
     if host_node == local_node or host_node is None:
+        if read_attached is not None:
+            attached = await read_attached(cluster_uuid)
+            if attached is not None:
+                return agent_run_status_from_attached(attached)
         running = await asyncio.to_thread(read_running, cluster_uuid)
         return "running" if running is not None else "idling"
     if agent_calls is not None:
-        res = await agent_calls.call(
-            NODE_CALLER, cluster_uuid, ReadAgentStatus(target=cluster_uuid)
-        )
+        try:
+            res = await agent_calls.call(
+                NODE_CALLER, cluster_uuid, ReadAgentStatus(target=cluster_uuid)
+            )
+        except PermissionError:
+            raise
+        except (OSError, ValueError, NotCurrentHostError) as error:
+            _log.debug("Remote Agent status unavailable (%s)", type(error).__name__)
+            return "unavailable"
         if isinstance(res, AgentStatusRead):
             return res.status
-    with open_db() as conn:
-        for summary in read_cluster_agent_summaries(conn):
-            if summary.agent_uuid == str(cluster_uuid):
-                return "running" if summary.status == "running" else "idling"
-    raise RuntimeError(f"Cannot query remote status on {host_node}: peer agent calls unavailable")
+    return "unavailable"
 
 
 async def cluster_get_last_message(

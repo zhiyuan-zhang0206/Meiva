@@ -32,10 +32,8 @@ from base.lm.harness.antigravity.subagents import parse_child
 from base.lm.harness.antigravity.trajectory import (
     AgyInterfaceError,
     DescendantSnapshot,
-    RunStatus,
     Trajectory,
     direct_child_descendants,
-    live_step_status,
     parse_trajectory,
     trajectory_summaries,
 )
@@ -474,55 +472,6 @@ async def read_trajectory_summaries(
         max_bytes=max_bytes,
     )
     return await asyncio.to_thread(_parse_summaries_bytes, raw)
-
-
-async def read_cascade_running(
-    server: AntigravityServer,
-    cascade: str,
-    *,
-    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
-    client: httpx.AsyncClient | None = None,
-) -> bool:
-    summaries = await read_trajectory_summaries(
-        server, timeout=timeout, client=client, max_bytes=4 * 1024 * 1024
-    )
-    summary = summaries.get(cascade)
-    if not is_object_dict(summary):
-        raise AgyInterfaceError("The selected Cascade is absent from trajectory summaries")
-    raw_status = summary.get("status")
-    if RunStatus.summary_is_active(raw_status):
-        return True
-    _ = RunStatus.from_wire(raw_status, source="GetAllCascadeTrajectories")
-    unfinished = summary.get("notFullyIdle", False)
-    if not isinstance(unfinished, bool):
-        raise AgyInterfaceError("Cascade summary has invalid notFullyIdle")
-    if not unfinished:
-        return False
-    # A top-level idle Cascade can have live steps. Fully-idle also includes
-    # other provider work, so inspect only step statuses in this ambiguous case.
-    raw = await _post_rpc_bytes(
-        "GetCascadeTrajectorySteps",
-        {
-            "cascadeId": cascade,
-            "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_PROD_UI",
-            "disableRehydration": True,
-        },
-        server=server,
-        timeout=timeout,
-        client=client,
-        max_bytes=32 * 1024 * 1024,
-    )
-    payload = await asyncio.to_thread(_rpc_object, "GetCascadeTrajectorySteps", raw)
-    steps = payload.get("steps", [])
-    count = summary.get("stepCount", 0)
-    if (
-        not is_object_list(steps)
-        or type(count) is not int
-        or len(steps) < count
-        or not all(is_object_dict(step) for step in steps)
-    ):
-        raise AgyInterfaceError("Cascade returned incomplete step statuses")
-    return any(is_object_dict(step) and live_step_status(step.get("status")) for step in steps)
 
 
 async def read_descendant_snapshot(

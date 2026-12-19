@@ -19,7 +19,7 @@ class AgentSummaryInput:
     host: str
     updated_at: str
     name: str | None = None
-    status: str = "idle"
+    status: str | None = "idle"
     model: str | None = None
     harness: str | None = None
     parent_agent_id: int | None = None
@@ -31,12 +31,11 @@ class AgentSummaryInput:
     meta_json: str = "{}"
 
     def to_outbox_payload(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "agent_id": self.agent_id,
             "agent_uuid": self.agent_uuid,
             "host": self.host,
             "name": self.name,
-            "status": self.status,
             "model": self.model,
             "harness": self.harness,
             "parent_agent_id": self.parent_agent_id,
@@ -48,6 +47,9 @@ class AgentSummaryInput:
             "meta_json": self.meta_json,
             "updated_at": self.updated_at,
         }
+        if self.status is not None:
+            payload["status"] = self.status
+        return payload
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +58,7 @@ class ClusterAgentSummary:
     agent_uuid: str
     host: str
     name: str | None
-    status: str
+    status: str | None
     model: str | None
     harness: str | None
     parent_agent_id: int | None
@@ -275,7 +277,7 @@ def read_cluster_agent_summaries(
                 agent_uuid=_cell_str(row[1]),
                 host=_cell_str(row[2]),
                 name=_cell_opt_str(row[3]),
-                status=_cell_str(row[4]),
+                status=_cell_opt_str(row[4]),
                 model=_cell_opt_str(row[5]),
                 harness=_cell_opt_str(row[6]),
                 parent_agent_id=_cell_opt_int(row[7]),

@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import AgentRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
@@ -27,6 +28,10 @@ class Snapshot(_Wire):
     action: Literal["snapshot"] = "snapshot"
 
 
+class ReadStatus(_Wire):
+    action: Literal["read_status"] = "read_status"
+
+
 class LastMessage(_Wire):
     action: Literal["last_message"] = "last_message"
 
@@ -45,7 +50,9 @@ class Interrupt(_Wire):
 class AgentCall(_Wire):
     target: UUID7
     nonce: Token
-    operation: Annotated[Snapshot | LastMessage | Interrupt, Field(discriminator="action")]
+    operation: Annotated[
+        Snapshot | ReadStatus | LastMessage | Interrupt, Field(discriminator="action")
+    ]
 
 
 class TurnSnapshot(_Wire):
@@ -58,6 +65,11 @@ class LastMessageResult(_Wire):
     text: str | None
 
 
+class StatusResult(_Wire):
+    kind: Literal["status"] = "status"
+    status: AgentRunStatus
+
+
 class InterruptResult(_Wire):
     kind: Literal["interrupt"] = "interrupt"
     interrupted: bool
@@ -66,7 +78,8 @@ class InterruptResult(_Wire):
 class AgentCallReply(_Wire):
     attempt: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     value: Annotated[
-        TurnSnapshot | LastMessageResult | InterruptResult, Field(discriminator="kind")
+        TurnSnapshot | StatusResult | LastMessageResult | InterruptResult,
+        Field(discriminator="kind"),
     ]
 
 

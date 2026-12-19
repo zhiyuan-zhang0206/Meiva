@@ -2,8 +2,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from base.api_contracts.live_chat import AttachedRunStatus
-
 PAIRING_HEADER = "X-Meiva-Client-Pairing"
 
 
@@ -26,10 +24,6 @@ class ClientInbox(Protocol):
     async def ack(
         self, scope: ClientScope, cascade_id: str, inbox_id: int, *, native_key: str | None = None
     ) -> Mapping[str, object]: ...
-
-    async def report_runtime_state(
-        self, scope: ClientScope, cascade_id: str, status: AttachedRunStatus
-    ) -> None: ...
 
     async def publish(
         self,

@@ -14,6 +14,7 @@ import httpx
 
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -74,6 +75,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.host_regi
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostScopeCheck,
     HostTurnInput,
     HostTurnResult,
 )
@@ -87,6 +89,10 @@ type _BirthHarness = Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRA
 class _NoWake:
     def wake(self, agent: UUID) -> None:
         pass
+
+
+async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+    return None
 
 
 def fixture_registry(home: Path) -> HostRegistry:
@@ -387,6 +393,7 @@ async def _start_peer_node(
         remote_birth=birth.create_remote_child,
         external_birth=birth.create_external_child,
         on_remote_child=on_remote_child,
+        read_attached_status=_no_attached_status,
     )
     workers_peer = OperatorWorkersPeer(name, activity, exchange)
 

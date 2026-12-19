@@ -77,7 +77,7 @@ def bound_watcher() -> Iterator[Callable[[list[Answer]], HostSDKStub]]:
             yield bind
     finally:
         if previous is None:
-            process_context.unbind_context()
+            _ = process_context.unbind_context()
         else:
             process_context.bind_context(previous)
 
@@ -108,3 +108,25 @@ def test_watch_reads_status_until_idle_through_a_host_refusal(
     assert reads == [ReadAgentStatus(target=42)] * 3
     assert isinstance(wake, SendToAgent)
     assert "target an agent idled" in wake.content
+
+
+def test_watch_retries_unavailable_as_a_failed_status_observation(
+    bound_watcher: Callable[[list[Answer]], HostSDKStub],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    host = bound_watcher(
+        [
+            AgentStatusRead(status="unavailable", agent=_TARGET),
+            AgentStatusRead(status="unavailable", agent=_TARGET),
+            AgentStatusRead(status="running", agent=_TARGET),
+            AgentStatusRead(status="idling", agent=_TARGET),
+        ]
+    )
+    vars(_load_snippet())["watch"](42, interval_s=0)
+    *reads, _identity, wake = host.requests
+    assert reads == [ReadAgentStatus(target=42)] * 4
+    assert isinstance(wake, SendToAgent)
+    assert wake.target == 7
+    output = capsys.readouterr().out
+    assert output.count("status read failed") == 1
+    assert "status read recovered" in output

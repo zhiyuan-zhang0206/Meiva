@@ -14,7 +14,7 @@ import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import TimelineHead
+from base.api_contracts.live_chat import AttachedRunStatus, TimelineHead
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
@@ -52,10 +52,15 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
     ensure_host_db,
+    host_db_connection,
+    read_outbox_since,
     upsert_local_agent_summary,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
+    AttachedRunStatusReader,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import (
     HostSteps,
@@ -80,6 +85,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostScopeCheck,
     HostTurnInput,
     HostTurnResult,
 )
@@ -90,6 +96,14 @@ from services.agent_runner.external_mcp import EventHub
 class _Wake:
     def wake(self, agent: UUID) -> None:
         assert agent == AGENT
+
+
+async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
+    return "unavailable"
+
+
+async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
+    return None
 
 
 def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
@@ -311,7 +325,10 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
 
 
 def _sdk_test_bridge(
-    home: Path, writes: HostLocalWrites, turns: HostTurnExecutor, aliases: LegacyAgentAliases
+    home: Path,
+    writes: HostLocalWrites,
+    turns: HostTurnExecutor,
+    aliases: LegacyAgentAliases,
 ) -> HostExternalMcpBridge:
     now = datetime(2026, 12, 13, tzinfo=UTC)
     db = ensure_host_db(home / "state")
@@ -328,6 +345,7 @@ def _sdk_test_bridge(
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=aliases,
         turns=turns,
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )
 
 
@@ -358,7 +376,14 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 None,
                 aliases=aliases,
             )
-            sdk.register_peer_calls(AgentPeerCalls(writes, turns, lambda: "fixture-nonce"))
+            sdk.register_peer_calls(
+                AgentPeerCalls(
+                    writes,
+                    turns,
+                    lambda: "fixture-nonce",
+                    read_attached_status=_no_attached_status,
+                )
+            )
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
             await _reject_unauthorized(caller, b"list")
@@ -398,6 +423,32 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
             _ = await processing
+
+
+def test_client_owned_summary_publishes_metadata_without_status(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, pending=False)
+    _pair_directory_identity(writes)
+    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+
+    async def unexpected(_turn: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("summary sync must not execute a turn")
+
+    bridge = _sdk_test_bridge(
+        home,
+        writes,
+        HostTurnExecutor(writes, unexpected, lambda: datetime(2026, 12, 13, tzinfo=UTC)),
+        aliases,
+    )
+    bridge.seed_sync_state()
+    with host_db_connection(bridge.host_db_path, darwin=False) as conn:
+        events, _ = read_outbox_since(conn, since_seq=0)
+        assert [event.kind for event in events] == ["agent_summary"]
+        assert "status" not in events[0].payload()
+        row = object_of(
+            conn.execute("SELECT status FROM local_agent_summary WHERE agent_id=42").fetchone
+        )
+        assert row == (None,)
 
 
 async def _assert_mounted_directory(

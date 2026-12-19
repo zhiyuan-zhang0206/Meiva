@@ -1,7 +1,8 @@
 import asyncio
+import json
 import os
 import sys
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -15,6 +16,7 @@ from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.tests.signing import signed_membership
+from base.host.boundary.untyped import object_of
 from base.paths import repo_root
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
 
@@ -174,11 +176,10 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
 _CASCADE = "app-cascade"
 _BINDING = "a" * 32
 _PAIRING = "fixture-only-pairing"
+_TICKET = "fixture-ticket"
 
 
-async def _report_run_status(
-    client: httpx.AsyncClient, agent: UUID, status: AttachedRunStatus
-) -> None:
+async def _agent_status(client: httpx.AsyncClient, agent: UUID) -> str:
     reply = await client.post(
         "/mcp",
         headers={"X-Meiva-Client-Pairing": _PAIRING},
@@ -187,45 +188,121 @@ async def _report_run_status(
             "id": 1,
             "method": "tools/call",
             "params": {
-                "name": "report_runtime_state",
-                "arguments": {
-                    "caller": str(agent),
-                    "binding_id": _BINDING,
-                    "cascade_id": _CASCADE,
-                    "status": status,
-                },
+                "name": "get_status",
+                "arguments": {"agent": str(agent)},
             },
         },
     )
     assert reply.status_code == 200, reply.text
     result = _MCP.validate_python(_MCP.validate_json(reply.content)["result"])
     assert result["isError"] is False, reply.text
+    structured = _MCP.validate_python(result["structuredContent"])
+    assert isinstance(structured["status"], str)
+    return structured["status"]
 
 
-async def _wait_run_status(
-    client: httpx.AsyncClient, agent: UUID, status: AttachedRunStatus
-) -> None:
-    async with asyncio.timeout(10):
-        while True:
-            reply = await client.get(
-                f"/api/agents/{agent}/timeline",
-                params={"order": "desc", "before_prior_id": "latest"},
-            )
-            assert reply.status_code == 200, reply.text
-            if LiveTimelinePage.model_validate_json(reply.content).attached_run_status == status:
-                return
-            await asyncio.sleep(0.05)
+async def _timeline_run_status(client: httpx.AsyncClient, agent: UUID) -> AttachedRunStatus:
+    reply = await client.get(
+        f"/api/agents/{agent}/timeline",
+        params={"order": "desc", "before_prior_id": "latest"},
+    )
+    assert reply.status_code == 200, reply.text
+    status = LiveTimelinePage.model_validate_json(reply.content).attached_run_status
+    assert status is not None
+    return status
 
 
-async def _next_event(lines: AsyncIterator[str], event: str) -> None:
-    async with asyncio.timeout(10):
-        async for line in lines:
-            if line == f"event: {event}":
-                return
-    pytest.fail(f"Live Chat watch closed before {event}")
+class _AgyStatus:
+    def __init__(self) -> None:
+        self.status = "CASCADE_RUN_STATUS_IDLE"
+        self.broken = False
+        self.malformed = False
+        self.reads: list[str] = []
+
+    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        status = 500
+        wire = b"{}"
+        try:
+            head = (await reader.readuntil(b"\r\n\r\n")).decode("ascii").splitlines()
+            _method, path, _ = head[0].split()
+            fields = dict(line.lower().split(": ", 1) for line in head[1:] if line)
+            body = await reader.readexactly(int(fields.get("content-length", "0")))
+            if fields.get("x-codeium-csrf-token") != _TICKET:
+                status = 403
+            elif path.endswith("/GetWorkspaceInfos"):
+                status, wire = 200, b"{}"
+            elif path.endswith("/GetCascadeTrajectory"):
+                payload = _MCP.validate_json(body)
+                self.reads.append(str(payload["cascadeId"]))
+                if not self.broken:
+                    status = 200
+                    wire = (
+                        b'{"status":"CASCADE_RUN_STATUS_RUNNING","numTotalSteps":1}'
+                        if self.malformed
+                        else json.dumps(
+                            {
+                                "status": self.status,
+                                "numTotalSteps": 0,
+                                "trajectory": {"steps": []},
+                            }
+                        ).encode()
+                    )
+            else:
+                status = 404
+        except (asyncio.IncompleteReadError, OSError, ValueError):
+            status, wire = 400, b"{}"
+        writer.write(
+            f"HTTP/1.1 {status} Test\r\nContent-Length: {len(wire)}\r\n"
+            "Connection: close\r\n\r\n".encode()
+            + wire
+        )
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
 
 
-async def test_started_host_projects_bridge_run_status_and_wakes_chat(
+@asynccontextmanager
+async def _agy_server() -> AsyncGenerator[tuple[_AgyStatus, int]]:
+    app = _AgyStatus()
+    listener = await asyncio.start_server(app.handle, "127.0.0.1", 0)
+    async with listener:
+        address = object_of(listener.sockets[0].getsockname)
+        _, port = TypeAdapter(tuple[str, int]).validate_python(address)
+        yield app, port
+
+
+def _register_agy_hub(home: Path, port: int) -> None:
+    hub = home / ".gemini" / "antigravity" / "daemon" / "hub_fixture.json"
+    hub.parent.mkdir(parents=True, exist_ok=True)
+    _ = hub.write_text(json.dumps({"httpPort": port, "csrfToken": _TICKET}))
+
+
+async def _assert_on_demand_run_status(client: httpx.AsyncClient, agent: UUID, home: Path) -> None:
+    assert await _timeline_run_status(client, agent) == "unavailable"
+    assert await _agent_status(client, agent) == "unavailable"
+    async with _agy_server() as (app, port):
+        _register_agy_hub(home, port)
+        app.status = "CASCADE_RUN_STATUS_RUNNING"
+        assert await _timeline_run_status(client, agent) == "running"
+        assert app.reads == [_CASCADE]
+        assert await _agent_status(client, agent) == "running"
+        assert app.reads == [_CASCADE, _CASCADE]
+        app.status = "CASCADE_RUN_STATUS_IDLE"
+        assert await _timeline_run_status(client, agent) == "idle"
+        assert await _agent_status(client, agent) == "idling"
+        app.broken = True
+        assert await _timeline_run_status(client, agent) == "unavailable"
+        assert await _agent_status(client, agent) == "unavailable"
+        app.broken = False
+        app.malformed = True
+        assert await _timeline_run_status(client, agent) == "unavailable"
+        assert await _agent_status(client, agent) == "unavailable"
+        reads = len(app.reads)
+        await asyncio.sleep(0.3)
+        assert len(app.reads) == reads
+
+
+async def test_attached_home_reads_run_status_on_demand(
     tmp_path: Path,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -263,15 +340,5 @@ async def test_started_host_projects_bridge_run_status_and_wakes_chat(
         )
 
     async with _host(home, request.config, host_port, "host.log", browser=browser_port) as client:
-        await _wait_run_status(client, attached.agent, "unavailable")
-        await _report_run_status(client, attached.agent, "idle")
-        await _wait_run_status(client, attached.agent, "idle")
-        async with client.stream("GET", f"/api/agents/{attached.agent}/stream") as watch:
-            _ = watch.raise_for_status()
-            lines = watch.aiter_lines()
-            await _next_event(lines, "reset")
-            for status in ("running", "idle", "unavailable"):
-                await _report_run_status(client, attached.agent, status)
-                await _next_event(lines, "timeline_head")
-                await _wait_run_status(client, attached.agent, status)
+        await _assert_on_demand_run_status(client, attached.agent, home)
     assert not record.read_bytes()

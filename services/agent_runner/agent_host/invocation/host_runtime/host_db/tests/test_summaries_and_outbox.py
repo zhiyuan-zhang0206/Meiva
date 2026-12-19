@@ -51,6 +51,52 @@ def test_upsert_local_agent_summary_writes_the_outbox_event(tmp_path: Path) -> N
         assert events[0].payload()["name"] == "Coordinator"
 
 
+def test_client_owned_summary_publishes_no_status(tmp_path: Path) -> None:
+    host_db = ensure_host_db(tmp_path / "state")
+    with host_db_connection(host_db) as conn:
+        _ = upsert_local_agent_summary(
+            conn,
+            AgentSummaryInput(
+                agent_id=101,
+                agent_uuid="uuid-101",
+                host="main-mini",
+                name="Attached",
+                status=None,
+                harness="antigravity",
+                updated_at="2026-12-15T01:10:00Z",
+            ),
+        )
+        events, _ = read_outbox_since(conn, since_seq=0)
+        assert len(events) == 1 and events[0].kind == "agent_summary"
+        assert "status" not in events[0].payload()
+        local = object_of(
+            conn.execute("SELECT status FROM local_agent_summary WHERE agent_id=101").fetchone
+        )
+        assert local == (None,)
+        _ = apply_peer_sync_batch(
+            conn,
+            peer_host="air",
+            events=(
+                OutboxEvent(
+                    seq=1,
+                    kind="agent_summary",
+                    entity_key="102",
+                    payload_json=(
+                        '{"agent_id":102,"agent_uuid":"uuid-102","host":"air",'
+                        '"name":"PeerAttached","harness":"antigravity","archived":0,'
+                        '"updated_at":"2026-12-15T01:10:00Z"}'
+                    ),
+                    updated_at="2026-12-15T01:10:00Z",
+                ),
+            ),
+            latest_seq=1,
+            observed_at="2026-12-15T01:10:01Z",
+        )
+        rows = {row.agent_id: row for row in read_cluster_agent_summaries(conn)}
+        assert rows[101].status is None
+        assert rows[102].status is None
+
+
 def test_read_cluster_agent_summaries_annotates_reachability_and_runs_fast(
     tmp_path: Path,
 ) -> None:

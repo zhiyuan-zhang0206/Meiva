@@ -55,6 +55,7 @@ from ..interactions.activity import (
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
 from ..interactions.host_shells import HostShells
 from ..interactions.mcp_ops.attached_inbox import AttachedInbox
+from ..interactions.mcp_ops.attached_status import AgyProviderStatus, AttachedRunStatusReader
 from ..interactions.mcp_ops.external_mcp_ops import HostDeliverFn
 from ..interactions.operator_contracts import RUNTIME_CONFIGURE_PATH
 from ..interactions.operator_routing.label_route import OperatorLabels
@@ -393,6 +394,13 @@ def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
     return peer.host_deliver.deliver
 
 
+def _attached_run_status(process: HostProcess, writes: HostLocalWrites) -> AttachedRunStatusReader:
+    return AttachedRunStatusReader(
+        writes,
+        AgyProviderStatus(home_dir=process.user_home, environ=process.environ),
+    )
+
+
 async def _run_live_services(
     home: Path,
     process: HostProcess,
@@ -445,7 +453,14 @@ async def _run_live_services(
         )
         birth_service = await start_birth_service(managed, sdk, provisioned, workers)
         peer = _register_agent_calls(
-            process, writes, turns, delivery, sdk, peer, birth_service=birth_service
+            process,
+            writes,
+            turns,
+            delivery,
+            sdk,
+            peer,
+            birth_service=birth_service,
+            attached_status=_attached_run_status(process, writes),
         )
         live_status = host_status(
             config,
@@ -521,6 +536,7 @@ async def _run_live_services(
             memory_root=vault_memory_root(home, process.user_home),
             memory_search_uri=config.memory_search_uri,
             memory_semantic=semantic_memory(process.environ, config.memory_search_uri),
+            attached_status=_attached_run_status(process, writes),
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         _bind_external_services(
@@ -564,7 +580,7 @@ async def _run_live_services(
             ),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
-            attached_run_status=attached_inbox.read_run_status,
+            attached_run_status=_attached_run_status(process, writes).read_current,
         )
         sdk.timeline.reader = local_routes.read_self_timeline
         operator_activity = OperatorActivity(
@@ -722,6 +738,7 @@ def _register_agent_calls(
     peer: PeerWorker | None,
     *,
     birth_service: ManagedBirthService | None = None,
+    attached_status: AttachedRunStatusReader,
 ) -> PeerWorker | None:
     if sdk is None or not process.config.enable_sdk or process.read_nonce is None:
         return peer
@@ -739,6 +756,7 @@ def _register_agent_calls(
         remote_birth=None if birth_service is None else birth_service.create_remote_child,
         external_birth=None if birth_service is None else birth_service.create_external_child,
         on_remote_child=on_remote_child,
+        read_attached_status=attached_status.read_if_attached,
     )
     sdk.register_peer_calls(agent_calls)
     return None if peer is None else replace(peer, agent_calls=agent_calls)

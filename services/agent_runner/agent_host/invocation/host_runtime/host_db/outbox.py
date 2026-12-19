@@ -338,7 +338,7 @@ def _apply_agent_summary(
             _req_str(payload, "agent_uuid"),
             host,
             _opt_str(payload, "name"),
-            _opt_str(payload, "status") or "idle",
+            _opt_str(payload, "status"),
             _opt_str(payload, "model"),
             _opt_str(payload, "harness"),
             _opt_int(payload, "parent_agent_id"),

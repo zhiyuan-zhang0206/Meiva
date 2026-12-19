@@ -16,10 +16,15 @@ from base.lm.harness.antigravity.timing import duration_ms, timing_key
 # public interface (agy 1.5.5): its answer is `{trajectory: {steps: [...]}, status, numTotalSteps}` with
 # `status` one of `CASCADE_RUN_STATUS_RUNNING` / `CASCADE_RUN_STATUS_IDLE`. Agy 1.5.9 can report top-level
 # IDLE while a child step remains live, so both levels are preserved and IDLE is never treated as an
-# outer-turn terminal signal. A reply of any other shape, or an unknown status, is an `AgyInterfaceError`.
+# outer-turn terminal signal. A reply of any other shape is an `AgyInterfaceError`; an unknown status
+# is an `UnknownRunStatusError` so status readers can fail fast only on that enum.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 class AgyInterfaceError(RuntimeError):
     pass
+
+
+class UnknownRunStatusError(AgyInterfaceError):
+    """The provider reported a run status outside the known RunStatus enum."""
 
 
 class RunStatus(StrEnum):
@@ -30,7 +35,7 @@ class RunStatus(StrEnum):
     def from_wire(cls, raw_status: object, *, source: str) -> RunStatus:
         status = _STATUS.get(raw_status) if isinstance(raw_status, str) else None
         if status is None:
-            raise AgyInterfaceError(f"{source} returned an unknown status {raw_status!r}")
+            raise UnknownRunStatusError(f"{source} returned an unknown status {raw_status!r}")
         return status
 
     @staticmethod

@@ -10,7 +10,6 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import (
@@ -19,7 +18,7 @@ from base.lm.harness.antigravity.rpc import (
     HttpAgyConversationPort,
     read_trajectory,
 )
-from services.external_bridge.cli import make_token_provider, read_submission_witness
+from services.external_bridge.cli import read_submission_witness
 from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
 
@@ -316,8 +315,6 @@ class _ClientHome:
         self.ack_keys: list[object] = []
         self.sent: list[str] = []
         self.accepted: set[str] = set()
-        self.status: object = None
-        self.status_reported = asyncio.Event()
         self.acked = asyncio.Event()
 
     def wire(self, req: httpx.Request) -> httpx.Response:
@@ -338,11 +335,6 @@ class _ClientHome:
         if params["name"] == "get_inbox":
             assert args["after_id"] == 0
             result = {"messages": self.items if self.pending else []}
-        elif params["name"] == "report_runtime_state":
-            assert args["caller"] == "fixture-agent"
-            self.status = args["status"]
-            self.status_reported.set()
-            result = {"agent_uuid": "fixture-agent"}
         else:
             assert params["name"] == "ack_inbox"
             assert args["inbox_ids"] == [1]
@@ -400,9 +392,8 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
         (ready,) = [event async for event in mcp.iter_sse_events("fixture-agent")]
         assert ready.event == "keepalive"
         async with asyncio.TaskGroup() as tasks:
-            task = tasks.create_task(restarted.run(read_status=_running))
-            _ = await asyncio.wait_for(home.status_reported.wait(), 5)
-            assert home.status == "running"
+            task = tasks.create_task(restarted.run())
+            await asyncio.sleep(0)
             _ = task.cancel()
 
 
@@ -412,118 +403,6 @@ async def _same_endpoint() -> None:
 
 async def _anchor() -> int:
     return 0
-
-
-async def _running() -> AttachedRunStatus:
-    return "running"
-
-
-@pytest.mark.parametrize("failure", ["outer-json", "inner-json", "read-timeout", "read-bug"])
-async def test_advisory_status_failure_does_not_cancel_inbox_send(
-    tmp_path: Path, failure: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    home = _ClientHome()
-    home.lose_ack = False
-    sending = asyncio.Event()
-    private_response = "Sensitive app response fixture"
-
-    def wire(request: httpx.Request) -> httpx.Response:
-        if b'"report_runtime_state"' not in request.content or failure.startswith("read-"):
-            return home.wire(request)
-        home.status_reported.set()
-        if failure == "inner-json":
-            return httpx.Response(200, json={"result": {"content": [{"text": "{broken"}]}})
-        return httpx.Response(200, content=b"{broken")
-
-    async def send(_text: str, key: str) -> None:
-        sending.set()
-        _ = await home.status_reported.wait()
-        await asyncio.sleep(0)
-        home.accepted.add(key)
-
-    async def read_status() -> AttachedRunStatus:
-        _ = await sending.wait()
-        if failure == "read-timeout":
-            async with asyncio.timeout(0):
-                await asyncio.sleep(0)
-        if failure == "read-bug":
-            raise LookupError(private_response)
-        return "running"
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
-        mcp = McpStreamableClient(
-            "https://meiva.example/mcp",
-            lambda: _TEST_BEARER,
-            http,
-            agent_uuid="fixture-agent",
-            binding_id="a" * 32,
-            cascade_id="cascade",
-            client_pairing="test-pairing",
-        )
-        slot = tmp_path / "send-slot.json"
-        sender = AttachedSender(
-            mcp, slot, tmp_path / "app.lock", send, home.witnessed, _same_endpoint, _anchor
-        )
-        async with asyncio.TaskGroup() as tasks:
-            task = tasks.create_task(sender.run(read_status=read_status))
-            _ = await asyncio.wait_for(home.acked.wait(), 5)
-            _ = task.cancel()
-    assert not slot.exists()
-    assert home.ack_keys == list(home.accepted)
-    if failure.startswith("read-"):
-        assert home.status == "unavailable"
-    if failure == "read-bug":
-        assert "LookupError" in caplog.text
-        assert private_response not in caplog.text
-
-
-async def test_empty_status_token_does_not_cancel_inbox_send(tmp_path: Path) -> None:
-    home = _ClientHome()
-    home.lose_ack = False
-    started = asyncio.Event()
-    status_failed = asyncio.Event()
-    bearer_file = tmp_path / "bearer"
-    _ = bearer_file.write_text(_TEST_BEARER)
-    read_token = make_token_provider(bearer_file, None, {})
-
-    def token_provider() -> str:
-        try:
-            return read_token()
-        except ValueError:
-            status_failed.set()
-            raise
-
-    async def send(_text: str, key: str) -> None:
-        started.set()
-        _ = await status_failed.wait()
-        _ = bearer_file.write_text(_TEST_BEARER)
-        home.accepted.add(key)
-
-    async def read_status() -> AttachedRunStatus:
-        _ = await started.wait()
-        _ = bearer_file.write_text("")
-        return "running"
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http:
-        mcp = McpStreamableClient(
-            "https://meiva.example/mcp",
-            token_provider,
-            http,
-            agent_uuid="fixture-agent",
-            binding_id="a" * 32,
-            cascade_id="cascade",
-            client_pairing="test-pairing",
-        )
-        slot = tmp_path / "send-slot.json"
-        sender = AttachedSender(
-            mcp, slot, tmp_path / "app.lock", send, home.witnessed, _same_endpoint, _anchor
-        )
-        async with asyncio.TaskGroup() as tasks:
-            task = tasks.create_task(sender.run(read_status=read_status))
-            _ = await asyncio.wait_for(home.acked.wait(), 5)
-            _ = task.cancel()
-    assert not slot.exists()
-    assert len(home.ack_keys) == 1 and home.ack_keys == list(home.accepted)
 
 
 @pytest.mark.parametrize("failure", [AgyPreSubmitError, httpx.ConnectError])
@@ -561,8 +440,8 @@ async def test_healthy_restart_sends_head_after_two_pre_submit_failures(
         path = tmp_path / "slot.json"
         lock = tmp_path / "lock"
         sender = AttachedSender(mcp, path, lock, fail_send, home.witnessed, rediscover, _anchor)
-        with pytest.RaisesGroup(pytest.RaisesExc(AdmissionUncertainError, match="wake exhausted")):
-            await asyncio.wait_for(sender.run(read_status=_running), 4)
+        with pytest.raises(AdmissionUncertainError, match="wake exhausted"):
+            await asyncio.wait_for(sender.run(), 4)
         first, second = attempted
         assert first == second
         assert discovery == 1
@@ -720,8 +599,8 @@ async def test_attached_sender_waits_for_admission_after_app_success(
             await sender.sweep()
             await sender.sweep()
         else:
-            with pytest.RaisesGroup(pytest.RaisesExc(AdmissionUncertainError, match="unconfirmed")):
-                await asyncio.wait_for(sender.run(read_status=_running), timeout=5)
+            with pytest.raises(AdmissionUncertainError, match="unconfirmed"):
+                await asyncio.wait_for(sender.run(), timeout=5)
     (key,) = app.sent
     assert app.samples >= 2
     assert caplog.text.count(f"Submitting slot {slot} stalled for inbox ID 1.") == int(not reveal)

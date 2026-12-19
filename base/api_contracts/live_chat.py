@@ -15,6 +15,19 @@ type _RosterHarness = Annotated[str, Field(min_length=1, max_length=64)]
 MAX_DRAFT_CHARS = 2_048
 MAX_WATCH_EVENTS = 16
 AttachedRunStatus = Literal["running", "idle", "unavailable"]
+AgentRunStatus = Literal["running", "idling", "unavailable"]
+
+
+def agent_run_status_from_attached(status: AttachedRunStatus) -> AgentRunStatus:
+    mapped: dict[AttachedRunStatus, AgentRunStatus] = {
+        "running": "running",
+        "idle": "idling",
+        "unavailable": "unavailable",
+    }
+    try:
+        return mapped[status]
+    except KeyError:
+        raise ValueError(f"Unknown attached run status: {status!r}") from None
 
 
 def _unset(value: object) -> bool:

@@ -18,6 +18,7 @@ from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -62,6 +63,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.exter
     HostExternalMcpBridge,
     build_external_mcp_router,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
+    AttachedRunStatusReader,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
@@ -87,6 +91,10 @@ _ROWS = TypeAdapter(list[dict[str, object]])
 _INTS = TypeAdapter(list[int])
 _TOKEN = hashlib.sha256(b"bridge-fixture-token").hexdigest()
 _TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
+
+
+async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
+    return "unavailable"
 
 
 class _NoWake:
@@ -255,6 +263,7 @@ def setup_bridge_app(
         provider_roster=roster,
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, default_exec, lambda: now),
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         birth_service=birth,
         memory_root=memory_root,
     )
@@ -716,6 +725,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         turns=bridge.turns,
         schedule_engine=bridge.schedule_engine,
         default_timezone="UTC",
+        attached_status=AttachedRunStatusReader(bridge.writes, _unavailable_status),
         issuer_url=over.external_mcp_issuer_url,
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
     )

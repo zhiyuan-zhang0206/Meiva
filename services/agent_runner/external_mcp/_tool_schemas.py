@@ -231,7 +231,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "get_status",
         "description": (
-            "Read status of an agent by numeric alias or UUID string. "
+            "Read status of an agent by numeric alias or UUID string; status is "
+            "running, idling, or unavailable when it cannot be observed. "
             "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
         ),
         "inputSchema": {
