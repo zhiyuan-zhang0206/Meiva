@@ -91,7 +91,7 @@ def _runtime(
         harness=harness,
         hosted_resources=resources,
         llm=llm if llm is not None else AsyncMock(),
-        agent=fixture_slices(pins, default_reader=defaults()),
+        agent=fixture_slices(pins, default_reader=defaults(agent__history_dump_enabled=False)),
         extensions=extensions,
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,

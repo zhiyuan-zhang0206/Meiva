@@ -118,10 +118,13 @@ def make_runtime(
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
         llm=llm if llm is not None else make_fake_llm(),
         agent=fixture_slices(
-            default_reader=(
-                defaults()
-                if timestamps_enabled is None
-                else defaults(general__message_timestamps=timestamps_enabled)
+            default_reader=defaults(
+                agent__history_dump_enabled=False,
+                **(
+                    {}
+                    if timestamps_enabled is None
+                    else {"general__message_timestamps": timestamps_enabled}
+                ),
             )
         ),
         clock_factory=system_clock,
