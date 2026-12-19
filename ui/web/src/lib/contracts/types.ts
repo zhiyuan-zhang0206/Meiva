@@ -39,6 +39,8 @@ export type InboxDelivery = Schemas["InboxDelivery"];
 export type LiveCliTurnWire = Schemas["LiveCliTurn"];
 export type LivePriorMessageWire = Schemas["LivePriorMessage"];
 export type LiveWorkItemWire = Schemas["LiveWorkItem"];
+export type NotificationWire = Schemas["Notification"];
+export type NotificationSnapshotWire = Schemas["NotificationSnapshot"];
 
 // meiva:note
 // QuestionItem is the standalone feed element; QuestionSpec is what one question asks.

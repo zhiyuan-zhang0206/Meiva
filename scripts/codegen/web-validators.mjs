@@ -25,6 +25,8 @@ export const VALIDATORS = {
   validateLiveTimelineEntry: { schema: 'LiveTimelineEntry', rows: [] },
   validateLiveCliTurn: { schema: 'LiveCliTurn', rows: [] },
   validateLivePriorMessage: { schema: 'LivePriorMessage', rows: [] },
+  validateNotification: { schema: 'Notification', rows: [] },
+  validateNotificationSnapshot: { schema: 'NotificationSnapshot', rows: [] },
 };
 const FORMATS = {
   uuid4: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,

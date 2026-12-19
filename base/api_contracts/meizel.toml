@@ -1,4 +1,4 @@
-exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py", "config.py", "idempotency.py", "inbox_delivery.py", "live_chat.py", "memory_search.py", "peer_capability.py", "question.py", "runtime_event.py", "schedule_capability.py", "self_capability.py", "status.py", "usage.py", "user_delivery.py", "web"]
+exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py", "idempotency.py", "inbox_delivery.py", "live_chat.py", "memory_search.py", "notification.py", "peer_capability.py", "question.py", "runtime_event.py", "schedule_capability.py", "self_capability.py", "status.py", "usage.py", "user_delivery.py", "web"]
 
 [purity]
 "." = "ratchet"
@@ -6,11 +6,11 @@ exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py
 "agent_roster.py" = "strict"
 "__init__.py" = "strict"
 "caller_identity.py" = "strict"
-"config.py" = "strict"
 "idempotency.py" = "strict"
 "inbox_delivery.py" = "strict"
 "live_chat.py" = "strict"
 "memory_search.py" = "strict"
+"notification.py" = "strict"
 "peer_capability.py" = "strict"
 "question.py" = "strict"
 "runtime_event.py" = "strict"
@@ -23,9 +23,11 @@ exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py
 "status.py" = ["web"]
 "web" = ["live_chat.py", "runtime_event.py", "user_delivery.py"]
 "tests" = ["agent_contract.py", "idempotency.py", "inbox_delivery.py", "live_chat.py", "question.py", "self_capability.py", "user_delivery.py", "web"]
+"tests/test_notification.py" = ["notification.py"]
 "ask.py" = ["question.py"]
 "agent_roster.py" = ["runtime_event.py"]
 "live_chat.py" = ["agent_contract.py", "runtime_event.py"]
+"notification.py" = ["runtime_event.py"]
 "peer_capability.py" = ["agent_contract.py", "agent_roster.py", "caller_identity.py", "inbox_delivery.py", "live_chat.py", "runtime_event.py"]
 "schedule_capability.py" = ["caller_identity.py", "runtime_event.py"]
 "self_capability.py" = ["ask.py", "caller_identity.py", "inbox_delivery.py", "question.py", "runtime_event.py", "user_delivery.py"]

@@ -20,12 +20,6 @@ from base.agents.to_user.models import (
 from base.agents.upload_delivery.models import Acceptance, DeliveryStatus, Object, StagedFile
 from base.api_contracts.agent_contract import AgentStatus, Harness
 from base.api_contracts.ask import AnswerQuestions, QuestionResult
-from base.api_contracts.config import (
-    ConfigFieldWriteResult,
-    ConfigWriteResult,
-    ResolvedConfigView,
-    ResolvedFieldView,
-)
 from base.api_contracts.live_chat import (
     ActiveSchedule,
     AgentRoster,
@@ -39,6 +33,7 @@ from base.api_contracts.live_chat import (
     LiveUserAgent,
     WorkerObservation,
 )
+from base.api_contracts.notification import Notification, NotificationSnapshot
 from base.api_contracts.question import QuestionAnswer
 from base.api_contracts.runtime_event import (
     ImageDimensions,
@@ -64,6 +59,12 @@ from base.api_contracts.status import (
 from base.api_contracts.user_delivery import AgentStepsSnapshot
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.commands import CommandItem
+from base.api_contracts.web.config import (
+    ConfigFieldWriteResult,
+    ConfigWriteResult,
+    ResolvedConfigView,
+    ResolvedFieldView,
+)
 from base.api_contracts.web.feedback import SuggestionFeedback
 from base.api_contracts.web.inventory import (
     SkillsView,
@@ -166,6 +167,8 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     NodeStatusObservation,
     NodeStatusService,
     NodeStatusSnapshot,
+    Notification,
+    NotificationSnapshot,
     Object,
     OpenQuestion,
     PendingInbound,

@@ -333,6 +333,7 @@ export interface components {
             created_by_agent_id?: number | null;
             machine: string;
         };
+        LegacyAgentAlias: number;
         LiveAgentParent: {
             agent: string;
             alias?: string | null;
@@ -646,6 +647,18 @@ export interface components {
             observed_at: string;
             nodes: components["schemas"]["NodeStatusObservation"][];
             full_cluster_status: "unavailable";
+        };
+        Notification: {
+            tag: string;
+            kind: components["schemas"]["NotificationKind"];
+            agent: string;
+            alias: components["schemas"]["LegacyAgentAlias"] | null;
+            subject: string;
+            body: string | null;
+        };
+        NotificationKind: "question" | "unread";
+        NotificationSnapshot: {
+            notifications: components["schemas"]["Notification"][];
         };
         Object: {
             ordinal: number;
