@@ -16,7 +16,6 @@ from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
-from base.agents.history.runtime_locators import RecordHarness
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.to_user.delivery.sqlite_store import (
     PublicationMode,
@@ -28,6 +27,7 @@ from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_store import REPLY_PUBLICATION_DOMAIN
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    ProjectedHarness,
     ProjectedTurn,
     ProjectedTurnFailure,
     ProjectedTurnResult,
@@ -548,7 +548,7 @@ def read_projected_work_steps(
 
 
 def read_projection_gaps(
-    conn: Connection, *, harness: RecordHarness | None = None, session_id: str | None = None
+    conn: Connection, *, harness: ProjectedHarness | None = None, session_id: str | None = None
 ) -> tuple[ProjectionGap, ...]:
     if not _table_exists(conn, "host_projection_gaps"):
         return ()
@@ -613,7 +613,7 @@ def read_inbox_operation_ids(conn: Connection) -> dict[str, int]:
     return result
 
 
-def clear_projected_session(conn: Connection, harness: RecordHarness, session_id: str) -> None:
+def clear_projected_session(conn: Connection, harness: ProjectedHarness, session_id: str) -> None:
     """Drop a session's cached projections before a rebuild from its record."""
     _require_transaction(conn, "Clearing projected turns")
     ensure_projection_schema(conn)
@@ -655,9 +655,9 @@ def _mapped_inputs(observed: TurnObservation, operations: Mapping[str, int]) -> 
 
 
 def _clear_rebuild_sessions(
-    conn: Connection, scan: RecordScan, session: tuple[RecordHarness, str] | None
+    conn: Connection, scan: RecordScan, session: tuple[ProjectedHarness, str] | None
 ) -> None:
-    sessions: set[tuple[RecordHarness, str]] = set()
+    sessions: set[tuple[ProjectedHarness, str]] = set()
     for gap in scan.gaps:
         if gap.session_id is not None:
             sessions.add((gap.harness, gap.session_id))
@@ -713,7 +713,7 @@ def persist_record_scan(
     work_steps: Mapping[str, tuple[TimelineItem, ...]] | None = None,
     inbox_ids: Mapping[str, int] | None = None,
     rebuild: bool = False,
-    session: tuple[RecordHarness, str] | None = None,
+    session: tuple[ProjectedHarness, str] | None = None,
     now: datetime | None = None,
 ) -> ProjectionFollow:
     """Write a scanned record into the projected-turn store in the caller's transaction."""
@@ -748,8 +748,8 @@ def _projection_gap(row: object) -> ProjectionGap:
             str() as observed_at,
         ):
             match harness:
-                case "claude_code" | "codex" | "antigravity":
-                    target: RecordHarness = harness
+                case "claude_code" | "codex" | "antigravity" | "meiva":
+                    target: ProjectedHarness = harness
                 case _:
                     raise ValueError("Malformed projection gap harness")
             return ProjectionGap(target, session_id, source_ref, detail, observed_at)

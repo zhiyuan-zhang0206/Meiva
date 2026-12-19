@@ -21,11 +21,12 @@ from uuid import UUID
 
 from base.agents.context import HostedContext
 from base.agents.history.runtime_locators import RecordHarness
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
 )
-from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_facts
+from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact, read_inbound_facts
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.clock import Clock
@@ -84,6 +85,9 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_store impor
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
+from services.agent_runner.agent_host.invocation.settlement.recovery import (
+    stage_delivery_reply_correction,
+)
 
 from .delivery_reads import (
     meiva_evidence,
@@ -102,7 +106,7 @@ class AgentDriver(Protocol):
         request: HarnessTurn,
         *,
         draft: VisibleDraft | None = None,
-        on_work_step: Callable[[], None] | None = None,
+        on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
     ) -> HarnessTurnOutcome: ...
 
     def interrupt(self, agent: UUID) -> bool: ...
@@ -123,6 +127,7 @@ class _Active:
     batches: list[HarnessTurn] = field(default_factory=list)
     in_flight: dict[str, HarnessTurn] = field(default_factory=dict)
     last_outcome: HarnessTurnOutcome | None = None
+    work: tuple[tuple[int, TimelineItem], ...] = ()
 
 
 @dataclass(slots=True)
@@ -158,6 +163,7 @@ class DeliveryService:
         on_turn_finished: Callable[[], None] | None = None,
         agent_lock: Callable[[UUID], asyncio.Lock] | None = None,
         prices: PriceBook | None = None,
+        observe_activity: Callable[[UUID, HostTurnRecord], None] | None = None,
     ) -> None:
         self._writes = writes
         self._clock = clock
@@ -177,6 +183,7 @@ class DeliveryService:
         self._on_turn_finished = on_turn_finished
         self._agent_lock = agent_lock
         self._prices = prices
+        self._observe_activity = observe_activity
         self._agents: dict[UUID, _AgentState] = {}
 
     @property
@@ -208,10 +215,16 @@ class DeliveryService:
             return frozenset()
         active = state.active
         return frozenset(
-            fact.receipt.inbox_id
-            for batch in (*active.batches, *active.in_flight.values())
-            for fact in batch.members
+            fact.receipt.inbox_id for batch in active.batches for fact in batch.members
         )
+
+    def running_work(self, agent: UUID) -> dict[int, tuple[TimelineItem, ...]]:
+        state = self._agents.get(agent)
+        if state is None or state.active is None or not state.active.work:
+            return {}
+        active = state.active
+        work = tuple(item for _, item in sorted(active.work, key=lambda entry: entry[0]))
+        return {fact.receipt.inbox_id: work for batch in active.batches for fact in batch.members}
 
     def notify_timeline(self, agent: UUID) -> None:
         if self._timeline_changed is not None:
@@ -444,7 +457,9 @@ class DeliveryService:
             return await self._driver.run_turn(
                 active.turn,
                 draft=draft,
-                on_work_step=lambda: self.notify_timeline(agent),
+                on_work_step=lambda step, ordinal: self._record_work_step(
+                    agent, active, step, ordinal
+                ),
             )
         except asyncio.CancelledError:
             if not (active.cancel_requested or active.shutdown):
@@ -454,6 +469,42 @@ class DeliveryService:
             )
         except Exception as error:
             return self._error_outcome(agent, active, error)
+
+    def _record_work_step(
+        self, agent: UUID, active: _Active, step: TimelineItem, ordinal: int | None
+    ) -> None:
+        entries = {item.item_id: (position, item) for position, item in active.work}
+        existing = entries.get(step.item_id)
+        if ordinal is None:
+            position = (
+                existing[0]
+                if existing is not None
+                else max((entry[0] for entry in entries.values()), default=-1) + 1
+            )
+        else:
+            position = ordinal
+        entries[step.item_id] = (position, step)
+        active.work = tuple(sorted(entries.values(), key=lambda entry: entry[0]))
+        self.notify_timeline(agent)
+
+    def _activity_record(self, active: _Active, status: HostTurnStatus) -> HostTurnRecord:
+        receipt = active.turn.members[0].receipt
+        return HostTurnRecord(
+            receipt.inbox_id,
+            receipt.inbox_operation_id,
+            receipt.digest,
+            status,
+        )
+
+    async def _record_turn_activity(self, agent: UUID, record: HostTurnRecord) -> None:
+        if self._observe_activity is None:
+            return
+        try:
+            await asyncio.to_thread(self._observe_activity, agent, record)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Could not record delivery activity for agent {}", agent
+            )
 
     def _error_outcome(self, agent: UUID, active: _Active, error: Exception) -> HarnessTurnOutcome:
         if isinstance(error, HarnessQuotaExhaustedError):
@@ -478,6 +529,9 @@ class DeliveryService:
         )
 
     async def _run_active(self, agent: UUID, state: _AgentState, active: _Active) -> None:
+        await self._record_turn_activity(
+            agent, self._activity_record(active, HostTurnStatus.RUNNING)
+        )
         outcome = await self._drive_turn(agent, active)
         active.last_outcome = outcome
         try:
@@ -487,6 +541,12 @@ class DeliveryService:
                 "Could not record the delivery outcome for agent {}", agent
             )
         finally:
+            status = (
+                HostTurnStatus.COMPLETED
+                if outcome.status is HarnessOutcomeStatus.COMPLETED
+                else HostTurnStatus.FAILED
+            )
+            await self._record_turn_activity(agent, self._activity_record(active, status))
             if state.active is active:
                 state.active = None
             if self._on_turn_finished is not None:
@@ -534,7 +594,16 @@ class DeliveryService:
             if not authority.writable:
                 return
             require_managed(conn)
-            for observation, profile, work, has_reply, reply_mode, usage in plans:
+            for (
+                observation,
+                profile,
+                work,
+                has_reply,
+                reply_mode,
+                usage,
+                invalid_visibility,
+                last_inbox_id,
+            ) in plans:
                 enriched = with_times(observation, active.started_at, now)
                 _ = write_projection(
                     conn,
@@ -546,6 +615,10 @@ class DeliveryService:
                     reply_mode=reply_mode,  # pyright: ignore[reportArgumentType]
                     usage_rows=usage,  # pyright: ignore[reportArgumentType]
                 )
+                if invalid_visibility and last_inbox_id is not None:
+                    inbound = read_inbound_fact(conn, agent, last_inbox_id)
+                    if inbound is not None:
+                        stage_delivery_reply_correction(conn, self._writes, agent, inbound)
             if (
                 outcome.quota is not None
                 and outcome.quota.replayable
@@ -748,10 +821,11 @@ class DeliveryService:
     async def quiesce(self, agent: UUID) -> None:
         await self._quiesce(agent)
 
-    def read_reply(
+    async def read_reply(
         self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
     ) -> str | None:
-        return read_reply(
+        return await asyncio.to_thread(
+            read_reply,
             self._writes,
             agent,
             inbox_id,

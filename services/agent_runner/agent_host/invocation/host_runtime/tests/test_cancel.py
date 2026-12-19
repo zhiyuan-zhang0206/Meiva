@@ -456,7 +456,7 @@ class _SteeringDriver:
         request: HarnessTurn,
         *,
         draft: VisibleDraft | None = None,
-        on_work_step: Callable[[], None] | None = None,
+        on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
     ) -> HarnessTurnOutcome:
         del draft, on_work_step
         self.attempts.append(request.inbound.receipt.inbox_id)

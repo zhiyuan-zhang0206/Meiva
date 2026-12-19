@@ -10,7 +10,9 @@ from base.agents.incarnation.prior_messages import read_prior_chat_reply
 from base.agents.to_user.document import read_workspace_document
 from base.api_contracts.runtime_event import MAX_SEQ
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
-from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    has_projected_reply,
+)
 
 _IMPORT_ID = re.compile(r"[0-9a-f]{64}")
 _DOC_PREFIX = "host-doc"
@@ -80,4 +82,4 @@ class LinkedReply:
             self.agent, write=False, authorize=self.authorize
         ) as (conn, _):
             fact = read_inbound_fact(conn, self.agent, inbox_id)
-            return fact is not None and has_published_reply(conn, fact)
+            return fact is not None and has_projected_reply(conn, inbox_id)

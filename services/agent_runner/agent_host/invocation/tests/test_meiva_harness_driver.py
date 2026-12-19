@@ -444,9 +444,7 @@ async def test_first_turn_owns_a_harness_database_and_settles_its_checkpoint(
         assert turn.status is ProjectedTurnStatus.COMPLETED
         assert turn.result.harness == "meiva"
         assert turn.publication_id is not None
-        assert await asyncio.to_thread(harness.delivery.read_reply, AGENT, inbox_id) == (
-            "Meiva harness reply"
-        )
+        assert await harness.delivery.read_reply(AGENT, inbox_id) == ("Meiva harness reply")
         assert harness.config.database.is_file()
         text = _checkpoint_text(harness.config)
         assert "First Meiva Harness input" in text
@@ -502,12 +500,8 @@ async def test_steering_writes_pending_inputs_as_one_batch_to_the_same_process(
             harness.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (root_id, steered_id)
-        assert await asyncio.to_thread(harness.delivery.read_reply, AGENT, steered_id) == (
-            "Merged reply"
-        )
-        assert await asyncio.to_thread(harness.delivery.read_reply, AGENT, root_id) == (
-            "Merged reply"
-        )
+        assert await harness.delivery.read_reply(AGENT, steered_id) == ("Merged reply")
+        assert await harness.delivery.read_reply(AGENT, root_id) == ("Merged reply")
     finally:
         await harness.close()
 
@@ -633,9 +627,7 @@ async def test_steer_while_idle_starts_one_turn(tmp_path: Path) -> None:
             harness.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (only,)
-        assert await asyncio.to_thread(harness.delivery.read_reply, AGENT, only) == (
-            "Meiva harness reply"
-        )
+        assert await harness.delivery.read_reply(AGENT, only) == ("Meiva harness reply")
     finally:
         await harness.close()
 
@@ -686,10 +678,7 @@ async def test_a_hosted_context_with_ancestors_runs_a_real_turn(tmp_path: Path) 
         harness.wake.set()
         completed = await _wait_turn(harness.writes, inbox_id)
         assert completed.status is ProjectedTurnStatus.COMPLETED
-        assert (
-            await asyncio.to_thread(harness.delivery.read_reply, AGENT, inbox_id)
-            == "Meiva harness reply"
-        )
+        assert await harness.delivery.read_reply(AGENT, inbox_id) == "Meiva harness reply"
         messages = harness.driver.read_turn_messages(AGENT, completed.result)
         assert any("ancestor inheritance fixture" in str(m.content) for m in messages)
         assert not list((home / "run" / "meiva_harness").glob("*"))

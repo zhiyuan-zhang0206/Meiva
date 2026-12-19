@@ -309,7 +309,7 @@ class DeliveryRun:
 
     async def read_reply(self, agent: UUID, record: DeliveredTurn) -> str | None:
         assert agent == AGENT
-        return await asyncio.to_thread(self.delivery.read_reply, agent, record.inbox_id)
+        return await self.delivery.read_reply(agent, record.inbox_id)
 
 
 def harness_turn(fact: object, previous: PreviousTurn | None = None) -> HarnessTurn:

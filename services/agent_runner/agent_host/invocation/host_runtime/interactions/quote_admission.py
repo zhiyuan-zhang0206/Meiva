@@ -11,7 +11,10 @@ from base.agents.to_user.delivery.sqlite_store import has_publication_reference
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
-from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    has_projected_reply,
+    read_projected_turn_for_inbox,
+)
 
 _PRIOR_PREFIX = "host-prior"
 _LIVE_PREFIX = "host-live"
@@ -85,7 +88,7 @@ def _valid_live_host_quote(
             return _has_work_step(conn, ref.inbox_id, ref.work_item)
         if not fact.content:
             return False
-        return ref.side == "0" or has_published_reply(conn, fact)
+        return ref.side == "0" or has_projected_reply(conn, ref.inbox_id)
 
 
 async def valid_host_quote(
@@ -138,16 +141,19 @@ async def valid_host_quote(
 
 
 def _has_work_step(conn: Connection, inbox_id: int, item_id: str) -> bool:
-    if not item_id or not _table_exists(conn, "host_turn_work_items"):
+    if not item_id or not _table_exists(conn, "host_projected_work_steps"):
+        return False
+    turn = read_projected_turn_for_inbox(conn, inbox_id)
+    if turn is None:
         return False
     return (
         object_of(
             conn.execute(
                 """
-                SELECT 1 FROM host_turn_work_items
-                WHERE inbox_id = ? AND item_id = ?
+                SELECT 1 FROM host_projected_work_steps
+                WHERE turn_key = ? AND item_id = ?
                 """,
-                (inbox_id, item_id),
+                (turn.turn_key, item_id),
             ).fetchone
         )
         is not None

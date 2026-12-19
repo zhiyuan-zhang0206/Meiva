@@ -60,6 +60,7 @@ class _Entry(TypedDict):
     input_source: Literal["user", "other"]
     status: str
     result: _Result | None
+    failure_reason: NotRequired[str | None]
     reply: str | None
     publication_id: NotRequired[int | None]
     publication_seq: NotRequired[str | None]
@@ -234,13 +235,15 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
         async with serve_fixture(home, "host-first.log", host):
             _ = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
             shown = await _submit(web, "prefix-public", "render public fixture")
-            withheld = await _submit(web, "prefix-hidden", "render private fixture")
-            unmarked = await _submit(web, "prefix-unmarked", "render unmarked fixture")
             public = await _completed(web, shown["inbox_id"], "public fixture reply")
             assert public.get("publication_id") is not None
             _assert_utc(public, "input_created_at")
             _assert_utc(public, "reply_created_at")
-            for item in (withheld, unmarked):
+            for key, content in (
+                ("prefix-hidden", "render private fixture"),
+                ("prefix-unmarked", "render unmarked fixture"),
+            ):
+                item = await _submit(web, key, content)
                 entry = await _completed(web, item["inbox_id"], None)
                 assert "publication_id" in entry and entry["publication_id"] is None
                 _assert_utc(entry, "input_created_at")
@@ -566,18 +569,24 @@ async def test_host_shutdown_interrupts_active_turn_and_its_steered_input(
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with read_transaction(database, timeout_s=2) as conn:
         # A stop cancels the running turn (the drain is the user quiesce before a restart, not
-        # SIGTERM). The queued message was steered into that turn, so it settles with it as
-        # interrupted rather than being left reconciliation_required, which would block the lane.
+        # SIGTERM). The running turn is projected as interrupted; the steered input was not yet
+        # consumed by the provider record, so it stays pending in the inbox for redelivery.
         states = conn.execute(
-            "SELECT inbox_id, status, failure_reason FROM host_turns ORDER BY inbox_id"
+            """
+            SELECT i.inbox_id, t.status, t.failure_reason
+            FROM host_projected_turns AS t
+            JOIN host_projected_turn_inputs AS i ON i.turn_key = t.turn_key
+            ORDER BY i.inbox_id
+            """
         )
-        assert states.fetchall() == [
-            (first["inbox_id"], "failed", "interrupted"),
-            (queued["inbox_id"], "failed", "interrupted"),
-        ]
+        assert states.fetchall() == [(first["inbox_id"], "interrupted", "interrupted")]
         assert conn.execute(
             "SELECT COUNT(*) FROM host_inbox WHERE id = ?", (queued["inbox_id"],)
         ).fetchone() == (1,)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM host_projected_turn_inputs WHERE inbox_id = ?",
+            (queued["inbox_id"],),
+        ).fetchone() == (0,)
     assert len((provider / "launches").read_text(encoding="utf-8").splitlines()) == 1
 
 
@@ -595,7 +604,7 @@ async def _until_browser_listener_stops(web: httpx.AsyncClient, path: str) -> No
 
 def _turn_interrupted(reply: httpx.Response) -> bool:
     return reply.status_code == 200 and any(
-        item["status"] == "failed" and item.get("cancel_requested")
+        item["status"] == "failed" and item.get("failure_reason") == "interrupted"
         for item in _PAGE.validate_json(reply.content)["entries"]
     )
 
@@ -657,14 +666,14 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
 
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
-            result = _RECEIPT.validate_json((await web.post(stop)).content)
-            assert result["cancel_requested"] is True and result["status"] == "failed"
+            assert (await web.post(stop)).status_code == 404
             entries = _PAGE.validate_json((await web.get(timeline)).content)["entries"]
             assert [entry["status"] for entry in entries[:3]] == [
                 "completed",
                 "failed",
                 "completed",
             ]
+            assert entries[1].get("failure_reason") == "interrupted"
             assert all(entry["status"] != "reconciliation_required" for entry in entries)
 
     # The in-band interrupt kept the CLI: the queued input ran in the same process.

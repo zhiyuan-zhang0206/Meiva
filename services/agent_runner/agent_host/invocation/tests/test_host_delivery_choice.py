@@ -188,9 +188,7 @@ async def test_steer_while_idle_starts_the_turn(tmp_path: Path) -> None:
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (only,)
-        assert await asyncio.to_thread(host.delivery.read_reply, AGENT, only) == (
-            "reply 1: Idle steer"
-        )
+        assert await host.delivery.read_reply(AGENT, only) == ("reply 1: Idle steer")
 
 
 async def test_queue_then_steer_batches_both_into_the_running_turn(tmp_path: Path) -> None:
@@ -212,7 +210,7 @@ async def test_queue_then_steer_batches_both_into_the_running_turn(tmp_path: Pat
         assert sorted(batches.values()) == [(root_id,), (queued, steered)]
         record = host.record_text()
         assert record.index("Queued input") < record.index("Steered input")
-        reply = await asyncio.to_thread(host.delivery.read_reply, AGENT, root_id)
+        reply = await host.delivery.read_reply(AGENT, root_id)
         assert reply is not None and "reply 1:" in reply
 
 

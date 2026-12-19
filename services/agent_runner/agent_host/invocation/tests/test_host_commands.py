@@ -10,6 +10,7 @@ from uuid import UUID
 
 import pytest
 
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
@@ -409,7 +410,7 @@ async def test_compaction_failure_surfaces_on_the_user_row(tmp_path: Path) -> No
             request: HarnessTurn,
             *,
             draft: VisibleDraft | None = None,
-            on_work_step: Callable[[], None] | None = None,
+            on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
         ) -> HarnessTurnOutcome:
             del draft, on_work_step
             return await compact_turn(

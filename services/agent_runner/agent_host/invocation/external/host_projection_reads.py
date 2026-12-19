@@ -10,7 +10,7 @@ that over.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from sqlite3 import Connection
@@ -289,6 +289,7 @@ def _projected_entry(
     may_replay_work: bool,
     hide_reserved_steering: bool = True,
     running: Callable[[UUID], frozenset[int]] | None = None,
+    running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
 ) -> ProjectedTimelineEntry:
     inbox_id = fact.receipt.inbox_id
     projected = read_projected_turn_for_inbox(conn, inbox_id)
@@ -321,6 +322,8 @@ def _projected_entry(
                 fact.receipt.digest,
                 HostTurnStatus.RUNNING,
             )
+            if running_work is not None:
+                work = running_work(agent).get(inbox_id, ())
     received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
     seq = getattr(row, "seq", None)
     if type(seq) is not int:
@@ -347,6 +350,7 @@ def _row_candidate(
     *,
     may_replay_work: bool,
     running: Callable[[UUID], frozenset[int]] | None = None,
+    running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
 ) -> ProjectedTimelineEntry | CliTurn | None:
     if row.kind == "inbox":
         if row.inbox_id is None:
@@ -355,7 +359,13 @@ def _row_candidate(
         if fact is None:
             raise ValueError("Timeline inbox candidate disappeared in its snapshot")
         return _projected_entry(
-            conn, agent, fact, row, may_replay_work=may_replay_work, running=running
+            conn,
+            agent,
+            fact,
+            row,
+            may_replay_work=may_replay_work,
+            running=running,
+            running_work=running_work,
         )
     if row.publication_id is None:
         raise ValueError("Malformed timeline CLI turn candidate")
@@ -415,6 +425,7 @@ def read_timeline_entries(
     may_replay_work: bool,
     include_cli: bool = True,
     running: Callable[[UUID], frozenset[int]] | None = None,
+    running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
 ) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
     """Read inbox and CLI-turn candidates for one page in stored sequence order."""
     if type(limit) is not int or not 0 < limit <= MAX_SEQ:
@@ -429,7 +440,12 @@ def read_timeline_entries(
     candidates: list[ProjectedTimelineEntry | CliTurn] = []
     for row in rows:
         candidate = _row_candidate(
-            conn, agent, row, may_replay_work=may_replay_work, running=running
+            conn,
+            agent,
+            row,
+            may_replay_work=may_replay_work,
+            running=running,
+            running_work=running_work,
         )
         if candidate is not None:
             candidates.append(candidate)
@@ -446,6 +462,7 @@ class ProjectionReader:
     live_reply: LiveReplyReader | None = None
     now: Callable[[], datetime] = field(default=utc_now)
     running_inboxes: Callable[[UUID], frozenset[int]] | None = None
+    running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None
 
     def read_candidates(
         self,
@@ -474,6 +491,7 @@ class ProjectionReader:
                 may_replay_work=replay_work,
                 include_cli=include_cli,
                 running=self.running_inboxes,
+                running_work=self.running_work,
             )
 
     def read_projected_entry(
@@ -510,6 +528,7 @@ class ProjectionReader:
                 may_replay_work=False,
                 hide_reserved_steering=False,
                 running=self.running_inboxes,
+                running_work=self.running_work,
             )
 
     async def resolve_turn(

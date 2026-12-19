@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.agents.context import HostedContext
+from base.agents.history.timeline_item import TimelineItem
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.lm.harness.session import BackgroundItem
@@ -73,7 +74,7 @@ class HostDrivers:
         request: HarnessTurn,
         *,
         draft: VisibleDraft | None = None,
-        on_work_step: Callable[[], None] | None = None,
+        on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
     ) -> HarnessTurnOutcome:
         agent = request.agent
         active = self.harness.active_harness(agent)
@@ -278,10 +279,15 @@ def host_delivery(
         on_turn_finished=quiesce.notify_turn_finished,
         agent_lock=lambda agent: harness.locks.setdefault(agent, asyncio.Lock()),
         prices=usage.usage_ledger.prices,
+        observe_activity=usage.activity.record,
     )
 
     harness.live_turn_reply = _live_turn_reply(writes, harness, driver)
-    harness.projection = replace(harness.projection, running_inboxes=service.running_inboxes)
+    harness.projection = replace(
+        harness.projection,
+        running_inboxes=service.running_inboxes,
+        running_work=service.running_work,
+    )
     harness.store.running = service.running_inbox
     provider_roster = {
         agent: harness.active_harness(agent) or entry.harness

@@ -22,6 +22,7 @@ from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from base.log import logger
+from meiva.input_composer.reply_visibility import invalid_reply_text
 from services.agent_runner.agent_host.invocation.host_local import (
     public_reply,
     public_reply_blocks,
@@ -89,6 +90,7 @@ class TurnEvidencePlan:
     reply_mode: ReplyMode
     usage_rows: tuple[HostUsageRow, ...]
     reply_text: str | None = None
+    invalid_visibility: bool = False
 
 
 def _default_prices() -> PriceBook:
@@ -260,7 +262,14 @@ def _claude_plan(
     except (OSError, RuntimeError, TypeError, ValueError) as error:
         logger.opt(exception=error).warning("Claude turn usage evidence unavailable")
         usage = ()
-    return TurnEvidencePlan(work, reply is not None, "prefix", usage, reply)
+    return TurnEvidencePlan(
+        work,
+        reply is not None,
+        "prefix",
+        usage,
+        reply,
+        observation.result.provider_status is None and invalid_reply_text(raw),
+    )
 
 
 def _codex_plan(
@@ -321,7 +330,14 @@ def _codex_plan(
     except (OSError, RuntimeError, TypeError, ValueError) as error:
         logger.opt(exception=error).warning("Claude turn usage evidence unavailable")
         usage = ()
-    return TurnEvidencePlan(work, reply is not None, "prefix", usage, reply)
+    return TurnEvidencePlan(
+        work,
+        reply is not None,
+        "prefix",
+        usage,
+        reply,
+        observation.result.provider_status is None and invalid_reply_text(raw),
+    )
 
 
 def _agy_plan(
@@ -367,7 +383,14 @@ def _agy_plan(
         fallback_time=now,
         prices=prices,
     )
-    return TurnEvidencePlan(work, reply is not None, "prefix", usage, reply)
+    return TurnEvidencePlan(
+        work,
+        reply is not None,
+        "prefix",
+        usage,
+        reply,
+        observation.result.provider_status is None and any(map(invalid_reply_text, blocks)),
+    )
 
 
 def plan_turn_evidence(

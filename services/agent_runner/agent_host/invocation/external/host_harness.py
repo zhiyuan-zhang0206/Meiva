@@ -225,7 +225,7 @@ class HostHarnessAdapter:
         request: HarnessTurn,
         *,
         draft: VisibleDraft | None = None,
-        on_work_step: Callable[[], None] | None = None,
+        on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
     ) -> HarnessTurnOutcome:
         agent = request.agent
         config = self._configs[agent]
@@ -541,17 +541,22 @@ class HostHarnessAdapter:
         return ProviderChatSteering(steering.wake, prepare, accepted, steering.reject)
 
     def _work_observer(
-        self, request: HarnessTurn, on_work_step: Callable[[], None] | None
+        self,
+        request: HarnessTurn,
+        on_work_step: Callable[[TimelineItem, int | None], None] | None,
     ) -> tuple[ProviderWorkSteps, list[TimelineItem]]:
         del request
         items: list[TimelineItem] = []
+        work: ProviderWorkSteps | None = None
 
         async def publish(step: TimelineItem) -> None:
             items.append(step)
             if on_work_step is not None:
-                on_work_step()
+                ordinal = None if work is None else work.ordinal_of(step.item_id)
+                on_work_step(step, ordinal)
 
-        return ProviderWorkSteps(publish, clock=self._clock.now), items
+        work = ProviderWorkSteps(publish, clock=self._clock.now)
+        return work, items
 
     async def _inline_images(
         self,

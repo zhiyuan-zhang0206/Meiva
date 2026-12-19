@@ -503,7 +503,7 @@ class RuntimeHarnesses:
         request: HarnessTurn,
         *,
         draft: Callable[[int, int, str], None] | None = None,
-        on_work_step: Callable[[], None] | None = None,
+        on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
     ) -> HarnessTurnOutcome:
         agent = request.agent
         saved = self.store.saved.get(agent)
@@ -545,7 +545,7 @@ class RuntimeHarnesses:
         harness: Harness,
         request: HarnessTurn,
         draft: Callable[[int, int, str], None] | None,
-        on_work_step: Callable[[], None] | None,
+        on_work_step: Callable[[TimelineItem, int | None], None] | None,
     ) -> HarnessTurnOutcome:
         quota = self.quota
         receipt = request.inbound.receipt

@@ -21,10 +21,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.timel
     input_origin,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import write_work_step
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
+)
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
+    write_projected_work_step,
 )
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
@@ -183,9 +186,11 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
 
     # Seed work steps (including an item_id containing a colon) + imported history tables
     with writes.local_turn_transaction(AGENT, write=True, authorize=_authorize) as (conn, _):
-        _ = write_work_step(
+        projected = read_projected_turn_for_inbox(conn, inbox_id)
+        assert projected is not None
+        _ = write_projected_work_step(
             conn,
-            inbox_id,
+            projected.turn_key,
             TimelineItem(
                 item_id="pub:reply:1",
                 kind="agent_chat",
@@ -193,9 +198,9 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
                 user_facing=True,
             ),
         )
-        _ = write_work_step(
+        _ = write_projected_work_step(
             conn,
-            inbox_id,
+            projected.turn_key,
             TimelineItem(
                 item_id="tool-call-1",
                 kind="agent_code",

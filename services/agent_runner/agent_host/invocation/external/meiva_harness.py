@@ -19,6 +19,7 @@ from uuid import UUID
 from langchain_core.messages import BaseMessage, message_to_dict
 
 from base.agents.context import HostedContext
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
@@ -307,7 +308,7 @@ class MeivaHarnessDriver:
         request: HarnessTurn,
         *,
         draft: VisibleDraft | None = None,
-        on_work_step: Callable[[], None] | None = None,
+        on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
     ) -> HarnessTurnOutcome:
         del draft, on_work_step
         agent = request.agent

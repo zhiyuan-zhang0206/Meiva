@@ -32,6 +32,7 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.inbox.host_write import decide_inbound as _decide_inbound
+from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.lm.system_note import wrap_system_note
@@ -172,12 +173,23 @@ def stage_reply_correction(
     delivery_key = result.input_keys[-1] if result.input_keys else settled.inbox_operation_id
     if settled.inbox_operation_id != delivery_key:
         return
+    stage_delivery_reply_correction(conn, writes, agent, inbound)
+
+
+def stage_delivery_reply_correction(
+    conn: Connection,
+    writes: HostLocalWrites,
+    agent: UUID,
+    inbound: HostInboundFact,
+) -> None:
+    if sender_class(inbound_source(inbound)) != "user":
+        return
     _ = writes.stage_inbound(
         conn,
         InboundRequest(
             agent=agent,
             principal=RESTART_NOTE_PRINCIPAL,
-            operation_key=OperationKey(f"reply-visibility:{delivery_key}"),
+            operation_key=OperationKey(f"reply-visibility:{inbound.receipt.inbox_operation_id}"),
             kind="chat",
             content=REPLY_VISIBILITY_RESEND,
         ),

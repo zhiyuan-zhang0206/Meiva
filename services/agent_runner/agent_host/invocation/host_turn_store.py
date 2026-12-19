@@ -321,15 +321,6 @@ def publication_source_key(record: HostTurnRecord) -> str:
     return f"{REPLY_PUBLICATION_DOMAIN}:{record.inbox_operation_id}"
 
 
-def has_published_reply(conn: Connection, fact: HostInboundFact) -> bool:
-    record = read_turn(conn, fact.receipt.inbox_id) if has_turn_schema(conn) else None
-    return (
-        record is not None
-        and record.matches(fact.receipt)
-        and reply_publication_timestamp(conn, record) is not None
-    )
-
-
 def reply_publication_timestamp(conn: Connection, record: HostTurnRecord) -> str | None:
     if (
         record.status is not HostTurnStatus.COMPLETED

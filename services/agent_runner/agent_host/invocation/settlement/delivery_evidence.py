@@ -152,6 +152,8 @@ type ProjectionPlan = tuple[
     bool,
     ReplyMode,
     tuple[HostUsageRow, ...],
+    bool,
+    int | None,
 ]
 type MeivaEvidence = Callable[
     [RecordProfile, TurnObservation, Sequence[int], datetime, PriceBook | None],
@@ -185,7 +187,9 @@ def build_projection_plans(
         profile = profile_for(agent, observation.result.harness)
         if observation.result.harness == "meiva":
             reply_text, usage = meiva_evidence(profile, observation, member_ids, now, prices)
-            plans.append((observation, profile, (), reply_text is not None, "naive", usage))
+            plans.append(
+                (observation, profile, (), reply_text is not None, "naive", usage, False, None)
+            )
         else:
             plan = plan_turn_evidence(
                 conn,
@@ -197,7 +201,16 @@ def build_projection_plans(
             )
             work = plan.work_steps or (outcome.work_steps if observation is observations[0] else ())
             plans.append(
-                (observation, profile, work, plan.has_reply, plan.reply_mode, plan.usage_rows)
+                (
+                    observation,
+                    profile,
+                    work,
+                    plan.has_reply,
+                    plan.reply_mode,
+                    plan.usage_rows,
+                    plan.invalid_visibility,
+                    member_ids[-1],
+                )
             )
     return plans
 

@@ -167,7 +167,7 @@ class _Host:
         return await running
 
     async def reply(self, record: ProjectedDeliveredTurn) -> str:
-        reply = await asyncio.to_thread(self.delivery.read_reply, AGENT, record.inbox_id)
+        reply = await self.delivery.read_reply(AGENT, record.inbox_id)
         assert reply is not None
         return reply
 

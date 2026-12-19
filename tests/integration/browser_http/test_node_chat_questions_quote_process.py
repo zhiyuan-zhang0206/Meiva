@@ -12,7 +12,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
+from services.agent_runner.agent_host.invocation.host_turn_types import ProjectedTurnResult
 from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
@@ -259,7 +259,7 @@ def _codex_fixture_row(kind: str, **payload: object) -> bytes:
     )
 
 
-def _codex_fixture_head(home: Path, key: str) -> HostTurnResult:
+def _codex_fixture_head(home: Path, key: str) -> ProjectedTurnResult:
     session, turn = str(UUID(int=1)), str(UUID(int=2))
     record = home / "sessions" / "2026" / "12" / "12" / f"rollout-quote-test-{session}.jsonl"
     record.parent.mkdir(parents=True)
@@ -317,13 +317,8 @@ def _codex_fixture_head(home: Path, key: str) -> HostTurnResult:
             )
         )
     )
-    proof = prove_codex_host_turn(home, session, turn, key)
-    return HostTurnResult(
-        harness="codex",
-        session_id=session,
-        provider_turn_id=turn,
-        evidence_ref=proof.model_dump_json(),
-    )
+    _ = prove_codex_host_turn(home, session, turn, key)
+    return ProjectedTurnResult(harness="codex", session_id=session, provider_turn_id=turn)
 
 
 def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
@@ -338,17 +333,20 @@ def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
     with read_transaction(database, timeout_s=3) as conn:
         key = object_of(
             conn.execute(
-                "SELECT inbox_operation_id FROM host_turns WHERE inbox_id=?", (newest,)
+                "SELECT inbox_operation_id FROM host_inbox WHERE id = ?", (newest,)
             ).fetchone
         )
     assert isinstance(key, tuple)
     (operation,) = TypeAdapter(tuple[str]).validate_python(key)
     result = _codex_fixture_head(directory, operation)
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
-        _ = conn.execute(
-            "UPDATE host_turns SET result_json=? WHERE inbox_id=? AND publication_id IS NULL",
+        updated = conn.execute(
+            "UPDATE host_projected_turns SET result_json = ? "
+            "WHERE publication_id IS NULL AND turn_key IN ("
+            "SELECT turn_key FROM host_projected_turn_inputs WHERE inbox_id = ?)",
             (result.model_dump_json(), newest),
         )
+        assert updated.rowcount == 1
     save_node_config(target, host, config)
 
 

@@ -235,7 +235,7 @@ class ProjectedTurn:
 class ProjectionGap:
     """A record range the projector could not read, recorded without blocking."""
 
-    harness: RecordHarness
+    harness: ProjectedHarness
     session_id: str | None
     source_ref: str
     detail: str
@@ -255,7 +255,7 @@ class ProjectionGap:
 
 
 def projection_gap(
-    harness: RecordHarness,
+    harness: ProjectedHarness,
     session_id: str | None,
     source_ref: str,
     detail: str,
