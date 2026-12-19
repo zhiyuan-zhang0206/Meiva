@@ -82,7 +82,7 @@ def _host(path: Path, node: str, directory: _Directory | None = None) -> AgentMe
     genesis = signed_membership()
     log = MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), body_digest(genesis.signing_bytes()))
     writes = HostLocalWrites(
-        HostLocalNode(path, path / "node.db", log, node, False, 2, Lock()),
+        HostLocalNode(path, path / "host.db", log, node, False, 2, Lock()),
         lambda _principal, _target: True,
         _NoWake(),
     )
@@ -104,10 +104,10 @@ def _cluster(tmp_path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery
     )
     (tmp_path / "mini" / str(OTHER_AGENT)).mkdir()
     mini.writes.activate(OTHER_AGENT, (origin,))
-    record_local(mini.writes.node.node_database, mini.writes.node.local_node, OTHER_AGENT)
+    record_local(mini.writes.node.host_db, mini.writes.node.local_node, OTHER_AGENT)
     (tmp_path / "air" / str(AGENT)).mkdir()
     air.writes.activate(AGENT, (signed_origin("air"),))
-    record_local(air.writes.node.node_database, air.writes.node.local_node, AGENT)
+    record_local(air.writes.node.host_db, air.writes.node.local_node, AGENT)
     return mini, air
 
 

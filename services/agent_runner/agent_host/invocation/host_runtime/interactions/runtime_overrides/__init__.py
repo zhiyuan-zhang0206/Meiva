@@ -121,7 +121,7 @@ class RuntimeStore:
     def __init__(self, writes: HostLocalWrites, config: NodeConfig) -> None:
         self.writes = writes
         self.config = config
-        self.database = writes.node.node_database.with_name("runtime-overrides.sqlite3")
+        self.database = writes.node.host_db.with_name("runtime-overrides.sqlite3")
         self.entries = {entry.agent: entry for entry in config.agents}
         self.saved: dict[UUID, _Saved] = {}
 

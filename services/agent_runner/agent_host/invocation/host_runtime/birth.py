@@ -182,8 +182,6 @@ def _enrolled_signer(
     trust = verify_configured_membership(log, documents)
     state_dir = home / "state"
     database = state_dir / "host.db"
-    if not database.is_file():
-        database = state_dir / "node.db"
     if database.resolve() != database:
         raise ValueError("node membership database must belong to the locked home")
     if database.is_file():
@@ -467,20 +465,20 @@ class ManagedBirthService:
 
     def _number_write(self) -> AbstractContextManager[Connection]:
         node = self._writes.node
-        return write_transaction(node.node_database, darwin=node.darwin, timeout_s=node.timeout_s)
+        return write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
 
     def lookup(self, alias: int) -> UUID | None:
         if self._numbers is None:
             return None
         node = self._writes.node
-        with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
+        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
             return self._numbers.agent(conn, alias)
 
     def number(self, agent: UUID) -> int | None:
         if self._numbers is None:
             return None
         node = self._writes.node
-        with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
+        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
             return self._numbers.number(conn, agent)
 
     def resolve_machine(self, machine: str | None) -> str:

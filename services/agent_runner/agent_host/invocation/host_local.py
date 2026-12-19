@@ -153,7 +153,7 @@ def hosted_authority(chain: AuthorityState, hosting: Hosting | None) -> Authorit
 @dataclass(frozen=True, slots=True)
 class HostLocalNode:
     agent_state_dir: Path
-    node_database: Path
+    host_db: Path
     membership: MembershipLog
     local_node: str
     darwin: bool
@@ -216,7 +216,7 @@ class HostLocalWrites:
     notify_delivery: Callable[[UUID, int], None] | None = None
 
     def append_membership(self, document: MembershipDocument) -> None:
-        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
+        with self.node.commit_gate, self._transaction(self.node.host_db) as conn:
             self.node.membership.create_schema(conn)
             self.node.membership.append(conn, document)
 
@@ -237,7 +237,7 @@ class HostLocalWrites:
         return HostRoute(target, hosting.host_node), ()
 
     def read_hosting(self, agents: Sequence[UUID]) -> dict[UUID, Hosting]:
-        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
+        with read_transaction(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return read_hosting(conn, agents)
 
     def read_roster_placements(
@@ -458,15 +458,15 @@ class HostLocalWrites:
                 yield conn, hosted_authority(self._authority(agent).read(conn), hosting)
 
     def _read_trust(self) -> ClusterTrust:
-        with self._transaction(self.node.node_database) as conn:
+        with self._transaction(self.node.host_db) as conn:
             return self._committed_trust(conn)
 
     def read_membership_snapshot(self) -> ClusterTrust:
-        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
+        with read_transaction(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return self._committed_trust(conn)
 
     def _read_trust_and_hosting(self, agent: UUID) -> tuple[ClusterTrust, Hosting | None]:
-        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
+        with read_transaction(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return self._committed_trust(conn), read_hosting(conn, (agent,)).get(agent)
 
     def _committed_trust(self, conn: Connection) -> ClusterTrust:

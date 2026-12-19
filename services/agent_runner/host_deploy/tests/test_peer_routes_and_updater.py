@@ -86,7 +86,7 @@ def _seed_staged_release(layout: HostLayout, release_id: str, commit_sha: str) -
 def _seed_databases(host_home: Path) -> Path:
     state_dir = host_home / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
-    for db_name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
+    for db_name in ("host.db", "runtime-overrides.sqlite3"):
         with sqlite3.connect(str(state_dir / db_name)) as conn:
             _ = conn.execute("CREATE TABLE meta (v INTEGER)")
             _ = conn.execute("INSERT INTO meta VALUES (1)")

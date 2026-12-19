@@ -64,7 +64,7 @@ def _roster_fixture(home: Path) -> tuple[HostLocalWrites, _Fleet]:
     log = MembershipLog(
         CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
     )
-    node = HostLocalNode(home, home / "node.db", log, "mini", False, 2, Lock())
+    node = HostLocalNode(home, home / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())
     writes.append_membership(membership)
     hosted: dict[str, list[UUID]] = {"air": [], "mba": [], "mini": []}
@@ -83,7 +83,7 @@ def _roster_fixture(home: Path) -> tuple[HostLocalWrites, _Fleet]:
             agent=agent,
         )
         writes.activate(agent, (origin,))
-        record_local(writes.node.node_database, writes.node.local_node, agent)
+        record_local(writes.node.host_db, writes.node.local_node, agent)
     return writes, _Fleet(tuple(hosted["air"]), tuple(hosted["mba"]), tuple(hosted["mini"]))
 
 
@@ -268,7 +268,7 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
     )
     with ExitStack() as locks:
         _ = locks.enter_context(node.commit_gate)
-        for database in (node.node_database, node.agent_state_dir / str(agent) / "agent.db"):
+        for database in (node.host_db, node.agent_state_dir / str(agent) / "agent.db"):
             _ = locks.enter_context(write_transaction(database, timeout_s=0, darwin=False))
         async with asyncio.timeout(1):
             _, placement, _ = await asyncio.to_thread(writes.read_route_snapshot, agent)

@@ -101,11 +101,11 @@ def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    node = HostLocalNode(home, home / "node.db", log, "mini", False, 0, Lock())
+    node = HostLocalNode(home, home / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     if pending:
         _ = writes.accept(
             InboundRequest(
@@ -152,7 +152,7 @@ def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None
         port=1,
         local_token_file=home / "not-used",
     )
-    with write_transaction(writes.node.node_database, darwin=False, timeout_s=0) as conn:
+    with write_transaction(writes.node.host_db, darwin=False, timeout_s=0) as conn:
         _ = conn.execute(
             "CREATE TABLE legacy_agent_alias_head ("
             "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), digest TEXT NOT NULL) STRICT"
@@ -538,7 +538,7 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         legacy_aliases=[LegacyAliasEntry(alias=42, agent=AGENT)],
     )
     first = provision(writes, config, home=home, user_home=home)
-    database = writes.node.node_database
+    database = writes.node.host_db
 
     def snapshot() -> tuple[int, int, int]:
         wal = database.with_name(database.name + "-wal")

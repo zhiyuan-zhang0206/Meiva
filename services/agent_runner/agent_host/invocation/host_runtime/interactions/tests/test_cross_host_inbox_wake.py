@@ -108,7 +108,7 @@ def _make_bridge(
     writes = HostLocalWrites(
         HostLocalNode(
             agents_dir,
-            root / "node.db",
+            root / "host.db",
             MembershipLog(CLUSTER, public_key(KEYS["operator"]), genesis),
             node,
             False,
@@ -121,7 +121,7 @@ def _make_bridge(
     writes.append_membership(genesis_doc)
     if node == "mini":
         writes.activate(AGENT, (signed_origin("mini"),))
-        record_local(writes.node.node_database, writes.node.local_node, AGENT)
+        record_local(writes.node.host_db, writes.node.local_node, AGENT)
 
     async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
         raise AssertionError("not expected")
@@ -282,7 +282,7 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     )
     (air.writes.node.agent_state_dir / str(OTHER_AGENT)).mkdir()
     air.writes.activate(OTHER_AGENT, (origin,))
-    record_local(air.writes.node.node_database, "air", OTHER_AGENT)
+    record_local(air.writes.node.host_db, "air", OTHER_AGENT)
     sender = AgentMessageDelivery(air.writes, locator=_Homes())
     attached = AgentMessageDelivery(mini.writes, locator=_Homes())
     key = OperationKey("cross-peer")
