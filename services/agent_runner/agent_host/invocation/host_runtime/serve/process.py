@@ -162,6 +162,7 @@ async def _provision_harnesses(
         config,
         home,
         environ=process.environ,
+        parent_environ=process.parent_environ,
         user_home=process.user_home,
         clock=process.clock.now,
         on_persist_balance=balances.persist_balance,

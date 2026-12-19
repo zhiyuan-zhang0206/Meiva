@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from base.agents.birth.harness_cli_login import cli_environment, cli_login
+from base.agents.birth.harness_cli_login import cli_login
 from base.agents.birth.harness_model_probe import probe_cli_models
 from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from base.agents.incarnation.host_sdk import SpawnAgent
@@ -18,6 +18,7 @@ from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
 from base.host.credentials import HostCredentials
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
+from base.host.env.processes import ProcessHomes, probe_environment
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
@@ -69,6 +70,7 @@ def harness_config(
     entry: AgentConfig,
     environ: Mapping[str, str],
     *,
+    parent_environ: Mapping[str, str],
     user_home: Path,
     clock: Callable[[], datetime],
     on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
@@ -100,6 +102,7 @@ def harness_config(
         input_settings=None if input_settings is None else input_settings.for_agent(entry),
         label=entry.birth_label(),
         display_to_user=entry.birth_display_to_user(),
+        parent_environ=parent_environ,
     )
 
 
@@ -316,10 +319,18 @@ class FallbackCatalogue:
         self,
         config: HostConfig,
         user_home: Path,
+        *,
+        host_home: Path,
+        meiva_home: Path,
         environ: Mapping[str, str],
         clock: Callable[[], datetime],
     ) -> None:
-        self.config, self.user_home, self.environ, self.clock = config, user_home, environ, clock
+        self.config = config
+        self.user_home = user_home
+        self.host_home = host_home
+        self.meiva_home = meiva_home
+        self.environ = environ
+        self.clock = clock
         self._cache: dict[Harness, tuple[datetime, tuple[ProbedHarnessModel, ...]]] = {}
         self._lock = asyncio.Lock()
 
@@ -329,15 +340,22 @@ class FallbackCatalogue:
             return ()
         try:
             binary = require_executable(binary)
-            home = self.config.default_external_provider_home(harness.value, self.user_home)
         except (OSError, ValueError):
             return ()
-        env = cli_environment(self.environ, home=home, path_env=self.environ.get("PATH"))
+        env = probe_environment(
+            harness.value,
+            environ=self.environ,
+            homes=ProcessHomes(self.user_home, self.host_home, self.meiva_home),
+        )
         login = cli_login(harness, str(binary), environment=env, now=self.clock())
         if login.signed_in is not True:
             return ()
         found = probe_cli_models(
-            harness, str(binary), home=home, environment=env, agy_stdout=login.cli_stdout
+            harness,
+            str(binary),
+            user_home=self.user_home,
+            environment=env,
+            agy_stdout=login.cli_stdout,
         )
         return () if found.signed_in is False else found.models
 

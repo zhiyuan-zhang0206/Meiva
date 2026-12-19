@@ -5,15 +5,20 @@ import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 from uuid import UUID
 
 from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.credentials import HostCredentials
-from base.host.env.agent_env import HARNESS_LAUNCH_ENV_KEYS, MEIVA_HOME_ENV, WEB_CREDENTIAL_NAMES
+from base.host.credentials import CREDENTIAL_NAMES
 from base.host.env.harness_binaries import resolve_harness_binary
+from base.host.env.processes import (
+    ProcessKind,
+    closed_cli_environment,
+    with_launch_facts,
+)
 from base.lm.harness import (
     BridgeEvent,
     CompactWhileRunningError,
@@ -34,7 +39,7 @@ from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolic
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem, ResumeIdentityMismatchError
-from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
+from base.lm.harness.wiring import cli_timezone, open_antigravity_session
 from base.lm.system_note import wrap_system_note
 from base.log import logger
 from meiva.input_composer.startup import ComposerSettings
@@ -63,28 +68,6 @@ from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/host-turn.md
 
-HOST_HARNESS_ENV_KEYS = HARNESS_LAUNCH_ENV_KEYS | WEB_CREDENTIAL_NAMES
-
-
-# meiva:note
-# The environment the host hands its harness CLI children: the closed allowlist from the host
-# process environment, HOME for the host user, plus the web-search keys their SDK children need
-# from the host credentials file. The provider CLIs keep their own default login and config home,
-# and no model or CLI credential comes from the host launch environment or plist.
-def build_harness_environment(
-    user_home: Path,
-    environ: Mapping[str, str],
-    credentials: HostCredentials,
-) -> dict[str, str]:
-    environment = {key: value for key, value in environ.items() if key in HARNESS_LAUNCH_ENV_KEYS}
-    environment["HOME"] = str(user_home)
-    for name in sorted(WEB_CREDENTIAL_NAMES):
-        value = credentials.get(name)
-        if value is not None:
-            environment[name] = value
-    return environment
-
-
 type _Session = ClaudeSession | CodexSession | AgySession
 
 
@@ -103,6 +86,10 @@ class HostHarnessConfig:
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
     display_to_user: bool = True
+    # The live parent environment the provider SDK would merge under the explicit session
+    # mapping; the composition root supplies it once and the closure blanks every key outside
+    # the closed recipe (Claude). Empty means no parent merge to close.
+    parent_environ: Mapping[str, str] = field(default=MappingProxyType({}), repr=False)
     meiva_home: Path | None = None
     input_settings: ComposerSettings | None = None
     label: str | None = None
@@ -129,6 +116,9 @@ class HostHarnessConfig:
                 raise ValueError("Host harness paths must be absolute")
         if not Path(self.environ.get("HOME", "")).is_absolute():
             raise ValueError("Host harness requires an explicit absolute HOME")
+        leaked = sorted(set(self.environ) & CREDENTIAL_NAMES)
+        if leaked:
+            raise ValueError(f"Host harness environment carries credentials: {leaked}")
 
 
 def _require_session_id(value: str) -> str:
@@ -138,20 +128,33 @@ def _require_session_id(value: str) -> str:
 
 
 # meiva:note
-# A provider CLI's own `meiva` processes (the SDK it runs from its shell) resolve the host home
-# the host names here, never the `~/.meiva` that the provider's HOME would imply: the launch spec
-# carries the home, as it carries the SDK socket.
+# The closed EXTERNAL_CLI environment for one host-turn session: the host's shared external-CLI
+# base plus the session's launch facts (the SDK tool interpreter/socket and desktop MCP sockets),
+# validated by the process owner. The adapter closes it against the live parent environment right
+# before spawn (`closed_cli_environment`), so no host credential or config-dir override reaches a
+# subscription CLI.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 def _provider_environment(config: HostHarnessConfig) -> dict[str, str]:
-    environ = {key: value for key, value in config.environ.items() if key in HOST_HARNESS_ENV_KEYS}
+    facts: dict[str, str] = {}
     if config.tools is not None:
         if config.meiva_home is None:
             raise ValueError("A host harness with Meiva SDK tools requires the host home")
-        environ.update(config.tools.environment())
-        environ[MEIVA_HOME_ENV] = str(config.meiva_home)
-    socket_path = None if config.tools is None else config.tools.socket_path
-    environ.update(desktop_mcp_environment(socket_path, config.environ))
-    return environ
+        facts.update(config.tools.environment())
+        facts.update(desktop_mcp_environment(config.tools.socket_path, config.environ))
+    return with_launch_facts(
+        ProcessKind.EXTERNAL_CLI,
+        config.environ,
+        facts,
+        harness=config.harness.value,
+    )
+
+
+def _closed_environment(config: HostHarnessConfig) -> dict[str, str]:
+    return closed_cli_environment(
+        config.harness.value,
+        parent=config.parent_environ,
+        recipe=_provider_environment(config),
+    )
 
 
 def provider_instructions(
@@ -231,14 +234,16 @@ def open_host_claude_session(
     if config.model is not None:
         settings = replace(settings, model=config.model)
     return ClaudeSession(
-        settings, environ=explicit_claude_environ(environ), binding=SessionBinding(), clock=clock
+        settings,
+        environ=_closed_environment(config),
+        binding=SessionBinding(),
+        clock=clock,
     )
 
 
 def open_host_codex_session(
     config: HostHarnessConfig, clock: SessionClock, *, live_reply: bool
 ) -> CodexSession:
-    environ = _provider_environment(config)
     full_access = config.harness_skip_permissions
     settings = CodexConfig(
         developer_instructions=provider_instructions(
@@ -271,7 +276,9 @@ def open_host_codex_session(
             approval_decision="accept",
             extra_args=("-c", 'web_search="live"'),
         )
-    return CodexSession(settings, environ=environ, binding=SessionBinding(), clock=clock)
+    return CodexSession(
+        settings, environ=_closed_environment(config), binding=SessionBinding(), clock=clock
+    )
 
 
 def _codex_codeact(tools: HostToolLaunch | None) -> CodexCodeAct | None:
@@ -334,7 +341,7 @@ def _agy(config: HostHarnessConfig, clock: SessionClock) -> AgySession:
     )
     return open_antigravity_session(
         settings,
-        environ=environ,
+        environ=_closed_environment(config),
         binding=SessionBinding(),
         clock=clock,
         mcp_scopes=desktop_scopes,

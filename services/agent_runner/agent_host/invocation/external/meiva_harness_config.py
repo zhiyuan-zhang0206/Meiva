@@ -9,7 +9,8 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from base.host.credentials import CREDENTIAL_NAMES
+from base.host.env.processes import ProcessKind, with_launch_facts
 from services.meiva_harness.launch_spec import HarnessLaunchSpec
 
 
@@ -20,6 +21,7 @@ class MeivaHarnessConfig:
     agent: UUID
     thread_id: int
     workspace: Path
+    user_home: Path
     meiva_home: Path
     database: Path
     executable: Path
@@ -39,6 +41,7 @@ class MeivaHarnessConfig:
     def __post_init__(self) -> None:
         for name, path in (
             ("workspace", self.workspace),
+            ("user_home", self.user_home),
             ("meiva_home", self.meiva_home),
             ("database", self.database),
             ("executable", self.executable),
@@ -54,17 +57,23 @@ class MeivaHarnessConfig:
             raise ValueError(
                 "Meiva harness requires a credentials file or an unavailable model reason"
             )
+        leaked = sorted(set(self.environment) & CREDENTIAL_NAMES)
+        if leaked:
+            raise ValueError(f"Meiva harness environment carries credentials: {leaked}")
 
     def launch_spec(self, *, host_sdk_socket: Path | None) -> HarnessLaunchSpec:
-        environment = dict(self.environment)
-        if host_sdk_socket is not None:
-            environment[HOST_SDK_SOCKET_ENV] = str(host_sdk_socket)
+        environment = with_launch_facts(
+            ProcessKind.MEIVA_HARNESS,
+            self.environment,
+            {} if host_sdk_socket is None else {"MEIVA_HOST_SDK_SOCKET": str(host_sdk_socket)},
+        )
         return HarnessLaunchSpec.model_validate(
             {
                 "version": 1,
                 "agent": self.agent,
                 "thread_id": self.thread_id,
                 "workspace": self.workspace,
+                "user_home": self.user_home,
                 "meiva_home": self.meiva_home,
                 "database": self.database,
                 "executable": self.executable,

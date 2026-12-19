@@ -17,7 +17,6 @@ from base.agents.model.harness_models import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
-from base.lm.harness.claude import SECRET_ENV_NAMES as CLAUDE_SECRET_ENV_NAMES
 from base.lm.harness.codex import JsonRpcError, TransportClosedError
 from base.lm.harness.codex.session import (
     CodexAppServerProbe,
@@ -127,7 +126,7 @@ def _codex_timeout_error() -> str:
 def probe_codex_status(
     binary: str,
     *,
-    home: Path,
+    user_home: Path,
     environment: Mapping[str, str],
     session: CodexSession = probe_codex_account_and_models,
 ) -> CatalogProbeResult:
@@ -135,7 +134,7 @@ def probe_codex_status(
         probe = retry_once_on_timeout(
             CODEX_APP_SERVER_TIMEOUTS,
             lambda budget: asyncio.run(
-                session(binary, cwd=home, environ=environment, timeout=budget)
+                session(binary, cwd=user_home, environ=environment, timeout=budget)
             ),
         )
     except TimeoutError:
@@ -171,7 +170,6 @@ def _probe_claude_models(
     binary: str, *, environment: Mapping[str, str], runner: StdinRunner
 ) -> CatalogProbeResult:
     env = {key: value for key, value in environment.items() if key != "CLAUDECODE"}
-    env.update(dict.fromkeys(CLAUDE_SECRET_ENV_NAMES, ""))
     stdin_payload = (
         json.dumps(
             {
@@ -210,7 +208,7 @@ def probe_cli_models(
     harness: Harness,
     binary: str,
     *,
-    home: Path,
+    user_home: Path,
     environment: Mapping[str, str],
     agy_stdout: str | None = None,
     runner: StdinRunner = subprocess.run,
@@ -220,7 +218,7 @@ def probe_cli_models(
             return CatalogProbeResult(error="agy models produced no output")
         return parse_antigravity_models(agy_stdout)
     if harness is Harness.CODEX:
-        return probe_codex_status(binary, home=home, environment=environment)
+        return probe_codex_status(binary, user_home=user_home, environment=environment)
     if harness is Harness.CLAUDE_CODE:
         return _probe_claude_models(binary, environment=environment, runner=runner)
     raise AssertionError(f"built-in harness {harness.value!r} has no external CLI model probe")

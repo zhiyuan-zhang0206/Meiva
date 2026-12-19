@@ -109,6 +109,7 @@ def test_external_provider_permissions_follow_the_node_setting(
         request.home,
         configured.agents[0],
         {"HOME": str(tmp_path)},
+        parent_environ={"HOME": str(tmp_path)},
         user_home=tmp_path,
         clock=system_clock().now,
     )

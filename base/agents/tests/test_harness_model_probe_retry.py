@@ -47,7 +47,7 @@ class _Session:
 
 
 def _status(tmp_path: Path, session: _Session) -> CatalogProbeResult:
-    return probe_codex_status("codex", home=tmp_path, environment={}, session=session)
+    return probe_codex_status("codex", user_home=tmp_path, environment={}, session=session)
 
 
 def test_codex_status_probe_retries_once_when_the_first_attempt_times_out(tmp_path: Path) -> None:

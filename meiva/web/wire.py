@@ -124,8 +124,8 @@ class AnswerRequest:
 def brave_request(config: BraveConfig, query: str, count: int) -> HttpRequest:
     if config.api_key is None:
         raise SearchError(
-            "BRAVE_API_KEY environment variable not set — register for a free tier key at "
-            "https://brave.com/search/api/; this process reads it from its launch environment"
+            "BRAVE_API_KEY is not set — register for a free tier key at "
+            "https://brave.com/search/api/; add it to the host credentials file named by host.json"
         )
     return HttpRequest(
         url=config.endpoint,

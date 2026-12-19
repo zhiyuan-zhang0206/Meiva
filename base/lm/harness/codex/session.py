@@ -17,7 +17,6 @@ from base.lm.harness.codex.admission import (
     observed_turn_name,
     rejection_reason,
 )
-from base.lm.harness.codex.auth import build_env
 from base.lm.harness.codex.commands import OpenCommands
 from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import (
@@ -129,11 +128,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             totals=SessionTotals(),
             clock=clock,
         )
-        child_env = build_env(environ)
         self._transport: AppServerTransport = transport or StdioAppServer(
             config.session_command(resolved_binary(config, environ)),
             cwd=config.cwd,
-            environ=child_env,
+            environ=dict(environ),
             request_timeout=config.startup_timeout_seconds,
             agent_id=binding.agent_id,
             oom_score_adj=config.oom_score_adj,

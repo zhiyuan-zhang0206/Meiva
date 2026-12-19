@@ -18,4 +18,7 @@ class ParentFacts:
     source_root: Path | None
     editable_roots: tuple[Path, ...]
     node: str
+    user_home: Path
+    host_home: Path
+    meiva_home: Path
     host_sdk: HostExecAttachment | None = None

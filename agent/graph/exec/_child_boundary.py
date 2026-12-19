@@ -14,9 +14,8 @@ from pathlib import Path
 
 from agent.execution.parent_facts import ParentFacts as ParentFacts
 from agent.execution.protocol import ResultPayload
-from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
 
-from ._child_environment import ChildExecution, build_child_environment
 from ._result import (
     ExecChildError,
     ExecCrashed,
@@ -35,11 +34,19 @@ class ChildLaunch:
     cwd: Path
 
 
+def _cwd_is_inside_checkout(cwd: Path, checkout_root: Path) -> bool:
+    return (
+        cwd.is_relative_to(checkout_root)
+        and not cwd.is_relative_to(checkout_root / ".worktrees")
+        and not cwd.is_relative_to(checkout_root / ".claude" / "worktrees")
+    )
+
+
 # meiva:note
-# The child's launch: the parent's own environment (settings already materialized by
-# launch specs), plus the identity the session env allowlist deliberately drops and
-# the two envelope paths. The agent's settings travel in the request file's launch block, never in
-# the environment, so an unbound child cannot inherit another agent's pins.
+# The child's launch: the closed EXEC_CHILD recipe built from the Meiva Harness launch facts, plus
+# the envelope launch facts (request/result paths, agent identity, process profile, host SDK
+# socket). The agent's settings travel in the request file's launch block, never in the
+# environment, so an unbound child cannot inherit another agent's pins.
 #
 # A child spawned outside its interpreter checkout drops VIRTUAL_ENV so a bare uv command
 # cannot target a different checkout's editable install. Children running inside their own
@@ -50,16 +57,25 @@ def plan_child_launch(
     request_path: Path,
     result_path: Path,
 ) -> ChildLaunch:
-    env = build_child_environment(
-        parent.environ,
-        cwd=parent.cwd,
-        source_root=parent.source_root,
-        execution=ChildExecution(agent_id, request_path, result_path),
-    )
+    facts = {
+        "MEIVA_PROCESS_PROFILE": "agent",
+        "MEIVA_EXEC_REQUEST_FILE": str(request_path),
+        "MEIVA_EXEC_RESULT_FILE": str(result_path),
+    }
+    if agent_id is not None:
+        facts["MEIVA_AGENT_ID"] = str(agent_id)
     if parent.host_sdk is not None:
-        env[HOST_SDK_SOCKET_ENV] = str(parent.host_sdk.socket)
-    else:
-        _ = env.pop(HOST_SDK_SOCKET_ENV, None)
+        facts["MEIVA_HOST_SDK_SOCKET"] = str(parent.host_sdk.socket)
+    env = process_environment(
+        ProcessKind.EXEC_CHILD,
+        environ=parent.environ,
+        homes=ProcessHomes(parent.user_home, parent.host_home, parent.meiva_home),
+        launch_facts=facts,
+    )
+    if parent.source_root is not None and not _cwd_is_inside_checkout(
+        parent.cwd, parent.source_root
+    ):
+        _ = env.pop("VIRTUAL_ENV", None)
     argv = (parent.executable, "-I", "-B", "-X", "utf8", "-m", "agent.execution.child")
     return ChildLaunch(argv=argv, env=env, cwd=parent.cwd)
 

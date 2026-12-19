@@ -18,6 +18,8 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
 from base.paths import meiva_home, resolve_meiva_home
+from base.paths.home import user_home
+from base.paths.host_home import host_home
 from base.toolchain import editable_install
 
 
@@ -79,6 +81,7 @@ class ReportingExecProcess(ScriptedExecProcess):
 # directory, the interpreter, the checkout that interpreter belongs to and the extra checkout its
 # editable install may name.
 def live_parent_facts() -> ParentFacts:
+    account_home = user_home()
     return ParentFacts(
         environ=dict(os.environ),
         cwd=Path.cwd().resolve(),
@@ -86,6 +89,9 @@ def live_parent_facts() -> ParentFacts:
         source_root=editable_install.current_interpreter_source_root(sys.executable),
         editable_roots=(Path.home() / "Meiva",),
         node="test-node",
+        user_home=account_home,
+        host_home=host_home(os.environ, user_home=account_home),
+        meiva_home=resolve_meiva_home(),
     )
 
 
@@ -108,6 +114,9 @@ def real_parent(
         source_root=source_root,
         editable_roots=facts.editable_roots if editable_roots is None else editable_roots,
         node=facts.node,
+        user_home=facts.user_home,
+        host_home=facts.host_home,
+        meiva_home=facts.meiva_home,
     )
 
 

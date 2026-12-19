@@ -31,11 +31,11 @@ def _stub_model_prober(
     harness: Harness,
     binary: str,
     *,
-    home: Path,
+    user_home: Path,
     environment: dict[str, str],
     agy_stdout: str | None = None,
 ) -> CatalogProbeResult:
-    del harness, binary, home, environment, agy_stdout
+    del harness, binary, user_home, environment, agy_stdout
     model = ProbedHarnessModel(
         id="stub-model",
         reasoning_effort_options=("low", "high"),
@@ -98,19 +98,10 @@ def test_antigravity_retries_once_after_timeout_when_token_refreshes_on_first_ca
     )
 
 
-def test_probe_uses_default_login_paths_and_preserves_home_path_and_xdg(
-    tmp_path: Path,
-) -> None:
-    custom_bin = tmp_path / "custom-bin"
-    _ = _external_cli(tmp_path, "custom-bin", "claude")
-    _ = _external_cli(tmp_path, ".local/bin", "codex")
-    custom_claude = tmp_path / "custom-claude"
-    custom_claude.mkdir()
-    custom_codex = tmp_path / "custom-codex"
-    custom_codex.mkdir()
-    seen_envs: dict[str, dict[str, str]] = {}
-
-    def inspecting_runner(
+def _inspecting_runner(
+    seen_envs: dict[str, dict[str, str]],
+) -> object:
+    def run(
         argv: list[str], *, capture_output: bool, text: bool, timeout: float, env: dict[str, str]
     ) -> subprocess.CompletedProcess[str]:
         del capture_output, text, timeout
@@ -125,6 +116,21 @@ def test_probe_uses_default_login_paths_and_preserves_home_path_and_xdg(
             return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(status), stderr="")
         return subprocess.CompletedProcess(argv, 1, stdout="", stderr="")
 
+    return run
+
+
+def test_probe_uses_default_login_paths_and_preserves_home_path_and_xdg(
+    tmp_path: Path,
+) -> None:
+    custom_bin = tmp_path / "custom-bin"
+    _ = _external_cli(tmp_path, "custom-bin", "claude")
+    _ = _external_cli(tmp_path, ".local/bin", "codex")
+    custom_claude = tmp_path / "custom-claude"
+    custom_claude.mkdir()
+    custom_codex = tmp_path / "custom-codex"
+    custom_codex.mkdir()
+    seen_envs: dict[str, dict[str, str]] = {}
+
     rows: list[HarnessProbe] = probe_local_harnesses(
         now=_NOW,
         environ={
@@ -136,7 +142,7 @@ def test_probe_uses_default_login_paths_and_preserves_home_path_and_xdg(
             "ANTHROPIC_API_KEY": "fixture-ant-secret",
             "OPENAI_API_KEY": "fixture-openai-secret",
         },
-        cli_runner=inspecting_runner,
+        cli_runner=_inspecting_runner(seen_envs),  # type: ignore[arg-type]
         model_prober=_stub_model_prober,
     )
     by_harness = {row.harness: row for row in rows}
@@ -145,15 +151,22 @@ def test_probe_uses_default_login_paths_and_preserves_home_path_and_xdg(
     assert claude_row.on_path is True
     assert claude_row.binary == str(custom_bin / "claude")
 
-    claude_env = seen_envs["claude"]
+    _assert_closed_probe_environment(seen_envs["claude"], tmp_path, custom_bin)
+
+
+def _assert_closed_probe_environment(
+    claude_env: dict[str, str], tmp_path: Path, custom_bin: Path
+) -> None:
     assert claude_env["HOME"] == str(tmp_path)
-    assert "CLAUDE_CONFIG_DIR" not in claude_env
-    assert "CODEX_HOME" not in claude_env
+    assert claude_env["CLAUDE_CONFIG_DIR"] == ""
+    assert claude_env["CODEX_HOME"] == ""
     assert claude_env["XDG_CONFIG_HOME"] == str(tmp_path / "xdg-config")
     assert str(custom_bin) in claude_env["PATH"].split(":")
     assert str(tmp_path / ".local" / "bin") in claude_env["PATH"].split(":")
-    assert "ANTHROPIC_API_KEY" not in claude_env
-    assert "OPENAI_API_KEY" not in claude_env
+    assert claude_env["ANTHROPIC_API_KEY"] == ""
+    assert claude_env["OPENAI_API_KEY"] == ""
+    assert "fixture-ant-secret" not in claude_env.values()
+    assert "fixture-openai-secret" not in claude_env.values()
 
 
 def _install_codex_app_server_fixture(binary: Path, *, mode: str) -> None:
@@ -290,7 +303,7 @@ def test_an_ambient_subscription_token_does_not_stand_in_for_a_login(tmp_path: P
     by_harness = {row.harness: row for row in rows}
 
     assert by_harness[Harness.CLAUDE_CODE].status == "unavailable"
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["claude"]
+    assert seen["claude"]["CLAUDE_CODE_OAUTH_TOKEN"] == ""
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in seen["codex"]
     assert by_harness[Harness.CODEX].status == "unavailable"
 
@@ -389,3 +402,36 @@ def test_codex_probe_reports_available_without_proactive_refresh_when_account_is
 
     assert row.status == "available"
     assert [model.id for model in row.models] == ["gpt-6.1-sol"]
+
+
+def test_probe_home_is_the_user_account_home_not_a_provider_home(tmp_path: Path) -> None:
+    user_home = tmp_path / "account"
+    provider_home = tmp_path / ".claude"
+    user_home.mkdir()
+    provider_home.mkdir()
+    for name in ("claude", "codex", "agy"):
+        _ = _external_cli(user_home, ".local/bin", name)
+    seen_envs: dict[str, dict[str, str]] = {}
+
+    def runner(
+        argv: list[str], *, capture_output: bool, text: bool, timeout: float, env: Mapping[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        del capture_output, text, timeout
+        name = Path(argv[0]).name
+        seen_envs[name] = dict(env)
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="Not logged in")
+
+    _ = probe_local_harnesses(
+        user_home,
+        str(tmp_path / "empty-bin"),
+        _BIN_DIRS,
+        now=_NOW,
+        environ={"HOME": str(provider_home), "MEIVA_NODE_HOME": str(tmp_path / "host-home")},
+        cli_runner=runner,
+        model_prober=_stub_model_prober,
+    )
+
+    for name in ("claude", "codex", "agy"):
+        assert seen_envs[name]["HOME"] == str(user_home)
+        assert seen_envs[name]["HOME"] != str(provider_home)
+        assert seen_envs[name]["MEIVA_NODE_HOME"] == str(tmp_path / "host-home")

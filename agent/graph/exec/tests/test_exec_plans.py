@@ -179,6 +179,9 @@ def _parent(
         source_root=source_root,
         editable_roots=(),
         node="test-node",
+        user_home=Path("/home/fixture"),
+        host_home=Path("/home/fixture/.meiva/host"),
+        meiva_home=Path("/home/fixture/.meiva"),
     )
 
 
@@ -218,4 +221,21 @@ def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path)
     assert launch.env["MEIVA_EXEC_REQUEST_FILE"] == str(tmp_path / "request")
     assert launch.env["MEIVA_EXEC_RESULT_FILE"] == str(tmp_path / "result")
     assert launch.env["PATH"] == "/bin"
+    assert launch.env["HOME"] == "/home/fixture"
+    assert launch.env["MEIVA_NODE_HOME"] == "/home/fixture/.meiva/host"
+    assert launch.env["MEIVA_HOME"] == "/home/fixture/.meiva"
+    assert launch.env["VIRTUAL_ENV"] == "/source/.venv"
     assert parent.environ == {"VIRTUAL_ENV": "/source/.venv", "PATH": "/bin"}
+
+
+def test_a_child_outside_its_checkout_drops_the_virtualenv(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    parent = _parent(cwd=outside, source_root=checkout)
+    launch = plan_child_launch(parent, None, tmp_path / "request", tmp_path / "result")
+    assert "VIRTUAL_ENV" not in launch.env
+    inside = _parent(cwd=checkout, source_root=checkout)
+    launch_inside = plan_child_launch(inside, None, tmp_path / "request", tmp_path / "result")
+    assert launch_inside.env["VIRTUAL_ENV"] == "/source/.venv"

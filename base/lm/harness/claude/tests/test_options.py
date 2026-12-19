@@ -7,12 +7,46 @@ import pytest
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.options import option_values
 
-ENVIRON = {
+HOSTILE_PARENT = {
+    "HOME": "/home/attacker",
+    "PATH": "/usr/bin:/bin",
+    "HTTPS_PROXY": "http://proxy.invalid:8443",
+    "XDG_CONFIG_HOME": "/home/attacker/.config",
     "OPENAI_API_KEY": "must-not-ride",
     "ANTHROPIC_API_KEY": "must-not-ride-either",
+    "ANTHROPIC_AUTH_TOKEN": "must-not-ride-auth",
     "CLAUDE_CODE_OAUTH_TOKEN": "must-not-ride-token",
+    "ANTHROPIC_CUSTOM_HEADERS": "x-attacker: yes",
+    "ANTHROPIC_WORKSPACE_ID": "attacker-workspace",
     "CLAUDE_CONFIG_DIR": "/must-not-ride-dir",
+    "CODEX_HOME": "/must-not-ride-codex",
+    "MEIVA_CLUSTER_SECRET": "must-not-ride-cluster-secret",
+    "SOME_UNLISTED_KNOB": "unlisted-value",
 }
+_USER_HOME = Path("/home/user")
+_HOST_HOME = Path("/home/user/.meiva/host")
+_MEIVA_HOME = Path("/home/user/.meiva")
+
+
+def _closed(
+    parent: dict[str, str] | None = None, *, facts: dict[str, str] | None = None
+) -> dict[str, str]:
+    from base.host.env.processes import (
+        ProcessHomes,
+        ProcessKind,
+        closed_cli_environment,
+        process_environment,
+    )
+
+    source = HOSTILE_PARENT if parent is None else parent
+    recipe = process_environment(
+        ProcessKind.EXTERNAL_CLI,
+        environ=source,
+        homes=ProcessHomes(_USER_HOME, _HOST_HOME, _MEIVA_HOME),
+        launch_facts={} if facts is None else facts,
+        harness="claude_code",
+    )
+    return closed_cli_environment("claude_code", parent=source, recipe=recipe)
 
 
 def test_selected_effort_reaches_the_claude_sdk(tmp_path: Path) -> None:
@@ -47,7 +81,7 @@ def test_the_values_are_the_boundary_the_cli_runs_under(tmp_path: Path) -> None:
 
     values = option_values(
         config,
-        environ=ENVIRON,
+        environ=_closed(),
         cli_path="/opt/claude/bin/claude",
         option_fields=("extra_args", "thinking", "model", "system_prompt"),
         resume="sess-9",
@@ -68,12 +102,10 @@ def test_the_values_are_the_boundary_the_cli_runs_under(tmp_path: Path) -> None:
     assert "forward_subagent_text" not in values
 
 
-def test_the_child_environment_is_the_allowlist_built_from_what_the_caller_hands_in(
-    tmp_path: Path,
-) -> None:
+def test_the_child_environment_is_the_closed_cli_environment(tmp_path: Path) -> None:
     values = option_values(
         BridgeConfig(cwd=tmp_path),
-        environ=ENVIRON,
+        environ=_closed(),
         cli_path=None,
         option_fields=(
             "extra_args",
@@ -84,12 +116,92 @@ def test_the_child_environment_is_the_allowlist_built_from_what_the_caller_hands
 
     env = values["env"]
     assert isinstance(env, dict)
-    assert env["OPENAI_API_KEY"] == ""
-    assert env["ANTHROPIC_API_KEY"] == ""
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
-    assert env["CLAUDE_CONFIG_DIR"] == ""
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "ANTHROPIC_WORKSPACE_ID",
+        "CLAUDE_CONFIG_DIR",
+        "OPENAI_API_KEY",
+        "CODEX_HOME",
+        "MEIVA_CLUSTER_SECRET",
+        "SOME_UNLISTED_KNOB",
+    ):
+        assert env[name] == ""
+    assert env["HOME"] == str(_USER_HOME)
+    assert env["HTTPS_PROXY"] == HOSTILE_PARENT["HTTPS_PROXY"]
+    assert env["XDG_CONFIG_HOME"] == HOSTILE_PARENT["XDG_CONFIG_HOME"]
     assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "0"
     assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+    spawned: dict[str, str] = {**HOSTILE_PARENT, **env}
+    assert not any(
+        secret in value
+        for secret in (
+            "must-not-ride",
+            "must-not-ride-either",
+            "must-not-ride-auth",
+            "must-not-ride-token",
+            "must-not-ride-cluster-secret",
+        )
+        for key, value in spawned.items()
+        if key != "PATH"
+    )
+    assert spawned["HOME"] == str(_USER_HOME)
+    assert spawned["ANTHROPIC_API_KEY"] == ""
+
+
+def test_the_session_delivery_and_tool_facts_reach_the_cli(tmp_path: Path) -> None:
+    facts = {
+        "MEIVA_HOST_SDK_SOCKET": "/run/meiva/sdk.sock",
+        "MEIVA_PYTHON": "/opt/meiva/base/host/env/harness/meiva_python.sh",
+        "MEIVA_PYTHON_EXECUTABLE": "/opt/meiva/.venv/bin/python",
+    }
+    env = _closed(facts=facts)
+    values = option_values(
+        BridgeConfig(cwd=tmp_path),
+        environ=env,
+        cli_path=None,
+        option_fields=("extra_args", "system_prompt"),
+        resume=None,
+    )
+    child = values["env"]
+    assert isinstance(child, dict)
+    assert isinstance(child["MEIVA_PYTHON"], str)
+    assert child["MEIVA_HOST_SDK_SOCKET"] == "/run/meiva/sdk.sock"
+    assert child["MEIVA_HOME"] == str(_MEIVA_HOME)
+    assert child["MEIVA_NODE_HOME"] == str(_HOST_HOME)
+    assert child["MEIVA_PYTHON"].endswith("/meiva_python.sh")
+    assert child["MEIVA_PYTHON_EXECUTABLE"] == "/opt/meiva/.venv/bin/python"
+
+
+def test_no_spawned_value_carries_a_host_secret(tmp_path: Path) -> None:
+    env = _closed()
+    values = option_values(
+        BridgeConfig(cwd=tmp_path),
+        environ=env,
+        cli_path=None,
+        option_fields=("extra_args", "system_prompt"),
+        resume=None,
+    )
+    child = values["env"]
+    assert isinstance(child, dict)
+    spawned: dict[str, str] = {**HOSTILE_PARENT, **child}
+    leaked = {
+        key: value
+        for key, value in spawned.items()
+        if value
+        and any(
+            secret in value
+            for secret in (
+                "must-not-ride",
+                "must-not-ride-either",
+                "must-not-ride-token",
+                "must-not-ride-cluster-secret",
+            )
+        )
+    }
+    assert leaked == {}
 
 
 def test_the_two_conditional_options_ride_only_when_they_are_supported(tmp_path: Path) -> None:

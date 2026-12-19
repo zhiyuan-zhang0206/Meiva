@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 
-from base.lm.harness.claude.auth import build_env
 from base.lm.harness.claude.config import BridgeConfig
 
 
@@ -72,7 +71,7 @@ def option_values(
     if "system_prompt" not in option_fields:
         raise ValueError("the installed Claude SDK does not support the system prompt preset")
     values.update(_tool_options(config, option_fields))
-    env = build_env(environ, host=environ)
+    env = dict(environ)
     env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     system_prompt = {"type": "preset", "preset": "claude_code"}

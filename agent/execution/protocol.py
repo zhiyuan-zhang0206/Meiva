@@ -74,8 +74,8 @@ def loads_typed(data: tuple[str, bytes]) -> object:
 # What the parent hands the child about the process it runs in, so the child reads no `.env` and
 # boots no configuration for these facts. `machine` is the node's name; `settings` is the
 # agent's resolved overlay (framework pins and plugin pins), the map that used to ride the
-# `MEIVA_AGENT_CONFIG_OVERLAY` environment variable. Secrets never ride here: provider keys keep
-# arriving in the child's environment.
+# `MEIVA_AGENT_CONFIG_OVERLAY` environment variable. Secrets never ride here: the child reads the
+# host credentials file named by host.json through its SDK boot.
 @dataclass(frozen=True)
 class ExecLaunch:
     machine: str

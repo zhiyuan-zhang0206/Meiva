@@ -1,10 +1,6 @@
 from __future__ import annotations
 
 from base.lm.harness.cancel import CancelReport
-from base.lm.harness.claude.auth import (
-    SECRET_ENV_NAMES,
-    build_env,
-)
 from base.lm.harness.claude.config import DEFAULT_MODEL, BridgeConfig, LocalMcpTools
 from base.lm.harness.session import SessionTotals
 
@@ -15,10 +11,8 @@ from base.lm.harness.session import SessionTotals
 # meiva:link base/lm/harness/claude/docs/claude.md
 __all__ = [
     "DEFAULT_MODEL",
-    "SECRET_ENV_NAMES",
     "BridgeConfig",
     "CancelReport",
     "LocalMcpTools",
     "SessionTotals",
-    "build_env",
 ]

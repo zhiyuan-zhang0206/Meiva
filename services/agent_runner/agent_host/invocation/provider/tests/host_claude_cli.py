@@ -195,9 +195,13 @@ def _environment_reply() -> str:
 
 
 def _sdk_home_reply() -> str:
-    # The home a `meiva` process started from the CLI's shell resolves: the same interpreter
+    # The host home a `meiva` process started from the CLI's shell resolves: the same interpreter
     # wrapper and environment the SDK runs with.
-    program = "from base.paths.home import resolve_meiva_home; print(resolve_meiva_home())"
+    program = (
+        "import os; from base.paths.home import user_home; "
+        "from base.paths.host_home import host_home; "
+        "print(host_home(os.environ, user_home=user_home()))"
+    )
     resolved = subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed program
         [os.environ["MEIVA_PYTHON"], "-c", program], capture_output=True, text=True, check=True
     )

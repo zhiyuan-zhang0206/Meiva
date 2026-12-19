@@ -10,6 +10,12 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.host.env.processes import (
+    ProcessHomes,
+    ProcessKind,
+    closed_cli_environment,
+    process_environment,
+)
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     open_host_codex_session,
@@ -67,16 +73,30 @@ def test_codex_session_runs_on_the_default_home_and_no_credential(
     executable: Path,
 ) -> None:
     root = executable.parent
+    user_home = root / "user"
+    user_home.mkdir(exist_ok=True)
+    host_home = root / "host"
+    meiva_home = root / "meiva"
+    hostile = {
+        "HOME": str(root),
+        "PATH": "/usr/bin:/bin",
+        "CODEX_HOME": str(root / "custom-codex"),
+        "OPENAI_API_KEY": "fixture-key",
+        "CLAUDE_CODE_OAUTH_TOKEN": "fixture-token",
+    }
+    recipe = process_environment(
+        ProcessKind.EXTERNAL_CLI,
+        environ=hostile,
+        homes=ProcessHomes(user_home, host_home, meiva_home),
+        launch_facts={},
+        harness=Harness.CODEX.value,
+    )
+    closed = closed_cli_environment(Harness.CODEX.value, parent=hostile, recipe=recipe)
     session = open_host_codex_session(
         HostHarnessConfig(
             Harness.CODEX,
             root,
-            {
-                "HOME": str(root),
-                "CODEX_HOME": str(root / "custom-codex"),
-                "OPENAI_API_KEY": "fixture-key",
-                "CLAUDE_CODE_OAUTH_TOKEN": "fixture-token",
-            },
+            closed,
             executable,
             root / ".codex",
         ),
@@ -85,7 +105,7 @@ def test_codex_session_runs_on_the_default_home_and_no_credential(
     )
     transport = session._transport
     child = cast(_TransportWithEnviron, transport)._environ
-    assert child["HOME"] == str(root)
+    assert child["HOME"] == str(user_home)
     assert "CODEX_HOME" not in child
     assert "OPENAI_API_KEY" not in child
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in child

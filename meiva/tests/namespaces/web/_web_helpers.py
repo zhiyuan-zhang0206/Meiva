@@ -21,6 +21,7 @@ from pydantic import SecretStr
 from base.clock import SYSTEM_TIMERS, Timers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.catalog import ModelCatalog
+from base.lm.catalog.provider_keys import ProviderKeys
 from base.packages.tests.model_catalog import inert_keys
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, ScriptedModels
@@ -223,11 +224,10 @@ def web_harness(
 ) -> Iterator[WebHarness]:
     from base.host.env.tests.configuration import model_overrides
 
-    search = wiring.search_deps_for({}, rng=seeded_rng())
+    search = wiring.search_deps_for(ProviderKeys({}), rng=seeded_rng())
     fetch = wiring.fetch_deps_for(
-        {},
+        inert_keys(model_catalog),
         catalog=model_catalog,
-        keys=inert_keys(model_catalog),
         overrides=model_overrides(),
         now=lambda: datetime(2026, 8, 17, tzinfo=UTC),
         rng=seeded_rng(),

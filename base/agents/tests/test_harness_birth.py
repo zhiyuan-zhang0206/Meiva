@@ -16,11 +16,11 @@ def _stub_model_prober(
     harness: Harness,
     binary: str,
     *,
-    home: Path,
+    user_home: Path,
     environment: dict[str, str],
     agy_stdout: str | None = None,
 ) -> CatalogProbeResult:
-    del harness, binary, home, environment, agy_stdout
+    del harness, binary, user_home, environment, agy_stdout
     return CatalogProbeResult(models=())
 
 

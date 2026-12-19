@@ -1,12 +1,14 @@
-exports = ["agent_env.py", "agent_slices.py", "boot_actions.py", "harness", "harness_binaries.py", "health_ports.py", "port_lease.py", "port_table.py", "registry.py", "tests"]
+exports = ["agent_env.py", "agent_slices.py", "boot_actions.py", "credential_contract.py", "harness", "harness_binaries.py", "harness_paths.py", "health_ports.py", "port_lease.py", "port_table.py", "processes.py", "registry.py", "tests"]
 
 [uses]
 "agent_slices.py" = ["agent_env.py"]
 "harness" = ["harness_binaries.py"]
-"harness_binaries.py" = ["agent_env.py"]
+"harness_binaries.py" = ["agent_env.py", "harness_paths.py"]
+"harness_paths.py" = ["agent_env.py"]
 "health_ports.py" = ["port_table.py", "registry.py"]
-"registry.py" = ["agent_env.py"]
-"tests" = ["agent_env.py", "agent_slices.py", "harness", "harness_binaries.py", "port_lease.py", "port_table.py"]
+"processes.py" = ["agent_env.py", "credential_contract.py", "harness_paths.py"]
+"registry.py" = ["agent_env.py", "processes.py"]
+"tests" = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness", "harness_binaries.py", "port_lease.py", "port_table.py", "processes.py"]
 
 [roots]
 "boot_actions.py" = { kinds = ["environ", "random"], why = "The program-level operation that points this process at a scratch MEIVA_HOME before the first application import, and that names the scratch home it creates at random under the temporary directory; nothing else in base.host.env writes the process environment" }
@@ -16,6 +18,9 @@ exports = ["agent_env.py", "agent_slices.py", "boot_actions.py", "harness", "har
 [purity]
 "__init__.py" = "strict"
 "agent_env.py" = "strict"
+"credential_contract.py" = "strict"
+"harness_paths.py" = "strict"
+"processes.py" = "strict"
 "agent_slices.py" = "strict"
 "port_table.py" = "strict"
 "process_profile.py" = "strict"

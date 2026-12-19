@@ -26,6 +26,7 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import read_transaction
 from base.host.credentials import NO_CREDENTIALS, HostCredentials
+from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
@@ -165,12 +166,15 @@ def _config(
     llm_override: str = _FAST,
     gate: Path | None = None,
 ) -> MeivaHarnessConfig:
-    environment = {
-        "PATH": os.environ.get("PATH", os.defpath),
-        "HOME": str(home),
-        "MEIVA_HOME": str(home),
-        "TMPDIR": os.environ.get("TMPDIR", "/tmp"),  # noqa: S108
-    }
+    environment = process_environment(
+        ProcessKind.MEIVA_HARNESS,
+        environ={
+            "PATH": os.environ.get("PATH", os.defpath),
+            "TMPDIR": os.environ.get("TMPDIR", "/tmp"),  # noqa: S108
+        },
+        homes=ProcessHomes(home.resolve(), home.resolve(), home.resolve()),
+        launch_facts={"MEIVA_MACHINE_NAME": "mini", "TZ": "UTC"},
+    )
     if gate is not None:
         environment["MEIVA_HARNESS_TEST_GATE"] = str(gate)
     values = (
@@ -187,12 +191,12 @@ def _config(
     built = meiva_harness_configs(
         _node_config(home),
         home=home.resolve(),
+        user_home=home.resolve(),
         executable=sys.executable,
-        environ=environment,
+        environment=environment,
         rng=seeded_rng(),
         credentials=values,
         credentials_uid=os.geteuid(),
-        timezone="UTC",
         darwin=False,
     )[AGENT]
     return replace(built, llm_override=llm_override)

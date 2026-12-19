@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.host.credentials import CREDENTIAL_NAMES
 
 
 class LaunchSpecError(ValueError):
@@ -23,6 +24,7 @@ class HarnessLaunchSpec(BaseModel):
     agent: UUID
     thread_id: Annotated[int, Field(gt=0, le=MAX_SEQ)]
     workspace: Path
+    user_home: Path
     meiva_home: Path
     database: Path
     executable: Path
@@ -42,6 +44,7 @@ class HarnessLaunchSpec(BaseModel):
     def validate_paths(self) -> Self:
         for name, path in (
             ("workspace", self.workspace),
+            ("user_home", self.user_home),
             ("meiva_home", self.meiva_home),
             ("database", self.database),
             ("executable", self.executable),
@@ -56,6 +59,9 @@ class HarnessLaunchSpec(BaseModel):
             raise ValueError("launch spec credentials_uid must not be negative")
         if self.model_unavailable_reason is None and self.credentials_file is None:
             raise ValueError("launch spec requires credentials_file or model_unavailable_reason")
+        leaked = sorted(set(self.environment) & CREDENTIAL_NAMES)
+        if leaked:
+            raise ValueError(f"launch spec environment carries credentials: {leaked}")
         return self
 
 

@@ -13,11 +13,7 @@ from uuid import UUID
 from pydantic import JsonValue, TypeAdapter
 
 from base.host.credentials import HostCredentials
-from base.host.env.agent_env import (
-    HARNESS_LAUNCH_ENV_KEYS,
-    MEIVA_HOME_ENV,
-    ModelOverrides,
-)
+from base.host.env.agent_env import ModelOverrides
 from base.host.env.agent_slices import (
     SETTING_DOMAINS,
     AgentKernel,
@@ -82,16 +78,6 @@ class _HostConfig(Protocol):
 
     @property
     def credentials_file(self) -> Path | None: ...
-
-
-def meiva_harness_child_environment(
-    environ: Mapping[str, str], *, node: str, timezone: str
-) -> dict[str, str]:
-    allowed = HARNESS_LAUNCH_ENV_KEYS | {MEIVA_HOME_ENV}
-    environment = {key: value for key, value in environ.items() if key in allowed}
-    environment["MEIVA_MACHINE_NAME"] = node
-    environment["TZ"] = timezone
-    return environment
 
 
 _SETTINGS = TypeAdapter(dict[str, JsonValue])
@@ -159,6 +145,7 @@ def _entry_harness_config(
     *,
     config: _HostConfig,
     home: Path,
+    user_home: Path,
     executable: Path,
     environment: Mapping[str, str],
     credentials: HostCredentials,
@@ -188,6 +175,7 @@ def _entry_harness_config(
         agent=entry.agent,
         thread_id=profile.thread_id,
         workspace=workspace,
+        user_home=user_home,
         meiva_home=home,
         database=home / "state" / "agents" / str(entry.agent) / HARNESS_DB_FILENAME,
         executable=executable,
@@ -210,12 +198,12 @@ def meiva_harness_configs(
     config: _HostConfig,
     *,
     home: Path,
+    user_home: Path,
     executable: str,
-    environ: Mapping[str, str],
+    environment: Mapping[str, str],
     rng: random.Random,
     credentials: HostCredentials,
     credentials_uid: int,
-    timezone: str,
     darwin: bool,
 ) -> dict[UUID, MeivaHarnessConfig]:
     del rng
@@ -224,7 +212,6 @@ def meiva_harness_configs(
     ]
     if not entries:
         return {}
-    environment = meiva_harness_child_environment(environ, node=config.node, timezone=timezone)
     catalog = build_model_catalog(home=home)
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
@@ -235,6 +222,7 @@ def meiva_harness_configs(
             entry,
             config=config,
             home=home,
+            user_home=user_home,
             executable=_absolute_executable(executable),
             environment=environment,
             credentials=credentials,
@@ -250,6 +238,5 @@ def meiva_harness_configs(
 
 
 __all__ = [
-    "meiva_harness_child_environment",
     "meiva_harness_configs",
 ]

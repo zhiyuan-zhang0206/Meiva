@@ -36,10 +36,10 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.host.boundary.untyped import object_mapping
+from base.host.credentials import CredentialSource, HostCredentials
 from base.host.env.agent_env import AGENT_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.lm.catalog import ModelCatalog
-from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
 from base.paths.home import user_home
 from meiva.mcps import McpClients
@@ -238,6 +238,7 @@ def ensure_sdk_surface_installed(
     context: MeivaContext | None = None,
     clients: ClientSet | None = None,
     sdk: SdkSurface = NO_SURFACE,
+    credentials: HostCredentials | None = None,
 ) -> None:
     from base import paths
     from meiva.sdk_surface import install as _sdk_install
@@ -284,6 +285,7 @@ def ensure_sdk_surface_installed(
             clients=clients,
             caller=external_caller(env=env),
             home=home,
+            credentials=credentials,
         )
     except BaseException as exc:
         _sdk_install.mark_load_failed(exc)
@@ -348,7 +350,7 @@ class LoadInputs:
     clock: Clock
     home: Path
     catalog: ModelCatalog
-    provider_keys: ProviderKeys
+    credentials: CredentialSource
     context: MeivaContext | None
 
 
@@ -378,8 +380,9 @@ def _load_inputs(
     clients: ClientSet | None,
     caller: CallerIdentity | None,
     home: Path,
+    credentials: HostCredentials | None = None,
 ) -> LoadInputs:
-    from base.lm.factory import process_provider_keys
+    from base.paths.home import user_home
     from meiva.sdk_surface.extensions import build_sdk_model_catalog
 
     # meiva:note
@@ -401,6 +404,21 @@ def _load_inputs(
         context.rng if context is not None and context.rng is not None else _new_rng(),
         environ=os.environ,
     )
+    credential_environ = (
+        context.environ if context is not None and context.environ is not None else os.environ
+    )
+    credential_user_home = (
+        context.user_home if context is not None and context.user_home is not None else user_home()
+    )
+    credential_source = (
+        CredentialSource.fixed(credentials)
+        if credentials is not None
+        else CredentialSource.from_environment(
+            environ=credential_environ,
+            user_home=credential_user_home,
+            uid=os.geteuid(),
+        )
+    )
     return LoadInputs(
         sdk=sdk,
         resolve_properties=resolve_properties,
@@ -413,7 +431,7 @@ def _load_inputs(
         clock=clock,
         home=home,
         catalog=catalog,
-        provider_keys=process_provider_keys(catalog, environ=os.environ),
+        credentials=credential_source,
         context=context,
     )
 
@@ -437,7 +455,7 @@ def load_surface(inputs: LoadInputs) -> None:
             inputs.sdk,
             resolve_properties=inputs.resolve_properties,
             catalog=inputs.catalog,
-            provider_keys=inputs.provider_keys,
+            credentials=inputs.credentials,
             authority=inputs.authority,
             sampling=inputs.sampling,
             clock=inputs.clock,
@@ -455,6 +473,7 @@ def initialize_context(
     clients: ClientSet | None,
     sdk: SdkSurface = NO_SURFACE,
     launched: LaunchedFields | None = None,
+    credentials: HostCredentials | None = None,
 ) -> None:
     ensure_sdk_surface_installed(
         context=context,
@@ -462,6 +481,7 @@ def initialize_context(
         machine=context.machine,
         clients=clients,
         sdk=sdk,
+        credentials=credentials,
     )
 
 

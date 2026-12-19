@@ -15,6 +15,7 @@ from pydantic import SecretStr
 
 import meiva
 from base.clock.tests.seeded_rng import seeded_rng
+from base.lm.catalog.provider_keys import ProviderKeys
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.tests.namespaces.web._web_helpers import WAITED_ATTEMPTS, Received, Reply, WebHarness
 from meiva.tests.namespaces.web._web_helpers import loopback as loopback
@@ -165,11 +166,10 @@ def test_search_result_str_format() -> None:
 
 
 def test_endpoint_defaults_pin_before_literals(web_harness: WebHarness) -> None:
-    deps = wiring.search_deps_for({}, rng=seeded_rng())
+    deps = wiring.search_deps_for(ProviderKeys({}), rng=seeded_rng())
     fetch = wiring.fetch_deps_for(
-        {},
+        ProviderKeys({}),
         catalog=web_harness.catalog,
-        keys=web_harness.fetch_deps.fetch_model.keys,
         overrides=web_harness.fetch_deps.fetch_model.overrides,
         now=web_harness.fetch_deps.fetch_model.now,
         rng=seeded_rng(),
@@ -180,24 +180,24 @@ def test_endpoint_defaults_pin_before_literals(web_harness: WebHarness) -> None:
 
 
 # meiva:note
-# The keys are the providers' own variables in the launch environment; nothing else in the
-# environment, and no `.env`, changes what the deps carry.
-def test_the_deps_take_the_provider_keys_from_the_launch_environment(
+# The keys are the providers' own variables in the credentials object; nothing else, and no
+# `.env`, changes what the deps carry.
+def test_the_deps_take_the_provider_keys_from_the_credentials_object(
     web_harness: WebHarness,
 ) -> None:
-    environ = {
-        "BRAVE_API_KEY": "brave-key",
-        "DEEPSEEK_API_KEY": "ds-key",
-        "JINA_API_KEY": "jina-key",
-        "MEIVA_WEB_BRAVE_SEARCH_ENDPOINT": "https://ignored.example/search",
-    }
+    keys = ProviderKeys(
+        {
+            "BRAVE_API_KEY": "brave-key",
+            "DEEPSEEK_API_KEY": "ds-key",
+            "JINA_API_KEY": "jina-key",
+        }
+    )
     model = web_harness.fetch_deps.fetch_model
 
-    search = wiring.search_deps_for(environ, rng=seeded_rng())
+    search = wiring.search_deps_for(keys, rng=seeded_rng())
     fetch = wiring.fetch_deps_for(
-        environ,
+        keys,
         catalog=model.catalog,
-        keys=model.keys,
         overrides=model.overrides,
         now=model.now,
         rng=seeded_rng(),
@@ -214,7 +214,7 @@ def test_the_deps_take_the_provider_keys_from_the_launch_environment(
 
 
 def test_a_missing_or_blank_key_is_no_key() -> None:
-    deps = wiring.search_deps_for({"BRAVE_API_KEY": "  "}, rng=seeded_rng())
+    deps = wiring.search_deps_for(ProviderKeys({"BRAVE_API_KEY": "  "}), rng=seeded_rng())
     assert deps.brave.api_key is None
     assert deps.deepseek.api_key is None
 

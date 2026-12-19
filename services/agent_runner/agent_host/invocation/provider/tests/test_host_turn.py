@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from contextlib import nullcontext
 from dataclasses import replace
@@ -12,6 +13,10 @@ import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.host.env.processes import (
+    ProcessHomes,
+    external_cli_base_environment,
+)
 from base.lm.harness import RateLimitObserved
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeRecordFloor,
@@ -50,13 +55,20 @@ def config(tmp_path: Path) -> HostHarnessConfig:
         f"#!{sys.executable}\n{script.read_text(encoding='utf-8')}", encoding="utf-8"
     )
     stub.chmod(0o700)
+    host_home = root / "host-home"
+    meiva_home = root / "meiva-home"
+    base = external_cli_base_environment(
+        environ={"HOME": str(root), "PATH": os.environ.get("PATH", os.defpath)},
+        homes=ProcessHomes(root, host_home, meiva_home),
+        launch_facts={},
+    )
     return HostHarnessConfig(
         Harness.CLAUDE_CODE,
         workspace,
-        {"HOME": str(root)},
+        base,
         stub,
         home,
-        meiva_home=root / "meiva-home",
+        meiva_home=meiva_home,
     )
 
 
@@ -214,21 +226,31 @@ async def test_cancel_reaps_process_without_admitting_a_result(config: HostHarne
     assert not psutil.pid_exists(int(_launches(config)[0].split()[-1]))
 
 
-async def test_turn_only_passes_configured_authentication_keys(config: HostHarnessConfig) -> None:
-    matched = replace(
-        config,
-        environ={
-            **config.environ,
-            "HTTPS_PROXY": "https://fixture.invalid:8443",
-            "ANTHROPIC_API_KEY": "provided-fixture",
-            "ANTHROPIC_AUTH_TOKEN": "provided-fixture",
-            "CLAUDE_CODE_OAUTH_TOKEN": "provided-fixture",
-            "CLAUDE_CONFIG_DIR": str(config.workspace),
-            "CODEX_HOME": str(config.workspace),
-            "OPENAI_API_KEY": "provided-fixture",
-            "MEIVA_CLUSTER_SECRET": "provided-fixture",
-        },
+async def test_turn_passes_configured_proxy_and_no_ambient_credentials(
+    config: HostHarnessConfig,
+) -> None:
+    hostile = {
+        "HOME": "/attacker-home",
+        "PATH": os.environ.get("PATH", os.defpath),
+        "HTTPS_PROXY": "https://fixture.invalid:8443",
+        "ANTHROPIC_API_KEY": "provided-fixture",
+        "ANTHROPIC_AUTH_TOKEN": "provided-fixture",
+        "CLAUDE_CODE_OAUTH_TOKEN": "provided-fixture",
+        "CLAUDE_CONFIG_DIR": str(config.workspace),
+        "CODEX_HOME": str(config.workspace),
+        "OPENAI_API_KEY": "provided-fixture",
+        "MEIVA_CLUSTER_SECRET": "provided-fixture",
+    }
+    base = external_cli_base_environment(
+        environ=hostile,
+        homes=ProcessHomes(
+            config.provider_home.parent,
+            config.workspace.parent,
+            config.workspace.parent / "meiva",
+        ),
+        launch_facts={},
     )
+    matched = replace(config, environ=base, parent_environ=hostile)
     result = await _run(matched, "env", "check provider environment")
     assert result.status == "completed" and result.session_id is not None, result
     evidence = prove_host_turn(config.provider_home, config.workspace, result.session_id, "env")
@@ -288,12 +310,11 @@ async def test_the_sdk_under_a_launched_harness_resolves_the_host_home(
     config: HostHarnessConfig,
 ) -> None:
     # The provider's HOME holds a legacy `.meiva`; the SDK must still resolve the host's home.
-    host_home = config.workspace.parent / "host-home"
-    host_home.mkdir()
-    (Path(config.environ["HOME"]) / ".meiva").mkdir()
+    host_home = Path(config.environ["MEIVA_NODE_HOME"])
+    host_home.mkdir(exist_ok=True)
+    (Path(config.environ["HOME"]) / ".meiva").mkdir(exist_ok=True)
     ready = replace(
         config,
-        meiva_home=host_home,
         tools=HostToolLaunch(
             config.provider_home / "fixture.sock", Path(sys.executable), lambda _: nullcontext()
         ),

@@ -6,7 +6,6 @@ from datetime import datetime, tzinfo
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from base.host.env.registry import process_environment
 from base.lm.harness.antigravity import AgySession, AgyTransport, AntigravityConfig
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.session.acp.transport import StdioMcpToolScope
@@ -24,10 +23,6 @@ def cli_timezone(environ: Mapping[str, str]) -> tzinfo | None:
         except ZoneInfoNotFoundError:
             return None
     return datetime.now().astimezone().tzinfo
-
-
-def explicit_claude_environ(environ: Mapping[str, str]) -> dict[str, str]:
-    return {**dict.fromkeys(process_environment(), ""), **environ}
 
 
 def open_antigravity_session(

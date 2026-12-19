@@ -15,9 +15,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.processes import ProcessHomes, probe_environment
 from base.host.private_storage import write_private_bytes
 from base.lm.harness import RateLimitObserved
 from base.log import logger
@@ -30,7 +32,6 @@ _AGY_REFRESH_AGE = timedelta(minutes=5)
 _AGY_FAILURE_COOLDOWN = timedelta(seconds=60)
 ANTIGRAVITY_CLI_TIMEOUT_S = 15.0
 _CODEX_RPC_TIMEOUT_S = 10.0
-_DEFAULT_PROBE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _CLAUDE_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
     "five_hour": ("session", 300),
@@ -288,23 +289,18 @@ class LocalSubscriptionBalances:
             with self._codex_cache.lock:
                 self._codex_cache.refreshing = False
 
-    def _probe_path(self, executable: Path) -> str:
-        raw_path = self.environ.get("PATH") or _DEFAULT_PROBE_PATH
-        exe_dir = str(executable.parent)
-        parts = raw_path.split(os.pathsep)
-        return raw_path if exe_dir in parts else f"{exe_dir}{os.pathsep}{raw_path}"
+    def _probe_environment(self, harness: Harness, user_home: Path) -> dict[str, str]:
+        return probe_environment(
+            harness.value,
+            environ=self.environ,
+            homes=ProcessHomes(user_home, self.home, self.home),
+        )
 
     def _probe_antigravity_cli(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
         if self.antigravity is None:
             return ()
         executable, user_home = self.antigravity
-        env: dict[str, str] = {
-            "HOME": str(user_home),
-            "PATH": self._probe_path(executable),
-        }
-        for key in ("TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"):
-            if value := self.environ.get(key):
-                env[key] = value
+        env = self._probe_environment(Harness.ANTIGRAVITY, user_home)
         try:
             proc = subprocess.run(  # noqa: S603 - configured local Antigravity binary with fixed /usage argv
                 [str(executable), "-p", "/usage", "--output-format", "json", "--mode", "plan"],
@@ -345,9 +341,8 @@ class LocalSubscriptionBalances:
         executable, user_home = self.codex
         result = _query_codex_rate_limits(
             executable=executable,
-            user_home=user_home,
             timeout_s=_CODEX_RPC_TIMEOUT_S,
-            path_env=self._probe_path(executable),
+            env=self._probe_environment(Harness.CODEX, user_home),
         )
         if result is None:
             logger.warning("Codex balance probe failed or returned no rate limits")
@@ -471,16 +466,9 @@ def _read_rpc_json(
 def _query_codex_rate_limits(
     *,
     executable: Path,
-    user_home: Path,
     timeout_s: float,
-    path_env: str = _DEFAULT_PROBE_PATH,
+    env: Mapping[str, str],
 ) -> Mapping[str, object] | None:
-    env = {
-        "HOME": str(user_home),
-        "PATH": path_env,
-        "LANG": "C",
-        "LC_ALL": "C",
-    }
     proc: subprocess.Popen[bytes] | None = None
     try:
         proc = subprocess.Popen(  # noqa: S603 - configured local Codex binary with fixed app-server argv

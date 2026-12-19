@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
-from base.lm.harness.codex.auth import build_env
 from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError
 from base.lm.harness.codex.requests import INITIALIZED, initialize_request
@@ -51,7 +50,7 @@ async def probe_account_and_models(
     server = StdioAppServer(
         config.command(binary),
         cwd=config.cwd,
-        environ=build_env(environ),
+        environ=dict(environ),
         stderr=subprocess.PIPE,
     )
     models_page: JsonObject | None = None

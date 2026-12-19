@@ -19,7 +19,13 @@ from base.clock.system_zone import zone_name
 from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.write import verify_sqlite_version
 from base.host.credentials import HostCredentials, read_host_credentials
-from base.host.env.agent_env import WEB_CREDENTIAL_NAMES
+from base.host.env.agent_env import HOST_NAME_ENV
+from base.host.env.processes import (
+    ProcessHomes,
+    ProcessKind,
+    external_cli_base_environment,
+    process_environment,
+)
 from base.host.exit_codes import hard_exit
 from base.host.net.auth import new_session_id
 from base.host.system.process_supervisor import ProcessSupervisor
@@ -41,7 +47,6 @@ from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot, release_of
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ...lifecycle.stdio import rotate_stderr_file
 from ..external.meiva_harness import clean_stale_run_files
-from ..provider.host_turn import build_harness_environment
 from .capabilities.memory import embedding_locator
 from .capabilities.schedule_engine import ScheduleLaunch
 from .config import (
@@ -57,9 +62,6 @@ from .provider_settings import linked_file_policy
 from .serve.host_process import HostProcess, MeivaHarnessFallbacks
 from .serve.meiva_harness import MeivaHarnessConfig
 from .serve.process import serve_host
-
-_LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
-_SCHEDULE_ENV_KEYS = _LOCAL_ENV | WEB_CREDENTIAL_NAMES
 
 _log = logging.getLogger(__name__)
 
@@ -139,16 +141,6 @@ def run_to_exit_code(serving: Coroutine[object, object, None]) -> int:
     return code
 
 
-def build_schedule_environment(
-    environment: Mapping[str, str], *, home: Path, node: str
-) -> dict[str, str]:
-    schedule_environment = {
-        key: value for key, value in environment.items() if key in _SCHEDULE_ENV_KEYS
-    }
-    schedule_environment.update(HOME=str(home), MEIVA_HOME=str(home), MEIVA_MACHINE_NAME=node)
-    return schedule_environment
-
-
 def _browser_listener(
     args: _HostArguments,
     *,
@@ -203,9 +195,9 @@ def _reap_stale_deploys(
 def _meiva_harness_configs(
     config: HostConfig,
     home: Path,
-    schedule_environment: Mapping[str, str],
+    user_home: Path,
+    environment: Mapping[str, str],
     credentials: HostCredentials,
-    timezone: str,
 ) -> Mapping[UUID, MeivaHarnessConfig]:
     if not any(entry.activate and entry.meiva_harness is not None for entry in config.agents):
         return {}
@@ -214,12 +206,12 @@ def _meiva_harness_configs(
     return meiva_harness_configs(
         config,
         home=home,
+        user_home=user_home,
         executable=sys.executable,
-        environ=schedule_environment,
+        environment=environment,
         rng=random.SystemRandom(),
         credentials=credentials,
         credentials_uid=os.geteuid(),
-        timezone=timezone,
         darwin=sys.platform == "darwin",
     )
 
@@ -229,8 +221,8 @@ def _build_meiva_fallback(
     *,
     config: HostConfig,
     home: Path,
-    schedule_environment: Mapping[str, str],
-    timezone: str,
+    user_home: Path,
+    environment: Mapping[str, str],
     credentials: HostCredentials,
 ) -> MeivaHarnessConfig | None:
     from .serve.meiva_harness import meiva_harness_configs
@@ -238,12 +230,12 @@ def _build_meiva_fallback(
     built = meiva_harness_configs(
         config.model_copy(update={"agents": [entry]}),
         home=home,
+        user_home=user_home,
         executable=sys.executable,
-        environ=schedule_environment,
+        environment=environment,
         rng=random.SystemRandom(),
         credentials=credentials,
         credentials_uid=os.geteuid(),
-        timezone=timezone,
         darwin=sys.platform == "darwin",
     ).get(entry.agent)
     return None if built is None or built.model_unavailable_reason is not None else built
@@ -353,14 +345,35 @@ def main() -> None:
                 else config.web_upstream_port
             ),
         )
-        environment = build_harness_environment(user_home, launch_environ, credentials)
-        schedule_environment = build_schedule_environment(environment, home=home, node=config.node)
+        timezone_name = zone_name(system_timezone)
+        homes = ProcessHomes(user_home, home, home)
+        external_environment = external_cli_base_environment(
+            environ=launch_environ,
+            homes=homes,
+            launch_facts={},
+        )
+        meiva_harness_environment = process_environment(
+            ProcessKind.MEIVA_HARNESS,
+            environ=launch_environ,
+            homes=homes,
+            launch_facts={HOST_NAME_ENV: config.node, "TZ": timezone_name},
+        )
+        schedule_environment = process_environment(
+            ProcessKind.SCHEDULE,
+            environ=launch_environ,
+            homes=homes,
+            launch_facts={
+                HOST_NAME_ENV: config.node,
+                "TZ": timezone_name,
+                "PYTHONPATH": str(image.source_root),
+            },
+        )
         meiva_harness = _meiva_harness_configs(
             config,
             home,
-            schedule_environment,
+            user_home,
+            meiva_harness_environment,
             credentials,
-            zone_name(system_timezone),
         )
         os.environ.clear()
         os.environ.update(schedule_environment)
@@ -368,7 +381,7 @@ def main() -> None:
             config,
             image,
             token_digest,
-            environment,
+            external_environment,
             sys.platform == "darwin",
             clock,
             ScheduleLaunch(Path(sys.executable), schedule_environment, image.source_root),
@@ -381,6 +394,7 @@ def main() -> None:
             ),
             browser=browser,
             user_home=user_home,
+            parent_environ=schedule_environment,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
             credentials=credentials,
@@ -390,8 +404,8 @@ def main() -> None:
                     _build_meiva_fallback,
                     config=config,
                     home=home,
-                    schedule_environment=schedule_environment,
-                    timezone=zone_name(system_timezone),
+                    user_home=user_home,
+                    environment=meiva_harness_environment,
                     credentials=credentials,
                 )
             ),

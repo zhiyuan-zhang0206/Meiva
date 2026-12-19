@@ -13,6 +13,7 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.harness_binaries import resolve_harness_binary
+from base.host.env.processes import ProcessKind, with_launch_facts
 from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
@@ -133,8 +134,15 @@ class AgyTransport:
             self._environ.get("ANTIGRAVITY_SERVER_CSRF_TOKEN", "").strip()
             or hashlib.sha256(str(config.cwd).encode("utf-8")).hexdigest()[:32]
         )
-        self._environ["ANTIGRAVITY_SERVER_CSRF_TOKEN"] = self._csrf_token
-        self._environ[self._process_marker[0]] = self._process_marker[1]
+        self._environ = with_launch_facts(
+            ProcessKind.EXTERNAL_CLI,
+            self._environ,
+            {
+                "ANTIGRAVITY_SERVER_CSRF_TOKEN": self._csrf_token,
+                self._process_marker[0]: self._process_marker[1],
+            },
+            harness="antigravity",
+        )
         self.acp = AcpTransport(
             cwd=config.cwd,
             environ=self._environ,

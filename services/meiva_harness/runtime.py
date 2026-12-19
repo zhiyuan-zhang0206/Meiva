@@ -39,11 +39,6 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.db.sqlite.write import read_transaction, write_transaction
-from base.host.credentials import HostCredentials
-from base.host.env.agent_env import (
-    HOST_SDK_SOCKET_ENV,
-    WEB_CREDENTIAL_NAMES,
-)
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -133,17 +128,9 @@ def build_slices(settings: Mapping[str, object]) -> AgentSlices:
     return AgentSlices.resolve(dict(settings), default_reader=missing)
 
 
-def harness_environment(spec: HarnessLaunchSpec, credentials: HostCredentials) -> dict[str, str]:
-    """The non-secret launch environment plus the allowlisted credentials read from the file."""
-    environment = dict(spec.environment)
-    delivered = credentials.delivered()
-    for name in sorted(WEB_CREDENTIAL_NAMES):
-        value = delivered.get(name)
-        if value is not None:
-            environment[name] = value
-    if spec.host_sdk_socket is not None:
-        environment[HOST_SDK_SOCKET_ENV] = str(spec.host_sdk_socket)
-    return environment
+def harness_environment(spec: HarnessLaunchSpec) -> dict[str, str]:
+    """The closed launch environment from the process table; credentials never ride it."""
+    return dict(spec.environment)
 
 
 _BORN_FIELD_NAMES = tuple(BornAncestor.model_fields)
@@ -190,7 +177,6 @@ class HarnessRuntime:
         slices: AgentSlices,
         llm: BaseChatModel,
         provider_keys: ProviderKeys,
-        credentials: HostCredentials,
         rng: random.Random,
         first: InputFrame,
         claim_provider: Callable[[], list[DeliveredInput]],
@@ -203,7 +189,6 @@ class HarnessRuntime:
         self._slices = slices
         self._llm = llm
         self._provider_keys = provider_keys
-        self._credentials = credentials
         self._rng = rng
         self._first = first
         self._claim_provider = claim_provider
@@ -275,7 +260,7 @@ class HarnessRuntime:
         return tuple(self._questions_provider())
 
     def _environment(self) -> dict[str, str]:
-        return harness_environment(self._spec, self._credentials)
+        return harness_environment(self._spec)
 
     def _no_progress_timeout(self) -> float:
         value: object = self._spec.settings.get(
@@ -347,6 +332,9 @@ class HarnessRuntime:
             current_interpreter_source_root(str(spec.executable)),
             (),
             spec.node,
+            spec.user_home,
+            spec.meiva_home,
+            spec.meiva_home,
             host_sdk=attachment,
         )
 

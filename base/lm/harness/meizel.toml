@@ -25,4 +25,4 @@ exports = ["antigravity", "base_session.py", "claude", "codex", "delivery", "eve
 "protocol.py" = { mode = "off", why = "the session protocol declares the async operations every adapter implements; it holds no implementation or state" }
 
 [roots]
-"wiring.py" = { kinds = ["clock", "environ", "pid", "random"], why = "a Claude session's child environment is every key of the live environment blanked and then the explicit slice on top, which needs the live key list the way base/host/git/gitenv.py does for a git child; it also reads the zone the Claude CLI child will read a cron expression in (its TZ, else the host process's local zone); each Antigravity CLI generation is launched with the owning user ID and a fresh environment marker for descendant cleanup" }
+"wiring.py" = { kinds = ["clock", "pid", "random"], why = "it reads the zone the Claude CLI child will read a cron expression in (its TZ, else the host process's local zone); each Antigravity CLI generation is launched with the owning user ID and a fresh environment marker for descendant cleanup" }

@@ -1,7 +1,7 @@
 exports = ["node.py", "output.py", "process.py", "tests"]
 
 [uses]
-"_child_boundary.py" = ["_child_environment.py", "_result.py"]
+"_child_boundary.py" = ["_result.py"]
 "_dispatch.py" = ["_result.py"]
 "_guard.py" = ["_result.py"]
 "_stream.py" = ["_result.py"]

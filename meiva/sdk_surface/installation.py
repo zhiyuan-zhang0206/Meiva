@@ -25,6 +25,7 @@ from base.agents.sdk import (
 )
 from base.api_contracts.caller_identity import CallerIdentity
 from base.clock import Clock
+from base.host.env.credential_contract import CredentialSource
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 
@@ -118,6 +119,7 @@ type Reversal = WrapAdded | ProviderAdded | SDKDisabled | MeteringAdded
 class InstallOptions(TypedDict, total=False):
     catalog: ModelCatalog | None
     provider_keys: ProviderKeys | None
+    credentials: CredentialSource | None
     authority: object | None
     clock: Clock | None
     external_caller: CallerIdentity | None
@@ -142,6 +144,7 @@ class Installation:
     disable_batches: tuple[tuple[str, ...], ...] = ((),)
     catalog: ModelCatalog | None = None
     provider_keys: ProviderKeys | None = None
+    credentials: CredentialSource | None = None
     authority: object | None = None
     clock: Clock | None = None
     external_caller: CallerIdentity | None = None
@@ -155,6 +158,7 @@ class Installation:
         sampling: SamplingPolicyOwner,
         catalog: ModelCatalog | None = None,
         provider_keys: ProviderKeys | None = None,
+        credentials: CredentialSource | None = None,
         authority: object | None = None,
     ) -> Installation:
         return cls(
@@ -166,6 +170,7 @@ class Installation:
             sampling=sampling,
             catalog=catalog,
             provider_keys=provider_keys,
+            credentials=credentials,
             authority=authority,
         )
 
@@ -186,9 +191,11 @@ class Installation:
     # meiva:note
     # Return the provider keys this installation's root read or refuse a keyless one.
     def require_provider_keys(self) -> ProviderKeys:
-        if self.provider_keys is None:
-            raise RuntimeError("the SDK installation carries no ProviderKeys")
-        return self.provider_keys
+        if self.provider_keys is not None:
+            return self.provider_keys
+        if self.credentials is not None:
+            return ProviderKeys(self.credentials.load().delivered())
+        raise RuntimeError("the SDK installation carries no ProviderKeys")
 
 
 # The installation is recorded on the `meiva` module object itself — the one process-wide thing it

@@ -484,7 +484,8 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     assert any("status 1: auth expired" in entry for entry in messages)
     captured = env_dump.read_text(encoding="utf-8").split("|")
     assert captured[0] == str(agy_home)
-    assert str(bin_dir) in captured[1] and "/usr/bin:/bin" in captured[1]
+    assert "/usr/bin:/bin" in captured[1]
+    assert str(agy_home / ".local" / "bin") in captured[1]
     assert captured[2] == custom_tmp
     assert captured[3] == "en_US.UTF-8"
 
@@ -605,6 +606,7 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
         request.home,
         unpinned_node.agents[0],
         {"HOME": str(user_home)},
+        parent_environ={"HOME": str(user_home)},
         user_home=user_home,
         clock=lambda: now,
     )

@@ -23,10 +23,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     RosterCache,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
-    build_arg_parser,
-    build_schedule_environment,
-)
+from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
@@ -103,155 +100,79 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
     assert not (home / str(candidates[-1])).exists()
 
 
-def test_build_schedule_environment_injects_node_machine_name(tmp_path: Path) -> None:
+def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: Path) -> None:
+    from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
+
     home = tmp_path / "node-home"
-    env = build_schedule_environment(
-        {
+    user = tmp_path / "user"
+    env = process_environment(
+        ProcessKind.SCHEDULE,
+        environ={
             "PATH": "/usr/bin",
             "LANG": "en_US.UTF-8",
+            "HTTPS_PROXY": "http://proxy.invalid:8443",
             "BRAVE_API_KEY": "brave-fixture",
             "JINA_API_KEY": "jina-fixture",
             "DEEPSEEK_API_KEY": "deepseek-fixture",
+            "ANTHROPIC_API_KEY": "model-fixture",
             "MEIVA_MACHINE_NAME": "stale-host",
             "SECRET_TOKEN": "must-be-dropped",
         },
-        home=home,
-        node="codex-user",
+        homes=ProcessHomes(user, home, home),
+        launch_facts={
+            "MEIVA_MACHINE_NAME": "codex-user",
+            "TZ": "UTC",
+            "PYTHONPATH": str(tmp_path / "src"),
+        },
+    )
+    assert env["PATH"] == "/usr/bin"
+    assert env["LANG"] == "en_US.UTF-8"
+    assert env["HTTPS_PROXY"] == "http://proxy.invalid:8443"
+    assert env["HOME"] == str(user)
+    assert env["MEIVA_NODE_HOME"] == str(home)
+    assert env["MEIVA_HOME"] == str(home)
+    assert env["MEIVA_MACHINE_NAME"] == "codex-user"
+    assert env["PYTHONPATH"] == str(tmp_path / "src")
+    for name in (
+        "BRAVE_API_KEY",
+        "JINA_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "SECRET_TOKEN",
+    ):
+        assert name not in env
+
+
+def test_meiva_harness_environment_is_closed_and_carries_proxy_and_homes(
+    tmp_path: Path,
+) -> None:
+    from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
+
+    home = tmp_path / "host-home"
+    user = tmp_path / "user"
+    launch = {
+        "PATH": "/usr/bin:/bin",
+        "LANG": "en_US.UTF-8",
+        "USER": "user",
+        "HTTPS_PROXY": "https://proxy.example:8443",
+        "BRAVE_API_KEY": "brave-fixture",
+        "ANTHROPIC_API_KEY": "ambient-model-key",
+        "MEIVA_CLUSTER_SECRET": "retired-secret",
+    }
+    env = process_environment(
+        ProcessKind.MEIVA_HARNESS,
+        environ=launch,
+        homes=ProcessHomes(user, home, tmp_path / "meiva-home"),
+        launch_facts={"MEIVA_MACHINE_NAME": "mini", "TZ": "UTC"},
     )
     assert env == {
-        "PATH": "/usr/bin",
-        "LANG": "en_US.UTF-8",
-        "BRAVE_API_KEY": "brave-fixture",
-        "JINA_API_KEY": "jina-fixture",
-        "DEEPSEEK_API_KEY": "deepseek-fixture",
-        "HOME": str(home),
-        "MEIVA_HOME": str(home),
-        "MEIVA_MACHINE_NAME": "codex-user",
-    }
-
-
-def test_build_harness_environment_carries_web_keys_and_no_cli_credential(
-    tmp_path: Path,
-) -> None:
-    from base.host.credentials import HostCredentials
-    from services.agent_runner.agent_host.invocation.provider.host_turn import (
-        build_harness_environment,
-    )
-
-    launch = {
-        "PATH": "/usr/bin",
-        "CLAUDE_CODE_OAUTH_TOKEN": "ambient-token",
-        "OPENAI_API_KEY": "ambient-key",
-        "HTTPS_PROXY": "https://proxy.example:8443",
-    }
-    environment = build_harness_environment(
-        tmp_path / "user",
-        launch,
-        HostCredentials(
-            {
-                "CLAUDE_CODE_OAUTH_TOKEN": "file-token",
-                "OPENAI_API_KEY": "file-key",
-                "BRAVE_API_KEY": "brave-fixture",
-            }
-        ),
-    )
-    assert environment == {
-        "PATH": "/usr/bin",
-        "HTTPS_PROXY": "https://proxy.example:8443",
-        "HOME": str(tmp_path / "user"),
-        "BRAVE_API_KEY": "brave-fixture",
-    }
-    without_credentials = build_harness_environment(
-        tmp_path / "user",
-        launch,
-        HostCredentials({"OPENAI_API_KEY": "file-key"}),
-    )
-    assert "CLAUDE_CODE_OAUTH_TOKEN" not in without_credentials
-    assert "OPENAI_API_KEY" not in without_credentials
-
-
-def test_build_harness_environment_delivers_web_keys_only_from_host_credentials(
-    tmp_path: Path,
-) -> None:
-    from base.host.credentials import HostCredentials
-    from services.agent_runner.agent_host.invocation.provider.host_turn import (
-        build_harness_environment,
-    )
-
-    launch = {
-        "PATH": "/usr/bin",
-        "BRAVE_API_KEY": "ambient-brave",
-        "JINA_API_KEY": "ambient-jina",
-        "DEEPSEEK_API_KEY": "ambient-deepseek",
-        "OPENAI_API_KEY": "ambient-model-key",
-    }
-    credentials = HostCredentials(
-        {
-            "BRAVE_API_KEY": "brave-fixture",
-            "JINA_API_KEY": "jina-fixture",
-            "DEEPSEEK_API_KEY": "deepseek-fixture",
-            "OPENAI_API_KEY": "model-fixture",
-        }
-    )
-    environment = build_harness_environment(tmp_path / "user", launch, credentials)
-    assert {
-        key: environment[key] for key in ("BRAVE_API_KEY", "JINA_API_KEY", "DEEPSEEK_API_KEY")
-    } == {
-        "BRAVE_API_KEY": "brave-fixture",
-        "JINA_API_KEY": "jina-fixture",
-        "DEEPSEEK_API_KEY": "deepseek-fixture",
-    }
-    assert "OPENAI_API_KEY" not in environment
-    without_keys = build_harness_environment(tmp_path / "user", launch, HostCredentials({}))
-    assert not any(
-        key in without_keys for key in ("BRAVE_API_KEY", "JINA_API_KEY", "DEEPSEEK_API_KEY")
-    )
-
-
-def test_the_harness_launch_environment_drops_ambient_and_web_credentials(
-    tmp_path: Path,
-) -> None:
-    import os
-
-    from base.host.credentials import read_host_credentials
-    from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
-        meiva_harness_child_environment,
-    )
-    from services.agent_runner.agent_host.invocation.provider.host_turn import (
-        build_harness_environment,
-    )
-
-    home = tmp_path.resolve() / "home"
-    home.mkdir()
-    credentials_file = home / "credentials"
-    _ = credentials_file.write_text(
-        "BRAVE_API_KEY=brave-fixture\n"
-        "JINA_API_KEY=jina-fixture\n"
-        "DEEPSEEK_API_KEY=deepseek-fixture\n",
-        encoding="utf-8",
-    )
-    credentials_file.chmod(0o600)
-    credentials = read_host_credentials(home, Path("credentials"), uid=os.geteuid())
-    launch = {
         "PATH": "/usr/bin:/bin",
         "LANG": "en_US.UTF-8",
-        "BRAVE_API_KEY": "ambient-brave",
-        "JINA_API_KEY": "ambient-jina",
-        "DEEPSEEK_API_KEY": "ambient-deepseek",
-        "ANTHROPIC_API_KEY": "ambient-model-key",
-    }
-    cli_env = build_harness_environment(tmp_path / "user", launch, credentials)
-    harness_env = meiva_harness_child_environment(
-        build_schedule_environment(cli_env, home=home, node="mini"),
-        node="mini",
-        timezone="UTC",
-    )
-    assert cli_env["BRAVE_API_KEY"] == "brave-fixture"
-    assert harness_env == {
-        "PATH": "/usr/bin:/bin",
-        "LANG": "en_US.UTF-8",
-        "HOME": str(home),
-        "MEIVA_HOME": str(home),
+        "USER": "user",
+        "HTTPS_PROXY": "https://proxy.example:8443",
+        "HOME": str(user),
+        "MEIVA_NODE_HOME": str(home),
+        "MEIVA_HOME": str(tmp_path / "meiva-home"),
         "MEIVA_MACHINE_NAME": "mini",
         "TZ": "UTC",
     }
@@ -287,18 +208,23 @@ def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
 
 def test_meiva_harness_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
     from base.clock.system_zone import zone_name as child_timezone_name
-    from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harness import (
-        meiva_harness_child_environment,
-    )
+    from base.host.env.processes import ProcessHomes, ProcessKind, process_environment
 
-    env = meiva_harness_child_environment(
-        {"PATH": "/usr/bin"}, node="laptop-air", timezone=child_timezone_name("Asia/Shanghai")
+    env = process_environment(
+        ProcessKind.MEIVA_HARNESS,
+        environ={"PATH": "/usr/bin"},
+        homes=ProcessHomes(
+            Path("/Users/fixture"),
+            Path("/Users/fixture/.meiva/host"),
+            Path("/Users/fixture/.meiva"),
+        ),
+        launch_facts={
+            "MEIVA_MACHINE_NAME": "laptop-air",
+            "TZ": child_timezone_name("Asia/Shanghai"),
+        },
     )
-    assert env == {
-        "PATH": "/usr/bin",
-        "MEIVA_MACHINE_NAME": "laptop-air",
-        "TZ": "Asia/Shanghai",
-    }
+    assert env["MEIVA_MACHINE_NAME"] == "laptop-air"
+    assert env["TZ"] == "Asia/Shanghai"
     assert child_timezone_name(timezone(timedelta(hours=8))) == "UTC"
 
 

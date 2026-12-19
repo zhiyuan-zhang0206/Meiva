@@ -11,7 +11,6 @@ from base.agents.birth.harness_cli_login import (
     HARNESS_BINARIES,
     CliRunner,
     LoginEvidence,
-    cli_environment,
     cli_login,
 )
 from base.agents.birth.harness_model_probe import ModelProber, probe_cli_models
@@ -28,6 +27,9 @@ from base.host.env.harness_binaries import (
     locate_harness_binary,
     resolve_user_home,
 )
+from base.host.env.processes import ProcessHomes, probe_environment
+from base.paths.home import home_from_env
+from base.paths.host_home import host_home
 
 
 class HarnessProbe(NamedTuple):
@@ -60,52 +62,9 @@ if _UNPROBED:
     )
 
 
-# meiva:note
-# The variables a harness CLI reads its own credential from. The probe runs the CLI under
-# `child_env`, which blanks every credential — so a CLI that answers "no login" while one of these
-# is set in this process has answered a different question from the one the launch faces. Reading
-# that answer as "signed out" is a claim the probe cannot support; it reports `unknown` instead
-# (#6150: a claude_code agent ran a real turn with a key this probe had already declared absent).
-# Each CLI is judged only by the variables it reads: a Claude key says nothing about a codex login.
-_CREDENTIAL_ENV_NAMES: dict[Harness, tuple[str, ...]] = {
-    Harness.CLAUDE_CODE: ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"),
-    Harness.CODEX: ("OPENAI_API_KEY",),
-    Harness.ANTIGRAVITY: (),
-}
-
-
-# meiva:note
-# Which answer decides the row. A CLI that says "no login" while this process holds a credential the
-# probe stripped has described the probe's environment, not the launcher's: `unknown` is the honest
-# answer, `available` would be a claim nobody verified, and `unavailable` is what the row used to
-# say. Otherwise the CLI's own answer is the only login truth; Meiva never reads its stored files.
-def _login_evidence(
-    cli_evidence: LoginEvidence,
-    withheld: Sequence[str],
-) -> LoginEvidence:
-    if cli_evidence.signed_in is False and withheld:
-        names = ", ".join(withheld)
-        return LoginEvidence(
-            signed_in=None,
-            detail=f"{names} is set in this process but the CLI probe does not see it, and "
-            f"{cli_evidence.detail}",
-        )
-    return cli_evidence
-
-
-def _withheld_credentials(
-    harness: Harness, environ: Mapping[str, str], probe_environment: Mapping[str, str]
-) -> tuple[str, ...]:
-    return tuple(
-        name
-        for name in _CREDENTIAL_ENV_NAMES[harness]
-        if environ.get(name) and not probe_environment.get(name)
-    )
-
-
-def _resolved_probe_home(home: Path | None, environ: Mapping[str, str]) -> Path:
-    if home is not None:
-        return home
+def _resolved_user_home(user_home: Path | None, environ: Mapping[str, str]) -> Path:
+    if user_home is not None:
+        return user_home
     env_home = environ.get("HOME")
     if env_home:
         return Path(env_home)
@@ -116,7 +75,7 @@ def _probe_catalog_and_account(
     harness: Harness,
     path: str,
     *,
-    home: Path,
+    user_home: Path,
     env: Mapping[str, str],
     cli_evidence: LoginEvidence,
     model_prober: ModelProber,
@@ -130,7 +89,7 @@ def _probe_catalog_and_account(
     return model_prober(
         harness,
         path,
-        home=home,
+        user_home=user_home,
         environment=env,
         agy_stdout=cli_evidence.cli_stdout,
     )
@@ -176,7 +135,7 @@ def _signed_in_probe_row(
 
 def _probe_external(
     harness: Harness,
-    home: Path,
+    user_home: Path,
     path_env: str | None,
     bin_dirs: Sequence[str],
     *,
@@ -186,7 +145,9 @@ def _probe_external(
     model_prober: ModelProber = probe_cli_models,
 ) -> HarnessProbe:
     binary = HARNESS_BINARIES[harness]
-    path, on_path = locate_harness_binary(binary, home=home, path_env=path_env, bin_dirs=bin_dirs)
+    path, on_path = locate_harness_binary(
+        binary, home=user_home, path_env=path_env, bin_dirs=bin_dirs
+    )
     if path is None:
         searched = ", ".join(
             entry if Path(entry).is_absolute() else f"~/{entry}" for entry in bin_dirs
@@ -195,15 +156,21 @@ def _probe_external(
             harness, "unavailable", f"the {binary} command was not found on PATH or in {searched}"
         )
     installed = f"installed at {path}" if on_path else f"installed at {path} (not on PATH)"
-    env = cli_environment(environ, home=home, path_env=path_env)
-    withheld = _withheld_credentials(harness, environ, env)
+    env = probe_environment(
+        harness.value,
+        environ=environ,
+        homes=ProcessHomes(
+            user_home,
+            host_home(environ, user_home=user_home),
+            home_from_env(environ, user_home=user_home),
+        ),
+    )
     cli_evidence = cli_login(harness, path, runner=cli_runner, environment=env, now=now)
-    evidence = _login_evidence(cli_evidence, withheld)
-    if evidence.signed_in is True:
+    if cli_evidence.signed_in is True:
         probed = _probe_catalog_and_account(
             harness,
             path,
-            home=home,
+            user_home=user_home,
             env=env,
             cli_evidence=cli_evidence,
             model_prober=model_prober,
@@ -214,21 +181,21 @@ def _probe_external(
             path,
             on_path=on_path,
             installed=installed,
-            evidence=evidence,
+            evidence=cli_evidence,
             probed=probed,
         )
-    if evidence.signed_in is False:
+    if cli_evidence.signed_in is False:
         return HarnessProbe(
             harness,
             "unavailable",
-            f"{installed}; not signed in: {evidence.detail}. Run {binary} once and sign in",
+            f"{installed}; not signed in: {cli_evidence.detail}. Run {binary} once and sign in",
             path,
             on_path,
         )
     return HarnessProbe(
         harness,
         "unknown",
-        f"{installed}; login state unknown: {evidence.detail}. "
+        f"{installed}; login state unknown: {cli_evidence.detail}. "
         f"Run {binary} once in a terminal to confirm it is signed in",
         path,
         on_path,
@@ -241,7 +208,7 @@ def _probe_external(
 # rather than being guessed either way.
 # meiva:link base/agents/docs/harness/harness.md
 def probe_local_harnesses(
-    home: Path | None = None,
+    user_home: Path | None = None,
     path_env: str | None = None,
     bin_dirs: Sequence[str] | None = None,
     *,
@@ -250,7 +217,7 @@ def probe_local_harnesses(
     cli_runner: CliRunner = subprocess.run,
     model_prober: ModelProber = probe_cli_models,
 ) -> list[HarnessProbe]:
-    resolved_home = _resolved_probe_home(home, environ)
+    resolved_home = _resolved_user_home(user_home, environ)
     resolved_path_env = environ.get("PATH") if path_env is None else path_env
     resolved_bin_dirs = HARNESS_BIN_DIRS if bin_dirs is None else bin_dirs
     external = list(_EXTERNAL_HARNESSES)

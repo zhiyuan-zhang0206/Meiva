@@ -11,6 +11,7 @@ from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.clock.tests.seeded_rng import seeded_rng
+from base.lm.catalog.provider_keys import ProviderKeys
 from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import NO_SURFACE, installed
 from meiva.web import wiring
@@ -18,15 +19,17 @@ from meiva.web import wiring
 
 @pytest.fixture
 def non_model_installation() -> Iterator[None]:
-    """Install the real SDK with no model catalog in a context whose launch environment carries a
-    search key, restored after the test."""
+    """Install the real SDK with no model catalog but explicit provider keys, restored after the
+    test."""
     sampling = fixed_sampling_owner()
     previous = getattr(meiva, "context", None)
     clients = ClientSet()
-    process_context.bind_context(
-        replace(previous or MeivaContext(), clients=clients, environ={"BRAVE_API_KEY": "owner-key"})
+    process_context.bind_context(replace(previous or MeivaContext(), clients=clients))
+    install.install(
+        NO_SURFACE,
+        sampling=sampling,
+        provider_keys=ProviderKeys({"BRAVE_API_KEY": "owner-key"}),
     )
-    install.install(NO_SURFACE, sampling=sampling)
     try:
         yield
     finally:
@@ -49,7 +52,7 @@ def test_fetch_reports_a_missing_model_configuration() -> None:
 
 # meiva:note
 # Search needs no model: its deps build with no catalog installed, and take the provider key from
-# the bound context's launch environment.
+# the single credentials-backed ProviderKeys value.
 @pytest.mark.usefixtures("non_model_installation")
 def test_search_reads_no_model_configuration() -> None:
     deps = wiring.search_deps(rng=seeded_rng())

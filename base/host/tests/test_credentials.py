@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -266,3 +267,88 @@ def test_empty_file_is_no_credentials(tmp_path: Path) -> None:
     path = _file(tmp_path, text="# only a comment\n\n")
 
     assert read_credentials_file(path, uid=_UID) == HostCredentials({})
+
+
+def test_the_node_credential_source_reads_host_json_lazily(tmp_path: Path) -> None:
+    from base.host.credentials import CredentialSource
+
+    user_home = tmp_path / "user"
+    host_home = tmp_path / "host"
+    host_home.mkdir(parents=True)
+    credentials = _file(host_home, text=f"OPENAI_API_KEY={_SECRET}\n")
+    assert credentials.name == "credentials"
+    _ = (host_home / "host.json").write_text(
+        json.dumps({"credentials_file": "credentials"}), encoding="utf-8"
+    )
+    source = CredentialSource.from_environment(
+        environ={"MEIVA_NODE_HOME": str(host_home)}, user_home=user_home, uid=_UID
+    )
+    assert source.load().get("OPENAI_API_KEY") == _SECRET
+
+
+def test_the_node_credential_source_is_lazy_until_a_consumer_loads_it(tmp_path: Path) -> None:
+    from base.host.credentials import CredentialSource
+
+    host_home = tmp_path / "host"
+    host_home.mkdir()
+    _ = (host_home / "host.json").write_text(
+        json.dumps({"credentials_file": "credentials"}), encoding="utf-8"
+    )
+    source = CredentialSource.from_environment(
+        environ={"MEIVA_NODE_HOME": str(host_home)}, user_home=tmp_path, uid=_UID
+    )
+    # Constructing the source reads nothing: the missing named file fails only at first use.
+    with pytest.raises(ValueError, match="does not exist"):
+        _ = source.load()
+
+
+def test_a_missing_host_json_fails_at_the_first_credential_consumer(tmp_path: Path) -> None:
+    from base.host.credentials import CredentialSource
+
+    source = CredentialSource.from_environment(
+        environ={"MEIVA_NODE_HOME": str(tmp_path / "empty-host")},
+        user_home=tmp_path,
+        uid=_UID,
+    )
+    with pytest.raises(ValueError, match=r"no host\.json in host home"):
+        _ = source.load()
+
+
+def test_host_json_without_credentials_file_means_no_credentials(tmp_path: Path) -> None:
+    from base.host.credentials import CredentialSource
+
+    host_home = tmp_path / "host"
+    host_home.mkdir()
+    _ = (host_home / "host.json").write_text(json.dumps({"node": "mini"}), encoding="utf-8")
+    source = CredentialSource.from_environment(
+        environ={"MEIVA_NODE_HOME": str(host_home)}, user_home=tmp_path, uid=_UID
+    )
+    assert source.load() == NO_CREDENTIALS
+
+
+def test_an_invalid_host_json_or_named_file_fails_at_load(tmp_path: Path) -> None:
+    from base.host.credentials import CredentialSource
+
+    host_home = tmp_path / "host"
+    host_home.mkdir()
+    _ = (host_home / "host.json").write_text("not json", encoding="utf-8")
+    source = CredentialSource.from_environment(
+        environ={"MEIVA_NODE_HOME": str(host_home)}, user_home=tmp_path, uid=_UID
+    )
+    with pytest.raises(ValueError, match="not valid UTF-8 JSON"):
+        _ = source.load()
+
+    _ = (host_home / "host.json").write_text(
+        json.dumps({"credentials_file": "credentials"}), encoding="utf-8"
+    )
+    bad = _file(host_home, mode=0o644)
+    with pytest.raises(ValueError, match="mode 0600"):
+        _ = source.load()
+    assert bad.is_file()
+
+
+def test_a_fixed_credential_source_never_reads_a_host_home(tmp_path: Path) -> None:
+    from base.host.credentials import CredentialSource
+
+    source = CredentialSource.fixed(HostCredentials({"OPENAI_API_KEY": _SECRET}))
+    assert source.load().get("OPENAI_API_KEY") == _SECRET

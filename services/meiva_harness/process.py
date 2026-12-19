@@ -146,7 +146,7 @@ def _prepare_runtime(
     frames: _FrameOutput,
 ) -> HarnessRuntime | None:
     try:
-        credentials = read_spec_credentials(spec)
+        _ = read_spec_credentials(spec)
     except (OSError, ValueError) as error:
         frames.send(ErrorFrame(phase="before_accept", detail=f"host credentials: {error}"))
         return None
@@ -199,7 +199,6 @@ def _prepare_runtime(
         slices=slices,
         llm=bound.llm,
         provider_keys=bound.provider_keys,
-        credentials=credentials,
         rng=rng,
         first=frame,
         claim_provider=claim,

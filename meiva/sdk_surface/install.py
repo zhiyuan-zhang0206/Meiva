@@ -201,6 +201,7 @@ def install(
         undo=tuple(build.undo),
         catalog=options.get("catalog"),
         provider_keys=options.get("provider_keys"),
+        credentials=options.get("credentials"),
         authority=options.get("authority"),
         clock=options.get("clock"),
         external_caller=options.get("external_caller"),

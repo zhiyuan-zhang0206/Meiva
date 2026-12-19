@@ -1,7 +1,6 @@
 exports = ["fake_sdk.py"]
 
 [uses]
-"test_auth.py" = []
 "test_inbound.py" = []
 "test_options.py" = []
 "test_session.py" = ["fake_sdk.py"]

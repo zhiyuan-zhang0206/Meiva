@@ -59,6 +59,7 @@ def load_extensions(
         resolve_properties=options.get("resolve_properties", True),
         catalog=options.get("catalog"),
         provider_keys=options.get("provider_keys"),
+        credentials=options.get("credentials"),
         authority=options.get("authority"),
         sampling=carried.sampling,
         clock=carried.clock,

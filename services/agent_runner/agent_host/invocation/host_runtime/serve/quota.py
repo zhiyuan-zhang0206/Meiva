@@ -575,7 +575,14 @@ async def bind_quota_fallback(
         status.local_balances,
     )
     await asyncio.to_thread(accounts.load)
-    catalogue = FallbackCatalogue(config, process.user_home, process.environ, process.clock.now)
+    catalogue = FallbackCatalogue(
+        config,
+        process.user_home,
+        host_home=home,
+        meiva_home=home,
+        environ=process.environ,
+        clock=process.clock.now,
+    )
 
     async def available(agent: UUID, entry: QuotaFallbackEntry) -> bool:
         if harness_adapter_facts(entry.harness).kind is HarnessAdapterKind.EXTERNAL_CLI:

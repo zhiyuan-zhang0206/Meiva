@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,7 +22,6 @@ from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db.sqlite.write import read_transaction
-from base.host.credentials import read_credentials_file
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.runtime_incarnation import (
@@ -447,9 +445,7 @@ async def test_real_process_sdk_request_reaches_the_host_socket_from_the_harness
     assert seen[0].query == "sdk probe"
 
 
-def test_harness_environment_adds_web_credentials_and_sdk_socket_only(
-    tmp_path: Path,
-) -> None:
+def test_harness_environment_is_the_closed_spec_environment(tmp_path: Path) -> None:
     root = tmp_path.resolve() / "env"
     socket = root / "host-sdk.sock"
     spec = _real_spec(
@@ -462,12 +458,11 @@ def test_harness_environment_adds_web_credentials_and_sdk_socket_only(
         host_sdk_socket=socket,
     )
     assert spec.credentials_file is not None
-    credentials = read_credentials_file(spec.credentials_file, uid=os.geteuid())
-    environment = harness_environment(spec, credentials)
-    assert environment["BRAVE_API_KEY"] == "brave-secret"
-    assert environment["JINA_API_KEY"] == "jina-secret"
+    environment = harness_environment(spec)
+    assert environment == spec.environment
     assert environment["MEIVA_HOST_SDK_SOCKET"] == str(socket)
-    assert "ANTHROPIC_API_KEY" not in environment
+    for name in ("ANTHROPIC_API_KEY", "BRAVE_API_KEY", "JINA_API_KEY", "MEIVA_CLUSTER_SECRET"):
+        assert name not in environment
     dumped = dump_launch_spec(spec).decode()
     for secret in ("model-secret", "brave-secret", "jina-secret"):
         assert secret not in dumped

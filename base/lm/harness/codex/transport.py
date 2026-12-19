@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from base.host.env.harness_binaries import resolve_harness_binary
-from base.lm.harness.codex.auth import SECRET_ENV_NAMES
+from base.host.env.processes import agent_auth_env_names
 from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import (
     ClosedHandler,
@@ -335,7 +335,7 @@ class StdioAppServer:
             await process.stdin.drain()
 
     async def _drain_stderr(self, stream: asyncio.StreamReader, agent_id: int) -> None:
-        secrets = (self._environ.get(name, "") for name in SECRET_ENV_NAMES)
+        secrets = (self._environ.get(name, "") for name in agent_auth_env_names("codex"))
         with contextlib.suppress(OSError):
             async for line in stderr_lines(stream, secrets=secrets):
                 logger.info("codex stderr: {}", line, agent_id=agent_id, harness="codex")

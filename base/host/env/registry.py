@@ -18,23 +18,27 @@ from collections.abc import Mapping
 from functools import lru_cache
 
 from base.host.env.agent_env import (
-    HOST_PASSTHROUGH_KEYS as HOST_PASSTHROUGH_KEYS,
-)
-from base.host.env.agent_env import (
     HOST_SCOPE_ENV_KEYS,
 )
 from base.host.env.agent_env import (
     MEIVA_HOME_ENV as MEIVA_HOME_ENV,
 )
 from base.host.env.agent_env import (
-    NETWORK_PROXY_KEYS as NETWORK_PROXY_KEYS,
-)
-from base.host.env.agent_env import (
     SESSION_CREDENTIAL_KEYS as SESSION_CREDENTIAL_KEYS,
 )
-from base.host.env.agent_env import (
+from base.host.env.processes import (
+    NETWORK_PROXY_KEYS as NETWORK_PROXY_KEYS,
+)
+from base.host.env.processes import (
+    OS_PASSTHROUGH_KEYS,
+)
+from base.host.env.processes import (
     TEMP_DIR_KEYS as TEMP_DIR_KEYS,
 )
+
+# The session forward view carries HOME from the parent (a session inherits the account home) in
+# addition to the process owner's OS passthrough keys.
+HOST_PASSTHROUGH_KEYS = OS_PASSTHROUGH_KEYS | frozenset({"HOME"})
 
 # The Redis ACL runtime password is a file-only data-plane credential.
 REDIS_PASSWORD_ENV = "MEIVA_REDIS_PASSWORD"  # noqa: S105 — env key, not a credential

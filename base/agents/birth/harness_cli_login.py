@@ -5,7 +5,6 @@ import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 
 from base.agents.birth.harness_model_probe import (
     AGY_MODELS_TIMEOUTS,
@@ -17,7 +16,6 @@ from base.api_contracts.agent_contract import (
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.harness_binaries import harness_child_path
 
 
 @dataclass(frozen=True)
@@ -49,14 +47,6 @@ _LOGIN_TIMEOUTS: dict[Harness, ProbeTimeouts] = {
     Harness.ANTIGRAVITY: AGY_MODELS_TIMEOUTS,
 }
 
-_PROBE_AUTH_ENV_KEYS = (
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "XDG_CACHE_HOME",
-    "DBUS_SESSION_BUS_ADDRESS",
-)
-
 
 def iso_timestamp(value: object) -> datetime | None:
     if not isinstance(value, str):
@@ -66,22 +56,6 @@ def iso_timestamp(value: object) -> datetime | None:
     except ValueError:
         return None
     return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
-
-
-# meiva:link base/agents/docs/harness/availability.md
-def cli_environment(
-    environ: Mapping[str, str], *, home: Path, path_env: str | None
-) -> dict[str, str]:
-    from base.host.env.registry import child_env
-
-    environment = child_env(environ)
-    environment["HOME"] = str(home)
-    for key in _PROBE_AUTH_ENV_KEYS:
-        value = environ.get(key)
-        if value:
-            environment[key] = value
-    environment["PATH"] = harness_child_path(path_env=path_env, home=home)
-    return environment
 
 
 # meiva:link base/agents/docs/harness/availability.md
