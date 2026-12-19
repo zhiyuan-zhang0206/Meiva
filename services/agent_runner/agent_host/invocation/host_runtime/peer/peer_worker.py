@@ -153,11 +153,11 @@ def _deploy_peer_routes(
     peer: PeerWorker,
     home: Path,
     route_clock: Callable[[], datetime] | None,
-    deploy_context: tuple[NodeConfig, Path | None, Path, int, bool] | None,
+    deploy_context: tuple[NodeConfig, Path | None, Path, int] | None,
 ) -> tuple[StreamPeerRoute, ...]:
     if deploy_context is None or route_clock is None or peer.mint_nonce is None:
         return ()
-    node_cfg, cfg_path, u_home, u_uid, is_darwin = deploy_context
+    node_cfg, cfg_path, u_home, u_uid = deploy_context
     deploy_svc = PeerDeployService(
         host_home=home,
         config_path=resolve_host_config_path(home) if cfg_path is None else cfg_path,
@@ -165,7 +165,6 @@ def _deploy_peer_routes(
         local_node=node_cfg.node,
         port=node_cfg.port,
         uid=u_uid,
-        darwin=is_darwin,
         deploy_config=node_cfg.deploy,
         read_trust=peer.delivery.writes.read_membership_snapshot,
         clock=route_clock,
@@ -193,7 +192,7 @@ async def serve_peer_worker(
     workers: OperatorWorkersPeer | None = None,
     clock: Callable[[], datetime] | None = None,
     extra_routes: tuple[PeerRoute, ...] = (),
-    deploy_context: tuple[NodeConfig, Path | None, Path, int, bool] | None = None,
+    deploy_context: tuple[NodeConfig, Path | None, Path, int] | None = None,
 ) -> None:
     calls = peer.agent_calls
     handler = agent_message_peer_route(

@@ -35,12 +35,6 @@ write `io.meiva.bridge.antigravity.18.plist` in the local LaunchAgents
 directory. The unit uses the deployed Host entrypoint, automatic discovery,
 and the paired arguments above. The command writes the plist without loading it.
 
-For a manual rollback to a release before this pairing cutover, unload the bridge
-with `launchctl bootout "gui/$(id -u)/io.meiva.bridge.antigravity.18"` and restore
-its saved old plist with `cp "$SAVED_BRIDGE_PLIST" "$HOME/Library/LaunchAgents/io.meiva.bridge.antigravity.18.plist"`
-before rolling back the Host. If the job is still unloaded after the rollback,
-load it with `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/io.meiva.bridge.antigravity.18.plist"`.
-
 If a submitting slot stalls, the sender logs its path. When it is safe to
 resubmit the pending input, stop the bridge, remove `send-slot.json` from its
 configured `--state-dir`, and restart the bridge. The pending item keeps the

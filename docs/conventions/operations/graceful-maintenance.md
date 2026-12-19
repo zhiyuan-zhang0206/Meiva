@@ -8,30 +8,30 @@ deployer, `python -m scripts.host_ops.host_deploy` (flags in
 `fleet` rolls a release across the hosts named in the fleet deploy config. Merging a PR
 does not deploy it ([runbook](../runbook.md)).
 
-## Restart into a release, or back out of one
+## Restart into a release
 
 - `host stage --source <checkout>` stages a standalone Agent Host release and runs its
-  preflight. Use `fleet --targets <host>` to prepare and build a fleet release for one host.
+  preflight.
 - `host activate --release <id>` waits until the home has no running turn (up to
-  `--drain-timeout-s`, default 120 seconds; `--force` skips the wait), backs up the host's
-  configuration and state databases under `state/backups/<id>`, points `current` at the
+  `--drain-timeout-s`, default 120 seconds; `--force` skips the wait), points `current` at the
   release and restarts the agent host's launchd job. If the health probe does not pass within
-  `--health-timeout-s`, it restores the previous release and restarts that.
-- `host rollback` activates the previous release. A prepared fleet release uses the same
-  transactional cutover for both commands. It reloads Agent Host, Web and the installed
+  `--health-timeout-s`, the command exits nonzero and the host stays on the new release.
+  A prepared fleet release uses the same cutover: it reloads Agent Host, Web and the installed
   release sidecars and checks the host commit, sidecar processes and Web. Web must own
   the loopback listener from the target release's `ui/web` directory and return HTTP 200
-  on `/login`. A failure restores the prior release and reloads its jobs.
+  on `/login`. A failure leaves `current`, `previous` and the units as they are and reports the
+  services restarted so far; the repository has no rollback command (see the
+  [runbook](../runbook.md#updating-a-networked-cluster)).
 - `status` reports the host layout.
 
-When the host job has been unloaded, activation and rollback bootstrap it after switching
-`current`. They use the selected release's prepared host plist when present, otherwise the
-installed LaunchAgent plist used by local staging. Both commands still wait for health.
+When the host job has been unloaded, activation bootstraps it after switching
+`current`. It uses the selected release's prepared host plist when present, otherwise the
+installed LaunchAgent plist used by local staging, and still waits for health.
 
 Standalone host restarts send the job SIGTERM and wait 30 seconds for exit before
 falling back to `launchctl kickstart -k`. Fleet releases unload each job, wait for its
 old process to exit, and load the installed plist again. Fleet release pruning runs
-after a successful cutover, while prepare can reclaim staging space and old backups.
+after a successful cutover, while prepare can reclaim staging space.
 
 ## What an open Web tab shows
 

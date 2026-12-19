@@ -80,10 +80,9 @@ Hosts that run for good are deployed by the agent-host deployer, run from the ch
 ```
 
 `host stage` prints the staged release as JSON (its `release_id`). `host activate` points
-`current` at that release, restarts the host service and waits for its health probe,
-rolling back to the prior release if the probe fails. `status` shows the host home's
-current and previous releases and the staged ones. The `web` subcommands (`web render-plist`,
-`web stage`, `web activate`, `web rollback`, `web prune`) do the same for the web UI.
+`current` at that release, restarts the host service and waits for its health probe;
+if the probe fails the host stays on the new release and the command exits nonzero.
+`status` shows the host home's current and previous releases and the staged ones.
 
 ---
 
@@ -105,7 +104,7 @@ current and previous releases and the staged ones. The `web` subcommands (`web r
 
 ## Next steps
 
-- **[Deploy guide](meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md)** — Host deployment, updates and rollback, package mirrors
+- **[Deploy guide](meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md)** — Host deployment and updates, package mirrors
 - **[Architecture overview](docs/README.md)** — Understanding components and data flow
 - **[Dev environment setup](docs/conventions/dev-setup.md)** — If you want to contribute
 - **[Skill system](docs/skills/skills.md)** — What agents can do
@@ -134,11 +133,11 @@ the CLI is signed in on this machine.
 The legacy PostgreSQL/Redis cluster lifecycle CLI (its init, start, stop, restart,
 status and cluster verbs) was retired. Hosts are run and deployed as described above.
 
-### How to update or roll back
+### How to update
 
 Hosts are deployed by the agent-host deployer (`python -m scripts.host_ops.host_deploy --help`):
-`host stage` and `host activate` for a new release, `host rollback` to return to the previous
-one; see [the runbook](docs/conventions/runbook.md#updating-a-networked-cluster). Never
+`host stage` and `host activate` for a new release; a failed update stays where it stopped, so
+repair it by hand; see [the runbook](docs/conventions/runbook.md#updating-a-networked-cluster). Never
 `git pull` by hand on a production checkout.
 
 ---

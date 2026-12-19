@@ -54,7 +54,7 @@ This full file is the initial input of the [host Agent registry](host-registry.m
 The first host start imports `agents`, `routes`, `membership`, `legacy_aliases` and
 the peer grants into `state/host.db`, which is their source of truth from then on.
 The registry document describes how the roster keys leave `host.json` and what
-a rollback keeps.
+an older release put back by hand keeps.
 
 `activate: true` explicitly makes a signed generation-zero local Agent
 eligible to run. An imported generation starts inactive until the operator has
@@ -702,8 +702,8 @@ with the installed interpreter and `PATH`. Agent provider settings are validated
 updater installs that plist and the release's entrypoints after the flip and reloads each
 installed release LaunchAgent through `bootout` and `bootstrap`. Before acknowledging a
 healthy cutover, it verifies the Agent Host commit, checks sidecar startup and requires Web's
-loopback `/login` to return 200 from the target release's Web process. A rollback restores the
-pointers and unit files and reloads the same jobs.
+loopback `/login` to return 200 from the target release's Web process. A failed check leaves the pointers and unit files
+as they are and reports the services restarted so far; nothing is restored.
 
 ## Imported legacy Agent numbers
 

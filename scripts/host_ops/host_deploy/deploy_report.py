@@ -1,4 +1,4 @@
-"""Plain-text timing tables for fleet rollouts and recorded deploy runs."""
+"""Plain-text timing tables for fleet updates and recorded deploy runs."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ _EXPORTED_KEYS = frozenset(
         "skipped_services",
         "host_downtime_external_s",
         "host_downtime_internal_s",
+        "quiesced",
     }
 )
 _SUMMARY_KEYS = (
@@ -77,8 +78,7 @@ def render_stage_table(stages: Sequence[Mapping[str, object]], *, title: str) ->
 
 def render_fleet_timings(result: FleetRolloutResult) -> str:
     """Timing summary for a finished fleet rollout: controller totals, then one table per host."""
-    show_recovery = result.fleet_split or result.rolled_back_after_split
-    blocks: list[str] = [result.message] if show_recovery else []
+    blocks: list[str] = [] if result.ok else [result.message]
     if result.controller_timings:
         summary = ", ".join(f"{k}={v:g}" for k, v in sorted(result.controller_timings.items()))
         blocks.append(f"Controller {result.release_id}: {summary}")
@@ -88,10 +88,21 @@ def render_fleet_timings(result: FleetRolloutResult) -> str:
         title = f"Host {host.name} ({verdict}{', ' + phases if phases else ''})"
         table = render_stage_table(host.stages, title=title)
         blocks.append(table + "\n" + _host_summary(host))
-        if show_recovery:
-            blocks.append(f"  {host.name}: {host.message}")
-            blocks.extend(f"  {command}" for command in host.recovery_commands)
+        if not result.ok:
+            blocks.append(_host_state(host))
     return "\n\n".join(blocks)
+
+
+def _host_state(host: HostRolloutResult) -> str:
+    """Where a host stands after an incomplete update; the operator repairs it by hand."""
+    failed = f" failed_service={host.failed_service}" if host.failed_service else ""
+    return (
+        f"  {host.name}: {host.outcome or 'unknown'}: {host.message}\n"
+        f"  {host.name}: current={host.current_target or 'unknown'}"
+        f" previous={host.previous_target or 'unknown'}"
+        f" restarted={','.join(host.restarted_services) or '-'}{failed}"
+        f" quiesced={'true' if host.quiesced else 'false'}"
+    )
 
 
 def _fmt_s(value: float | None) -> str:

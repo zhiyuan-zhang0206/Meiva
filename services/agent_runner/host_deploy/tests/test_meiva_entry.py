@@ -47,7 +47,7 @@ def test_the_entry_runs_its_own_release_through_the_path_link_and_follows_curren
     atomic_symlink(current, second)
     assert run() == "release-b"  # no second link write: the PATH entry moves with `current`
     atomic_symlink(current, first)
-    assert run() == "release-a"  # a rollback moves it back
+    assert run() == "release-a"  # any switch of `current` moves it
 
 
 def test_writing_the_entry_is_idempotent_and_executable(tmp_path: Path) -> None:

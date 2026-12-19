@@ -673,7 +673,7 @@ def _start_peer_tasks(
     if peer is None:
         return
     poll_s = process.config.poll_s
-    ctx = process.config, process.config_path, process.user_home, process.euid, process.darwin
+    ctx = process.config, process.config_path, process.user_home, process.euid
     peer_extra_routes = (mcp_bridge.sync_route(), *schedule_peer_routes)
     _ = tasks.create_task(
         serve_peer_worker(

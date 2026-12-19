@@ -2,8 +2,8 @@
 
 Read this reference only for the task or mode selected by the skill entrypoint.
 
-The `fleet` command's per-host result (`ok`, `rolled back`, `failed`) is the verdict: it
-commits only when every host passed its health check on the new release. For a host that
+The `fleet` command's per-host state (outcome `ok`, `failed` or `unconfirmed`, with `current`, `previous` and the
+services restarted) is the verdict. A failed host stays where it stopped. For a host that
 did not end `ok`, or when you suspect a host runs stale code:
 
 - `python -m scripts.host_ops.host_deploy status` on the host shows its current and
@@ -14,5 +14,6 @@ did not end `ok`, or when you suspect a host runs stale code:
 - `tail ~/.meiva/host/logs/host.jsonl` shows what the host logged after the restart
   (`agent-host.err.log` holds crash output only).
 
-To recover a host by hand, fix the cause and re-run `fleet`, or point `current` back at
-`previous` with `host rollback` on that host.
+The repository has no rollback code or command. To recover a host by hand, follow the manual
+recovery in `docs/conventions/runbook.md` (an out-of-repo procedure), or fix the cause in a new
+commit and run `fleet` again.

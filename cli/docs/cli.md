@@ -19,7 +19,7 @@ Operator inputs are described in [Operator database composition](../database/REA
 
 The legacy PostgreSQL/Redis cluster lifecycle CLI (its init, start, stop,
 restart, status and converge verbs and the cluster verb group) was retired.
-Hosts are deployed, updated, rolled back and inspected by the agent-host
+Hosts are deployed, updated and inspected by the agent-host
 deployer (`python -m scripts.host_ops.host_deploy --help`); see
 [Updating a networked cluster](../../docs/conventions/runbook.md#updating-a-networked-cluster).
 

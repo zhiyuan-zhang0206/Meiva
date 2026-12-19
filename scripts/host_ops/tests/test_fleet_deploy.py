@@ -19,7 +19,6 @@ from scripts.host_ops.host_deploy import (
 )
 from scripts.host_ops.host_deploy.deploy_report import render_fleet_timings
 from services.agent_runner.host_deploy import (
-    DeployActionRequest,
     PeerControllerConfig,
     SignedDeployAction,
 )
@@ -108,50 +107,13 @@ class _Calls:
     def __init__(self) -> None:
         self.prepared: list[str] = []
         self.activated: list[str] = []
-        self.decided: dict[str, str] = {}
-        self.pruned: list[str] = []
-        self.rollback_attempts: list[str] = []
-        self.live: dict[str, dict[str, object]] = {}
-        self.status_reads: list[tuple[str, str]] = []
-        self.commit_timeouts: set[object] = set()
+        self.status_reads: list[str] = []
+        self.sent_actions: set[str] = set()
         self.bases: list[str | None] = []
         self.lock = threading.Lock()
 
-    def restore(self, node: str) -> None:
-        doc = self.live[node]
-        self.live[node] = {
-            **doc,
-            "status": "rolled_back",
-            "phase": None,
-            "ok": False,
-            "current_target": doc.get("previous_target"),
-        }
 
-    def recover(self, node: str, failing: str | None) -> httpx.Response:
-        assert self.live[node]["status"] == "active"
-        self.rollback_attempts.append(node)
-        if node == failing:
-            return httpx.Response(500, json={"message": "rollback bootstrap failed"})
-        committed = self.live[node]["current_target"]
-        self.restore(node)
-        self.live[node]["previous_target"] = committed
-        return httpx.Response(200, json={"status": "scheduled"})
-
-    def read_status(
-        self,
-        action: DeployActionRequest,
-        request: httpx.Request,
-        *,
-        unreachable: str | None,
-        failed_recovery: str | None,
-    ) -> httpx.Response:
-        node = action.target_node
-        self.status_reads.append((node, action.release_id))
-        if node == unreachable and node in self.decided:
-            raise httpx.ConnectError("host is unreachable", request=request)
-        if action.release_id.endswith(".rollback") and node == failed_recovery:
-            return httpx.Response(404)
-        return httpx.Response(200, json=self.live[node])
+_RELEASE = f"rel-{_SAMPLE_SHA[:10]}"
 
 
 def _run_fleet(
@@ -161,11 +123,9 @@ def _run_fleet(
     fail_prepare: str | None = None,
     activate_doc: dict[str, object] | None = None,
     activate_docs: dict[str, dict[str, object]] | None = None,
-    unhealthy_waiter: str | None = None,
-    lost_commit: str | None = None,
-    lost_commit_reply: str | None = None,
-    failed_recovery: str | None = None,
-    unreachable_after_commit: str | None = None,
+    activate_error: str | None = None,
+    status_docs: dict[str, dict[str, object]] | None = None,
+    unreachable: str | None = None,
     delay_s: float = 0.0,
     current_release: str | None = None,
 ) -> tuple[FleetRolloutResult, _Calls]:
@@ -191,58 +151,33 @@ def _run_fleet(
             calls.prepared.append(node)
         return {"bundle_kind": "delta", "cache_hits": ["venv", "node_modules"]}
 
-    awaiting: dict[str, object] = {
-        "status": "activating",
-        "phase": "awaiting_commit",
-        "healthy": True,
-        "current_target": f"/srv/meiva/host/releases/rel-{_SAMPLE_SHA[:10]}",
+    active: dict[str, object] = {
+        "status": "active",
+        "ok": True,
+        "current_target": f"/srv/meiva/host/releases/{_RELEASE}",
         "previous_target": "/srv/meiva/host/releases/rel-previous",
         "restarted_services": ["host", "web"],
     }
-    live = calls.live
 
     def activate(**kw: object) -> dict[str, object]:
         node = str(kw["target_node"])
         time.sleep(delay_s)
-        doc = (activate_docs or {}).get(node) or {**awaiting, **(activate_doc or {})}
         with calls.lock:
             calls.activated.append(node)
-            calls.commit_timeouts.add(kw["commit_timeout_s"])
-            live[node] = {**doc, "healthy": False} if node == unhealthy_waiter else doc
-        return doc
+        if node == unreachable:
+            raise TimeoutError("host never answered")
+        if node == activate_error:
+            raise RuntimeError("HTTP 409: deployment rel already in progress")
+        return (activate_docs or {}).get(node) or {**active, **(activate_doc or {})}
 
     def transact(request: httpx.Request) -> httpx.Response:
         action = SignedDeployAction.model_validate_json(request.content).request
-        node = action.target_node
         with calls.lock:
-            if action.action == "status":
-                return calls.read_status(
-                    action,
-                    request,
-                    unreachable=unreachable_after_commit,
-                    failed_recovery=failed_recovery,
-                )
-            if action.action == "prune":
-                assert all(doc["status"] == "active" for doc in live.values())
-                assert len(calls.status_reads) >= 2 * len(names)
-                calls.pruned.append(node)
-                return httpx.Response(200, json={"status": "pruned"})
-            if action.action == "rollback_committed":
-                return calls.recover(node, failed_recovery)
-            calls.decided[node] = action.action
-            if action.action == "commit" and node == lost_commit:
-                calls.restore(node)
-                live[node]["message"] = "decision timeout"
-                raise httpx.ConnectError("commit could not reach the host", request=request)
-            final = (
-                {"status": "active", "ok": True}
-                if action.action == "commit"
-                else {"status": "rolled_back"}
-            )
-            live[node] = {**live[node], **final, "phase": None}
-            if action.action == "commit" and node == lost_commit_reply:
-                raise httpx.ReadTimeout("commit reply was lost", request=request)
-            return httpx.Response(200, json={"accepted": True})
+            calls.sent_actions.add(action.action)
+            calls.status_reads.append(action.target_node)
+        if status_docs is not None and (doc := status_docs.get(action.target_node)) is not None:
+            return httpx.Response(200, json=doc, request=request)
+        raise httpx.ConnectError("host is unreachable", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(transact)) as client:
         result = deploy_fleet(
@@ -254,7 +189,6 @@ def _run_fleet(
             prepare_fn=prepare,
             activate_fn=activate,
             peer_client=client,
-            monotonic=(lambda: time.monotonic() * 100_000) if unreachable_after_commit else None,
             sleep=lambda _s: None,
         )
     return result, calls
@@ -318,97 +252,66 @@ def test_fleet_cli_rejects_retired_flags(tmp_path: Path) -> None:
             _ = cli.main(["fleet", flag, "--dry-run"])
 
 
-def test_every_host_is_committed_only_when_every_host_is_healthy(tmp_path: Path) -> None:
+def test_every_host_updates_without_any_decision_phase(tmp_path: Path) -> None:
     names = ("a", "b", "c", "d")
     result, calls = _run_fleet(tmp_path, names)
-    assert result.ok and calls.decided == dict.fromkeys(names, "commit")
-    assert sorted(calls.pruned) == list(names) and calls.rollback_attempts == []
-    # Each host waits for the decision long enough for the slowest host's whole activation.
-    assert calls.commit_timeouts == {120.0 + 30.0 + 30.0 + 120.0}
+    assert result.ok and sorted(calls.activated) == list(names)
+    assert calls.sent_actions == set()  # no status read or control command after a clean update
     for host in result.hosts:
-        assert host.outcome == "ok" and set(host.phase_s) == {
-            "prepare",
-            "activate",
-            "readiness",
-            "commit",
-        }
+        assert host.outcome == "ok" and set(host.phase_s) == {"prepare", "activate"}
     assert "Host a (ok, prepare=" in render_fleet_timings(result)
 
 
-def test_one_unhealthy_host_rolls_every_host_back(tmp_path: Path) -> None:
-    failed: dict[str, object] = {"status": "rolled_back", "message": "host health probe failed"}
-    result, calls = _run_fleet(tmp_path, ("a", "b", "c"), activate_docs={"b": failed})
-    assert not result.ok
-    assert calls.decided == {"a": "rollback", "b": "rollback", "c": "rollback"}
-    assert [h.outcome for h in result.hosts] == ["rolled back"] * 3
-    assert not result.fleet_split and calls.pruned == []
-    assert set(result.hosts[0].phase_s) == {"prepare", "activate", "readiness", "rollback"}
-
-
-def test_early_host_losing_health_is_freshly_checked_and_all_hosts_roll_back(
+def test_a_failed_host_stays_where_it_stopped_and_the_fleet_reports_every_state(
     tmp_path: Path,
 ) -> None:
-    result, calls = _run_fleet(tmp_path, ("a", "b", "c"), unhealthy_waiter="a")
-    assert not result.ok and not result.fleet_split
-    assert calls.decided == {"a": "rollback", "b": "rollback", "c": "rollback"}
-    assert [h.outcome for h in result.hosts] == ["rolled back"] * 3
-    assert calls.pruned == []
-
-
-def test_missed_commit_rolls_back_the_whole_fleet_without_pruning(tmp_path: Path) -> None:
-    names = ("a", "b", "c", "d")
-    result, calls = _run_fleet(tmp_path, names, lost_commit="a")
-    assert not result.ok and result.rolled_back_after_split and not result.fleet_split
-    assert calls.pruned == [] and sorted(calls.rollback_attempts) == ["b", "c", "d"]
-    assert all(
-        doc["current_target"] == "/srv/meiva/host/releases/rel-previous"
-        for doc in calls.live.values()
-    )
-    assert sorted(calls.status_reads[-4:]) == [
-        ("a", f"rel-{_SAMPLE_SHA[:10]}"),
-        *((name, f"rel-{_SAMPLE_SHA[:10]}.rollback") for name in names[1:]),
-    ]
-    assert [host.outcome for host in result.hosts] == ["rolled back"] * 4
-    assert all(not host.recovery_commands for host in result.hosts)
-    rendered = render_fleet_timings(result)
-    assert "FLEET ROLLED BACK AFTER SPLIT" in rendered
-    assert all(f"Host {name} (rolled back" in rendered for name in names)
-
-
-def test_failed_fleet_rollback_reports_split_and_recovery_without_pruning(tmp_path: Path) -> None:
-    result, calls = _run_fleet(tmp_path, ("a", "b", "c", "d"), lost_commit="a", failed_recovery="b")
-    assert not result.ok and result.fleet_split and calls.pruned == []
-    assert not result.rolled_back_after_split and sorted(calls.rollback_attempts) == ["b", "c", "d"]
-    assert {h.name: h.outcome for h in result.hosts} == {
-        "a": "rolled back",
-        "b": "active on target",
-        "c": "rolled back",
-        "d": "rolled back",
+    failed: dict[str, object] = {
+        "status": "failed",
+        "ok": False,
+        "message": "web did not serve /login",
+        "current_target": f"/srv/meiva/host/releases/{_RELEASE}",
+        "previous_target": "/srv/meiva/host/releases/rel-previous",
+        "restarted_services": ["host", "web"],
+        "failed_service": "web",
+        "quiesced": True,
     }
-    assert result.hosts[0].recovery_commands == ()
-    status, rollback = result.hosts[1].recovery_commands
-    assert status.endswith("status --home /srv/meiva/host")
-    assert rollback.endswith("host rollback --home /srv/meiva/host")
+    result, calls = _run_fleet(tmp_path, ("a", "b", "c"), activate_docs={"b": failed})
+    assert not result.ok and sorted(calls.activated) == ["a", "b", "c"]
+    assert calls.sent_actions == set()  # nothing is sent to undo the update
+    assert [h.outcome for h in result.hosts] == ["ok", "failed", "ok"]
+    host = result.hosts[1]
+    assert host.failed_service == "web" and host.restarted_services == ("host", "web")
+    assert host.quiesced is True
+    assert host.current_target and host.current_target.endswith(_RELEASE)
+    assert host.previous_target == "/srv/meiva/host/releases/rel-previous"
+    assert "FLEET UPDATE INCOMPLETE" in result.message and "FAILED on b" in result.message
+    assert "No rollback is performed" in result.message
     rendered = render_fleet_timings(result)
-    assert "FLEET SPLIT" in rendered and "Host a (rolled back" in rendered
     assert (
-        "Host b (active on target" in rendered
-        and rollback in rendered
-        and "rollback bootstrap failed" in rendered
+        "failed_service=web" in rendered
+        and "previous=/srv/meiva/host/releases/rel-previous" in rendered
+        and "quiesced=true" in rendered
     )
 
 
-def test_lost_commit_reply_uses_the_hosts_final_state(tmp_path: Path) -> None:
-    result, calls = _run_fleet(tmp_path, ("a", "b", "c", "d"), lost_commit_reply="a")
-    assert result.ok and not result.fleet_split
-    assert sorted(calls.pruned) == ["a", "b", "c", "d"] and calls.rollback_attempts == []
+def test_fleet_message_includes_controller_error_with_status_message(tmp_path: Path) -> None:
+    staged: dict[str, object] = {
+        "status": "staged",
+        "message": f"Staged release {_RELEASE}",
+        "current_target": "/srv/meiva/host/releases/rel-previous",
+    }
+    result, _calls = _run_fleet(tmp_path, ("a",), activate_error="a", status_docs={"a": staged})
+    assert not result.ok
+    host = result.hosts[0]
+    assert host.outcome == "unconfirmed"
+    assert f"Staged release {_RELEASE}" in host.message
+    assert "HTTP 409" in host.message and "already in progress" in host.message
 
 
-def test_unreachable_final_status_withholds_cleanup_and_shows_recovery(tmp_path: Path) -> None:
-    result, calls = _run_fleet(tmp_path, ("a", "b"), unreachable_after_commit="a")
-    assert not result.ok and result.fleet_split and calls.pruned == []
-    assert calls.rollback_attempts == []
+def test_an_unreachable_host_is_reported_unconfirmed_not_restored(tmp_path: Path) -> None:
+    result, calls = _run_fleet(tmp_path, ("a", "b"), unreachable="a")
+    assert not result.ok and calls.sent_actions == {"status"}
     assert result.hosts[0].outcome == "unreachable or unconfirmed"
     assert "host is unreachable" in result.hosts[0].message
-    assert result.hosts[0].recovery_commands[0].endswith("status --home /srv/meiva/host")
-    assert result.hosts[1].outcome == "active on target"
+    assert result.hosts[1].outcome == "ok"
+    assert "state not confirmed: a" in result.message

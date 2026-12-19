@@ -51,8 +51,8 @@ protection; the old orchestrator controls the first rollout of a new safeguard.
 Deploy with one command, run on the controller (macmini) from a checkout containing the
 target SHA: `python -m scripts.host_ops.host_deploy fleet --ref <sha>`. It deploys all
 hosts in parallel through each host's peer API: every host prepares while serving (any
-prepare failure switches nothing), then activates, and the controller commits only when
-all hosts are healthy; otherwise every host rolls back. Each host keeps `~/.meiva/host/`
+prepare failure switches nothing), then activates and checks itself. A host that fails stays
+where it stopped; nothing is rolled back. Each host keeps `~/.meiva/host/`
 with `host.json`, `state/host.db`, `state/agents/<uuid>/agent.db` and
 `state/deploy-runs/<release_id>.json`; the process is `services.agent_runner.agent_host`.
 All hosts are equal. Do not substitute raw signals, source resets or hand-built per-host
@@ -65,9 +65,11 @@ rollout of a new safeguard.
 
 ## Reading the result and recovering
 
-Read the per-host result (`ok`, `rolled back`, `failed`). A host that did not end `ok`:
-read its error, fix the cause and re-run the command, or point `current` back at
-`previous` with `python -m scripts.host_ops.host_deploy host rollback` on that host.
+Read the per-host state the command prints (outcome, `current`, `previous`, services
+restarted, failed service). The command exits nonzero if any host did not end `ok` and
+leaves that host as it stopped, with `previous` and the retained release directories as plain
+data. The repository has no rollback code or command: repair the host by hand, outside the
+repository (see the runbook's manual recovery), or fix the cause in a new commit and update again.
 `python -m scripts.host_ops.host_deploy status` shows a host's current and previous
 releases; `docs/conventions/operations/graceful-maintenance.md` covers what a restart
 does to running turns. Direct database state changes are allowed only under the user

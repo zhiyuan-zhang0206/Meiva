@@ -13,8 +13,8 @@ can retry under the recovery rules, including any required credential checks.
 - A crash records diagnostics and returns the agent to idling. Subsequent
   admission starts from the durable checkpoint and available inbox work.
   Interrupted compact or native cancel remains held when completion is unknown.
-- A host restart, such as the agent-host deployer's `host activate` or
-  `host rollback` (`python -m scripts.host_ops.host_deploy`), sends the host a
+- A host restart, such as the agent-host deployer's `host activate`
+  (`python -m scripts.host_ops.host_deploy`), sends the host a
   SIGTERM, and the host drains running turns with durable restarts.
   An unfinished turn can continue from its checkpoint with a continuation note.
 
