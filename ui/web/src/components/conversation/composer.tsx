@@ -5,7 +5,7 @@ import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   ComposerAttachmentStrip,
@@ -35,6 +35,7 @@ import {
 import { QuotePreview } from "./quote-preview";
 import { SendButton } from "@/components/ui/send-button";
 import { Textarea } from "@/components/ui/textarea";
+import { useDeployState } from "@/lib/transport/deploy-state";
 import { newOperationKey } from "@/lib/transport/operation-key";
 import type { HostCommandCatalog } from "@/lib/transport/transport-context";
 import type { Diagnostics } from "@/lib/transport/transport";
@@ -115,6 +116,8 @@ export function Composer({
     if (draftId === undefined) return "";
     return readSession(session, draftKey(draftId)) ?? "";
   });
+  const deploy = useDeployState();
+  useLayoutEffect(() => () => deploy?.setDraft("empty"), [deploy]);
   const quoteId = quoteAddress;
   const [quote, setQuote] = useState<ChatQuote | null>(() => quoteId === undefined ? null : readQuote(session, quoteId));
   const quoteRef = useRef(quote);
@@ -220,15 +223,13 @@ export function Composer({
     ta.setSelectionRange(pos, pos);
   }, [value, caret]);
 
-  useEffect(() => {
-    if (draftId === undefined) return;
-    const trimmed = value.trim();
-    if (trimmed) {
-      writeSession(session, draftKey(draftId), value);
-    } else {
-      removeSession(session, draftKey(draftId));
-    }
-  }, [value, draftId, session]);
+  const hasAttachments = attachments.length > 0;
+  useLayoutEffect(() => {
+    const hasText = Boolean(value.trim());
+    const saved = hasText && draftId !== undefined && writeSession(session, draftKey(draftId), value);
+    if (!hasText && draftId !== undefined) removeSession(session, draftKey(draftId));
+    deploy?.setDraft(hasAttachments ? "attachments" : !hasText ? "empty" : saved ? "saved" : "unsaved");
+  }, [deploy, hasAttachments, value, draftId, session]);
 
   const send = async (content: string, fileIds: string[]) => {
     if (sendingRef.current) return;
