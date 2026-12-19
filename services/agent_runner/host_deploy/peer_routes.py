@@ -334,23 +334,25 @@ class PeerDeployService:
             else None,
             message=f"Scheduled transient launchd updater {deploy_label}",
         )
-        write_deploy_status(
-            status_path,
-            scheduled,
-            now=self.clock(),
-            extra={
-                "commit_sha": commit_sha,
-                "deploy_label": deploy_label,
-            },
+        unit = UnitSpec(
+            ServiceRef(deploy_label, self.uid),
+            plist_path,
+            plist_bytes,
+            mode=0o600,
         )
         try:
+            self.supervisor.install(unit, start=False)
+            write_deploy_status(
+                status_path,
+                scheduled,
+                now=self.clock(),
+                extra={
+                    "commit_sha": commit_sha,
+                    "deploy_label": deploy_label,
+                },
+            )
             self.supervisor.install(
-                UnitSpec(
-                    ServiceRef(deploy_label, self.uid),
-                    plist_path,
-                    plist_bytes,
-                    mode=0o600,
-                ),
+                unit,
                 start=True,
                 replace_loaded=self.xpc_service_name != deploy_label,
             )

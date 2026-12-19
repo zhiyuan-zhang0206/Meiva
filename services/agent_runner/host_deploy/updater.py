@@ -112,8 +112,8 @@ def select_deployment(
     """Select the host deployment implementation from explicit platform and mode inputs.
 
     `darwin` selects `LaunchdSupervisor`; `linux` selects the reserved `SystemdSupervisor` stub;
-    `DeploymentMode.OCI` selects the reserved immutable OCI release-mode stub on either platform.
-    Selecting a stub never falls back to launchd; its first operation raises.
+    `DeploymentMode.OCI` selects the reserved immutable OCI release-mode stub, which raises
+    `NotImplementedError` on either platform. Selecting a stub never falls back to launchd.
     """
     if platform not in ("darwin", "linux"):
         raise ValueError(f"unsupported host platform {platform!r}: expected 'darwin' or 'linux'")

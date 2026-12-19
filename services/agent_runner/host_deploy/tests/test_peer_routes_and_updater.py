@@ -296,12 +296,14 @@ def _assert_deploy_unit_installed(
     assert (plist_doc["Label"], mode) == (expected_label, 0o600)
     assert (plist_doc["RunAtLoad"], plist_doc["KeepAlive"]) == (True, False)
     installs = [call for call in supervisor.calls if call.action == "install"]
-    assert len(installs) == 1
-    assert (installs[0].service, installs[0].unit_path) == (
-        ServiceRef(expected_label, 501),
-        plist_path,
-    )
-    assert installs[0].started and installs[0].replace_loaded
+    assert len(installs) == 2
+    for install in installs:
+        assert (install.service, install.unit_path) == (
+            ServiceRef(expected_label, 501),
+            plist_path,
+        )
+    assert not installs[0].started
+    assert installs[1].started and installs[1].replace_loaded
     assert supervisor.current(ServiceRef(expected_label, 501)).state is ServiceState.RUNNING
 
 

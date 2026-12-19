@@ -123,5 +123,5 @@ class ProcessSupervisor(Protocol):
         ...
 
     def remove(self, service: ServiceRef, *, unit_path: Path | None = None) -> None:
-        """Unload `service` and remove `unit_path` when one is named."""
+        """Remove `unit_path` when one is named, then unload `service`."""
         ...

@@ -11,6 +11,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_IMODE
 from typing import Literal
 
 from base.host.atomic_io import write_bytes_atomic
@@ -24,6 +25,18 @@ from base.host.system.process_supervisor import (
 )
 
 SupervisorAction = Literal["install", "start", "stop", "restart", "reload", "remove"]
+
+
+def _unit_is_current(unit: UnitSpec) -> bool:
+    try:
+        return (
+            unit.path.is_file()
+            and not unit.path.is_symlink()
+            and S_IMODE(unit.path.stat().st_mode) == (unit.mode & 0o777)
+            and unit.path.read_bytes() == unit.content
+        )
+    except OSError:
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +95,7 @@ class FakeProcessSupervisor:
         replace_loaded: bool = True,
     ) -> None:
         self.units[unit.service] = unit
-        if not (unit.path.is_file() and unit.path.read_bytes() == unit.content):
+        if not _unit_is_current(unit):
             write_bytes_atomic(unit.path, unit.content, mode=unit.mode)
         if start:
             if replace_loaded:
@@ -196,10 +209,10 @@ class FakeProcessSupervisor:
         return self.current(service)
 
     def remove(self, service: ServiceRef, *, unit_path: Path | None = None) -> None:
-        old_pid = self.current(service).pid
-        self._states[service] = ProcessStatus(ServiceState.NOT_LOADED)
         if unit_path is not None:
             unit_path.unlink(missing_ok=True)
+        old_pid = self.current(service).pid
+        self._states[service] = ProcessStatus(ServiceState.NOT_LOADED)
         self.calls.append(SupervisorCall("remove", service, unit_path=unit_path, old_pid=old_pid))
 
     def _start(self, service: ServiceRef, unit_path: Path | None) -> int:

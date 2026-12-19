@@ -54,15 +54,19 @@ platform and mode inputs; an unknown platform raises `ValueError`:
   `NotImplementedError("systemd supervision is not implemented yet")`.
 - `ImmutableOciRelease` (`services/agent_runner/host_deploy/release_build.py`) is reserved for
   the immutable Docker OCI mode where the image is the release. It is a release-mode stub, not a
-  supervisor: its release build and activation operations raise `NotImplementedError`
-  (`"immutable Docker OCI image releases are not implemented yet"`).
+  supervisor: selecting the mode raises `NotImplementedError`
+  (`"immutable Docker OCI image releases are not implemented yet"`) until the release build and
+  activation call sites support it.
 
-Selecting a reserved implementation never falls back to launchd; its first operation fails
-loudly. Tests pass `FakeProcessSupervisor` from
+Selecting a reserved implementation never falls back to launchd: `SystemdSupervisor` fails at
+its first operation and the OCI mode fails at selection. Tests pass `FakeProcessSupervisor` from
 `base/host/system/tests/fake_process_supervisor.py`, which keeps service states and pids in
 memory, writes installed unit files, and records lifecycle calls. The fake replaces
-subprocess-level `launchctl` scripting in the host-deploy tests; one thin `LaunchdSupervisor`
-test keeps the launchd command lines. A component never builds a second launchd path of its own.
+subprocess-level `launchctl` scripting in the host-deploy tests; focused `LaunchdSupervisor`
+tests keep the launchd command lines and error paths. Within host deploy, `scripts/host_ops`
+and `cli`, a component never builds a second launchd path of its own; the desktop permissions
+helper (the TCC ancestor unit) and desktop readiness probes still call `launchctl` directly as
+explicit exceptions.
 
 `base/host/net/resilience.py` owns the shared retry primitives: immutable `Policy`
 parameters, the `retry` / `aretry` executors and the wait seam a caller passes its

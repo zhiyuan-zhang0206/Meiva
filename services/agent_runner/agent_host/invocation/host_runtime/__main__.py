@@ -462,17 +462,18 @@ def main() -> None:
                 allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
                 environ=os.environ,
             )
+        supervisor = select_deployment(
+            platform=Platform.current().system,
+            run_subprocess=default_run_subprocess,
+            sleep=clock.sleep,
+            monotonic=clock.monotonic,
+        )
         _reap_stale_deploys(
             home=home,
             user_home=user_home,
             node=config.node,
             uid=os.geteuid(),
-            supervisor=select_deployment(
-                platform=Platform.current().system,
-                run_subprocess=default_run_subprocess,
-                sleep=clock.sleep,
-                monotonic=clock.monotonic,
-            ),
+            supervisor=supervisor,
         )
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
         browser = _browser_listener(
@@ -532,6 +533,7 @@ def main() -> None:
                     runner_provider_environment=runner_keys,
                 )
             ),
+            supervisor=supervisor,
         )
         code = run_to_exit_code(_run(instance, process))
     finally:

@@ -6,6 +6,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_IMODE
 from typing import Final, Literal, assert_never
 
 from base.host.system.process_supervisor import (
@@ -24,7 +25,6 @@ from .plist import DEPLOY_PLIST_PREFIX
 
 _log = logging.getLogger(__name__)
 _DEFAULT_POLL_S: Final[float] = 0.25
-_RELOAD_EXIT_TIMEOUT_S: Final[float] = 60.0
 _PID_RE: Final[re.Pattern[str]] = re.compile(r"^\s*pid\s*=\s*(\d+)\b", re.MULTILINE)
 _NOT_RUNNING_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*state\s*=\s*not running(?:\s|$)", re.MULTILINE
@@ -109,6 +109,18 @@ def _target(service: ServiceRef) -> str:
     return f"{_domain(service)}/{service.label}"
 
 
+def _unit_is_current(unit: UnitSpec) -> bool:
+    try:
+        return (
+            unit.path.is_file()
+            and not unit.path.is_symlink()
+            and S_IMODE(unit.path.stat().st_mode) == (unit.mode & 0o777)
+            and unit.path.read_bytes() == unit.content
+        )
+    except OSError:
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class LaunchdSupervisor:
     """Subprocess-backed `ProcessSupervisor` for launchd's `gui/<uid>/<label>` jobs."""
@@ -124,7 +136,7 @@ class LaunchdSupervisor:
         start: bool = False,
         replace_loaded: bool = True,
     ) -> None:
-        if not (unit.path.is_file() and unit.path.read_bytes() == unit.content):
+        if not _unit_is_current(unit):
             write_bytes_atomic(unit.path, unit.content, mode=unit.mode)
         if not start:
             return
@@ -237,9 +249,9 @@ class LaunchdSupervisor:
         return ProcessStatus(ServiceState.RUNNING, pid)
 
     def remove(self, service: ServiceRef, *, unit_path: Path | None = None) -> None:
-        _ = self.run_subprocess(["launchctl", "bootout", _target(service)], None)
         if unit_path is not None:
             unit_path.unlink(missing_ok=True)
+        _ = self.run_subprocess(["launchctl", "bootout", _target(service)], None)
 
     def _query_pid(self, service: ServiceRef) -> int | None:
         code, output = self.run_subprocess(["launchctl", "print", _target(service)], None)

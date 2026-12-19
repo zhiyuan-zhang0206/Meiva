@@ -34,16 +34,11 @@ class BuildOutcome:
 class ImmutableOciRelease:
     """Reserved immutable Docker OCI release mode: the image is the release.
 
-    The host-process mode materializes a mutable release tree and activates it. The OCI mode
-    replaces release build and activation with an immutable image; both steps are stubs.
+    No release-build or activation call site supports this mode yet; selecting it fails loudly
+    instead of exposing speculative operations.
     """
 
-    def build(self, *, release_id: str) -> Path:
-        del release_id
-        raise NotImplementedError(OCI_RELEASE_NOT_IMPLEMENTED)
-
-    def activate(self, *, release_id: str) -> None:
-        del release_id
+    def __post_init__(self) -> None:
         raise NotImplementedError(OCI_RELEASE_NOT_IMPLEMENTED)
 
 
