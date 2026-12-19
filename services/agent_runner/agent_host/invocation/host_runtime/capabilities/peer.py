@@ -38,6 +38,7 @@ from base.agents.incarnation.host_sdk import (
 from base.agents.to_user.delivery.sqlite_store import inline_publications_before
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryRow
+from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
 from base.api_contracts.live_chat import (
     AgentRunStatus,
     AttachedRunStatus,
@@ -125,6 +126,7 @@ class PeerDelivery(Protocol):
         *,
         kind: str = "message",
         payload_json: str | None = None,
+        delivery: InboxDelivery | None = None,
         authorize_source: Callable[[Connection], None] | None = None,
     ) -> object: ...
 
@@ -154,6 +156,7 @@ class HostDeliverFn(Protocol):
         content: str,
         kind: str = "chat",
         payload_json: str | None = None,
+        delivery: InboxDelivery | None = None,
     ) -> Awaitable[dict[str, object]]: ...
 
 
@@ -369,6 +372,7 @@ def _accept_local_cluster_message(
     op_key: str,
     content: str,
     payload_json: str | None,
+    delivery: InboxDelivery | None,
 ) -> int:
     accepted = writes.accept(
         InboundRequest(
@@ -378,6 +382,7 @@ def _accept_local_cluster_message(
             "chat",
             content,
             payload_json,
+            **delivery_argument(delivery),
         )
     )
     return accepted.receipt.inbox_id
@@ -394,6 +399,7 @@ async def send_external_message(
     op_key: str,
     content: str,
     payload_json: str | None = None,
+    delivery: InboxDelivery | None = None,
 ) -> int | None:
     target_node, routed = await asyncio.to_thread(
         _resolve_send_route, writes, cluster_uuid, host_node, local_node
@@ -407,6 +413,7 @@ async def send_external_message(
             op_key=op_key,
             content=content,
             payload_json=payload_json,
+            delivery=delivery,
         )
     if target_node is not None and target_node != local_node and host_deliver is not None:
         res = await host_deliver(
@@ -417,6 +424,7 @@ async def send_external_message(
             content=content,
             kind="chat",
             payload_json=payload_json,
+            delivery=delivery,
         )
         inbox_id = res.get("inbox_id")
         return inbox_id if isinstance(inbox_id, int) and not isinstance(inbox_id, bool) else None

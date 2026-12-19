@@ -15,7 +15,7 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from base.agents.messages.inbound import InboxDelivery
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites

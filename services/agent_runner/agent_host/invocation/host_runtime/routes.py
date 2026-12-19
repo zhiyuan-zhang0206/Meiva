@@ -27,12 +27,12 @@ from base.agents.incarnation.prior_messages import (
     PriorChatCursorStaleError,
     PriorChatPageUnavailableError,
 )
-from base.agents.messages.inbound import delivery_argument
 from base.agents.messages.quote import host_chat_payload
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.agents.upload_delivery.host_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
+from base.api_contracts.inbox_delivery import delivery_argument
 from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases

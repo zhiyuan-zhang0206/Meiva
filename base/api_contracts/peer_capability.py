@@ -9,6 +9,7 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 from .agent_contract import Harness
 from .agent_roster import AgentDirectoryRow
 from .caller_identity import CallerAgent
+from .inbox_delivery import StrictInboxDelivery
 from .live_chat import AgentRunStatus
 from .runtime_event import LegacyAgentAlias
 
@@ -59,6 +60,13 @@ class SendMessageQuery(_Strict):
     to: AgentTarget
     content: Annotated[str, Field(min_length=1, pattern=r"\S")]
     operation_key: str | None = None
+    delivery: StrictInboxDelivery | None = Field(
+        default=None,
+        description=(
+            "How the message reaches the target: `steer` (the default) joins a running turn, "
+            "`queue` waits for the next turn."
+        ),
+    )
 
 
 class SpawnAgentQuery(_Strict):

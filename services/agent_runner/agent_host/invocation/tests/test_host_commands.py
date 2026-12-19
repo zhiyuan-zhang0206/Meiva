@@ -10,9 +10,9 @@ import pytest
 
 from base.agents.inbox.host_write import DeliveryReceipt, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
-from base.agents.messages.inbound import InboxDelivery
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER

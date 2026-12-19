@@ -16,9 +16,9 @@ from uuid import UUID
 from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError, OperationKey
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.messages.envelope import wrap_inbound
-from base.agents.messages.inbound import InboxDelivery
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (

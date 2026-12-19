@@ -22,6 +22,7 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -68,6 +69,7 @@ class AgentMessage:
     content: str
     payload_json: str | None
     principal: OriginPrincipal
+    delivery: InboxDelivery | None = None
 
     def as_peer_inbound(self) -> PeerInbound:
         return PeerInbound(
@@ -76,6 +78,7 @@ class AgentMessage:
             kind=self.kind,
             content=self.content,
             payload_json=self.payload_json,
+            delivery=self.delivery,
         )
 
     def request(self) -> InboundRequest:
@@ -86,6 +89,7 @@ class AgentMessage:
             self.kind,
             self.content,
             self.payload_json,
+            **delivery_argument(self.delivery),
         )
 
 
@@ -98,6 +102,7 @@ def install_outbox(conn: Connection) -> None:
             kind TEXT NOT NULL,
             content TEXT NOT NULL,
             payload_json TEXT,
+            delivery TEXT CHECK (delivery IN ('steer', 'queue')),
             digest TEXT NOT NULL,
             last_attempt INTEGER NOT NULL DEFAULT 0,
             inbox_id INTEGER CHECK (inbox_id > 0),
@@ -118,6 +123,7 @@ def install_outbox(conn: Connection) -> None:
             kind TEXT NOT NULL,
             content TEXT NOT NULL,
             payload_json TEXT,
+            delivery TEXT CHECK (delivery IN ('steer', 'queue')),
             digest TEXT NOT NULL,
             reason TEXT NOT NULL
         ) STRICT
@@ -127,10 +133,12 @@ def install_outbox(conn: Connection) -> None:
 def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessage:
     request = message.request()
     digest = request_digest(request)
+    delivery = None if message.delivery is None else message.delivery.value
     _ = conn.execute(
         """
-        INSERT INTO agent_message_outbox (operation_key, target, kind, content, payload_json, digest)
-        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(operation_key) DO NOTHING
+        INSERT INTO agent_message_outbox
+            (operation_key, target, kind, content, payload_json, delivery, digest)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(operation_key) DO NOTHING
         """,
         (
             message.operation_key.value,
@@ -138,17 +146,18 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
             message.kind,
             message.content,
             message.payload_json,
+            delivery,
             digest,
         ),
     )
     row = conn.execute(
-        "SELECT digest, inbox_id FROM agent_message_outbox WHERE operation_key = ?",
+        "SELECT digest, inbox_id, delivery FROM agent_message_outbox WHERE operation_key = ?",
         (message.operation_key.value,),
     )
     match object_of(row.fetchone):
-        case (str() as stored, None):
+        case (str() as stored, None, (str() | None) as stored_delivery):
             receipt = None
-        case (str() as stored, int() as inbox_id):
+        case (str() as stored, int() as inbox_id, (str() | None) as stored_delivery):
             receipt = DeliveryReceipt(
                 message.target,
                 request.principal,
@@ -158,7 +167,7 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
             )
         case _:
             raise ValueError("invalid persisted agent message receipt")
-    if stored != digest:
+    if stored != digest or stored_delivery != delivery:
         raise OperationKeyConflictError(
             "operation key already identifies a different agent message"
         )
@@ -210,7 +219,7 @@ def pending_batch(
 ) -> list[AgentMessage]:
     rows = conn.execute(
         """
-        SELECT operation_key, target, kind, content, payload_json, digest
+        SELECT operation_key, target, kind, content, payload_json, delivery, digest
         FROM agent_message_outbox WHERE inbox_id IS NULL
         ORDER BY last_attempt, queue_id LIMIT ?
         """,
@@ -255,8 +264,8 @@ def dead_letter(conn: Connection, message: AgentMessage, reason: str) -> bool:
     _ = conn.execute(
         """
         INSERT INTO agent_message_dead_letter
-            (operation_key, target, kind, content, payload_json, digest, reason)
-        SELECT operation_key, target, kind, content, payload_json, digest, ?
+            (operation_key, target, kind, content, payload_json, delivery, digest, reason)
+        SELECT operation_key, target, kind, content, payload_json, delivery, digest, ?
         FROM agent_message_outbox WHERE operation_key = ? AND inbox_id IS NULL
         ON CONFLICT(operation_key) DO UPDATE SET reason = excluded.reason
         """,
@@ -276,6 +285,7 @@ def _pending_message(source: OutboxSource, principal: OriginPrincipal, row: obje
             str() as kind,
             str() as content,
             (str() | None) as payload,
+            (str() | None) as delivery,
             str() as digest,
         ):
             message = AgentMessage(
@@ -286,6 +296,7 @@ def _pending_message(source: OutboxSource, principal: OriginPrincipal, row: obje
                 content,
                 payload,
                 principal,
+                None if delivery is None else InboxDelivery(delivery),
             )
             if request_digest(message.request()) == digest:
                 return message
@@ -350,6 +361,7 @@ class AgentMessageDelivery:
         *,
         kind: str = "message",
         payload_json: str | None = None,
+        delivery: InboxDelivery | None = None,
         authorize_source: Callable[[Connection], None] | None = None,
     ) -> QueuedAgentMessage:
         agent = parse_agent_uuid(source)
@@ -361,11 +373,18 @@ class AgentMessageDelivery:
             content,
             payload_json,
             OriginPrincipal(f"agent:{agent}"),
+            delivery,
         )
         return self._enqueue(message, authorize_source)
 
     def enqueue_from_node(
-        self, target: UUID, operation_key: OperationKey, content: str, *, kind: str = "chat"
+        self,
+        target: UUID,
+        operation_key: OperationKey,
+        content: str,
+        *,
+        kind: str = "chat",
+        delivery: InboxDelivery | None = None,
     ) -> QueuedAgentMessage:
         """Queue a node schedule's message in the node outbox, for a local or remote Agent."""
         message = AgentMessage(
@@ -376,6 +395,7 @@ class AgentMessageDelivery:
             content,
             None,
             self._principal(NODE_OUTBOX),
+            delivery,
         )
         return self._enqueue(message, None)
 

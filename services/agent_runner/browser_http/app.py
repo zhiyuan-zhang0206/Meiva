@@ -16,7 +16,6 @@ from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from base.agents.history.live_cursor import MAX_TIMELINE_CURSOR_LENGTH
-from base.agents.messages.inbound import StrictInboxDelivery
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.agents.upload_delivery.host_attachments import (
@@ -24,6 +23,7 @@ from base.agents.upload_delivery.host_attachments import (
     AttachmentId,
 )
 from base.api_contracts.ask import AnswerQuestions
+from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.statistics import StatsWindowHours

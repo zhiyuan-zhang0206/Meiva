@@ -10,7 +10,7 @@ from uuid import UUID
 
 import httpx
 import pytest
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -25,6 +25,7 @@ from base.agents.inbox.sqlite_store import (
     install_inbox_schema,
     read_inbound_facts,
 )
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
@@ -47,6 +48,7 @@ from services.agent_runner.agent_host.invocation.agent_message_wire import (
     INBOX_ACK,
     AckBody,
     AgentMessagePacket,
+    PeerInbound,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 
@@ -225,6 +227,69 @@ async def test_http_restart_partition_and_lost_ack_replay_from_durable_outbox(
             assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
             assert _facts(target) == [committed]
             assert hints == [AGENT]
+
+
+@pytest.mark.parametrize(
+    ("delivery", "stored"),
+    [
+        (None, InboxDelivery.STEER),
+        (InboxDelivery.STEER, InboxDelivery.STEER),
+        (InboxDelivery.QUEUE, InboxDelivery.QUEUE),
+    ],
+)
+async def test_local_and_remote_targets_store_the_chosen_delivery(
+    tmp_path: Path, delivery: InboxDelivery | None, stored: InboxDelivery
+) -> None:
+    source, target, _ = _pair(tmp_path)
+    local_key = OperationKey("local-delivery")
+    remote_key = OperationKey("remote-delivery")
+    assert (
+        source.enqueue(OTHER_AGENT, OTHER_AGENT, local_key, "local", delivery=delivery).receipt
+        is None
+    )
+    assert (
+        source.enqueue(OTHER_AGENT, AGENT, remote_key, "remote", delivery=delivery).receipt is None
+    )
+    source = _restart(source)
+    assert await source.dispatch_pending(OTHER_AGENT, _unexpected, limit=1) == 1
+    (local,) = _facts(source, OTHER_AGENT)
+    assert (local.content, local.delivery) == ("local", stored)
+
+    async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
+        return target.receive(packet)
+
+    assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
+    (remote,) = _facts(target)
+    assert (remote.content, remote.delivery) == ("remote", stored)
+
+
+def test_peer_inbound_rejects_an_unknown_delivery() -> None:
+    body = json.dumps(
+        {
+            "agent": str(AGENT),
+            "operation_key": "unknown-delivery",
+            "kind": "message",
+            "content": "hi",
+            "payload_json": None,
+            "delivery": "later",
+        }
+    ).encode()
+    with pytest.raises(ValidationError):
+        _ = PeerInbound.model_validate_json(body)
+
+
+async def test_reusing_an_outbox_key_with_another_delivery_conflicts(tmp_path: Path) -> None:
+    source, _, _ = _pair(tmp_path)
+    assert (
+        source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=InboxDelivery.QUEUE).receipt
+        is None
+    )
+    assert (
+        source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=InboxDelivery.QUEUE).receipt
+        is None
+    )
+    with pytest.raises(OperationKeyConflictError):
+        _ = source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=InboxDelivery.STEER)
 
 
 def test_ordinary_commit_hints_once_and_managed_wake_still_handles_replay(tmp_path: Path) -> None:

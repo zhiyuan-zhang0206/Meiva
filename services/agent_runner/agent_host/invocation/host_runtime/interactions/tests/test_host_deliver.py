@@ -20,6 +20,7 @@ from base.agents.inbox.host_write import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryQuery
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
@@ -146,18 +147,20 @@ def _raw_envelope(
     kind: str = "chat",
     content: str = "hello",
     payload_json: str | None = None,
+    delivery: str | None = None,
 ) -> bytes:
-    return json.dumps(
-        {
-            "sender_node": sender_node,
-            "target_agent": target_agent,
-            "sender_principal": sender_principal,
-            "operation_key": operation_key,
-            "kind": kind,
-            "content": content,
-            "payload_json": payload_json,
-        }
-    ).encode("utf-8")
+    envelope: dict[str, object] = {
+        "sender_node": sender_node,
+        "target_agent": target_agent,
+        "sender_principal": sender_principal,
+        "operation_key": operation_key,
+        "kind": kind,
+        "content": content,
+        "payload_json": payload_json,
+    }
+    if delivery is not None:
+        envelope["delivery"] = delivery
+    return json.dumps(envelope).encode("utf-8")
 
 
 async def _wait_ready(client: httpx.AsyncClient, port: int) -> None:
@@ -248,11 +251,56 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
     with read_transaction(tmp_path / str(AGENT) / "agent.db", timeout_s=2.0) as conn:
         row = object_of(
             conn.execute(
-                "SELECT principal, content, payload_json FROM host_inbox WHERE id = ?",
+                "SELECT principal, content, payload_json, delivery FROM host_inbox WHERE id = ?",
                 (first["inbox_id"],),
             ).fetchone
         )
-        assert row == (f"external:{ext_uuid}", "Check build", meta)
+        assert row == (f"external:{ext_uuid}", "Check build", meta, "steer")
+
+
+@pytest.mark.parametrize(
+    ("delivery", "stored"),
+    [
+        (None, "steer"),
+        (InboxDelivery.STEER, "steer"),
+        (InboxDelivery.QUEUE, "queue"),
+    ],
+)
+async def test_host_deliver_stores_the_chosen_delivery_and_rejects_unknown(
+    tmp_path: Path, delivery: InboxDelivery | None, stored: str
+) -> None:
+    writes, _ = _setup_host(tmp_path)
+    route = host_deliver_peer_route(writes, local_node="mini")
+
+    async def resolve(url: httpx.URL) -> httpx.URL:
+        return url
+
+    async with httpx.AsyncClient(transport=_route_transport(route.handler)) as http_client:
+        deliver_client = HostDeliverClient(
+            client=http_client,
+            endpoints={"mini": httpx.URL("http://127.0.0.1:18282")},
+            resolve_endpoint=resolve,
+            local_node="air",
+            bearer_token=_TOKEN,
+        )
+        delivered = await deliver_client.deliver(
+            target_node="mini",
+            target_agent=AGENT,
+            sender_principal="external:0190a000-0000-7000-8000-000000000901",
+            operation_key=f"delivery-{delivery}",
+            content="delivery choice",
+            delivery=delivery,
+        )
+
+    with read_transaction(tmp_path / str(AGENT) / "agent.db", timeout_s=2.0) as conn:
+        row = object_of(
+            conn.execute(
+                "SELECT delivery FROM host_inbox WHERE id = ?", (delivered["inbox_id"],)
+            ).fetchone
+        )
+    assert row == (stored,)
+    status, _, _ = await route.handler(_raw_envelope(operation_key="bad", delivery="later"))
+    assert status == 400
 
 
 async def test_host_deliver_admits_only_members_for_agents_this_node_hosts(
@@ -449,6 +497,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
         content: str,
         kind: str = "chat",
         payload_json: str | None = None,
+        delivery: InboxDelivery | None = None,
     ) -> dict[str, object]:
         delivered_calls.append(
             {
@@ -459,6 +508,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
                 "content": content,
                 "kind": kind,
                 "payload_json": payload_json,
+                "delivery": delivery,
             }
         )
         return {"delivered": True, "inbox_id": 77, "host": target_node}
@@ -515,6 +565,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
     assert call["content"] == "Direct cross-host ping"
     assert call["kind"] == "chat"
     assert call["payload_json"] is None
+    assert call["delivery"] is None
 
 
 async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:

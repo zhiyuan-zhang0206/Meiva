@@ -14,11 +14,11 @@ from base.agents.context import HostedContext
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.incarnation.host_capability_wire import BornAncestor
-from base.agents.messages.inbound import InboxDelivery
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.user_delivery import StepItemIn
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT

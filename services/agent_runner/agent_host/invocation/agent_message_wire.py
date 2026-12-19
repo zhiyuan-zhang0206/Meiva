@@ -12,6 +12,7 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.api_contracts.inbox_delivery import StrictInboxDelivery, delivery_argument
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
@@ -36,6 +37,7 @@ class PeerInbound(BaseModel):
     kind: str
     content: str
     payload_json: str | None = None
+    delivery: StrictInboxDelivery | None = None
 
     def inbound(self, principal: OriginPrincipal) -> InboundRequest:
         return InboundRequest(
@@ -45,6 +47,7 @@ class PeerInbound(BaseModel):
             self.kind,
             self.content,
             self.payload_json,
+            **delivery_argument(self.delivery),
         )
 
     def body(self) -> bytes:
