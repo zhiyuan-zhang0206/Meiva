@@ -250,7 +250,7 @@ def test_incremental_transcript_reader_handles_partial_line_and_truncation(tmp_p
 
 async def test_descendant_refresh_backs_off_when_unchanged_and_resets_on_activity() -> None:
     timers = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=timers, now=timers.now)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
     fetches: list[bool] = []
     tasks: list[asyncio.Task[None]] = []
 

@@ -51,7 +51,7 @@ the original body, including the `Re: question #<id>` blocks of a question reply
 ### Timestamp ownership
 
 `TimestampPolicy` carries the configured `message_timestamps` switch, cluster timezone,
-weekday flag and captured instant. All inbox sources use the policy supplied by
+and captured instant; every rendered stamp always includes the abbreviated weekday. All inbox sources use the policy supplied by
 their adapter. MH uses its configured policy. Hosted external harnesses retain
 their default without a timestamp prefix, as do standalone MCP clients. Chat stamps its original creation time; the recorded
 body offset includes the complete emitted head in either switch state.
@@ -60,8 +60,8 @@ Callers pass unprefixed content and the policy rather than adding a second times
 MMH lifecycle, heartbeat, context and reply-visibility notes use this writer.
 
 Compaction uses the same policy. Replacement summaries keep their classifier heading
-first, then the configured timestamp immediately before the summary body. Both
-configuration switches remain available. Historical checkpoints are not rewritten.
+first, then the configured timestamp immediately before the summary body. The
+`message_timestamps` switch remains available; the weekday is always shown. Historical checkpoints are not rewritten.
 The Timeline body contract stays independent of model-facing formatting.
 
 Provider-owned subagents and internal runtime events receive no Meiva prefix.

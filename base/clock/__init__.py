@@ -14,7 +14,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 class ClockConfig:
     timezone: str
     authoritative_timezone: str | None
-    message_timestamp_weekday: bool
 
 
 class Timers(Protocol):
@@ -72,13 +71,11 @@ def utc_now() -> datetime:
 
 
 # meiva:note
-# The bracketed message timestamp of `moment` in the IANA zone `timezone`, with the weekday when
-# `weekday`. A zone name that names no zone raises `ZoneInfoNotFoundError`.
-def format_message_timestamp(moment: datetime, *, timezone: str, weekday: bool) -> str:
+# The bracketed message timestamp of `moment` in the IANA zone `timezone`, always with the
+# abbreviated weekday. A zone name that names no zone raises `ZoneInfoNotFoundError`.
+def format_message_timestamp(moment: datetime, *, timezone: str) -> str:
     local = moment.astimezone(ZoneInfo(timezone))
-    if weekday:
-        return local.strftime("[%Y-%m-%d %a %H:%M:%S]")
-    return local.strftime("[%Y-%m-%d %H:%M:%S]")
+    return local.strftime("[%Y-%m-%d %a %H:%M:%S]")
 
 
 class Clock:
@@ -123,14 +120,8 @@ class Clock:
     def explicit_zone(self) -> ZoneInfo:
         return ZoneInfo(self._config.timezone)
 
-    @property
-    def message_timestamp_weekday(self) -> bool:
-        return self._config.message_timestamp_weekday
-
     def format_timestamp(self, dt: datetime) -> str:
-        return format_message_timestamp(
-            dt, timezone=self._config.timezone, weekday=self._config.message_timestamp_weekday
-        )
+        return format_message_timestamp(dt, timezone=self._config.timezone)
 
     def now_timestamp(self) -> str:
         return self.format_timestamp(self.now())

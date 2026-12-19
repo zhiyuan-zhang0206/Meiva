@@ -46,7 +46,7 @@ it("opens expanded by default above the composer and retains independent drafts 
   expect(answerLayer.parentElement).toBe(toggle.parentElement);
   const stamp = screen.getByText("11/7 13:05").closest("time");
   expect(stamp?.getAttribute("datetime")).toBe(questions[0].created_at);
-  expect(stamp?.title).toBe("Asked 2026-11-07 13:05:00");
+  expect(stamp?.title).toBe("Asked 2026-11-07 Sat 13:05:00");
   const input = () => screen.getByRole<HTMLTextAreaElement>("textbox");
   expect(input().value).toBe("");
   fireEvent.change(input(), { target: { value: "First answer" } });

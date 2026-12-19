@@ -48,7 +48,7 @@ async def test_system_timers_suspend_the_task_without_blocking_the_loop() -> Non
 
 def test_the_clock_is_a_timers_that_delegates_to_the_timers_it_was_built_with() -> None:
     manual = ManualTimers(start=10.0, wall_start=_EPOCH)
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=manual, now=manual.now)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=manual, now=manual.now)
     timers: Timers = clock
     assert timers.monotonic() == 10.0
     timers.sleep(5.0)
@@ -58,7 +58,7 @@ def test_the_clock_is_a_timers_that_delegates_to_the_timers_it_was_built_with() 
 
 async def test_the_clock_awaits_through_its_timers_without_waiting() -> None:
     manual = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=manual, now=manual.now)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=manual, now=manual.now)
     real_start = time.monotonic()
     await clock.asleep(3600.0)
     assert manual.sleeps == [3600.0]
@@ -66,7 +66,7 @@ async def test_the_clock_awaits_through_its_timers_without_waiting() -> None:
 
 
 def test_a_clock_on_the_system_timers_reads_the_real_monotonic_clock() -> None:
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS, now=lambda: _EPOCH)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=lambda: _EPOCH)
     first = clock.monotonic()
     clock.sleep(0.0)
     assert clock.monotonic() >= first
@@ -130,11 +130,11 @@ def test_time_cannot_be_advanced_backwards() -> None:
 
 def test_the_wall_clock_moves_with_the_virtual_time_and_feeds_a_clock() -> None:
     timers = ManualTimers(wall_start=datetime(2026, 5, 6, 6, 32, 5, tzinfo=UTC))
-    clock = Clock(ClockConfig("Asia/Shanghai", None, False), timers=timers, now=timers.now)
-    assert clock.now_timestamp() == "[2026-05-06 14:32:05]"
+    clock = Clock(ClockConfig("Asia/Shanghai", None), timers=timers, now=timers.now)
+    assert clock.now_timestamp() == "[2026-05-06 Wed 14:32:05]"
     timers.advance(60.0)
     timers.sleep(5.0)
-    assert clock.now_timestamp() == "[2026-05-06 14:33:10]"
+    assert clock.now_timestamp() == "[2026-05-06 Wed 14:33:10]"
     assert timers.now() == datetime(2026, 5, 6, 6, 33, 10, tzinfo=UTC)
 
 

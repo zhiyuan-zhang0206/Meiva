@@ -20,7 +20,7 @@ from scripts.ci.pull_requests import (
 def _clock() -> Clock:
     timers = ManualTimers(wall_start=datetime(2026, 10, 1, tzinfo=UTC))
     return Clock(
-        ClockConfig(timezone="UTC", authoritative_timezone="UTC", message_timestamp_weekday=False),
+        ClockConfig(timezone="UTC", authoritative_timezone="UTC"),
         timers=timers,
         now=timers.now,
     )

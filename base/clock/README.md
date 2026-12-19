@@ -5,14 +5,14 @@ controls time without patching `time` or `asyncio`.
 
 ## Wall clock
 
-`Clock` carries a timezone, whether that name is authoritative for this process, and
-whether agent-facing timestamps carry the weekday. The host's system timezone is the only
+`Clock` carries a timezone and whether that name is authoritative for this process.
+The host's system timezone is the only
 timezone authority ([host config topology](../../docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md)):
 a composition root builds its clock once with `system_clock(environ)` (in `system_zone.py`), which resolves `TZ` (else
 the `/etc/localtime` link, `base.clock.system_zone`) and is authoritative for that zone. A
 schedule that runs in another zone is launched with `TZ` set to it. Components take the `Clock`,
 never a setting. `now()` is the injectable time source and `format_timestamp` is the single
-agent-facing timestamp representation.
+agent-facing timestamp representation; it always includes the abbreviated weekday.
 
 `zone()` treats an absent or unparseable authority as the host-zone signal, while
 `explicit_zone()` uses the configured timezone. Timestamp formatting converts timezone-aware

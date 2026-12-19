@@ -52,9 +52,7 @@ def _ticking_context(timers: ManualTimers) -> MeivaContext:
     return MeivaContext(
         agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=lambda: Clock(
-            ClockConfig("UTC", "UTC", False), timers=timers, now=timers.now
-        ),
+        clock_factory=lambda: Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now),
     )
 
 

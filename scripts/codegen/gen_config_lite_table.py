@@ -149,7 +149,6 @@ class LiteField(NamedTuple):
 
 
 LITE_MANIFEST: tuple[LiteField, ...] = (
-    LiteField("message_timestamp_weekday", "literal", "format_timestamp weekday rendering"),
     LiteField("machine_name", "literal", "base/cluster/machine.py identity reads"),
     LiteField("machine_serve_gateway", "none", "machine_role() capability detection"),
     LiteField("machine_serve_agent_runner", "none", "machine_role() capability detection"),

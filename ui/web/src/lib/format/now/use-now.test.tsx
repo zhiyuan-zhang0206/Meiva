@@ -6,6 +6,7 @@ import { useNow } from "./use-now";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("useNow", () => {
@@ -42,5 +43,35 @@ describe("useNow", () => {
     });
 
     expect(result.current.getTime()).toBe(1_000_000);
+  });
+
+  it("shares one interval across subscribers for the same page clock and interval", () => {
+    vi.useFakeTimers();
+    let wall = 1_000_000;
+    let reads = 0;
+    const readWall = () => {
+      reads += 1;
+      return wall;
+    };
+    const first = renderHook(() => useNow(1_000, readWall));
+    const second = renderHook(() => useNow(1_000, readWall));
+
+    reads = 0;
+    wall += 60_000;
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(reads).toBe(1);
+    expect(first.result.current.getTime()).toBe(1_060_000);
+    expect(second.result.current.getTime()).toBe(1_060_000);
+
+    first.unmount();
+    reads = 0;
+    wall += 1_000;
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(reads).toBe(1);
+    expect(second.result.current.getTime()).toBe(1_061_000);
   });
 });

@@ -102,9 +102,7 @@ async def test_pg_free_computer_daemon_audits_actions_and_task_sessions_over_soc
         sock.parent.mkdir(parents=True, exist_ok=True)
         now_box = [datetime(2026, 12, 14, 12, 0, tzinfo=UTC)]
         clock = Clock(
-            ClockConfig(
-                timezone="UTC", authoritative_timezone="UTC", message_timestamp_weekday=False
-            ),
+            ClockConfig(timezone="UTC", authoritative_timezone="UTC"),
             timers=SYSTEM_TIMERS,
             now=lambda: now_box[0],
         )

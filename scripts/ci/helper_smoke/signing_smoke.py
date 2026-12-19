@@ -70,9 +70,7 @@ def install_env(artifact_dir: Path | None = None) -> lifecycle.InstallEnv:
         facts=LaunchdFacts.of(host, user_home=Path.home()),
         run=host.run,
         timers=SYSTEM_TIMERS,
-        clock=Clock(
-            ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS
-        ),
+        clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),
         rng=random.SystemRandom(),
     )
     return lifecycle.InstallEnv(

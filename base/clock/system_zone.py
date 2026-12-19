@@ -62,4 +62,4 @@ def zone_name(zone: str | tzinfo) -> str:
 def system_clock(environ: Mapping[str, str]) -> Clock:
     local = utc_now().astimezone().tzinfo or UTC
     name = zone_name(system_timezone(environ, local_zone=local))
-    return Clock(ClockConfig(name, name, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
+    return Clock(ClockConfig(name, name), timers=SYSTEM_TIMERS)

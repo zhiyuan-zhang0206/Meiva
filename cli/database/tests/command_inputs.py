@@ -72,7 +72,7 @@ def command_runtime(tmp_path: Path) -> CommandRuntime:
         rng=seeded_rng(),
         secure_rng=random.SystemRandom(),
         clock=Clock(
-            ClockConfig("UTC", None, message_timestamp_weekday=False),
+            ClockConfig("UTC", None),
             timers=timers,
             now=timers.now,
         ),

@@ -46,8 +46,15 @@ clipping ancestor; the Playwright check in
 `tests/e2e/visual/test_work_block_chrome.py` verifies both the primary message's
 unclipped stamp and the absence of below-card chrome inside `[data-turn-id]`.
 
-The stamp carries no brackets (`2026-05-06 16:56:29`, not `[2026-05-06 …]`) and
-renders at `text-[9px]`; Copy is a `size-2.5` icon with no padding, so the control
+The stamp renders as a `<time>` with the message wording (`Just now`, `3 minutes
+ago`, `16:56`, `Yesterday 16:56`, or a weekday and date) and no brackets; its
+exact absolute time is the `title` tooltip and the accessible label
+(`3 minutes ago (2026-05-06 Wed 16:56:29)`), so the visible text can trade
+precision for readability while assistive technology still receives the exact
+time. It uses the 24-hour clock (`useTimeFormat` has no viewer 12/24-hour
+setting), re-renders only when its visible label changes, and renders the exact
+absolute time on the server until hydration. It renders at `text-[9px]`; Copy
+is a `size-2.5` icon with no padding, so the control
 fits the 12px band instead of overlapping the message edge it sits below, and
 reads no taller than the stamp beside it (user 2026-10-22 — at `size-3` the glyph
 was visibly bigger than the time). Its hit area is an invisible `after:-inset-1`

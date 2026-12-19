@@ -15,13 +15,6 @@
       "literal",
       ""
     ],
-    "message_timestamp_weekday": [
-      "general",
-      "MEIVA_MESSAGE_TIMESTAMP_WEEKDAY",
-      "bool",
-      "literal",
-      false
-    ],
     "machine_name": [
       "general",
       "MEIVA_MACHINE_NAME",
@@ -167,7 +160,6 @@
     "memory_search_pidfile": "services",
     "memory_search_port": "services",
     "memory_search_uri": "services",
-    "message_timestamp_weekday": "general",
     "message_timestamps": "general",
     "moonshot_api_key": "lm",
     "neighbors_default_depth": "display",
@@ -366,7 +358,6 @@
     "memory_search_pidfile": "MEIVA_MEMORY_SEARCH_PIDFILE",
     "memory_search_port": "MEIVA_MEMORY_SEARCH_PORT",
     "memory_search_uri": "MEIVA_MEMORY_SEARCH_URI",
-    "message_timestamp_weekday": "MEIVA_MESSAGE_TIMESTAMP_WEEKDAY",
     "message_timestamps": "MEIVA_MESSAGE_TIMESTAMPS",
     "moonshot_api_key": "MOONSHOT_API_KEY",
     "neighbors_default_depth": "MEIVA_NEIGHBORS_DEFAULT_DEPTH",
@@ -565,7 +556,6 @@
     "memory_search_pidfile": "host",
     "memory_search_port": "cluster-pinned",
     "memory_search_uri": "cluster-pinned",
-    "message_timestamp_weekday": "cluster-pinned",
     "message_timestamps": "cluster-pinned",
     "moonshot_api_key": "cluster-pinned",
     "neighbors_default_depth": "cluster-pinned",
@@ -764,7 +754,6 @@
     "memory_search_pidfile": "gateway",
     "memory_search_port": "gateway",
     "memory_search_uri": "gateway",
-    "message_timestamp_weekday": "common",
     "message_timestamps": "common",
     "moonshot_api_key": "agent-runner",
     "neighbors_default_depth": "common",

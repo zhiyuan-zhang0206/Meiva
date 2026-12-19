@@ -412,7 +412,7 @@ def main() -> None:
     _ = build_arg_parser().parse_args(namespace=args)
     home = require_directory(args.home)
     image = _start(args, home)
-    clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
+    clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
     system_timezone = system_timezone_of(
         os.environ, local_zone=clock.now().astimezone().tzinfo or UTC
     )
