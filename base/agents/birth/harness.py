@@ -34,7 +34,6 @@ from base.api_contracts.agent_contract import (
     ProbedHarnessModel,
     coerce_harness,
     harness_adapter_facts,
-    harness_capabilities,
     parse_spawner_agent_id,
 )
 from base.host.boundary.json_values import is_object_dict
@@ -86,16 +85,9 @@ def _require_launchable(
     )
 
 
-def _refuse_unforkable_source(
+def _refuse_cross_machine_fork(
     source: Harness, fork_from: int, *, source_machine: object, target_machine: str | None
 ) -> None:
-    if not harness_capabilities(source).can_fork:
-        raise ForkHarnessMismatch(
-            f"cannot fork agent {fork_from}: it runs on {source.value!r}, and agy has no supported "
-            f"fork entry (the in-process RPC `ForkConversation` is not a public interface, and a "
-            f"fork made through it gets no cache hit). Spawn a new agent with "
-            f"config_overlay={{'harness': {source.value!r}}} instead."
-        )
     if (
         harness_adapter_facts(source).kind is HarnessAdapterKind.EXTERNAL_CLI
         and target_machine is not None
@@ -118,12 +110,12 @@ class _BirthCursor(Protocol):
 
 # meiva:note
 # A fork keeps its source's harness. A native meiva fork copies the checkpointed
-# conversation; a Claude Code or Codex fork clones the CLI session on the machine
-# the source runs on (`base/lm/harness/docs/fork.md`), so it needs the target on
-# that same machine, because the CLI keeps its transcript in a local directory. A
-# fork across harnesses is refused: the transcripts are different formats. Antigravity
-# has no supported fork entry. This check runs inside the birth transaction (and
-# prechecks) so any caller that skipped client-side validation still fails fast.
+# conversation; an external fork clones the CLI session on the machine the source runs
+# on (`base/lm/harness/docs/fork.md`), so it needs the target on that same machine,
+# because the CLI keeps its transcript in a local directory. A fork across harnesses
+# is refused: the transcripts are different formats. This check runs inside the birth
+# transaction (and prechecks) so any caller that skipped client-side validation still
+# fails fast.
 # meiva:link base/agents/docs/harness/harness.md
 def resolve_birth_harness(
     cur: _BirthCursor,
@@ -164,7 +156,7 @@ def resolve_birth_harness(
             )
     if source not in launchable:
         _require_launchable(source, fork_from, launchable)
-    _refuse_unforkable_source(
+    _refuse_cross_machine_fork(
         source, fork_from, source_machine=source_machine, target_machine=machine
     )
     return _require_launchable(source, fork_from, launchable).value

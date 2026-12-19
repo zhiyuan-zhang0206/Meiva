@@ -23,10 +23,11 @@ from base.lm.harness.antigravity.transcript.input_store import (
 )
 from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport
-from base.lm.harness.base_session import ActiveTurn, SessionBinding
+from base.lm.harness.base_session import ActiveTurn, SessionAuthority, SessionBinding
 from base.lm.harness.events import BridgeEvent, ToolResult, UnsolicitedSink
 from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.session import SessionClock
+from base.lm.harness.session.evidence.fork import PinnedFork
 from base.lm.harness.session.transcript.record_file import RecordFile
 
 FAKE_CLI = Path(__file__).with_name("fake_agy.py")
@@ -158,7 +159,12 @@ def make_session(
     write_seconds: float = 1.0,
     reply_seconds: float = 30.0,
     clock: SessionClock | None = None,
+    agent_id: int | None = None,
     registry: SessionRegistry | None = None,
+    fork_source_agent_id: int | None = None,
+    pinned_fork: PinnedFork | None = None,
+    machine: str | None = None,
+    authority: SessionAuthority | None = None,
     count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
     rpc_address: str | None = None,
 ) -> AgySession:
@@ -187,7 +193,13 @@ def make_session(
         environ=env,
         transport_factory=transport_factory,
         binding=SessionBinding(
-            agent_id=1 if registry is not None else None, registry=registry, unsolicited=unsolicited
+            agent_id=agent_id if agent_id is not None else (1 if registry is not None else None),
+            registry=registry,
+            unsolicited=unsolicited,
+            fork_source_agent_id=fork_source_agent_id,
+            pinned_fork=pinned_fork,
+            machine=machine,
+            authority=authority,
         ),
         clock=clock,
         home=tmp_path / "home",
@@ -234,7 +246,12 @@ async def start(
     write_seconds: float = 1.0,
     reply_seconds: float = 30.0,
     clock: SessionClock | None = None,
+    agent_id: int | None = None,
     registry: SessionRegistry | None = None,
+    fork_source_agent_id: int | None = None,
+    pinned_fork: PinnedFork | None = None,
+    machine: str | None = None,
+    authority: SessionAuthority | None = None,
     rpc_address: str | None = None,
 ) -> Harness:
     if pre_rows:
@@ -255,7 +272,12 @@ async def start(
         write_seconds=write_seconds,
         reply_seconds=reply_seconds,
         clock=clock,
+        agent_id=agent_id,
         registry=registry,
+        fork_source_agent_id=fork_source_agent_id,
+        pinned_fork=pinned_fork,
+        machine=machine,
+        authority=authority,
         rpc_address=rpc_address,
     )
     await session.start(resume=resume)

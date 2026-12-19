@@ -22,8 +22,8 @@ rows are not rewritten or rejected on upgrade).
 (`built_in` or `external_cli`) and launchability. `HarnessCapabilities`
 (`HARNESS_CAPABILITIES`) declares the feature grid every caller reads for gates and help visibility
 (`can_fork`, `can_compact`, `can_attach`, `can_restart_while_running`,
-`has_context_meter`); fork locality is derived from the adapter kind and
-`can_fork`, so a harness that cannot fork has no source-host rule.
+`has_context_meter`); fork locality is derived from the adapter kind, so every
+external CLI source forks only on its own machine.
 `UNKNOWN_HARNESS_CAPABILITIES` answers a caller whose harness name this build does not know.
 `HARNESS_BILLING` owns billing. Prompt
 profile facts (file tool, prompt tone variant, built-in timeout note) live in
@@ -167,13 +167,15 @@ Standalone use keeps its native settings. All MMH agents use
 
 ## The fork rule
 
-A fork keeps its source's harness. `meiva`, `claude_code` and `codex` sources fork (an external
-one only onto its own machine, because the CLI session it clones is a local file; see
-[forking an external harness agent](../../../lm/harness/docs/fork.md)). Naming another harness on a
-fork, forking an external source onto another machine, or forking an `antigravity` source raises
-`ForkHarnessMismatch` (`fork_harness_mismatch`, HTTP 400) in prechecks and the birth transaction,
-rolling the birth back; a forkable external source's locality rule is derived from the
-adapter kind and `can_fork` and requires the target on that source host.
+A fork keeps its source's harness. `meiva`, `claude_code`, `codex` and `antigravity`
+sources fork (an external one only onto its own machine, because the CLI session it
+clones is a local file; see
+[forking an external harness agent](../../../lm/harness/docs/fork.md); Antigravity
+requires `agy` 1.5.23 or later on its first start). Naming another harness on a
+fork or forking an external source onto another machine raises
+`ForkHarnessMismatch` (`fork_harness_mismatch`, HTTP 400) in prechecks and the birth
+transaction, rolling the birth back; the locality rule is derived from the adapter
+kind and requires the target on that source host.
 A source with no launcher raises `HarnessNotLaunchable`.
 
 ## No launcher, no birth

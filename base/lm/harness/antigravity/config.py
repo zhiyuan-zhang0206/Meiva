@@ -25,6 +25,10 @@ MINIMUM_ACP_VERSION = (1, 5, 14)
 # the same). The existing 1.5.14 startup gate keeps every started session above this floor.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 MINIMUM_COMPACT_VERSION = (1, 5, 0)
+# meiva:note
+# `agy acp` advertises and implements the standard ACP `session/fork` method from 1.5.23.
+# meiva:link base/lm/harness/antigravity/docs/antigravity.md
+MINIMUM_FORK_VERSION = (1, 5, 23)
 
 
 def agent_version(initialized: dict[str, object]) -> str | None:
@@ -59,6 +63,33 @@ def require_compact_version(version: str | None) -> None:
         raise RuntimeError(
             f"Antigravity context compaction over ACP requires agy {minimum} or later, got {version!r}"
         )
+
+
+def _require_fork_version(initialized: dict[str, object]) -> str:
+    version = agent_version(initialized)
+    parsed = _version_tuple(version)
+    if not isinstance(version, str) or parsed is None or parsed < MINIMUM_FORK_VERSION:
+        minimum = ".".join(map(str, MINIMUM_FORK_VERSION))
+        raise RuntimeError(f"ACP session/fork requires agy {minimum} or later, got {version!r}")
+    return version
+
+
+def _require_fork_capability(initialized: dict[str, object]) -> None:
+    caps = initialized.get("agentCapabilities")
+    session_caps = caps.get("sessionCapabilities") if is_object_dict(caps) else None
+    fork = session_caps.get("fork") if is_object_dict(session_caps) else None
+    if not is_object_dict(fork):
+        version = agent_version(initialized)
+        raise RuntimeError(
+            f"agy {version!r} does not advertise ACP session/fork in "
+            f"agentCapabilities.sessionCapabilities.fork"
+        )
+
+
+def require_fork_support(initialized: dict[str, object]) -> str:
+    version = _require_fork_version(initialized)
+    _require_fork_capability(initialized)
+    return version
 
 
 def resolve_antigravity_cli_model(model: str, reasoning_effort: str | None = None) -> str:

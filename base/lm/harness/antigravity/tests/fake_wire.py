@@ -14,6 +14,63 @@ SID = "conv-acp"
 STAMP = "2026-11-17T05:30:00Z"
 USAGE = {"inputTokens": 10, "cachedReadTokens": 30, "outputTokens": 3, "thoughtTokens": 2}
 STDOUT = threading.Lock()
+_ACTIVE_SID = [SID]
+
+
+def set_active_session(session_id: str) -> None:
+    _ACTIVE_SID[0] = session_id
+
+
+def agy_version() -> str:
+    for argument in sys.argv[1:]:
+        if argument.startswith("--test-agy-version="):
+            return argument.split("=", 1)[1]
+    return "1.5.14"
+
+
+def _version_tuple(version: str) -> tuple[int, int, int]:
+    parts = version.split("+", 1)[0].split(".")
+    return (int(parts[0]), int(parts[1]), int(parts[2]))
+
+
+def initialize_result() -> dict[str, Any]:
+    version = agy_version()
+    fork = _version_tuple(version) >= (1, 5, 23) and "--test-no-fork-capability" not in sys.argv
+    capabilities: dict[str, object] = {"sessionCapabilities": {"fork": {}}} if fork else {}
+    return {
+        "protocolVersion": 1,
+        "agentInfo": {"version": version},
+        "agentCapabilities": capabilities,
+    }
+
+
+def transcript_file(home: Path, session_id: str) -> Path:
+    return (
+        home
+        / ".gemini/antigravity-cli/brain"
+        / session_id
+        / ".system_generated/logs/transcript_full.jsonl"
+    )
+
+
+def fork_session(data: dict[str, Any], request: int) -> Path:
+    home = Path(os.environ["HOME"])
+    params = data["params"]
+    source = params["sessionId"]
+    source_transcript = transcript_file(home, source)
+    if "--test-fork-error" in sys.argv:
+        frame({"id": request, "error": {"code": -32000, "message": "fork failed"}})
+        return source_transcript
+    child = "conv-fork"
+    child_transcript = transcript_file(home, child)
+    if "--test-fork-no-transcript" not in sys.argv:
+        child_transcript.parent.mkdir(parents=True, exist_ok=True)
+        child_transcript.write_bytes(
+            source_transcript.read_bytes() if source_transcript.exists() else b""
+        )
+    set_active_session(child)
+    frame({"id": request, "result": {"sessionId": child}})
+    return child_transcript
 
 
 def frame(payload: dict[str, Any]) -> None:
@@ -27,7 +84,7 @@ def update(kind: str, **data: Any) -> None:
         {
             "method": "session/update",
             "params": {
-                "sessionId": SID,
+                "sessionId": _ACTIVE_SID[0],
                 "update": {"sessionUpdate": kind, **data},
             },
         }

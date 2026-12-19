@@ -238,7 +238,7 @@ HARNESS_CAPABILITIES: dict[Harness, HarnessCapabilities] = {
         has_context_meter=False,
     ),
     Harness.ANTIGRAVITY: HarnessCapabilities(
-        can_fork=False,
+        can_fork=True,
         can_compact=False,
         can_attach=False,
         can_restart_while_running=True,
