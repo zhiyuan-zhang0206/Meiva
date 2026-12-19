@@ -4,15 +4,16 @@ import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
+from functools import partial
 from typing import Final, Protocol
 
 from pydantic import BaseModel
 
+from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 from ._tool_schemas import (
-    CALLER_IDENTITY_RECOVERY,
     CALLER_TOOLS,
     IDENTITY_INSTRUCTIONS,
     MCP_EVENTS,
@@ -23,7 +24,6 @@ from ._validation import (
     McpArgs,
     McpEventParams,
     validate_ask_questions,
-    validate_relative_memory_path,
     validate_set_steps,
 )
 from .client_inbox import ClientInbox, ClientScope
@@ -37,8 +37,6 @@ _SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
     "2025-06-18",
     "2025-03-26",
 )
-_SCHEDULE_TRIGGERS: Final[frozenset[str]] = frozenset({"at", "cron", "every"})
-_SCHEDULE_ACTIONS: Final[frozenset[str]] = frozenset({"enable", "disable", "cancel", "run_now"})
 _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
     {
         "set_label",
@@ -129,33 +127,6 @@ class ClusterMcpBackend(Protocol):
 
     async def list_machines(self) -> list[dict[str, object]]: ...
 
-    async def list_schedules(self) -> list[dict[str, object]]: ...
-
-    async def get_schedule(self, schedule_id: int) -> dict[str, object]: ...
-
-    async def create_schedule(
-        self,
-        *,
-        name: str,
-        trigger_kind: str,
-        message: str,
-        target_agent: int | str | None = None,
-        run_at: str | None = None,
-        cron_expr: str | None = None,
-        interval_seconds: int | None = None,
-        timezone: str | None = None,
-        timeout_seconds: int = 600,
-        description: str | None = None,
-        enabled: bool = True,
-        creator: str | None = None,
-    ) -> dict[str, object]: ...
-
-    async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]: ...
-
-    async def memory_search(self, query: str, *, k: int = 5) -> list[dict[str, object]]: ...
-
-    async def memory_read(self, path: str) -> dict[str, object]: ...
-
     async def create_subscription(
         self,
         agent_uuid: str,
@@ -200,10 +171,16 @@ class _CallerContext:
 
 
 @dataclass(frozen=True, slots=True)
+class McpToolContext:
+    principal: str | None
+    require_caller: Callable[[str], Awaitable[str]]
+
+
+@dataclass(frozen=True, slots=True)
 class McpTool:
     name: str
     descriptor: dict[str, object]
-    call: Callable[[object, str | None], Awaitable[dict[str, object]]]
+    call: Callable[[object, McpToolContext], Awaitable[dict[str, object]]]
 
     @classmethod
     def bind[Input: BaseModel, Output: BaseModel](
@@ -212,12 +189,12 @@ class McpTool:
         description: str,
         query: type[Input],
         result: type[Output],
-        handler: Callable[[Input, str | None], Awaitable[Output]],
+        handler: Callable[[Input, McpToolContext], Awaitable[Output]],
     ) -> McpTool:
-        async def call(args: object, principal: str | None) -> dict[str, object]:
+        async def call(args: object, context: McpToolContext) -> dict[str, object]:
             if not is_object_dict(args):
                 raise ValueError("tools/call arguments must be an object")
-            page = await handler(query.model_validate(args), principal)
+            page = await handler(query.model_validate(args), context)
             return page.model_dump(mode="json")
 
         return cls(
@@ -255,6 +232,11 @@ class McpService:
     async def _require_caller_uuid(self, args: Mapping[str, object], ctx: _CallerContext) -> str:
         caller = args.get("caller")
         if not isinstance(caller, str) or not caller.strip():
+            raise ValueError(f"caller is required. {CALLER_IDENTITY_RECOVERY}")
+        return await self._verify_caller(caller, ctx=ctx)
+
+    async def _verify_caller(self, caller: str, *, ctx: _CallerContext) -> str:
+        if not caller.strip():
             raise ValueError(f"caller is required. {CALLER_IDENTITY_RECOVERY}")
         if ctx.caller_header is not None and ctx.caller_header.strip() != caller:
             raise ValueError(
@@ -347,7 +329,11 @@ class McpService:
             if tool is None:
                 data = await self._dispatch_tool(name, args, ctx)
             else:
-                data = await tool.call(params.get("arguments", {}), ctx.principal)
+                context = McpToolContext(
+                    principal=ctx.principal,
+                    require_caller=partial(self._verify_caller, ctx=ctx),
+                )
+                data = await tool.call(params.get("arguments", {}), context)
         except (TypeError, ValueError, KeyError, LookupError, RuntimeError, PermissionError) as exc:
             return _rpc_ok(
                 rpc_id,
@@ -536,75 +522,6 @@ class McpService:
             return {"machines": await self.backend.list_machines()}
         return None
 
-    async def _dispatch_schedule_and_memory(
-        self, name: str, args: Mapping[str, object], ctx: _CallerContext
-    ) -> dict[str, object] | None:
-        if name == "list_schedules":
-            return {"schedules": await self.backend.list_schedules()}
-        if name == "get_schedule":
-            return await self.backend.get_schedule(McpArgs.req_int(args, "schedule_id"))
-        if name == "create_schedule":
-            return await self._create_schedule(args, ctx)
-        if name == "manage_schedule":
-            action = McpArgs.req_str(args, "action")
-            if action not in _SCHEDULE_ACTIONS:
-                raise ValueError(
-                    f"manage_schedule action must be one of {sorted(_SCHEDULE_ACTIONS)}"
-                )
-            return await self.backend.manage_schedule(McpArgs.req_int(args, "schedule_id"), action)
-        if name == "memory_search":
-            query = McpArgs.req_str(args, "query")
-            raw_k = McpArgs.opt_int(args, "k")
-            k = 5 if raw_k is None else raw_k
-            if not 1 <= k <= 50:
-                raise ValueError("k must be between 1 and 50")
-            return {"query": query, "results": await self.backend.memory_search(query, k=k)}
-        if name == "memory_read":
-            path = validate_relative_memory_path(McpArgs.req_str(args, "path"))
-            return await self.backend.memory_read(path)
-        return None
-
-    async def _create_schedule(
-        self, args: Mapping[str, object], ctx: _CallerContext
-    ) -> dict[str, object]:
-        name = McpArgs.req_str(args, "name")
-        trigger_kind = McpArgs.req_str(args, "trigger_kind")
-        if trigger_kind not in _SCHEDULE_TRIGGERS:
-            raise ValueError(f"trigger_kind must be one of {sorted(_SCHEDULE_TRIGGERS)}")
-        message = McpArgs.req_str(args, "message")
-        run_at = McpArgs.opt_str(args, "run_at")
-        cron_expr = McpArgs.opt_str(args, "cron_expr")
-        interval_seconds = McpArgs.opt_int(args, "interval_seconds")
-        if trigger_kind == "at":
-            if not run_at:
-                raise ValueError("trigger_kind='at' requires run_at")
-            parsed_run_at = datetime.fromisoformat(run_at)
-            if parsed_run_at.utcoffset() is None:
-                raise ValueError("run_at must be timezone-aware ISO-8601")
-        elif trigger_kind == "cron":
-            if not cron_expr or not cron_expr.strip():
-                raise ValueError("trigger_kind='cron' requires cron_expr")
-        elif interval_seconds is None or interval_seconds < 30:
-            raise ValueError("trigger_kind='every' requires interval_seconds >= 30")
-        raw_timeout = McpArgs.opt_int(args, "timeout_seconds")
-        timeout_seconds = 600 if raw_timeout is None else raw_timeout
-        if timeout_seconds < 1:
-            raise ValueError("timeout_seconds must be >= 1")
-        return await self.backend.create_schedule(
-            name=name,
-            trigger_kind=trigger_kind,
-            message=message,
-            target_agent=McpArgs.opt_target(args, "target_agent"),
-            run_at=run_at,
-            cron_expr=cron_expr,
-            interval_seconds=interval_seconds,
-            timezone=McpArgs.opt_str(args, "timezone"),
-            timeout_seconds=timeout_seconds,
-            description=McpArgs.opt_str(args, "description"),
-            enabled=McpArgs.bool_val(args, "enabled", default=True),
-            creator=(await self._require_caller_uuid(args, ctx) if "caller" in args else None),
-        )
-
     async def _dispatch_tool(
         self, name: str, args: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object]:
@@ -616,10 +533,9 @@ class McpService:
             return await self.backend.register_agent(McpArgs.req_str(args, "label"))
         if name in _SELF_SCOPED_TOOLS:
             return await self._dispatch_scoped_tool(name, args, ctx)
-        for handler in (self._dispatch_agent_tool, self._dispatch_schedule_and_memory):
-            res = await handler(name, args, ctx)
-            if res is not None:
-                return res
+        res = await self._dispatch_agent_tool(name, args, ctx)
+        if res is not None:
+            return res
         raise ValueError(f"Unknown tool: {name}")
 
     async def _dispatch_scoped_tool(

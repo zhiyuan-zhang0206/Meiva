@@ -13,7 +13,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.decis
     schedule_spec,
     schedule_target,
     sdk_schedule_row,
-    trigger_kind_of,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.reads import (
     BORN_CHAIN_MAX_DEPTH,
@@ -45,12 +44,6 @@ def test_the_target_defaults_to_the_creator() -> None:
         _ = schedule_target(spec, None)
     named = ScheduleSpec(name="n", trigger_kind="every", message="m", target=7)
     assert schedule_target(named, None) == 7
-
-
-def test_unknown_trigger_kinds_fail_fast() -> None:
-    assert trigger_kind_of("cron") == "cron"
-    with pytest.raises(ValueError, match="trigger_kind must be one of"):
-        _ = trigger_kind_of("hourly")
 
 
 def test_a_stored_row_reads_as_an_sdk_schedule_owned_by_its_creator() -> None:

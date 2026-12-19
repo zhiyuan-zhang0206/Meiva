@@ -2,12 +2,9 @@ from __future__ import annotations
 
 from typing import Final, get_args
 
+from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
 from base.api_contracts.user_delivery import MAX_AGENT_STEPS, MAX_STEP_TITLE_CHARS, StepStatus
 
-CALLER_IDENTITY_RECOVERY: Final[str] = (
-    "Reuse this conversation's agent UUID. If this is a new conversation, "
-    "call register_agent(label), remember the returned UUID, and retry with it as caller."
-)
 IDENTITY_INSTRUCTIONS: Final[str] = (
     "Each conversation is its own Meiva agent. If you already have its UUID, reuse it. "
     "New conversations call register_agent(label) once and remember the returned UUID. "
@@ -316,83 +313,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "placement and inspecting cluster health."
         ),
         "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "list_schedules",
-        "description": "List all cluster schedules, including completed, cancelled, and disabled rows.",
-        "inputSchema": {"type": "object", "properties": {}},
-    },
-    {
-        "name": "get_schedule",
-        "description": "Get details of a single schedule by ID.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"schedule_id": {"type": "integer"}},
-            "required": ["schedule_id"],
-        },
-    },
-    {
-        "name": "create_schedule",
-        "description": (
-            "Create a schedule on this host with trigger_kind ('at', 'cron', or 'every') "
-            "that delivers a message to any agent of the cluster. target_agent accepts numeric "
-            "alias or UUID string (failing with candidate UUIDs if a numeric alias is ambiguous). "
-            "timezone is an IANA name and defaults to this host's system timezone."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "caller": _CALLER_SCHEMA,
-                "name": {"type": "string"},
-                "trigger_kind": {"type": "string", "enum": ["at", "cron", "every"]},
-                "message": {"type": "string"},
-                "target_agent": {"type": ["integer", "string"]},
-                "run_at": {"type": "string"},
-                "cron_expr": {"type": "string"},
-                "interval_seconds": {"type": "integer", "minimum": 30},
-                "timezone": {"type": "string"},
-                "timeout_seconds": {"type": "integer", "minimum": 1, "default": 600},
-                "description": {"type": "string"},
-                "enabled": {"type": "boolean", "default": True},
-            },
-            "required": ["name", "trigger_kind", "message", "target_agent"],
-        },
-    },
-    {
-        "name": "manage_schedule",
-        "description": "Manage a schedule lifecycle: enable, disable, cancel, or run_now.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "schedule_id": {"type": "integer"},
-                "action": {
-                    "type": "string",
-                    "enum": ["enable", "disable", "cancel", "run_now"],
-                },
-            },
-            "required": ["schedule_id", "action"],
-        },
-    },
-    {
-        "name": "memory_search",
-        "description": "Semantic search over the shared cluster memory vault.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "minLength": 1},
-                "k": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5},
-            },
-            "required": ["query"],
-        },
-    },
-    {
-        "name": "memory_read",
-        "description": "Read a note or file inside the shared cluster memory vault by relative path.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"path": {"type": "string", "minLength": 1}},
-            "required": ["path"],
-        },
     },
     {
         "name": "set_steps",

@@ -28,6 +28,12 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 
 ## Tool Reference
 
+Tools listed here describe the external connector's behavior. The collaboration
+directory, schedule and shared-memory tools are mounted from the host's single
+capability operation table (`host_runtime/capabilities/bindings.py`); their
+`inputSchema` and `outputSchema` are generated from the shared strict contracts,
+so unknown fields and wrong types fail at the boundary.
+
 ### Identity & Inbox
 
 - `set_label(caller, label)`
@@ -89,17 +95,23 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 - `list_machines()`
   - Lists cluster machines, online status, and available harnesses.
 - `list_schedules()` / `get_schedule(schedule_id)`
-  - Lists declarative schedules or inspects a single schedule by ID.
+  - Lists node schedules or inspects a single schedule by ID. Unknown fields, wrong types and
+    non-positive IDs are rejected.
 - `create_schedule(name, trigger_kind, message, target_agent, run_at?, cron_expr?, interval_seconds?, timezone?, timeout_seconds?, description?, enabled?, caller?)`
   - Creates an `at`, `cron`, or `every` node schedule on this host (`interval_seconds >= 30`)
     that delivers `message` to `target_agent`, local or remote. `timezone` is an IANA name and
-    defaults to the host's system timezone. Pass `caller` to attribute creation to an external agent.
+    defaults to the host's system timezone. Pass `caller` to attribute creation to an external agent;
+    the caller must name a known agent (UUID or numeric alias) and agree with `X-Meiva-Agent-UUID`
+    when supplied.
 - `manage_schedule(schedule_id, action)`
   - Controls an existing schedule (`enable`, `disable`, `cancel`, `run_now`).
 - `memory_search(query, k?)`
-  - Searches Meiva's shared Markdown Memory vault (`$MEIVA_HOME/vault/memory/`) and returns ranked matches.
+  - Searches Meiva's shared Markdown Memory vault (`$MEIVA_HOME/vault/memory/`) and returns ranked
+    matches; `k` is 1 through 50 and defaults to 5.
 - `memory_read(path)`
-  - Reads a note from shared Memory by relative path (path traversal outside the vault is rejected). External agents must not modify shared Memory without explicit user approval.
+  - Reads a note from shared Memory by a clean relative path (absolute paths, traversal, backslashes
+    and symlinks outside the vault are rejected). External agents must not modify shared Memory
+    without explicit user approval.
 
 ## Event Subscriptions & Streaming Transport
 

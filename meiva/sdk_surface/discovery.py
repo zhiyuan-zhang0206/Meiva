@@ -13,7 +13,7 @@ import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
-from typing import ForwardRef
+from typing import ForwardRef, TypeAliasType
 
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
@@ -277,13 +277,24 @@ def _class_children(cls: type) -> list[tuple[str, object]]:
     then methods / nested classes. Fields wrap as `Constant` so the renderer
     emits `name: type`; inherited-from-object members don't count."""
     annotations: dict[str, object] = inspect.get_annotations(cls)
+    module = inspect.getmodule(cls)
+    namespace: Mapping[str, object] = {} if module is None else vars(module)
     result: list[tuple[str, object]] = [
-        _annotation_field(name, ann)
+        _annotation_field(name, _expand_type_alias(ann, namespace))
         for name, ann in annotations.items()
         if not name.startswith("_")
     ]
     result.extend(_method_children(cls))
     return result
+
+
+def _expand_type_alias(ann: object, namespace: Mapping[str, object]) -> object:
+    """Show the referenced PEP 695 type alias value, not its internal name."""
+    if isinstance(ann, str) and ann.isidentifier():
+        ann = namespace.get(ann, ann)
+    if isinstance(ann, TypeAliasType):
+        return str(object_of(getattr, ann, "__value__")).replace("typing.", "")
+    return ann
 
 
 def _annotation_field(name: str, ann: object) -> tuple[str, Constant]:

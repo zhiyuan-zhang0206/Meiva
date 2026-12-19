@@ -29,7 +29,9 @@ from services.agent_runner.external_mcp import (
     create_external_mcp_router,
 )
 from services.agent_runner.external_mcp.client_inbox import ClientScope
-from services.agent_runner.external_mcp.protocol import McpTool
+from services.agent_runner.external_mcp.protocol import McpToolContext
+
+from ._capability_fakes import capability_tools
 
 OBJ = TypeAdapter(dict[str, object])
 ROWS = TypeAdapter(list[dict[str, object]])
@@ -132,10 +134,6 @@ class MemoryBackend:
         self.labels: dict[str, str] = {}
         self.questions: dict[int, dict[str, object]] = {}
         self.next_question_id = 1
-        self.schedules: dict[int, dict[str, object]] = {
-            1: {"id": 1, "name": "nightly-audit", "trigger_kind": "cron", "enabled": True}
-        }
-        self.next_schedule_id = 2
         self.work_steps: list[dict[str, object]] = []
         self.steps_by_agent: dict[str, AgentSteps] = {}
 
@@ -379,9 +377,9 @@ class MemoryBackend:
         }
 
     async def directory_reply(
-        self, query: AgentDirectoryQuery, principal: str | None
+        self, query: AgentDirectoryQuery, context: McpToolContext
     ) -> AgentDirectoryPage[int]:
-        self.directory_reads.append((query, principal))
+        self.directory_reads.append((query, context.principal))
         return AgentDirectoryPage[int](
             agents=(AgentDirectoryRow(uuid="u-405", alias=405, label="Lead"),),
             next_cursor=None,
@@ -442,66 +440,6 @@ class MemoryBackend:
 
     async def list_machines(self) -> list[dict[str, object]]:
         return [{"name": "mac-mini", "status": "online", "harnesses": ["meiva", "codex"]}]
-
-    async def list_schedules(self) -> list[dict[str, object]]:
-        return list(self.schedules.values())
-
-    async def get_schedule(self, schedule_id: int) -> dict[str, object]:
-        rec = self.schedules.get(schedule_id)
-        if rec is None:
-            raise LookupError(f"Unknown schedule {schedule_id}")
-        return rec
-
-    async def create_schedule(
-        self,
-        *,
-        name: str,
-        trigger_kind: str,
-        message: str,
-        target_agent: int | str | None = None,
-        run_at: str | None = None,
-        cron_expr: str | None = None,
-        interval_seconds: int | None = None,
-        timezone: str | None = None,
-        timeout_seconds: int = 600,
-        description: str | None = None,
-        enabled: bool = True,
-        creator: str | None = None,
-    ) -> dict[str, object]:
-        sid = self.next_schedule_id
-        self.next_schedule_id += 1
-        rec: dict[str, object] = {
-            "id": sid,
-            "name": name,
-            "trigger_kind": trigger_kind,
-            "message": message,
-            "target_agent": target_agent,
-            "run_at": run_at,
-            "cron_expr": cron_expr,
-            "interval_seconds": interval_seconds,
-            "timezone": timezone,
-            "timeout_seconds": timeout_seconds,
-            "description": description,
-            "enabled": enabled,
-        }
-        self.schedules[sid] = rec
-        return rec
-
-    async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]:
-        rec = await self.get_schedule(schedule_id)
-        if action == "disable":
-            rec["enabled"] = False
-        elif action == "enable":
-            rec["enabled"] = True
-        elif action == "cancel":
-            rec["status"] = "cancelled"
-        return {"schedule_id": schedule_id, "action": action, "schedule": rec}
-
-    async def memory_search(self, query: str, *, k: int = 5) -> list[dict[str, object]]:
-        return [{"path": "rulings/test.md", "score": 0.92, "chunk": f"{query} (top {k})"}]
-
-    async def memory_read(self, path: str) -> dict[str, object]:
-        return {"path": path, "content": f"# Note {path}\nhello"}
 
     async def create_subscription(
         self,
@@ -599,15 +537,7 @@ def make_unit_app(
             auth,
             McpService(
                 backend,
-                tools=(
-                    McpTool.bind(
-                        "list_agents",
-                        "Fixture directory",
-                        AgentDirectoryQuery,
-                        AgentDirectoryPage[int],
-                        backend.directory_reply,
-                    ),
-                ),
+                tools=capability_tools(backend),
                 hub=hub,
                 allow_loopback_webhooks=True,
                 allow_fake_ip_webhooks=allow_fake_ip_webhooks,

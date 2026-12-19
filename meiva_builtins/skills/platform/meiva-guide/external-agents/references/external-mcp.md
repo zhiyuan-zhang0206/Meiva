@@ -59,13 +59,13 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 
 ### Schedules (`list_schedules`, `get_schedule`, `create_schedule`, `manage_schedule`)
 
-- `list_schedules()` and `get_schedule(schedule_id)` inspect declarative cluster schedules.
+- `list_schedules()` and `get_schedule(schedule_id)` inspect this host's node schedules.
 - `create_schedule(name=..., trigger_kind=..., ...)` registers one-shot (`at`), `cron`, or `every` (`interval_seconds >= 30`) schedules with a `message` and an explicit `target_agent`. Optionally pass `caller` to record the external creator.
 - `manage_schedule(schedule_id=..., action=...)` performs `enable`, `disable`, `cancel`, or `run_now`.
 
 ### Shared Memory (`memory_search`, `memory_read`)
 
-- `memory_search(query=..., k=...)` searches Meiva's shared Markdown Memory pool.
+- `memory_search(query=..., k=...)` searches Meiva's shared Markdown Memory pool (`k` 1 through 50, default 5).
 - `memory_read(path=...)` reads a canonical note by relative path (path traversal outside the vault is rejected). External MCP agents treat shared Memory as read-only unless explicitly authorized by the user.
 
 ## Event Delivery

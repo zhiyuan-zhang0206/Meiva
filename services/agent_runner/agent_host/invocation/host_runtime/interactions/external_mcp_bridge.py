@@ -41,7 +41,7 @@ from services.agent_runner.external_mcp import (
 from services.agent_runner.external_mcp.client_inbox import ClientInbox, ClientScope
 
 from ..birth import ManagedBirthService
-from ..capabilities.bindings import AGENT_DIRECTORY
+from ..capabilities.bindings import mcp_tools
 from ..capabilities.directory import DirectoryLabels
 from ..capabilities.memory import SemanticMemory
 from ..capabilities.service import CapabilityRouting, HostCapabilityService, MemoryAccess
@@ -71,7 +71,6 @@ from .mcp_ops.external_mcp_ops import (
     cluster_send_message,
     cluster_spawn_agent,
     list_machines_snapshot,
-    memory_read_safe,
     spawn_op_key,
 )
 from .mcp_ops.external_oauth import HostOAuthMixin
@@ -516,12 +515,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             peer_status=self.peer_status,
         )
 
-    async def memory_search(self, query: str, *, k: int = 5) -> list[dict[str, object]]:
-        return await self.capabilities.memory_search(query, k=k)
-
-    async def memory_read(self, path: str) -> dict[str, object]:
-        return await asyncio.to_thread(memory_read_safe, self.memory_root, path)
-
 
 def build_external_mcp_router(
     *,
@@ -593,7 +586,7 @@ def build_external_mcp_router(
     hub.on_gone = bridge.delete_subscription
     mcp_service = McpService(
         bridge,
-        tools=(AGENT_DIRECTORY.mcp(bridge.capabilities),),
+        tools=mcp_tools(bridge.capabilities),
         hub=hub,
         allow_fake_ip_webhooks=allow_fake_ip_webhooks,
         client_inbox=client_inbox,
