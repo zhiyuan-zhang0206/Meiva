@@ -18,7 +18,11 @@ from base.agents.birth.harness_model_probe import (
     probe_codex_status,
     retry_once_on_timeout,
 )
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import (
+    Harness,
+    HarnessAdapterKind,
+    harness_adapter_facts,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import harness_child_path, locate_harness_binary
@@ -246,7 +250,7 @@ def verified_credential_revision(
     now: datetime,
     runner: CliRunner = subprocess.run,
 ) -> str | None:
-    if harness is Harness.MEIVA:
+    if harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN:
         return None
 
     def current() -> str | None:

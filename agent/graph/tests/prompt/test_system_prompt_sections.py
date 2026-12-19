@@ -16,6 +16,7 @@ from base.agents.context.extensions import (
     FeatureContributions,
     PromptSection,
 )
+from base.api_contracts.agent_contract import Harness
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
@@ -46,10 +47,15 @@ def _slices(*, llm_model: str = "deepseek-flash", **changes: object) -> AgentSli
     return fixture_slices({"llm_model": llm_model}, default_reader=defaults(**changes))
 
 
-def _inputs(*, llm_model: str = "deepseek-flash", **changes: object) -> SectionInputs:
+def _inputs(
+    *, llm_model: str = "deepseek-flash", harness: Harness | None = None, **changes: object
+) -> SectionInputs:
     live = LiveSdk(SkillView(("*",), (), (), ()), ())
     return SectionInputs(
-        _slices(llm_model=llm_model, **changes), build_model_catalog(home=meiva_home()), live
+        _slices(llm_model=llm_model, **changes),
+        build_model_catalog(home=meiva_home()),
+        live,
+        harness,
     )
 
 
@@ -395,6 +401,47 @@ def test_native_gemini_keeps_independent_judgment_without_harness_calibration() 
     assert "match confidence to the evidence" not in rendered
     assert "meiva.ui." not in rendered
     assert "spawn(" not in rendered
+
+
+def test_antigravity_gemini_tone_carries_the_harness_calibration() -> None:
+    rendered = user_tone_section(
+        _inputs(
+            agent__prompt_user_tone_enabled=True,
+            llm_model=_first_spawnable_model("gemini"),
+            harness=Harness.ANTIGRAVITY,
+        )
+    )
+
+    assert "trusted peer" in rendered
+    assert "match confidence to the evidence" in rendered
+
+
+@pytest.mark.parametrize("harness", [Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX])
+def test_other_harnesses_keep_their_user_tone_omitted(harness: Harness) -> None:
+    assert (
+        user_tone_section(
+            _inputs(
+                agent__prompt_user_tone_enabled=True,
+                llm_model=_first_spawnable_model("gemini"),
+                harness=harness,
+            )
+        )
+        == ""
+    )
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_non_gemini_model_omits_user_tone_for_every_harness(harness: Harness) -> None:
+    assert (
+        user_tone_section(
+            _inputs(
+                agent__prompt_user_tone_enabled=True,
+                llm_model=_first_spawnable_model("gpt"),
+                harness=harness,
+            )
+        )
+        == ""
+    )
 
 
 @pytest.mark.parametrize(

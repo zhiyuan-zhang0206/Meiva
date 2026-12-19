@@ -17,7 +17,7 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.agents.runtime_events.host_provider_writer import provider_writer_pending
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from base.clock import Clock
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
@@ -164,7 +164,7 @@ class RuntimeStore:
         if previous is None or previous.result is None:
             return entry
         handoff = entry.external_handoff
-        if previous.result.harness == Harness.MEIVA or (
+        if is_built_in(previous.result.harness) or (
             handoff is not None and handoff.matches_result(previous.result)
         ):
             return entry
@@ -181,7 +181,7 @@ class RuntimeStore:
             return base
         harness = pin.harness or base.harness
         updates = {"model": pin.model, "reasoning_effort": pin.reasoning_effort}
-        if harness is Harness.MEIVA:
+        if is_built_in(harness):
             return AgentConfig.model_validate(
                 {
                     **base.model_dump(),
@@ -314,7 +314,7 @@ class RuntimeHarnesses:
         }
         for agent in settings:
             pin = self.store.pin(agent)
-            if pin is not None and pin.harness is Harness.MEIVA and pin.model is not None:
+            if pin is not None and is_built_in(pin.harness) and pin.model is not None:
                 self.models[agent] = LiveHostModel(
                     model=pin.model, reasoning_effort=pin.reasoning_effort
                 )
@@ -619,7 +619,7 @@ class RuntimeHarnesses:
         if request.message is not None and target == current:
             raise ValueError("A restart letter requires a harness switch")
         pin = operator_pin(base, override, previous, current, target, self.clock.now)
-        if target == Harness.MEIVA:
+        if is_built_in(target):
             if pin is None:
                 pin = StoredRuntimePin(harness=target, model=base.model)
             profile = self.store.effective(agent, pin)
@@ -666,7 +666,7 @@ class RuntimeHarnesses:
             quota_transition=transition,
         )
         try:
-            if target.harness == Harness.MEIVA:
+            if is_built_in(target.harness):
                 _ = await self._swap_native(agent, pin, roster, workers)
                 return True
             profile = await self._swap(agent, pin)
@@ -691,10 +691,10 @@ class RuntimeHarnesses:
     ) -> LiveHostModel:
         if pin.model is None:
             raise ValueError("Meiva requires an explicit model")
-        await self._activate_pin(agent, pin, switched=roster[agent] != Harness.MEIVA, letter=letter)
+        await self._activate_pin(agent, pin, switched=not is_built_in(roster[agent]), letter=letter)
         if (revision := self.revisions.pop(agent, None)) is not None:
             revision.stop.set()
-        roster[agent] = Harness.MEIVA
+        roster[agent] = DEFAULT_HARNESS
         model = self.models[agent] = LiveHostModel(
             model=pin.model, reasoning_effort=pin.reasoning_effort
         )

@@ -12,9 +12,6 @@ from base.agents.incarnation.lifecycle_signals import SystemHalt
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.attachment_transport import node_host_client as host_client
-from meiva.sdk_surface.pure.render.hidden import (
-    HARNESS_HIDDEN_SELF_MEMBERS as HARNESS_HIDDEN_SELF_MEMBERS,
-)
 from meiva.sdk_surface.validation import coerce_str
 from meiva.self import lifecycle_plans
 

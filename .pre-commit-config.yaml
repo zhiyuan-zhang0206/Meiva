@@ -614,7 +614,7 @@ repos:
         entry: ./scripts/codegen/check-constants-fresh.sh
         language: system
         stages: [pre-push, manual]
-        files: ^(base/agents/messages/(kwargs|reply_intent)\.py$|scripts/codegen/dump_frontend_constants\.py$|ui/web/src/lib/contracts/constants-generated\.ts$)
+        files: ^(base/agents/messages/(kwargs|reply_intent)\.py$|base/api_contracts/agent_contract\.py$|scripts/codegen/dump_frontend_constants\.py$|ui/web/src/lib/contracts/constants-generated\.ts$)
         pass_filenames: false
 
       # base/host/env/config_lite_table.json must stay in sync with the config

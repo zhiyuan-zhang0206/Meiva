@@ -12,7 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import Harness, harness_capabilities
 from base.api_contracts.web.commands import CommandItem
 from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.names import match_key
@@ -94,7 +94,9 @@ class HostCommands:
         )
 
     def for_agent(self, *, harness: Harness | None) -> list[CommandItem]:
-        return self.list_items(allow_compact=harness is Harness.MEIVA)
+        return self.list_items(
+            allow_compact=harness is not None and harness_capabilities(harness).can_compact
+        )
 
     def response(self, *, allow_compact: bool = True) -> JSONAnswer:
         items = self.list_items(allow_compact=allow_compact)

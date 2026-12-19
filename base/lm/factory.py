@@ -82,7 +82,12 @@ if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
 from loguru import logger
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import (
+    DEFAULT_HARNESS,
+    Harness,
+    HarnessAdapterKind,
+    harness_adapter_facts,
+)
 from base.host.env.agent_slices import ModelOverrides
 from base.lm import provider_api
 from base.lm.catalog import ModelCatalog
@@ -197,7 +202,7 @@ def validate_model_config(
     model: str | None = None,
     config: dict[str, object] | None = None,
     catalog: ModelCatalog,
-    harness: Harness = Harness.MEIVA,
+    harness: Harness = DEFAULT_HARNESS,
     require_effort: bool = False,
 ) -> str:
     # Resolve effective model: per-agent configuration wins over the model argument.
@@ -211,7 +216,7 @@ def validate_model_config(
     if effective_model is None or not effective_model.strip():
         raise ValueError("no model configured — provide an explicit llm_model")
 
-    if harness is not Harness.MEIVA:
+    if harness_adapter_facts(harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
         _reject_decision_model(effective_model, catalog=catalog)
         if config is not None:
             effort = config.get("reasoning_effort")
@@ -248,7 +253,7 @@ def validate_model_launch(
     catalog: ModelCatalog,
     keys: ProviderKeys,
     llm_override: str,
-    harness: Harness = Harness.MEIVA,
+    harness: Harness = DEFAULT_HARNESS,
     require_effort: bool = False,
 ) -> str:
     effective_model = validate_model_config(
@@ -258,7 +263,7 @@ def validate_model_launch(
         harness=harness,
         require_effort=require_effort,
     )
-    if harness is Harness.MEIVA and not llm_override:
+    if harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN and not llm_override:
         _ensure_provider_key(effective_model, catalog=catalog, keys=keys)
     return effective_model
 

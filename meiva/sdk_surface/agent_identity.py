@@ -7,7 +7,7 @@ never an SDK identity source. Borrowed leases are validated on each identity use
 from __future__ import annotations
 
 from base.agents.context.identity import AgentIdentity
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import DEFAULT_HARNESS
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.process_context import MeivaContext
 from meiva.sdk_surface.pure.caller.identity_plan import (
@@ -53,7 +53,7 @@ def process_harness_name() -> str:
         from meiva.sdk_surface import sdk_disable
 
         sdk_disable.raise_load_failure()
-        return Harness.MEIVA.value
+        return DEFAULT_HARNESS.value
     return resolved.harness.value
 
 

@@ -23,7 +23,11 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.sqlite_store import read_receipt
 from base.agents.incarnation.host_sdk import RestartSelf
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import (
+    Harness,
+    HarnessAdapterKind,
+    harness_adapter_facts,
+)
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.host.private_storage import open_private_file, write_private_bytes
 from base.lm.harness import HarnessQuotaExhaustedError
@@ -404,7 +408,9 @@ class QuotaFallback:
 
     async def _available(self, agent: UUID, entry: QuotaFallbackEntry) -> bool:
         state = await self.accounts.state(entry.harness)
-        if entry.harness is not Harness.MEIVA and (state is None or state.exhausted is not None):
+        if harness_adapter_facts(entry.harness).kind is HarnessAdapterKind.EXTERNAL_CLI and (
+            state is None or state.exhausted is not None
+        ):
             return False
         return await self.available(agent, entry)
 
@@ -576,7 +582,7 @@ async def bind_quota_fallback(
     catalogue = FallbackCatalogue(config, process.user_home, process.environ, process.clock.now)
 
     async def available(agent: UUID, entry: QuotaFallbackEntry) -> bool:
-        if entry.harness is not Harness.MEIVA:
+        if harness_adapter_facts(entry.harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
             return await catalogue.supports(entry.harness, entry.model, entry.reasoning_effort)
         fallback = process.native_fallbacks
         configured = harnesses.store.entries[agent]

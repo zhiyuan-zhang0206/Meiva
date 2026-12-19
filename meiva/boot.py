@@ -26,7 +26,11 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.messages.external_caller import external_caller
 from base.agents.sdk import call_policy
 from base.agents.sdk.call_policy import SamplingPolicyOwner
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import (
+    DEFAULT_HARNESS,
+    HarnessAdapterKind,
+    harness_adapter_facts,
+)
 from base.api_contracts.caller_identity import CallerIdentity
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.system_zone import system_clock
@@ -144,7 +148,7 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
             owns_loop=False,
             actor=None if schedule_id is None else f"schedule:{int(schedule_id)}",
         ),
-        harness=Harness.MEIVA,
+        harness=DEFAULT_HARNESS,
         clients=process_clients(inputs=ClientInputs.launched()),
         machine=machine,
         clock_factory=lambda: clock,
@@ -245,7 +249,10 @@ def ensure_sdk_surface_installed(
     else:
         context = process_context.bound_context()
     env = os.environ
-    external = context is not None and context.harness is not Harness.MEIVA
+    external = (
+        context is not None
+        and harness_adapter_facts(context.harness).kind is HarnessAdapterKind.EXTERNAL_CLI
+    )
     home = paths.meiva_home()
     clock_bound_here = bind_sdk_clock()
     state = _slot_facts()

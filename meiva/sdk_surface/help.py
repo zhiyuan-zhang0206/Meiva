@@ -23,7 +23,11 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import TypeGuard
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import (
+    DEFAULT_HARNESS,
+    Harness,
+    harness_capabilities,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.catalog import ModelCatalog
@@ -44,7 +48,7 @@ from .pure.render.const import (
 from .pure.render.const import (
     is_documented_const,
 )
-from .pure.render.hidden import HARNESS_HIDDEN_SELF_MEMBERS
+from .pure.render.hidden import hidden_self_members, hides_all_self_actions
 from .pure.render.signature import format_signature as format_signature
 
 
@@ -120,7 +124,7 @@ def _variant_text(obj: object, style: str | None) -> str | None:
 def _doc_for(obj: object, own_doc: str | None, render: "_Render") -> str | None:
     if inspect.ismodule(obj):
         mod_name = getattr(obj, "__name__", None)
-        if mod_name == "meiva.self" and render.hidden_members >= HARNESS_HIDDEN_SELF_MEMBERS:
+        if mod_name == "meiva.self" and hides_all_self_actions(render.hidden_members):
             return _HARNESS_SELF_SUMMARY
     variant = _variant_text(obj, render.doc_style)
     return variant if variant is not None else own_doc
@@ -146,14 +150,12 @@ class ModelHelpProfile:
         model: str,
         *,
         catalog: ModelCatalog,
-        harness: Harness = Harness.MEIVA,
+        harness: Harness = DEFAULT_HARNESS,
     ) -> "ModelHelpProfile":
         spec = catalog.models.get(model)
         declared: frozenset[str] = spec.sdk_hidden_members if spec is not None else frozenset()
         style = None if spec is None else spec.sdk_doc_style
-        harness_hidden = (
-            HARNESS_HIDDEN_SELF_MEMBERS if harness is not Harness.MEIVA else frozenset[str]()
-        )
+        harness_hidden = hidden_self_members(harness_capabilities(harness))
         return cls(
             hidden_members=media_gated_members(model, catalog=catalog) | declared | harness_hidden,
             doc_style=style if isinstance(style, str) and style else None,
@@ -174,9 +176,7 @@ class ModelHelpProfile:
         catalog: ModelCatalog | None,
     ) -> "ModelHelpProfile":
         if model_setting is None or catalog is None:
-            harness_hidden = (
-                HARNESS_HIDDEN_SELF_MEMBERS if harness is not Harness.MEIVA else frozenset[str]()
-            )
+            harness_hidden = hidden_self_members(harness_capabilities(harness))
             return cls(hidden_members=harness_hidden)
         return cls.for_model(
             running_model(model_setting, catalog=catalog),

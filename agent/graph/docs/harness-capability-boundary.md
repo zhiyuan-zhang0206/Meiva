@@ -2,12 +2,24 @@
 
 Part of [Harness turn](harness-turn.md).
 
-Because an external harness CLI owns its context window and turn loop, native
-context/lifecycle mutations are native (`Harness.MEIVA`) only:
+The built-in runtime owns its context window and turn loop in process, while an
+external harness CLI owns its own. `HarnessCapabilities` in
+`base/api_contracts/agent_contract.py` is the one declaration of what an adapter
+supports; admission, slash-command exposure and SDK help all read the same facts.
 
-- **`compact` and `meiva.self.attach` are native-only**; `fork` works on `meiva`, `claude_code` and `codex` ([how](../../../base/lm/harness/docs/fork.md)):
-  - `POST /api/agents/{id}/compact` rejects external harnesses with HTTP 400 (guarded in `claim` dispatch); the web UI hides `Compact` (and omits `/compact` from slash autocomplete) for external harnesses. `fork` (`fork_from`) of an `antigravity` source, across harnesses, or across machines is refused with `ForkHarnessMismatch`.
-  - `POST /api/agents/{id}/restart` is supported on `idling` external-harness agents and for bidirectional harness switching on `idling` agents (requiring a non-empty `message`, which is the only handoff: a switch shares no conversation); a running agent is answered 409. The Web UI `Restart` action restarts on the same harness and never switches.
-  - `meiva.help(meiva.self)` exposes read-only identity constants (`AGENT_ID`, `MACHINE_SPEC`, `MachineSpec`).
+- `can_compact` and `can_attach` are true for `meiva` and false for the external
+  CLIs. `meiva.self.compact` and `meiva.self.attach` are refused at call time and
+  hidden from `meiva.help()` by the same capability facts.
+- `can_fork` is true for `meiva`, `claude_code` and `codex` and false for
+  `antigravity` ([how](../../../base/lm/harness/docs/fork.md)). A fork keeps its
+  source's harness, and a forkable external source's clone must run on its own
+  machine because the CLI session is a local file.
+- A harness switch, running self-restart and quota fallback keep the agent UUID,
+  workspace and session records. A switch shares no conversation; the successor
+  receives the handoff letter and mechanical note. Running self-restart is distinct
+  from operator lifecycle control.
+- `meiva.help(meiva.self)` exposes read-only identity constants (`AGENT_ID`,
+  `MACHINE_SPEC`, `MachineSpec`) once the built-in self actions are hidden.
 
-A cancelled turn keeps its message in the window, so the next turn re-submits it. `LAUNCHABLE_HARNESSES` gates a wake before any of this runs.
+A cancelled turn keeps its message in the window, so the next turn re-submits it.
+`LAUNCHABLE_HARNESSES` gates a wake before any of this runs.

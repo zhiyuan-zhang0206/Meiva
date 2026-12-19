@@ -9,8 +9,9 @@ and the gates that keep an older row inert.
 
 Recording a value nobody can honour would make the column a claim about a runtime
 loop that is not running — and the agent could not run until someone switched it
-onto another loop. `LAUNCHABLE_HARNESSES` names the
-harnesses a launcher exists for, and `resolve_birth_harness` refuses the birth
+onto another loop. `LAUNCHABLE_HARNESSES` (derived from `launchable` in
+`HARNESS_ADAPTER_FACTS`) names the harnesses a launcher exists for, and
+`resolve_birth_harness` refuses the birth
 itself for anything else:
 `HarnessNotLaunchable` (`harness_not_launchable`, HTTP 400) names the harness and
 the launchable ones, and the transaction rolls back before the row exists. A fork
@@ -33,8 +34,8 @@ gates refuse to run anything outside the set:
   `_run_turn` without it, and every one of them passes this gate.
 
 Such a row keeps its stored value and stays inert: no turn starts on it, so no
-built-in loop runs under an external label. Adding a launcher back means adding
-its harness to the set, and `retry_launch` can then wake the rows it serves.
+built-in loop runs under an external label. Adding a launcher back means marking
+its adapter facts row `launchable`, and `retry_launch` can then wake the rows it serves.
 Ending one in the meantime needs a force terminate — a graceful terminate is
 applied inside a turn the row cannot get.
 
