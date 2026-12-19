@@ -167,7 +167,7 @@ def read_verified_directory_facts(
 
 def _require_directory_mode(receipt: _DirectoryReceipt, alias: int) -> None:
     if receipt.alias != alias:
-        raise ValueError("imported directory facts do not match the signed Agent number")
+        raise ValueError("imported directory facts do not match the configured Agent number")
     if receipt.read_only_archive or receipt.status != "inactive_reconciled":
         raise ValueError("this frozen Agent metadata is not an inactive reconciled import")
 
@@ -200,7 +200,7 @@ def read_history(
     euid: int,
     reference_digest: str | None = None,
     blocked_history_digest: str | None = None,
-    signed_alias: int | None = None,
+    legacy_alias: int | None = None,
 ) -> list[HistoryEntry]:
     digest = receipts.get(agent)
     if digest is None:
@@ -217,7 +217,7 @@ def read_history(
             euid=euid,
             reference_digest=reference_digest,
             blocked_history_digest=blocked_history_digest,
-            signed_alias=signed_alias,
+            legacy_alias=legacy_alias,
             trust=None if blocked_history_digest is None else _read_history_trust(writes),
         )
 
@@ -225,7 +225,7 @@ def read_history(
 def _read_history_trust(writes: HostLocalWrites) -> ClusterTrust | None:
     node = writes.node
     try:
-        with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
+        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
             return node.membership.read(conn)
     except (OSError, ValueError, Error, PeerContractError) as exc:
         raise HistoryEvidenceUnavailableError(
@@ -245,7 +245,7 @@ def read_verified_import(
     euid: int,
     reference_digest: str | None = None,
     blocked_history_digest: str | None = None,
-    signed_alias: int | None = None,
+    legacy_alias: int | None = None,
     trust: ClusterTrust | None = None,
 ) -> list[HistoryEntry]:
     if not conn.in_transaction or not chain:
@@ -264,7 +264,7 @@ def read_verified_import(
                 chain,
                 digest,
                 blocked_history_digest=blocked_history_digest,
-                alias=signed_alias,
+                alias=legacy_alias,
                 trust=trust,
                 euid=euid,
             )
@@ -377,7 +377,7 @@ def _verified_blocked_receipt(
     euid: int,
 ) -> _BlockedSource:
     if trust is None or alias is None:
-        raise ValueError("blocked history requires live membership and a signed alias")
+        raise ValueError("blocked history requires live membership and a legacy Agent alias")
     receipt = _verified_scope(
         conn, original, agent, chain, digest, euid=euid, decode=_BlockedSource
     )
@@ -392,7 +392,9 @@ def _verified_blocked_receipt(
         decode=BlockedHistoryReceipt,
     )
     if (approval.alias, receipt.alias, approval.migration_receipt_sha256) != (alias, alias, digest):
-        raise ValueError("blocked history receipt differs from the signed alias and migration")
+        raise ValueError(
+            "blocked history receipt differs from the legacy Agent alias and migration"
+        )
     _verify_publication_inventory(
         conn, approval, receipt.source_counts.get("agent_publications", 0)
     )

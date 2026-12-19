@@ -338,6 +338,7 @@ function HomeContent({
             scrollMemoryKey={scrollMemoryKey}
             reloadRestore={reloadRestore}
             turnActive={timelineWorking}
+            attachedRunning={resumed?.attachedRunning}
             activeTurnStartedAt={resumed?.activeTurnStartedAt}
             serverClockOffsetMs={resumed?.serverClockOffsetMs}
             hasMoreOlder={resumed?.hasMoreOlder}

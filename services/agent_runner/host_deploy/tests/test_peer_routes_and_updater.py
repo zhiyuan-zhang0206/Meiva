@@ -28,8 +28,6 @@ from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
     HostLayout,
-    deploy_decision_path,
-    read_deploy_decision,
 )
 from services.agent_runner.host_deploy.fs_ops import atomic_symlink
 from services.agent_runner.host_deploy.launchd import (
@@ -51,7 +49,6 @@ from services.agent_runner.host_deploy.updater import (
 )
 from services.agent_runner.host_deploy.wire import (
     DEPLOY_ACTIVATE_PATH,
-    DEPLOY_DECIDE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
     DeployActionRequest,
@@ -89,7 +86,7 @@ def _seed_staged_release(layout: HostLayout, release_id: str, commit_sha: str) -
 def _seed_databases(host_home: Path) -> Path:
     state_dir = host_home / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
-    for db_name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
+    for db_name in ("host.db", "runtime-overrides.sqlite3"):
         with sqlite3.connect(str(state_dir / db_name)) as conn:
             _ = conn.execute("CREATE TABLE meta (v INTEGER)")
             _ = conn.execute("INSERT INTO meta VALUES (1)")
@@ -133,7 +130,6 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
         local_node="mini",
         port=18281,
         uid=501,
-        darwin=False,
         deploy_config=None,
         read_trust=lambda: trust,
         clock=lambda: now,
@@ -254,8 +250,6 @@ def _run_updater_for_v2(
         if mono[0] == secs:
             with sqlite3.connect(str(agent_db)) as conn:
                 _ = conn.execute("UPDATE host_turns SET status = 'completed'")
-        else:
-            _ = deploy_decision_path(layout, "rel-v2").write_text("commit")
 
     final = run_transient_update(
         spec,
@@ -329,7 +323,6 @@ def _setup_activate_fixture(
         local_node="mini",
         port=18281,
         uid=501,
-        darwin=False,
         deploy_config=deploy_cfg,
         read_trust=lambda: trust,
         clock=lambda: now,
@@ -356,7 +349,6 @@ async def _exercise_activate_and_status(
         drain_timeout_s=5.0,
         health_timeout_s=2.0,
         web_health_timeout_s=2.0,
-        commit_timeout_s=10.0,
         source_node="air",
         issued_at_ms=int(now.timestamp() * 1000),
         nonce="act-v2-0001",
@@ -398,8 +390,8 @@ async def _exercise_activate_and_status(
     _run_updater_for_v2(layout, agent_db, now, expected_label)
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-v2").resolve()
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-v1").resolve()
-    assert (layout.releases_dir / "rel-v0").is_dir()
-    assert (layout.backups_dir / "rel-v2" / "host.db").is_file()
+    # The update prunes locally once it is active: current and previous stay, older goes.
+    assert not (layout.releases_dir / "rel-v0").exists()
     assert not plist_path.exists()
 
     st_req = DeployActionRequest(
@@ -420,29 +412,6 @@ async def _exercise_activate_and_status(
     assert st_resp.status_code == 200
     st_doc = _OBJ.validate_python(st_resp.json())
     assert st_doc["status"] == "active" and st_doc["ok"] is True
-
-    await _exercise_decide(client, port, layout, st_req)
-
-
-async def _exercise_decide(
-    client: httpx.AsyncClient, port: int, layout: HostLayout, base: DeployActionRequest
-) -> None:
-    for index, (action, path, expected) in enumerate(
-        [
-            ("commit", DEPLOY_ACTIVATE_PATH, 400),
-            ("commit", DEPLOY_DECIDE_PATH, 409),
-            ("prune", DEPLOY_DECIDE_PATH, 200),
-        ]
-    ):
-        req = base.model_copy(update={"action": action, "nonce": f"dc-v2-000{index}"})
-        signed = sign_deploy_action(req, KEYS["air"].sign, signer_kind="node", signer_node="air")
-        reply = await client.post(
-            f"http://127.0.0.1:{port}{path}", content=signed.model_dump_json().encode()
-        )
-        assert reply.status_code == expected
-    assert read_deploy_decision(layout, "rel-v2") is None
-    assert not (layout.releases_dir / "rel-v0").exists()
-    assert (layout.releases_dir / "rel-v1").is_dir()
 
 
 async def test_deploy_activate_schedules_launchd_and_transient_updater_runs_end_to_end(
@@ -473,7 +442,7 @@ async def test_deploy_activate_schedules_launchd_and_transient_updater_runs_end_
         await server.wait_closed()
 
 
-def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
+def test_transient_updater_fails_on_sha_mismatch_stays_put_and_reaps_stale_plists(
     tmp_path: Path,
 ) -> None:
     now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
@@ -513,7 +482,6 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
         health_timeout_s=0.3,
         web_health_timeout_s=0.3,
         force=True,
-        darwin=False,
     )
     mono = [0.0]
     calls: list[list[str]] = []
@@ -540,16 +508,17 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
         probe_health=lambda _url, _t: (True, _COMMIT_V1),
         probe_url=lambda _url, _t: True,
     )
-    assert res.status == "rolled_back"
-    assert layout.current_link.resolve() == (layout.releases_dir / "rel-v1").resolve()
+    assert res.status == "failed"
+    assert layout.current_link.resolve() == (layout.releases_dir / "rel-v2").resolve()
+    assert layout.previous_link.resolve() == (layout.releases_dir / "rel-v1").resolve()
     assert not plist_path.exists()
     assert calls[-1] == ["launchctl", "bootout", f"gui/501/{spec.deploy_label}"]
     doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-v2.json").read_bytes())
-    assert doc["status"] == "rolled_back"
+    assert doc["status"] == "failed"
     assert doc["ok"] is False
-    assert doc["restarted_services"] == ["host", "web"]
-    # Rollback restored the prior tree and restarted the same services.
-    assert any("gui/501/io.meiva.web.mini" in c for c in calls)
+    # The host failed its health probe, so the web was never reached.
+    assert doc["restarted_services"] == ["host"] and doc["failed_service"] == "host"
+    assert not any("gui/501/io.meiva.web.mini" in c for c in calls)
 
     # Reap stale deploy plists, preserving an actively running scheduled updater
     stale = agents_dir / f"{deploy_plist_label('mini', 'rel-stale')}.plist"

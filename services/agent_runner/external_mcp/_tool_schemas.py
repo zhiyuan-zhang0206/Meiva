@@ -100,6 +100,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "type": "object",
             "properties": {
                 "caller": _CALLER_SCHEMA,
+                "binding_id": {"type": "string"},
+                "cascade_id": {"type": "string"},
                 "unread_only": {"type": "boolean", "default": True},
                 "after_id": {"type": "integer", "default": 0},
                 "limit": {"type": "integer", "default": 50},
@@ -114,6 +116,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "type": "object",
             "properties": {
                 "caller": _CALLER_SCHEMA,
+                "binding_id": {"type": "string"},
+                "cascade_id": {"type": "string"},
                 "inbox_ids": {"type": "array", "items": {"type": "integer"}},
             },
             "required": ["caller", "inbox_ids"],
@@ -125,12 +129,17 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "Durable presentation from the calling external agent to the human user inside the Meiva UI "
             "(tracked in DB with unread state). Strictly independent of send_message (which is agent-to-agent). "
             "Use this to deliver updates or final answers to the human user, optionally with composer "
-            "suggestions, an inbox_id being answered, or an idempotency operation_key."
+            "suggestions, an inbox_id being answered, or an idempotency operation_key. "
+            "A paired Antigravity caller can claim a proved final by supplying its native_key "
+            "and the corresponding inbox_id."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "caller": _CALLER_SCHEMA,
+                "binding_id": {"type": "string"},
+                "cascade_id": {"type": "string"},
+                "native_key": {"type": "string"},
                 "content": {"type": "string"},
                 "suggestions": {"type": "array", "items": {"type": "string"}},
                 "inbox_id": {"type": "integer"},
@@ -399,86 +408,12 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         },
     },
     {
-        "name": "report_work_steps",
-        "description": (
-            "Report intermediate L2 work steps (thinking, tool calls, tool outputs) for the calling "
-            "external agent turn so Meiva UI renders them inside collapsible Working blocks."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "caller": _CALLER_SCHEMA,
-                "turn_key": {"type": "string"},
-                "inbox_id": {"type": "integer", "minimum": 1},
-                "display_id": {"type": "integer", "minimum": 1},
-                "steps": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "item_id": {"type": "string", "minLength": 1},
-                            "kind": {
-                                "type": "string",
-                                "enum": ["agent_reasoning", "agent_code", "code_output"],
-                            },
-                            "payload": {"type": "string"},
-                            "summary": {"type": "string"},
-                            "source": {"type": "string"},
-                            "created_at": {"type": "string"},
-                            "started_at": {"type": "string"},
-                            "ended_at": {"type": "string"},
-                            "activity_pending": {"type": "boolean"},
-                        },
-                        "required": ["item_id", "kind"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-            "required": ["caller", "steps"],
-        },
-    },
-    {
-        "name": "report_runtime_state",
-        "description": (
-            "Report the calling external agent's current live runtime status ('online', 'running', "
-            "or 'idling') and active harness-internal subagents to Meiva."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "caller": _CALLER_SCHEMA,
-                "status": {"type": "string", "enum": ["online", "running", "idling"]},
-                "subagents": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "external_id": {"type": "string", "minLength": 1, "maxLength": 128},
-                            "label": {"type": "string", "maxLength": 256},
-                            "status": {"type": "string", "enum": ["running", "idling"]},
-                            "started_at": {"type": "string"},
-                            "last_active_at": {"type": "string"},
-                            "active_workers_count": {"type": "integer", "minimum": 0},
-                        },
-                        "required": ["external_id", "status"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-            "required": ["caller"],
-            "additionalProperties": False,
-        },
-    },
-    {
         "name": "set_steps",
         "description": (
             "Replace (or clear with []) the calling external agent's pinned user-facing progress "
             "checklist shown above the Meiva UI composer. Each item has title, status "
             "('pending', 'in_progress', 'done', 'skipped'). Describe waits in the title. "
-            "Update only at stage transitions, replans, "
-            "completion, or external waits. Strictly distinct from report_work_steps, which "
-            "uploads execution work-block trace items."
+            "Update at stage transitions, replans, completion, or external waits."
         ),
         "inputSchema": {
             "type": "object",

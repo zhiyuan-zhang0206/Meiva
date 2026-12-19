@@ -2,7 +2,7 @@
 
 The `services.agent_runner.external_mcp` package exposes Meiva's remote **Streamable HTTP MCP** server (`/mcp`) and **OAuth 2.0 + PKCE** authorization endpoints for external AI agents (such as Claude Duet, Claude Code, Codex, and Antigravity) connecting from outside a Meiva host.
 
-A new conversation calls `register_agent(label)` once and remembers the returned agent UUID. A returning conversation reuses its UUID. Pass it as `caller` on every tool call that acts as you. The server rejects missing and unknown UUIDs before acting. OAuth authenticates access. `initialize` and `server/discover` include identity instructions.
+The operator provisions a persistent agent UUID at its ordinary home. Pass that UUID as `caller` on every tool call that acts as the agent. OAuth or a gateway bearer authenticates access. An attached Antigravity client also supplies the current pairing capability.
 
 ## Channel-Alignment Rule
 
@@ -10,7 +10,7 @@ Whenever a human user initiates an interaction through a Meiva channel (the Meiv
 
 Why:
 - The user's attention is often on the Meiva Web/App UI (desktop console, mobile shell, or Node Chat), where native IDE transcripts are invisible.
-- Meiva's UI tracks unread indicators, persistent questions, and conversation timelines from `host_db` records written by `display_to_user` and `ask`.
+- Meiva's UI tracks unread indicators, persistent questions, and conversation timelines from ordinary agent records written by `display_to_user` and `ask`.
 - Replying only in the external client leaves the Meiva conversation stuck or silent.
 
 ## Strict Semantic Separation
@@ -21,7 +21,7 @@ External MCP tools keep human-facing output, structured questions, and peer orch
 |---|---|---|
 | `display_to_user` | **Human user** (Meiva UI) | Publishes status updates, progress, results, and final answers to the user. Persisted durably in SQLite and rendered in Meiva UI with unread notification state. Optional `suggestions` provide quick-reply candidates in the UI composer. |
 | `ask`, `close_question`, `list_open_questions` | **Human user** (Meiva UI) | Creates structured persistent questions (`text`, `single_select`, `multi_select`) rendered as interactive question cards in Meiva UI. When the user submits answers, they arrive in the agent's inbox (`get_inbox`) as MMH system notes headed `Reply from the human:`, with the question IDs and answers in the body. |
-| `set_steps` | **Human user** (Meiva UI) | Replaces (or clears with `[]`) the pinned user-facing progress checklist (`AgentStepsSnapshot`) displayed above the Meiva UI composer. Strictly distinct from `report_work_steps` (which uploads L2 execution work-block trace items). |
+| `set_steps` | **Human user** (Meiva UI) | Replaces (or clears with `[]`) the pinned user-facing progress checklist (`AgentStepsSnapshot`) displayed above the Meiva UI composer. |
 | `send_message` | **Agents only** (cluster or external peers) | Agent-to-Agent orchestration only. **Never** use `send_message` when replying to the human user. |
 
 Note: `post_reply` has been superseded by `display_to_user` and is not exposed in the tool catalog.
@@ -30,7 +30,6 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 
 ### Identity & Inbox
 
-- `register_agent(label)` creates an agent with a persistent UUID, alias, and label. Use the conversation title as the label.
 - `set_label(caller, label)`
   - Sets or clears (`""`) the calling agent's human-readable label displayed in Meiva's sidebar and agent directory.
 - `get_inbox(caller, unread_only=True, after_id=0, limit=50)`
@@ -42,10 +41,10 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 ### Human-Facing Output & Structured Questions
 
 - `display_to_user(caller, content, suggestions?, inbox_id?, operation_key?)`
-  - Reuse the operation key to retrieve the original publication. Every call emits a reply event
-    with that publication ID. The optional inbox reference is saved when the caller's inbox
-    contains that row.
-    Public timelines and last-message lookup use the visible body.
+  - Reuse the operation key to retrieve the original publication.
+  - A paired Antigravity caller can specify its current `binding_id` and `cascade_id`.
+    Supply the proved `native_key` with the matching `inbox_id` to claim that
+    turn's public final. Independent updates keep their own operation keys.
   - Persists a user-visible message from the calling agent.
   - `suggestions`: optional list of short quick-reply candidate strings offered in the Meiva UI composer.
   - `inbox_id`: optional inbox message ID being answered.
@@ -65,13 +64,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 - `set_steps(caller, steps)`
   - Replaces (or clears with `[]`) the calling external agent's pinned user-facing progress checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, up to 30 items).
   - Each item requires `title` (1..200 chars) and `status` (`"pending"`, `"in_progress"`, `"done"`, `"skipped"`). Describe waits in the title.
-  - Update only at stage transitions, replans, completion, or external waits; strictly separate from `report_work_steps`.
-- `report_work_steps(caller, steps, turn_key?, inbox_id?, display_id?)`
-  - Reports intermediate L2 work steps (`agent_reasoning`, `agent_code`, `code_output`) for the calling external agent turn so Meiva UI renders them inside collapsible Working blocks.
-  - Each step requires `item_id`, `kind`, and `payload` (or `summary`), with optional `source`, `created_at`, `started_at`, `ended_at`, and `activity_pending`.
-  - Steps are idempotently upserted by `(agent_uuid, turn_key, item_id)` (`turn_key` defaults to `inbox:<inbox_id>` or `display:<display_id>` when omitted).
-- `report_runtime_state(caller, status?, subagents?)`
-  - Reports the calling external agent's live runtime status (`"online"`, `"running"`, or `"idling"`) and active harness-internal subagents (`external_id`, `status`, optional `label`, `started_at`, `last_active_at`, `active_workers_count`).
+  - Update at stage transitions, replans, completion, or external waits.
 
 ### Agent Discovery & Orchestration
 
@@ -110,8 +103,10 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 External clients can receive real-time `inbox_message` / `inbox.message_received` notifications without tight polling. Use the notification to wake the client and read the agent-facing text through `get_inbox`:
 
 - **Streamable HTTP SSE Transport (`GET /mcp`)**:
-  - Local Bridges (`services/external_bridge`) connect directly to `GET /mcp` SSE with `X-Meiva-Agent-UUID` without needing any subscribe tool or RPC.
-  - `GET /mcp` streams `inbox_message` for a required `?agent_uuid=...` or `X-Meiva-Agent-UUID`. Both must agree when supplied together. Supports `Last-Event-ID` resume and `?once=1` for a snapshot drain.
+  - Antigravity senders connect to `GET /mcp` with the agent UUID,
+    `binding_id`, and the `X-Meiva-Client-Pairing` header. The stream hints that the
+    ordinary inbox changed. Pull and ACK supply the same binding and the selected Cascade.
+  - Record-free clients stream `inbox_message` via `GET /mcp` for a required `?agent_uuid=...` or `X-Meiva-Agent-UUID`. Both must agree when supplied together. Supports `Last-Event-ID` resume and `?once=1` for a snapshot drain.
   - Agents wanting periodic monitoring of peers should use `create_schedule` + `get_status`.
 - **ChatGPT MCP Events Protocol (JSON-RPC, `2026-07-28`)**:
   - `server/discover`: advertises `supportedVersions: ["2026-07-28"]` and `capabilities: {"tools": {}, "events": {}}` (`initialize` also advertises `capabilities.events = {}`).

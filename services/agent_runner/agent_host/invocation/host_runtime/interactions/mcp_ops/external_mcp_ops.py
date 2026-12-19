@@ -36,7 +36,6 @@ from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecut
 from ...birth import ManagedBirthService
 from ...config import ManagedBirthFacts
 from ...host_db import (
-    ExternalAgentStore,
     read_all_peer_cursors,
     read_cluster_agent_summaries,
 )
@@ -60,7 +59,6 @@ def _directory_match(row: AgentDirectoryRow, query: str, before_alias: int | Non
 def collect_agents_page(
     *,
     open_db: Callable[[], AbstractContextManager[Connection]],
-    store: ExternalAgentStore,
     provider_roster: Mapping[UUID, Harness],
     managed_births: Mapping[UUID, ManagedBirthFacts],
     cluster_alias_for: Callable[[UUID], int | None],
@@ -90,11 +88,6 @@ def collect_agents_page(
                     ),
                     summary.display_to_user,
                 )
-        for ext in store.list_agents(conn):
-            roster[ext.uuid] = (
-                AgentDirectoryRow(uuid=ext.uuid, alias=ext.alias, label=ext.label),
-                ext.metadata.get("display_to_user") is not False,
-            )
     needle = (query or "").strip().lower()
     rows = [
         row

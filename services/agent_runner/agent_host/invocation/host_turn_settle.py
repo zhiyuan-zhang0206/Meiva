@@ -7,6 +7,7 @@ from functools import partial
 from uuid import UUID
 
 from base.agents.inbox.host_write import AgentFrozenError
+from services.agent_runner.agent_host.invocation.host_local import require_managed
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
@@ -34,6 +35,7 @@ def settle_unresolved(
     quarantined turn: its effects stay unknown, the lane is freed, the input is never replayed.
     """
     with turns.writes.local_turn_transaction(agent, write=not dry_run) as (conn, state):
+        require_managed(conn)
         if not state.writable:
             raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
         current = latest_turn(conn) if has_turn_schema(conn) else None

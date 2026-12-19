@@ -45,7 +45,7 @@ def _writes(home: Path) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
     )
-    node = HostLocalNode(home, home / "node.db", log, "mini", False, 2, Lock())
+    node = HostLocalNode(home, home / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _p, _a: True, _NoWake())
     writes.append_membership(membership)
     (home / str(_AGENT)).mkdir(parents=True, exist_ok=True)
@@ -53,7 +53,7 @@ def _writes(home: Path) -> HostLocalWrites:
         index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=_AGENT
     )
     writes.activate(_AGENT, (origin,))
-    record_local(writes.node.node_database, writes.node.local_node, _AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, _AGENT)
     return writes
 
 

@@ -3,7 +3,6 @@ import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
@@ -12,7 +11,6 @@ from pydantic import UUID7, BaseModel, ConfigDict
 
 from base.api_contracts.live_chat import LiveAgentParent, LiveSubagent
 from base.cluster.authority.peer_contract.trust import ClusterTrust, canonical_json
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from .listener import PeerRoute
@@ -41,9 +39,6 @@ class ReadWorkerObservations(Protocol):
     async def __call__(
         self, *roots: UUID, membership_verified: bool = False
     ) -> tuple[WorkerObservation, ...]: ...
-
-
-type ReadExternalRosterRows = Callable[[], Sequence[Mapping[str, object]]]
 
 
 class ReadRemoteWorkerObservations(Protocol):
@@ -425,54 +420,6 @@ def _visible_entry(
     return value
 
 
-def external_roster_roots(external_agents: Sequence[Mapping[str, object]]) -> tuple[UUID, ...]:
-    roots: list[UUID] = []
-    for ext_row in external_agents:
-        try:
-            roots.append(UUID(str(ext_row.get("agent"))))
-        except ValueError:
-            continue
-    return tuple(dict.fromkeys(roots))
-
-
-def _subagent_row_order(item: Mapping[str, object]) -> tuple[bool, float, str]:
-    recent = item.get("last_active_at") or item.get("started_at")
-    recent_ts = float("-inf")
-    if isinstance(recent, str):
-        try:
-            recent_ts = datetime.fromisoformat(recent.replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            recent_ts = float("-inf")
-    identity = item.get("agent") or item.get("external_id") or ""
-    return (item.get("status") == "running", recent_ts, str(identity))
-
-
-def _external_entry(
-    ext_row: Mapping[str, object], active: Mapping[UUID, tuple[LiveSubagent, ...]]
-) -> dict[str, object]:
-    value = dict(ext_row)
-    try:
-        platform_workers = active.get(UUID(str(ext_row.get("agent"))), ())
-    except ValueError:
-        platform_workers = ()
-    if not platform_workers:
-        return value
-    raw_harness = ext_row.get("subagents")
-    harness_workers = (
-        [item for item in raw_harness if is_object_dict(item)]
-        if is_object_list(raw_harness)
-        else []
-    )
-    workers = [
-        *(child.model_dump(mode="json") for child in platform_workers),
-        *harness_workers,
-    ]
-    workers.sort(key=_subagent_row_order, reverse=True)
-    value["subagents"] = workers
-    value["active_workers_count"] = len(workers)
-    return value
-
-
 def roster_parent_links(
     entries: Mapping[UUID, LiveOperatorAgent],
     observations: Sequence[WorkerObservation],
@@ -513,7 +460,6 @@ def visible_roster(
     entries: dict[UUID, LiveOperatorAgent],
     local_children: tuple[WorkerObservation, ...],
     *,
-    external_agents: Sequence[Mapping[str, object]] = (),
     focus: RosterFocus | None = None,
     parent_links: Mapping[UUID, UUID] | None = None,
 ) -> list[dict[str, object]]:
@@ -526,7 +472,7 @@ def visible_roster(
         or row.worker.display_to_user
         or (focus is not None and focus.matches(agent, row.alias))
     }
-    visible_ids = set(listed) | set(external_roster_roots(external_agents))
+    visible_ids = set(listed)
     parents = roster_parent_links(entries, local_children) if parent_links is None else parent_links
     visible: list[dict[str, object]] = []
     for agent, row in listed.items():
@@ -539,5 +485,4 @@ def visible_roster(
             alias = None if parent_row is None else parent_row.alias
             value["parent"] = LiveAgentParent(agent=nearest, alias=alias).model_dump(mode="json")
         visible.append(value)
-    visible.extend(_external_entry(ext_row, active) for ext_row in external_agents)
     return visible

@@ -1,5 +1,0 @@
-exports = ["__init__.py", "registry.py", "antigravity"]
-
-[uses]
-"__init__.py" = ["registry.py"]
-"registry.py" = ["antigravity"]

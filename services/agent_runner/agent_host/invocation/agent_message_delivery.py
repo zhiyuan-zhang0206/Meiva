@@ -49,10 +49,7 @@ type OutboxSource = UUID | None
 # What an outbox has not delivered, by target: the count and, once dead-lettered, the reason
 # (None while the outbox still retries).
 type UndeliveredTarget = tuple[UUID, int, str | None]
-# Hands one message to the inbox of the external agent with the target's UUID: the inbox id, or
-# None when no external agent has that UUID.
-type ExternalInbox = Callable[[UUID, OriginPrincipal, str, OperationKey], int | None]
-_NOWHERE = "no host in the cluster hosts this agent and no external agent has its id"
+_NOWHERE = "no host in the cluster hosts this agent"
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,17 +331,6 @@ class AgentMessageBatch:
 
 
 @dataclass(slots=True)
-class ExternalInboxRoute:
-    """The external agents' inbox, bound once the host's external MCP bridge exists.
-
-    Delivery is built before the bridge; until it binds, a message for an Agent no host reports
-    keeps waiting in its outbox.
-    """
-
-    deliver: ExternalInbox | None = None
-
-
-@dataclass(slots=True)
 class _Sweep:
     """One batch asks the peers at most once whether any of them hosts an unlocated target."""
 
@@ -356,7 +342,6 @@ class AgentMessageDelivery:
     writes: HostLocalWrites
     wake_outbox: Callable[[OutboxSource], None] | None = None
     locator: AgentLocator | None = None
-    external: ExternalInboxRoute | None = None
 
     def enqueue(
         self,
@@ -458,9 +443,7 @@ class AgentMessageDelivery:
         return AgentMessageBatch(len(messages), settled)
 
     async def _without_home(self, message: AgentMessage, sweep: _Sweep) -> int:
-        """An external agent's inbox takes the message; one no host or peer knows dead-letters it."""
-        if await asyncio.to_thread(self._to_external, message):
-            return 1
+        """Dead-letter a message only after confirming that no peer hosts the target."""
         if not await self._hosted_nowhere(message.target, sweep):
             return 0
         _log.warning("Dead-lettering agent message to %s: %s", message.target, _NOWHERE)
@@ -469,29 +452,6 @@ class AgentMessageDelivery:
     def _dead_letter(self, message: AgentMessage, reason: str) -> bool:
         with self._source_transaction(message.source) as (conn, _):
             return dead_letter(conn, message, reason)
-
-    def _to_external(self, message: AgentMessage) -> bool:
-        if self.external is None:
-            return False
-        deliver = self.external.deliver
-        if deliver is None:
-            raise ConnectionError("the external agent inbox is not bound yet")
-        inbox_id = deliver(
-            message.target, message.principal, message.content, message.operation_key
-        )
-        if inbox_id is None:
-            return False
-        request = message.request()
-        digest = request_digest(request)
-        receipt = DeliveryReceipt(
-            message.target,
-            request.principal,
-            request.operation_key,
-            digest,
-            inbox_id,
-        )
-        with self._source_transaction(message.source) as (conn, _):
-            return settle_message(conn, message, receipt, ack_digest=digest)
 
     async def _hosted_nowhere(self, agent: UUID, sweep: _Sweep) -> bool:
         """True only when every peer answered and none, nor this node, hosts the Agent."""
@@ -607,7 +567,7 @@ class AgentMessageDelivery:
         self, source: OutboxSource, *, write: bool = True
     ) -> Generator[tuple[Connection, ClusterTrust]]:
         if source is None:
-            with self._node_transaction(write=write) as found:
+            with self._host_transaction(write=write) as found:
                 yield found
             return
         with self.writes.node.commit_gate:
@@ -634,14 +594,14 @@ class AgentMessageDelivery:
                 yield conn, trust
 
     @contextmanager
-    def _node_transaction(self, *, write: bool) -> Generator[tuple[Connection, ClusterTrust]]:
+    def _host_transaction(self, *, write: bool) -> Generator[tuple[Connection, ClusterTrust]]:
         node = self.writes.node
         with node.commit_gate:
             trust = self.writes.read_membership_snapshot()
             transaction = (
-                self._write(node.node_database)
+                self._write(node.host_db)
                 if write
-                else read_transaction(node.node_database, timeout_s=node.timeout_s)
+                else read_transaction(node.host_db, timeout_s=node.timeout_s)
             )
             with transaction as conn:
                 if write:

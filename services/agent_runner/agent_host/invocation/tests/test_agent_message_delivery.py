@@ -47,7 +47,6 @@ from base.host.net.peer_exchange import PeerHTTPStatusError
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
-    ExternalInboxRoute,
 )
 from services.agent_runner.agent_host.invocation.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
@@ -105,7 +104,7 @@ def _delivery(
     genesis = signed_membership(revoked=revoked)
     log = MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), body_digest(genesis.signing_bytes()))
     writes = HostLocalWrites(
-        HostLocalNode(path, path / "node.db", log, node, False, 2, Lock()),
+        HostLocalNode(path, path / "host.db", log, node, False, 2, Lock()),
         lambda _principal, _target: True,
         _NoWake(),
     )
@@ -116,9 +115,7 @@ def _delivery(
 def _activate(delivery: AgentMessageDelivery, chain: tuple[PlacementLink, ...]) -> None:
     _database(delivery, chain[-1].agent).parent.mkdir(exist_ok=True)
     delivery.writes.activate(chain[-1].agent, chain)
-    record_local(
-        delivery.writes.node.node_database, delivery.writes.node.local_node, chain[-1].agent
-    )
+    record_local(delivery.writes.node.host_db, delivery.writes.node.local_node, chain[-1].agent)
 
 
 def _pair(path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery, _Directory]:
@@ -171,7 +168,7 @@ def _move(previous: AgentMessageDelivery, successor: AgentMessageDelivery) -> No
     )
     previous.writes.observe(AGENT, (origin, handoff))
     successor.writes.activate(AGENT, (origin, handoff))
-    record_local(successor.writes.node.node_database, successor.writes.node.local_node, AGENT)
+    record_local(successor.writes.node.host_db, successor.writes.node.local_node, AGENT)
 
 
 def _port(server: Server) -> int:
@@ -420,34 +417,6 @@ async def test_a_target_no_host_reports_is_dead_lettered_once_every_peer_answere
     assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
 
 
-async def test_a_message_for_an_external_agent_settles_in_its_inbox(tmp_path: Path) -> None:
-    source, _, _ = _pair(tmp_path)
-    route = ExternalInboxRoute()
-    source = replace(source, external=route)
-    _ = source.enqueue(OTHER_AGENT, _GONE, _KEY, "hello external")
-
-    # Until the bridge binds the route, the message waits instead of dead-lettering.
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
-    assert source.pending(OTHER_AGENT) == ((_GONE, 1, None),)
-
-    delivered: list[tuple[UUID, str, str]] = []
-
-    def deliver(
-        target: UUID, principal: OriginPrincipal, content: str, key: OperationKey
-    ) -> int | None:
-        if target != _GONE:
-            return None
-        delivered.append((target, principal.value, content))
-        return 7
-
-    route.deliver = deliver
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
-    assert delivered == [(_GONE, f"agent:{OTHER_AGENT}", "hello external")]
-    assert source.pending(OTHER_AGENT) == ()
-    receipt = source.enqueue(OTHER_AGENT, _GONE, _KEY, "hello external").receipt
-    assert receipt is not None and receipt.inbox_id == 7
-
-
 def _inbound(key: str) -> bytes:
     fields = {"agent": str(AGENT), "operation_key": key, "kind": "message", "content": key}
     return json.dumps({**fields, "payload_json": None}).encode()
@@ -462,8 +431,8 @@ def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
     with write_transaction(database, darwin=False, timeout_s=2) as conn:
         AgentAuthorityStore(CLUSTER, AGENT, local_node="air").create_schema(conn)
         install_inbox_schema(conn)
-    node_db = target.writes.node.node_database
-    record_host(node_db, AGENT, "mini", local_node="air")
+    host_db = target.writes.node.host_db
+    record_host(host_db, AGENT, "mini", local_node="air")
     assert target.local_home(AGENT) is None
     with (
         pytest.raises(NotHomeError) as refused,
@@ -472,7 +441,7 @@ def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
         pass
     assert refused.value.host_node == "mini"
 
-    record_local(node_db, "air", AGENT)
+    record_local(host_db, "air", AGENT)
     assert target.local_home(AGENT) == AgentHome("air")
     reply = target.receive(
         AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound("chainless"))

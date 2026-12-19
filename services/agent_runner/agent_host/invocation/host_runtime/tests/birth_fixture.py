@@ -156,7 +156,7 @@ def birth_writer(request: BirthRequest, config: NodeConfig) -> HostLocalWrites:
     )
     # The registry import of a real boot records each configured placement's host.
     record_hosts(
-        node.node_database,
+        node.host_db,
         node.local_node,
         *(entry.chain()[-1] for entry in (*config.agents, *config.routes)),
     )
@@ -257,7 +257,7 @@ def _activate_hosted(writes: HostLocalWrites, entry: AgentConfig) -> None:
     """Activate a newborn here and record its host, as the registry of a real birth does."""
     _ = ensure_placement_directory(writes, entry.agent)
     writes.activate(entry.agent, entry.chain())
-    record_local(writes.node.node_database, writes.node.local_node, entry.agent)
+    record_local(writes.node.host_db, writes.node.local_node, entry.agent)
 
 
 async def _start_peer_node(
@@ -310,7 +310,7 @@ async def _start_peer_node(
     )
     # The registry import of a real boot records each configured placement's host.
     record_hosts(
-        writes.node.node_database,
+        writes.node.host_db,
         name,
         *(entry.chain()[-1] for entry in (*state.config.agents, *state.config.routes)),
     )
@@ -368,7 +368,7 @@ async def _start_peer_node(
         resolve_reply=resolve,
     )
     aliases = (
-        LegacyAgentAliases("a" * 64, {CROSS_PARENT_ALIAS: AGENT}, {AGENT: CROSS_PARENT_ALIAS})
+        LegacyAgentAliases({CROSS_PARENT_ALIAS: AGENT}, {AGENT: CROSS_PARENT_ALIAS})
         if include_parent
         else None
     )

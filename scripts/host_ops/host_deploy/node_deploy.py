@@ -93,7 +93,7 @@ def activate_prepared_release(
     port: int | None = None,
     update: Callable[[ActivateSpec], DeployResult] | None = None,
 ) -> DeployResult | None:
-    """Use the fleet cutover for a prepared release, including a manual rollback to one."""
+    """Use the fleet cutover for a prepared release."""
     record = read_release_record(deployer.releases_dir / validate_release_id(release_id))
     if record is None:
         return None
@@ -114,7 +114,6 @@ def activate_prepared_release(
             "scheduled_detached",
             str(current) if current else None,
             str(previous) if previous else None,
-            None,
             f"Spawned detached activation process pid={pid}",
         )
     spec = ActivateSpec(
@@ -137,9 +136,7 @@ def activate_prepared_release(
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=cfg.web_health_timeout_s,
         keep_releases=cfg.keep_releases,
-        backup_host_db=cfg.backup_host_db,
         force=force,
-        darwin=sys.platform == "darwin",
     )
     if update is not None:
         return update(spec)
@@ -204,9 +201,7 @@ def _parse_env_items(items: Sequence[str]) -> dict[str, str]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Safe self-updating deploy/rollback tool for agent-host."
-    )
+    parser = argparse.ArgumentParser(description="Self-updating deploy tool for agent-host.")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     render = subparsers.add_parser("render-plist")
@@ -238,10 +233,6 @@ def _build_parser() -> argparse.ArgumentParser:
     _ = activate.add_argument("--health-timeout-s", type=float, default=30.0)
     _ = activate.add_argument("--force", action="store_true")
     _ = activate.add_argument("--detached", action="store_true")
-
-    rollback = subparsers.add_parser("rollback")
-    _add_common_flags(rollback)
-    _ = rollback.add_argument("--health-timeout-s", type=float, default=30.0)
 
     prune = subparsers.add_parser("prune")
     _add_common_flags(prune)
@@ -300,7 +291,7 @@ def main(argv: Sequence[str]) -> int:
             venv_path=args.venv,
             copy_source=args.copy_source,
         )
-    elif args.command == "activate":
+    else:
         if args.release is None:
             raise ValueError("--release is required")
         res = deployer.activate(
@@ -310,8 +301,6 @@ def main(argv: Sequence[str]) -> int:
             force=args.force,
             detached=args.detached,
         )
-    else:
-        res = deployer.rollback(health_timeout_s=args.health_timeout_s)
     _ = sys.stdout.write(
         json.dumps(
             {
@@ -319,7 +308,6 @@ def main(argv: Sequence[str]) -> int:
                 "status": res.status,
                 "current_target": res.current_target,
                 "previous_target": res.previous_target,
-                "backup_dir": res.backup_dir,
                 "message": res.message,
             },
             indent=2,

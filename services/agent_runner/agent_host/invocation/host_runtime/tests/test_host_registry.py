@@ -11,10 +11,9 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.agents.incarnation.host_sdk import SpawnAgent
-from base.cluster.authority.peer_contract.legacy_aliases import verify_legacy_aliases
+from base.cluster.authority.peer_contract.legacy_aliases import index_legacy_aliases
 from base.cluster.authority.peer_contract.tests.signing import (
     KEYS,
-    cluster_trust,
     signed_membership,
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
@@ -52,13 +51,9 @@ _OFFLINE = UUID("0190a000-0000-7000-8000-000000000008")
 
 
 def _aliases(config: NodeConfig) -> dict[int, UUID]:
-    document = config.legacy_aliases
-    assert document is not None
-    payload, signature = document.document.evidence()
-    verified = verify_legacy_aliases(
-        cluster_trust(), payload, signature, expected_cut=document.source_sha256
-    )
-    return dict(verified.by_alias)
+    entries = config.legacy_aliases
+    assert entries is not None
+    return dict(index_legacy_aliases(entries).by_alias)
 
 
 def test_import_reproduces_the_legacy_roster_and_is_idempotent(tmp_path: Path) -> None:

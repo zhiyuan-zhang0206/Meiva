@@ -83,6 +83,7 @@ export interface LiveContinuationView {
   readonly items: readonly BackendTimelineItem[];
   readonly status: ReactNode;
   readonly hasActiveWork: boolean;
+  readonly attachedRunning?: boolean;
   readonly activeTurnStartedAt?: string | null;
   readonly pendingMessages?: readonly PendingChatMessage[];
   readonly serverClockOffsetMs?: number;

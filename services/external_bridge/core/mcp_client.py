@@ -6,8 +6,10 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from services.agent_runner.external_mcp.client_inbox import PAIRING_HEADER
 
 
 class McpRpcError(RuntimeError):
@@ -35,6 +37,14 @@ def _as_dict(value: object, context: str) -> dict[str, object]:
     if not is_object_dict(value):
         raise McpRpcError(f"{context}: expected JSON object")
     return dict(value)
+
+
+def _decode_object(data: bytes | str, context: str) -> dict[str, object]:
+    try:
+        decoded = object_of(json.loads, data)
+    except (ValueError, RecursionError) as error:
+        raise McpRpcError(f"{context}: malformed JSON") from error
+    return _as_dict(decoded, context)
 
 
 def _as_list(value: object, context: str) -> list[dict[str, object]]:
@@ -75,18 +85,28 @@ def _parse_sse_frame(lines: Sequence[str]) -> McpSseEvent | None:
     return _parse_sse_data(data_parts, event_id, event_name)
 
 
-async def _read_sse_events(resp: httpx.Response) -> AsyncGenerator[McpSseEvent]:
+async def _read_sse_events(resp: httpx.Response, *, paired: bool) -> AsyncGenerator[McpSseEvent]:
     frame: list[str] = []
     async for line in resp.aiter_lines():
         if line == "":
             if frame:
                 parsed = _parse_sse_frame(frame)
+                if (
+                    parsed is None
+                    and paired
+                    and frame
+                    in (
+                        [": keepalive"],
+                        [": subscribed"],
+                    )
+                ):
+                    parsed = McpSseEvent(id=None, event="keepalive", data={})
                 frame.clear()
                 if parsed is not None:
                     yield parsed
         else:
             frame.append(line)
-    if frame:
+    if frame and not paired:
         parsed = _parse_sse_frame(frame)
         if parsed is not None:
             yield parsed
@@ -101,6 +121,16 @@ class McpStreamableClient:
     next_rpc_id: Callable[[], int] = field(default_factory=_default_id_counter)
     session_id: str | None = None
     agent_uuid: str | None = None
+    binding_id: str | None = None
+    cascade_id: str | None = None
+    client_pairing: str | None = field(default=None, repr=False)
+
+    def _binding_args(self) -> dict[str, object]:
+        if self.binding_id is None:
+            return {}
+        if not self.cascade_id or not self.client_pairing:
+            raise McpRpcError("Client inbox requires a Cascade and pairing")
+        return {"binding_id": self.binding_id, "cascade_id": self.cascade_id}
 
     def _headers(self, *, accept: str = "application/json") -> dict[str, str]:
         token = self.token_provider().strip()
@@ -115,6 +145,8 @@ class McpStreamableClient:
             headers["Mcp-Session-Id"] = self.session_id
         if self.agent_uuid and self.agent_uuid.strip():
             headers["X-Meiva-Agent-UUID"] = self.agent_uuid.strip()
+        if self.client_pairing:
+            headers[PAIRING_HEADER] = self.client_pairing
         return headers
 
     async def rpc(
@@ -134,14 +166,15 @@ class McpStreamableClient:
         )
         if resp.status_code >= 400:
             raise McpRpcError(f"MCP {method} HTTP {resp.status_code}: {resp.text}")
-        sid = object_of(resp.headers.get, "mcp-session-id")
-        if isinstance(sid, str) and sid:
-            self.session_id = sid
-        envelope = _as_dict(object_of(resp.json), f"MCP {method}")
+        envelope = _decode_object(resp.content, f"MCP {method}")
         if "error" in envelope:
             err = _as_dict(envelope["error"], f"MCP {method} error")
             raise McpRpcError(f"MCP {method} failed ({err.get('code')}): {err.get('message')}")
-        return _as_dict(envelope.get("result"), f"MCP {method} result")
+        result = _as_dict(envelope.get("result"), f"MCP {method} result")
+        sid = object_of(resp.headers.get, "mcp-session-id")
+        if isinstance(sid, str) and sid:
+            self.session_id = sid
+        return result
 
     async def initialize(self) -> dict[str, object]:
         return await self.rpc("initialize")
@@ -177,7 +210,7 @@ class McpStreamableClient:
             if is_object_dict(first):
                 raw_text = first.get("text")
                 if isinstance(raw_text, str):
-                    return _as_dict(object_of(json.loads, raw_text), f"tool {name}")
+                    return _decode_object(raw_text, f"tool {name}")
         return {}
 
     async def _call_as_self(self, name: str, arguments: Mapping[str, object]) -> dict[str, object]:
@@ -209,6 +242,7 @@ class McpStreamableClient:
                 "unread_only": unread_only,
                 "after_id": after_id,
                 "limit": limit,
+                **self._binding_args(),
             },
         )
         return _as_list(res.get("messages", []), "get_inbox.messages")
@@ -218,6 +252,30 @@ class McpStreamableClient:
         acked = res.get("acked", 0)
         return acked if isinstance(acked, int) and not isinstance(acked, bool) else 0
 
+    async def report_runtime_state(self, status: AttachedRunStatus) -> None:
+        _ = await self._call_as_self(
+            "report_runtime_state", {**self._binding_args(), "status": status}
+        )
+
+    async def ack_client_inbox(self, inbox_id: int, *, native_key: str | None = None) -> None:
+        binding = self._binding_args()
+        if not binding:
+            raise McpRpcError("Client inbox ACK requires a binding")
+        result = await self._call_as_self(
+            "ack_inbox",
+            {
+                "inbox_ids": [inbox_id],
+                **binding,
+                **({"native_key": native_key} if native_key else {}),
+            },
+        )
+        acked = result.get("acked")
+        if type(acked) is int and (
+            acked == 1 or (acked == 0 and result.get("already_acked") is True)
+        ):
+            return
+        raise McpRpcError("The home did not confirm ACK for this client inbox item")
+
     async def display_to_user(
         self,
         content: str,
@@ -225,8 +283,11 @@ class McpStreamableClient:
         suggestions: Sequence[str] | None = None,
         inbox_id: int | None = None,
         operation_key: str | None = None,
+        native_key: str | None = None,
     ) -> dict[str, object]:
-        args: dict[str, object] = {"content": content}
+        args: dict[str, object] = {"content": content, **self._binding_args()}
+        if native_key is not None:
+            args["native_key"] = native_key
         if suggestions is not None:
             args["suggestions"] = list(suggestions)
         if inbox_id is not None:
@@ -257,38 +318,6 @@ class McpStreamableClient:
     async def set_steps(self, steps: Sequence[Mapping[str, object]]) -> dict[str, object]:
         return await self._call_as_self("set_steps", {"steps": [dict(s) for s in steps]})
 
-    async def report_work_steps(
-        self,
-        steps: Sequence[Mapping[str, object]],
-        *,
-        turn_key: str | None = None,
-        inbox_id: int | None = None,
-        display_id: int | None = None,
-    ) -> dict[str, object]:
-        args: dict[str, object] = {
-            "steps": [dict(s) for s in steps],
-        }
-        if turn_key is not None:
-            args["turn_key"] = turn_key
-        if inbox_id is not None:
-            args["inbox_id"] = inbox_id
-        if display_id is not None:
-            args["display_id"] = display_id
-        return await self._call_as_self("report_work_steps", args)
-
-    async def report_runtime_state(
-        self,
-        *,
-        status: str | None = None,
-        subagents: Sequence[Mapping[str, object]] | None = None,
-    ) -> dict[str, object]:
-        args: dict[str, object] = {}
-        if status is not None:
-            args["status"] = status
-        if subagents is not None:
-            args["subagents"] = [dict(s) for s in subagents]
-        return await self._call_as_self("report_runtime_state", args)
-
     async def iter_sse_events(
         self,
         agent_uuid: str,
@@ -300,6 +329,8 @@ class McpStreamableClient:
         if last_event_id > 0:
             headers["Last-Event-ID"] = str(last_event_id)
         params: dict[str, str] = {"agent_uuid": agent_uuid}
+        if self.binding_id is not None:
+            params["binding_id"] = self.binding_id
         if once:
             params["once"] = "1"
         async with self.http_client.stream(
@@ -307,12 +338,12 @@ class McpStreamableClient:
             self.mcp_url,
             params=params,
             headers=headers,
-            timeout=None,
+            timeout=None if self.binding_id is None else 35.0,
         ) as resp:
             if resp.status_code >= 400:
                 body = await resp.aread()
                 raise McpRpcError(
                     f"MCP SSE stream HTTP {resp.status_code}: {body.decode('utf-8', errors='replace')}"
                 )
-            async for event in _read_sse_events(resp):
+            async for event in _read_sse_events(resp, paired=self.binding_id is not None):
                 yield event

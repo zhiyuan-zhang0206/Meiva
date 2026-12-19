@@ -16,7 +16,7 @@ from ..interactions.runtime_overrides import RuntimeHarnesses
 from ..peer.operator_activity import WorkerIdentity, managed_worker
 from ..peer.peer_worker import PeerWorker
 from ..peer.queue_workers import QueueWake, run_outbox
-from ..provision import ProvisionedNode, ensure_placement_directory
+from ..provision import ProvisionedHost, ensure_placement_directory
 from ..sdk.host_sdk import HostSDKServer
 from .host_process import HostProcess
 
@@ -38,6 +38,13 @@ class BirthWorkers:
     roster: dict[UUID, Harness]
     births: dict[UUID, ManagedBirthFacts]
     workers: dict[UUID, WorkerIdentity]
+
+    def start_active(self, attached: frozenset[UUID]) -> None:
+        for agent in self.active:
+            if agent not in attached:
+                self.start_managed(agent)
+            self.start_sender(agent)
+        self.start_node_outbox()
 
     def start_managed(self, agent: UUID) -> None:
         _ = self.tasks.create_task(
@@ -91,7 +98,7 @@ class BirthWorkers:
 async def start_birth_service(
     managed: ManagedBirthState | None,
     sdk: HostSDKServer | None,
-    provisioned: ProvisionedNode,
+    provisioned: ProvisionedHost,
     workers: BirthWorkers,
 ) -> ManagedBirthService | None:
     if managed is None:

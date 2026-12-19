@@ -130,8 +130,6 @@ def answer_questions(client: httpx.Client, opts: AnswerOptions) -> int:
         if response.status_code == 409
         else None
     )
-    if code == "legacy_operation_fenced":
-        raise ValueError("legacy operation requires reconciliation; keep its original key")
     if code == "questions_changed":
         latest = [question.id for question in _Open.model_validate_json(response.content).open]
         print(f"meiva agents: the open questions changed, nothing settled; open now: {latest}")

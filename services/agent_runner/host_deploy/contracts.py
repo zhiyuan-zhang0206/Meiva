@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Protocol
 
 _NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _SHA_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -96,42 +96,6 @@ class HostLayout:
     def activation_lock(self) -> Path:
         return self.deploy_runs_dir / "activation.lock"
 
-    @property
-    def backups_dir(self) -> Path:
-        return self.state_dir / "backups"
-
-
-AWAITING_COMMIT = "awaiting_commit"
-
-
-def fleet_commit_ready(doc: Mapping[str, object]) -> bool:
-    return (
-        doc.get("status") == "activating"
-        and doc.get("phase") == AWAITING_COMMIT
-        and doc.get("healthy") is True
-    )
-
-
-DeployDecision = Literal["commit", "rollback"]
-DEPLOY_DECISIONS: tuple[DeployDecision, ...] = ("commit", "rollback")
-
-
-def deploy_decision_path(layout: HostLayout, release_id: str) -> Path:
-    """Where the controller's commit or rollback for an activation waiting on it is left."""
-    return layout.deploy_runs_dir / f"{release_id}.decision"
-
-
-def read_deploy_decision(layout: HostLayout, release_id: str) -> DeployDecision | None:
-    path = deploy_decision_path(layout, release_id)
-    try:
-        text = path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-    for decision in DEPLOY_DECISIONS:
-        if text == decision:
-            return decision
-    raise ValueError(f"{path} holds an unknown deploy decision: {text!r}")
-
 
 @dataclass(frozen=True, slots=True)
 class DeployResult:
@@ -139,7 +103,6 @@ class DeployResult:
     status: str
     current_target: str | None
     previous_target: str | None
-    backup_dir: str | None
     message: str
 
 
@@ -176,13 +139,7 @@ class ActivateSpec:
     health_timeout_s: float = 30.0
     web_health_timeout_s: float = 30.0
     keep_releases: int = 2
-    backup_host_db: bool = True
     force: bool = False
-    darwin: bool = True
-    # Once healthy, wait this long for the controller's commit before flipping back; None: no wait.
-    commit_timeout_s: float | None = None
-    # A fleet recovery uses the failed rollout's release as its starting point.
-    rollback_from: str | None = None
 
 
 def validate_node_name(node_name: str) -> str:
@@ -195,11 +152,6 @@ def validate_release_id(release_id: str) -> str:
     if not _SHA_RE.fullmatch(release_id) or ".." in release_id:
         raise ValueError(f"Invalid release_id: {release_id!r}")
     return release_id
-
-
-def rollback_run_id(release_id: str) -> str:
-    """Give fleet rollback its own launchd job and status record."""
-    return validate_release_id(f"{release_id}.rollback")
 
 
 def format_release_id(

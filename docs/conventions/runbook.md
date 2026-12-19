@@ -23,7 +23,7 @@ Checkpoint schema admission belongs to [agent infrastructure](../../agent/docs/i
 For an upstream checkpoint dependency change, follow the
 checkpoint migration rule.
 The interval's replay contract belongs to the agent startup authority above; its
-operator verification and rollback protocol remains
+operator verification protocol remains
 [checkpoint interval canary](agents/checkpoint-interval-canary.md).
 
 Peers authenticate with Ed25519 signatures and the operator's CLI and UI with a
@@ -134,8 +134,7 @@ for the optional HTTPS/HTTP2 entries (`MEIVA_BROWSER_ORIGINS`, one or several), 
 ### Backup and recovery posture
 
 Recovery rests on SQLite copies of `state/host.db` and each `state/agents/<uuid>/agent.db`:
-the pre-activation backup `host activate` takes, plus operator-made online-backup
-copies kept on other cluster Macs. There is no automated backup schedule, no
+operator-made online-backup copies kept on other cluster Macs; an update takes none. There is no automated backup schedule, no
 off-site copy managed by Meiva, and no point-in-time recovery. Never state a
 recovery point newer than the last copy that passed a scratch restore. See
 [disaster recovery](data/disaster-recovery.md).
@@ -212,7 +211,7 @@ The legacy cluster lifecycle CLI that initialized, started, checked, stopped,
 restarted and destroyed a home (its `init`, `start`, `status`, `stop`, `restart`,
 `converge` and `cluster` verbs) was retired, together with the health-probe and
 boot-autostart jobs whose payloads ran those verbs. A host's agent host is now
-staged, activated and rolled back by the agent-host deployer; see
+staged and activated by the agent-host deployer; see
 [Updating a networked cluster](#updating-a-networked-cluster).
 `python -m scripts.host_ops.host_deploy status` prints a host's current and previous
 host and web releases.
@@ -249,35 +248,32 @@ app or network. Web must return HTTP 200 from loopback `/login` (default
 and its working directory is the target release's `ui/web`. The public Cloudflare Access
 redirect can answer before reaching the host.
 
-Immediately before deciding, the controller reads each peer's status again. It
-sends commit only when every host is healthy and still awaiting the decision
-on the target release. Otherwise, it sends rollback to every host. A host
-whose health fails while waiting reports it and waits for the controller. If
-the host never receives a decision, it rolls back when the wait expires.
-Rollback restores the previous release pointers and unit files and reloads
-the same units. The database backup remains a separate recovery point.
+Each host reports `active` or `failed` itself, and the controller reads that report. A
+host that passes every check above prunes old releases locally and keeps `current` and
+`previous`. **A failed update stops where it is.** Nothing in the repository restores the
+previous release: no rollback, no commit window and no database backup. The command prints each
+host's state (outcome, message, `current`, `previous`, the services restarted so far and the
+service that failed), exits nonzero with **FLEET UPDATE INCOMPLETE**, and leaves `previous` and
+the retained release directories as plain data. A host whose state cannot be read is reported
+as unconfirmed; the updater keeps running there, so read it again with `status` and
+`inspect <release>` on that host. The other hosts are not touched by a failure on one host, so the
+fleet can be mixed-version until the operator repairs it.
 
-The controller checks every host's final status after commit. It authorizes
-release pruning only once every host confirms the target is active. If the
-final states show both committed and uncommitted hosts, the controller uses
-the host rollback path once on each committed host. It reads every host again
-and checks that each is back on its previous release and passed Web acceptance
-there. The command exits nonzero with **FLEET ROLLED BACK AFTER SPLIT** and the
-verified per-host states when recovery succeeds. No release pruning is
-authorized after a partial commit.
-
-If the fleet state or recovery is still unconfirmed, the command exits
-nonzero with **FLEET SPLIT**, per-host states, and recovery commands. On each
-named host, first run the reported `status` command. Run the reported
-`host rollback` command only when `current` still points to the target and
-`previous` is the intended recovery release. For older targets, check the
-data recovery procedure below. Verify that the hosts agree on a release
-before another deployment.
+Manual recovery is an out-of-repo procedure on the failed host: read
+`state/deploy-runs/<release>.json`, point `current` back at the `previous` release,
+restore `bin/*_entry.py` and the derived host plist (`state/deploy-runs/<previous>.host.plist`)
+from that release, reload each unit with `launchctl bootout` and `bootstrap`, and restart the host
+process (a failed update can leave the old host quiesced). A schema-changing release needs
+the matching database copy taken before the update; see
+[disaster recovery](data/disaster-recovery.md). When going back to a release from before the
+attached-home bridge pairing change, also put back the bridge LaunchAgent plist saved before the
+update: the current plist passes `--binding-id` and `--pairing-file`, which older bridge CLIs
+reject.
 
 **Do not re-prepare a SHA that is already running on any selected host.** The
-prepare step replaces that release directory in place, including after a
-partial commit. Resolve a split before attempting another rollout. If
-prepare runs out of space, free space outside the release tree and try again.
+prepare step replaces that release directory in place. Resolve a failed host before
+attempting another update. If prepare runs out of space, free space outside the release tree
+and try again.
 
 Every release reloads sidecars, including `pty-sessions` where installed.
 Open tool connections can be interrupted and PTY sessions end on update.
@@ -289,8 +285,8 @@ can still proceed with activation.
 
 The rollout runs in its own session and writes its relayed output to
 `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`. It survives the
-controller's host restarting. A single host can use `host stage`,
-`host activate` and `host rollback`. A prepared fleet release uses the same
+controller's host restarting. A single host can use `host stage`
+and `host activate`. A prepared fleet release uses the same
 cutover and local acceptance on this path
 (`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
 

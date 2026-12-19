@@ -195,11 +195,11 @@ def _compat_writes(directory: Path) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    node = HostLocalNode(directory, directory / "node.db", log, "mini", False, 0, Lock())
+    node = HostLocalNode(directory, directory / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _CompatWake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
 
 
@@ -287,11 +287,12 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         "questions",
         "answer_questions",
         "steps",
-        "operator-live-agents",
         "reconcile",
         "operator-scoped",
     ):
         assert ("POST", f"/host-local/{suffix}") in route_map
+
+    assert ("POST", "/host-local/operator-live-agents") not in route_map
 
     roster_host = await route_map["POST", "/host-local/roster"](b"{}")
     assert roster_host[0] == 200
@@ -436,7 +437,6 @@ async def test_node_config_deploy_and_peer_listener_routes(
         local_node="mini",
         port=18281,
         uid=501,
-        darwin=False,
         deploy_config=None,
         read_trust=lambda: trust,
         clock=lambda: now,

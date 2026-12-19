@@ -138,6 +138,24 @@ def bridge_release_pid(
     return None
 
 
+def bridge_pid_matches(
+    target: str, expected_pid: int, *, run_subprocess: SubprocessRunner
+) -> bool | None:
+    """Sample the loaded process after its release has been checked. None means unavailable."""
+    try:
+        code, output = run_subprocess(["launchctl", "print", target], None)
+    except OSError:
+        return None
+    if code == 113:  # launchctl could not find the service.
+        return False
+    if code != 0:
+        return None
+    if _NOT_RUNNING_RE.search(output):
+        return False
+    pid = parse_launchctl_pid(output)
+    return None if pid is None else pid == expected_pid
+
+
 def _run_kickstart(target: str, run_subprocess: SubprocessRunner, *, kill: bool) -> None:
     cmd = ["launchctl", "kickstart", "-k", target] if kill else ["launchctl", "kickstart", target]
     code, output = run_subprocess(cmd, None)
@@ -364,7 +382,7 @@ def reap_stale_deploy_plists(
         # An updater that already reported "active" may still be pruning old releases.
         if pid is not None and status_doc is not None and status_doc.get("prune_pending") is True:
             continue
-        if pid is None or status_val in {"active", "rolled_back", "failed", "rolled_back_manual"}:
+        if pid is None or status_val in {"active", "failed"}:
             _ = bootout_launchd_agent(uid=uid, label=label, run_subprocess=run_subprocess)
             plist_path.unlink(missing_ok=True)
             reaped.append(label)

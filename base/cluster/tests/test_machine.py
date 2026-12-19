@@ -2,7 +2,7 @@
 # `base.cluster.machine` contracts — explicitly owned resolution and validation.
 #
 # `ConfiguredMachineIdentity.role` is derived from independent capability booleans
-# (serve_gateway / serve_agent_runner / serve_observability_station), each the settings
+# (serve_gateway / serve_agent_runner), each the settings
 # bool of its `MEIVA_MACHINE_SERVE_*` key (None = off). The home's `.env` is the only source:
 # identity files in the home are not read (`test_identity_files_in_the_home_are_not_read`).
 # Role injection is exercised through the public `ConfiguredMachineIdentity.set/role` contract.
@@ -52,7 +52,6 @@ def test_owned_identity_reads_fields_independently_and_caches_absence(
     config.set_field("machine_name", "")
     config.set_field("machine_serve_gateway", False)
     config.set_field("machine_serve_agent_runner", True)
-    config.set_field("machine_serve_observability_station", False)
     config.set_field("machine_host", "  ")
     config.set_field("machine_description", "")
 
@@ -74,7 +73,6 @@ def test_owned_identity_reset_reloads_only_its_own_readers() -> None:
     first_config.set_field("machine_name", " initial-a ")
     first_config.set_field("machine_serve_gateway", True)
     first_config.set_field("machine_serve_agent_runner", False)
-    first_config.set_field("machine_serve_observability_station", False)
     first_config.set_field("machine_host", " host-a ")
     first_config.set_field("machine_description", " details ")
 
@@ -83,7 +81,6 @@ def test_owned_identity_reset_reloads_only_its_own_readers() -> None:
     second_config.set_field("machine_name", "initial-b")
     second_config.set_field("machine_serve_gateway", False)
     second_config.set_field("machine_serve_agent_runner", True)
-    second_config.set_field("machine_serve_observability_station", False)
     second_config.set_field("machine_host", "host-b")
     second_config.set_field("machine_description", "")
 
@@ -120,7 +117,6 @@ def test_owned_identity_rejects_invalid_supplied_facts() -> None:
         roles_from_flags(
             serve_gateway=False,
             serve_agent_runner=False,
-            serve_observability_station=False,
         )
 
 
@@ -174,7 +170,6 @@ def test_captured_facts_do_not_follow_a_legacy_owners_repair_and_reset() -> None
         "machine_description": "first",
         "machine_serve_gateway": True,
         "machine_serve_agent_runner": False,
-        "machine_serve_observability_station": False,
     }.items():
         config.set_field(field, value)
     owner = ConfiguredMachineIdentity(config)
@@ -213,7 +208,6 @@ def test_explicit_capture_preserves_missing_facts_and_overrides_before_reading_i
     for flag in [
         "machine_serve_gateway",
         "machine_serve_agent_runner",
-        "machine_serve_observability_station",
     ]:
         config.set_field(flag, False)
     missing = MachineFacts.capture(ConfiguredMachineIdentity(config))
@@ -251,7 +245,6 @@ def machine_config() -> ConfigBoot:
     for field in (
         "machine_serve_gateway",
         "machine_serve_agent_runner",
-        "machine_serve_observability_station",
     ):
         config.set_field(field, None)
     return config
@@ -281,36 +274,6 @@ def test_machine_role_single_box(
     machine_config.set_field("machine_serve_gateway", True)
     machine_config.set_field("machine_serve_agent_runner", True)
     assert machine_identity.role() == frozenset({"gateway", "agent-runner"})
-
-
-def test_machine_role_observability_station(
-    monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    """The observability-station capability resolves from its own flag —
-    a second machine can declare the station without gateway or agent-runner."""
-    machine_config.set_field("machine_serve_observability_station", True)
-    assert machine_identity.role() == frozenset({"observability-station"})
-
-
-def test_is_observability_station_helper(
-    monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
-    machine_identity: ConfiguredMachineIdentity,
-) -> None:
-    """is_observability_station() mirrors is_gateway()/is_agent_runner()."""
-
-    machine_config.set_field("machine_serve_observability_station", True)
-    assert ("observability-station" in machine_identity.role()) is True
-    assert ("gateway" in machine_identity.role()) is False
-    # machine_identity.role() is cached by this owner — the identity holder must be reset for
-    # the re-resolve after the capability flags change.
-    machine_identity.reset()
-    machine_config.set_field("machine_serve_observability_station", None)
-    machine_config.set_field("machine_serve_gateway", True)
-    assert ("observability-station" in machine_identity.role()) is False
-    assert ("gateway" in machine_identity.role()) is True
 
 
 def test_machine_role_raises_when_neither(machine_identity: ConfiguredMachineIdentity) -> None:
@@ -351,7 +314,6 @@ def test_identity_files_in_the_home_are_not_read(
     (tmp_path / "machine_description").write_text("from-file")
     (tmp_path / "machine_serve_gateway").write_text("true")
     (tmp_path / "machine_serve_agent_runner").write_text("true")
-    (tmp_path / "machine_serve_observability_station").write_text("true")
     (tmp_path / "gateway_url").write_text("http://from-file:8000")
 
     with pytest.raises(MachineNameMissing):

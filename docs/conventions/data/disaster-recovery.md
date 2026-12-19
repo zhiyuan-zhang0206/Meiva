@@ -6,10 +6,10 @@ as usable. Never restore an artifact over a database a running host has open.
 
 | Asset | Backup or recovery media | RPO / RTO declaration | Exercise frequency |
 | --- | --- | --- | --- |
-| Host database: `state/host.db` (directory, due-schedule indexes, authorization state, node-owned schedules) | The pre-activation backup that `host activate` takes of the host's configuration and state databases, plus any operator-made SQLite online-backup copy. Meiva schedules no off-machine copy; losing the host's disk loses these too, so the operator keeps copies on other cluster Macs. | RPO: the last activation backup or operator copy. No automated schedule is declared. RTO: restore the file and restart the host. Much of this database is an index that can be rebuilt from the agent databases. | Restore a copy into a scratch home before relying on it. |
-| Agent state: `state/agents/<uuid>/agent.db` (inbox and outbox, checkpoints, schedule claims, transfer journal, timeline index) | The same pre-activation backup, plus operator-made SQLite online-backup copies. Each file is one agent's atomic boundary, so a copy is per agent. | RPO and RTO as above, per agent. An in-flight turn is ephemeral and resumes only from a completed checkpoint after restart. | Open a restored copy read-only and read a checkpoint sample. |
-| Configuration: `~/.meiva/host/host.json` (a legacy `node.json` is still read), the operator token file, host identity and signed membership | The pre-activation backup, the operator's escrow of the operator key and token, and source-controlled installation inputs | No automated configuration RPO/RTO is declared. A rebuild needs the escrowed operator key and an operator-led enrolment. | Verify the escrow during every recovery exercise and cluster-change review. |
-| Code | The merged Git history and the releases staged under the host home (`current` and `previous`) | RPO: merged commits. RTO: `host rollback` for a bad release, or stage and activate again; no wall-clock SLO is declared. | Every activation health-checks the new release and restores the previous one on failure. |
+| Host database: `state/host.db` (directory, due-schedule indexes, authorization state, node-owned schedules) | An operator-made SQLite online-backup copy; an update takes none. Meiva schedules no off-machine copy; losing the host's disk loses these too, so the operator keeps copies on other cluster Macs. | RPO: the last operator copy. No automated schedule is declared. RTO: restore the file and restart the host. Much of this database is an index that can be rebuilt from the agent databases. | Restore a copy into a scratch home before relying on it. |
+| Agent state: `state/agents/<uuid>/agent.db` (inbox and outbox, checkpoints, schedule claims, transfer journal, timeline index) | Operator-made SQLite online-backup copies. Each file is one agent's atomic boundary, so a copy is per agent. | RPO and RTO as above, per agent. An in-flight turn is ephemeral and resumes only from a completed checkpoint after restart. | Open a restored copy read-only and read a checkpoint sample. |
+| Configuration: `~/.meiva/host/host.json`, the operator token file, host identity and signed membership | A copy of the file, the operator's escrow of the operator key and token, and source-controlled installation inputs | No automated configuration RPO/RTO is declared. A rebuild needs the escrowed operator key and an operator-led enrolment. | Verify the escrow during every recovery exercise and cluster-change review. |
+| Code | The merged Git history and the releases staged under the host home (`current` and `previous`) | RPO: merged commits. RTO: a manual out-of-repo repair of a failed release, or stage and activate again; no wall-clock SLO is declared. | Every activation health-checks the new release; a failed one stays where it stopped. |
 
 ## Taking a copy
 
@@ -29,9 +29,9 @@ Stop the host, move the damaged database and its `-wal` and `-shm` files aside, 
 the restored file in place, and start the host; do not restore into a live database.
 For restoring `host.db` and `agent.db` from a SQLite backup, see
 [`cluster-data`](../../../meiva_builtins/skills/platform/meiva-guide/cluster-data/SKILL.md).
-`host activate` also restores the previous release automatically when the new
-release fails its health probe ([graceful maintenance](../operations/graceful-maintenance.md)),
-and `host rollback` returns to the previous release by hand.
-A schema-changing release requires its matching database backup for rollback.
+A failed update stays where it stopped ([graceful maintenance](../operations/graceful-maintenance.md));
+the repository restores nothing, and returning to `previous` is a manual procedure outside it
+([runbook](../runbook.md#updating-a-networked-cluster)).
+A schema-changing release needs a database copy the operator took before the update.
 Follow the [schema transition guide](schema-transitions.md) to restore both code
 and databases with the host stopped. There is no point-in-time recovery.

@@ -21,7 +21,6 @@ __all__ = [
     "HostWake",
     "InboundRequest",
     "Insert",
-    "LegacyOperatorRetryError",
     "NotCurrentHostError",
     "NotHomeError",
     "OperationKey",
@@ -132,9 +131,6 @@ class DeliveryResult:
 
 
 class OperationKeyConflictError(ValueError): ...
-
-
-class LegacyOperatorRetryError(OperationKeyConflictError): ...
 
 
 @dataclass(frozen=True, slots=True)

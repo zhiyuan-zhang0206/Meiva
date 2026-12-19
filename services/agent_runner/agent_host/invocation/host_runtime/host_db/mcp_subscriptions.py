@@ -8,8 +8,6 @@ from typing import Final
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
 
-from .outbox import append_sync_event
-
 ALLOWED_SUBSCRIPTION_EVENTS: Final[frozenset[str]] = frozenset(
     {"inbox_message", "inbox.message_received"}
 )
@@ -28,7 +26,7 @@ def _decode_str_tuple(raw: str) -> tuple[str, ...]:
 
 
 @dataclass(frozen=True, slots=True)
-class ExternalSubscription:
+class McpSubscription:
     id: str
     agent_uuid: str
     event_types: tuple[str, ...]
@@ -42,7 +40,7 @@ class ExternalSubscription:
     prev_secret_until: str | None = None
 
     @classmethod
-    def from_row(cls, raw_row: object) -> ExternalSubscription:
+    def from_row(cls, raw_row: object) -> McpSubscription:
         match raw_row:
             case (
                 str() as sub_id,
@@ -71,7 +69,7 @@ class ExternalSubscription:
                     prev_secret_until=prev_secret_until,
                 )
             case _:
-                raise TypeError("expected external_event_subscriptions row tuple")
+                raise TypeError("expected mcp_event_subscriptions row tuple")
 
 
 def _resolve_secret_rotation(
@@ -86,7 +84,7 @@ def _resolve_secret_rotation(
         conn.execute(
             """
             SELECT hmac_secret, prev_hmac_secret, prev_secret_until
-            FROM external_event_subscriptions
+            FROM mcp_event_subscriptions
             WHERE id = ?
             """,
             (subscription_id,),
@@ -130,7 +128,7 @@ def create_subscription(
     now: str,
     expires_at: str | None = None,
     prev_secret_until: str | None = None,
-) -> ExternalSubscription:
+) -> McpSubscription:
     if not event_types or any(ev not in ALLOWED_SUBSCRIPTION_EVENTS for ev in event_types):
         raise ValueError(
             "External subscriptions only support inbox_message / inbox.message_received events"
@@ -145,7 +143,7 @@ def create_subscription(
     )
     _ = conn.execute(
         """
-        INSERT OR REPLACE INTO external_event_subscriptions (
+        INSERT OR REPLACE INTO mcp_event_subscriptions (
             id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret,
             created_at, last_cursor, expires_at, prev_hmac_secret, prev_secret_until
         ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
@@ -163,27 +161,7 @@ def create_subscription(
             effective_prev_until,
         ),
     )
-    _ = append_sync_event(
-        conn,
-        kind="external_subscription",
-        entity_key=subscription_id,
-        payload={
-            "id": subscription_id,
-            "agent_uuid": agent_uuid,
-            "event_types_json": types_json,
-            "delivery_mode": delivery_mode,
-            "webhook_url": webhook_url,
-            "hmac_secret": hmac_secret,
-            "created_at": now,
-            "last_cursor": 0,
-            "expires_at": expires_at,
-            "prev_hmac_secret": prev_hmac_secret,
-            "prev_secret_until": effective_prev_until,
-        },
-        updated_at=now,
-        compact_entity=True,
-    )
-    return ExternalSubscription(
+    return McpSubscription(
         id=subscription_id,
         agent_uuid=agent_uuid,
         event_types=event_types,
@@ -198,9 +176,20 @@ def create_subscription(
     )
 
 
+def _installed(conn: sqlite3.Connection) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mcp_event_subscriptions'"
+        ).fetchone()
+        is not None
+    )
+
+
 def list_subscriptions(
     conn: sqlite3.Connection, *, agent_uuid: str | None = None
-) -> tuple[ExternalSubscription, ...]:
+) -> tuple[McpSubscription, ...]:
+    if not _installed(conn):
+        return ()
     if agent_uuid is None:
         rows = object_sequence(
             conn.execute(
@@ -208,7 +197,7 @@ def list_subscriptions(
                 SELECT id, agent_uuid, event_types_json, delivery_mode,
                        webhook_url, hmac_secret, created_at, last_cursor,
                        expires_at, prev_hmac_secret, prev_secret_until
-                FROM external_event_subscriptions ORDER BY created_at ASC
+                FROM mcp_event_subscriptions ORDER BY created_at ASC
                 """
             ).fetchall()
         )
@@ -219,40 +208,19 @@ def list_subscriptions(
                 SELECT id, agent_uuid, event_types_json, delivery_mode,
                        webhook_url, hmac_secret, created_at, last_cursor,
                        expires_at, prev_hmac_secret, prev_secret_until
-                FROM external_event_subscriptions WHERE agent_uuid = ? ORDER BY created_at ASC
+                FROM mcp_event_subscriptions WHERE agent_uuid = ? ORDER BY created_at ASC
                 """,
                 (agent_uuid,),
             ).fetchall()
         )
-    return tuple(ExternalSubscription.from_row(row) for row in rows)
+    return tuple(McpSubscription.from_row(row) for row in rows)
 
 
-def delete_subscription(conn: sqlite3.Connection, subscription_id: str, *, now: str) -> bool:
+def delete_subscription(conn: sqlite3.Connection, subscription_id: str) -> bool:
+    if not _installed(conn):
+        return False
     cursor = conn.execute(
-        "DELETE FROM external_event_subscriptions WHERE id = ?",
+        "DELETE FROM mcp_event_subscriptions WHERE id = ?",
         (subscription_id,),
     )
-    if cursor.rowcount <= 0:
-        return False
-    _ = append_sync_event(
-        conn,
-        kind="external_subscription",
-        entity_key=subscription_id,
-        payload={"id": subscription_id, "deleted": 1},
-        updated_at=now,
-        compact_entity=True,
-    )
-    return True
-
-
-def advance_subscription_cursor(
-    conn: sqlite3.Connection, subscription_id: str, cursor_val: int
-) -> None:
-    _ = conn.execute(
-        """
-        UPDATE external_event_subscriptions
-        SET last_cursor = MAX(last_cursor, ?)
-        WHERE id = ?
-        """,
-        (cursor_val, subscription_id),
-    )
+    return cursor.rowcount > 0

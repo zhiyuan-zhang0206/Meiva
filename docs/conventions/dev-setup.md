@@ -23,7 +23,7 @@ instead of letting it drop a cache dir at the repo root.
 Acquire the checkout's dependencies using the
 [deployment procedure](../../meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md). The
 legacy cluster lifecycle CLI that joined a runner host to a split gateway was retired. A host now runs the agent host, deployed by the agent-host deployer
-(`python -m scripts.host_ops.host_deploy`): `host stage` / `host activate` / `host rollback` on
+(`python -m scripts.host_ops.host_deploy`): `host stage` / `host activate` on
 one host, `fleet` across the hosts named in the fleet deploy config; see the
 [runbook](runbook.md).
 

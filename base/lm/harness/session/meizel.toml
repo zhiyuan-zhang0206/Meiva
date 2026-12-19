@@ -2,9 +2,8 @@ exports = ["acp", "evidence", "failure.py", "transcript"]
 
 [uses]
 "acp" = ["__init__.py"]
-"attached.py" = ["transcript"]
 "evidence" = ["transcript"]
-"__init__.py" = ["attached.py", "background.py", "turn.py", "vocabulary.py"]
+"__init__.py" = ["background.py", "turn.py", "vocabulary.py"]
 "background.py" = []
 "failure.py" = []
 "turn.py" = []
@@ -13,7 +12,6 @@ exports = ["acp", "evidence", "failure.py", "transcript"]
 [purity]
 "." = "strict"
 "__init__.py" = "strict"
-"attached.py" = "strict"
 "background.py" = "strict"
 "failure.py" = "strict"
 "turn.py" = "strict"

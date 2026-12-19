@@ -137,28 +137,6 @@ def test_fresh_clone_git_failure_is_classified(tmp_path: Path) -> None:
     assert isinstance(failure.value.__cause__, subprocess.CalledProcessError)
 
 
-def test_legacy_checkout_requires_explicit_migration() -> None:
-    legacy = meiva_home() / "memory"
-    init_local_repo("main", legacy)
-    (legacy / "unpublished.md").write_text("keep this draft")
-    before = run_git("rev-parse", "HEAD", cwd=legacy)
-    with pytest.raises(RuntimeError, match="Legacy memory checkout found"):
-        scaffold(machine=_RUNNER, facts=_facts())
-    assert (legacy / "unpublished.md").read_text() == "keep this draft"
-    assert run_git("rev-parse", "HEAD", cwd=legacy) == before
-    assert not vault_dir(home=meiva_home()).exists()
-
-
-def test_existing_vault_with_old_root_notes_requires_migration() -> None:
-    root = vault_dir(home=meiva_home())
-    init_local_repo("machine-runner", root)
-    (root / "MEMORY.md").write_text("curated old layout")
-    with pytest.raises(RuntimeError, match="legacy root-level notes"):
-        scaffold(machine=_RUNNER, facts=_facts())
-    assert not (root / "memory").exists()
-    assert (root / "MEMORY.md").read_text() == "curated old layout"
-
-
 @pytest.mark.parametrize(("enabled", "url"), [(False, "https://lfs.invalid"), (True, " ")])
 def test_disabled_or_unconfigured_lfs_creates_no_files(
     tmp_path: Path, enabled: bool, url: str

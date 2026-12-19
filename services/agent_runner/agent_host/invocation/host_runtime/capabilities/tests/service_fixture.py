@@ -18,8 +18,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.servi
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import ManagedBirthFacts
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    ExternalAgentRecord,
-    ExternalAgentStore,
     ensure_host_db,
     host_db_connection,
 )
@@ -37,7 +35,7 @@ ALIASES = {ROOT: 405, CHILD: 406, GRANDCHILD: 407}
 
 @dataclass
 class RecordedAgents:
-    def resolve(self, target: int | str) -> ExternalAgentRecord | UUID | None:
+    def resolve(self, target: int | str) -> UUID | None:
         if isinstance(target, int):
             return next((agent for agent, alias in ALIASES.items() if alias == target), None)
         return UUID(target)
@@ -66,7 +64,7 @@ class _Databases:
             yield conn
             _ = conn.execute("COMMIT")
 
-    def node_transaction(self, *, write: bool) -> AbstractContextManager[sqlite3.Connection]:
+    def host_transaction(self, *, write: bool) -> AbstractContextManager[sqlite3.Connection]:
         del write
         return self._open(self.host_db)
 
@@ -116,7 +114,6 @@ def capability_host(tmp_path: Path, *, memory: MemoryAccess | None = None) -> Ca
         clock=lambda: NOW,
         now_iso=lambda: "2026-12-17T12:00:00Z",
         local_node="mini",
-        agents=ExternalAgentStore(),
         engine=engine,
         default_timezone="Asia/Shanghai",
         routing=CapabilityRouting(agents.resolve, ALIASES.get),

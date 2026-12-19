@@ -102,7 +102,7 @@ def _setup_host(
     )
     waker = _WakeRecorder()
     writes = HostLocalWrites(
-        HostLocalNode(directory, directory / "node.db", log, node_name, False, 2.0, Lock()),
+        HostLocalNode(directory, directory / "host.db", log, node_name, False, 2.0, Lock()),
         lambda principal, agent: (
             agent == AGENT and principal.value.startswith(("external:", "agent:"))
         ),
@@ -111,7 +111,7 @@ def _setup_host(
     writes.append_membership(genesis)
     if node_name == "mini":
         writes.activate(AGENT, (signed_origin("mini"),))
-        record_local(writes.node.node_database, writes.node.local_node, AGENT)
+        record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes, waker
 
 
@@ -438,7 +438,7 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
     assert local["input_sender_label"] == "Local Duet"
 
 
-async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_path: Path) -> None:
+async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Path) -> None:
     writes, _ = _setup_host(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(910, 920))
@@ -484,7 +484,7 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
         hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
+        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
         host_deliver=fake_host_deliver,
     )
@@ -501,14 +501,10 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
                 status="running",
             ),
         )
-    claimed = await bridge.register_agent("Local AGY")
-    ext_alias = claimed["alias"]
-    ext_uuid = str(claimed["uuid"])
-    assert isinstance(ext_alias, int)
-    assert bridge.lookup_external_sender(UUID(ext_uuid)) == ("Local AGY", ext_alias)
+    caller = str(AGENT)
 
     result = await bridge.send_message(
-        499, "Direct cross-host ping", from_agent_uuid=ext_uuid, operation_key="op-direct-1"
+        499, "Direct cross-host ping", from_agent_uuid=caller, operation_key="op-direct-1"
     )
     assert result == {
         "delivered": True,
@@ -521,16 +517,14 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
     call = delivered_calls[0]
     assert call["target_node"] == "air"
     assert call["target_agent"] == remote_uuid
-    assert call["sender_principal"] == f"external:{ext_uuid}"
+    assert call["sender_principal"] == f"agent:{caller}"
     assert call["operation_key"] == "op-direct-1"
     assert call["content"] == "Direct cross-host ping"
     assert call["kind"] == "chat"
-    assert _OBJ.validate_json(str(call["payload_json"])) == {
-        "external_sender": {"alias": ext_alias, "label": "Local AGY", "uuid": ext_uuid}
-    }
+    assert call["payload_json"] is None
 
 
-async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: Path) -> None:
+async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
     writes, _ = _setup_host(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     origin = signed_origin("mini")
@@ -569,17 +563,10 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
         hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.ANTIGRAVITY},
-        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
+        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
         configured_agents=(cfg,),
     )
-    with pytest.raises(ValueError, match="non-empty label"):
-        _ = await mini_bridge.register_agent("   ")
-
-    _ = await mini_bridge.register_agent("Mini AGY")
-    with host_db_connection(mini_bridge.host_db_path, darwin=False) as conn:
-        _ = conn.execute("DELETE FROM host_sync_outbox")
-
     mini_page = await mini_bridge.list_agents(display_to_user=False)
     assert mini_page["total"] == 1
     assert mini_page["agents"] == [{"alias": 405, "uuid": str(AGENT), "label": "Meiva Lead"}]
@@ -604,7 +591,7 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
                 clock=lambda: now,
             ).sync_all_once()
 
-    assert await sync_air() == {"mini": 2}
+    assert await sync_air() == {"mini": 1}
 
     air_bridge = HostExternalMcpBridge(
         host_db_path=air_db,
@@ -621,10 +608,9 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
         turns=HostTurnExecutor(writes, execute, lambda: now),
     )
     air_page = await air_bridge.list_agents()
-    assert air_page["total"] == 2
+    assert air_page["total"] == 1
     by_alias = {row["alias"]: row for row in _ROWS.validate_python(air_page["agents"])}
     assert by_alias[405]["label"] == "Meiva Lead"
-    assert by_alias[1]["label"] == "Mini AGY"
     assert all(set(row) == {"uuid", "alias", "label"} for row in by_alias.values())
     machines = await air_bridge.list_machines()
     mini_machine = next(m for m in machines if m["name"] == "mini")
@@ -671,39 +657,22 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
+        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
     )
-    local_claimed = await bridge.register_agent("Mini AGY")
-    assert local_claimed["alias"] == 1
-    caller_uuid = str(local_claimed["uuid"])
+    caller_uuid = str(AGENT)
     assert await bridge.caller_exists(caller_uuid)
 
-    peer_ext_uuid = "0190a000-0000-7000-8000-000000009099"
+    peer_uuid = "0190a000-0000-7000-8000-000000009099"
     with host_db_connection(bridge.host_db_path, darwin=False) as conn:
-        _ = conn.execute(
-            "INSERT INTO external_agents (alias, uuid, client_name, label, harness, connected_host, "
-            "status, last_seen_at, created_at, metadata_json) "
-            "VALUES (1, ?, 'air-agy', 'Air AGY', 'antigravity', 'air', 'online', ?, ?, '{}')",
-            (peer_ext_uuid, bridge.now_iso(), bridge.now_iso()),
-        )
-        _ = conn.execute(
-            "INSERT INTO external_agents (alias, uuid, client_name, label, harness, connected_host, "
-            "status, last_seen_at, created_at, metadata_json) "
-            "VALUES (405, '0190a000-0000-7000-8000-000000009405', 'clash-405', 'Ext 405', "
-            "'external_mcp', 'air', 'online', ?, ?, '{}')",
-            (bridge.now_iso(), bridge.now_iso()),
+        _ = upsert_local_agent_summary(
+            conn,
+            AgentSummaryInput(405, peer_uuid, "air", bridge.now_iso(), name="Peer"),
         )
 
-    for bad_target in (1, 405):
-        with pytest.raises(ValueError, match="UUID"):
-            _ = await bridge.get_status(bad_target)
-        with pytest.raises(ValueError, match="UUID"):
-            _ = await bridge.send_message(bad_target, "hello", from_agent_uuid=caller_uuid)
-
-    assert (await bridge.get_status(peer_ext_uuid))["uuid"] == peer_ext_uuid
-    sent_ext = await bridge.send_message(
-        peer_ext_uuid, "Disambiguated ext", from_agent_uuid=caller_uuid, operation_key="op-uuid-ext"
-    )
-    assert sent_ext["uuid"] == peer_ext_uuid
-    assert (await bridge.get_status(str(AGENT)))["uuid"] == str(AGENT)
+    with pytest.raises(ValueError, match="UUID"):
+        _ = await bridge.get_status(405)
+    with pytest.raises(ValueError, match="UUID"):
+        _ = await bridge.send_message(405, "hello", from_agent_uuid=caller_uuid)
+    assert (await bridge.get_status(peer_uuid))["uuid"] == peer_uuid
+    assert (await bridge.get_status(caller_uuid))["uuid"] == caller_uuid

@@ -222,7 +222,7 @@ for the full surface.
 
 | Verb | Does |
 |---|---|
-| `python -m scripts.host_ops.host_deploy` | the agent-host deployer: stage, activate, roll back and prune host and web releases, `status`, and `fleet` rollout across configured hosts (it is not a `meiva` verb; the legacy cluster lifecycle verbs `init` / `start` / `stop` / `restart` / `status` / `cluster` were retired) |
+| `python -m scripts.host_ops.host_deploy` | the agent-host deployer: stage, activate and prune host and web releases, `status`, and `fleet` update across configured hosts (it is not a `meiva` verb; the legacy cluster lifecycle verbs `init` / `start` / `stop` / `restart` / `status` / `cluster` were retired) |
 | `meiva logs` | rotate and retain local service and native log files |
 | `meiva agents` | read, message and answer agents (ls / timeline / send / label / questions / answer / configure) |
 | `meiva schedules` | declarative schedules (single-round timed jobs agents create and own) |

@@ -227,7 +227,12 @@ class EventHub:
             yield client
 
     def record_event(
-        self, event_type: str, agent_uuid: str, payload: Mapping[str, object]
+        self,
+        event_type: str,
+        agent_uuid: str,
+        payload: Mapping[str, object],
+        *,
+        stream_only: bool = False,
     ) -> WebhookEvent:
         event = WebhookEvent(
             id=self._next_id,
@@ -236,11 +241,13 @@ class EventHub:
             payload=dict(payload),
             created_at=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
         )
-        self._next_id += 1
-        self._buffer.append(event)
-        for key in (agent_uuid, "*"):
+        if not stream_only:
+            self._next_id += 1
+            self._buffer.append(event)
+        for key in (agent_uuid,) if stream_only else (agent_uuid, "*"):
             for queue in tuple(self._streams.get(key, ())):
-                queue.put_nowait(event)
+                if not queue.full():
+                    queue.put_nowait(event)
         return event
 
     def poll_since(
@@ -258,9 +265,11 @@ class EventHub:
                 break
         return results
 
-    def subscribe_stream(self, agent_uuid: str | None) -> tuple[str, asyncio.Queue[WebhookEvent]]:
+    def subscribe_stream(
+        self, agent_uuid: str | None, *, coalesce: bool = False
+    ) -> tuple[str, asyncio.Queue[WebhookEvent]]:
         key = "*" if agent_uuid is None else agent_uuid
-        queue: asyncio.Queue[WebhookEvent] = asyncio.Queue()
+        queue: asyncio.Queue[WebhookEvent] = asyncio.Queue(maxsize=int(coalesce))
         _ = self._streams.setdefault(key, set()).add(queue)
         return key, queue
 

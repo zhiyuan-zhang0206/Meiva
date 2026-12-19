@@ -59,7 +59,7 @@ class _Databases:
             yield conn
             _ = conn.execute("COMMIT")
 
-    def node_transaction(self, *, write: bool) -> AbstractContextManager[sqlite3.Connection]:
+    def host_transaction(self, *, write: bool) -> AbstractContextManager[sqlite3.Connection]:
         del write
         return self._open(self.root / "host.db")
 

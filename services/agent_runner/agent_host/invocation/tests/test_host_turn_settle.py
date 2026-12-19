@@ -55,7 +55,7 @@ def _host(path: Path) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    config = HostLocalNode(path, path / "node.db", log, "mini", False, 2, Lock())
+    config = HostLocalNode(path, path / "host.db", log, "mini", False, 2, Lock())
     return HostLocalWrites(config, lambda _, target: target == AGENT, _Wake())
 
 
@@ -83,7 +83,7 @@ async def test_settle_unresolved_frees_a_parked_turn(tmp_path: Path) -> None:
     writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
     queued = writes.accept(_inbound("queued behind the stuck turn")).receipt
 
@@ -114,7 +114,7 @@ async def test_settle_unresolved_rejects_an_unknown_turn(
     writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
     with pytest.raises(HostTurnNotFoundError):
         _ = settle_unresolved(turns, AGENT, stuck.inbox_id + 50)
@@ -129,11 +129,11 @@ async def test_settle_frees_a_turn_claimed_under_an_earlier_placement(tmp_path: 
     writes.append_membership(signed_membership())
     origin = signed_origin()
     writes.activate(AGENT, (origin,))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
     away = signed_handoff(origin, "air")
     writes.activate(AGENT, (origin, away, signed_handoff(away, "mini")))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     settled = settle_unresolved(turns, AGENT, stuck.inbox_id)
     assert (settled.status, settled.failure_reason) == (
         HostTurnStatus.FAILED,

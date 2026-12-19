@@ -170,7 +170,6 @@ class TestConsumptionMatrixDeclarations:
         expected = _aliases_with(scope=("host",)) & {
             "MEIVA_MACHINE_SERVE_GATEWAY",
             "MEIVA_MACHINE_SERVE_AGENT_RUNNER",
-            "MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION",
             "MEIVA_MACHINE_HOST",
             "MEIVA_MACHINE_NAME",
             "MEIVA_MACHINE_DESCRIPTION",

@@ -16,20 +16,17 @@ from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import ReleaseRecord
 
 from .contracts import (
-    AWAITING_COMMIT,
     Clock,
     HostLayout,
     Monotonic,
     Sleep,
     SubprocessRunner,
-    rollback_run_id,
 )
 from .deploy_timings import StageRecorder
 from .fs_ops import prune_backups
 from .git_store import BundleInfo, StagedBundles, stage_controller_git_bundles
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
-    DEPLOY_DECIDE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
     DeployAction,
@@ -43,15 +40,11 @@ from .wire import (
 )
 
 _log = logging.getLogger(__name__)
-_TERMINAL_STATUSES = frozenset({"active", "rolled_back", "failed", "rolled_back_manual"})
+_TERMINAL_STATUSES = frozenset({"active", "failed"})
 
 
 def _terminal(doc: dict[str, object]) -> bool:
     return doc.get("status") in _TERMINAL_STATUSES
-
-
-def _terminal_or_awaiting(doc: dict[str, object]) -> bool:
-    return _terminal(doc) or doc.get("phase") == AWAITING_COMMIT
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,13 +206,8 @@ def activate_and_wait_via_peer(
     mint_nonce: Callable[[], str],
     poll_s: float = 0.5,
     recorder: StageRecorder | None = None,
-    commit_timeout_s: float | None = None,
 ) -> dict[str, object]:
-    """Trigger activation of a prepared release and poll until its status is terminal.
-
-    With `commit_timeout_s` the target holds a healthy release for `decide_via_peer`; the poll then
-    also ends when the target reports the `awaiting_commit` phase.
-    """
+    """Trigger activation of a prepared release and poll until its status is terminal."""
     base = target_peer_url.rstrip("/")
     signed_act = _signed_action(
         controller,
@@ -232,7 +220,6 @@ def activate_and_wait_via_peer(
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=web_health_timeout_s,
         force=force,
-        commit_timeout_s=commit_timeout_s,
     )
     with _scope(recorder, "activate_trigger", target=target_node):
         _ = _post_json(
@@ -256,7 +243,6 @@ def activate_and_wait_via_peer(
             sleep=sleep,
             mint_nonce=mint_nonce,
             poll_s=poll_s,
-            done=_terminal if commit_timeout_s is None else _terminal_or_awaiting,
         )
 
 
@@ -281,80 +267,6 @@ def status_via_peer(
         peer_host=controller.node,
         timeout_s=5.0,
     )
-
-
-def decide_via_peer(
-    *,
-    client: httpx.Client,
-    controller: PeerControllerConfig,
-    target_host: str,
-    target_peer_url: str,
-    release_id: str,
-    decision: Literal["commit", "rollback", "rollback_committed", "prune"],
-    budget_s: float,
-    clock: Clock,
-    monotonic: Monotonic,
-    sleep: Sleep,
-    mint_nonce: Callable[[], str],
-    poll_s: float = 0.5,
-    recorder: StageRecorder | None = None,
-    drain_timeout_s: float = 120.0,
-    health_timeout_s: float = 30.0,
-    web_health_timeout_s: float = 30.0,
-) -> dict[str, object]:
-    """Send a fleet command and read the result independently of commit or rollback delivery."""
-    base = target_peer_url.rstrip("/")
-    signed = _signed_action(
-        controller,
-        target_host,
-        decision,
-        release_id,
-        clock=clock,
-        mint_nonce=mint_nonce,
-        drain_timeout_s=drain_timeout_s,
-        health_timeout_s=health_timeout_s,
-        web_health_timeout_s=web_health_timeout_s,
-    )
-    with _scope(recorder, decision, target=target_host):
-        try:
-            reply = _post_json(
-                client,
-                f"{base}{DEPLOY_DECIDE_PATH}",
-                signed.model_dump_json().encode("utf-8"),
-                bearer_token=controller.bearer_token,
-                peer_host=controller.node,
-                timeout_s=budget_s if decision == "prune" else 30.0,
-            )
-        except (httpx.HTTPError, ConnectionError, RuntimeError) as exc:
-            if decision == "prune" or (
-                decision == "rollback_committed"
-                and isinstance(exc, (PeerHTTPStatusError, RuntimeError))
-            ):
-                raise
-            _log.warning("Could not confirm %s delivery to %s: %s", decision, target_host, exc)
-        else:
-            if decision == "prune":
-                return reply
-        return _poll_terminal_status(
-            client=client,
-            controller=controller,
-            target_host=target_host,
-            base=base,
-            release_id=rollback_run_id(release_id)
-            if decision == "rollback_committed"
-            else release_id,
-            budget_s=budget_s,
-            clock=clock,
-            monotonic=monotonic,
-            sleep=sleep,
-            mint_nonce=mint_nonce,
-            poll_s=poll_s,
-            done=_terminal_or_staged if decision == "rollback" else _terminal,
-        )
-
-
-def _terminal_or_staged(doc: dict[str, object]) -> bool:
-    return _terminal(doc) or doc.get("status") == "staged"
 
 
 def deploy_target_via_peer(
@@ -486,7 +398,6 @@ def _poll_terminal_status(
     sleep: Sleep,
     mint_nonce: Callable[[], str],
     poll_s: float,
-    done: Callable[[dict[str, object]], bool] = _terminal,
 ) -> dict[str, object]:
     deadline = monotonic() + budget_s
     while True:
@@ -500,7 +411,7 @@ def _poll_terminal_status(
                 clock=clock,
                 mint_nonce=mint_nonce,
             )
-            if done(doc):
+            if _terminal(doc):
                 return doc
         except (httpx.HTTPError, ConnectionError, RuntimeError) as exc:
             # Expected briefly while agent-host restarts during launchd activation.

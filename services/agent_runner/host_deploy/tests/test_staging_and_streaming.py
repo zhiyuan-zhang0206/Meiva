@@ -104,9 +104,6 @@ def test_ensure_disk_headroom_reclaims_staging_and_preserves_releases(tmp_path: 
     atomic_symlink(layout.previous_link, layout.releases_dir / "rel-1")
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-2")
     (layout.deploy_staging_dir / "rel-old").mkdir(parents=True)
-    (layout.backups_dir / "rel-1").mkdir(parents=True)
-    (layout.backups_dir / "rel-2").mkdir(parents=True)
-    (layout.backups_dir / "rel-3").mkdir(parents=True)
 
     # First call sees 100 MiB (too small), pruning brings it to 3000 MiB.
     def fake_disk_free(_path: Path) -> int:
@@ -114,7 +111,7 @@ def test_ensure_disk_headroom_reclaims_staging_and_preserves_releases(tmp_path: 
             return 100 * 1024 * 1024
         return 3000 * 1024 * 1024
 
-    ensure_disk_headroom(layout, min_free_mb=1024, keep_releases=1, disk_free_bytes=fake_disk_free)
+    ensure_disk_headroom(layout, min_free_mb=1024, disk_free_bytes=fake_disk_free)
     assert (layout.releases_dir / "rel-3").exists()
     assert (layout.releases_dir / "rel-1").exists()
     assert (layout.releases_dir / "rel-2").exists()
@@ -124,7 +121,6 @@ def test_ensure_disk_headroom_reclaims_staging_and_preserves_releases(tmp_path: 
         ensure_disk_headroom(
             layout,
             min_free_mb=1024,
-            keep_releases=1,
             disk_free_bytes=lambda _p: 50 * 1024 * 1024,
         )
 
@@ -169,7 +165,6 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
         local_node="air",
         port=18281,
         uid=501,
-        darwin=False,
         deploy_config=None,
         read_trust=lambda: trust,
         clock=lambda: now,

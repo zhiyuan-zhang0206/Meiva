@@ -43,7 +43,7 @@ counts as delivered only when that input is in the context, and is attached agai
 
 Every event carries the process `generation`: one above the last generation the session's registry record
 names (1 for the first process of an agent, +1 per respawn, resume or host restart; the record keeps it as a
-required field and converge completes older records with 0, so the count grows across sessions, not only inside
+required field and rejects a record without it, so the count grows across sessions, not only inside
 one object). An adapter drops a frame from an older process,
 and the graph's `Foreground` drops one that arrives after a later generation began.
 

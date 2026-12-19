@@ -64,7 +64,7 @@ class ScheduleNotFoundError(LookupError): ...
 # The databases the engine reads and writes. `agent_transaction` holds the agent's custody: it
 # raises when this host does not hold the agent or the agent is frozen for transfer.
 class ScheduleDatabases(Protocol):
-    def node_transaction(self, *, write: bool) -> AbstractContextManager[Connection]: ...
+    def host_transaction(self, *, write: bool) -> AbstractContextManager[Connection]: ...
 
     def agent_transaction(
         self, agent: UUID, *, write: bool
@@ -146,7 +146,7 @@ class HostScheduleEngine:
 
     def recover(self) -> None:
         now = self.now()
-        with self.databases.node_transaction(write=True) as conn:
+        with self.databases.host_transaction(write=True) as conn:
             install_node_schedule_schema(conn)
             for run in running_runs(conn):
                 with suppress(ProcessLookupError, PermissionError):
@@ -171,7 +171,7 @@ class HostScheduleEngine:
                 os.killpg(run.process.pid, signal.SIGKILL)
             _ = run.process.wait()
         now = self.now()
-        with self.databases.node_transaction(write=True) as conn:
+        with self.databases.host_transaction(write=True) as conn:
             for schedule_id, nominal in runs:
                 finish_run(
                     conn,
@@ -212,7 +212,7 @@ class HostScheduleEngine:
         self._hold.clear()
         self._paused.clear()
         due: dict[ScheduleScope, datetime | None] = {}
-        with self.databases.node_transaction(write=False) as conn:
+        with self.databases.host_transaction(write=False) as conn:
             due[None] = next_due(conn)
         for agent in self.databases.active_agents():
             try:
@@ -228,7 +228,7 @@ class HostScheduleEngine:
 
     def _transaction(self, scope: ScheduleScope) -> AbstractContextManager[Connection]:
         if scope is None:
-            return self.databases.node_transaction(write=True)
+            return self.databases.host_transaction(write=True)
         return self.databases.agent_transaction(scope, write=True)
 
     def _fire_scope(self, scope: ScheduleScope, now: datetime) -> None:
@@ -324,7 +324,7 @@ class HostScheduleEngine:
                 start_new_session=True,
             )
         try:
-            with self.databases.node_transaction(write=True) as conn:
+            with self.databases.host_transaction(write=True) as conn:
                 start_run(conn, row.id, nominal, pgid=process.pid, now=now)
             if self.register_process is not None:
                 self.register_process(process.pid, row.id, nominal)
@@ -355,7 +355,7 @@ class HostScheduleEngine:
             del self._runs[key]
             failed = verdict.state is RunState.FAILED
             error = self._failure(key[0], verdict.error or "failed") if failed else verdict.error
-            with self.databases.node_transaction(write=True) as conn:
+            with self.databases.host_transaction(write=True) as conn:
                 finish_run(conn, key[0], key[1], state=verdict.state, error=error, now=now)
                 if failed and error is not None:
                     set_last_error(conn, key[0], error=error, now=now)
@@ -388,7 +388,7 @@ class HostScheduleEngine:
 
     def _read(self, scope: ScheduleScope) -> AbstractContextManager[Connection]:
         if scope is None:
-            return self.databases.node_transaction(write=False)
+            return self.databases.host_transaction(write=False)
         return self.databases.agent_transaction(scope, write=False)
 
     # The schedules of one scope and, for the node, the ids with a run still running.
@@ -411,7 +411,7 @@ class HostScheduleEngine:
         return rows, running
 
     def runs(self, schedule_id: int, *, limit: int) -> tuple[RunRow, ...]:
-        with self.databases.node_transaction(write=False) as conn:
+        with self.databases.host_transaction(write=False) as conn:
             return recent_runs(conn, schedule_id, limit=limit)
 
     def create(self, scope: ScheduleScope, new: NewSchedule) -> ScheduleRow:

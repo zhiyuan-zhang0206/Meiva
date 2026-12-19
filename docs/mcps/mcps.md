@@ -43,7 +43,7 @@ Native vs installed (mirroring skills), the relative-path `.mcp.json` startup fo
 - `agent/mcp_daemon.py` — **no-op daemon handle** kept for boot-path compatibility (the daemon is now a supervised cluster service, never a per-agent child)
 - `cli/commands/extensions/mcp.py` — `meiva mcp install/uninstall/upgrade/ls/add/remove/enable/disable`
 - `base/packages/mcp_enabled.py` — enable/disable configuration management
-- `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` — the daemon dials the browser-mcp service directly; the `services.desktop.browser.mcp_wrapper` stdio bridge is retained only as the declared command for hosts running older daemons); scanned by `meiva/mcps/config.py:builtin_mcp_paths()`
+- `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` — the daemon dials the browser-mcp service directly; the `services.desktop.browser.mcp_wrapper` stdio bridge remains the declared command and the bridge the host turn provider launches); scanned by `meiva/mcps/config.py:builtin_mcp_paths()`
 
 ## Current MCP Servers
 | Server | Type | Purpose | Expand |

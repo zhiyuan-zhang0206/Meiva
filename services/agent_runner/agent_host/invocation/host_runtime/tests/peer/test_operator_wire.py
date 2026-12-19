@@ -104,7 +104,7 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
     log = MembershipLog(
         CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
     )
-    node = HostLocalNode(home, home / "node.db", log, node_name, False, 2, Lock())
+    node = HostLocalNode(home, home / "host.db", log, node_name, False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
     writes.append_membership(membership)
     (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
@@ -118,13 +118,15 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
     )
     if node_name == host_node:
         writes.activate(_RELAY_AGENT, (origin,))
-        record_local(writes.node.node_database, writes.node.local_node, _RELAY_AGENT)
+        record_local(writes.node.host_db, writes.node.local_node, _RELAY_AGENT)
     else:
         writes.observe(_RELAY_AGENT, (origin,))
     return writes
 
 
-def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay]:
+def _build_remote_host_relay(
+    tmp_path: Path, *, harness: Harness = Harness.CLAUDE_CODE
+) -> tuple[LocalRoutes, OperatorRelay]:
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     prices = PriceBook(load_archive(), {})
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
@@ -182,13 +184,13 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
     routes_b = LocalRoutes(
         writes_b,
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
-        {_RELAY_AGENT: Harness.CLAUDE_CODE},
+        {_RELAY_AGENT: harness},
         OriginPrincipal(f"operator:{writes_b.node.membership.cluster_id}"),
         {},
         0,
         {},
         {},
-        aliases=LegacyAgentAliases("a" * 64, {405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
+        aliases=LegacyAgentAliases({405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
         steps=HostSteps(writes_b, lambda: _NOW),
         questions=_asked(writes_b),
         usage_activity=lambda agent, hours, authorize: usage_b.query_activity(
@@ -196,7 +198,7 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
         ),
     )
     activity_b = OperatorActivity(
-        writes_b, {_RELAY_AGENT: Harness.CLAUDE_CODE}, None, _no_schedules, {}, {}, lambda _: 0
+        writes_b, {_RELAY_AGENT: harness}, None, _no_schedules, {}, {}, lambda _: 0
     )
     return routes_b, OperatorRelay(
         writes_b,
@@ -714,3 +716,24 @@ async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> 
         assert len(rows) == 1
         agent = LiveOperatorAgent.model_validate_json(canonical_json(rows[0]))
         assert agent.capabilities.activity is True
+
+
+async def test_attached_activity_omits_stop_and_attachment_controls(tmp_path: Path) -> None:
+    routes, relay = _build_remote_host_relay(tmp_path, harness=Harness.ANTIGRAVITY)
+    schema = Path(__file__).resolve().parents[7] / "db" / "schema.sql"
+    with routes.writes.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
+        for ddl in schema.read_text(encoding="utf-8").split(";"):
+            if ddl.strip():
+                _ = conn.execute(ddl)
+        _ = conn.execute(
+            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
+            ("a" * 32, b"b" * 32, "fixture-cascade", "/fixture/transcript_full.jsonl"),
+        )
+    status, body, _ = await relay.live_roster(b"{}")
+    assert status == 200
+    (row,) = TypeAdapter(list[LiveOperatorAgent]).validate_python(
+        _JSON_OBJ.validate_json(body)["agents"], strict=False
+    )
+    assert (row.agent, row.harness) == (_RELAY_AGENT, Harness.ANTIGRAVITY)
+    assert row.capabilities.submit and not row.capabilities.stop
+    assert row.capabilities.attachments is None

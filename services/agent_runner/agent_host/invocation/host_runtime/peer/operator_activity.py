@@ -19,7 +19,10 @@ from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.lm.harness.session import BackgroundItem, BackgroundKind
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    client_owned_home,
+)
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     has_schedule_table,
     read_schedules,
@@ -442,6 +445,8 @@ class OperatorActivity:
     ) -> LiveOperatorAgent:
         alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
         node = self.writes.node.local_node
+        if client_owned_home(conn):
+            capabilities = capabilities.model_copy(update={"stop": False, "attachments": None})
         turn = latest_turn(conn) if has_turn_schema(conn) else None
         running = turn is not None and turn.status is HostTurnStatus.RUNNING
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)

@@ -39,6 +39,8 @@ export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
   readonly server_now?: string;
   readonly next_before_id: number | null;
+  readonly next_attached?: string;
+  readonly attached_run_status?: "running" | "idle" | "unavailable";
   readonly prior_messages?: readonly PriorChatMessage[];
   readonly next_before_prior_id?: string | null;
 }
@@ -215,11 +217,11 @@ export function readLiveTimeline(value: unknown, before: number | null, report: 
       report(`${rowLabel(row)} lost precision`);
       continue;
     }
-    if (last !== null && row.inbox_id >= last) {
+    if (!row.attached_id && last !== null && row.inbox_id >= last) {
       report(`${rowLabel(row)} out of order`);
       continue;
     }
-    last = accepted = row.inbox_id;
+    if (!row.attached_id) last = accepted = row.inbox_id;
     const { cli_turns: following, ...fields } = row;
     entries.push(...cliEntries(following, row.inbox_id, report), fields);
   }
@@ -241,6 +243,8 @@ export function readLiveTimeline(value: unknown, before: number | null, report: 
     entries,
     ...(value.server_now == null ? {} : { server_now: value.server_now }),
     next_before_id: cursor,
+    ...(value.next_attached == null ? {} : { next_attached: value.next_attached }),
+    ...(value.attached_run_status == null ? {} : { attached_run_status: value.attached_run_status }),
     ...(prior === undefined ? {} : { prior_messages: prior }),
     ...(earlier === undefined ? {} : { next_before_prior_id: earlier }),
   };

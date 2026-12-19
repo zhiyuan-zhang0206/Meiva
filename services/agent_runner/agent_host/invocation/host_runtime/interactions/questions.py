@@ -134,11 +134,21 @@ class HostQuestions:
     writes: HostLocalWrites
     now: Callable[[], datetime]
 
-    def read(self, agent: UUID, authorize: HostScopeCheck | None = None) -> list[PendingQuestion]:
+    def read(
+        self,
+        agent: UUID,
+        authorize: HostScopeCheck | None = None,
+        *,
+        claim: QuestionClaimCheck | None = None,
+    ) -> list[PendingQuestion]:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
-            _,
+            state,
         ):
+            if claim is not None:
+                if not state.writable:
+                    raise NotCurrentHostError("Questions require the current writable Home")
+                claim(conn)
             return _open(conn)
 
     def ask(
@@ -263,7 +273,7 @@ class HostQuestions:
                 inbox_id = accepted.receipt.inbox_id
                 _record(conn, "answer", key, digest, _INBOX_ID.dump_json(inbox_id))
         inserted = previous is None
-        self.writes.wake_committed_inbound(agent, inserted=inserted)
+        self.writes.wake_committed_inbound(agent, inserted=inserted, inbox_id=inbox_id)
         return ResolvedQuestions(inbox_id, inserted=inserted)
 
 

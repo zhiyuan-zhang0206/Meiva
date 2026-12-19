@@ -23,6 +23,7 @@ from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     discover_antigravity_server,
+    read_cascade_running,
     read_descendant_snapshot,
     read_trajectory,
 )
@@ -545,3 +546,55 @@ async def test_trajectory_response_budget_is_opt_in() -> None:
             _ = await read_trajectory(
                 server, "parent-conv", client=client, max_bytes=len(payload) - 1
             )
+
+
+@pytest.mark.parametrize(
+    ("run_status", "unfinished", "step_status", "running"),
+    [
+        ("IDLE", False, "DONE", False),
+        ("RUNNING", True, "DONE", True),
+        ("WAITING_FOR_DEPENDENTS", True, "DONE", True),
+        ("IDLE", True, "RUNNING", True),
+        ("IDLE", True, "GENERATING", True),
+        ("IDLE", True, "WAITING", False),
+    ],
+)
+async def test_long_cascade_status_uses_summary_and_only_needs_steps_when_idle_and_unfinished(
+    run_status: str, unfinished: bool, step_status: str, running: bool
+) -> None:
+    count = 6300
+    legacy = _large_trajectory_payload(count)
+    assert len(legacy) > 24_000_000
+    summary = {
+        "status": f"CASCADE_RUN_STATUS_{run_status}",
+        "stepCount": count,
+        **({"notFullyIdle": True} if unfinished else {}),
+    }
+    summary_wire = json.dumps({"trajectorySummaries": {"target-cascade": summary}}).encode()
+    steps = [{"status": "CORTEX_STEP_STATUS_DONE"} for _ in range(count)]
+    steps[1]["status"] = f"CORTEX_STEP_STATUS_{step_status}"
+    steps_wire = json.dumps({"steps": steps}).encode()
+    responses: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/GetAllCascadeTrajectories"):
+            responses.append(len(summary_wire))
+            return httpx.Response(200, content=summary_wire)
+        assert request.url.path.endswith("/GetCascadeTrajectorySteps")
+        assert json.loads(request.content) == {
+            "cascadeId": "target-cascade",
+            "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_PROD_UI",
+            "disableRehydration": True,
+        }
+        responses.append(len(steps_wire))
+        return httpx.Response(200, content=steps_wire)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        server = AntigravityServer("app:1234", "fixture-token")
+        assert await read_cascade_running(server, "target-cascade", client=client) is running
+    if run_status == "IDLE" and unfinished:
+        assert responses == [len(summary_wire), len(steps_wire)]
+        assert sum(responses) < len(legacy) // 70
+    else:
+        assert responses == [len(summary_wire)]
+        assert sum(responses) < 170

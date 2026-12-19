@@ -15,7 +15,7 @@ and a private local operator token file inside the home. Generate the token
 from at least 32 random bytes. Restrict its mode to `0600`. Use a provider configuration
 directory provisioned for this node and the intended workspace.
 
-Configure the node in `<node-home>/node.json`. The following fields are the minimal
+Configure the node in `<node-home>/host.json`. The following fields are the minimal
 shape for a fresh single-node Agent. Replace every placeholder with evidence or
 paths for the node being enrolled.
 
@@ -54,7 +54,7 @@ This full file is the initial input of the [host Agent registry](host-registry.m
 The first host start imports `agents`, `routes`, `membership`, `legacy_aliases` and
 the peer grants into `state/host.db`, which is their source of truth from then on.
 The registry document describes how the roster keys leave `host.json` and what
-a rollback keeps.
+an older release put back by hand keeps.
 
 `activate: true` explicitly makes a signed generation-zero local Agent
 eligible to run. An imported generation starts inactive until the operator has
@@ -84,7 +84,7 @@ turn-level no-progress cancellation disabled so a quiet model or tool step
 can settle through its own protocol. Individual RPC, model, tool, interrupt,
 and process-cleanup safeguards still apply.
 
-Remove `turn_timeout_s` from any custom `node.json` before staging this
+Remove `turn_timeout_s` from any custom `host.json` before staging this
 release. The strict configuration rejects the retired key. Regenerate the
 managed configuration digest from the staged file when the deployment pins
 it. A configuration that omitted the key requires no edit.
@@ -191,9 +191,12 @@ external Agent on the node. Established host SDK grants, placement, and
 publication rules still apply. Native execution keeps its own policy.
 
 Per-Agent settings an older release stored (`sdk_disable`, `eval_isolation`,
-`eval_network_allowlist`, `user_delivery_mode`, `harness_skip_permissions`) are
-dropped on load while they hold their old default and rewritten away on the
-first start; any other value stops the load (`registry_store.py`).
+`eval_network_allowlist`, `user_delivery_mode`, `harness_skip_permissions`), and
+the retired schedule keys (`machine_schedules`, `enable_schedules`,
+`schedule_script_digests`, `schedule_message_targets`), are not accepted: the
+strict configuration rejects them at load, so remove them by hand from the Agent
+registry rows and any full `host.json` before this release starts (`config.py`,
+`host_json.py`).
 
 Claude Code normally uses `bypassPermissions` for this profile. With
 [offline managed provider credentials](#offline-managed-provider-credentials),
@@ -220,7 +223,7 @@ profiles continue to start.
 For a new Agent with a signed local `BIRTH` and an existing workspace, select
 `harness: "meiva"`, a registered chat model in `model`, and this additional entry.
 An existing identity may start with an empty live database under its verified
-local placement. An original placement requires the operator-signed legacy alias
+local placement. An original placement requires the configured legacy Agent alias
 to match `thread_id`. Keep frozen checkpoint and inbox archives outside the
 runtime directory.
 
@@ -285,7 +288,7 @@ error. That Agent stays offline while the Host serves its other Agents.
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.host_runtime \
-  --home "$NODE_HOME" --config "$NODE_HOME/node.json"
+  --home "$NODE_HOME" --config "$NODE_HOME/host.json"
 ```
 
 ### Offline managed provider credentials
@@ -302,7 +305,7 @@ Before starting the selected candidate, check the configured credentials:
 ```bash
 MEIVA_HOME="$HOME/.meiva" "$REPO/.venv/bin/python" \
   -m services.agent_runner.agent_host.invocation.host_runtime \
-  --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
+  --home "$NODE_HOME" --config "$NODE_HOME/host.json" \
   --check-managed-provider-credentials
 ```
 
@@ -328,7 +331,7 @@ parent directory outside the node's authority and run directories.
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.host_runtime.birth \
-  --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
+  --home "$NODE_HOME" --config "$NODE_HOME/host.json" \
   --node-key-file "$NODE_HOME/node-key" --workspace-root "$WORKSPACE_ROOT" \
   --operation-key first-new-agent
 ```
@@ -483,7 +486,7 @@ placement do not require a provider login or a legacy gateway connection.
 
 For an execution-blocked import, keep the original migration receipt and its
 `inactive_blocked` status. Configure `activate: false`, the existing migration
-receipt digest, the signed legacy alias, and a separate
+receipt digest, the legacy Agent alias, and a separate
 `blocked_history_receipt_sha256` for the private `blocked-history-receipt.json`
 in that Agent's staged directory. The node serves this profile only from an
 inactive, local generation-zero `ORIGIN`. This follows the same authenticated
@@ -515,11 +518,11 @@ launcher. Use CodeAct from the harness's command tool:
 - `meiva.files.read("relative/path")` resolves relative to the registered
   agent workspace through the existing file SDK.
 - `meiva.agents.send_message(target, content, operation_key=key)` accepts a UUID
-  or a verified legacy Agent number. Peer delivery is required. The host
+  or a configured legacy Agent number. Peer delivery is required. The host
   resolves a number once and records the UUID in the Agent outbox. Reuse
   the same operation key and content to retry a send, including when switching
   from a number to its UUID.
-- `meiva.self.AGENT_ID` gives the verified legacy number for an imported Agent.
+- `meiva.self.AGENT_ID` gives the configured legacy number for an imported Agent.
   For Agents without an imported number, use `meiva.self.AGENT_UUID`.
 
 Antigravity's ACP MCP scopes are reserved for explicitly configured pinned
@@ -702,30 +705,35 @@ with the installed interpreter and `PATH`. Agent provider settings are validated
 updater installs that plist and the release's entrypoints after the flip and reloads each
 installed release LaunchAgent through `bootout` and `bootstrap`. Before acknowledging a
 healthy cutover, it verifies the Agent Host commit, checks sidecar startup and requires Web's
-loopback `/login` to return 200 from the target release's Web process. A rollback restores the
-pointers and unit files and reloads the same jobs.
+loopback `/login` to return 200 from the target release's Web process. A failed check leaves the pointers and unit files
+as they are and reports the services restarted so far; nothing is restored.
 
 ## Imported legacy Agent numbers
 
-Run the [offline authority conversion](../../../../../docs/future/runner-local-authority.md)
-preflight with `--legacy-alias-cluster` for the target cluster. A validated cut
-produces the unsigned `legacy-agent-aliases.json` alongside the source manifest.
-It includes each legacy `agents` row, including hidden Agents, without their
-private contents. Compare the entries with the independently reviewed source
-manifest and sign the exact payload bytes offline with the enrolled cluster
-operator's Ed25519 key.
+The `legacy_aliases` registry document is a plain JSON list of `{alias, agent}`
+entries, for example:
 
-Install the same signed payload on each Node. In `legacy_aliases`, set
-`source_sha256` to the independently approved source cut digest and set
-`document` to the usual signed document envelope with the verbatim JSON text
-in `payload` and the hexadecimal Ed25519 signature in `signature`. A Node
-verifies the operator signature, cluster, source cut and uniqueness in both
-directions before activating configured Agents. The initial payload digest is
-committed in the Node database. Later boots require that exact payload, so
-transfer and cold restarts preserve the mapping.
+```json
+[
+  {"alias": 17, "agent": "<Agent UUIDv7>"}
+]
+```
+
+It includes each legacy `agents` row, including hidden Agents, without their
+private contents. Each alias and each Agent UUID appears at most once. When the
+membership carries `agent_numbering`, the greatest alias must fit within its
+signed `frozen_maximum`. A Node validates these facts before activating
+configured Agents.
+
+The table is ordinary unsigned data. No signature, operator key or committed
+payload digest is involved. Provide the list as `legacy_aliases` in a full
+`host.json` for the startup import, or edit the `legacy_aliases` row of
+`host_registry_documents` in `state/host.db` while the host is stopped. Adding,
+correcting or removing an entry and restarting applies the change, so the table
+can be maintained by hand.
 
 The operator CLI resolves numbers through the authenticated Node gateway. The
-SDK uses the same frozen mapping after authenticating the local tool process.
+SDK uses the same table after authenticating the local tool process.
 
 ## Managed SDK births
 
@@ -746,10 +754,10 @@ with visibility in the live Chat roster controlled by `display_to_user`; the ope
 
 Membership's `agent_numbering` binds the acknowledged legacy high-water mark
 and disjoint slots. A wholly new cluster declares the empty source's SHA-256
-and maximum zero. A cluster carrying forward a signed legacy maximum may use
+and maximum zero. A cluster carrying forward a frozen legacy maximum may use
 it without attaching legacy history or alias data to the active host. When
-present, the full alias map's source must match membership and its greatest
-number must fit within the signed maximum. The local node persists the number
+present, the legacy Agent alias table's greatest number must fit within the
+membership's frozen maximum. The local node persists the number
 and UUID before creating the workspace. Retrying the same parent and operation
 key returns the same number and delivers the initial prompt once. A different
 request using the same key is rejected. An SDK call without a key starts a
@@ -883,13 +891,6 @@ schedule.
   directory or the other schedules.
 - **Time zone.** Every row stores an IANA zone. A schedule created without one takes the host's
   system zone; creation fails when the system zone has no IANA name.
-- **First start after the switch.** Every host has imported its legacy schedule tables; the
-  import is gone and the empty legacy tables an `agent.db` may still hold are not read. The host
-  drops the retired keys (`machine_schedules`,
-  `enable_schedules`, `schedule_script_digests`, `schedule_message_targets`) from `host.json`
-  (copy: `host.json.pre-schedule-import`) and from the registry bodies. Loading a configuration
-  that still carries them reads them as absent and writes nothing. Rolling back is manual: stop
-  the host and restore the copies.
 
 An external Agent's first turn opens a new provider session. On restart or
 handoff, the host verifies the most recent completed turn and its provider
@@ -921,7 +922,7 @@ Configure the target `harness`, explicit `model`, and applicable
   committed source turn and its receipt.
 - `result_sha256`, the SHA-256 of that turn's `HostTurnResult.model_dump_json()`
   encoded as UTF-8.
-- `alias`, when available, matched against the verified legacy alias document.
+- `alias`, when available, matched against the configured legacy Agent alias table.
 
 Keep the existing Agent placement, workspace, and common SDK authorization.
 Use the target provider profile and remove source-only options such as

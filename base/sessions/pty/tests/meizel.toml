@@ -1,7 +1,7 @@
-exports = ["legacy_service.py", "job_wait.py", "process_groups.py", "pty_reaper.py", "pty_service.py", "pty_shells.py", "secret_argv.py"]
+exports = ["fence_error_service.py", "job_wait.py", "process_groups.py", "pty_reaper.py", "pty_service.py", "pty_shells.py", "secret_argv.py"]
 
 [uses]
-"legacy_service.py" = ["pty_service.py"]
+"fence_error_service.py" = ["pty_service.py"]
 "pty_reaper.py" = ["pty_service.py"]
 "pty_shells.py" = ["pty_service.py"]
 "test_closure.py" = ["closure_group_child.py"]

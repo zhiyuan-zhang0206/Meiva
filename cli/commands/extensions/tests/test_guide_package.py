@@ -19,7 +19,7 @@ def test_builtin_namespaces_load_real_task_instructions() -> None:
     guide = meiva.skills.meiva_guide
     expected = (
         (guide.agents, "Switching Harnesses"),
-        (guide.deploy, "Deploy, update and roll back"),
+        (guide.deploy, "Deploy and update"),
         (guide.operations, "Alert review"),
         (guide.modification_layers, "L4"),
         (guide.packages.install, "Find candidates"),

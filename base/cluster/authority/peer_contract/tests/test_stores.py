@@ -42,7 +42,7 @@ def _deny_commit(action: int, operation: str | None, *_args: str | None) -> int:
 
 def test_membership_log_recovers_only_signed_committed_history(tmp_path: Path) -> None:
     def write():
-        return write_transaction(tmp_path / "node.db", darwin=False, timeout_s=0)
+        return write_transaction(tmp_path / "host.db", darwin=False, timeout_s=0)
 
     genesis = signed_membership()
     held = verify_document(genesis).revision
@@ -150,7 +150,7 @@ def test_agent_authority_persists_scope_freeze_and_handoff_atomically(tmp_path: 
 def test_membership_read_rejects_inconsistent_committed_head(
     tmp_path: Path, corruption: str
 ) -> None:
-    database = tmp_path / "node.db"
+    database = tmp_path / "host.db"
     genesis = signed_membership()
     held = verify_document(genesis).revision
     log = MembershipLog(CLUSTER, public_key(KEYS["operator"]), held.digest)

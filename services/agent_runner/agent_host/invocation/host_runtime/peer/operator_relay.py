@@ -41,12 +41,10 @@ from .operator_activity import OperatorActivity, WorkerIdentity, inactive_parent
 from .operator_roster import (
     AgentRoute,
     OperatorWorkersPeer,
-    ReadExternalRosterRows,
     ReadRemoteWorkerObservations,
     ReadWorkerObservations,
     build_operator_workers,
     collect_roster,
-    external_roster_roots,
     lineage_end,
     lineage_links,
     roster_parent_links,
@@ -155,7 +153,6 @@ class OperatorRelay:
     roster_deadline: float = 3.5
     remote_children: ReadRemoteWorkerObservations | None = None
     peer_nodes: frozenset[str] = frozenset()
-    external_rows: ReadExternalRosterRows | None = None
     directory: PeerDirectory | None = None
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     agent_rows: ReadAgentRows | None = None
@@ -311,16 +308,8 @@ class OperatorRelay:
             )
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
-        external, external_children = await self._external_roster()
-        observations = (*local_children, *external_children)
-        parents = await self._roster_parents(current, observations, external_roster_roots(external))
-        agents = visible_roster(
-            current,
-            observations,
-            external_agents=external,
-            focus=focus,
-            parent_links=parents,
-        )
+        parents = await self._roster_parents(current, local_children)
+        agents = visible_roster(current, local_children, focus=focus, parent_links=parents)
         roster = AgentRosterPage[dict[str, object]](
             agents=tuple(agents), incomplete=tuple(sorted(incomplete))
         )
@@ -335,13 +324,12 @@ class OperatorRelay:
         self,
         current: dict[UUID, LiveOperatorAgent],
         observations: tuple[WorkerObservation, ...],
-        external: tuple[UUID, ...],
     ) -> dict[UUID, UUID]:
         parents = self._local_parent_links() | roster_parent_links(current, observations)
         peers = self._remote_hosts()
         if self.exchange is None or not peers:
             return parents
-        present = set(current) | set(external)
+        present = set(current)
         queried: set[UUID] = set()
         try:
             async with asyncio.timeout(self.roster_deadline / 5):
@@ -377,7 +365,7 @@ class OperatorRelay:
             raw = await self._post(node, OPERATOR_LINEAGE_PATH, request)
             reply = PeerLineageReply.model_validate_json(raw)
         except (OSError, ValueError):
-            # Older hosts have no lineage route. Their roster rows still supply direct edges.
+            # An unreachable or refusing peer adds no lineage; its roster rows still supply direct edges.
             return {}
         return lineage_links(missing, reply.parents)
 
@@ -502,25 +490,6 @@ class OperatorRelay:
         if len(reply) > MAX_OPERATOR_REPLY:
             return _agents_failed(f"{len(rows)} agent rows exceed the reply limit")
         return 200, reply, _JSON_CONTENT
-
-    async def _external_roster(
-        self,
-    ) -> tuple[tuple[Mapping[str, object], ...], tuple[WorkerObservation, ...]]:
-        if self.external_rows is None:
-            return (), ()
-        try:
-            rows = tuple(await asyncio.to_thread(self.external_rows))
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            _RELAY_LOG.debug("External roster rows unavailable for the live roster")
-            return (), ()
-        roots = external_roster_roots(rows)
-        if roots:
-            try:
-                async with asyncio.timeout(self.roster_deadline):
-                    return rows, await self.local_children(*roots, membership_verified=False)
-            except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-                _RELAY_LOG.debug("External roster worker observations unavailable")
-        return rows, ()
 
     async def _activity(self, route: AgentRoute, trust: ClusterTrust) -> LiveOperatorAgent | None:
         try:
@@ -673,7 +642,6 @@ def configure_operator_relay(
     exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
     remote_children: ReadRemoteWorkerObservations | None = None,
-    external_rows: ReadExternalRosterRows | None = None,
     directory: PeerDirectory | None = None,
     agent_rows: ReadAgentRows | None = None,
     unlisted_parents: Mapping[UUID, UUID] | None = None,
@@ -691,7 +659,6 @@ def configure_operator_relay(
         activity.children,
         remote_children=remote_children,
         peer_nodes=peer_nodes,
-        external_rows=external_rows,
         directory=directory,
         workers=activity.workers,
         agent_rows=agent_rows,
@@ -708,12 +675,11 @@ async def configure_operator_peers(
     *,
     exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
-    external_rows: ReadExternalRosterRows | None = None,
     directory: PeerDirectory | None = None,
     agent_rows: ReadAgentRows | None = None,
 ) -> tuple[OperatorWorkersPeer | None, OperatorRelay]:
     archived = await asyncio.to_thread(
-        read_archived_parents, writes.node.node_database, timeout_s=writes.node.timeout_s
+        read_archived_parents, writes.node.host_db, timeout_s=writes.node.timeout_s
     )
     workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(
@@ -725,7 +691,6 @@ async def configure_operator_peers(
         exchange=exchange,
         now=now,
         remote_children=None if workers is None else workers.query,
-        external_rows=external_rows,
         directory=directory,
         agent_rows=agent_rows,
         unlisted_parents=archived | inactive_parent_links(config.agents, activity.aliases),

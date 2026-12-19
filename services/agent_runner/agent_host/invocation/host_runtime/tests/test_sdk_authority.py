@@ -24,8 +24,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
-    legacy_alias_payload,
-    verify_legacy_aliases,
+    LegacyAliasEntry,
+    index_legacy_aliases,
 )
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -39,10 +39,9 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
-from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.http_transport import RouteHandler
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -52,7 +51,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    LegacyAliasConfig,
     NativeConfig,
     NodeConfig,
     SignedDocument,
@@ -103,11 +101,11 @@ def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    node = HostLocalNode(home, home / "node.db", log, "mini", False, 0, Lock())
+    node = HostLocalNode(home, home / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     if pending:
         _ = writes.accept(
             InboundRequest(
@@ -136,7 +134,7 @@ async def test_empty_host_turn_scan_leaves_journal_uninitialized(tmp_path: Path)
         )
 
 
-def test_cold_provision_preserves_committed_legacy_aliases(tmp_path: Path) -> None:
+def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
     genesis = signed_membership()
@@ -154,25 +152,26 @@ def test_cold_provision_preserves_committed_legacy_aliases(tmp_path: Path) -> No
         port=1,
         local_token_file=home / "not-used",
     )
-    cut = "a" * 64
-    for agent in (AGENT, OTHER_AGENT):
-        payload = legacy_alias_payload(CLUSTER, cut, [(42, agent)])
-        config.legacy_aliases = LegacyAliasConfig(
-            source_sha256=cut,
-            document=SignedDocument(
-                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
-            ),
+    with write_transaction(writes.node.host_db, darwin=False, timeout_s=0) as conn:
+        _ = conn.execute(
+            "CREATE TABLE legacy_agent_alias_head ("
+            "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), digest TEXT NOT NULL) STRICT"
         )
-        if agent == AGENT:
-            for _ in range(2):
-                index = provision(writes, config, home=home, user_home=home).aliases
-                assert index is not None and index.by_alias == {42: AGENT}
-        else:
-            with pytest.raises(PeerContractError, match="differ from the committed cut"):
-                _ = provision(writes, config, home=home, user_home=home)
+        _ = conn.execute(
+            "INSERT INTO legacy_agent_alias_head (singleton, digest) VALUES (1, ?)", ("b" * 64,)
+        )
+    config.legacy_aliases = [LegacyAliasEntry(alias=42, agent=AGENT)]
+    for _ in range(2):
+        index = provision(writes, config, home=home, user_home=home).aliases
+        assert index is not None and index.by_alias == {42: AGENT}
+    config.legacy_aliases = [
+        LegacyAliasEntry(alias=42, agent=AGENT),
+        LegacyAliasEntry(alias=43, agent=OTHER_AGENT),
+    ]
+    edited = provision(writes, config, home=home, user_home=home).aliases
+    assert edited is not None and edited.by_alias == {42: AGENT, 43: OTHER_AGENT}
     config.legacy_aliases = None
-    with pytest.raises(PeerContractError, match="cut is missing"):
-        _ = provision(writes, config, home=home, user_home=home)
+    assert provision(writes, config, home=home, user_home=home).aliases is None
 
 
 @pytest.mark.parametrize("state", ["local", "wrong_alias", "mixed_archive", "orphan_checkpoint"])
@@ -183,9 +182,7 @@ def test_native_original_identity_requires_its_alias_and_local_checkpoint_custod
     writes = _host(home)
     genesis = signed_membership()
     origin = signed_origin()
-    cut = "a" * 64
     alias = 43 if state == "wrong_alias" else 42
-    payload = legacy_alias_payload(CLUSTER, cut, [(alias, AGENT)])
     model_key = home / "model-key"
     config = NodeConfig(
         node="mini",
@@ -214,12 +211,7 @@ def test_native_original_identity_requires_its_alias_and_local_checkpoint_custod
         ],
         port=1,
         local_token_file=home / "not-used",
-        legacy_aliases=LegacyAliasConfig(
-            source_sha256=cut,
-            document=SignedDocument(
-                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
-            ),
-        ),
+        legacy_aliases=[LegacyAliasEntry(alias=alias, agent=AGENT)],
     )
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _state):
         if state == "mixed_archive":
@@ -367,11 +359,7 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
         raise AssertionError("fixture provider unexpectedly completed")
 
     turns = HostTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
-    cut = "a" * 64
-    signed = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
-    aliases = verify_legacy_aliases(
-        writes.read_membership_snapshot(), signed, KEYS["operator"].sign(signed), expected_cut=cut
-    )
+    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
     processing = asyncio.create_task(turns.run_next(AGENT))
     try:
         claim = await asyncio.wait_for(entered.get(), 5)
@@ -405,23 +393,11 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 await _reject_unauthorized(caller, b"interrupt")
             bridge = _sdk_test_bridge(home, writes, turns, aliases)
             sdk.register_external_bridge(bridge)
-            ext = await bridge.register_agent("External peer")
             with sdk.tools(claim, configs).register(caller.pid):
                 assert await _request(caller, b"alias-status:42") == str(AGENT)
-                assert (
-                    await _request(caller, f"alias-status:{ext['alias']}".encode()) == ext["uuid"]
-                )
-                compact_uuid = str(ext["uuid"]).replace("-", "")
-                assert (
-                    await _request(caller, f"alias-status:{compact_uuid}".encode()) == ext["uuid"]
-                )
+                compact = str(AGENT).replace("-", "")
+                assert await _request(caller, f"alias-status:{compact}".encode()) == str(AGENT)
                 assert (await _request(caller, b"alias-status:43")).endswith("unknown_alias")
-                with bridge.open_db() as conn:
-                    _ = conn.execute(
-                        "UPDATE external_agents SET alias = 42 WHERE uuid = ?", (ext["uuid"],)
-                    )
-                ambiguous = await _request(caller, b"alias-status:42")
-                assert str(AGENT) in ambiguous and str(ext["uuid"]) in ambiguous
     finally:
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
@@ -441,11 +417,12 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
-    cut = "a" * 64
     # 43 is an agent another host runs; the node outbox delivers to it there.
-    signed = legacy_alias_payload(CLUSTER, cut, [(42, AGENT), (43, OTHER_AGENT)])
-    aliases = verify_legacy_aliases(
-        writes.read_membership_snapshot(), signed, KEYS["operator"].sign(signed), expected_cut=cut
+    aliases = index_legacy_aliases(
+        (
+            LegacyAliasEntry(alias=42, agent=AGENT),
+            LegacyAliasEntry(alias=43, agent=OTHER_AGENT),
+        )
     )
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
     slots = _Slots({})
@@ -545,8 +522,6 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
     genesis = signed_membership()
-    cut = "a" * 64
-    payload = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
     config = NodeConfig(
         node="mini",
         cluster=CLUSTER,
@@ -560,15 +535,10 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         agents=[],
         port=1,
         local_token_file=home / "not-used",
-        legacy_aliases=LegacyAliasConfig(
-            source_sha256=cut,
-            document=SignedDocument(
-                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
-            ),
-        ),
+        legacy_aliases=[LegacyAliasEntry(alias=42, agent=AGENT)],
     )
     first = provision(writes, config, home=home, user_home=home)
-    database = writes.node.node_database
+    database = writes.node.host_db
 
     def snapshot() -> tuple[int, int, int]:
         wal = database.with_name(database.name + "-wal")
@@ -578,9 +548,8 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
     before = snapshot()
     second = provision(writes, config, home=home, user_home=home)
     assert snapshot() == before
-    assert second.aliases is not None and second.aliases.digest == (
-        first.aliases.digest if first.aliases else None
-    )
+    assert second.aliases is not None and first.aliases is not None
+    assert second.aliases == first.aliases
     assert second.trust.revision == first.trust.revision
 
 

@@ -245,6 +245,7 @@ export function useTimelineGroupWindow({
 export function TimelineGroupList({
   items,
   turnActive,
+  attachedRunning,
   loading = false,
   activeTurnStartedAt = null,
   overrides,
@@ -258,6 +259,7 @@ export function TimelineGroupList({
 }: {
   items: readonly BackendTimelineItem[];
   turnActive: boolean;
+  attachedRunning: boolean;
   loading?: boolean;
   activeTurnStartedAt?: string | null;
   overrides: ReadonlyMap<string, boolean>;
@@ -316,8 +318,8 @@ export function TimelineGroupList({
   const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
   const hasLiveTurn = groupEntries.some(({ isLiveTurn }) => isLiveTurn);
   const showPendingActivityWindow =
-    !loading && turnActive && !hasLiveTurn &&
-    (lastGroup === null || isHumanMessageGroup(lastGroup));
+    !loading && (attachedRunning ||
+      (turnActive && !hasLiveTurn && (lastGroup === null || isHumanMessageGroup(lastGroup))));
   const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
   const lastItemTimeMs = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -391,7 +393,7 @@ export function TimelineGroupList({
         })}
         {showPendingActivityWindow ? (
           <div className="py-1">
-            <PendingLiveActivityWindow startedAtMs={emptyBlockStartMs} />
+            <PendingLiveActivityWindow startedAtMs={attachedRunning ? null : emptyBlockStartMs} />
           </div>
         ) : null}
       </LiveClockGate>
