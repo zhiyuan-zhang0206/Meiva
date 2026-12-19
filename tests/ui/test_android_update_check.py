@@ -67,9 +67,6 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
     actions: update ? [update.actionLabel, "Later"] : [],
     commands: invocations.map((call) => call.command),
     events: events.slice(),
-    notifications: invocations
-      .filter((call) => call.command === "app_notify")
-      .map((call) => call.args),
   };
   if (update && scenario.interact) {
     update.install();
@@ -118,7 +115,6 @@ def _run(
     *,
     check: dict[str, object] | None = None,
     install: dict[str, object] | None = None,
-    notifications: bool = False,
     interact: bool = False,
     platform: str = "android",
 ) -> dict[str, object]:
@@ -129,7 +125,6 @@ def _run(
         "config": {
             "platform": platform,
             "version": "0.4.2",
-            "notifications": notifications,
         },
         "check": check,
         "install": install,
@@ -158,24 +153,10 @@ def test_offers_a_newer_build_with_an_install_action() -> None:
     assert result["commands"] == ["app_check_update"]
 
 
-def test_notifies_only_when_the_setting_is_on() -> None:
-    silent = _run(check=_available())
-    assert silent["notifications"] == []
-
-    announced = _run(check=_available(), notifications=True)
-    assert announced["notifications"] == [
-        {
-            "title": "Meiva 1.0.0 (build 4003) is available",
-            "body": "Tap Update in the app to install it.",
-        }
-    ]
-
-
 def test_stays_silent_without_a_newer_build_or_a_usable_answer() -> None:
     for check in (_settled("current"), _settled("failed"), _settled("unsupported")):
         result = _run(check=check)
         assert result["banner"] is False
-        assert result["notifications"] == []
 
 
 def test_desktop_never_runs_the_android_check() -> None:

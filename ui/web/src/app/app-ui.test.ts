@@ -19,7 +19,6 @@ function loadPage() {
         entryUrl: "",
         platform: "android" as const,
         gatewayUrl: "",
-        notifications: false,
       }),
   };
   window.document.write(html);

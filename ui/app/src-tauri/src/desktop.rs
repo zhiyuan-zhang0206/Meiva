@@ -8,7 +8,6 @@ use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::notify::NotifyMode;
 use crate::window::{self, MAIN_WINDOW};
 
 const MENU_OPEN: &str = "open";
@@ -178,83 +177,6 @@ pub fn check_for_updates(app: AppHandle, interactive: bool) {
             Err(err) => log::error!("update check failed: {err}"),
         }
     });
-}
-
-/// Wire the native notification centre at startup (macOS only; a no-op elsewhere).
-///
-/// The delegate must exist before the app finishes launching so a tap that launched it is
-/// delivered. Authorization is requested here when the switch is already on, so an install that
-/// turned notifications on before this build gets its one-time system prompt.
-pub fn setup_notifications(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    if crate::macos_notify::is_available() {
-        crate::macos_notify::install(app);
-        if app
-            .state::<crate::state::AppState>()
-            .settings()
-            .notifications
-        {
-            crate::macos_notify::request_authorization();
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
-}
-
-/// Ask the operating system for permission to post notifications.
-///
-/// macOS answers with its own one-time prompt and remembers the choice, so this is safe to call
-/// whenever the user turns the switch on; a later denial is left alone rather than re-prompted.
-/// The other desktop platforms have no permission prompt for the plugin to trigger.
-pub fn request_notification_permission(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    if crate::macos_notify::is_available() {
-        crate::macos_notify::request_authorization();
-        return;
-    }
-    let _ = app;
-}
-
-/// Render one delivered notification on the desktop.
-///
-/// The console window stays the full view; this renders the same delivered notification event
-/// Android renders, so both platforms agree on what is worth interrupting for.
-///
-/// On macOS from an app bundle all three modes go through the native notification centre
-/// (`macos_notify`). Everywhere else the notification plugin can only post: it has no id, no
-/// silent update and no way to withdraw one that is shown, so a replace and a retract do nothing
-/// and the one alert per unread round stays until the user clears it. A macOS binary that is not
-/// in a bundle (`tauri dev`) takes that same path.
-pub fn show_notification(
-    app: &AppHandle,
-    mode: NotifyMode,
-    tag: &str,
-    title: String,
-    body: String,
-) {
-    use tauri_plugin_notification::NotificationExt;
-
-    #[cfg(target_os = "macos")]
-    if crate::macos_notify::is_available() {
-        crate::macos_notify::apply(mode, tag, title, body);
-        return;
-    }
-    let _ = tag;
-
-    if mode != NotifyMode::Alert {
-        log::debug!("desktop notifications cannot {mode:?} a shown notification");
-        return;
-    }
-
-    if let Err(err) = app
-        .notification()
-        .builder()
-        .title(&title)
-        .body(&body)
-        .show()
-    {
-        log::error!("could not show a notification: {err}");
-    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

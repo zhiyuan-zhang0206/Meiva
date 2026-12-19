@@ -16,8 +16,6 @@ pub const COMMANDS: &[&str] = &[
     "app_save_settings",
     "app_retry_entry",
     "app_open_settings",
-    "app_notify",
-    "app_take_pending_click",
     "app_update_info",
     "app_check_update",
     "app_install_update",

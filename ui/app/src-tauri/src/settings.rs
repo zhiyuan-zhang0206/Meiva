@@ -1,8 +1,8 @@
 //! App settings — `settings.json` in the platform config directory.
 //!
 //! The file carries the connection keys (`entryUrl`, `gatewayUrl`, `autoLogin`)
-//! plus the notification consent switch (`notifications`). Android credentials
-//! deliberately live outside this file in Keystore. Every key is optional: a
+//! and the optional `tailscaleHost` route. Android credentials deliberately
+//! live outside this file in Keystore. Every key is optional: a
 //! missing or unparseable file falls back to [`Settings::default`] rather than
 //! failing the launch — an app that cannot start is worse than an app on
 //! defaults.
@@ -38,9 +38,6 @@ pub struct Settings {
     /// Desktop only: log in with the host's local access token when one exists.
     /// Android starts from its Keystore-held token instead.
     pub auto_login: bool,
-    /// Raise local notifications for the events the gateway's notification
-    /// spine decides to deliver. Android and macOS both render them.
-    pub notifications: bool,
 }
 
 impl Default for Settings {
@@ -54,10 +51,6 @@ impl Default for Settings {
             gateway_url: None,
             tailscale_host: None,
             auto_login: true,
-            // Notifications are opt-in on onboarding; do not raise Android's
-            // permission prompt before the user has seen the switch that
-            // explains it.
-            notifications: false,
         }
     }
 }
@@ -110,12 +103,6 @@ mod tests {
     }
 
     #[test]
-    fn mobile_features_are_opt_in_by_default() {
-        let settings = Settings::default();
-        assert!(!settings.notifications);
-    }
-
-    #[test]
     fn round_trips_through_disk() {
         let dir = std::env::temp_dir().join("meiva-app-settings-roundtrip");
         let _ = fs::remove_dir_all(&dir);
@@ -124,7 +111,6 @@ mod tests {
             gateway_url: Some("http://box:8123".into()),
             tailscale_host: Some("box.tail1234.ts.net".into()),
             auto_login: false,
-            notifications: false,
         };
         settings.save(&dir).expect("save");
         assert_eq!(Settings::load(&dir), settings);
@@ -138,7 +124,7 @@ mod tests {
         fs::create_dir_all(&dir).expect("mkdir");
         fs::write(
             dir.join(FILE_NAME),
-            r#"{"autoLogin": false, "backgroundService": true}"#,
+            r#"{"autoLogin": false, "notifications": true, "backgroundService": true}"#,
         )
         .expect("write");
         let loaded = Settings::load(&dir);

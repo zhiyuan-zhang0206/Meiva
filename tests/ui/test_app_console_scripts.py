@@ -177,7 +177,7 @@ def test_the_console_gets_only_the_declared_platform_scripts() -> None:
         for line in _WINDOW_RS.read_text(encoding="utf-8").splitlines()
         if "initialization_script(include_str!" in line
     ]
-    assert injected == ["nav-guard.js", "macos-titlebar.js", "notify-bridge.js", "update-check.js"]
+    assert injected == ["nav-guard.js", "macos-titlebar.js", "update-check.js"]
 
 
 def test_macos_titlebar_script_reconciles_overlay_resize_and_fullscreen() -> None:
