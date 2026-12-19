@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from sqlite3 import Connection
 from typing import Protocol
@@ -109,7 +109,7 @@ class AgentPeerCalls:
     remote_birth: RemoteBirthHandler | None = None
     external_birth: ExternalBirthHandler | None = None
     on_remote_child: Callable[[UUID, int], None] | None = None
-    read_attached_status: ReadAttachedStatus | None = None
+    read_attached_status: ReadAttachedStatus = field(kw_only=True)
 
     async def call(
         self,
@@ -460,10 +460,9 @@ class AgentPeerCalls:
         return InterruptResult(interrupted=interrupted)
 
     async def _read_target_status(self, target: UUID, authorize: HostScopeCheck) -> StatusResult:
-        if self.read_attached_status is not None:
-            attached = await self.read_attached_status(target, authorize)
-            if attached is not None:
-                return StatusResult(status=agent_run_status_from_attached(attached))
+        attached = await self.read_attached_status(target, authorize)
+        if attached is not None:
+            return StatusResult(status=agent_run_status_from_attached(attached))
         status: AgentRunStatus = await asyncio.to_thread(self._turn_status, target, authorize)
         return StatusResult(status=status)
 

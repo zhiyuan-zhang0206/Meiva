@@ -20,6 +20,7 @@ from base.agents.inbox.host_write import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryQuery
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -59,6 +60,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
+    AttachedRunStatusReader,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.timeline_turn import (
     render_timeline_entry,
     timeline_sender_lookup,
@@ -82,6 +86,10 @@ from services.agent_runner.external_mcp import EventHub
 
 _OBJ = TypeAdapter(dict[str, object])
 _TOKEN = "cluster-bearer-token-host-deliver-0123456789"  # noqa: S105
+
+
+async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
+    return "unavailable"
 
 
 class _WakeRecorder:
@@ -486,6 +494,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         host_deliver=fake_host_deliver,
     )
     with host_db_connection(bridge.host_db_path, darwin=False) as conn:
@@ -565,6 +574,7 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         provider_roster={AGENT: Harness.ANTIGRAVITY},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         configured_agents=(cfg,),
     )
     mini_page = await mini_bridge.capabilities.list_agents(
@@ -612,6 +622,7 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         provider_roster={},
         aliases=None,
         turns=HostTurnExecutor(writes, execute, lambda: now),
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )
     air_page = await air_bridge.capabilities.list_agents(AgentDirectoryQuery())
     assert air_page == mini_page
@@ -662,6 +673,7 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )
     caller_uuid = str(AGENT)
     assert await bridge.caller_exists(caller_uuid)

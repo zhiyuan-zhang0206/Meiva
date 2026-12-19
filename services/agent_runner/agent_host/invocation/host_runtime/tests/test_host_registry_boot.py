@@ -216,6 +216,7 @@ class _AgyStatus:
     def __init__(self) -> None:
         self.status = "CASCADE_RUN_STATUS_IDLE"
         self.broken = False
+        self.malformed = False
         self.reads: list[str] = []
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -235,13 +236,17 @@ class _AgyStatus:
                 self.reads.append(str(payload["cascadeId"]))
                 if not self.broken:
                     status = 200
-                    wire = json.dumps(
-                        {
-                            "status": self.status,
-                            "numTotalSteps": 0,
-                            "trajectory": {"steps": []},
-                        }
-                    ).encode()
+                    wire = (
+                        b'{"status":"CASCADE_RUN_STATUS_RUNNING","numTotalSteps":1}'
+                        if self.malformed
+                        else json.dumps(
+                            {
+                                "status": self.status,
+                                "numTotalSteps": 0,
+                                "trajectory": {"steps": []},
+                            }
+                        ).encode()
+                    )
             else:
                 status = 404
         except (asyncio.IncompleteReadError, OSError, ValueError):
@@ -286,6 +291,10 @@ async def _assert_on_demand_run_status(client: httpx.AsyncClient, agent: UUID, h
         assert await _timeline_run_status(client, agent) == "idle"
         assert await _agent_status(client, agent) == "idling"
         app.broken = True
+        assert await _timeline_run_status(client, agent) == "unavailable"
+        assert await _agent_status(client, agent) == "unavailable"
+        app.broken = False
+        app.malformed = True
         assert await _timeline_run_status(client, agent) == "unavailable"
         assert await _agent_status(client, agent) == "unavailable"
         reads = len(app.reads)

@@ -214,7 +214,8 @@ once (the SDK's own bounded retries are the only retry); a wake that lands in a
 `host_runtime` / agent restart window is not redelivered. If the send fails the
 watcher exits 2, so the loss surfaces in its exit notice and you re-launch it.
 It is one-shot: re-launch it each round you still need to keep watching. A
-failed status read only skips one poll round.
+failed status read — an error or an `"unavailable"` status — prints once and
+retries on each poll; only `"idling"` wakes you.
 
 ## Topology
 

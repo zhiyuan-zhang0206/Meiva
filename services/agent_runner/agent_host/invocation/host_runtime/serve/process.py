@@ -738,7 +738,7 @@ def _register_agent_calls(
     peer: PeerWorker | None,
     *,
     birth_service: ManagedBirthService | None = None,
-    attached_status: AttachedRunStatusReader | None = None,
+    attached_status: AttachedRunStatusReader,
 ) -> PeerWorker | None:
     if sdk is None or not process.config.enable_sdk or process.read_nonce is None:
         return peer
@@ -756,9 +756,7 @@ def _register_agent_calls(
         remote_birth=None if birth_service is None else birth_service.create_remote_child,
         external_birth=None if birth_service is None else birth_service.create_external_child,
         on_remote_child=on_remote_child,
-        read_attached_status=(
-            None if attached_status is None else attached_status.read_if_attached
-        ),
+        read_attached_status=attached_status.read_if_attached,
     )
     sdk.register_peer_calls(agent_calls)
     return None if peer is None else replace(peer, agent_calls=agent_calls)

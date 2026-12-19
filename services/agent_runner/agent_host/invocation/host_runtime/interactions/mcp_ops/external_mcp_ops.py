@@ -159,9 +159,15 @@ async def cluster_get_status(
         running = await asyncio.to_thread(read_running, cluster_uuid)
         return "running" if running is not None else "idling"
     if agent_calls is not None:
-        res = await agent_calls.call(
-            NODE_CALLER, cluster_uuid, ReadAgentStatus(target=cluster_uuid)
-        )
+        try:
+            res = await agent_calls.call(
+                NODE_CALLER, cluster_uuid, ReadAgentStatus(target=cluster_uuid)
+            )
+        except PermissionError:
+            raise
+        except (OSError, ValueError, NotCurrentHostError) as error:
+            _log.debug("Remote Agent status unavailable (%s)", type(error).__name__)
+            return "unavailable"
         if isinstance(res, AgentStatusRead):
             return res.status
     return "unavailable"

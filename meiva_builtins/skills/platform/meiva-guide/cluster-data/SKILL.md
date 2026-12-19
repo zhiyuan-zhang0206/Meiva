@@ -71,7 +71,7 @@ How to use it:
 
 | Database | Table | Holds |
 |---|---|---|
-| `host.db` | `host_agent_registry`, `host_agent_numbers`, `local_agent_summary` | Agents on this host (configured, managed children, remote routes), their numbers and summary status |
+| `host.db` | `host_agent_registry`, `host_agent_numbers`, `local_agent_summary` | Agents on this host (configured, managed children, remote routes), their numbers and summary metadata (client-owned homes store no status) |
 | `host.db` | `schedules`, `schedule_runs` | The node's schedules and their script run history |
 | `agent.db` | `schedules` | The agent's own schedules |
 | `host.db` | `local_usage_hourly`, `peer_usage_hourly_cache` | Hourly usage, local and cached from peers |

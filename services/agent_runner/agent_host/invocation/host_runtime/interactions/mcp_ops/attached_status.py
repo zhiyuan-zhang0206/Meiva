@@ -6,7 +6,7 @@ import asyncio
 import logging
 import sqlite3
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
@@ -20,28 +20,19 @@ from base.lm.harness.antigravity.rpc import (
     discover_antigravity_server,
     read_trajectory,
 )
-from base.lm.harness.antigravity.trajectory import AgyInterfaceError, RunStatus, Trajectory
+from base.lm.harness.antigravity.trajectory import AgyInterfaceError, UnknownRunStatusError
 from services.agent_runner.agent_host.invocation.host_local import (
     ClientBinding,
     HostLocalWrites,
     HostScopeCheck,
-    client_owned_home,
     read_client_binding,
+    record_free_home,
 )
 
 _log = logging.getLogger(__name__)
-_RUN_STATUS_TIMEOUT_S = 8.0
+_RUN_STATUS_TIMEOUT_S = 3.0
 _RUN_STATUS_MAX_BYTES = 32 * 1024 * 1024
-_RUNNING_STATUS: dict[RunStatus, bool] = {RunStatus.RUNNING: True, RunStatus.IDLE: False}
 type ProviderRunStatus = Callable[[str], Awaitable[AttachedRunStatus]]
-
-
-def _run_status(trajectory: Trajectory) -> AttachedRunStatus:
-    try:
-        active = _RUNNING_STATUS[trajectory.status]
-    except KeyError:
-        raise ValueError(f"Unknown Antigravity run status: {trajectory.status!r}") from None
-    return "running" if active or trajectory.has_live_steps() else "idle"
 
 
 @dataclass(slots=True)
@@ -51,32 +42,61 @@ class AgyProviderStatus:
     home_dir: Path
     environ: Mapping[str, str]
     timeout_s: float = _RUN_STATUS_TIMEOUT_S
+    max_bytes: int = _RUN_STATUS_MAX_BYTES
     server: AntigravityServer | None = None
     http_client: httpx.AsyncClient | None = None
+    _cached_server: AntigravityServer | None = field(default=None, init=False)
+    _discovery: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
+
+    async def _resolve_server(self) -> AntigravityServer:
+        if self.server is not None:
+            return self.server
+        configured = antigravity_server_from_environment(self.environ)
+        if configured is not None:
+            return configured
+        async with self._discovery:
+            if self._cached_server is None:
+                self._cached_server = await asyncio.to_thread(
+                    discover_antigravity_server,
+                    timeout=self.timeout_s,
+                    home_dir=self.home_dir,
+                )
+            return self._cached_server
+
+    async def _forget_server(self, target: AntigravityServer) -> None:
+        if self.server is not None:
+            return
+        async with self._discovery:
+            if self._cached_server == target:
+                self._cached_server = None
 
     async def __call__(self, cascade_id: str) -> AttachedRunStatus:
+        target: AntigravityServer | None = None
         try:
             async with asyncio.timeout(self.timeout_s):
-                server = self.server or antigravity_server_from_environment(self.environ)
-                if server is None:
-                    server = await asyncio.to_thread(
-                        discover_antigravity_server,
-                        timeout=self.timeout_s,
-                        home_dir=self.home_dir,
-                    )
+                target = await self._resolve_server()
                 trajectory = await read_trajectory(
-                    server,
+                    target,
                     cascade_id,
                     timeout=self.timeout_s,
                     client=self.http_client,
-                    max_bytes=_RUN_STATUS_MAX_BYTES,
+                    max_bytes=self.max_bytes,
                 )
-        except AgyInterfaceError:
+        except UnknownRunStatusError:
             raise
-        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
+        except AgyInterfaceError as error:
             _log.debug("Attached Antigravity status unavailable (%s)", type(error).__name__)
             return "unavailable"
-        return _run_status(trajectory)
+        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
+            if (
+                target is not None
+                and not isinstance(error, TimeoutError)
+                and not isinstance(error, AgyInterfaceError)
+            ):
+                await self._forget_server(target)
+            _log.debug("Attached Antigravity status unavailable (%s)", type(error).__name__)
+            return "unavailable"
+        return "running" if trajectory.is_live() else "idle"
 
 
 @dataclass(slots=True)
@@ -84,7 +104,7 @@ class AttachedRunStatusReader:
     """Map an attached ordinary home's binding to one on-demand provider read."""
 
     writes: HostLocalWrites
-    read_provider: ProviderRunStatus | None = None
+    read_provider: ProviderRunStatus
 
     def _binding(
         self, agent: UUID, authorize: HostScopeCheck | None = None
@@ -93,17 +113,21 @@ class AttachedRunStatusReader:
             conn,
             _,
         ):
-            return read_client_binding(conn), client_owned_home(conn)
+            binding = read_client_binding(conn)
+            return binding, binding is not None or record_free_home(conn)
 
     async def _provider(self, binding: ClientBinding) -> AttachedRunStatus:
-        if self.read_provider is None:
-            return "unavailable"
         return await self.read_provider(binding.cascade_id)
 
     async def read_if_attached(
         self, agent: UUID, authorize: HostScopeCheck | None = None
     ) -> AttachedRunStatus | None:
-        binding, client_owned = await asyncio.to_thread(self._binding, agent, authorize)
+        try:
+            binding, client_owned = await asyncio.to_thread(self._binding, agent, authorize)
+        except PermissionError:
+            raise
+        except (NotCurrentHostError, OSError, sqlite3.Error, ValueError):
+            return "unavailable"
         if binding is None:
             return "unavailable" if client_owned else None
         return await self._provider(binding)
@@ -111,6 +135,8 @@ class AttachedRunStatusReader:
     async def read_current(self, agent: UUID, binding_id: str) -> AttachedRunStatus:
         try:
             binding, _client_owned = await asyncio.to_thread(self._binding, agent)
+        except PermissionError:
+            raise
         except (NotCurrentHostError, OSError, sqlite3.Error, ValueError):
             return "unavailable"
         if binding is None or binding.binding_id != binding_id:

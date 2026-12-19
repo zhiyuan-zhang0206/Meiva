@@ -351,11 +351,13 @@ class HostSyncMixin:
             birth = self.managed_births.get(agent_uuid)
             disp = cfg_display.get(agent_uuid, True) if birth is None else birth.display_to_user
             status = (
-                "unavailable"
+                None
                 if self.writes.client_owned(agent_uuid)
-                else "running"
-                if self._read_cluster_running_inbox(agent_uuid) is not None
-                else "idle"
+                else (
+                    "running"
+                    if self._read_cluster_running_inbox(agent_uuid) is not None
+                    else "idle"
+                )
             )
             items.append(
                 AgentSummaryInput(

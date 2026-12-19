@@ -97,6 +97,10 @@ class _NoWake:
         del agent
 
 
+async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
+    return "unavailable"
+
+
 def _make_bridge(
     root: Path,
     *,
@@ -174,6 +178,7 @@ def _make_bridge(
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}) if node == "mini" else None,
         turns=HostTurnExecutor(writes, no_turn, lambda: now),
+        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )
     if record_free:
         _install_record_free(bridge)

@@ -114,7 +114,9 @@ External clients can receive real-time `inbox_message` / `inbox.message_received
     ordinary inbox changed. Pull and ACK supply the same binding and the selected Cascade.
   - Record-free clients stream `inbox_message` via `GET /mcp` for a required `?agent_uuid=...` or `X-Meiva-Agent-UUID`. Both must agree when supplied together. Supports `Last-Event-ID` resume and `?once=1` for a snapshot drain.
   - Agents wanting periodic monitoring of peers should use `create_schedule` + `get_status`;
-    each status read is on demand, not a stored or peer-synced status.
+    each status read is on demand, not a stored or peer-synced status. An attached
+    Antigravity home publishes summary metadata only in `local_agent_summary` and its
+    `agent_summary` sync event, with no status field.
 - **ChatGPT MCP Events Protocol (JSON-RPC, `2026-07-28`)**:
   - `server/discover`: advertises `supportedVersions: ["2026-07-28"]` and `capabilities: {"tools": {}, "events": {}}` (`initialize` also advertises `capabilities.events = {}`).
   - `events/list`: lists `inbox.message_received` with its `delivery: ["webhook"]`, `inputSchema`, and `payloadSchema`.

@@ -51,6 +51,9 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 
 `get_status(agent)` adds `status` (`running`, `idling`, or `unavailable` when it cannot be observed) to the peer row. `get_last_message(agent)` adds `text`. An agent target accepts a numeric alias as a JSON integer or decimal string, or the full UUID. An ambiguous alias returns the matching UUIDs.
 
+Status is read on demand. An attached Antigravity home publishes summary metadata
+only in its synced `agent_summary` event, with no status field.
+
 ### Cluster lifecycle (`spawn_agent`, `interrupt_agent`, `list_machines`)
 
 - `list_machines()` returns cluster machines, online status, and available harnesses.

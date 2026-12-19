@@ -106,6 +106,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     turns: HostTurnExecutor
     schedule_engine: HostScheduleEngine
     default_timezone: str | None
+    attached_run_status: AttachedRunStatusReader
     birth_service: ManagedBirthService | None = None
     loop: asyncio.AbstractEventLoop | None = None
     host_deliver: HostDeliverFn | None = None
@@ -120,7 +121,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     memory_search_uri: str | None = None
     memory_semantic: SemanticMemory | None = None
     notify: Callable[[UUID], None] | None = None
-    attached_run_status: AttachedRunStatusReader | None = None
     capabilities: HostCapabilityService = field(init=False)
     labels: ShownLabels = field(init=False)
 
@@ -405,8 +405,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         return AgentStatusRow(uuid=row.uuid, alias=row.alias, label=row.label, status=status)
 
     async def _read_attached_status(self, agent: UUID) -> AttachedRunStatus | None:
-        reader = self.attached_run_status or AttachedRunStatusReader(self.writes, None)
-        return await reader.read_if_attached(agent)
+        return await self.attached_run_status.read_if_attached(agent)
 
     async def get_status(self, target: int | str) -> dict[str, object]:
         return (await self.read_peer_status(target)).model_dump(mode="json")
@@ -560,7 +559,7 @@ def build_external_mcp_router(
     memory_semantic: SemanticMemory | None = None,
     hub: EventHub | None = None,
     client_inbox: ClientInbox | None = None,
-    attached_status: AttachedRunStatusReader | None = None,
+    attached_status: AttachedRunStatusReader,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin)
     hub = hub or EventHub(
