@@ -2,13 +2,25 @@
 
 `time.ts` is the single owner of turning an ISO instant into text a person
 reads. Views see browser-local time — the viewer's zone, deliberately unlike the
-cluster timezone an agent sees. Four shapes, one job each: `formatAbsolute`
-(full precision in local time, without appending a timezone name), `formatShort` (compact rows),
-`formatRelative` (one signed wording, `in 4m` / `5m ago`) and `formatUpcoming`
-(an upcoming instant with its day context). `formatResetCountdown` is the one
-exception to `formatRelative`: the quota "resets in …" span in the sidebar Status
-panel, which keeps the hours below two days (`59m` / `23h` / `1d 23h`, then `2d`)
-so a bare `1d` cannot hide 23 versus 47 hours (user 2026-11-21).
+cluster timezone an agent sees. Each shape has one job: `formatAbsolute` (full
+precision in local time with the abbreviated weekday, without appending a
+timezone name), `formatShort` (compact rows), `formatRelative` (compact signed
+wording, `in 4m` / `5m ago` / `just now`), `formatMessageTime` (long relative or
+calendar wording for chat message stamps) and `formatUpcoming` (an upcoming
+instant with its day context). `formatResetCountdown` is the one exception to
+`formatRelative`: the quota "resets in …" span in the sidebar Status panel, which
+keeps the hours below two days (`59m` / `23h` / `1d 23h`, then `2d`) so a bare
+`1d` cannot hide 23 versus 47 hours (user 2026-11-21).
+
+`formatRelative`'s compact wording stays on the compact surfaces — the sidebar,
+agent hover cards and schedules. A chat message stamp has room for fuller wording
+and needs day context, so it uses `formatMessageTime` instead: `3 minutes ago`
+reads naturally in a message footer, while `3m ago` alone would be a second
+notation for the same stamp, and compact rows have no room for `Yesterday 14:05`
+or `Mon, Dec 15 14:05`.
+
+`formatAbsolute` always includes the abbreviated weekday (`2026-12-19 Sat
+18:44:03`); the old weekday option and its setting are gone.
 
 ## Clock format and date format
 
@@ -30,11 +42,37 @@ heartbeat, which then carried a relative span as its sub line).
 `formatClockText` owns the 12/24-hour choice for the viewer's local zone;
 `formatShort` composes it. `formatUpcoming`
 renders through `Intl` because it accepts an explicit zone, and takes the same
-`clockFormat`. Components read the clock format through `useTimeFormat` — a literal
+`clockFormat`; `formatMessageTime` uses the same calendar helpers and clock
+choice. Components read the clock format through `useTimeFormat` — a literal
 `hour12` at a call site is a bug. A missing key means the default, not an error:
 `user_settings` stores only what the viewer changed, so an old row renders
 24-hour. Timezone names (`GMT+8`, `PDT`, `UTC`) are never appended to timestamps
 (user ruling 2026-11-01).
+
+## Message stamps
+
+Chat message cards stamp their footer through `ItemTimestamp`. The visible text
+is viewer-local and follows `display.clock_format` (24-hour default, `2:05 PM`
+on 12-hour); day boundaries are local midnights and use calendar-date arithmetic,
+so a DST day counts as one day:
+
+| When (relative to now) | Text |
+| --- | --- |
+| under 60 s ago (also any future instant under 60 s: clock skew) | `Just now` |
+| 1–59 minutes ago | `1 minute ago`, `3 minutes ago` (full word, singular at 1) |
+| 60 minutes or more ago, same local date | `14:05` |
+| previous local date | `Yesterday 14:05` |
+| two or more local dates back, same year | `Mon, Dec 15 14:05` |
+| a different year | `Mon, Dec 15, 2025 14:05` |
+| a future instant 60 s or more ahead (skew) | the calendar form by its local date (same day: `14:05`), never `in 3m` |
+
+Under one hour the relative form wins even across midnight (23:58 seen at 00:01
+is `3 minutes ago`). The visible stamp lost precision, so it renders a `<time
+dateTime={iso} title={absolute}>` whose `title` is `formatAbsolute`
+(`2026-12-19 Sat 18:44:03`): the exact time is now one hover away. Relative
+labels and the midnight rollover update from the one shared page clock
+(`useNow` over `useWallNow`), so all cards re-render from one interval rather
+than each owning a timer.
 
 ## Why day context
 
@@ -75,8 +113,8 @@ own helper (`normalizeDayPeriodSpace`) tested directly: today's ICU already
 emits a plain space, so asserting it through a rendered clock would pass with the
 normalization deleted.
 
-Consumers: timeline card stamps (`formatItemTime`), the Inspector's birth cell,
-question details, sidebar absolute
-times, and alert hover titles. The Inspector's
+Consumers: timeline card stamps (`formatMessageTime`, with `formatItemTime` /
+`formatAbsolute` as the exact hover title), the Inspector's birth cell, question
+details, sidebar absolute times, and alert hover titles. The Inspector's
 Liveness cells are the first `formatUpcoming` consumer; see
 [Inspector section details](../../../docs/frontend-components/inspector/section-details/section-details.md).

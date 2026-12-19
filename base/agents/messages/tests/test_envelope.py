@@ -23,7 +23,7 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.lm.system_note import unwrap_system_note, wrap_system_note
 
 _TIMEZONE = "America/Los_Angeles"
-_TIMESTAMP = "[2026-05-06 14:32:05]"
+_TIMESTAMP = "[2026-05-06 Wed 14:32:05]"
 _TS = _TIMESTAMP  # shorthand
 
 
@@ -31,12 +31,11 @@ def _fixed_now() -> datetime:
     return datetime(2026, 5, 6, 14, 32, 5, tzinfo=ZoneInfo(_TIMEZONE)).astimezone(UTC)
 
 
-def _make_clock(*, weekday: bool = False, now: Callable[[], datetime] = _fixed_now) -> Clock:
+def _make_clock(*, now: Callable[[], datetime] = _fixed_now) -> Clock:
     return Clock(
         ClockConfig(
             timezone=_TIMEZONE,
             authoritative_timezone=None,
-            message_timestamp_weekday=weekday,
         ),
         timers=SYSTEM_TIMERS,
         now=now,
@@ -270,7 +269,7 @@ class TestMessageTimestampsOff:
         )
 
 
-def _local_ts(created: datetime, *, weekday: bool = False) -> str:
+def _local_ts(created: datetime) -> str:
     """The wall-clock the envelope should render `created` at — the same
     conversion `format_timestamp` applies (UTC -> _TIMEZONE),
     computed here from the configured zone so these tests pass under any
@@ -278,8 +277,7 @@ def _local_ts(created: datetime, *, weekday: bool = False) -> str:
     from zoneinfo import ZoneInfo
 
     local = created.astimezone(ZoneInfo(_TIMEZONE))
-    fmt = "%Y-%m-%d %H:%M:%S" if not weekday else "%Y-%m-%d %a %H:%M:%S"
-    return local.strftime(fmt)
+    return local.strftime("%Y-%m-%d %a %H:%M:%S")
 
 
 class TestCreatedAtParameter:
@@ -349,49 +347,41 @@ class TestCreatedAtWithTimestampsOff:
         ) == _note("Peer message from agent #5:\n\nhi")
 
 
-class TestWeekdayFlag:
-    """`message_timestamp_weekday` reaches the `created_at` path too.
+class TestWeekdayAlwaysShown:
+    """The weekday reaches the `created_at` path too.
 
     Production inbound rows always carry a creation time, so that path — not
-    the `now_timestamp` fallback — is the one every user message takes. A flag
-    honoured only by `now_timestamp` gave the agent two timestamp formats in
-    one conversation: no weekday on inbound, weekday on exec output and
-    lifecycle markers.
+    the `now_timestamp` fallback — is the one every user message takes. The
+    weekday must agree across inbound, exec output and lifecycle markers.
     """
 
     @staticmethod
-    def _wrap(*, weekday: bool) -> str:
+    def _wrap() -> str:
         from datetime import datetime
 
         # UTC 10:30 on a Sunday — the weekday name is Sunday in every zone
         # within +-11h of UTC, so this exercises the %a slot regardless of
         # the configured timezone.
         created = datetime(2026, 6, 21, 10, 30, 0, tzinfo=UTC)
-        inputs = TimestampPolicy.from_clock(_make_clock(weekday=weekday), timestamps_enabled=True)
+        inputs = TimestampPolicy.from_clock(_make_clock(), timestamps_enabled=True)
         return wrap_inbound("hi", "user", created_at=created, inputs=inputs)
 
-    def test_weekday_on(self) -> None:
+    def test_weekday_is_present(self) -> None:
         from datetime import datetime
 
         created = datetime(2026, 6, 21, 10, 30, 0, tzinfo=UTC)
-        assert self._wrap(weekday=True) == f"[{_local_ts(created, weekday=True)}]\n\nhi"
+        assert self._wrap() == f"[{_local_ts(created)}]\n\nhi"
+        assert " Sun " in self._wrap()
 
-    def test_weekday_off(self) -> None:
-        from datetime import datetime
-
-        created = datetime(2026, 6, 21, 10, 30, 0, tzinfo=UTC)
-        assert self._wrap(weekday=False) == f"[{_local_ts(created)}]\n\nhi"
-
-    def test_no_timezone_suffix_either_way(self) -> None:
-        """No `%Z` in either shape — the timezone is declared once, in the
+    def test_no_timezone_suffix(self) -> None:
+        """No `%Z` — the timezone is declared once, in the
         standing context note (`meiva.input_composer.prompt.context_notes.timezone_note`),
         not repeated on every stamp. `_TIMEZONE` is
         cluster-pinned, so the suffix was a constant, and an ambiguous one
         (`PDT` vs `PST` for one unchanged setting; `CST` for two zones)."""
-        for weekday in (True, False):
-            out = self._wrap(weekday=weekday)
-            assert "PDT" not in out and "PST" not in out
-            assert out.endswith(":00]\n\nhi")
+        out = self._wrap()
+        assert "PDT" not in out and "PST" not in out
+        assert out.endswith(":00]\n\nhi")
 
     def test_created_at_and_now_agree(self) -> None:
         """Both producers render one shape — the docstring claim, enforced.
@@ -402,17 +392,15 @@ class TestWeekdayFlag:
         import re
         from datetime import datetime
 
-        for weekday in (True, False):
-            inputs = TimestampPolicy.from_clock(
-                _make_clock(weekday=weekday, now=lambda: datetime.now(UTC)), timestamps_enabled=True
-            )
-            day = r"[A-Z][a-z]{2} " if weekday else ""
-            shape = rf"^\[\d{{4}}-\d{{2}}-\d{{2}} {day}\d{{2}}:\d{{2}}:\d{{2}}\]$"
-            for out in (
-                wrap_inbound("hi", "user", inputs=inputs),
-                wrap_inbound("hi", "user", created_at=datetime.now(UTC), inputs=inputs),
-            ):
-                assert re.match(shape, out.split("\n")[0]), out
+        inputs = TimestampPolicy.from_clock(
+            _make_clock(now=lambda: datetime.now(UTC)), timestamps_enabled=True
+        )
+        shape = r"^\[\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}:\d{2}\]$"
+        for out in (
+            wrap_inbound("hi", "user", inputs=inputs),
+            wrap_inbound("hi", "user", created_at=datetime.now(UTC), inputs=inputs),
+        ):
+            assert re.match(shape, out.split("\n")[0]), out
 
 
 @pytest.mark.parametrize(

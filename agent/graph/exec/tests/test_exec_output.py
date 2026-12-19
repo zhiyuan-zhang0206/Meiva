@@ -21,7 +21,7 @@ from agent.graph.exec.output import OutputLimits, format_elapsed, wrap_code_outp
 from base.agents.messages.inbound import InterruptReason
 from base.log.tests.log_records import LogRecords
 
-_TIMESTAMP = "[2026-05-06 14:32:05]"
+_TIMESTAMP = "[2026-05-06 Wed 14:32:05]"
 _TS = _TIMESTAMP  # shorthand
 
 

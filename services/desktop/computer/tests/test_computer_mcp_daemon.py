@@ -293,9 +293,7 @@ async def test_snapshot_file_name_carries_the_daemon_clocks_stamp(
     fake_helper: FakeHelper, audit_log: AuditLog
 ) -> None:
     timers = ManualTimers(wall_start=datetime(2026, 3, 4, 5, 6, 7, 123456, tzinfo=UTC))
-    clock = Clock(
-        ClockConfig("UTC", "UTC", message_timestamp_weekday=False), timers=timers, now=timers.now
-    )
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
     d = computer_daemon(helper=fake_helper, clock=clock)
 
     first = await ok_result(d, "snapshot", {})

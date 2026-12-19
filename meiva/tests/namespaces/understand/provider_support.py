@@ -110,7 +110,7 @@ class UnderstandHarness:
     def save_to(self, directory: Path) -> None:
         timers = ManualTimers()
         clock = Clock(
-            ClockConfig("UTC", "UTC", message_timestamp_weekday=False),
+            ClockConfig("UTC", "UTC"),
             timers=timers,
             now=timers.now,
         )

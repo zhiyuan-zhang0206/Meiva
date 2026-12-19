@@ -634,7 +634,7 @@ def main() -> None:
     args = _Arguments()
     _ = parser.parse_args(namespace=args)
     clock = Clock(
-        ClockConfig(timezone="UTC", authoritative_timezone="UTC", message_timestamp_weekday=False),
+        ClockConfig(timezone="UTC", authoritative_timezone="UTC"),
         timers=SYSTEM_TIMERS,
     )
     home = require_directory(args.home)

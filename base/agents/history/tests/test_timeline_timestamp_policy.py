@@ -11,7 +11,7 @@ from base.api_contracts.runtime_event import RuntimeBodyState
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 
 _INSTANT = datetime(2026, 10, 4, 12, tzinfo=UTC)
-_CLOCK = Clock(ClockConfig("UTC", "UTC", False), now=lambda: _INSTANT, timers=SYSTEM_TIMERS)
+_CLOCK = Clock(ClockConfig("UTC", "UTC"), now=lambda: _INSTANT, timers=SYSTEM_TIMERS)
 
 
 def test_each_renderer_follows_its_own_policy() -> None:
@@ -22,7 +22,7 @@ def test_each_renderer_follows_its_own_policy() -> None:
     bare = TimestampPolicy.from_clock(_CLOCK, timestamps_enabled=False)
 
     rendered, _ = build_timeline_items([message], inputs=stamped)
-    assert rendered[0].payload == "Compact summary [2026-10-04 12:00:00]:\n\nsummary"
+    assert rendered[0].payload == "Compact summary [2026-10-04 Sun 12:00:00]:\n\nsummary"
     rendered, _ = build_timeline_items([message], inputs=bare)
     assert rendered[0].payload == "Compact summary:\n\nsummary"
 

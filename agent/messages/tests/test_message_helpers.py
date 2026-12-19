@@ -302,7 +302,7 @@ def test_system_note_writer_stamps_the_original_creation_instant_only_when_enabl
     created = datetime(2026, 11, 14, 8, 5, 51, tzinfo=UTC)
     picked = datetime(2026, 11, 14, 8, 9, 0, tzinfo=UTC)
     content = "A literal [2026-11-14 Sat 16:05:51] belongs to the body."
-    enabled = TimestampPolicy(True, "Asia/Shanghai", True, picked)
+    enabled = TimestampPolicy(True, "Asia/Shanghai", picked)
     message = system_note_message(
         content=content,
         tag=NoteTag.CONTEXT,

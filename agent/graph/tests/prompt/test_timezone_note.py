@@ -31,7 +31,7 @@ SUMMER = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
 
 def _clock(tz: str, now: datetime = WINTER) -> Clock:
     timers = ManualTimers(wall_start=now)
-    return Clock(ClockConfig(tz, tz, False), timers=timers, now=timers.now)
+    return Clock(ClockConfig(tz, tz), timers=timers, now=timers.now)
 
 
 def _context(clock: Clock, agent_id: int | None = 7) -> MeivaContext:

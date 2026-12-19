@@ -39,9 +39,7 @@ class Wall:
         self.moment += timedelta(seconds=seconds)
 
     def clock(self) -> Clock:
-        return Clock(
-            ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS, now=lambda: self.moment
-        )
+        return Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=lambda: self.moment)
 
 
 # meiva:note

@@ -11,17 +11,18 @@
  * De-quarantined 2026-08-24.
  */
 import { Bot, Mail } from "lucide-react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent } from "@testing-library/react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { PythonCodeHighlighterProvider } from "@/components/content/python-code";
 import { CARD_STICKY_TOP_CLASS, CARD_STICKY_TOP_MASK_CLASS } from "@/lib/layout/layout";
+import { renderWithProviders } from "@/test-support/render";
 import { CardHeader, MessageCard, messageCardConfig, type CardConfig } from "./card";
 import { TimelineRow } from "./row";
-import { formatItemTime } from "./timestamp";
+import { ItemTimestamp } from "./timestamp";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 // ---------------------------------------------------------------------------
@@ -326,6 +327,51 @@ describe("MessageCard", () => {
   });
 });
 
+describe("ItemTimestamp", () => {
+  it("renders the message wording and titles the exact absolute time", () => {
+    const wallNow = () => Date.parse("2026-12-19T18:44:10Z");
+    renderWithProviders(<ItemTimestamp iso="2026-12-19T18:41:00Z" />, { wallNow });
+
+    const stamp = screen.getByText("3 minutes ago");
+    expect(stamp.tagName).toBe("TIME");
+    expect(stamp.getAttribute("dateTime")).toBe("2026-12-19T18:41:00Z");
+    expect(stamp.getAttribute("title")).toBe("2026-12-19 Sat 18:41:00");
+  });
+
+  it("re-renders relative labels and the midnight rollover from one shared page clock", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => vi.useRealTimers());
+    let wall = Date.parse("2026-12-19T23:30:00Z");
+    let reads = 0;
+    const wallNow = () => {
+      reads += 1;
+      return wall;
+    };
+
+    renderWithProviders(
+      <>
+        <ItemTimestamp iso="2026-12-19T22:00:00Z" />
+        <ItemTimestamp iso="2026-12-19T23:29:30Z" />
+      </>,
+      { wallNow },
+    );
+
+    expect(screen.getByText("22:00")).toBeTruthy();
+    expect(screen.getByText("Just now")).toBeTruthy();
+
+    reads = 0;
+    wall = Date.parse("2026-12-20T00:30:00Z");
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+
+    expect(reads).toBe(1);
+    expect(screen.getByText("Yesterday 22:00")).toBeTruthy();
+    expect(screen.getByText("Yesterday 23:29")).toBeTruthy();
+    expect(screen.getAllByTitle(/^2026-12-19 Sat /)).toHaveLength(2);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // CardHeader
 // ---------------------------------------------------------------------------
@@ -342,7 +388,7 @@ describe("CardHeader", () => {
     const { container, getByTestId } = renderWithQuery(
       <CardHeader item={event} config={messageCardConfig(event)!} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).not.toContain(formatItemTime(event.created_at!, { showWeekday: true }));
+    expect(container.querySelector("time")).toBeNull();
     const toggle = getByTestId("card-toggle");
     expect(toggle.classList.contains("flex-wrap")).toBe(true);
     expect(toggle.classList.contains("w-fit")).toBe(true);

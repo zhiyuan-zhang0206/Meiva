@@ -35,7 +35,7 @@ _NOW = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
 
 def _clock() -> Clock:
     timers = ManualTimers(wall_start=_NOW)
-    return Clock(ClockConfig("UTC", "UTC", False), timers=timers, now=timers.now)
+    return Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
 
 
 def _state(

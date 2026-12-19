@@ -77,7 +77,7 @@ async def test_native_echo_fence_preserves_another_live_timer(
     tmp_path: Path, expires: bool
 ) -> None:
     wall = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS, now=wall.now)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
     harness = await start(tmp_path, clock=clock, reply_seconds=0.2)
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
@@ -121,7 +121,7 @@ async def test_native_echo_fence_preserves_another_live_timer(
 
 async def test_timer_expiry_reopens_the_cli_and_keeps_the_reload_projection(tmp_path: Path) -> None:
     wall = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS, now=wall.now)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
     harness = await start(
         tmp_path, clock=clock, reply_seconds=0.2, extra_args=("--test-two-timers",)
     )
@@ -194,7 +194,7 @@ async def test_expired_detached_timer_leaves_steered_foreground_alive(
     tmp_path: Path, completed_timer: bool
 ) -> None:
     wall = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS, now=wall.now)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
     registry = FileSessionRegistry(tmp_path / "registry")
     harness = await start(
         tmp_path,
@@ -398,7 +398,7 @@ async def test_pending_timer_allows_two_steered_terminals_with_separate_receipts
 
 async def test_prompt_rpc_fault_recycles_the_peer_after_timer_expiry(tmp_path: Path) -> None:
     wall = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS, now=wall.now)
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
     registry = FileSessionRegistry(tmp_path / "registry")
     harness = await start(
         tmp_path, clock=clock, registry=registry, extra_args=("--test-fault-held-prompt",)

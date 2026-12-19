@@ -13,7 +13,7 @@ describe("useTimeFormat", () => {
   it("uses a 24-hour clock with no zone name", () => {
     const { result } = renderHook(() => useTimeFormat());
     expect(result.current.clockFormat).toBe("24h");
-    expect(result.current.formatAbsolute(INSTANT)).toBe("2026-10-17 08:26:07");
+    expect(result.current.formatAbsolute(INSTANT)).toBe("2026-10-17 Sat 08:26:07");
     expect(result.current.formatShort(INSTANT)).toBe("10/17 08:26");
     expect(
       result.current.formatUpcoming(

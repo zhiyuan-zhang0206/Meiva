@@ -139,7 +139,7 @@ def finish(message: str) -> bool:
 
 
 # The watcher reads only instants and elapsed time, never the cluster zone.
-clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
+clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
 host = Host.system(environ=os.environ)
 workflows = repo_has_workflows(Path(CI_UTILS))
 start = clock.monotonic()

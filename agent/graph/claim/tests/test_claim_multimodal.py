@@ -341,14 +341,14 @@ def test_claim_measures_and_forwards_image_dimensions_into_timeline_items(tmp_pa
     ],
 )
 def test_mh_receives_both_formats_in_the_human_role(source: str, heading: str | None) -> None:
-    policy = TimestampPolicy(True, "UTC", False, _PICKED_UP_AT)
+    policy = TimestampPolicy(True, "UTC", _PICKED_UP_AT)
     content = "Inbound body"
     item = _inbound(content)._replace(source=source)
     message = build_chat_inbound(
         item, envelope_inputs=policy, expand_command=str, picked_up_at=_PICKED_UP_AT
     )
     assert message.type == "human"
-    stamp = "[2026-06-30 12:00:00]"
+    stamp = "[2026-06-30 Tue 12:00:00]"
     if heading is None:
         assert message.content == f"{stamp}\n\n{content}"
     else:
@@ -356,7 +356,7 @@ def test_mh_receives_both_formats_in_the_human_role(source: str, heading: str | 
 
 
 def test_mmh_renders_the_original_peer_reply_and_chat_bodies_with_their_senders() -> None:
-    policy = TimestampPolicy(True, "UTC", False, _PICKED_UP_AT)
+    policy = TimestampPolicy(True, "UTC", _PICKED_UP_AT)
     rows = (
         _inbound("Peer work")._replace(id=1, source="agent:39"),
         _inbound('Re: question #2 "Ship it?"\n\nYes')._replace(id=2, source="reply"),
