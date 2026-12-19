@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessCompactError, HarnessInput
-from base.packages.skills.names import match_key
 from services.agent_runner.agent_host.invocation.host_local import (
+    COMPACT_PROVIDER_TURN_ID,
     HarnessOutcomeStatus,
     HarnessTurn,
     HarnessTurnOutcome,
@@ -18,16 +18,7 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import Vi
 from .host_agy_residents import HostAgyResidents
 from .host_residents import HostResidents
 
-COMPACT_PROVIDER_TURN_ID = "compact"
 COMPACT_EVIDENCE_REF = "compact"
-
-
-def is_compact_composer_command(content: str) -> bool:
-    stripped = content.strip()
-    if not stripped.startswith("/"):
-        return False
-    name = stripped[1:]
-    return bool(name) and not any(part.isspace() for part in name) and match_key(name) == "compact"
 
 
 def is_compact_result(result: TurnResultLike) -> bool:

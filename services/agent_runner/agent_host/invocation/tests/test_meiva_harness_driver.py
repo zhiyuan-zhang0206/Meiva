@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import sqlite3
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
@@ -72,6 +73,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     ProjectedTurnFailure,
     ProjectedTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.provider.context_window import ContextUsageStore
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
@@ -256,6 +258,8 @@ async def _start(
     sdk: _FakeSDK | None = None,
     hosted_context: HostedContext | None = None,
     fence: WriterFence | None = None,
+    context_meter: ContextUsageStore | None = None,
+    before_offer: Callable[[HarnessTurn], Awaitable[None]] | None = None,
 ) -> _Harness:
     home = tmp_path.resolve()
     wake = asyncio.Event()
@@ -279,6 +283,8 @@ async def _start(
         clock=_clock(),
         sdk=sdk,  # pyright: ignore[reportArgumentType]
         fence=fence,
+        context_meter=context_meter,
+        before_offer=before_offer,
     )
 
     def no_handoff(_agent: UUID) -> tuple[int | None, bool]:
@@ -448,7 +454,7 @@ async def test_first_turn_owns_a_harness_database_and_settles_its_checkpoint(
         assert turn.status is ProjectedTurnStatus.COMPLETED
         assert turn.result.harness == "meiva"
         assert turn.publication_id is not None
-        assert await harness.delivery.read_reply(AGENT, inbox_id) == ("Meiva harness reply")
+        assert await harness.delivery.read_reply(AGENT, inbox_id) == "Meiva harness reply"
         assert harness.config.database.is_file()
         text = _checkpoint_text(harness.config)
         assert "First Meiva Harness input" in text
@@ -504,8 +510,8 @@ async def test_steering_writes_pending_inputs_as_one_batch_to_the_same_process(
             harness.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (root_id, steered_id)
-        assert await harness.delivery.read_reply(AGENT, steered_id) == ("Merged reply")
-        assert await harness.delivery.read_reply(AGENT, root_id) == ("Merged reply")
+        assert await harness.delivery.read_reply(AGENT, steered_id) == "Merged reply"
+        assert await harness.delivery.read_reply(AGENT, root_id) == "Merged reply"
     finally:
         await harness.close()
 
@@ -618,6 +624,96 @@ async def test_two_queued_rows_start_one_next_turn_in_order(tmp_path: Path) -> N
         await harness.close()
 
 
+async def test_batched_members_each_carry_a_timestamp_header(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    gate = home / "timestamp-gate"
+    harness = await _start(tmp_path, llm_override=_MULTI, gate=gate)
+    try:
+        from base.api_contracts.inbox_delivery import InboxDelivery
+
+        root_id = _chat(harness.writes, "Root input")
+        harness.wake.set()
+        await _wait_checkpoint(harness.config, "Root input")
+        first = _chat(harness.writes, "First queued", InboxDelivery.QUEUE)
+        second = _chat(harness.writes, "Second queued", InboxDelivery.QUEUE)
+        harness.wake.set()
+        gate.touch()
+        root_turn = await _wait_turn(harness.writes, root_id)
+        first_turn = await _wait_turn(harness.writes, first)
+        second_turn = await _wait_turn(harness.writes, second)
+        assert root_turn.status is ProjectedTurnStatus.COMPLETED
+        assert first_turn.status is ProjectedTurnStatus.COMPLETED
+        assert second_turn.status is ProjectedTurnStatus.COMPLETED
+        assert first_turn.turn_key == second_turn.turn_key != root_turn.turn_key
+        text = _checkpoint_text(harness.config)
+        stamp = r"\[\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}:\d{2}\]"
+        assert re.search(stamp + r"\\n\\nFirst queued", text)
+        assert re.search(stamp + r"\\n\\nSecond queued", text)
+    finally:
+        await harness.close()
+
+
+async def test_meiva_context_meter_reads_a_non_first_inbox_id(tmp_path: Path) -> None:
+    meter = ContextUsageStore()
+    harness = await _start(tmp_path, context_meter=meter)
+    try:
+        first = _chat(harness.writes, "First inbox turn")
+        harness.wake.set()
+        await _wait_turn(harness.writes, first)
+        meter.clear(AGENT)
+        second = _chat(harness.writes, "Second inbox turn")
+        harness.wake.set()
+        await _wait_turn(harness.writes, second)
+        reading = meter.get(AGENT)
+        assert reading is not None and reading.used_tokens > 0
+    finally:
+        await harness.close()
+
+
+@pytest.mark.parametrize("end", ["complete", "cancel"])
+async def test_reserved_steer_batch_returns_to_pending_at_turn_end(
+    tmp_path: Path, end: str
+) -> None:
+    reserved = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pause(_entry: HarnessTurn) -> None:
+        reserved.set()
+        await release.wait()
+
+    harness = await _start(tmp_path, llm_override=_STEERED, before_offer=pause)
+    try:
+        from base.api_contracts.inbox_delivery import InboxDelivery
+
+        root_id = _chat(harness.writes, "Root input")
+        harness.wake.set()
+        await _wait_checkpoint(harness.config, "Root input")
+        steered = _chat(harness.writes, "Reserved steer", InboxDelivery.STEER)
+        harness.wake.set()
+        await asyncio.wait_for(reserved.wait(), timeout=10)
+        await _wait_batch(harness.writes, (steered,))
+        if end == "complete":
+            root_turn = await _wait_turn(harness.writes, root_id)
+            assert root_turn.status is ProjectedTurnStatus.COMPLETED
+        else:
+            _ = harness.delivery.request_cancel(AGENT, root_id)
+            root_turn = await _wait_turn(
+                harness.writes, root_id, status=ProjectedTurnStatus.INTERRUPTED
+            )
+        steered_turn = await _wait_turn(harness.writes, steered)
+        assert steered_turn.status is ProjectedTurnStatus.COMPLETED
+        assert steered_turn.turn_key != root_turn.turn_key
+        with read_transaction(
+            harness.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert read_projected_turn_inputs(conn, root_turn.turn_key) == (root_id,)
+            assert read_projected_turn_inputs(conn, steered_turn.turn_key) == (steered,)
+        text = _checkpoint_text(harness.config)
+        assert text.index("Root input") < text.index("Reserved steer")
+    finally:
+        await harness.close()
+
+
 async def test_steer_while_idle_starts_one_turn(tmp_path: Path) -> None:
     harness = await _start(tmp_path)
     try:
@@ -631,7 +727,7 @@ async def test_steer_while_idle_starts_one_turn(tmp_path: Path) -> None:
             harness.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (only,)
-        assert await harness.delivery.read_reply(AGENT, only) == ("Meiva harness reply")
+        assert await harness.delivery.read_reply(AGENT, only) == "Meiva harness reply"
     finally:
         await harness.close()
 
@@ -683,7 +779,7 @@ async def test_a_hosted_context_with_ancestors_runs_a_real_turn(tmp_path: Path) 
         completed = await _wait_turn(harness.writes, inbox_id)
         assert completed.status is ProjectedTurnStatus.COMPLETED
         assert await harness.delivery.read_reply(AGENT, inbox_id) == "Meiva harness reply"
-        messages = harness.driver.read_turn_messages(AGENT, completed.result)
+        messages = harness.driver.read_turn_messages(AGENT, completed.result, inbox_id)
         assert any("ancestor inheritance fixture" in str(m.content) for m in messages)
         assert not list((home / "run" / "meiva_harness").glob("*"))
     finally:

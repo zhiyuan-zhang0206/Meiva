@@ -276,8 +276,13 @@ def _expect_permission_denial() -> None:
 
 def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path) -> bool:
     prompt = cast(list[dict[str, str]], params["prompt"])
-    if prompt[0]["text"].splitlines()[-1:] == [WORK_INPUT]:
-        _live_work_prompt(record, req, home, prompt[0]["text"])
+    text = "".join(
+        item["text"]
+        for item in prompt
+        if item.get("type") == "text" and isinstance(item.get("text"), str)
+    )
+    if text.splitlines()[-1:] == [WORK_INPUT]:
+        _live_work_prompt(record, req, home, text)
         return True
     if (home / "reject-tool").exists():
         _expect_permission_denial()
@@ -288,7 +293,7 @@ def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path
         raise ValueError("the adapter sent an image despite an explicit unsupported capability")
     if images and images != [{"type": "image", "mimeType": "image/png", "data": "YQ=="}]:
         raise ValueError("unexpected inline fixture image")
-    _prompt(record, req, prompt[0]["text"], home, len(images))
+    _prompt(record, req, text, home, len(images))
     if (home / "background").exists():
         _background(record, home / "release-background")
     return True

@@ -196,6 +196,7 @@ def host_delivery(
         label_for=meiva_label,
         sdk=sdk if process.config.enable_sdk else None,
         fence=WriterFence(writes),
+        context_meter=harness.initial.context_usage_store,
     )
     drivers = HostDrivers(writes, harness, driver, meiva_config)
     loop = asyncio.get_running_loop()
@@ -279,7 +280,7 @@ def host_delivery(
         on_turn_finished=quiesce.notify_turn_finished,
         agent_lock=lambda agent: harness.locks.setdefault(agent, asyncio.Lock()),
         prices=usage.usage_ledger.prices,
-        observe_activity=usage.activity.record,
+        observe_turn=usage.observe_delivery_turn,
     )
 
     harness.live_turn_reply = _live_turn_reply(writes, harness, driver)

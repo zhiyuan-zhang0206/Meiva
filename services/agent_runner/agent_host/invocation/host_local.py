@@ -59,6 +59,7 @@ from base.host.boundary.untyped import object_of
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.system_note import unwrap_system_note
 from base.log import logger
+from base.packages.skills.names import match_key
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 HARNESS_HANDOFF_KIND = "harness_handoff"
@@ -68,6 +69,7 @@ QUOTA_WARNING_PREFIX = "quota-warning:"
 QUOTA_RETRY_KIND = "quota_retry"
 QUOTA_RETRY_PREFIX = "quota-retry:"
 CHAT_INBOUND_KINDS = frozenset({"chat", QUOTA_RETRY_KIND, HARNESS_HANDOFF_KIND})
+COMPACT_PROVIDER_TURN_ID = "compact"
 
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
 type HostProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
@@ -226,6 +228,14 @@ def inbound_content(fact: HostInboundFact) -> str:
     )
 
 
+def is_compact_composer_command(content: str) -> bool:
+    stripped = content.strip()
+    if not stripped.startswith("/"):
+        return False
+    name = stripped[1:]
+    return bool(name) and not any(part.isspace() for part in name) and match_key(name) == "compact"
+
+
 def inbound_received_at(conn: Connection, inbox_id: int) -> datetime | None:
     stamp = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
     return None if stamp is None else datetime.fromisoformat(stamp)
@@ -302,6 +312,7 @@ class HarnessTurnOutcome:
     detail: str | None = None
     quota: HarnessQuotaExhaustedError | None = None
     following: tuple[HarnessTurnOutcome, ...] = ()
+    projection_gaps: tuple[object, ...] = ()
 
 
 _log = logging.getLogger(__name__)

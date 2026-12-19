@@ -209,6 +209,7 @@ def collect_external_work(
     now: datetime,
     *,
     read_work: Callable[..., tuple[str | None, tuple[TimelineItem, ...]] | None] = _read_work,
+    batches: Mapping[str, tuple[int, ...]] | None = None,
 ) -> tuple[dict[str, tuple[TimelineItem, ...]], list[ProjectionGap]]:
     work_steps: dict[str, tuple[TimelineItem, ...]] = {}
     gaps: list[ProjectionGap] = []
@@ -217,7 +218,10 @@ def collect_external_work(
             context is None
             or not observed.input_keys
             or observed.status is not ProjectedTurnStatus.COMPLETED
-            or any(key not in operations for key in observed.input_keys)
+            or any(
+                key not in operations and (batches is None or key not in batches)
+                for key in observed.input_keys
+            )
         ):
             continue
         try:
@@ -252,16 +256,18 @@ def follow_external_record(
 ) -> ProjectionFollow:
     """Project the closed turns of one external session into the projected-turn store."""
     operations = read_inbox_operation_ids(conn)
+    batches = read_delivery_batches(conn)
+    keys = tuple(dict.fromkeys((*batches, *operations)))
     context, scan = _scan_source(
         source,
         session_id,
-        tuple(operations),
+        keys,
         now=now,
         writer_alive=writer_alive,
         live_stop_reasons=live_stop_reasons,
     )
     work_steps, work_gaps = collect_external_work(
-        source, context, scan.turns, operations, now, read_work=_read_work
+        source, context, scan.turns, operations, now, read_work=_read_work, batches=batches
     )
     return persist_record_scan(
         conn,

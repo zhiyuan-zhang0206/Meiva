@@ -39,6 +39,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     normalize_projected_timestamp,
     projection_gap,
 )
+from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
+    expand_members,
+    read_delivery_batches,
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_projected_turns (
@@ -648,10 +652,17 @@ def _turn_key(row: object) -> str:
             raise ValueError("Malformed projected turn key")
 
 
-def _mapped_inputs(observed: TurnObservation, operations: Mapping[str, int]) -> tuple[int, ...]:
-    if any(key not in operations for key in observed.input_keys):
+def _mapped_inputs(
+    observed: TurnObservation,
+    operations: Mapping[str, int],
+    batches: Mapping[str, tuple[int, ...]],
+) -> tuple[int, ...]:
+    if any(key not in operations and key not in batches for key in observed.input_keys):
         raise ValueError("Projected record input is missing from host_inbox")
-    return tuple(operations[key] for key in observed.input_keys)
+    mapped = expand_members(observed, batches, operations)
+    if not mapped:
+        raise ValueError("Projected record input is missing from host_inbox")
+    return mapped
 
 
 def _clear_rebuild_sessions(
@@ -673,6 +684,7 @@ def _persist_observed(
     conn: Connection,
     observed: TurnObservation,
     operations: Mapping[str, int],
+    batches: Mapping[str, tuple[int, ...]],
     work: Mapping[str, tuple[TimelineItem, ...]],
     now: datetime | None,
 ) -> tuple[str | None, ProjectionGap | None]:
@@ -687,7 +699,7 @@ def _persist_observed(
         observed.ended_at,
     )
     try:
-        mapped = _mapped_inputs(observed, operations)
+        mapped = _mapped_inputs(observed, operations, batches)
         previous = read_projected_turn(conn, turn.turn_key)
         updated = write_projected_turn(
             conn, turn, inbox_ids=mapped, work_steps=work.get(turn.turn_key, ())
@@ -722,13 +734,14 @@ def persist_record_scan(
     if rebuild:
         _clear_rebuild_sessions(conn, scan, session)
     operations = read_inbox_operation_ids(conn) if inbox_ids is None else dict(inbox_ids)
+    batches = read_delivery_batches(conn)
     work: Mapping[str, tuple[TimelineItem, ...]] = {} if work_steps is None else work_steps
     written: list[str] = []
     gaps: list[ProjectionGap] = []
     for observed in scan.turns:
         if observed.origin == "cli" and not observed.input_keys:
             continue
-        key, gap = _persist_observed(conn, observed, operations, work, now)
+        key, gap = _persist_observed(conn, observed, operations, batches, work, now)
         if key is not None:
             written.append(key)
         if gap is not None:

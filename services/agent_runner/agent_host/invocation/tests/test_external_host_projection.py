@@ -45,6 +45,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     ProjectedTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import cli_turn_id
+from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
+    combined_input_key,
+    record_delivery_batch,
+)
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
     ensure_projection_schema,
@@ -52,6 +56,7 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     read_inbox_operation_ids,
     read_projected_turn,
     read_projected_turn_for_inbox,
+    read_projected_turn_inputs,
     read_projected_work_steps,
     read_projection_gaps,
 )
@@ -204,6 +209,61 @@ def test_claude_record_follow_and_read_api(tmp_path: Path) -> None:
     replay = read_projected_work(conn, inbox_id, reader)
     assert replay is not None and replay[0] == "hi there" and replay[1]
     assert read_projected_input_timestamp(conn, inbox_id, reader) == "2026-12-17T00:00:00Z"
+
+
+def test_follow_external_record_projects_a_combined_delivery_batch(tmp_path: Path) -> None:
+    home, workspace = tmp_path / ".claude", tmp_path / "work"
+    home.mkdir()
+    workspace.mkdir()
+    conn = _database()
+    first, first_key = _fact(conn, "batch-first", "first")
+    second, _ = _fact(conn, "batch-second", "second")
+    key = combined_input_key([first, second])
+    record_delivery_batch(conn, key, [first, second], created_at="2026-12-19T11:00:00+00:00")
+    _ = _claude_record(
+        home,
+        workspace,
+        [
+            _claude_row(
+                "user",
+                key_uuid(key),
+                None,
+                [{"type": "text", "text": "first\n\nsecond"}],
+                message_id="",
+            ),
+            _claude_row(
+                "assistant",
+                "batch-final",
+                key_uuid(key),
+                [{"type": "text", "text": "MEIVA_DISPLAY_TO_USER\nbatched answer"}],
+                message_id="msg-batch-final",
+                stop_reason="end_turn",
+            ),
+        ],
+    )
+    source = ExternalRecordSource("claude_code", home, workspace)
+    follow = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW)
+    assert len(follow.written) == 1
+    turn_key = follow.written[0]
+    first_turn = read_projected_turn_for_inbox(conn, first)
+    second_turn = read_projected_turn_for_inbox(conn, second)
+    assert first_turn is not None and second_turn is not None
+    assert first_turn.turn_key == second_turn.turn_key == turn_key
+    assert read_projected_turn_inputs(conn, turn_key) == (first, second)
+    _ = attach_projected_reply_publication(
+        conn,
+        turn_key,
+        inbox_operation_id=first_key,
+        mode="prefix",
+        created_at=_NOW,
+    )
+    reader = ExternalRecordReader(conn, {"claude_code": source})
+    assert read_projected_reply(conn, first, reader) == "batched answer"
+    assert read_projected_reply(conn, second, reader) == "batched answer"
+    rebuilt = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW, rebuild=True)
+    assert rebuilt.written == follow.written
+    assert read_projected_turn_inputs(conn, turn_key) == (first, second)
+    assert read_projection_gaps(conn, harness="claude_code", session_id=_CLAUDE_SESSION) == ()
 
 
 def test_claude_merged_inputs_share_the_answering_turn(tmp_path: Path) -> None:

@@ -37,7 +37,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
+    ProjectionGap,
     TurnObservation,
+    projection_gap,
 )
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
@@ -171,13 +173,14 @@ def build_projection_plans(
     meiva_evidence: MeivaEvidence,
     now: datetime,
     prices: PriceBook | None,
-) -> list[ProjectionPlan]:
+) -> tuple[list[ProjectionPlan], list[ProjectionGap]]:
     from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
         plan_turn_evidence,
         resolve_members,
     )
 
     plans: list[ProjectionPlan] = []
+    gaps: list[ProjectionGap] = []
     for observation in observations:
         members = resolve_members(conn, observation)
         if not members:
@@ -199,10 +202,28 @@ def build_projection_plans(
                 now=now,
                 prices=prices,
             )
+            observed = observation
+            if plan.evidence_error is not None:
+                if observation.status is ProjectedTurnStatus.COMPLETED:
+                    observed = replace(
+                        observation,
+                        status=ProjectedTurnStatus.FAILED,
+                        failure_reason=ProjectedTurnFailure.PROVIDER_FAILED,
+                        failure_detail=plan.evidence_error,
+                    )
+                gaps.append(
+                    projection_gap(
+                        observation.result.harness,
+                        observation.result.session_id,
+                        f"record:{observation.turn_key}",
+                        plan.evidence_error,
+                        now,
+                    )
+                )
             work = plan.work_steps or (outcome.work_steps if observation is observations[0] else ())
             plans.append(
                 (
-                    observation,
+                    observed,
                     profile,
                     work,
                     plan.has_reply,
@@ -212,7 +233,7 @@ def build_projection_plans(
                     member_ids[-1],
                 )
             )
-    return plans
+    return plans, gaps
 
 
 def record_stop_note(

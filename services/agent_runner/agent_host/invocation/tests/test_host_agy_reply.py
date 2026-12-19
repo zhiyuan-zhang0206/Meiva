@@ -369,7 +369,8 @@ async def test_antigravity_first_unsealed_stop_settles_interrupted(tmp_path: Pat
         assert first is not None and first.status is HostTurnStatus.FAILED
         assert first.failure_reason is HostTurnFailure.INTERRUPTED
     transcript = next(home.glob("**/transcript_full.jsonl")).read_text()
-    assert "first unsealed input" in transcript and "queued input" not in transcript
+    assert "first unsealed input" in transcript and "queued input" in transcript
+    assert transcript.count('"type": "USER_INPUT"') == 1
 
 
 async def _assert_replayed_work(

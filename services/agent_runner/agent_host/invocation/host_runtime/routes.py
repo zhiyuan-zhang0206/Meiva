@@ -41,9 +41,6 @@ from services.agent_runner.agent_host.invocation.external.host_commands import (
     HostCommands,
     wrap_scoped_commands,
 )
-from services.agent_runner.agent_host.invocation.external.host_compact import (
-    is_compact_composer_command,
-)
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
@@ -52,6 +49,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
     RosterCache,
+    is_compact_composer_command,
 )
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnNotFoundError,

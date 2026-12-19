@@ -35,10 +35,7 @@ from services.agent_runner.agent_host.invocation.external.host_commands import (
     SkillLoader,
     list_host_commands,
 )
-from services.agent_runner.agent_host.invocation.external.host_compact import (
-    compact_turn,
-    is_compact_composer_command,
-)
+from services.agent_runner.agent_host.invocation.external.host_compact import compact_turn
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_residents import HostResidents
 from services.agent_runner.agent_host.invocation.host_local import (
@@ -47,6 +44,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HarnessTurnOutcome,
     HostLocalNode,
     HostLocalWrites,
+    is_compact_composer_command,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from services.agent_runner.agent_host.invocation.host_turn_types import (

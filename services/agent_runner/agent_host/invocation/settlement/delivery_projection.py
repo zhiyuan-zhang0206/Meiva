@@ -24,6 +24,7 @@ from base.lm.pricing.archive import load_archive
 from base.log import logger
 from meiva.input_composer.reply_visibility import invalid_reply_text
 from services.agent_runner.agent_host.invocation.host_local import (
+    COMPACT_PROVIDER_TURN_ID,
     public_reply,
     public_reply_blocks,
 )
@@ -62,6 +63,7 @@ from services.agent_runner.agent_host.invocation.provider.usage_record import (
     extract_provider_turn_usage,
 )
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
+    expand_members,
     read_delivery_batches,
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
@@ -91,6 +93,7 @@ class TurnEvidencePlan:
     usage_rows: tuple[HostUsageRow, ...]
     reply_text: str | None = None
     invalid_visibility: bool = False
+    evidence_error: str | None = None
 
 
 def _default_prices() -> PriceBook:
@@ -107,25 +110,6 @@ def inbox_operations(conn: Connection) -> dict[str, int]:
             case _:
                 raise ValueError("Malformed inbox operation row")
     return result
-
-
-def expand_members(
-    observation: TurnObservation,
-    batches: Mapping[str, tuple[int, ...]],
-    operations: Mapping[str, int],
-) -> tuple[int, ...]:
-    members: list[int] = []
-    for key in observation.input_keys:
-        found = batches.get(key)
-        if found is None:
-            inbox_id = operations.get(key)
-            if inbox_id is None:
-                continue
-            found = (inbox_id,)
-        for inbox_id in found:
-            if inbox_id not in members:
-                members.append(inbox_id)
-    return tuple(members)
 
 
 def record_keys(conn: Connection, batches: Mapping[str, tuple[int, ...]]) -> tuple[str, ...]:
@@ -402,6 +386,10 @@ def plan_turn_evidence(
     now: datetime,
     prices: PriceBook | None = None,
 ) -> TurnEvidencePlan:
+    if observation.result.provider_turn_id == COMPACT_PROVIDER_TURN_ID:
+        return TurnEvidencePlan(
+            work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=(), reply_text=None
+        )
     if profile.harness == "meiva":
         return TurnEvidencePlan(
             work_steps=(), has_reply=False, reply_mode="naive", usage_rows=(), reply_text=None
@@ -432,7 +420,14 @@ def plan_turn_evidence(
             type(error).__name__,
         )
         return TurnEvidencePlan(
-            work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=(), reply_text=None
+            work_steps=(),
+            has_reply=False,
+            reply_mode="prefix",
+            usage_rows=(),
+            reply_text=None,
+            evidence_error=f"{type(error).__name__}: {error}"
+            if str(error)
+            else type(error).__name__,
         )
 
 

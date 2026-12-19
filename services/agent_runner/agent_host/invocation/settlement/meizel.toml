@@ -6,6 +6,7 @@ exports = ["cli_turns.py", "commit.py", "delivery_evidence.py", "delivery_projec
 "delivery_projection.py" = ["delivery_store.py", "projection_store.py", "usage_rows.py"]
 "delivery_evidence.py" = ["delivery_projection.py", "recovery.py"]
 "delivery_store.py" = []
+"projection_store.py" = ["delivery_store.py"]
 
 [purity]
 "__init__.py" = "strict"

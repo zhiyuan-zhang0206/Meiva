@@ -418,9 +418,10 @@ class _SteeringDriver:
             HarnessOutcomeStatus.INTERRUPTED
             if self.interrupted
             else HarnessOutcomeStatus.COMPLETED,
-            "claude_code",
+            "meiva",
             session_id="00000000-0000-4000-8000-000000000001",
             provider_turn_id="steering-turn",
+            checkpoint_id="steering-checkpoint",
             input_keys=keys,
             detail="The turn was cancelled" if self.interrupted else None,
         )

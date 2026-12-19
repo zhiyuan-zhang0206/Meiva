@@ -10,13 +10,14 @@ schema in `base.agents.inbox.sqlite_store.install_inbox_schema`.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from sqlite3 import Connection
 
 from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of, object_sequence
+from services.agent_runner.agent_host.invocation.host_turn_types import TurnObservation
 
 
 def combined_input_key(inbox_ids: Sequence[int]) -> str:
@@ -31,6 +32,25 @@ def combined_input_key(inbox_ids: Sequence[int]) -> str:
         raise ValueError("A delivery batch cannot list an inbox row twice")
     encoded = json.dumps(list(members), separators=(",", ":")).encode()
     return sha256(b"meiva.host-delivery-input.v1:" + encoded).hexdigest()
+
+
+def expand_members(
+    observation: TurnObservation,
+    batches: Mapping[str, tuple[int, ...]],
+    operations: Mapping[str, int],
+) -> tuple[int, ...]:
+    members: list[int] = []
+    for key in observation.input_keys:
+        found = batches.get(key)
+        if found is None:
+            inbox_id = operations.get(key)
+            if inbox_id is None:
+                continue
+            found = (inbox_id,)
+        for inbox_id in found:
+            if inbox_id not in members:
+                members.append(inbox_id)
+    return tuple(members)
 
 
 def record_delivery_interrupt(

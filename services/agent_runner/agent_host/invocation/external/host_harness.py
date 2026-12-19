@@ -55,11 +55,16 @@ from services.agent_runner.agent_host.invocation.host_local import (
     inbound_peer_for,
     inbound_received_at,
     inbound_source,
+    is_compact_composer_command,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnNotSubmittedError,
     HostTurnRecord,
+    ProjectionGap,
     TurnObservation,
+)
+from services.agent_runner.agent_host.invocation.provider.codex_resident import (
+    OpenCodexSession,
 )
 from services.agent_runner.agent_host.invocation.provider.context_window import (
     ContextUsageStore,
@@ -69,6 +74,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
     ProviderChatSteering,
+    open_host_codex_session,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     ProviderReplyDrafts,
@@ -81,7 +87,7 @@ from .host_agy_residents import HostAgyResidents
 from .host_agy_writer import HostAgyWriter
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
-from .host_compact import compact_turn, is_compact_composer_command, is_compact_result
+from .host_compact import compact_turn, is_compact_result
 from .host_projection import ExternalRecordSource, scan_external_record
 from .host_residents import CliTurnObserver, HostResidents
 from .host_turn_interruption import (
@@ -145,6 +151,7 @@ class HostHarnessAdapter:
         observe_cli_turn: CliTurnObserver | None = None,
         timestamps: TimestampSource | None = None,
         context_usage: ContextUsageStore | None = None,
+        open_codex: OpenCodexSession = open_host_codex_session,
     ) -> None:
         self._configs = dict(configs)
         self._writes = writes
@@ -163,6 +170,7 @@ class HostHarnessAdapter:
             record_writer=self._fence.record,
             context_usage=self._context_usage,
             isolate_writer=self._fence.isolate,
+            open_codex=open_codex,
         )
         self._cli.on_cli_turn = observe_cli_turn
         self._agy = HostAgyResidents(
@@ -236,8 +244,13 @@ class HostHarnessAdapter:
                     config.harness.value,
                     detail="Agent is not active on this host",
                 )
-        inbound = request.inbound
-        if inbound.kind == "chat" and is_compact_composer_command(inbound_content(inbound)):
+        compact = any(
+            fact.kind == "chat" and is_compact_composer_command(inbound_content(fact))
+            for fact in request.members
+        )
+        if compact:
+            if len(request.members) != 1:
+                raise HostTurnNotSubmittedError("A compact command must be delivered alone")
             return await compact_turn(self._cli, self._agy, request, config, draft=draft)
         resume, handoff_context, history = await self._prepare_resume(request, config)
         if self._register_tools is not None:
@@ -268,9 +281,32 @@ class HostHarnessAdapter:
             frozenset(prompted),
         )
         status, detail, quota = _outcome_terminal(result)
-        observations = await self._record_observations(
-            agent, config, result, tuple(dict.fromkeys(delivered))
-        )
+        try:
+            observations, record_gaps = await self._record_observations(
+                agent, config, result, tuple(dict.fromkeys(delivered))
+            )
+        except (OSError, RuntimeError, SQLiteError, ValueError) as error:
+            detail = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+            return HarnessTurnOutcome(
+                HarnessOutcomeStatus.UNKNOWN,
+                config.harness.value,
+                session_id=result.session_id,
+                provider_turn_id=result.provider_turn_id,
+                input_keys=tuple(dict.fromkeys(delivered)),
+                work_steps=tuple(work_items),
+                detail=f"Provider record evidence unavailable: {detail}",
+            )
+        if record_gaps and not observations:
+            return HarnessTurnOutcome(
+                HarnessOutcomeStatus.UNKNOWN,
+                config.harness.value,
+                session_id=result.session_id,
+                provider_turn_id=result.provider_turn_id,
+                input_keys=tuple(dict.fromkeys(delivered)),
+                work_steps=tuple(work_items),
+                detail=f"Provider record evidence unavailable: {record_gaps[0].detail}",
+                projection_gaps=record_gaps,
+            )
         return HarnessTurnOutcome(
             status,
             config.harness.value,
@@ -281,6 +317,7 @@ class HostHarnessAdapter:
             work_steps=tuple(work_items),
             detail=detail,
             quota=quota,
+            projection_gaps=record_gaps,
         )
 
     async def _record_observations(
@@ -289,32 +326,32 @@ class HostHarnessAdapter:
         config: HostHarnessConfig,
         result: HostHarnessOutcome,
         delivered: tuple[str, ...],
-    ) -> tuple[TurnObservation, ...]:
+    ) -> tuple[tuple[TurnObservation, ...], tuple[ProjectionGap, ...]]:
         session_id = result.session_id
         if session_id is None:
-            return ()
+            return (), ()
         keys = await asyncio.to_thread(self._record_keys, agent)
         source = ExternalRecordSource(
             config.harness.value,  # pyright: ignore[reportArgumentType]
             config.provider_home,
             config.workspace,
         )
-        try:
-            scan = await asyncio.to_thread(
-                scan_external_record,
-                source,
-                session_id,
-                keys,
-                now=self._clock.now(),
-                writer_alive=False,
-            )
-        except (OSError, RuntimeError, ValueError):
-            return ()
+        scan = await asyncio.to_thread(
+            scan_external_record,
+            source,
+            session_id,
+            keys,
+            now=self._clock.now(),
+            writer_alive=False,
+        )
         wanted = set(delivered)
-        return tuple(
-            observation
-            for observation in scan.turns
-            if observation.input_keys and wanted & set(observation.input_keys)
+        return (
+            tuple(
+                observation
+                for observation in scan.turns
+                if observation.input_keys and wanted & set(observation.input_keys)
+            ),
+            scan.gaps,
         )
 
     def _record_keys(self, agent: UUID) -> tuple[str, ...]:
@@ -519,7 +556,10 @@ class HostHarnessAdapter:
                 return None
             try:
                 candidate = set(prompted)
-                if is_compact_composer_command(inbound_content(entry.inbound)):
+                if any(
+                    fact.kind == "chat" and is_compact_composer_command(inbound_content(fact))
+                    for fact in entry.members
+                ):
                     steering.reject(entry.key)
                     return None
                 prompt = await self._prepare_input(

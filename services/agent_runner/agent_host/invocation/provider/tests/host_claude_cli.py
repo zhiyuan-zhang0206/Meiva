@@ -318,9 +318,14 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     key = inbound["uuid"]
     if not isinstance(key, str):
         raise TypeError("expected an input UUID")
-    _append(
-        record, dict(common, type="user", uuid=key, parentUuid=parent, message=inbound["message"])
-    )
+    if prompt == "fixture unreadable record":
+        with record.open("a", encoding="utf-8") as stream:
+            _ = stream.write("{not json\n")
+    else:
+        _append(
+            record,
+            dict(common, type="user", uuid=key, parentUuid=parent, message=inbound["message"]),
+        )
     _emit(dict(inbound, session_id=session))
     answer = _reply_to_attachment(sent) or f"reply {count + 1}: {prompt}"
     if prompt == "disconnect":
@@ -338,7 +343,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     )
     stop_parent, deferred = _fixture_steering(prompt, record, common, session, stop_parent)
     message = _assistant(f"msg-{key}", [{"type": "text", "text": answer}], "end_turn")
-    if prompt != "omit transcript stop":
+    if prompt not in {"omit transcript stop", "fixture unreadable record"}:
         _log(
             record,
             common,

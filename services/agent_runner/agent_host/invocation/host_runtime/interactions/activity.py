@@ -720,6 +720,16 @@ class HostUsageServices:
         self.activity.record(agent, record)
         self.usage_ledger.record_turn(agent, record)
 
+    def observe_delivery_turn(
+        self,
+        agent: UUID,
+        record: HostTurnRecord,
+        usage_rows: Sequence[HostUsageRow] = (),
+    ) -> None:
+        self.activity.record(agent, record)
+        if usage_rows:
+            self.usage_sync.on_rows_indexed(agent, usage_rows)
+
     def observe_user_send(self, agent: UUID, *, operation_key: str | None = None) -> None:
         alias: int | None = None
         if (birth := self.births.get(agent)) is not None:

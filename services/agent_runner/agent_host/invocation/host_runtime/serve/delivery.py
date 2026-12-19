@@ -5,7 +5,8 @@ running harness to take ALL pending messages at its next tool-call boundary as o
 ``HarnessInput``; a ``queue`` message waits. With no running turn, or after a turn ends, all
 pending messages start the next turn together in arrival order. Every delivery batch has one
 deterministic key derived from its ordered member inbox row ids, durably recorded in
-``host_delivery_batch`` so the projection maps every member row to its turn.
+``host_delivery_batch`` so the projection maps every member row to its turn. A composer
+``/compact`` row is delivered alone; an unacknowledged steer batch returns to pending.
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ from services.agent_runner.agent_host.invocation.host_local import (
     PreviousTurn,
     SenderLookup,
     client_owned_home,
+    inbound_content,
+    is_compact_composer_command,
     is_quota_warning,
     require_managed,
 )
@@ -63,8 +66,12 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnOutcomeUnknownError,
     HostTurnRecord,
     HostTurnStatus,
+    ProjectionGap,
+    TurnObservation,
+    projection_gap,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
+from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.settlement.delivery_evidence import (
     build_projection_plans,
     normalize_observations,
@@ -84,6 +91,7 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_store impor
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
+    record_projection_gap,
 )
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
     stage_delivery_reply_correction,
@@ -163,7 +171,9 @@ class DeliveryService:
         on_turn_finished: Callable[[], None] | None = None,
         agent_lock: Callable[[UUID], asyncio.Lock] | None = None,
         prices: PriceBook | None = None,
-        observe_activity: Callable[[UUID, HostTurnRecord], None] | None = None,
+        observe_turn: (
+            Callable[[UUID, HostTurnRecord, Sequence[HostUsageRow]], None] | None
+        ) = None,
     ) -> None:
         self._writes = writes
         self._clock = clock
@@ -183,7 +193,7 @@ class DeliveryService:
         self._on_turn_finished = on_turn_finished
         self._agent_lock = agent_lock
         self._prices = prices
-        self._observe_activity = observe_activity
+        self._observe_turn = observe_turn
         self._agents: dict[UUID, _AgentState] = {}
 
     @property
@@ -241,6 +251,35 @@ class DeliveryService:
         if is_quota_warning(fact):
             return False
         return fact.kind in _DELIVERABLE_KINDS
+
+    def _pending_batch(
+        self, pending: Sequence[HostInboundFact], *, steering: bool
+    ) -> tuple[HostInboundFact, ...]:
+        """The next delivery batch; a composer compact command is always its own input."""
+        for index, fact in enumerate(pending):
+            if fact.kind != "chat" or not is_compact_composer_command(inbound_content(fact)):
+                continue
+            if index == 0:
+                return () if steering else (fact,)
+            return tuple(pending[:index])
+        return tuple(pending)
+
+    @staticmethod
+    def _restore_pending(state: _AgentState, batches: Sequence[HarnessTurn]) -> None:
+        returned = [fact for batch in batches for fact in batch.members]
+        if not returned:
+            return
+        merged = [*returned, *state.pending]
+        merged.sort(key=lambda fact: fact.receipt.inbox_id)
+        state.pending = merged
+
+    def _take_start(self, state: _AgentState) -> tuple[tuple[HostInboundFact, ...], bool] | None:
+        if self._block_new_claims is not None and self._block_new_claims():
+            return None
+        if state.handoff is not None and state.handoff_wake:
+            return (state.handoff,), True
+        facts = self._pending_batch(state.pending, steering=False)
+        return None if not facts else (facts, False)
 
     def _drain(self, agent: UUID, state: _AgentState) -> bool:
         """Read new deliverable inbox rows into the pending queue; True when a steer arrived."""
@@ -365,12 +404,14 @@ class DeliveryService:
         root_kind = active.turn.members[0].kind
         if root_kind in (HARNESS_HANDOFF_KIND, QUOTA_RETRY_KIND):
             return None
-        facts = tuple(state.pending)
+        facts = self._pending_batch(state.pending, steering=True)
+        if not facts:
+            return None
         key = combined_input_key([fact.receipt.inbox_id for fact in facts])
         if not self._record_batch(agent, key, facts, write=True):
             return None
         state.flush_requested = False
-        state.pending.clear()
+        state.pending = state.pending[len(facts) :]
         turn = self._make_turn(agent, facts, key, steering=None)
         active.in_flight[key] = turn
         return turn
@@ -387,7 +428,7 @@ class DeliveryService:
         batch = active.in_flight.pop(key, None)
         if batch is None:
             return
-        state.pending = [*batch.members, *state.pending]
+        self._restore_pending(state, (batch,))
 
     async def _quiesce(self, agent: UUID) -> None:
         if self._quiesce_agent is not None:
@@ -397,25 +438,23 @@ class DeliveryService:
     async def _start_active(self, agent: UUID, state: _AgentState) -> _Active | None:
         if not state.pending and not (state.handoff_wake and state.handoff is not None):
             return None
-        if self._block_new_claims is not None and self._block_new_claims():
+        batch = self._take_start(state)
+        if batch is None:
             return None
-        if state.handoff is not None and state.handoff_wake:
-            facts = (state.handoff,)
-            state.handoff = None
-            state.handoff_wake = False
-        else:
-            facts = tuple(state.pending)
-            state.pending.clear()
+        facts, from_handoff = batch
         key = combined_input_key([fact.receipt.inbox_id for fact in facts])
         if not self._record_batch(agent, key, facts, write=True):
-            state.pending = [*facts, *state.pending]
             return None
-        handoff_id = None
-        if state.handoff is not None:
-            handoff_id = state.handoff.receipt.inbox_id
-        elif self._active_handoff is not None:
-            handoff_id = self._active_handoff(agent)[0]
-        handoff_fact = state.handoff
+        if from_handoff:
+            handoff_id, handoff_fact = facts[0].receipt.inbox_id, facts[0]
+        else:
+            state.pending = state.pending[len(facts) :]
+            handoff_fact = state.handoff
+            handoff_id = (
+                handoff_fact.receipt.inbox_id
+                if handoff_fact is not None
+                else (None if self._active_handoff is None else self._active_handoff(agent)[0])
+            )
         state.handoff = None
         state.handoff_wake = False
         state.flush_requested = False
@@ -496,11 +535,16 @@ class DeliveryService:
             status,
         )
 
-    async def _record_turn_activity(self, agent: UUID, record: HostTurnRecord) -> None:
-        if self._observe_activity is None:
+    async def _record_turn_activity(
+        self,
+        agent: UUID,
+        record: HostTurnRecord,
+        usage_rows: Sequence[HostUsageRow] = (),
+    ) -> None:
+        if self._observe_turn is None:
             return
         try:
-            await asyncio.to_thread(self._observe_activity, agent, record)
+            await asyncio.to_thread(self._observe_turn, agent, record, usage_rows)
         except Exception:
             logger.opt(exception=True).warning(
                 "Could not record delivery activity for agent {}", agent
@@ -533,9 +577,13 @@ class DeliveryService:
             agent, self._activity_record(active, HostTurnStatus.RUNNING)
         )
         outcome = await self._drive_turn(agent, active)
+        self._reconcile_steering(active, outcome)
         active.last_outcome = outcome
+        usage_rows: tuple[HostUsageRow, ...] = ()
         try:
-            await asyncio.to_thread(self._record_outcome, agent, active, outcome)
+            recorded = await asyncio.to_thread(self._record_outcome, agent, active, outcome)
+            if recorded is not None:
+                usage_rows = recorded
         except Exception:
             logger.opt(exception=True).warning(
                 "Could not record the delivery outcome for agent {}", agent
@@ -546,13 +594,34 @@ class DeliveryService:
                 if outcome.status is HarnessOutcomeStatus.COMPLETED
                 else HostTurnStatus.FAILED
             )
-            await self._record_turn_activity(agent, self._activity_record(active, status))
+            await self._record_turn_activity(
+                agent, self._activity_record(active, status), usage_rows
+            )
             if state.active is active:
+                if active.in_flight:
+                    self._restore_pending(state, tuple(active.in_flight.values()))
+                    active.in_flight.clear()
                 state.active = None
             if self._on_turn_finished is not None:
                 self._on_turn_finished()
             self.notify_timeline(agent)
             self._writes.waker.wake(agent)
+
+    @staticmethod
+    def _reconcile_steering(active: _Active, outcome: HarnessTurnOutcome) -> None:
+        observed = {
+            key
+            for observation in outcome.observations
+            if isinstance(observation, TurnObservation)
+            for key in observation.input_keys
+        }
+        for key in tuple(active.in_flight):
+            if key not in observed:
+                continue
+            batch = active.in_flight.pop(key)
+            active.batches.append(batch)
+            if key not in active.accepted_keys:
+                active.accepted_keys.append(key)
 
     def _harness_of(self, active: _Active) -> RecordHarness | Literal["meiva"]:
         # A fallback identity when the driver failed before returning one.
@@ -570,8 +639,26 @@ class DeliveryService:
             case _:
                 return "claude_code"
 
-    def _record_outcome(self, agent: UUID, active: _Active, outcome: HarnessTurnOutcome) -> None:
+    def _record_outcome(
+        self, agent: UUID, active: _Active, outcome: HarnessTurnOutcome
+    ) -> tuple[HostUsageRow, ...] | None:
         now = self._clock.now()
+        try:
+            return self._write_outcome(agent, active, outcome, now)
+        except Exception as error:
+            logger.opt(exception=True).warning(
+                "Could not record the delivery outcome for agent {}", agent
+            )
+            self._record_failure_gap(agent, active, outcome, error, now)
+            return None
+
+    def _write_outcome(
+        self,
+        agent: UUID,
+        active: _Active,
+        outcome: HarnessTurnOutcome,
+        now: datetime,
+    ) -> tuple[HostUsageRow, ...] | None:
         observations = normalize_observations(
             outcome,
             turn_key=active.turn.key,
@@ -580,7 +667,7 @@ class DeliveryService:
             now=now,
         )
         with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
-            plans = build_projection_plans(
+            plans, gaps = build_projection_plans(
                 conn,
                 agent,
                 observations,
@@ -590,9 +677,16 @@ class DeliveryService:
                 now=now,
                 prices=self._prices,
             )
+        validated_gaps: list[ProjectionGap] = []
+        for gap in outcome.projection_gaps:
+            if not isinstance(gap, ProjectionGap):
+                raise TypeError("A driver projection gap must be a ProjectionGap")
+            validated_gaps.append(gap)
+        gaps = [*validated_gaps, *gaps]
+        usage_rows: list[HostUsageRow] = []
         with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
             if not authority.writable:
-                return
+                return None
             require_managed(conn)
             for (
                 observation,
@@ -605,6 +699,7 @@ class DeliveryService:
                 last_inbox_id,
             ) in plans:
                 enriched = with_times(observation, active.started_at, now)
+                usage_rows.extend(usage)
                 _ = write_projection(
                     conn,
                     enriched,
@@ -615,31 +710,78 @@ class DeliveryService:
                     reply_mode=reply_mode,  # pyright: ignore[reportArgumentType]
                     usage_rows=usage,  # pyright: ignore[reportArgumentType]
                 )
-                if invalid_visibility and last_inbox_id is not None:
-                    inbound = read_inbound_fact(conn, agent, last_inbox_id)
-                    if inbound is not None:
-                        stage_delivery_reply_correction(conn, self._writes, agent, inbound)
-            if (
-                outcome.quota is not None
-                and outcome.quota.replayable
-                and (self._quota_retry is not None and self._quota_retry(agent))
-            ):
-                for batch in active.batches:
-                    stage_quota_retry(conn, agent, batch.members)
-            if active.shutdown or outcome.status in (
-                HarnessOutcomeStatus.INTERRUPTED,
-                HarnessOutcomeStatus.FAILED,
-                HarnessOutcomeStatus.UNKNOWN,
-            ):
-                record_stop_note(
-                    conn,
-                    agent,
-                    active.turn.inbound,
-                    shutdown=active.shutdown,
-                    outcome_status=outcome.status,
-                    lost=self._driver.stopped_work(agent),
+                self._stage_reply_correction(
+                    conn, agent, invalid_visibility=invalid_visibility, last_inbox_id=last_inbox_id
                 )
+            for gap in gaps:
+                record_projection_gap(conn, gap)
+            self._stage_settlement(conn, agent, active, outcome)
             self._writes.waker.wake(agent)
+        return tuple(usage_rows)
+
+    def _stage_reply_correction(
+        self,
+        conn: Connection,
+        agent: UUID,
+        *,
+        invalid_visibility: bool,
+        last_inbox_id: int | None,
+    ) -> None:
+        if not invalid_visibility or last_inbox_id is None:
+            return
+        inbound = read_inbound_fact(conn, agent, last_inbox_id)
+        if inbound is not None:
+            stage_delivery_reply_correction(conn, self._writes, agent, inbound)
+
+    def _stage_settlement(
+        self, conn: Connection, agent: UUID, active: _Active, outcome: HarnessTurnOutcome
+    ) -> None:
+        if (
+            outcome.quota is not None
+            and outcome.quota.replayable
+            and (self._quota_retry is not None and self._quota_retry(agent))
+        ):
+            for batch in active.batches:
+                stage_quota_retry(conn, agent, batch.members)
+        if active.shutdown or outcome.status in (
+            HarnessOutcomeStatus.INTERRUPTED,
+            HarnessOutcomeStatus.FAILED,
+            HarnessOutcomeStatus.UNKNOWN,
+        ):
+            record_stop_note(
+                conn,
+                agent,
+                active.turn.inbound,
+                shutdown=active.shutdown,
+                outcome_status=outcome.status,
+                lost=self._driver.stopped_work(agent),
+            )
+
+    def _record_failure_gap(
+        self,
+        agent: UUID,
+        active: _Active,
+        outcome: HarnessTurnOutcome,
+        error: Exception,
+        now: datetime,
+    ) -> None:
+        detail = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+        gap = projection_gap(
+            outcome.harness,
+            outcome.session_id,
+            f"delivery:{active.turn.key}",
+            detail,
+            now,
+        )
+        try:
+            with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+                if not authority.writable:
+                    return
+                record_projection_gap(conn, gap)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Could not record the delivery projection gap for agent {}", agent
+            )
 
     async def _start_idle(self, agent: UUID, state: _AgentState) -> bool:
         lock = None if self._agent_lock is None else self._agent_lock(agent)

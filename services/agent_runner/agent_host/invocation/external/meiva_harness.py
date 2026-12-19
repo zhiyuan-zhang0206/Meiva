@@ -8,7 +8,7 @@ its record read-only.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -125,6 +125,7 @@ class MeivaHarnessDriver:
         sdk: HarnessProcessSDK | None = None,
         fence: WriterFence | None = None,
         context_meter: ContextUsageStore | None = None,
+        before_offer: Callable[[HarnessTurn], Awaitable[None]] | None = None,
     ) -> None:
         self._configs = configs
         self._writes = writes
@@ -138,6 +139,7 @@ class MeivaHarnessDriver:
         self._sdk = sdk
         self._fence = WriterFence(writes) if fence is None else fence
         self._context_meter = context_meter
+        self._before_offer = before_offer
         self._running: dict[UUID, _Running] = {}
 
     def configured(self, agent: UUID) -> bool:
@@ -236,7 +238,7 @@ class MeivaHarnessDriver:
             return None
 
     def read_turn_messages(
-        self, agent: UUID, result: ProjectedTurnResult, inbox_id: int = 1
+        self, agent: UUID, result: ProjectedTurnResult, inbox_id: int
     ) -> list[BaseMessage]:
         if result.harness != "meiva" or result.checkpoint_id is None:
             return []
@@ -382,7 +384,13 @@ class MeivaHarnessDriver:
                 await self._write_frame(running, root)
                 result = await self._driven(running, config, request, root)
                 if self._context_meter is not None:
-                    reading = await asyncio.to_thread(self._context_reading, agent, config, result)
+                    reading = await asyncio.to_thread(
+                        self._context_reading,
+                        agent,
+                        config,
+                        result,
+                        request.inbound.receipt.inbox_id,
+                    )
                     if reading is not None:
                         self._context_meter.record(agent, reading)
                 return result
@@ -421,7 +429,11 @@ class MeivaHarnessDriver:
             raise
 
     def _context_reading(
-        self, agent: UUID, config: MeivaHarnessConfig, result: HarnessTurnOutcome
+        self,
+        agent: UUID,
+        config: MeivaHarnessConfig,
+        result: HarnessTurnOutcome,
+        inbox_id: int,
     ) -> ContextUsage | None:
         for observation in reversed(result.observations):
             if not isinstance(observation, TurnObservation):
@@ -429,7 +441,7 @@ class MeivaHarnessDriver:
             projected = observation.result
             if projected.checkpoint_id is None:
                 continue
-            used = latest_input_tokens(self.read_turn_messages(agent, projected))
+            used = latest_input_tokens(self.read_turn_messages(agent, projected, inbox_id))
             if used is not None:
                 return ContextUsage(used_tokens=used, window_tokens=config.context_window)
         return None
@@ -492,6 +504,10 @@ class MeivaHarnessDriver:
             created_at = inbound_received_at(conn, receipt.inbox_id)
         source = inbound_source(first)
         peer = inbound_peer_for(source, request.sender_lookup, first)
+        timestamps = config.settings.get("message_timestamps")
+        if not isinstance(timestamps, bool):
+            raise TypeError("Meiva harness message_timestamps setting must be a boolean")
+        policy = TimestampPolicy.from_clock(self._clock, timestamps_enabled=timestamps)
         parts: list[str] = []
         for index, fact in enumerate(request.members):
             member_source = inbound_source(fact)
@@ -508,7 +524,7 @@ class MeivaHarnessDriver:
                 rendered = wrap_inbound(
                     body,
                     member_source,
-                    inputs=TimestampPolicy.off(),
+                    inputs=policy,
                     created_at=member_created,
                     peer=member_peer,
                 )
@@ -559,6 +575,8 @@ class MeivaHarnessDriver:
                     if entry is None:
                         break
                     key = entry.key
+                    if self._before_offer is not None:
+                        await self._before_offer(entry)
                     frame = self._input_frame(config, entry, opening_notes=())
                     if not await self._offer(running, frame, steering, key):
                         break
