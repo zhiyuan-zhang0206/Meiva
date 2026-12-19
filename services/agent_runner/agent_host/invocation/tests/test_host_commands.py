@@ -18,6 +18,7 @@ from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.packages.skills.tree import Skill
 from services.agent_runner.agent_host.invocation.external.host_commands import (
+    HostCommands,
     SkillLoader,
     list_host_commands,
 )
@@ -90,6 +91,32 @@ def test_list_host_commands_filters_compact(tmp_path: Path) -> None:
     external_names = {item.name for item in external_items}
     assert "compact" not in external_names
     assert {"recap", "custom", "demo-skill"} <= external_names
+
+
+@pytest.mark.parametrize(
+    ("harness", "has_compact"),
+    [
+        (Harness.MEIVA, True),
+        (Harness.CLAUDE_CODE, False),
+        (Harness.CODEX, False),
+        (Harness.ANTIGRAVITY, False),
+        (None, False),
+    ],
+)
+def test_agent_commands_follow_the_harness_compact_capability(
+    tmp_path: Path, harness: Harness | None, has_compact: bool
+) -> None:
+    skill = _fake_skill(tmp_path / "skills" / "demo-skill")
+    loader = _skill_loader([skill])
+    (tmp_path / "commands").mkdir(parents=True, exist_ok=True)
+    _ = (tmp_path / "commands" / "custom.md").write_text(
+        "---\ndescription: Custom cmd\n---\nBody.\n",
+        encoding="utf-8",
+    )
+    commands = HostCommands(home=tmp_path, environ={}, load_skills=loader)
+
+    names = {item.name for item in commands.for_agent(harness=harness)}
+    assert ("compact" in names) is has_compact
 
 
 async def test_external_harness_prepare_input_expands_commands_and_skills(

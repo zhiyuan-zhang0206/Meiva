@@ -16,6 +16,7 @@ from base.agents.birth.harness_cli_login import (
     verified_credential_revision,
 )
 from base.agents.birth.harness_credentials import (
+    ANTIGRAVITY_SESSION_FILE,
     credential_revision,
     launch_environ,
     subscription_credentials,
@@ -101,6 +102,84 @@ def _verified(home: Path, cli: _Cli, previous: str | None, token: str | None = N
         now=_NOW,
         runner=cli,
     )
+
+
+class _ReachedLoginError(Exception):
+    pass
+
+
+def _seed_external_credentials(home: Path) -> None:
+    _write_credentials(home, "a" * 32, "r" * 32)
+    codex = home / ".codex"
+    codex.mkdir(exist_ok=True)
+    _ = (codex / "auth.json").write_text(
+        json.dumps({"tokens": {"access_token": "c" * 32, "refresh_token": "r" * 32}}),
+        encoding="utf-8",
+    )
+    agy = home / ANTIGRAVITY_SESSION_FILE
+    agy.parent.mkdir(parents=True, exist_ok=True)
+    _ = agy.write_text(
+        json.dumps({"token": {"access_token": "g" * 32, "refresh_token": "r" * 32}}),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_credential_revision_is_none_only_for_the_built_in_harness(
+    harness: Harness, tmp_path: Path
+) -> None:
+    revision = credential_revision(
+        harness, home=tmp_path, environ={}, cli_login=("fixture-cli-identity",)
+    )
+
+    assert (revision is None) is (harness is Harness.MEIVA)
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_verified_credential_revision_stops_before_login_only_for_built_in(
+    harness: Harness, home: Path
+) -> None:
+    _seed_external_credentials(home)
+    for name in ("claude", "codex", "agy"):
+        binary = home / ".local" / "bin" / name
+        if not binary.exists():
+            _ = binary.write_text("#!/bin/sh\n", encoding="utf-8")
+            binary.chmod(0o755)
+
+    def runner(
+        argv: list[str],
+        *,
+        capture_output: bool,
+        text: bool,
+        timeout: float,
+        env: Mapping[str, str],
+    ) -> subprocess.CompletedProcess[str]:
+        del argv, capture_output, text, timeout, env
+        raise _ReachedLoginError
+
+    environ = _environ(home, _TOKEN)
+    if harness is Harness.MEIVA:
+        assert (
+            verified_credential_revision(
+                harness,
+                home=home,
+                environ=environ,
+                previous=None,
+                now=_NOW,
+                runner=runner,
+            )
+            is None
+        )
+    else:
+        with pytest.raises(_ReachedLoginError):
+            _ = verified_credential_revision(
+                harness,
+                home=home,
+                environ=environ,
+                previous=None,
+                now=_NOW,
+                runner=runner,
+            )
 
 
 def test_a_keychain_login_has_a_revision_without_any_credentials_file(home: Path) -> None:

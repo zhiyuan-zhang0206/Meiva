@@ -28,10 +28,12 @@ from base.api_contracts.agent_contract import (
     AgentNotFound,
     ForkHarnessMismatch,
     Harness,
+    HarnessAdapterKind,
     HarnessNotLaunchable,
     HarnessStatus,
     ProbedHarnessModel,
     coerce_harness,
+    harness_adapter_facts,
     harness_capabilities,
     parse_spawner_agent_id,
 )
@@ -95,7 +97,7 @@ def _refuse_unforkable_source(
             f"config_overlay={{'harness': {source.value!r}}} instead."
         )
     if (
-        source is not Harness.MEIVA
+        harness_adapter_facts(source).kind is HarnessAdapterKind.EXTERNAL_CLI
         and target_machine is not None
         and source_machine != target_machine
     ):
@@ -327,6 +329,11 @@ def _antigravity_login(home: Path) -> LoginEvidence:
 # a `match` rather than a table because only some of them decide an expiry, and those need the
 # caller's instant: a table would force every entry to accept one it does not use.
 _LOGIN_CHECKED = frozenset({Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY})
+_EXTERNAL_HARNESSES = tuple(
+    harness
+    for harness in Harness
+    if harness_adapter_facts(harness).kind is HarnessAdapterKind.EXTERNAL_CLI
+)
 
 
 def _stored_login(
@@ -343,7 +350,7 @@ def _stored_login(
             raise AssertionError("the built-in runtime has no stored credential to read")
 
 
-_UNPROBED = set(Harness) - {Harness.MEIVA} - set(HARNESS_BINARIES) - _LOGIN_CHECKED
+_UNPROBED = set(_EXTERNAL_HARNESSES) - set(HARNESS_BINARIES) - _LOGIN_CHECKED
 if _UNPROBED:
     raise RuntimeError(
         "harnesses missing a binary or login probe entry: "
@@ -554,7 +561,7 @@ def probe_local_harnesses(
     resolved_home = _resolved_probe_home(home, environ)
     resolved_path_env = environ.get("PATH") if path_env is None else path_env
     resolved_bin_dirs = HARNESS_BIN_DIRS if bin_dirs is None else bin_dirs
-    external = [harness for harness in Harness if harness is not Harness.MEIVA]
+    external = list(_EXTERNAL_HARNESSES)
     with ThreadPoolExecutor(max_workers=len(external)) as pool:
         futures = {
             harness: pool.submit(
@@ -573,7 +580,7 @@ def probe_local_harnesses(
         probed_external = {harness: future.result() for harness, future in futures.items()}
     return [
         HarnessProbe(harness, "available", "built-in runtime; needs no external CLI or login")
-        if harness is Harness.MEIVA
+        if harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN
         else probed_external[harness]
         for harness in Harness
     ]

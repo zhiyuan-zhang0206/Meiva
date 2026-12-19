@@ -40,5 +40,13 @@ export const NOTE_TAGS = [
   "harness_switch",
 ] as const;
 
+// meiva:link base/api_contracts/agent_contract.py
+export const HARNESSES = [
+  "meiva",
+  "claude_code",
+  "codex",
+  "antigravity",
+] as const;
+
 // meiva:link base/agents/inbox/attention/model.py
 export const ATTENTION_HEARTBEAT_MS = 300000;

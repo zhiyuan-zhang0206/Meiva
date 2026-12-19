@@ -12,18 +12,10 @@ from dataclasses import dataclass
 
 from base.agents.context.identity import AgentIdentity
 from base.api_contracts.agent_contract import (
-    HARNESS_CAPABILITIES,
-    Harness,
+    DEFAULT_HARNESS,
+    UNKNOWN_HARNESS_CAPABILITIES,
     HarnessCapabilities,
     harness_capabilities,
-)
-
-_UNKNOWN_EXTERNAL_CAPABILITIES = HarnessCapabilities(
-    can_fork=False,
-    can_compact=False,
-    can_attach=False,
-    can_restart_while_running=False,
-    has_context_meter=False,
 )
 
 
@@ -32,7 +24,7 @@ class CallerFacts:
     agent_id: int | None
     actor: str | None
     owns_loop: bool
-    harness: str = "meiva"
+    harness: str = DEFAULT_HARNESS.value
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +40,9 @@ class ActorDecision:
     recheck_load_failure: bool = False
 
 
-def caller_facts(identity: AgentIdentity | None, *, harness: str = "meiva") -> CallerFacts | None:
+def caller_facts(
+    identity: AgentIdentity | None, *, harness: str = DEFAULT_HARNESS.value
+) -> CallerFacts | None:
     if identity is None:
         return None
     return CallerFacts(
@@ -92,11 +86,11 @@ def actor_after_external(facts: ActorFacts, external_source: str | None) -> Acto
 
 def _caller_capabilities(harness: str) -> HarnessCapabilities:
     if not harness:
-        return HARNESS_CAPABILITIES[Harness.MEIVA]
+        return harness_capabilities(DEFAULT_HARNESS)
     try:
         return harness_capabilities(harness)
     except ValueError:
-        return _UNKNOWN_EXTERNAL_CAPABILITIES
+        return UNKNOWN_HARNESS_CAPABILITIES
 
 
 def native_harness_refusal(harness: str, action: str) -> str | None:

@@ -5,12 +5,16 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from base.agents.birth.harness import HarnessProbe
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import HarnessAdapterKind, harness_adapter_facts
 
 
 def cmd_harness_status(rows: Sequence[HarnessProbe]) -> int:
     for row in rows:
-        location = "built in" if row.harness is Harness.MEIVA else row.binary or "-"
+        location = (
+            "built in"
+            if harness_adapter_facts(row.harness).kind is HarnessAdapterKind.BUILT_IN
+            else row.binary or "-"
+        )
         path_note = " (off PATH)" if row.binary and not row.on_path else ""
         print(f"{row.harness.value}  [{row.status}]  {location}{path_note}  {row.reason}")
         for model in row.models:

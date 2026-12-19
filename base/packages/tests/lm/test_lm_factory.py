@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 
+from base.api_contracts.agent_contract import Harness
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import (
@@ -121,6 +122,52 @@ def test_removed_model_fails_spawn_validation(model: str, *, model_catalog: Mode
 def test_unknown_model_still_fails(model_catalog: ModelCatalog) -> None:
     with pytest.raises(ValueError, match="unknown model"):
         validate_model_config(model="no-such-model-xyz", config={}, catalog=model_catalog)
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_validate_model_config_accepts_an_unregistered_model_only_for_external_harnesses(
+    harness: Harness, model_catalog: ModelCatalog
+) -> None:
+    model = "external-unregistered-model"
+
+    if harness is Harness.MEIVA:
+        with pytest.raises(ValueError, match="unknown model"):
+            _ = validate_model_config(
+                model=model, config={}, catalog=model_catalog, harness=harness
+            )
+    else:
+        assert (
+            validate_model_config(model=model, config={}, catalog=model_catalog, harness=harness)
+            == model
+        )
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_validate_model_launch_requires_a_provider_key_only_for_the_built_in_harness(
+    harness: Harness, model_catalog: ModelCatalog
+) -> None:
+    if harness is Harness.MEIVA:
+        with pytest.raises(ValueError, match="DEEPSEEK_API_KEY"):
+            _ = validate_model_launch(
+                model="deepseek-flash",
+                config={},
+                catalog=model_catalog,
+                keys=ProviderKeys({}),
+                llm_override="",
+                harness=harness,
+            )
+    else:
+        assert (
+            validate_model_launch(
+                model="deepseek-flash",
+                config={},
+                catalog=model_catalog,
+                keys=ProviderKeys({}),
+                llm_override="",
+                harness=harness,
+            )
+            == "deepseek-flash"
+        )
 
 
 class TestModelSupportsVision:

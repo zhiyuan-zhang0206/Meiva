@@ -1,7 +1,8 @@
 # meiva:note
 # Generates ui/web/src/lib/contracts/constants-generated.ts from the backend owners of facts the
-# frontend also needs: the NoteTag value set (base/agents/messages/kwargs.py) and
-# the attention heartbeat the console keeps while the user looks at an agent (base/agents/inbox/attention/model.py).
+# frontend also needs: the NoteTag value set (base/agents/messages/kwargs.py), the harness value
+# set (base/api_contracts/agent_contract.py) and the attention heartbeat the console keeps while
+# the user looks at an agent (base/agents/inbox/attention/model.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
 # changing a source, or let pre-commit's `constants-codegen-fresh` hook fail on drift.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
@@ -24,6 +25,7 @@ if __name__ == "__main__":
 
 from base.agents.inbox.attention.model import HEARTBEAT_SECONDS
 from base.agents.messages.kwargs import NoteTag
+from base.api_contracts.agent_contract import Harness
 
 _OUT = Path("ui/web/src/lib/contracts/constants-generated.ts")
 
@@ -33,6 +35,11 @@ _HEADER = """// meiva:note
 // meiva:link base/agents/messages/kwargs.py
 export const NOTE_TAGS = [
 {note_tags}
+] as const;
+
+// meiva:link base/api_contracts/agent_contract.py
+export const HARNESSES = [
+{harnesses}
 ] as const;
 
 // meiva:link base/agents/inbox/attention/model.py
@@ -45,6 +52,7 @@ def main(out_dir: str | None = None) -> None:
     out.write_text(
         _HEADER.format(
             note_tags="\n".join(f"  {json.dumps(tag.value)}," for tag in NoteTag),
+            harnesses="\n".join(f"  {json.dumps(harness.value)}," for harness in Harness),
             attention_heartbeat_ms=HEARTBEAT_SECONDS * 1000,
         )
     )
