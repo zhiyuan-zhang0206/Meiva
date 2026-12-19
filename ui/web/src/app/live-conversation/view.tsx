@@ -11,7 +11,7 @@ import { useWallNow } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
 import { currentLiveTurn, currentTimelineItems, hostFiles, latestEntrySuggestions, liveEntries, livePendingMessages } from "./timeline";
-import { compareTimelineKeys, isInboxTurn } from "./timeline-keys";
+import { isInboxTurn, timelineSeq } from "./timeline-keys";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
@@ -37,24 +37,14 @@ const SEND_ISSUE_MESSAGES: Record<NonNullable<SendIssue>, string> = {
 const MAX_HEAD_CONTINUATION_PAGES = 8;
 const INITIAL_TIMELINE_CURSOR: string | null = null;
 
-function managedCursorBound(cursor: string): number | null {
-  if (!cursor.startsWith("seq1:")) return null;
-  const [, anchor = "", rank = ""] = cursor.split(":");
-  if (!/^(0|[1-9][0-9]*)$/.test(anchor) || (rank !== "0" && rank !== "1")) return null;
-  const value = Number(anchor);
-  if (!Number.isSafeInteger(value)) return null;
-  return rank === "0" ? value : value + 1;
-}
-
 function needsOlderHeadPage(entries: readonly LiveTurn[], nextCursor: string | null): boolean {
   if (nextCursor === null || nextCursor.startsWith("attached:")) return false;
   const inboxEntries = entries.filter(isInboxTurn);
   if (inboxEntries.length === 0) return true;
   if (inboxEntries.every(({ status }) => status === "received")) return true;
   const loadedIds = new Set(inboxEntries.map((entry) => entry.inbox_id));
-  const bound = managedCursorBound(nextCursor);
-  if (bound !== null && inboxEntries.some(({ foreground_inbox_id: root }) =>
-    root != null && root < bound && !loadedIds.has(root)
+  if (inboxEntries.some(({ foreground_inbox_id: root }) =>
+    root != null && !loadedIds.has(root)
   )) {
     return true;
   }
@@ -212,11 +202,12 @@ export function useLiveConversation(
           )], next_cursor: previous.next_cursor }, ...older],
         };
       }
-      const tail = head.entries.at(-1)?.timeline_key;
-      const bridge = older.length > 0 && tail !== undefined
+      const tail = head.entries.at(-1);
+      const tailSeq = tail === undefined ? null : timelineSeq(tail);
+      const bridge = older.length > 0 && tailSeq !== null
         ? previous.entries.filter((entry) => {
-            const order = compareTimelineKeys(entry.timeline_key, tail);
-            return order !== null && order < 0;
+            const seq = timelineSeq(entry);
+            return seq !== null && seq < tailSeq;
           })
         : [];
       const first = {
@@ -376,7 +367,7 @@ export function useLiveConversation(
     canSend, canStop,
     available,
     observedPublication: scopedData?.pages[0]?.entries.reduce<string | null>((latest, turn) => {
-      const published = turn.publication_id_decimal;
+      const published = turn.entry_kind === "cli_turn" ? turn.timeline_seq : turn.publication_seq;
       return turn.reply !== null && published && (latest === null || BigInt(published) > BigInt(latest))
         ? published : latest;
     }, null) ?? null,

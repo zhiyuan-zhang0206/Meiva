@@ -244,7 +244,7 @@ def read_verified_import(
                 euid=euid,
             )
         references = _references(conn, receipt_path, receipt, digest, reference_digest, euid=euid)
-        seen = read_state(conn).seen_id
+        seen = read_state(conn).seen_seq
         return [
             _present_row(conn, row, seen=seen, alias=receipt.alias, references=references)
             for row in _read_rows(conn, after_id=after_id, limit=limit)
@@ -436,9 +436,10 @@ def _read_rows(conn: Connection, *, after_id: int, limit: int) -> Sequence[objec
         conn.execute(
             """
         SELECT p.id, p.created_at, p.source_key, p.content, p.runtime_source_key, p.mode,
-               f.source_sha256, f.source_json
+               f.source_sha256, f.source_json, r.seq
         FROM agent_publications AS p
         JOIN legacy_offline_facts AS f ON f.source_key = json_array(p.id)
+        JOIN agent_timeline_row AS r ON r.publication_id = p.id
         WHERE f.source_table = 'agent_publications' AND p.id > ?
         ORDER BY p.id LIMIT ?
         """,
@@ -460,6 +461,7 @@ def _present_row(
             str() as mode,
             str() as digest,
             str() as source,
+            int() as publication_seq,
         ):
             publication = _verified_publication(
                 publication_id, created, key, content, runtime_key, source, digest, alias
@@ -477,7 +479,7 @@ def _present_row(
                 "created_at": created,
                 "content": text,
                 "reply_unavailable": text is None,
-                "seen": publication_id <= seen,
+                "seen": publication_seq <= seen,
             }
         case _:
             raise ValueError("migration publication evidence is malformed")

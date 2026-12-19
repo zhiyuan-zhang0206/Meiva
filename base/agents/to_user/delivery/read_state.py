@@ -9,13 +9,13 @@ from base.host.boundary.untyped import object_of
 
 @dataclass(frozen=True, slots=True)
 class PublicationReadState:
-    seen_id: int
+    seen_seq: int
     manual_unread_revision: int | None
 
 
 @dataclass(frozen=True, slots=True)
 class AdvanceSeen:
-    up_to_id: int
+    up_to_seq: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +29,7 @@ class ClearManualUnread:
 
 
 type ReadStateCommand = AdvanceSeen | MarkManualUnread | ClearManualUnread
-type LatestDeliveryId = Callable[[sqlite3.Connection], int]
+type LatestDeliverySeq = Callable[[sqlite3.Connection], int]
 
 
 class ReadStateOperationConflictError(ValueError):
@@ -41,7 +41,7 @@ def initialize_read_state(conn: sqlite3.Connection) -> None:
         """
         CREATE TABLE IF NOT EXISTS publication_read_state (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-            seen_id INTEGER NOT NULL CHECK (seen_id >= 0),
+            seen_seq INTEGER NOT NULL CHECK (seen_seq >= 0),
             manual_generation INTEGER NOT NULL DEFAULT 0 CHECK (manual_generation >= 0),
             manual_unread INTEGER NOT NULL DEFAULT 0 CHECK (
                 manual_unread = 0 OR (manual_unread = 1 AND manual_generation > 0)
@@ -55,7 +55,7 @@ def initialize_read_state(conn: sqlite3.Connection) -> None:
             principal TEXT NOT NULL,
             operation_key TEXT NOT NULL,
             command TEXT NOT NULL,
-            seen_id INTEGER NOT NULL,
+            seen_seq INTEGER NOT NULL,
             manual_unread_revision INTEGER,
             PRIMARY KEY (principal, operation_key)
         ) STRICT
@@ -64,24 +64,24 @@ def initialize_read_state(conn: sqlite3.Connection) -> None:
 
 
 def import_seen_position(
-    conn: sqlite3.Connection, *, seen_id: int, latest_delivery_id: LatestDeliveryId
+    conn: sqlite3.Connection, *, seen_seq: int, latest_delivery_seq: LatestDeliverySeq
 ) -> None:
     if not conn.in_transaction:
         raise RuntimeError("read state import requires the staging transaction")
-    if not 0 <= seen_id <= latest_delivery_id(conn):
+    if not 0 <= seen_seq <= latest_delivery_seq(conn):
         raise ValueError("imported seen position must be within the agent's newest delivery")
 
     initialize_read_state(conn)
     if conn.execute("SELECT 1 FROM publication_read_receipts LIMIT 1").fetchone() is not None:
         raise ReadStateOperationConflictError("read state already has host operation receipts")
-    cursor = conn.execute("SELECT seen_id, manual_generation FROM publication_read_state")
+    cursor = conn.execute("SELECT seen_seq, manual_generation FROM publication_read_state")
     match object_of(cursor.fetchone):
         case None:
             _ = conn.execute(
-                "INSERT INTO publication_read_state (singleton, seen_id) VALUES (1, ?)",
-                (seen_id,),
+                "INSERT INTO publication_read_state (singleton, seen_seq) VALUES (1, ?)",
+                (seen_seq,),
             )
-        case (int() as stored, 0) if stored == seen_id:
+        case (int() as stored, 0) if stored == seen_seq:
             return
         case _:
             raise ReadStateOperationConflictError(
@@ -91,14 +91,14 @@ def import_seen_position(
 
 def read_state(conn: sqlite3.Connection) -> PublicationReadState:
     row = conn.execute(
-        "SELECT seen_id, CASE WHEN manual_unread = 1 THEN manual_generation END "
+        "SELECT seen_seq, CASE WHEN manual_unread = 1 THEN manual_generation END "
         "FROM publication_read_state WHERE singleton = 1"
     )
     match object_of(row.fetchone):
         case None:
             return PublicationReadState(0, None)
-        case (int() as seen_id, (int() | None) as revision):
-            return PublicationReadState(seen_id, revision)
+        case (int() as seen_seq, (int() | None) as revision):
+            return PublicationReadState(seen_seq, revision)
         case _:
             raise TypeError("invalid publication read state row")
 
@@ -109,14 +109,14 @@ def apply_read_state(
     *,
     principal: str,
     operation_key: str,
-    latest_delivery_id: LatestDeliveryId,
+    latest_delivery_seq: LatestDeliverySeq,
 ) -> PublicationReadState:
     if not conn.in_transaction:
         raise RuntimeError("read state requires an authorized host transaction")
     identity = (principal, operation_key)
     fingerprint = _fingerprint(command)
     receipt = conn.execute(
-        "SELECT command, seen_id, manual_unread_revision "
+        "SELECT command, seen_seq, manual_unread_revision "
         "FROM publication_read_receipts WHERE principal = ? AND operation_key = ?",
         identity,
     )
@@ -134,12 +134,12 @@ def apply_read_state(
 
     _ = conn.execute("SAVEPOINT publication_read_command")
     try:
-        _mutate(conn, command, latest_delivery_id)
+        _mutate(conn, command, latest_delivery_seq)
         result = read_state(conn)
         _ = conn.execute(
             "INSERT INTO publication_read_receipts "
-            "(principal, operation_key, command, seen_id, manual_unread_revision) VALUES (?, ?, ?, ?, ?)",
-            (*identity, fingerprint, result.seen_id, result.manual_unread_revision),
+            "(principal, operation_key, command, seen_seq, manual_unread_revision) VALUES (?, ?, ?, ?, ?)",
+            (*identity, fingerprint, result.seen_seq, result.manual_unread_revision),
         )
         _ = conn.execute("RELEASE publication_read_command")
     except BaseException:
@@ -156,8 +156,8 @@ def apply_read_state(
 
 def _fingerprint(command: ReadStateCommand) -> str:
     match command:
-        case AdvanceSeen(up_to_id):
-            return f"advance_seen:{up_to_id}"
+        case AdvanceSeen(up_to_seq):
+            return f"advance_seen:{up_to_seq}"
         case MarkManualUnread():
             return "mark_manual_unread"
         case ClearManualUnread(observed_revision):
@@ -165,21 +165,21 @@ def _fingerprint(command: ReadStateCommand) -> str:
 
 
 def _mutate(
-    conn: sqlite3.Connection, command: ReadStateCommand, latest_delivery_id: LatestDeliveryId
+    conn: sqlite3.Connection, command: ReadStateCommand, latest_delivery_seq: LatestDeliverySeq
 ) -> None:
     match command:
-        case AdvanceSeen(up_to_id):
-            if not 0 < up_to_id <= latest_delivery_id(conn):
+        case AdvanceSeen(up_to_seq):
+            if not 0 < up_to_seq <= latest_delivery_seq(conn):
                 raise ValueError("seen position must be within the agent's newest delivery")
             _ = conn.execute(
-                "INSERT INTO publication_read_state (singleton, seen_id) VALUES (1, ?) "
-                "ON CONFLICT(singleton) DO UPDATE SET seen_id = excluded.seen_id "
-                "WHERE publication_read_state.seen_id < excluded.seen_id",
-                (up_to_id,),
+                "INSERT INTO publication_read_state (singleton, seen_seq) VALUES (1, ?) "
+                "ON CONFLICT(singleton) DO UPDATE SET seen_seq = excluded.seen_seq "
+                "WHERE publication_read_state.seen_seq < excluded.seen_seq",
+                (up_to_seq,),
             )
         case MarkManualUnread():
             _ = conn.execute(
-                "INSERT INTO publication_read_state (singleton, seen_id, manual_generation, manual_unread) "
+                "INSERT INTO publication_read_state (singleton, seen_seq, manual_generation, manual_unread) "
                 "VALUES (1, 0, 1, 1) ON CONFLICT(singleton) DO UPDATE SET "
                 "manual_generation = publication_read_state.manual_generation + 1, manual_unread = 1"
             )

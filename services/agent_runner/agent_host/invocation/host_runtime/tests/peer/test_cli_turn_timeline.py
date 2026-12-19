@@ -9,13 +9,14 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.history.live_cursor import AttachedCursor, TimelineCursor, TimelineKey
+from base.agents.history.live_cursor import AttachedCursor, TimelineCursor
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, LiveTimelinePage
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.to_user.delivery.sqlite_store import latest_publication_id
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.tests.ids import AGENT
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -24,7 +25,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
-    read_cli_turns_page,
+    CliTurn,
+    latest_cli_turn,
+    read_cli_turn,
     record_cli_turn,
 )
 
@@ -155,6 +158,10 @@ def _keys(page: dict[str, JsonValue]) -> list[str]:
     return [str(entry["timeline_key"]) for entry in _entries(page)]
 
 
+def _sequences(page: dict[str, JsonValue]) -> list[str]:
+    return [str(entry["timeline_seq"]) for entry in _entries(page)]
+
+
 def _assert_page_rows(page: dict[str, JsonValue]) -> None:
     for row in _entries(page):
         _ = LiveTimelinePage.model_validate_json(
@@ -169,9 +176,10 @@ def _assert_page_rows(page: dict[str, JsonValue]) -> None:
 
 async def _walk_pages(
     routes: LocalRoutes, limit: int, *, order: str
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str]]:
     names: list[str] = []
     keys: list[str] = []
+    sequences: list[str] = []
     cursor: JsonValue = None
     cursor_field = "after" if order == "asc" else "before"
     while True:
@@ -184,12 +192,13 @@ async def _walk_pages(
         _assert_page_rows(page)
         names.extend(_names(page))
         keys.extend(_keys(page))
+        sequences.extend(_sequences(page))
         next_cursor = page["next_cursor"]
         if next_cursor is None:
             break
         assert isinstance(next_cursor, str) and next_cursor.startswith("seq1:")
         cursor = next_cursor
-    return names, keys
+    return names, keys, sequences
 
 
 async def _timeline(tmp_path: Path) -> LocalRoutes:
@@ -225,8 +234,10 @@ async def test_each_cli_turn_is_top_level_with_stable_keys_in_both_directions(
     tmp_path: Path, limit: int
 ) -> None:
     routes = await _timeline(tmp_path)
-    descending_names, descending_keys = await _walk_pages(routes, limit, order="desc")
-    ascending_names, ascending_keys = await _walk_pages(routes, limit, order="asc")
+    descending_names, descending_keys, descending_seqs = await _walk_pages(
+        routes, limit, order="desc"
+    )
+    ascending_names, ascending_keys, ascending_seqs = await _walk_pages(routes, limit, order="asc")
 
     assert ascending_names == _EXPECTED
     assert descending_names == _EXPECTED[::-1]
@@ -240,6 +251,8 @@ async def test_each_cli_turn_is_top_level_with_stable_keys_in_both_directions(
     ]
     assert descending_keys == ascending_keys[::-1]
     assert len(set(ascending_keys)) == len(ascending_keys)
+    assert ascending_seqs == ["1", "2", "4", "5", "7", "9"]
+    assert descending_seqs == ascending_seqs[::-1]
 
 
 async def test_multiple_cli_turns_after_one_row_are_ordered_by_publication(tmp_path: Path) -> None:
@@ -270,7 +283,7 @@ async def test_a_cli_turn_before_every_inbox_row_sorts_first(tmp_path: Path) -> 
     assert await turns.run_next(AGENT) is not None
 
     asc = await _page(routes, 10, order="asc")
-    assert _keys(asc)[0] == TimelineKey.cli_turn(0, publication).wire_key
+    assert _keys(asc)[0] == f"cli:0:{publication}"
     assert _keys(asc) == [f"cli:0:{publication}", "inbox:1"]
     desc = await _page(routes, 10, order="desc", before_prior_id="latest")
     assert _names(desc) == ["one", "answer before every row"]
@@ -340,11 +353,11 @@ async def test_a_byte_cut_resumes_after_the_last_accepted_row_even_if_it_is_a_cl
     _ = submit_chat(writes, "a" * (600 << 10))
     assert await turns.run_next(AGENT) is not None
     publication = _cli_turn(writes, "newer")
-    cli_key = TimelineKey.cli_turn(1, publication).wire_key
+    cli_key = f"cli:1:{publication}"
 
     first = await _page(routes, 32, order="desc", before_prior_id="latest")
     assert _keys(first) == [cli_key]
-    assert first["next_cursor"] == TimelineCursor(TimelineKey.cli_turn(1, publication)).encode()
+    assert first["next_cursor"] == TimelineCursor(2).encode()
     (cli_row,) = _entries(first)
     assert cli_row["entry_kind"] == "cli_turn" and cli_row["reply"] == "answer newer"
 
@@ -367,15 +380,15 @@ async def test_a_byte_cut_resumes_after_the_last_accepted_row_even_if_it_is_a_cl
     [
         ({"order": "desc", "before": "nonsense"}, 400, None),
         ({"order": "desc", "before": "seq1:1:0:1"}, 400, None),
-        ({"order": "desc", "before": f"seq1:{MAX_SEQ + 1}:1:1"}, 400, None),
-        ({"order": "asc", "after": "seq1:1:2:1"}, 400, None),
-        ({"order": "desc", "before": "seq1:1:0:0", "after": "seq1:1:0:0"}, 400, None),
-        ({"order": "asc", "before": "seq1:1:0:0"}, 400, None),
-        ({"order": "desc", "after": "seq1:1:0:0"}, 400, None),
+        ({"order": "desc", "before": f"seq1:{MAX_SEQ + 1}"}, 400, None),
+        ({"order": "asc", "after": "seq1:1:extra"}, 400, None),
+        ({"order": "desc", "before": "seq1:1", "after": "seq1:1"}, 400, None),
+        ({"order": "asc", "before": "seq1:1"}, 400, None),
+        ({"order": "desc", "after": "seq1:1"}, 400, None),
         (
             {
                 "order": "desc",
-                "before": AttachedCursor("record-free", "", 0, 0, 1, 1).encode(),
+                "before": AttachedCursor("record-free", "", 0, 0, 0).encode(),
             },
             409,
             "attached_cursor_stale",
@@ -403,7 +416,7 @@ async def test_managed_cursor_on_attached_home_is_rejected(
         routes,
         2,
         order="desc",
-        before=TimelineCursor(TimelineKey.inbox(1)).encode(),
+        before=TimelineCursor(1).encode(),
     )
     assert status == 400
     assert page == {"error": "invalid request values"}
@@ -411,7 +424,7 @@ async def test_managed_cursor_on_attached_home_is_rejected(
 
 @pytest.mark.parametrize(
     "before",
-    ["attached:", "attached:bad", "attached:a:s:0:0:1:1", "attached:" + "a" * 300],
+    ["attached:", "attached:bad", "attached:a:s:0:0:0", "attached:" + "a" * 300],
 )
 async def test_malformed_attached_cursor_is_rejected(tmp_path: Path, before: str) -> None:
     writes, _turns, routes = await _host(tmp_path)
@@ -483,18 +496,41 @@ async def test_attached_first_page_from_incomplete_record_pages_through_rows(
     assert names == ["row-3", "row-2", "row-1", "row-0"]
 
 
-async def test_read_cli_turns_page_bounds_by_tuple(tmp_path: Path) -> None:
+async def test_stored_sequence_orders_cli_turn_rows(tmp_path: Path) -> None:
     writes, _turns, _routes = await _host(tmp_path)
     publication = _cli_turn(writes, "only")
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        all_turns = read_cli_turns_page(conn, cursor=None, descending=False, limit=MAX_SEQ)
-        assert read_cli_turns_page(conn, cursor=None, descending=False, limit=1) == all_turns
-        assert read_cli_turns_page(conn, cursor=None, descending=True, limit=1) == all_turns
-        inbox_cursor = TimelineKey.inbox(1)
-        cli_cursor = TimelineKey.cli_turn(0, publication)
-        assert read_cli_turns_page(conn, cursor=inbox_cursor, descending=False, limit=1) == ()
-        assert read_cli_turns_page(conn, cursor=inbox_cursor, descending=True, limit=1) == all_turns
-        assert len(read_cli_turns_page(conn, cursor=cli_cursor, descending=True, limit=1)) == 0
+        match object_of(
+            conn.execute(
+                "SELECT seq FROM agent_timeline_row WHERE publication_id = ?", (publication,)
+            ).fetchone
+        ):
+            case (int() as seq,):
+                pass
+            case _:
+                raise ValueError("CLI turn has no stored timeline sequence")
+        turn = read_cli_turn(conn, publication, timeline_seq=seq)
+        assert isinstance(turn, CliTurn)
+        assert turn.timeline_seq == seq and turn.publication_id == publication
+        assert latest_cli_turn(conn) == turn
+
+
+async def test_a_cli_turn_sorts_by_write_time_after_a_pending_inbox_row(tmp_path: Path) -> None:
+    writes, turns, routes = await _host(tmp_path)
+    _ = submit_chat(writes, "done")
+    assert await turns.run_next(AGENT) is not None
+    _ = submit_chat(writes, "pending")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        after = record_cli_turn(
+            conn, "cli:after-pending", fixed_reply("answer after pending"), now=fixed_now()
+        )
+    assert after == 1, "after_inbox_id still names the inbox row the turn follows"
+
+    asc = await _page(routes, 10, order="asc")
+    assert _names(asc) == ["done", "pending", "answer answer after pending"]
+    assert _sequences(asc) == ["1", "3", "4"]
+    desc = await _page(routes, 10, order="desc", before_prior_id="latest")
+    assert _names(desc) == ["answer answer after pending", "pending", "done"]
 
 
 def _without_wall_clock(page: dict[str, JsonValue]) -> dict[str, JsonValue]:
@@ -536,12 +572,12 @@ async def test_a_cli_turn_is_unread_and_the_last_message(tmp_path: Path) -> None
     _ = submit_chat(writes, "one")
     assert await turns.run_next(AGENT) is not None
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        seen = read_chat_view(conn, born_displayed=True).seen_id
+        seen = read_chat_view(conn, born_displayed=True).seen_seq
     _cli_turn(writes, "later")
 
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         view = read_chat_view(conn, born_displayed=True)
-    assert view.unread and view.seen_id == seen
+    assert view.unread and view.seen_seq == seen
     latest = await turns.read_latest_reply(AGENT, authorize=lambda _state: None)
     assert latest == "answer later"
 
@@ -571,7 +607,10 @@ async def test_a_cli_turn_and_its_usage_are_one_write(tmp_path: Path) -> None:
             conn, "cli:broken", fixed_reply("lost"), now=fixed_now(), usage=(_call("x", calls=0),)
         )
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert read_cli_turns_page(conn, cursor=None, descending=False, limit=MAX_SEQ) == ()
+        assert latest_cli_turn(conn) is None
+        assert conn.execute(
+            "SELECT count(*) FROM agent_timeline_row WHERE kind = 'cli_turn'"
+        ).fetchone() == (0,)
         assert latest_publication_id(conn) == published, "the failed write published nothing"
 
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):

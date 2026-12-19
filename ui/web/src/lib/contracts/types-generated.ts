@@ -40,7 +40,7 @@ export interface components {
         AdvanceChatSeen: {
             operation_key: string;
             action: "advance_chat_seen";
-            up_to_id: string;
+            up_to_seq: string;
         };
         AgentCost: {
             cost_usd: number;
@@ -128,7 +128,7 @@ export interface components {
         ChatViewState: {
             hidden: boolean;
             unread: boolean;
-            seen_id: string;
+            seen_seq: string;
             manual_unread_revision: string | null;
         };
         ChatViewWrite: components["schemas"]["SetChatVisibility"] | components["schemas"]["AdvanceChatSeen"] | components["schemas"]["MarkChatUnread"] | components["schemas"]["ClearChatUnread"];
@@ -345,6 +345,7 @@ export interface components {
         };
         LiveCliTurn: {
             timeline_key: string;
+            timeline_seq: string;
             entry_kind: "cli_turn";
             publication_id: number;
             publication_id_decimal: string;
@@ -486,6 +487,7 @@ export interface components {
         };
         LiveTimelineEntry: {
             timeline_key: string;
+            timeline_seq?: string | null;
             inbox_id: number;
             inbox_id_decimal: string;
             status: "received" | "running" | "completed" | "failed" | "reconciliation_required";
@@ -508,6 +510,7 @@ export interface components {
             } | null;
             publication_id?: number | null;
             publication_id_decimal?: string | null;
+            publication_seq?: string | null;
             failure_reason?: string | null;
             failure_detail?: string | null;
             reply_created_at?: string | null;

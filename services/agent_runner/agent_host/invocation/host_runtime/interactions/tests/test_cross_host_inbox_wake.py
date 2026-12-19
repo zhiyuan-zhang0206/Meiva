@@ -405,7 +405,7 @@ async def _assert_scoped_ack(
         _ = await attached_chat_page(
             writes,
             AGENT,
-            before=f"attached:{_BINDING}::0:0:1:1",
+            before=f"attached:{_BINDING}::0:0:0",
             limit=1,
             operator="operator",
             authorize=None,

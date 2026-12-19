@@ -7,7 +7,13 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import LiveOperations, LiveShell, LiveSubagent
+from base.api_contracts.live_chat import (
+    AdvanceChatSeen,
+    ChatViewState,
+    LiveOperations,
+    LiveShell,
+    LiveSubagent,
+)
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000001")
 _NOW = datetime(2026, 12, 16, tzinfo=UTC)
@@ -108,3 +114,14 @@ def test_live_operations_omits_unset_activity_and_serializes_granted_activity() 
     cluster_caps = LiveOperations(submit=True, stop=False, activity=True)
     assert cluster_caps.activity is True
     assert cluster_caps.model_dump(mode="json")["activity"] is True
+
+
+def test_chat_view_and_advance_seen_use_the_stored_sequence():
+    view = ChatViewState(hidden=False, unread=False, seen_seq="0", manual_unread_revision=None)
+    assert view.seen_seq == "0"
+    command = AdvanceChatSeen(action="advance_chat_seen", operation_key="read", up_to_seq="7")
+    assert command.up_to_seq == "7"
+    with pytest.raises(ValidationError):
+        _ = ChatViewState(hidden=False, unread=False, seen_seq="01", manual_unread_revision=None)
+    with pytest.raises(ValidationError):
+        _ = AdvanceChatSeen(action="advance_chat_seen", operation_key="read", up_to_seq="0")

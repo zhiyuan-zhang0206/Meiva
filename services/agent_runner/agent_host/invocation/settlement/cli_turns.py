@@ -6,10 +6,8 @@ from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
-from base.agents.history.live_cursor import TimelineKey
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
-from base.api_contracts.runtime_event import MAX_SEQ
-from base.host.boundary.untyped import object_of, object_sequence
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
     latest_turn,
@@ -23,9 +21,10 @@ from .usage_rows import upsert_usage_rows
 # meiva:note
 # A turn an external CLI ran by itself (over a finished background task or a fired timer) is no inbox
 # row and no host turn: the CLI's record is its truth (decision 2026-12-18, rule 2). The host keeps the
-# one fact the CLI cannot know: where the turn sits on the agent's timeline (after the inbox row of the
-# latest host turn when it was written) and which publication carries its answer. One immutable row per
-# closed turn, keyed by the turn's opening identity in the record, so a repeated write is a no-op.
+# one fact the CLI cannot know: where the turn sits on the agent's timeline by its write-time stored
+# sequence, the inbox id it follows for usage attribution, and which publication carries its answer.
+# One immutable row per closed turn, keyed by the turn's opening identity in the record, so a repeated
+# write is a no-op.
 # meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
 _CREATE = """
 CREATE TABLE IF NOT EXISTS host_cli_turns (
@@ -35,12 +34,16 @@ CREATE TABLE IF NOT EXISTS host_cli_turns (
     publication_id INTEGER UNIQUE REFERENCES agent_publications (id)
 ) STRICT
 """
-_INDEX = """
-CREATE INDEX IF NOT EXISTS idx_host_cli_turns_after ON host_cli_turns (after_inbox_id)
-"""
 _SELECT = """
 SELECT t.after_inbox_id, t.result, t.publication_id, p.created_at
 FROM host_cli_turns AS t JOIN agent_publications AS p ON p.id = t.publication_id
+"""
+_SELECT_WITH_SEQ = """
+SELECT t.after_inbox_id, t.result, t.publication_id, p.created_at, r.seq
+FROM host_cli_turns AS t
+JOIN agent_publications AS p ON p.id = t.publication_id
+JOIN agent_timeline_row AS r ON r.publication_id = t.publication_id
+WHERE r.kind = 'cli_turn'
 """
 
 
@@ -50,6 +53,7 @@ class CliTurn:
     result: HostTurnResult
     publication_id: int
     created_at: str
+    timeline_seq: int
 
 
 def _has_table(conn: Connection) -> bool:
@@ -77,7 +81,6 @@ def record_cli_turn(
     """
     source = sha256(business_key.encode()).digest()
     _ = conn.execute(_CREATE)
-    _ = conn.execute(_INDEX)
     stored = object_of(
         conn.execute("SELECT result FROM host_cli_turns WHERE source_key = ?", (source,)).fetchone
     )
@@ -91,7 +94,12 @@ def record_cli_turn(
         None
         if result.reply_ref is None
         else append_publication_reference(
-            conn, business_key, source, mode=result.reply_mode or "naive", created_at=now
+            conn,
+            business_key,
+            source,
+            mode=result.reply_mode or "naive",
+            created_at=now,
+            timeline_kind="cli_turn",
         )
     )
     _ = conn.execute(
@@ -104,58 +112,45 @@ def record_cli_turn(
     return after
 
 
-def read_cli_turns_page(
-    conn: Connection,
-    *,
-    cursor: TimelineKey | None,
-    descending: bool,
-    limit: int,
-) -> tuple[CliTurn, ...]:
-    """At most `limit` published CLI turns on one side of `cursor` in timeline order."""
-    if type(limit) is not int or not 0 < limit <= MAX_SEQ:
-        raise ValueError("invalid CLI turn page")
+def read_cli_turn(conn: Connection, publication_id: int, *, timeline_seq: int) -> CliTurn | None:
+    """The published CLI turn at one stored timeline sequence, if it still exists."""
     if not _has_table(conn):
-        return ()
-    order = "DESC" if descending else "ASC"
-    where = ""
-    params: tuple[int, ...] = ()
-    if cursor is not None:
-        if descending:
-            if cursor.is_inbox:
-                where = "WHERE t.after_inbox_id < ?"
-                params = (cursor.anchor,)
-            else:
-                where = (
-                    "WHERE (t.after_inbox_id < ? "
-                    "OR (t.after_inbox_id = ? AND t.publication_id < ?))"
-                )
-                params = (cursor.anchor, cursor.anchor, cursor.publication_id)
-        elif cursor.is_inbox:
-            where = "WHERE t.after_inbox_id >= ?"
-            params = (cursor.anchor,)
-        else:
-            where = (
-                "WHERE (t.after_inbox_id > ? OR (t.after_inbox_id = ? AND t.publication_id > ?))"
-            )
-            params = (cursor.anchor, cursor.anchor, cursor.publication_id)
-    query = (
-        _SELECT + where + f" ORDER BY t.after_inbox_id {order}, t.publication_id {order} LIMIT ?"
+        return None
+    row = object_of(
+        conn.execute(_SELECT + " WHERE t.publication_id = ?", (publication_id,)).fetchone
     )
-    rows = object_sequence(conn.execute(query, (*params, limit)).fetchall())
-    return tuple(_cli_turn(row) for row in rows)
+    return None if row is None else _cli_turn(row, timeline_seq)
 
 
 def latest_cli_turn(conn: Connection) -> CliTurn | None:
-    """The CLI turn with the newest publication."""
+    """The CLI turn with the newest stored timeline sequence."""
     if not _has_table(conn):
         return None
-    row = object_of(conn.execute(_SELECT + "ORDER BY t.publication_id DESC LIMIT 1").fetchone)
-    return None if row is None else _cli_turn(row)
+    row = object_of(conn.execute(_SELECT_WITH_SEQ + " ORDER BY r.seq DESC LIMIT 1").fetchone)
+    if row is None:
+        return None
+    match row:
+        case (
+            int() as after,
+            str() as raw,
+            int() as publication,
+            str() as created_at,
+            int() as seq,
+        ):
+            return _cli_turn((after, raw, publication, created_at), seq)
+        case _:
+            raise ValueError("Malformed CLI turn row")
 
 
-def _cli_turn(row: object) -> CliTurn:
+def _cli_turn(row: object, timeline_seq: int) -> CliTurn:
     match row:
         case (int() as after, str() as raw, int() as publication, str() as created_at):
-            return CliTurn(after, HostTurnResult.model_validate_json(raw), publication, created_at)
+            return CliTurn(
+                after,
+                HostTurnResult.model_validate_json(raw),
+                publication,
+                created_at,
+                timeline_seq,
+            )
         case _:
             raise ValueError("Malformed CLI turn row")

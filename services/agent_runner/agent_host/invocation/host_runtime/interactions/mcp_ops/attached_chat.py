@@ -17,16 +17,15 @@ from base.agents.history.transcript_timeline.record.harness import record_file
 from base.agents.history.transcript_timeline.record.read import read_window
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
-    read_inbound_facts,
+    read_inbound_fact,
     read_inbound_received_times,
 )
 from base.agents.to_user.delivery.sqlite_store import (
-    inline_publications_before,
-    latest_publication_id,
+    publication_by_id,
 )
+from base.agents.to_user.delivery.timeline_row import latest_timeline_seq
 from base.api_contracts.live_chat import AttachedRunStatus
-from base.api_contracts.runtime_event import MAX_SEQ
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from services.agent_runner.agent_host.invocation.host_local import (
     ClientBinding,
@@ -72,7 +71,7 @@ def _signature(path: Path, upper: int) -> str:
     return sha256(f"{stat.st_dev}:{stat.st_ino}:".encode() + anchor).hexdigest()[:32]
 
 
-def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str) -> Group:
+def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str, *, seq: int) -> Group:
     idx = fact.receipt.inbox_id
     stamp = _stamp(read_inbound_received_times(conn, (idx,)).get(idx))
     acked = (
@@ -87,6 +86,7 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str) -> Grou
         "inbox_id": idx,
         "inbox_id_decimal": str(idx),
         "timeline_key": f"inbox:{idx}",
+        "timeline_seq": str(seq),
         "status": "completed" if acked else "received",
         "input": fact.content,
         "reply": None,
@@ -101,38 +101,40 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, operator: str) -> Grou
             fact, user_chat=entry["input_source"] == "operator" and fact.kind == "chat"
         )
     )
-    return Group((entry,), stamp, idx)
+    return Group((entry,), stamp, seq - 1)
 
 
-def _publications(conn: Connection, before: int, limit: int) -> list[Group]:
-    output: list[Group] = []
-    for pub in inline_publications_before(conn, before, limit):
-        link = object_of(
-            conn.execute(
-                "SELECT inbox_id FROM host_client_publication_link WHERE publication_id=?",
-                (pub.id,),
-            ).fetchone
-        )
-        entry: dict[str, object] = {
-            "inbox_id": pub.id,
-            "inbox_id_decimal": str(pub.id),
-            "timeline_key": f"publication:{pub.id}",
-            "status": "completed",
-            "input": "",
-            "reply": pub.content,
-            "entry_kind": "display_to_user",
-            "publication_id": pub.id,
-            "publication_id_decimal": str(pub.id),
-            "reply_created_at": pub.created_at.isoformat(),
-            "suggestions": pub.suggestions,
-        }
-        match link:
-            case (int() as inbox_id,):
-                entry["linked_inbox_id"] = inbox_id
-            case _:
-                pass
-        output.append(Group((entry,), pub.created_at, pub.id))
-    return output
+def _publication_group(conn: Connection, publication_id: int, *, seq: int) -> Group:
+    pub = publication_by_id(conn, publication_id)
+    if pub is None or pub.content is None:
+        raise ValueError("Attached publication timeline row has no inline publication")
+    link = object_of(
+        conn.execute(
+            "SELECT inbox_id FROM host_client_publication_link WHERE publication_id=?",
+            (pub.id,),
+        ).fetchone
+    )
+    entry: dict[str, object] = {
+        "inbox_id": pub.id,
+        "inbox_id_decimal": str(pub.id),
+        "timeline_key": f"publication:{pub.id}",
+        "timeline_seq": str(seq),
+        "publication_seq": str(seq),
+        "status": "completed",
+        "input": "",
+        "reply": pub.content,
+        "entry_kind": "display_to_user",
+        "publication_id": pub.id,
+        "publication_id_decimal": str(pub.id),
+        "reply_created_at": pub.created_at.isoformat(),
+        "suggestions": pub.suggestions,
+    }
+    match link:
+        case (int() as inbox_id,):
+            entry["linked_inbox_id"] = inbox_id
+        case _:
+            pass
+    return Group((entry,), pub.created_at, seq - 1)
 
 
 def _native_group(binding: ClientBinding, before: int) -> Group:
@@ -177,48 +179,55 @@ def _initial(conn: Connection, binding: ClientBinding | None, *, native: bool) -
     upper = (
         record_file("antigravity", binding.record_path).complete_end() if binding and native else 0
     )
-    seen = object_of(conn.execute("SELECT COALESCE(MAX(id),0) FROM host_inbox").fetchone)
-    match seen:
-        case (int() as inbox,):
-            return AttachedCursor(
-                binding.binding_id if binding else "record-free",
-                _signature(binding.record_path, upper) if binding and native and upper > 0 else "",
-                upper,
-                upper,
-                inbox + 1,
-                latest_publication_id(conn) + 1,
-            )
-        case _:
-            raise ValueError("Ordinary inbox has no upper bound")
+    return AttachedCursor(
+        binding.binding_id if binding else "record-free",
+        _signature(binding.record_path, upper) if binding and native and upper > 0 else "",
+        upper,
+        upper,
+        latest_timeline_seq(conn),
+    )
 
 
 def _choose(candidates: dict[str, Group]) -> str:
     # Only compare current source heads. A clock regression inside a source never reorders it.
-    ranks = {"native": 0, "inbox": 1, "publication": 2}
+    ranks = {"native": 0, "mmh": 1}
     return max(
         candidates,
         key=lambda name: (candidates[name].time or datetime.min.replace(tzinfo=UTC), ranks[name]),
     )
 
 
-def _inbox_page(
+def _mmh_page(
     conn: Connection,
     agent: UUID,
-    before: int,
+    through: int,
     limit: int,
     operator: str,
 ) -> Iterator[Group]:
-    if before <= 1:
+    if through <= 0:
         return
-    for fact in read_inbound_facts(
-        conn,
-        agent,
-        after_id=0,
-        before_id=before if before <= MAX_SEQ else None,
-        limit=limit + 1,
-        descending=True,
-    ):
-        yield _inbox_group(conn, fact, operator)
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT seq, kind, inbox_id, publication_id
+            FROM agent_timeline_row
+            WHERE kind IN ('inbox', 'publication') AND seq <= ?
+            ORDER BY seq DESC LIMIT ?
+            """,
+            (through, limit),
+        ).fetchall()
+    )
+    for row in rows:
+        match row:
+            case (int() as seq, "inbox", int() as inbox_id, None):
+                fact = read_inbound_fact(conn, agent, inbox_id)
+                if fact is None:
+                    raise ValueError("Attached timeline inbox row disappeared")
+                yield _inbox_group(conn, fact, operator, seq=seq)
+            case (int() as seq, "publication", None, int() as publication_id):
+                yield _publication_group(conn, publication_id, seq=seq)
+            case _:
+                raise ValueError("Malformed attached timeline row")
 
 
 def _load_native_head(
@@ -257,9 +266,7 @@ def _page(
     operator: str,
     native_group: Callable[[ClientBinding, int], Group] = _native_group,
 ) -> dict[str, object]:
-    inbox = _inbox_page(conn, agent, position.inbox, limit, operator)
-    publications = iter(_publications(conn, position.publication, limit + 1))
-    streams = {"inbox": inbox, "publication": publications}
+    streams = {"mmh": _mmh_page(conn, agent, position.mmh_seq, limit + 1, operator)}
     heads = {name: row for name, it in streams.items() if (row := next(it, None)) is not None}
     assembly: PageAssembly[dict[str, object], AttachedCursor] = PageAssembly(512 * 1024)
     native = position.native
@@ -269,12 +276,12 @@ def _page(
             break
         source = _choose(heads)
         group = heads.pop(source)
-        updated = replace(position, **{source: group.before})
-        current = {
-            "native": position.native,
-            "inbox": position.inbox,
-            "publication": position.publication,
-        }[source]
+        updated = (
+            replace(position, native=group.before)
+            if source == "native"
+            else replace(position, mmh_seq=group.before)
+        )
+        current = position.native if source == "native" else position.mmh_seq
         if group.before >= current:
             raise AttachedCursorStaleError("Attached Chat timeline did not advance")
         if not group.entries:

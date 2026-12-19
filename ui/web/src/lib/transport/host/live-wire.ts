@@ -92,7 +92,7 @@ function validRosterIdentity(row: LiveRosterAgentWire): boolean {
   const { alias, parent, active_schedules, shells, subagents, chat_view } = row;
   return (alias === null || positiveInt64(alias)) &&
     (parent?.alias == null || positiveInt64(parent.alias)) &&
-    (!chat_view || ((chat_view.seen_id === "0" || positiveInt64(chat_view.seen_id)) &&
+    (!chat_view || ((chat_view.seen_seq === "0" || positiveInt64(chat_view.seen_seq)) &&
       (chat_view.manual_unread_revision === null || positiveInt64(chat_view.manual_unread_revision)))) &&
     (active_schedules?.every((item) => item.source === "platform"
       ? item.id !== null && item.external_id === null
@@ -193,6 +193,9 @@ function readTimelineCursor(value: unknown): string | null {
       !(value.startsWith("seq1:") || value.startsWith("attached:"))) {
     throw new Error("Invalid live Chat timeline cursor.");
   }
+  if (value.startsWith("seq1:") && !positiveInt64(value.slice("seq1:".length))) {
+    throw new Error("Invalid live Chat timeline cursor.");
+  }
   return value;
 }
 
@@ -217,6 +220,10 @@ export function readLiveTimeline(value: unknown, before: string | null, report: 
         report(`CLI turn ${row.timeline_key} lost precision`);
         continue;
       }
+      if (!positiveInt64(row.timeline_seq)) {
+        report(`CLI turn ${row.timeline_key} has an invalid timeline sequence`);
+        continue;
+      }
       if (seen.has(row.timeline_key)) {
         report(`CLI turn ${row.timeline_key} repeated`);
         continue;
@@ -231,6 +238,11 @@ export function readLiveTimeline(value: unknown, before: string | null, report: 
     }
     if (row.inbox_id_decimal !== String(row.inbox_id)) {
       report(`${rowLabel(row)} lost precision`);
+      continue;
+    }
+    if ((row.timeline_seq !== undefined && !positiveInt64(row.timeline_seq)) ||
+        (row.publication_seq !== undefined && !positiveInt64(row.publication_seq))) {
+      report(`${rowLabel(row)} has an invalid timeline sequence`);
       continue;
     }
     if (seen.has(row.timeline_key)) {

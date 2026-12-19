@@ -139,7 +139,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
   const roster = [
     {
       agent: parent, alias: "228", capabilities: { set_chat_visibility: true, mark_chat_unread: true },
-      chat_view: { hidden: true, unread: true, seen_id: "0", manual_unread_revision: "1" },
+      chat_view: { hidden: true, unread: true, seen_seq: "0", manual_unread_revision: "1" },
     },
     {
       agent: "0190a000-0000-7000-8000-000000000002", alias: "305", parent: { agent: parent },
@@ -169,7 +169,7 @@ it("skips multiple hidden roster rows and restores their branches when shown", (
   const first = "0190a000-0000-7000-8000-000000000102";
   const second = "0190a000-0000-7000-8000-000000000103";
   const child = "0190a000-0000-7000-8000-000000000104";
-  const hidden = { hidden: true, unread: false, seen_id: "0", manual_unread_revision: null };
+  const hidden = { hidden: true, unread: false, seen_seq: "0", manual_unread_revision: null };
   wrap(<AgentSidebar {...handlers} liveAgents={[
     { agent: root, alias: "1" },
     { agent: first, alias: "2", parent: { agent: root }, chat_view: hidden },
@@ -192,7 +192,7 @@ it("allows immediate repeated optimistic context-menu actions and clears manual 
   const roster = [{
     agent,
     alias: "2697",
-    chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: "19" },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "19" },
     capabilities: { set_chat_visibility: true, mark_chat_unread: true, clear_chat_unread: true },
   }] as const;
 
@@ -273,7 +273,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
         status: "online",
         capabilities: { submit: true, stop: false },
         last_seen_at: "2026-12-15T08:00:00Z",
-        chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
+        chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
       },
       {
         agent: clusterUuid,

@@ -11,7 +11,7 @@ from base.agents.to_user.delivery.read_state import (
     apply_read_state,
     read_state,
 )
-from base.agents.to_user.delivery.sqlite_store import latest_publication_id
+from base.agents.to_user.delivery.timeline_row import latest_publication_seq
 from base.api_contracts.live_chat import (
     AdvanceChatSeen,
     ChatViewState,
@@ -48,8 +48,8 @@ def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
     revision = attention.manual_unread_revision
     return ChatViewState(
         hidden=hidden,
-        unread=revision is not None or latest_publication_id(conn) > attention.seen_id,
-        seen_id=str(attention.seen_id),
+        unread=revision is not None or latest_publication_seq(conn) > attention.seen_seq,
+        seen_seq=str(attention.seen_seq),
         manual_unread_revision=None if revision is None else str(revision),
     )
 
@@ -95,7 +95,7 @@ def write_chat_view(
         case SetChatVisibility(hidden=hidden):
             _write_visibility(conn, key, hidden=hidden)
             return read_chat_view(conn, born_displayed=born_displayed)
-        case AdvanceChatSeen(up_to_id=position):
+        case AdvanceChatSeen(up_to_seq=position):
             step = AdvanceSeen(int(position))
         case MarkChatUnread():
             step = MarkManualUnread()
@@ -107,7 +107,7 @@ def write_chat_view(
             step,
             principal=principal.value,
             operation_key=key,
-            latest_delivery_id=latest_publication_id,
+            latest_delivery_seq=latest_publication_seq,
         )
     except ReadStateOperationConflictError as error:
         raise OperationKeyConflictError(

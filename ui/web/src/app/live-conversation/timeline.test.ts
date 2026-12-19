@@ -10,8 +10,8 @@ import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, liveEntr
 
 const agent = "0190a000-0000-7000-8000-000000000001";
 
-function inboxFields(id: number): { timeline_key: string; inbox_id: number; inbox_id_decimal: string } {
-  return { timeline_key: `inbox:${id}`, inbox_id: id, inbox_id_decimal: String(id) };
+function inboxFields(id: number): { timeline_key: string; timeline_seq: string; inbox_id: number; inbox_id_decimal: string } {
+  return { timeline_key: `inbox:${id}`, timeline_seq: String(id), inbox_id: id, inbox_id_decimal: String(id) };
 }
 const prior = [
   { id: "a".repeat(64), role: "user", content: "Earlier question", created_at: "2026-02-02T12:00:00Z" },
@@ -36,7 +36,7 @@ it("renders the prior block even when there are no live turns", () => {
 it("joins the terminal block before live turns, preserving one stable item per message across re-reads", () => {
   const latest: LiveTimelinePage = {
     entries: [{ ...fresh, ...inboxFields(2) }],
-    next_cursor: "seq1:2:0:0",
+    next_cursor: "seq1:2",
   };
   const terminal: LiveTimelinePage = {
     entries: [fresh],
@@ -345,6 +345,7 @@ it("renders proactive external display_to_user entries without an empty user bub
 it("renders a top-level CLI turn by its own key without borrowing an inbox row", () => {
   const cli: LiveCliTurn = {
     timeline_key: "cli:1:9",
+    timeline_seq: "9",
     entry_kind: "cli_turn",
     publication_id: 9,
     publication_id_decimal: "9",

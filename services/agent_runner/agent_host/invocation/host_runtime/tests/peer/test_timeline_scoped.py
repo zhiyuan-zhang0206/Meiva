@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.history.live_cursor import TimelineCursor, TimelineKey
+from base.agents.history.live_cursor import TimelineCursor
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -97,7 +97,7 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         assert work["payload"] == work_payloads[inbox - 1]
         next_cursor = page["next_cursor"]
         if inbox > 1:
-            assert next_cursor == TimelineCursor(TimelineKey.inbox(inbox)).encode()
+            assert next_cursor == TimelineCursor(2 * inbox - 1).encode()
             assert "prior_messages" not in page
             cursor = next_cursor
         else:

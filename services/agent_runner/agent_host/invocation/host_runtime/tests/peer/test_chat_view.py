@@ -10,6 +10,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     append_publication_reference,
     ensure_publication_schema,
 )
+from base.agents.to_user.delivery.timeline_row import latest_publication_seq
 from base.api_contracts.live_chat import AdvanceChatSeen, SetChatVisibility
 from services.agent_runner.agent_host.invocation.host_runtime.peer.chat_view import (
     read_chat_view,
@@ -32,7 +33,8 @@ def test_a_publication_without_a_host_turn_is_unread_and_bounds_seen() -> None:
     initialize_read_state(conn)
     assert read_chat_view(conn, born_displayed=True).unread is False
 
-    background = _publish(conn, "meiva.owner-agy.background.v1:session:0")
+    _ = _publish(conn, "meiva.owner-agy.background.v1:session:0")
+    background_seq = latest_publication_seq(conn)
     assert read_chat_view(conn, born_displayed=True).unread is True
 
     with pytest.raises(ValueError, match="newest delivery"):
@@ -40,18 +42,22 @@ def test_a_publication_without_a_host_turn_is_unread_and_bounds_seen() -> None:
             conn,
             _OPERATOR,
             AdvanceChatSeen(
-                action="advance_chat_seen", operation_key="ahead", up_to_id=str(background + 1)
+                action="advance_chat_seen",
+                operation_key="ahead",
+                up_to_seq=str(background_seq + 1),
             ),
             born_displayed=True,
         )
     seen = write_chat_view(
         conn,
         _OPERATOR,
-        AdvanceChatSeen(action="advance_chat_seen", operation_key="read", up_to_id=str(background)),
+        AdvanceChatSeen(
+            action="advance_chat_seen", operation_key="read", up_to_seq=str(background_seq)
+        ),
         born_displayed=True,
     )
     assert seen.unread is False
-    assert seen.seen_id == str(background)
+    assert seen.seen_seq == str(background_seq)
 
 
 def _hide(conn: sqlite3.Connection, key: str, *, hidden: bool, born_displayed: bool) -> bool:

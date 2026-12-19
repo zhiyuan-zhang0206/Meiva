@@ -151,7 +151,7 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     recent = await client.get(timeline, params={"order": "desc", "limit": 1})
     [latest] = timeline_rows(recent)
     assert latest["inbox_id"] == inbox_id and latest["input_source"] == "operator"
-    cursor = f"seq1:{inbox_id}:0:0"
+    cursor = f"seq1:{latest['timeline_seq']}"
     assert _VALUES.validate_json(recent.content)["next_cursor"] == cursor
     older = await client.get(f"{_LIVE_TARGET}/timeline?order=desc&before={cursor}")
     [prior] = timeline_rows(older)
@@ -701,9 +701,7 @@ async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) ->
         )
         assert page["entries"] == [] and page["next_cursor"] is None
     assert seen == [f"{index:064x}" for index in range(10050, 0, -1)]
-    assert (
-        await client.get(f"{route}&before=seq1:1:0:0&before_prior_id={initial}")
-    ).status_code == 400
+    assert (await client.get(f"{route}&before=seq1:1&before_prior_id={initial}")).status_code == 400
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET id = printf('%064x', 10051) "

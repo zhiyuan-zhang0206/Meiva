@@ -12,7 +12,6 @@ from uuid import UUID, uuid5
 
 import pytest
 
-from base.agents.history.live_cursor import TimelineKey
 from base.agents.inbox.host_write import InboundRequest, NotHomeError, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
@@ -21,11 +20,11 @@ from base.agents.runtime_events.host_provider_writer import (
     provider_writer_pending,
 )
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.external.host_agy_writer import HostAgyWriter
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
@@ -49,7 +48,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
-    read_cli_turns_page,
+    latest_cli_turn,
 )
 
 
@@ -66,10 +65,21 @@ def _timeline_page(
     replay_work: bool = False,
 ):
     with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        cursor: int | None = None
+        if after_id:
+            match object_of(
+                conn.execute(
+                    "SELECT seq FROM agent_timeline_row WHERE inbox_id = ?", (after_id,)
+                ).fetchone
+            ):
+                case (int() as seq,):
+                    cursor = seq
+                case _:
+                    raise ValueError("Inbox has no stored timeline sequence")
         facts = read_timeline_facts(
             conn,
             AGENT,
-            cursor=TimelineKey.inbox(after_id) if after_id else None,
+            cursor=cursor,
             descending=False,
             limit=limit,
         )
@@ -682,7 +692,8 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
         after = await observed.get()
     assert after == first.inbox_id
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        (turn,) = read_cli_turns_page(conn, cursor=None, descending=False, limit=MAX_SEQ)
+        turn = latest_cli_turn(conn)
+    assert turn is not None
     assert turn.after_inbox_id == first.inbox_id
     assert await adapter.read_reply(AGENT, turn.result) == "detached fixture reply"
     assert _timeline_page(executor, after_id=0, limit=5)[-1].turn == first, "no inbox row"

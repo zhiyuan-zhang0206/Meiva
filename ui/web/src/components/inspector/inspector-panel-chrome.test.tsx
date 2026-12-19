@@ -176,7 +176,7 @@ it("opens the shared Inspector hover card with the sidebar delay and warm transi
     <LiveChatViewProvider value={{ loading: false, agents: [{
       agent, alias: "41", label: "Index worker", llm_model: "worker-model", reasoning_effort: "high",
       last_seen_at: "2026-12-16T00:04:00Z",
-      chat_view: { hidden: true, unread: true, seen_id: "0", manual_unread_revision: null },
+      chat_view: { hidden: true, unread: true, seen_seq: "0", manual_unread_revision: null },
     }] }}>
       <CurrentInspector metadata={{ node: "mini", harness: "codex", subagents: [
         { ...worker, agent },
@@ -217,7 +217,7 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
   const agents: readonly LiveConversationLink[] = [
     { agent: root, alias: "10" },
     { agent: hidden, alias: "20", parent: { agent: root },
-      chat_view: { hidden: true, unread: false, seen_id: "0", manual_unread_revision: null } },
+      chat_view: { hidden: true, unread: false, seen_seq: "0", manual_unread_revision: null } },
     { agent: child, alias: "30", parent: { agent: hidden } },
     { agent: grandchild, alias: "40", parent: { agent: child } },
   ];

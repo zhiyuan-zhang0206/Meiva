@@ -15,6 +15,10 @@ from base.agents.inbox.host_write import (
     inbox_operation_id,
     request_digest,
 )
+from base.agents.to_user.delivery.timeline_row import (
+    install_timeline_row_schema,
+    record_inbox_timeline_row,
+)
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -49,6 +53,7 @@ CREATE TABLE IF NOT EXISTS host_inbox_receipts (
 def install_inbox_schema(conn: Connection) -> None:
     _ = conn.execute(_INBOX_SCHEMA)
     _ = conn.execute(_RECEIPT_SCHEMA)
+    install_timeline_row_schema(conn)
 
 
 def read_receipt(
@@ -114,6 +119,7 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
             pass
         case _:
             raise RuntimeError("host inbox insert did not return an id")
+    _ = record_inbox_timeline_row(conn, inbox_id)
     receipt = DeliveryReceipt(
         request.agent, request.principal, request.operation_key, digest, inbox_id
     )

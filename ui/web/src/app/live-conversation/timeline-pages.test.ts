@@ -32,8 +32,8 @@ describe("live Chat timeline pages from the host", () => {
     const pages = readAll(report);
     expect(report).not.toHaveBeenCalled();
     expect(pages.map((page) => page.next_cursor)).toEqual([
-      "seq1:3:0:0",
-      "seq1:1:1:3",
+      "seq1:7",
+      "seq1:4",
       null,
     ]);
     expect(said(pages)).toEqual([
