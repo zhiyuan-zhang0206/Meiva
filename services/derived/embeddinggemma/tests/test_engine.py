@@ -72,9 +72,11 @@ def test_a_missing_runtime_names_both_ways_to_supply_it() -> None:
     def absent(name: str) -> ModuleType:
         raise ImportError(f"No module named {name!r}")
 
-    with pytest.raises(RuntimeError, match="MEIVA_EMBEDDINGGEMMA_PYTHON") as raised:
+    with pytest.raises(
+        RuntimeError, match="interpreter that runs the EmbeddingGemma server"
+    ) as raised:
         engine_module.load_runtime(None, import_module=absent)
-    assert "MEIVA_EMBEDDINGGEMMA_LITERT_PATH" in str(raised.value)
+    assert "--litert-path" in str(raised.value)
 
 
 def test_the_litert_path_is_appended_after_the_environments_own_packages() -> None:

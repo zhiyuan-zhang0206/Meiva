@@ -16,7 +16,7 @@ one-shot `codex exec` runs, cloud tasks, and a GitHub Action. It reads
 | `codex exec "<task>"` | `meiva.shell.run` / `run_background` for command one-shots; spawn an agent for multi-step reasoning tasks | |
 | `codex resume` | Hand off via workspace files; spawn a fresh agent with the handoff file's path | No conversation resume — the file is the memory. |
 | `AGENTS.md` (also reads `.cursorrules`, `CLAUDE.md`) | Same file — Meiva surfaces AGENTS.md / CLAUDE.md along resolved paths | |
-| `~/.codex/config.toml`, `.codex/config.toml` (`CODEX_HOME`) | The home's `$MEIVA_HOME/.env` (read when each process boots) for deployment settings; per-agent `config_overlay` for model / effort | |
+| `~/.codex/config.toml`, `.codex/config.toml` (`CODEX_HOME`) | `host.json` bootstrap, unit launch specs and the host credentials file for deployment settings; per-agent `config_overlay` for model / effort | |
 | `approval_policy` (`untrusted` / `on-request` / `never`) | No approval-policy engine. Onboarding records the user's gates as the feedback kind memory; irreversible actions raise `meiva.ui.ask(...)` | |
 | `sandbox_mode` (`read-only` / `workspace-write` / `danger-full-access`) | No sandbox modes. `execute_code` runs in the agent's process and `meiva.shell` on the bare host — for untrusted work, delegate to an agent on a disposable machine or a container you stand up | Choose the machine, not the sandbox mode. |
 | MCP (`[mcp_servers]` in config.toml) | Same MCP standard; `meiva mcp` per machine | |
@@ -37,9 +37,10 @@ token setup: `docs/conventions/extensions/mcp-client-access.md`).
    the machine that has the tools (`meiva mcp add`).
 2. **Move AGENTS.md as-is** — Meiva reads the same file. Project-agnostic rules
    (how to work with you) go to the memory pool as the feedback kind.
-3. **Translate config.toml.** Deployment-level settings → the home's `.env`;
-   per-agent `model` / `model_reasoning_effort` / provider choices →
-   `config_overlay` at spawn. There is no `approval_policy` or
+3. **Translate config.toml.** Deployment-level settings → `host.json` bootstrap,
+   unit launch specs and the host credentials file; per-agent `model` /
+   `model_reasoning_effort` / provider choices → `config_overlay` at spawn.
+   There is no `approval_policy` or
    `sandbox_mode` — record the intended behavior as onboarding gates instead.
 4. **Rewrite one-shots.** `codex exec` calls become `meiva.shell.run` (plain
    commands) or a spawned agent (tasks that need judgment).
@@ -59,11 +60,12 @@ token setup: `docs/conventions/extensions/mcp-client-access.md`).
 - **The unit of work differs.** Codex is one agent per terminal session; Meiva
   is a fleet — agents coordinating through messages, with a
   delegator who gathers results.
-- **`config.toml` has no single equivalent.** Settings split across the home's
-  `.env` (deployment), per-agent `config_overlay` (agent shape), and memory
+- **`config.toml` has no single equivalent.** Settings split across `host.json`,
+  unit launch specs and the host credentials file (deployment), per-agent
+  `config_overlay` (agent shape), and memory
   (behavioral rules). When in doubt where a setting goes, ask what it changes:
-  the machine → the home's `.env`, the agent → `config_overlay`, the behavior →
-  memory.
+  the machine → `host.json`/launch spec/credentials, the agent →
+  `config_overlay`, the behavior → memory.
 
 ## Sources
 

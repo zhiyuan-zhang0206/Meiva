@@ -16,7 +16,7 @@
 | `mimo-` | ReasoningContentChatModel (Xiaomi) | MIMO_API_KEY |
 | `kimi-` | ChatMoonshot (`langchain-moonshot`) | MOONSHOT_API_KEY |
 | `glm-` | ReasoningContentChatModel (Zhipu) | GLM_API_KEY |
-| `qwen` | ReasoningContentChatModel (Alibaba) | DASHSCOPE_API_KEY + `MEIVA_DASHSCOPE_BASE_URL` |
+| `qwen` | ReasoningContentChatModel (Alibaba) | DASHSCOPE_API_KEY |
 
 - `base/lm/catalog/__init__.py:ModelCatalog` is an immutable value built from the built-in providers (`providers.registry.build_model_catalog()`). A withdrawn model resolves persisted config to its declared spawnable fallback, never after provider failure.
 - `validate_model_config()` / `validate_model_launch()` — pre-checks (`POST /api/keyed/v1/agents`): model registered, explicit effort supported; launch also needs the key in `keys` ([Provider Mechanics](../provider-mechanics.md)), else 400. Effort is exact, never translated.
@@ -67,7 +67,7 @@ LangChain types `AIMessage(Chunk).content` weakly as `str | list[str | dict[str,
 - **streaming default** (`ModelSpec.streaming`): True, and no registry entry sets False today (kimi-k3's former False was removed — `docs/decisions/engineering/design/simplification/2026-07-25-per-model-tuning-values.md`). Explicit kwarg overrides.
 - **model identity** (`ModelSpec.model_identity` → `ModelCatalog.identities`): per-model note injected before knowledge cutoff in the system prompt (`deepseek-flash`, `kimi-*`, `qwen3.8-*`).
 - **Anthropic prompt caching**: claude branch passes `cache_control: ephemeral`; system + eligible blocks cached 5 min server-side. No facade — submodules imported directly.
-- **Qwen**: graded by a token budget, not a level enum, so the knob rides the `enable_thinking` switch (mimo's binary `none`/`high`). Endpoint is CONFIG (`MEIVA_DASHSCOPE_BASE_URL`) — a dedicated workspace host is unreachable from the public default, and region changes reprice. Verified live 2026-08-20: thinking-off honored, and the streamed usage frame carries `cached_tokens` → `cache_read`. Explicit `cache_control` tier unwired.
+- **Qwen**: graded by a token budget, not a level enum, so the knob rides the `enable_thinking` switch (mimo's binary `none`/`high`). The endpoint is the provider constant `DASHSCOPE_BASE_URL` in `base/lm/providers/alibaba/provider.py` (`https://dashscope.aliyuncs.com/compatible-mode/v1`); changing workspace or region is a provider change and re-checks prices. Verified live 2026-08-20: thinking-off honored, and the streamed usage frame carries `cached_tokens` → `cache_read`. Explicit `cache_control` tier unwired.
 
 - Key deps: [LLM Interface](../../../../agent/graph/llm/docs/llm.md) (agent/graph/llm/node.py calls `build_chat_model`)
 

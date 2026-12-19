@@ -168,9 +168,9 @@ def embeddinggemma_config(
     self_host: str = "",
 ) -> embeddinggemma.EmbeddingGemmaConfig | None:
     # meiva:note
-    # Validate the selected backend's raw configuration without touching the network. A managed
-    # placement (`MEIVA_EMBEDDINGGEMMA_HOST`) supplies the endpoint and the model locator the
-    # operator left unset; an explicit value always wins, so an external server keeps working.
+    # Validate the selected backend's raw configuration without touching the network. The
+    # launch-spec values supply the endpoint, model locator and revision; an explicit value
+    # always wins.
     if name != embeddinggemma.NAME:
         return None
     endpoint, model = client_target(
@@ -182,8 +182,9 @@ def embeddinggemma_config(
     )
     if endpoint is None or model is None or revision is None:
         raise ValueError(
-            "embeddinggemma requires MEIVA_EMBEDDINGGEMMA_REVISION and either "
-            "MEIVA_EMBEDDINGGEMMA_HOST (managed service) or both "
-            "MEIVA_EMBEDDINGGEMMA_ENDPOINT and MEIVA_EMBEDDINGGEMMA_MODEL"
+            "embeddinggemma requires its endpoint, model locator and revision from the launch "
+            "spec: MEIVA_EMBEDDINGGEMMA_ENDPOINT, MEIVA_EMBEDDINGGEMMA_MODEL and "
+            "MEIVA_EMBEDDINGGEMMA_REVISION (or --embedding-url, --embedding-model and "
+            "--embedding-revision on the memory-indexer sidecar)"
         )
     return embeddinggemma.EmbeddingGemmaConfig(endpoint, model, revision, api_key)

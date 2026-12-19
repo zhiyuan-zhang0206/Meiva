@@ -58,10 +58,9 @@ this file now guards. A third question remains genuinely open:
         base/tests/test_qwen_live_smoke.py -v
 
 Costs a few cents. Skipped whenever that variable is unset, which is every CI
-run and every ordinary local run. A dedicated Model Studio workspace is not
-reachable from the public default endpoint, so point the run at it with
-`MEIVA_LIVE_DASHSCOPE_BASE_URL=https://<workspace-id>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`
-— unset, the run uses the provider's default endpoint.
+run and every ordinary local run. The provider dials its own `DASHSCOPE_BASE_URL`
+constant (the public Beijing compatible-mode endpoint); a dedicated workspace
+would be a provider change.
 
 **Why not gate on `DASHSCOPE_API_KEY` itself** — the obvious design, and it is a
 trap that yields a test nobody can ever run. Two independent mechanisms close it:
@@ -99,7 +98,6 @@ from base.lm.factory import build_chat_model
 # rest (the file is opt-in live, so this run extends the measurement to flash).
 _MODELS = ("qwen3.8-max", "qwen3.8-27b", "qwen3.8-flash")
 _LIVE_KEY = os.environ.get("MEIVA_LIVE_DASHSCOPE_KEY")
-_LIVE_BASE_URL = os.environ.get("MEIVA_LIVE_DASHSCOPE_BASE_URL")
 
 pytestmark = pytest.mark.skipif(
     not _LIVE_KEY,
@@ -108,12 +106,9 @@ pytestmark = pytest.mark.skipif(
 
 
 def _live_keys() -> ProviderKeys:
-    """The opt-in key, and the opt-in workspace endpoint when one is named."""
+    """The opt-in key."""
     assert _LIVE_KEY is not None  # guaranteed by pytestmark; narrows for the type checker
-    keys = {"DASHSCOPE_API_KEY": _LIVE_KEY}
-    if _LIVE_BASE_URL:
-        keys["MEIVA_DASHSCOPE_BASE_URL"] = _LIVE_BASE_URL
-    return ProviderKeys(keys)
+    return ProviderKeys({"DASHSCOPE_API_KEY": _LIVE_KEY})
 
 
 def _stream(

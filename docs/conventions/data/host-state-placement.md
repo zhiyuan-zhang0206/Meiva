@@ -17,7 +17,8 @@ Every piece of Agent Host data belongs to one of two places:
 `services/agent_runner/agent_host/invocation/host_runtime/host_json.py`. Loading a file with any
 other key fails, and the error names the key and where that data lives now. A field with a
 convention (`port`, `local_token_file`; see `base/host/host_bootstrap.py`) appears only when a
-host differs from it.
+host differs from it. `credentials_file` names the 0600 host credentials file, relative to the
+host home; the host reads it once at boot (`base/host/credentials.py`).
 
 A new field goes into SQLite unless it meets one of the three bootstrap reasons above. See
 [the host.db Agent registry](../../../services/agent_runner/agent_host/lifecycle/docs/host-registry.md)

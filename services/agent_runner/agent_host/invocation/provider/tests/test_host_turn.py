@@ -115,7 +115,7 @@ async def test_host_observes_only_the_opened_claude_session(config: HostHarnessC
     async def collect(signal: RateLimitObserved) -> None:
         observed.append(signal)
 
-    ready = replace(config, managed_claude_credentials=True, observe_claude_rate_limit=collect)
+    ready = replace(config, observe_claude_rate_limit=collect)
     result = await _run(ready, "fixture-key", "fixture quotas")
     assert result.status == "completed" and result.session_id is not None
     [event] = observed
@@ -236,14 +236,12 @@ async def test_turn_only_passes_configured_authentication_keys(config: HostHarne
 
 @pytest.mark.parametrize("sdk_access", [False, True], ids=["sdk-disabled", "sdk-authorized"])
 @pytest.mark.parametrize("approved", [False, True], ids=["provider-approval", "node-authorized"])
-@pytest.mark.parametrize("managed", [False, True], ids=["ordinary", "managed"])
 async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
-    config: HostHarnessConfig, approved: bool, managed: bool, sdk_access: bool
+    config: HostHarnessConfig, approved: bool, sdk_access: bool
 ) -> None:
     ready = replace(
         config,
         harness_skip_permissions=approved,
-        managed_claude_credentials=managed,
         tools=HostToolLaunch(
             config.provider_home / "fixture.sock",
             Path(sys.executable),
@@ -256,20 +254,6 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
         ),
     )
     allowed: list[str] = []
-    if approved and managed:
-        allowed.extend(
-            (
-                "Bash",
-                "Edit",
-                "Glob",
-                "Grep",
-                "NotebookEdit",
-                "Read",
-                "WebFetch",
-                "WebSearch",
-                "Write",
-            )
-        )
     session = None
     for key in ("permission-start", "permission-resume"):
         result = await _run(ready, key, "read fixture permission mode", session)
@@ -282,7 +266,7 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
             read_host_reply(config.provider_home, config.workspace, evidence)
         )
         assert reply == {
-            "mode": "bypassPermissions" if approved and not managed else "default",
+            "mode": "bypassPermissions" if approved else "default",
             "allowed": sorted(allowed),
             "host_mcp": False,
             "codeact": True,
@@ -292,8 +276,8 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
                 sys.executable,
                 str(config.provider_home / "fixture.sock"),
             ],
-            "managed": managed,
-            "scrubbed": managed,
+            "managed": False,
+            "scrubbed": False,
         }
 
 

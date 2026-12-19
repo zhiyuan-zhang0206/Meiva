@@ -30,6 +30,7 @@ class MeivaHarnessConfig:
     model_key_file: Path | None = None
     model_key: str | None = field(default=None, repr=False)
     model_unavailable_reason: str | None = None
+    provider_keys: Mapping[str, str] = field(default_factory=dict[str, str], repr=False)
     llm_override: str = ""
     sdk_disable: tuple[str, ...] = ()
     birth_label: str | None = None
@@ -74,6 +75,7 @@ class MeivaHarnessConfig:
                 "model": self.model,
                 "model_key_file": key_file,
                 "model_unavailable_reason": self.model_unavailable_reason,
+                "provider_keys": dict(self.provider_keys),
                 "llm_override": self.llm_override,
                 "host_sdk_socket": host_sdk_socket,
                 "sdk_disable": self.sdk_disable,

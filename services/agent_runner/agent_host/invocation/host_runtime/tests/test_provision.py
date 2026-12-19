@@ -57,7 +57,6 @@ def test_native_original_identity_requires_its_alias(tmp_path: Path, state: str)
     home = tmp_path.resolve()
     writes = fixture_host(home)
     alias = 43 if state == "wrong_alias" else 42
-    model_key = home / "model-key"
     config = NodeConfig(
         node="mini",
         cluster=CLUSTER,
@@ -69,7 +68,7 @@ def test_native_original_identity_requires_its_alias(tmp_path: Path, state: str)
                 activate=True,
                 harness=Harness.MEIVA,
                 model="claude-haiku-4-5-20251001",
-                native=NativeConfig(thread_id=42, key_file=model_key, delivery="prefix"),
+                native=NativeConfig(thread_id=42, delivery="prefix"),
             )
         ],
         port=1,

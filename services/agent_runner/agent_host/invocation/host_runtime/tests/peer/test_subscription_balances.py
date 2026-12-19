@@ -609,7 +609,6 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
         {"HOME": str(user_home)},
         user_home=user_home,
         clock=lambda: now,
-        managed_claude_credentials=False,
     )
     assert harness_cfg.harness is Harness.CLAUDE_CODE
     assert harness_cfg.observe_claude_rate_limit is not None

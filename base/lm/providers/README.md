@@ -7,7 +7,7 @@ The provider packages under `base/lm/providers/` are listed by the static regist
 
 ## DeepSeek
 
-The DeepSeek provider (`base/lm/providers/deepseek/provider.py`) talks to DeepSeek's Anthropic-compatible endpoint via `DeepSeekChatModel`, reads `DEEPSEEK_API_KEY` from process environment or `.env` aliases (so gateway draft models work after capability-key stripping), maps graded reasoning effort onto `output_config.effort` via `extra_body` and `none` onto `thinking={"type": "disabled"}`, and declares native image attachment support (`media_types=frozenset({"image"})`, 32 MiB inline limit, 8192 px up to 14 images / 4096 px from 15 images) on `deepseek-flash` while keeping the prefix fallback `vision=False`.
+The DeepSeek provider (`base/lm/providers/deepseek/provider.py`) talks to DeepSeek's Anthropic-compatible endpoint via `DeepSeekChatModel`, takes `DEEPSEEK_API_KEY` from the `ProviderKeys` its composition root supplies (the host credentials file, or the SDK installation), maps graded reasoning effort onto `output_config.effort` via `extra_body` and `none` onto `thinking={"type": "disabled"}`, and declares native image attachment support (`media_types=frozenset({"image"})`, 32 MiB inline limit, 8192 px up to 14 images / 4096 px from 15 images) on `deepseek-flash` while keeping the prefix fallback `vision=False`.
 
 `deepseek-flash` (DeepSeek V4.1-Flash) accepts Anthropic-format `image` blocks
 on `/anthropic` (`document` blocks are unsupported, so PDF remains out), pins a

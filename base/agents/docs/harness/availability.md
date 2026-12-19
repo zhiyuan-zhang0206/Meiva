@@ -81,9 +81,9 @@ readers are `meiva harness status` and the onboarding `doctor`
 ## Claude Code subscription token
 
 `claude setup-token` issues a one-year subscription token that the CLI reads from
-`CLAUDE_CODE_OAUTH_TOKEN` and never rotates. Configured once as the cluster-pinned
-setting of that name, it reaches every agent-runner through the bootstrap packet,
-and the launcher hands it to Claude Code sessions in subscription mode
+`CLAUDE_CODE_OAUTH_TOKEN` and never rotates. Configured once per host in the host
+credentials file named by `host.json`; the host never reads it from `.env`. The
+host launcher hands it to Claude Code sessions in subscription mode
 (`base/lm/harness/claude/auth.py:build_env`) — so no machine depends on its own
 interactive login, which expires on its own and whose single-use refresh token
 cannot be shared between machines. Only the Claude Code launch, its probe and its

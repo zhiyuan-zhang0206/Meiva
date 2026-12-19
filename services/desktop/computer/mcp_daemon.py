@@ -30,7 +30,6 @@ from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineNameMissing
 from base.host.boundary.json_values import is_object_dict
-from base.host.env.boot_actions import boot_process_environment
 from base.host.env.port_table import FIXED_PORTS
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import (
@@ -628,9 +627,9 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     )
 
 
-def _boot_environment(home: Path | None) -> tuple[dict[str, str], Path]:
+def _launch_environment(home: Path | None) -> tuple[dict[str, str], Path]:
     resolved = (meiva_home() if home is None else home.expanduser()).resolve()
-    return boot_process_environment(resolved), resolved
+    return dict(os.environ), resolved
 
 
 def _safe_machine_name(machine: MachineFacts) -> str:
@@ -643,7 +642,7 @@ def _safe_machine_name(machine: MachineFacts) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
-    env, process_home = _boot_environment(args.home)
+    env, process_home = _launch_environment(args.home)
     launch = resolve_launch(name=args.machine_name)
     machine = MachineFacts.of(name=launch.name, role=())
     clock = system_clock(env)

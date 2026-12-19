@@ -2,7 +2,7 @@
 
 ## What it is
 
-`meiva_memory` provides shared memory pool capability: passive memory recall (`MEIVA_PASSIVE_MEMORY_RECALL`), the `meiva.memory.*` SDK surface, and the standing memory context notes — the shared pool index, the per-agent index, and the ancestors' `memory/INHERIT.md` files (`inheritance/inherit.py`, whose decisions are the pure `inheritance/inherited_blocks.py`). Whether recall runs, and the knobs that shape it, are [Memory Recall — Passive Memory Recall](memory-recall.md)'s to state.
+`meiva_memory` provides shared memory pool capability: passive memory recall (`passive_memory_recall_enabled`), the `meiva.memory.*` SDK surface, and the standing memory context notes — the shared pool index, the per-agent index, and the ancestors' `memory/INHERIT.md` files (`inheritance/inherit.py`, whose decisions are the pure `inheritance/inherited_blocks.py`). Whether recall runs, and the knobs that shape it, are [Memory Recall — Passive Memory Recall](memory-recall.md)'s to state.
 
 ## Registered hooks
 

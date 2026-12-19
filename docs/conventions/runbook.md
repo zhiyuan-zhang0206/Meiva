@@ -225,7 +225,11 @@ The installed `io.meiva.host.<node>.sidecar.browser` LaunchAgent plist must carr
 prepare or activate a release when that installed plist lacks a non-blank
 `--machine-name`, naming the plist and the missing flag before restarting any
 service; add the flag to the installed plist first. The repository has no
-sidecar plist renderer yet.
+sidecar plist renderer yet. The installed `embeddinggemma` and `memory-indexer`
+sidecar plists must also carry `--credentials-file <absolute path>` and
+`--require-api-key`: the sidecar takes `--credentials-file` (and
+`--require-api-key`); until `host_deploy` renders sidecar units, the installed
+plist must carry them.
 
 ### Updating a networked cluster
 
@@ -414,11 +418,14 @@ rotated by writing the same new random value to every host's `cluster-token` fil
 and restarting each host; there is no signed membership to revoke (see
 [reachability and credentials](data/reachability-and-credentials.md)).
 
-**Provider API key rotation** — mint the new key in each console, then set it in
-the home's `$MEIVA_HOME/.env`. Each process reads that file when it boots, so a
-process that is already running keeps the old key until it restarts:
+**Provider API key rotation** — mint the new key in each console, then update its
+`NAME=value` line in the host credentials file named by `host.json`
+(`credentials_file`; mode `0600`, owned by the host user). The host reads that
+file once at boot and the `embeddinggemma`/`memory-indexer` sidecars read it when
+they start, so a running process keeps the old key until it restarts; restart
+the sidecar too when it uses the rotated key:
 
-| `.env` key | Console |
+| Credential name | Console |
 |---|---|
 | `ANTHROPIC_API_KEY` | console.anthropic.com -> API keys |
 | `OPENAI_API_KEY` | platform.openai.com -> API keys |
@@ -434,8 +441,7 @@ process that is already running keeps the old key until it restarts:
 | `NACE_API_KEY` | console.nace.ai -> API Keys (Nace Drex decision models) |
 | `BRAVE_API_KEY` | api-dashboard.search.brave.com |
 | `JINA_API_KEY` | jina.ai -> API keys |
-| `WANDB_API_KEY` | wandb.ai -> Settings -> API keys |
-| `MEIVA_CF_API_TOKEN` | Cloudflare dashboard -> My Profile -> API Tokens |
+| `MEIVA_EMBEDDINGGEMMA_API_KEY` | the operator-chosen bearer token for the EmbeddingGemma sidecar |
 
 Not automated: each is a manual console visit, and several have no
 programmatic rotation API at all.

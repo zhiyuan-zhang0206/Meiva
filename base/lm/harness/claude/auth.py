@@ -24,7 +24,6 @@ class AuthMode(StrEnum):
 class AuthConfig:
     mode: AuthMode = AuthMode.OAUTH
     api_key_env: str = "ANTHROPIC_API_KEY"
-    managed_subscription: bool = False
 
 
 # meiva:note
@@ -70,7 +69,4 @@ def build_env(
             env[OAUTH_TOKEN_ENV] = token
     else:
         raise ValueError(f"unknown auth mode: {auth.mode!r}")
-    if auth.managed_subscription:
-        env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
-        env["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] = "1"
     return env

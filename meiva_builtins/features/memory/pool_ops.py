@@ -6,13 +6,14 @@
 # as `meiva_builtins.features.memory.pool_ops`, so a run needs the checkout's
 # venv (`meiva_builtins` importable) — `consolidation/SKILL.md` invokes them with
 # a bare `python`, which an agent's shell resolves to that venv (the venv's
-# `bin/` leads the PATH every agent process inherits). Stdlib + subprocess plus
-# `dotenv_values` to read the home's `.env`; every helper takes the home or the pool
+# `bin/` leads the PATH every agent process inherits). Stdlib + subprocess plus the
+# home's `host.json` host bootstrap; every helper takes the home or the pool
 # its script resolved at its entry (`base.paths.home.resolve_meiva_home`:
 # `$MEIVA_HOME`, else `~/.meiva`, which builds no Settings).
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -21,7 +22,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
-from dotenv import dotenv_values
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -37,20 +37,29 @@ def pool_dir(home: Path) -> Path:
 
 
 # meiva:note
-# This host's machine name: `MEIVA_MACHINE_NAME` in `environ`, else in `home`'s `.env`. Builds no
-# Settings. A host that declares neither is not a configured unit; the steward would push under a
-# made-up branch, so this refuses instead. `environ` is the process environment its entry script
-# read once -- the steward passes its own, so this helper reads none.
+# This host's name: the launch environment's `MEIVA_MACHINE_NAME`, else `home`'s
+# `host.json` `node` (the host bootstrap owner). Builds no Settings. A home that declares neither
+# is not a configured host; the steward would push under a made-up branch, so this refuses
+# instead. `environ` is the process environment its entry script read once -- the steward passes
+# its own, so this helper reads none.
 def machine_name(home: Path, *, environ: Mapping[str, str]) -> str:
     env = environ.get("MEIVA_MACHINE_NAME", "").strip()
     if env:
         return env
-    declared = (dotenv_values(home / ".env").get("MEIVA_MACHINE_NAME") or "").strip()
-    if declared:
-        return declared
+    host_json = home / "host.json"
+    try:
+        document = object_of(json.loads, host_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise SystemExit(
+            "✗ MEIVA_MACHINE_NAME is set neither in the environment nor readable from "
+            f"{host_json} (node): {type(error).__name__}; the memory branch is machine-<name>"
+        ) from None
+    host_name = document.get("node") if is_object_dict(document) else None
+    if isinstance(host_name, str) and host_name.strip():
+        return host_name.strip()
     raise SystemExit(
         "✗ MEIVA_MACHINE_NAME is set neither in the environment nor in "
-        f"{home / '.env'}; the memory branch is machine-<name>"
+        f"{host_json} (`node`); the memory branch is machine-<name>"
     )
 
 

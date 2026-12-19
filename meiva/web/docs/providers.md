@@ -15,7 +15,7 @@ Each call's provider is a constant in `meiva/web/wiring.py`; switching it is a c
 | `DEEPSEEK_MAX_RESULTS` | 50 | int | DeepSeek's own result ceiling; `count` is clamped to it |
 | `DEEPSEEK_QPS` | 5 | float | reserved request slots per second within one batch |
 
-The values stay on the incumbent pair: adding a provider must not move them. The keys (`BRAVE_API_KEY`, `JINA_API_KEY`, `DEEPSEEK_API_KEY`) are the providers' own variables, read from the environment the process was launched with; no `.env` is read. Both DeepSeek tools authenticate with `DEEPSEEK_API_KEY` — the key the `deepseek-*` models already use — so a model-capable installation needs no second credential.
+The values stay on the incumbent pair: adding a provider must not move them. The keys (`BRAVE_API_KEY`, `JINA_API_KEY`, `DEEPSEEK_API_KEY`) are the providers' own variables, read from the environment the process was launched with; no `.env` is read. The host builds the harness CLI and MH exec/SDK child environment from the host credentials file named by `host.json`, delivering only these names to it. Both DeepSeek tools authenticate with `DEEPSEEK_API_KEY` — the key the `deepseek-*` models already use — so a model-capable installation needs no second credential.
 
 ## What a switch changes for the caller
 

@@ -16,12 +16,15 @@ from base.agents.incarnation.host_sdk import SpawnAgent
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
+from base.host.credentials import HostCredentials
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
 from meiva.input_composer.startup import ComposerSettings
-from services.agent_runner.agent_host.invocation.external.host_commands import launch_field_reader
+from services.agent_runner.agent_host.invocation.external.host_commands import (
+    config_default_reader,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     ClaudeRateLimitObserver,
@@ -50,10 +53,10 @@ class InputSettings:
     read_default: Callable[[str, str], object]
 
     @classmethod
-    def load(cls, home: Path, environ: Mapping[str, str]) -> InputSettings:
+    def load(cls, home: Path, credentials: HostCredentials) -> InputSettings:
         catalog = build_model_catalog(home=home)
-        keys = ProviderKeys.read(catalog.key_envs, environ=environ, env_file={})
-        return cls(catalog, keys, launch_field_reader(environ))
+        keys = ProviderKeys(credentials.secrets)
+        return cls(catalog, keys, config_default_reader())
 
     def for_agent(self, entry: AgentConfig) -> ComposerSettings:
         slices = AgentSlices.resolve(
@@ -71,7 +74,6 @@ def harness_config(
     *,
     user_home: Path,
     clock: Callable[[], datetime],
-    managed_claude_credentials: bool = False,
     on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
     prepare_home: Callable[[Harness, Path], None] | None = None,
     input_settings: InputSettings | None = None,
@@ -94,8 +96,6 @@ def harness_config(
         harness_skip_permissions=config.harness_skip_permissions,
         external_handoff=resolved_external_handoff(config, home, entry, user_home=user_home),
         codex_workspace_tools=entry.codex_workspace_tools,
-        managed_claude_credentials=managed_claude_credentials
-        and entry.harness is Harness.CLAUDE_CODE,
         observe_claude_rate_limit=_claude_observer(
             config, home, entry, clock, on_persist=on_persist_balance
         ),
@@ -167,14 +167,12 @@ def linked_file_policy(
         home / "secrets",
         config_file,
         config.local_token_file,
+        None if config.credentials_file is None else home / config.credentials_file,
     ]
     provider_roots: list[Path | None] = []
     for entry in config.agents:
         if entry.external_handoff is not None:
             provider_roots.append(entry.external_handoff.from_provider_home)
-        for profile in (entry.native, entry.native_fallback):
-            if profile is not None:
-                protected.append(profile.key_file)
     account_home = user_home.resolve()
     shared_homes = (account_home, home.resolve(), account_home / ".codex", account_home / ".claude")
     private_provider_roots = tuple(

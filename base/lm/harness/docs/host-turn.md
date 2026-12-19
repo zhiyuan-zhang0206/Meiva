@@ -9,9 +9,12 @@ and any tools invoked during a turn keep their own dependencies.
 
 The standalone host passes an allowlisted environment. The configured
 provider home supplies the login profile. The Claude adapter also accepts the
-explicit `CLAUDE_CODE_OAUTH_TOKEN` from the process environment and neither
-provider adopts an ambient API key. Network proxy settings use the explicit
-environment passed to the session. Custom provider endpoints and trust
+explicit `CLAUDE_CODE_OAUTH_TOKEN` from the host credentials file through that
+allowlisted environment and neither provider adopts an ambient API key. The same
+allowlist carries the web-search keys (`BRAVE_API_KEY`, `JINA_API_KEY`,
+`DEEPSEEK_API_KEY`) from the host credentials file for an SDK child's
+`meiva.web` calls; model provider keys stay out. Network proxy settings use the
+explicit environment passed to the session. Custom provider endpoints and trust
 configuration belong in the provider profile or configured executable.
 When the turn carries Meiva SDK tools, the launch also names the SDK
 interpreter, the host SDK socket and `MEIVA_HOME` set to the host home, so a

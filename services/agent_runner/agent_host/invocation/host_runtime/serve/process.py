@@ -31,7 +31,7 @@ from ...host_turn_types import SenderLookup
 from ...provider.host_turn import HostHarnessConfig
 from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
-from ..capabilities.memory import semantic_memory
+from ..capabilities.memory import API_KEY_ENV, semantic_memory
 from ..capabilities.peer import HostDeliverFn
 from ..capabilities.schedule_engine import (
     HostScheduleDatabases,
@@ -163,12 +163,9 @@ async def _provision_harnesses(
         environ=process.environ,
         user_home=process.user_home,
         clock=process.clock.now,
-        managed_claude_credentials=process.managed_claude_credentials,
         on_persist_balance=balances.persist_balance,
         prepare_home=skills.prepare,
-        input_settings=await asyncio.to_thread(
-            InputSettings.load, home, {**process.input_environ, **process.environ}
-        ),
+        input_settings=await asyncio.to_thread(InputSettings.load, home, process.credentials),
     )
     harness_configs: dict[UUID, HostHarnessConfig] = {}
 
@@ -528,7 +525,11 @@ async def _run_live_services(
             available_harnesses=config.available_harnesses(),
             memory_root=vault_memory_root(home, process.user_home),
             memory_search_uri=config.memory_search_uri,
-            memory_semantic=semantic_memory(process.environ, config.memory_search_uri),
+            memory_semantic=semantic_memory(
+                config.memory_search_uri,
+                locator=process.embedding_locator,
+                api_key=process.credentials.get(API_KEY_ENV),
+            ),
             attached_status=attached_status,
             send_schedule_message=HostScheduleSink(writes, delivery).from_node,
         )

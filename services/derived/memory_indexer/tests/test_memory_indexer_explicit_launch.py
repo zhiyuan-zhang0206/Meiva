@@ -22,7 +22,9 @@ _CHILD = Path(__file__).with_name("explicit_launch_child.py")
 
 
 def test_defaults_derive_from_home(tmp_path: Path) -> None:
-    launch = parse_explicit_launch(["--home", str(tmp_path)], default_home=tmp_path, environ={})
+    launch = parse_explicit_launch(
+        ["--home", str(tmp_path)], default_home=tmp_path, uid=os.geteuid()
+    )
     home = tmp_path.resolve()
     assert launch.endpoint.pidfile == home / "run" / "memory_indexer.pid"
     assert launch.memory_dir.name == "memory"
@@ -30,14 +32,29 @@ def test_defaults_derive_from_home(tmp_path: Path) -> None:
     assert launch.inputs.embedding_name == "gemini"
 
 
-def test_keys_come_from_the_environment_never_flags(tmp_path: Path) -> None:
-    launch = parse_explicit_launch([], default_home=tmp_path, environ={"GEMINI_API_KEY": " k1 "})
+def _credentials(tmp_path: Path, text: str, *, mode: int = 0o600) -> Path:
+    path = tmp_path / "credentials"
+    _ = path.write_text(text, encoding="utf-8")
+    path.chmod(mode)
+    return path
+
+
+def test_keys_come_from_the_credentials_file_never_flags(tmp_path: Path) -> None:
+    path = _credentials(tmp_path, "GEMINI_API_KEY=k1\n")
+    launch = parse_explicit_launch(
+        ["--credentials-file", str(path)], default_home=tmp_path, uid=os.geteuid()
+    )
     assert launch.inputs.api_key == "k1"
+    without_file = parse_explicit_launch([], default_home=tmp_path, uid=os.geteuid())
+    assert without_file.inputs.api_key is None
 
 
 def test_embeddinggemma_flags_build_its_config(tmp_path: Path) -> None:
+    path = _credentials(tmp_path, "MEIVA_EMBEDDINGGEMMA_API_KEY=sekret\n")
     launch = parse_explicit_launch(
         [
+            "--credentials-file",
+            str(path),
             "--embedding-backend",
             "embeddinggemma",
             "--embedding-url",
@@ -50,7 +67,7 @@ def test_embeddinggemma_flags_build_its_config(tmp_path: Path) -> None:
             "8199",
         ],
         default_home=tmp_path,
-        environ={"MEIVA_EMBEDDINGGEMMA_API_KEY": "sekret"},
+        uid=os.geteuid(),
     )
     config = launch.inputs.embeddinggemma_config
     assert config is not None
@@ -65,7 +82,52 @@ def test_embeddinggemma_flags_build_its_config(tmp_path: Path) -> None:
 def test_embeddinggemma_without_its_target_is_a_usage_error(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         _ = parse_explicit_launch(
-            ["--embedding-backend", "embeddinggemma"], default_home=tmp_path, environ={}
+            ["--embedding-backend", "embeddinggemma"], default_home=tmp_path, uid=os.geteuid()
+        )
+
+
+def test_require_api_key_fails_fast_when_the_selected_backends_key_is_missing(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_launch(["--require-api-key"], default_home=tmp_path, uid=os.geteuid())
+    path = _credentials(tmp_path, "GEMINI_API_KEY=k1\n")
+    launch = parse_explicit_launch(
+        ["--credentials-file", str(path), "--require-api-key"],
+        default_home=tmp_path,
+        uid=os.geteuid(),
+    )
+    assert launch.inputs.api_key == "k1"
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_launch(
+            [
+                "--credentials-file",
+                str(path),
+                "--embedding-backend",
+                "embeddinggemma",
+                "--embedding-url",
+                "http://127.0.0.1:8080/v1/embeddings",
+                "--embedding-model",
+                "gemma",
+                "--embedding-revision",
+                "0" * 40,
+                "--require-api-key",
+            ],
+            default_home=tmp_path,
+            uid=os.geteuid(),
+        )
+
+
+def test_credentials_file_uses_the_shared_strict_reader(tmp_path: Path) -> None:
+    unknown = _credentials(tmp_path, "UNKNOWN_KEY=value\n")
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_launch(
+            ["--credentials-file", str(unknown)], default_home=tmp_path, uid=os.geteuid()
+        )
+    wrong_mode = _credentials(tmp_path, "GEMINI_API_KEY=k1\n", mode=0o644)
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_launch(
+            ["--credentials-file", str(wrong_mode)], default_home=tmp_path, uid=os.geteuid()
         )
 
 

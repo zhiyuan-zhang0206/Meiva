@@ -11,14 +11,13 @@ from base.host.env.agent_env import (
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
 )
+from base.host.env.port_table import FIXED_PORTS
 from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
 from base.paths import (
     chrome_mcp_socket,
     chrome_mcp_socket_candidates,
     computer_mcp_socket,
 )
-
-_DEFAULT_CDP_PORT = "9222"
 
 
 def resolve_run_dir(socket_path: Path | None, environ: Mapping[str, str]) -> Path | None:
@@ -43,8 +42,7 @@ def _resolve_node_home(run_dir: Path | None, environ: Mapping[str, str]) -> Path
 def _resolve_chrome_socket(run_dir: Path | None, environ: Mapping[str, str]) -> Path | None:
     if explicit := environ.get(CHROME_MCP_SOCKET_ENV):
         return Path(explicit).expanduser()
-    raw_port = environ.get("MEIVA_BROWSER_CDP_PORT", _DEFAULT_CDP_PORT).strip()
-    port = int(raw_port) if raw_port.isdigit() else int(_DEFAULT_CDP_PORT)
+    port = FIXED_PORTS["browser"]
     if (home := _resolve_node_home(run_dir, environ)) is not None:
         active = [p for p in chrome_mcp_socket_candidates(home) if is_active_socket(p)]
         if active:

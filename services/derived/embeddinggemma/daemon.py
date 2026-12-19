@@ -5,29 +5,24 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from collections.abc import Mapping, Sequence
-from pathlib import Path
+from collections.abc import Sequence
 from typing import Final
 
 import uvicorn
 
+from base.host.credentials import read_credentials_file
 from services.derived.embeddinggemma.app import create_app
-from services.derived.embeddinggemma.config import ServerConfig, api_key_from, parse_args
+from services.derived.embeddinggemma.config import API_KEY_ENV, ServerConfig, parse_args
 from services.derived.embeddinggemma.contract import DRAIN_S
 from services.derived.embeddinggemma.engine import EngineOpener, open_litert_engine
 
 _LOG_FORMAT: Final = "%(asctime)s %(levelname)s [embeddinggemma] %(message)s"
 
 
-def load_api_key(environ: Mapping[str, str]) -> str | None:
-    home = environ.get("MEIVA_HOME", "").strip()
-    text: str | None = None
-    if home:
-        try:
-            text = (Path(home) / ".env").read_text()
-        except OSError:
-            text = None
-    return api_key_from(environ, text)
+def load_api_key(config: ServerConfig, *, uid: int) -> str | None:
+    if config.credentials_file is None:
+        return None
+    return read_credentials_file(config.credentials_file, uid=uid).get(API_KEY_ENV)
 
 
 def serve(config: ServerConfig, *, open_engine: EngineOpener, api_key: str | None) -> None:
@@ -44,10 +39,11 @@ def serve(config: ServerConfig, *, open_engine: EngineOpener, api_key: str | Non
 
 def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format=_LOG_FORMAT)
+    config = parse_args(sys.argv[1:] if argv is None else argv)
     serve(
-        parse_args(sys.argv[1:] if argv is None else argv),
+        config,
         open_engine=open_litert_engine,
-        api_key=load_api_key(os.environ),
+        api_key=load_api_key(config, uid=os.geteuid()),
     )
 
 

@@ -20,7 +20,7 @@ control plane for sessions, tools, events and channel connections.
 | Agents (multi-agent routing) | Peer agent fleet (`meiva.agents.spawn`), delegation via messages and tasks | |
 | Skills / tools / plugins (ClawHub) | a skill directory under `$MEIVA_HOME/skills/` (Agent Skills standard), MCP via `meiva mcp` | Skills already in SKILL.md form copy in directly; anything else needs porting to SKILL.md or an MCP server covering the same tool. |
 | Cron / webhooks | `meiva schedules` (declarative triggers) | |
-| Config `~/.openclaw/openclaw.json` (JSON5: channels, messages, providers, security) | No single equivalent — host settings live in the home's `.env` and each agent host's `host.json` | |
+| Config `~/.openclaw/openclaw.json` (JSON5: channels, messages, providers, security) | No single equivalent — host settings live in each agent host's `host.json`, unit launch specs and the host credentials file | |
 | Control UI (`openclaw dashboard`, :18789) | Platform fleet view; per-report files in the agent's workspace | |
 | Companion apps (voice, canvas, camera, screen sharing) | No equivalent — Meiva delivers reports and text in its replies | |
 | Memory | Shared memory pool (`~/.meiva/vault/memory`) + per-agent memory | |

@@ -72,7 +72,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
     account = tmp_path.resolve()
     request, agent = birth_fixture(account)
     original = read_config(request.config, home=request.home)
-    native = NativeConfig(thread_id=42, delivery="prefix", model_credentials_from_runner=True)
+    native = NativeConfig(thread_id=42, delivery="prefix")
     config = NodeConfig.model_validate(
         {
             **original.model_dump(),
@@ -222,18 +222,16 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
     )
 
 
-def test_native_model_credentials_require_an_explicit_source(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="requires one model credential source"):
-        _ = NativeConfig(thread_id=42, delivery="prefix")
-    with pytest.raises(ValueError, match="requires one model credential source"):
-        _ = NativeConfig(
-            thread_id=42,
-            delivery="prefix",
-            key_file=tmp_path / "key",
-            model_credentials_from_runner=True,
+def test_native_config_has_no_per_agent_credential_source(tmp_path: Path) -> None:
+    assert NativeConfig(thread_id=42, delivery="prefix").thread_id == 42
+    with pytest.raises(ValidationError):
+        _ = NativeConfig.model_validate(
+            {"thread_id": 42, "delivery": "prefix", "key_file": str(tmp_path / "key")}
         )
-    managed = NativeConfig(thread_id=42, delivery="prefix", model_credentials_from_runner=True)
-    assert managed.key_file is None
+    with pytest.raises(ValidationError):
+        _ = NativeConfig.model_validate(
+            {"thread_id": 42, "delivery": "prefix", "model_credentials_from_runner": True}
+        )
 
 
 def _fail_birth_once_on_a_remote_route(

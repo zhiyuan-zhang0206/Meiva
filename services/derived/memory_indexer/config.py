@@ -47,7 +47,7 @@ class MemoryIndexerConfig:
 
 
 # meiva:note
-# What the indexer daemon takes from its launch flags and environment, read once by its root:
+# What the indexer daemon takes from its launch flags and credentials file, read once by its root:
 # the embedding provider and its call budget, the storage backend and the address of the search
 # service. All of it is restart-bound.
 @dataclass(frozen=True)

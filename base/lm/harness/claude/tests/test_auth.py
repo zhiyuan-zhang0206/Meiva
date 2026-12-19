@@ -70,6 +70,17 @@ def test_the_session_delivery_reaches_the_cli() -> None:
     assert env["MEIVA_PYTHON_EXECUTABLE"] == "/opt/meiva/.venv/bin/python"
 
 
+def test_web_search_credentials_reach_the_cli_from_the_host_allowlist() -> None:
+    web = {
+        "BRAVE_API_KEY": "brave-fixture",
+        "JINA_API_KEY": "jina-fixture",
+        "DEEPSEEK_API_KEY": "deepseek-fixture",
+    }
+    env = build_env(web, AuthConfig(), host=web)
+    for name, value in web.items():
+        assert env[name] == value
+
+
 def test_api_key_mode_passes_exactly_one_secret() -> None:
     env = build_env(
         {"CLAUDE_CODE_OAUTH_TOKEN": "tok"},

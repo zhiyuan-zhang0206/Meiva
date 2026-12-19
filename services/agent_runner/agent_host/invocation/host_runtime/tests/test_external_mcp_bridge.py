@@ -729,11 +729,12 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
 
 async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     _, _, cfg = _build_config(tmp_path / "cfg")
+    cfg = cfg.model_copy(update={"memory_search_uri": "http://127.0.0.1:8290"})
     over = apply_external_runtime_overrides(
         cfg,
         issuer_url="https://mini.example.ts.net/",
         allow_fake_ip_webhooks=True,
-        environ={"MEIVA_MEMORY_SEARCH_URI": "http://127.0.0.1:8290/"},
+        environ={"MEIVA_MEMORY_SEARCH_URI": "http://127.0.0.1:9999/"},
     )
     assert (
         over.external_mcp_issuer_url,
