@@ -23,7 +23,7 @@ __all__ = ["fetch_deps", "fetch_deps_for", "search_deps", "search_deps_for"]
 # meiva:note
 # What every web call is sent with. These are tunables with no operator story, so they live here as
 # constants; the provider keys are the providers' own variables (`BRAVE_API_KEY`, `JINA_API_KEY`,
-# `DEEPSEEK_API_KEY`) in the environment the process was launched with.
+# `DEEPSEEK_API_KEY`) in the launch environment the host builds from the host credentials file.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 SEARCH_PROVIDER = "brave"
 SEARCH_TIMEOUT_S = 10.0

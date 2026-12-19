@@ -1,9 +1,13 @@
 ### Secrets reference
 
-`.env.example` is grouped the same way. Fill the model provider key(s) your
-your selected agent model needs, plus the capability keys for the features you want — a missing
-capability key does not block start, it just makes that one feature raise when an
-agent reaches for it.
+Model provider and capability keys live in the host credentials file named by `host.json`
+(`credentials_file`; mode `0600`, owned by the host user; raw `NAME=value` lines from the
+allowlist in `base/host/credentials.py`). Fill the model provider key(s) your selected agent
+model needs, plus the capability keys for the features you want — a missing capability key does
+not block start, it just makes that one feature raise when an agent reaches for it. The host
+reads the file once at boot, hands each child only the credential names it needs in its launch
+spec, and never logs values. `~/.meiva/.env` is not read by the host and is read only by the
+remaining L2.2 readers until removed.
 
 | Key | Enables | Needed when |
 |---|---|---|

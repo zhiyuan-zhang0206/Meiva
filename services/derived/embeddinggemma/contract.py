@@ -37,7 +37,7 @@ def parse_device(value: str) -> Device:
 def require_artifact_sha256(revision: str | None) -> str:
     if revision is None or _SHA256.fullmatch(revision) is None:
         raise ValueError(
-            "the managed EmbeddingGemma service needs MEIVA_EMBEDDINGGEMMA_REVISION to be the "
-            "lowercase 64-hex SHA256 of the served model file"
+            "the EmbeddingGemma server needs --revision to be the lowercase 64-hex SHA256 of "
+            "the served model file"
         )
     return revision

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import get_args
 
 from services.derived.embeddinggemma.contract import (
@@ -29,6 +30,7 @@ class ServerConfig:
     port: int
     litert_path: str | None = None
     require_api_key: bool = False
+    credentials_file: Path | None = None
 
     def __post_init__(self) -> None:
         require_artifact_sha256(self.revision)
@@ -47,28 +49,8 @@ class ServerConfig:
             raise ValueError(f"EmbeddingGemma port {self.port} is out of range")
         if self.litert_path is not None and not self.litert_path.strip():
             raise ValueError("EmbeddingGemma litert path must be omitted or non-empty")
-
-
-def env_file_value(text: str, name: str) -> str | None:
-    value: str | None = None
-    for raw in text.splitlines():
-        line = raw.strip().removeprefix("export ").lstrip()
-        key, separator, rest = line.partition("=")
-        if not separator or key.strip() != name:
-            continue
-        rest = rest.strip()
-        if len(rest) >= 2 and rest[0] == rest[-1] and rest[0] in {"'", '"'}:
-            value = rest[1:-1]
-        else:
-            value = rest.split(" #", 1)[0].strip()
-    return value or None
-
-
-def api_key_from(environ: Mapping[str, str], env_file_text: str | None) -> str | None:
-    key = environ.get(API_KEY_ENV, "").strip()
-    if key:
-        return key
-    return None if env_file_text is None else env_file_value(env_file_text, API_KEY_ENV)
+        if self.credentials_file is not None and not self.credentials_file.is_absolute():
+            raise ValueError("EmbeddingGemma credentials file path must be absolute")
 
 
 def server_args(config: ServerConfig) -> list[str]:
@@ -92,6 +74,8 @@ def server_args(config: ServerConfig) -> list[str]:
     ]
     if config.litert_path is not None:
         args += ["--litert-path", config.litert_path]
+    if config.credentials_file is not None:
+        args += ["--credentials-file", str(config.credentials_file)]
     if config.require_api_key:
         args.append("--require-api-key")
     return args
@@ -108,6 +92,7 @@ class _Args(argparse.Namespace):
     port: int
     litert_path: str | None = None
     require_api_key: bool = False
+    credentials_file: Path | None = None
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -118,6 +103,12 @@ def _parser() -> argparse.ArgumentParser:
     _ = parser.add_argument("--max-input-length", required=True, type=int)
     _ = parser.add_argument("--port", required=True, type=int)
     _ = parser.add_argument("--litert-path")
+    _ = parser.add_argument(
+        "--credentials-file",
+        type=Path,
+        default=None,
+        help="host credentials file named by host.json (mode 0600, host user owned)",
+    )
     _ = parser.add_argument("--require-api-key", action="store_true")
     return parser
 
@@ -135,4 +126,5 @@ def parse_args(argv: Sequence[str]) -> ServerConfig:
         port=ns.port,
         litert_path=ns.litert_path,
         require_api_key=ns.require_api_key,
+        credentials_file=ns.credentials_file,
     )

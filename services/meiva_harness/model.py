@@ -77,7 +77,7 @@ def bind_harness_model(
         ) from error
     if not key:
         raise HarnessModelUnavailableError(f"missing model credential {alias} for {spec.model}")
-    keys = ProviderKeys({alias: key})
+    keys = ProviderKeys({**spec.provider_keys, alias: key})
     try:
         llm, _ = build_chat_model_bound(
             spec.model,

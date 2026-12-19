@@ -2,17 +2,20 @@
 # Explicit CLI launch of the memory-indexer daemon: the embedding provider, the search service
 # address, the memory directory and the health port all come from flags, with defaults derived
 # from `--home`, so a managed host sidecar starts it with no configuration owner and no remote
-# configuration fetch. Secrets are never flags: the API keys come from the environment mapping
-# the caller passes in.
+# configuration fetch. The API keys are never flags: the sidecar takes `--credentials-file` (the
+# host.json-named host credentials file) and reads `GEMINI_API_KEY` and
+# `MEIVA_EMBEDDINGGEMMA_API_KEY` from it with the shared strict reader; `--require-api-key` fails
+# the start when the selected embedding backend's key is missing.
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from base.daemon.endpoints import ServiceEndpoint
+from base.host.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
 from base.host.env.port_table import FIXED_PORTS
 from base.paths import memory_dir
 from services.derived.memory_indexer.config import MemoryIndexerInputs
@@ -32,9 +35,9 @@ class ExplicitLaunch:
     inputs: MemoryIndexerInputs
 
 
-def _key(environ: Mapping[str, str], name: str) -> str | None:
-    value = environ.get(name, "").strip()
-    return value or None
+def _key(credentials: HostCredentials, name: str) -> str | None:
+    value = credentials.get(name)
+    return value.strip() if value and value.strip() else None
 
 
 class _Args(argparse.Namespace):
@@ -49,11 +52,11 @@ class _Args(argparse.Namespace):
     embedding_model: str | None
     embedding_revision: str | None
     embed_timeout: float
+    credentials_file: Path | None
+    require_api_key: bool
 
 
-def parse_explicit_launch(
-    argv: Sequence[str], *, default_home: Path, environ: Mapping[str, str]
-) -> ExplicitLaunch:
+def parse_explicit_launch(argv: Sequence[str], *, default_home: Path, uid: int) -> ExplicitLaunch:
     parser = argparse.ArgumentParser(description="Memory indexer (explicit launch)")
     _ = parser.add_argument("--home", type=Path, default=default_home)
     _ = parser.add_argument("--memory-dir", type=Path, default=None)
@@ -66,6 +69,17 @@ def parse_explicit_launch(
     _ = parser.add_argument("--embedding-model", default=None)
     _ = parser.add_argument("--embedding-revision", default=None)
     _ = parser.add_argument("--embed-timeout", type=float, default=DEFAULT_EMBED_TIMEOUT_S)
+    _ = parser.add_argument(
+        "--credentials-file",
+        type=Path,
+        default=None,
+        help="host credentials file named by host.json (mode 0600, host user owned)",
+    )
+    _ = parser.add_argument(
+        "--require-api-key",
+        action="store_true",
+        help="fail the start when the selected embedding backend's key has no value",
+    )
     ns = parser.parse_args(argv, namespace=_Args())
     home = ns.home.resolve()
     health_port = ns.health_port
@@ -73,8 +87,15 @@ def parse_explicit_launch(
         parser.error("--health-port must be in 1..65535")
     if ns.embed_timeout <= 0:
         parser.error("--embed-timeout must be positive")
+    credentials = NO_CREDENTIALS
+    if ns.credentials_file is not None:
+        try:
+            credentials = read_credentials_file(ns.credentials_file, uid=uid)
+        except ValueError as exc:
+            parser.error(str(exc))
     name = ns.embedding_backend
-    gemma_key = _key(environ, _GEMMA_KEY_ENV)
+    gemini_key = _key(credentials, _GEMINI_KEY_ENV)
+    gemma_key = _key(credentials, _GEMMA_KEY_ENV)
     try:
         gemma_config = factory.embeddinggemma_config(
             name,
@@ -85,6 +106,17 @@ def parse_explicit_launch(
         )
     except ValueError as exc:
         parser.error(str(exc))
+    if ns.require_api_key:
+        key_env, key = (
+            (_GEMMA_KEY_ENV, gemma_key)
+            if name == "embeddinggemma"
+            else (_GEMINI_KEY_ENV, gemini_key)
+        )
+        if key is None:
+            parser.error(
+                f"--require-api-key needs {key_env} in the host credentials file named by "
+                "--credentials-file"
+            )
     pidfile, memory = ns.pidfile, ns.memory_dir
     return ExplicitLaunch(
         home=home,
@@ -97,7 +129,7 @@ def parse_explicit_launch(
         inputs=MemoryIndexerInputs(
             embedding_name=name,
             embed_timeout_s=ns.embed_timeout,
-            api_key=_key(environ, _GEMINI_KEY_ENV),
+            api_key=gemini_key,
             backend_name=ns.search_backend,
             search_uri=ns.search_uri,
             embeddinggemma_config=gemma_config,

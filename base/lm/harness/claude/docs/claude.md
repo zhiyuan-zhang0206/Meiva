@@ -137,7 +137,7 @@ the window unknown rather than guessing another model's window.
   variables (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`)
   stay blanked rather than dropped, and each mode restores exactly one from the host:
   subscription mode the `claude setup-token` token when the cluster configures
-  `CLAUDE_CODE_OAUTH_TOKEN` (otherwise the CLI uses its own stored login), API-key
+  `CLAUDE_CODE_OAUTH_TOKEN` in the host credentials file (otherwise the CLI uses its own stored login), API-key
   mode the key the caller names. The per-token billing variables never ride in
   subscription mode ([the subscription token](../../../../agents/docs/harness/availability.md#claude-code-subscription-token)). The
   host SDK socket and the runner's home ride because they are on the allowlist — a

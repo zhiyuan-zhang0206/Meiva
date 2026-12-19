@@ -1,9 +1,9 @@
 # meiva:note
 # The provider API keys a process holds, as one value.
 #
-# A composition root reads the process environment and the home's `.env` once into a
-# `ProviderKeys` (`base.lm.factory.process_provider_keys`) and hands it to the
-# builders; a provider takes its key from `ctx.keys`, never from `os.environ`.
+# A composition root reads its credential source once into a `ProviderKeys`
+# (the host's credentials file, or the SDK's boot) and hands it to the builders; a provider takes
+# its key from `ctx.keys`, never from `os.environ`.
 
 from __future__ import annotations
 
@@ -66,6 +66,6 @@ class ProviderKeys:
         if not key:
             raise MissingProviderKeyError(
                 f"{key_env} not set — this provider needs its key; "
-                "configure in ~/.meiva/.env or export before starting"
+                "configure it in the host credentials file or export before starting"
             )
         return key

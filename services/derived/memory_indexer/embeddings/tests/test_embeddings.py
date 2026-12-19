@@ -553,7 +553,9 @@ def test_embed_no_api_key_raises() -> None:
         _provider(api_key=None, transport=fake).embed_query("hello")
     message = str(exc_info.value)
     assert "GEMINI_API_KEY" in message
-    assert ".env" in message  # actionable: points the operator at where to set it
+    assert "credentials file" in message
+    assert "--credentials-file" in message
+    assert ".env" not in message
     assert fake.calls == []
 
 

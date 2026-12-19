@@ -50,7 +50,6 @@ __all__ = [
     "PLACEHOLDER_DB_URL",
     "enforce_cluster_env_authority",
     "load_meiva_env",
-    "project_watcher_runner_env",
 ]
 
 # See `_is_launcher_runner_projection`.
@@ -197,53 +196,6 @@ def _is_launcher_redis_url(env: Mapping[str, str], value: str | None) -> bool:
         return bool(urlsplit(value).hostname)
     except ValueError:
         return False
-
-
-# meiva:note
-# Return the launcher's validated data-plane URLs for a watcher session.
-#
-# This is an OVERRIDE. A shell's base env is the pty-sessions service's own env; what this
-# function adds is the launcher's own runner data-plane URLs, which the base env does not carry. Only an agent launch tree may
-# forward them. A profile-less process on the secured default-home gateway can carry the
-# owner URL after config import; refuse that launch before it creates a doomed watcher
-# session.
-# Redis always authenticates, so only a named, password-carrying runtime ACL
-# URL is forwarded, never the `default` admin user, whatever the bearer.
-#
-# `env` is the agent process's environment (`os.environ` at the SDK composition
-# root, `meiva/watcher/wiring.py`), `home` its home and `user_home` the OS user's.
-def project_watcher_runner_env(
-    env: Mapping[str, str], *, home: Path, user_home: Path
-) -> dict[str, str]:
-    db_url = env.get("MEIVA_DB_URL")
-    redis_url = env.get("MEIVA_REDIS_URL")
-    if (
-        db_url
-        and redis_url
-        and _is_launcher_runner_projection(env, db_url)
-        and _is_launcher_redis_url(env, redis_url)
-    ):
-        try:
-            db_host = urlsplit(db_url).hostname
-            redis_parts = urlsplit(redis_url)
-            redis_user, redis_password = redis_parts.username, redis_parts.password
-        except ValueError:
-            db_host = redis_user = redis_password = None
-        if db_host and redis_user not in (None, "default") and redis_password:
-            return {"MEIVA_DB_URL": db_url, "MEIVA_REDIS_URL": redis_url}
-
-    if home.resolve() == (user_home / ".meiva").resolve() and env.get("MEIVA_CLUSTER_SECRET"):
-        from base.host.env.bootstrap import config_source_is_local
-        from base.host.env.dotenv_file import env_file_path, read_env_aliases
-
-        if config_source_is_local(env, env_file=read_env_aliases(env_file_path(home))):
-            raise RuntimeError(
-                "watcher launch needs an agent-profile process with an meiva_runner "
-                "MEIVA_DB_URL and runner MEIVA_REDIS_URL; this secured default home "
-                "cannot supply a validated runner projection. Launch the "
-                "watcher from an agent-profile process."
-            )
-    return {}
 
 
 def _force_declared(

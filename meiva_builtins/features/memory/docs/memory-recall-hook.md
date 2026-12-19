@@ -12,7 +12,7 @@ feature is [meiva_memory](meiva_memory.md)'s.
 
 ## Trigger conditions
 
-- **Feature gate**: `settings.passive_memory_recall_enabled` (env `MEIVA_PASSIVE_MEMORY_RECALL`) — the entire hook is a no-op when it is off; its default and the cluster opt-out are in [Memory Recall — Passive Memory Recall](memory-recall.md)
+- **Feature gate**: `settings.passive_memory_recall_enabled` (per-Agent slice field; no `.env` override) — the entire hook is a no-op when it is off; its default and the opt-out are in [Memory Recall — Passive Memory Recall](memory-recall.md)
 - **Positive gate** `tail_has_recallable_inbound` (`agent/messages/tail.py`): since the last `AIMessage`, inbound from user chat, peer agents (`agent:`), scheduled turns (`schedule:`), or system notices triggers recall. Shell wake-ups (`shell:`) and historical watcher messages (`watcher:`) are skipped.
 - If auto-compact hook would also trigger in the same turn, **defers** (returns None) — `messages` have add_messages reducer that merges, without failing loud, but auto-compact's REMOVE_ALL full replacement is order-sensitive and would swallow the same-turn appended note
 

@@ -42,15 +42,47 @@ Two rules:
 | Peer-to-peer requests (delivery, directory and operator reconcile) | the shared cluster bearer token file `peer.cluster_token_file` (`cluster-token`), sent as `Authorization: Bearer` with `X-Meiva-Peer-Host` naming the sender | the receiving host, constant-time comparison of the token digest; the sender must be another known host (`{node} ∪ peer.endpoints` from its `host.json`) |
 | A host's local `/api` for the operator's CLI, SDK and web UI | a bearer token from the host's private operator token file (mode `0600`, at least 32 random bytes) | the host's API auth, constant-time comparison; a blank token never verifies |
 | Local agent and service calls on one host | the agent host derives the caller from the local connection and its process ancestry; no database password or cluster secret is handed to the caller | the agent host (a cooperative boundary under one OS account) |
-| Provider keys (`ANTHROPIC_API_KEY` and others) | per-machine `~/.meiva/.env` | the provider |
+| Provider credentials (provider API keys and their extras, `CLAUDE_CODE_OAUTH_TOKEN`, `MEIVA_EMBEDDINGGEMMA_API_KEY`, web-search keys) | the single host credentials file named by `host.json` `credentials_file`, relative to the host home: mode `0600`, owned by the host user, `NAME=value` lines from the closed allowlist owned next to its reader (`base/host/credentials.py`) | the provider or consumer that declares that name; the host refuses unknown names, bad modes or a foreign owner at boot and never logs a value |
 
 Reach is a separate fact from credentials. Remove a host from every peer's
 `host.json` endpoints when it leaves the cluster, and rotate the shared cluster
 token file to retire every peer credential at once. There is no operator key or
 signed membership to revoke.
 
-Secrets never ride argv or logs. A host holds only the shared cluster token file
-and the local operator token file.
+Secrets never ride argv or logs. A host holds the shared cluster token file,
+the local operator token file and the credentials file named by `host.json`.
+The host reads the credentials file once at boot. **Delivery rule:** the host
+hands each child process only the credential names it needs, in the child's
+launch spec:
+
+- an allowlisted environment for processes the host spawns (harness CLIs and
+  MH exec/SDK children): `CLAUDE_CODE_OAUTH_TOKEN`, `BRAVE_API_KEY`,
+  `JINA_API_KEY` and `DEEPSEEK_API_KEY`, alongside the launch facts those
+  processes need;
+- Native `ProviderKeys` and semantic-memory locators, built from the same file;
+- `--credentials-file <abs path>` argv for launchd sidecars that read the file
+  themselves: the `embeddinggemma` and `memory-indexer` sidecars. Each sidecar
+  takes `--credentials-file` (and `--require-api-key`); until `host_deploy`
+  renders sidecar units, the installed plist must carry them.
+
+The credentials file accepts UTF-8 without a byte-order mark (BOM), one
+`NAME=value` line per file line, blank lines and lines whose first
+non-whitespace character is `#` ignored, surrounding whitespace stripped, CRLF
+accepted, and names from the closed allowlist. A value is written raw: it is
+non-empty, has no NUL or carriage return, is not wrapped in matching single or
+double quotes, and contains no ` #`. Quotes, inline comments, `export`,
+interpolation and legacy dotenv forms are refused; errors report `path:line`
+and the kind of error only, never a value or any part of the malformed line.
+
+The shipped desktop app (`ui/app`) is still an active consumer of
+`MEIVA_CLUSTER_SECRET` in `$MEIVA_HOME/.env` for auto-login; it migrates to this
+credential contract in a follow-up.
+
+Until L2.2 deletes the remaining legacy readers, `$MEIVA_HOME/.env` is still
+read by the legacy `base/config` boot (`MEIVA_MACHINE_SERVE_GATEWAY` through
+`base.host.env.bootstrap.config_source_is_local`), `base/cluster/derive.py`
+(`redis_password_from_env`) and the CLI database runtime
+(`cli/database/runtime.py`). Deleting the file waits for L2.2.
 
 ## Verification
 
@@ -67,6 +99,6 @@ and the local operator token file.
 | Key / file | Default | What the open value allows | Check |
 |---|---|---|---|
 | operator token file | created at host setup | any local process able to read the file acts as the operator | file mode is `0600`; it is the conventional `LOCAL_TOKEN_FILE_NAME` (`base/host/host_bootstrap.py`) in `~/.meiva/host/` unless `~/.meiva/host/host.json` names another `local_token_file` |
-| launchd plists and deploy staging | written by the deployer | a plist keeps its job's `EnvironmentVariables`, which can hold a credential (a host plist may carry `CLAUDE_CODE_OAUTH_TOKEN`); any local process able to read a copy holds it | the deployer writes every plist it stages or installs, and every other staged file, as mode `0600` (a new file renamed over the old one) in `0700` directories (`scripts/host_ops/host_deploy/owner_only.py`); copies an earlier deployer left under `~/.meiva/host/state/deploy-staging/` and `state/backups/` keep their old mode until removed |
+| launchd plists and deploy staging | written by the deployer | a plist keeps its job's `EnvironmentVariables`, so any credential mistakenly placed there can be read by local processes; `host preflight` strips `CLAUDE_CODE_OAUTH_TOKEN` because it comes from the credentials file | the deployer writes every plist it stages or installs, and every other staged file, as mode `0600` (a new file renamed over the old one) in `0700` directories (`scripts/host_ops/host_deploy/owner_only.py`); copies an earlier deployer left under `~/.meiva/host/state/deploy-staging/` and `state/backups/` keep their old mode until removed |
 | Tailscale ACL | the tailnet default admits every device | any tailnet device can reach `:8280` | restrict `:8280` to the four hosts, then verify each pair |
-| `~/.meiva/.env` provider keys | unset | provider calls fail | present on each host that runs agents; set once per machine |
+| host credentials file (`host.json` `credentials_file`) | none (no credentials) | any local process that can read the file holds every credential line in it | path relative to the host home; mode `0600`, owned by the host user; raw `NAME=value` lines from the allowlist (see the accepted syntax above); host boot refuses a missing named file, a symlink, a BOM, quotes or inline comments, a bad owner or mode, an unknown name or a duplicate. Legacy `.env` provider lines move here |

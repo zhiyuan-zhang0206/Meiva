@@ -610,10 +610,10 @@ def _main_explicit(launch: ExplicitLaunch) -> None:
 
 def main(argv: Sequence[str] | None = None) -> None:
     """Entry point: every value comes from flags (defaults derive from `--home`); the API keys
-    come from the process environment."""
+    come from the host credentials file named by `--credentials-file`."""
     args = sys.argv[1:] if argv is None else list(argv)
     _main_explicit(
-        parse_explicit_launch(args, default_home=meiva_home().resolve(), environ=os.environ)
+        parse_explicit_launch(args, default_home=meiva_home().resolve(), uid=os.geteuid())
     )
 
 

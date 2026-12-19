@@ -8,8 +8,9 @@ A specific deployment's concrete machine roster, SSH access pattern, cloud-host
 access, host layout, and which local files hold which credentials are
 operator-specific and not generic — they belong in your own private deployment
 notes, not here. The placeholders to fill in: a host is reached at
-`http://<host>:8280` over the tailnet, secrets live in per-machine `~/.meiva/.env` +
-`~/.meiva/secrets/*.env`, and SSH keys are per dev machine.
+`http://<host>:8280` over the tailnet, secrets live in the host credentials file named by
+`host.json` (`credentials_file`, mode `0600`) plus per-machine `~/.meiva/secrets/*.env`, and SSH
+keys are per dev machine.
 
 ## Tool caches
 

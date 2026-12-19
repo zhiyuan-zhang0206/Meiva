@@ -8,8 +8,10 @@ resolve against the OS default (`/usr/bin:/bin:/usr/sbin:/sbin`), so a real spaw
 failed while `which codex` in a shell succeeded. Two rules close that gap.
 
 The environment a session starts from is a required value: the host builds it explicitly
-(`_harness_environment` in `services/agent_runner/agent_host/invocation/host_runtime/__main__.py`)
-and hands it to the session, which never falls back to the process environment.
+(`build_harness_environment` in `services/agent_runner/agent_host/invocation/provider/host_turn.py`)
+and hands it to the session, which never falls back to the process environment. The allowlist
+carries `CLAUDE_CODE_OAUTH_TOKEN` and the web-search keys (`BRAVE_API_KEY`, `JINA_API_KEY`,
+`DEEPSEEK_API_KEY`) from the host credentials file, and no model provider key.
 
 `base/host/env/harness_binaries.py::with_harness_path` rebuilds `PATH`: the host's own entries first,
 then the directories harness CLIs install into (`~/.local/bin`, `~/.npm-global/bin`,

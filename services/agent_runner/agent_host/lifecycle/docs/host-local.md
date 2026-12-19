@@ -54,6 +54,23 @@ fenced the legacy writer. Restarts reconcile previously running turns, and scan
 durable inbox entries. A provider turn whose outcome remains unknown is held for
 reconciliation. Newly accepted inbox items stay visible in the timeline.
 
+The host reads no `.env`: node identity and bootstrap facts come from `host.json`,
+launch values from unit flags and the launch environment, per-Agent settings from
+the registry, and secrets from the single host credentials file named by
+`host.json` `credentials_file` (a path relative to the host home). The file is
+mode `0600`, owned by the host user, and holds `NAME=value` lines from the closed
+allowlist in `base/host/credentials.py`; the host reads it once at boot and
+refuses an unknown name, a missing named file, a symlink, or a wrong mode or
+owner. Names and values are never logged. The host hands each child process only
+the credential names it needs, in the child's launch spec: the harness CLI and
+MH exec/SDK child environments get `CLAUDE_CODE_OAUTH_TOKEN` and the web-search
+keys (`BRAVE_API_KEY`, `JINA_API_KEY`, `DEEPSEEK_API_KEY`) from this file,
+Native `ProviderKeys` and semantic-memory locators are built from it, and the
+`embeddinggemma` and `memory-indexer` sidecars read it themselves through
+`--credentials-file`. The sidecar takes `--credentials-file` (and
+`--require-api-key`); until `host_deploy` renders sidecar units, the installed
+plist must carry them.
+
 An Agent defaults to `harness: "claude_code"` and uses the node's `claude`
 executable with OS `$HOME/.claude`. Set `harness: "codex"` for an Agent that
 uses the node's `codex` executable with OS `$HOME/.codex`. Set
@@ -105,8 +122,6 @@ A serving host start does two things before anything else
 
 From then on stdlib and loguru records go to `host.jsonl` only (httpx and httpcore at WARNING);
 stderr receives only crash output, such as an uncaught traceback or faulthandler.
-`--check-managed-provider-credentials` is a report for its caller, not a host start: it opens no
-log and keeps its records on its stderr.
 
 ### Turn recovery
 
@@ -183,13 +198,9 @@ strict configuration rejects them at load, so remove them by hand from the Agent
 registry rows and any full `host.json` before this release starts (`config.py`,
 `host_json.py`).
 
-Claude Code normally uses `bypassPermissions` for this profile. With
-[offline managed provider credentials](#offline-managed-provider-credentials),
-Claude's credential isolation forces `default` mode. The host then uses
-Claude's explicit tool approvals for Bash, Edit, Glob, Grep, NotebookEdit,
-Read, WebFetch, WebSearch, and Write. Claude's deny and ask rules, tool
-sandbox, and platform safeguards still apply. Meiva MCP approvals are limited
-to the Agent's enabled tools.
+Claude Code normally uses `bypassPermissions` for this profile. Claude's deny
+and ask rules, tool sandbox, and platform safeguards still apply. Meiva MCP
+approvals are limited to the Agent's enabled tools.
 
 Antigravity uses its `--dangerously-skip-permissions` option. ACP requests
 that the provider delegates to the host still require a current ACP session,
@@ -214,28 +225,25 @@ runtime directory.
 ```json
 "native": {
   "thread_id": 701,
-  "key_file": "/absolute/node-home/model-key",
   "delivery": "prefix",
   "label": "Local assistant"
 }
 ```
 
-Keep the positive thread ID unique on the node and stable across restarts. Give
-the model credential file mode `0600`. Agents with the same model and credential
-file share a client. An unavailable client fails the affected Agent's new turn
-before model submission. The ordinary CodeAct exec child runs in the Agent
-workspace under the Node account.
-
-An approved runner launcher can supply the existing catalog model credentials
-in its managed launch environment. Set `native.model_credentials_from_runner`
-on the intended Agents and omit `native.key_file`. The host requires the
-runner launcher profile and uses only the selected catalog model's credential.
-This option consumes the launcher's delivery and does not perform configuration
-bootstrap or read another home. Credential values stay with the Native model
-client and out of the execution subprocess environment.
-If the approved runner delivery or selected credential is absent, the
-affected Agent reports a turn as not submitted. Other configured Agents
-continue to work.
+Keep the positive thread ID unique on the node and stable across restarts. The
+host builds every Native agent's `ProviderKeys` from the host credentials file
+named by `host.json`, including the provider extras (`ANTHROPIC_WORKSPACE_ID`,
+`ANTHROPIC_CUSTOM_HEADERS`) and the keys skill recall and decision models use
+(`GEMINI_API_KEY`, ...). Agents with the same model and reasoning effort share a
+client. An unavailable client or a missing selected credential fails the affected
+Agent's new turn before model submission with a reason naming the missing
+variable; other configured Agents continue to work. The ordinary CodeAct exec
+child runs in the Agent workspace under the host account and receives only the
+web-search credentials it needs (`BRAVE_API_KEY`, `JINA_API_KEY`,
+`DEEPSEEK_API_KEY`) in its launch environment; model provider keys stay with
+the Native model client and out of its execution environment.
+Per-agent credential files and the runner-launcher credential switch are retired:
+`native.key_file` and `native.model_credentials_from_runner` are refused.
 
 This profile accepts text chat, runs `execute_code` in a local subprocess, and
 commits prefix replies and cancellation evidence through SQLite. Node gateway
@@ -251,11 +259,13 @@ evidence before resuming.
 Start from the selected checkout and pass the node home explicitly.
 
 Claude Code uses the login in its configured provider home, or the Claude
-subscription token supplied to the host process by its service launcher as
-`CLAUDE_CODE_OAUTH_TOKEN`. The host captures the launch environment and keeps
-the token in memory for the Claude session launcher. The SDK's version probe,
-other providers, and scheduled processes inherit a credential-free environment.
-Supply the subscription token through the service's credential delivery.
+subscription token `CLAUDE_CODE_OAUTH_TOKEN` in the host credentials file named
+by `host.json`. The host keeps the token in the harness CLI environment allowlist
+for the Claude session launcher; the host LaunchAgent plist no longer carries the
+token (`host preflight` strips it). The SDK's version probe, other providers, and
+scheduled processes inherit no model credential; the harness/SDK child
+allowlist carries only the credential names they need. Supply the subscription
+token in the host credentials file.
 
 An external Agent validates its executable, workspace and provider home at its
 own startup. If validation fails, the host logs the Agent ID and the original
@@ -266,36 +276,6 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.host_runtime \
   --home "$NODE_HOME" --config "$NODE_HOME/host.json"
 ```
-
-### Offline managed provider credentials
-
-Use the same local service account and the existing installed Meiva
-configuration home. Keep the new host home separate. Installed gateways read
-their normal local configuration. Pure runners read the installed home's `.env`
-and their locally installed unit capability. The existing node name and runner
-role must match the new host profile. This choice never contacts the old
-gateway or starts old services.
-
-Before starting the selected candidate, check the configured credentials:
-
-```bash
-MEIVA_HOME="$HOME/.meiva" "$REPO/.venv/bin/python" \
-  -m services.agent_runner.agent_host.invocation.host_runtime \
-  --home "$NODE_HOME" --config "$NODE_HOME/host.json" \
-  --check-managed-provider-credentials
-```
-
-This prints the authority source and credential availability by model, then
-exits. It makes no provider request. Run the same command with
-`--managed-provider-credentials` to use that authority at normal host startup.
-Native entries opting in set `native.model_credentials_from_runner: true`.
-Active managed Claude entries require the installed subscription setting.
-Claude uses the provider's child-process isolation and requires the provider's
-platform isolation support. The ordinary host launch is unchanged.
-
-A pure runner needs its installed home's `.env` to name this node and authorize
-an agent runner. An unreadable configuration, a node-name mismatch, or a missing
-runner authorization blocks the managed startup.
 
 ## Creating a new local Agent
 

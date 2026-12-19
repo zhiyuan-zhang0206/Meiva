@@ -31,12 +31,18 @@ from scripts.lint.ratchets.count_ratchet import (  # noqa: E402 - standalone scr
 # What counts as a reader of the old plane. `base-config-import` is any import of the package
 # outside the package itself; `settings-from-environment` is a `<Name>Settings.from_environment`
 # call; `env-file-boot` is a call that loads a home's `.env` or builds the boot owner over it;
-# `dotenv-library` is a direct import of python-dotenv, which would bypass the other three.
+# `dotenv-library` is a direct import of python-dotenv, which would bypass the other three;
+# `env-file-read` is a direct `.env` path expression (a path join, Path/open call, or f-string)
+# that would read a home's dotenv file without going through the retiring boot helper.
+# Remaining baseline entries are live L2.2 readers (the retiring dotenv helpers and
+# `base/cluster/derive.py:redis_password_from_env`), not definitions; `.env` deletion waits for
+# L2.2.
 KINDS = (
     "base-config-import",
     "settings-from-environment",
     "env-file-boot",
     "dotenv-library",
+    "env-file-read",
 )
 _ENV_FILE_BOOT_CALLEES = frozenset(
     {
@@ -108,6 +114,104 @@ def _call_kind(node: ast.Call) -> str | None:
     return None
 
 
+_ENV_PATH_CALLS = frozenset(
+    {
+        "Path",
+        "PurePath",
+        "PosixPath",
+        "PurePosixPath",
+        "WindowsPath",
+        "PureWindowsPath",
+        "open",
+        "join",
+        "joinpath",
+        "with_name",
+    }
+)
+
+
+def _env_path_text(value: str) -> bool:
+    return value == ".env" or value.endswith(("/.env", "\\.env"))
+
+
+def _assigned_env_names(tree: ast.AST) -> frozenset[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if (
+            isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+            and _env_path_text(value.value)
+        ):
+            names.update(target.id for target in targets if isinstance(target, ast.Name))
+    return frozenset(names)
+
+
+def _env_literal(node: ast.expr, env_names: frozenset[str] = frozenset()) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in env_names
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return _env_path_text(node.value)
+    if isinstance(node, ast.JoinedStr):
+        return any(
+            isinstance(part, ast.Constant)
+            and isinstance(part.value, str)
+            and _env_path_text(part.value)
+            for part in node.values
+        )
+    return False
+
+
+def _contains_env_path(node: ast.expr, env_names: frozenset[str] = frozenset()) -> bool:
+    if _env_literal(node, env_names):
+        return True
+    if isinstance(node, ast.BinOp):
+        return _contains_env_path(node.left, env_names) or _contains_env_path(node.right, env_names)
+    if isinstance(node, ast.Call):
+        return any(_contains_env_path(arg, env_names) for arg in node.args) or any(
+            _contains_env_path(keyword.value, env_names) for keyword in node.keywords
+        )
+    return False
+
+
+class _EnvFileReadVisitor(ast.NodeVisitor):
+    def __init__(self, env_names: frozenset[str] = frozenset()) -> None:
+        self.count = 0
+        self.env_names = env_names
+
+    def visit_BinOp(self, node: ast.BinOp) -> None:
+        if isinstance(node.op, (ast.Div, ast.Add)) and _contains_env_path(node, self.env_names):
+            self.count += 1
+            return
+        self.generic_visit(node)
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        if _env_literal(node, self.env_names):
+            self.count += 1
+            return
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if _callee_name(node.func) in _ENV_PATH_CALLS and any(
+            _contains_env_path(arg, self.env_names) for arg in node.args
+        ):
+            self.count += 1
+            return
+        self.generic_visit(node)
+
+
+def _env_file_reads(source: str) -> int:
+    tree = ast.parse(source)
+    visitor = _EnvFileReadVisitor(_assigned_env_names(tree))
+    visitor.visit(tree)
+    return visitor.count
+
+
 def findings_in_source(source: str) -> Counter[str]:
     """The plane readers in one module's source, counted by kind."""
     counts: Counter[str] = Counter()
@@ -116,6 +220,8 @@ def findings_in_source(source: str) -> Counter[str]:
             counts.update(_import_kinds(node))
         elif isinstance(node, ast.Call) and (kind := _call_kind(node)) is not None:
             counts[kind] += 1
+    if (reads := _env_file_reads(source)) > 0:
+        counts["env-file-read"] += reads
     return counts
 
 

@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import json
 import logging
 import os
 import random
@@ -14,25 +13,21 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.system_zone import system_timezone as system_timezone_of
 from base.clock.system_zone import zone_name
 from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.write import verify_sqlite_version
-from base.host.env.boot_policy import serve_flag
-from base.host.env.bootstrap import launcher_context
-from base.host.env.dotenv_boot import load_meiva_env
+from base.host.credentials import HostCredentials, read_host_credentials
+from base.host.env.agent_env import WEB_CREDENTIAL_NAMES
 from base.host.exit_codes import hard_exit
 from base.host.net.auth import new_session_id
 from base.host.system.process_supervisor import ProcessSupervisor
-from base.lm.harness.claude import OAUTH_TOKEN_ENV
-from base.log import guard_default_logging, install_stdlib_intercept, prepare_process_logging
+from base.log import install_stdlib_intercept, prepare_process_logging
 from base.log.sinks import RotationPolicy, add_flat_json_sink
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.os_platform import DAEMON_FD_LIMIT, Platform, raise_fd_limit
 from base.paths import logs_dir
-from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
 from services.agent_runner.host_deploy import (
@@ -44,7 +39,8 @@ from services.agent_runner.host_deploy import (
 from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot, release_of
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ...lifecycle.stdio import rotate_stderr_file
-from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
+from ..provider.host_turn import build_harness_environment
+from .capabilities.memory import embedding_locator
 from .capabilities.schedule_engine import ScheduleLaunch
 from .config import (
     AgentConfig,
@@ -65,6 +61,7 @@ from .serve.meiva_harness import MeivaHarnessConfig
 from .serve.process import serve_host
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
+_SCHEDULE_ENV_KEYS = _LOCAL_ENV | WEB_CREDENTIAL_NAMES
 
 _log = logging.getLogger(__name__)
 
@@ -78,8 +75,6 @@ HOST_LOG_ROTATION = RotationPolicy(size_bytes=20 * 1024 * 1024, keep=10, max_age
 class _HostArguments(argparse.Namespace):
     home: Path
     config: Path
-    managed_provider_credentials: bool
-    check_managed_provider_credentials: bool
     browser_host: str
     browser_port: int | None
     web_upstream_port: int | None
@@ -107,9 +102,6 @@ def apply_external_runtime_overrides(
         updates["external_mcp_issuer_url"] = validate_http_url(raw_issuer)
     if allow_fake_ip_webhooks:
         updates["external_mcp_allow_fake_ip_webhooks"] = True
-    raw_mem = environ.get("MEIVA_MEMORY_SEARCH_URI")
-    if raw_mem is not None and raw_mem.strip():
-        updates["memory_search_uri"] = validate_http_url(raw_mem)
     return config.model_copy(update=updates) if updates else config
 
 
@@ -149,98 +141,12 @@ def run_to_exit_code(serving: Coroutine[object, object, None]) -> int:
     return code
 
 
-def _runner_provider_environment(
-    config: HostConfig, environ: Mapping[str, str]
-) -> Mapping[str, str]:
-    if not any(
-        entry.activate and entry.native is not None and entry.native.model_credentials_from_runner
-        for entry in config.agents
-    ):
-        return {}
-    if launcher_context(environ) not in {"agent", "runner"}:
-        return {}
-    return environ
-
-
-def _managed_provider_projection(
-    config: HostConfig, *, config_home: Path, host_home: Path, user_home: Path
-) -> tuple[str, Mapping[str, str]]:
-    if config_home == host_home or not is_default_home_of(config_home, user_home=user_home):
-        raise ValueError("managed provider credentials require the installed configuration home")
-    local = {"MEIVA_PROCESS_PROFILE": "agent"}
-    try:
-        load_meiva_env(local, home=config_home)
-    except (ValueError, OSError):
-        raise ValueError("the installed local configuration is unavailable") from None
-    host = local.get("MEIVA_MACHINE_HOST")
-    if not host or local.get("MEIVA_MACHINE_NAME") != config.node:
-        raise ValueError("the installed configuration does not identify this Host node")
-    if not serve_flag("MEIVA_MACHINE_SERVE_AGENT_RUNNER", local, {}):
-        raise ValueError("the installed configuration does not authorize an agent runner")
-    return "local", local
-
-
-def _managed_projection_summary(
-    config: HostConfig, host_home: Path, source: str, values: Mapping[str, str]
-) -> tuple[dict[str, object], bool]:
-    models = {
-        model: bool(alias and values.get(alias))
-        for model, alias in _native_model_keys(config, host_home).items()
-    }
-    claude_ready = bool(values.get(OAUTH_TOKEN_ENV))
-    valid = all(models.values()) and (claude_ready or not _has_active_claude(config))
-    return {
-        "source": source,
-        "native_model_credentials": models,
-        "claude_subscription": claude_ready,
-    }, valid
-
-
-def _has_active_claude(config: HostConfig) -> bool:
-    if config.enable_sdk and config.claude is not None:
-        return True
-    return any(entry.activate and entry.harness is Harness.CLAUDE_CODE for entry in config.agents)
-
-
-def _native_model_keys(config: HostConfig, home: Path) -> dict[str, str | None]:
-    if any(
-        entry.activate and entry.native is not None and entry.native.model_credentials_from_runner
-        for entry in config.agents
-    ):
-        from .serve.meiva_harness import managed_model_keys
-
-        return managed_model_keys(config, home=home)
-    return {}
-
-
-def _selected_provider_credentials(
-    config: HostConfig, home: Path, values: Mapping[str, str]
-) -> dict[str, str]:
-    aliases = {alias for alias in _native_model_keys(config, home).values() if alias is not None}
-    if _has_active_claude(config):
-        aliases.add(OAUTH_TOKEN_ENV)
-    return {name: values[name] for name in aliases if name in values}
-
-
-def _harness_environment(
-    config: HostConfig,
-    user_home: Path,
-    environ: Mapping[str, str],
-    managed_projection: Mapping[str, str] | None,
-) -> dict[str, str]:
-    environment = {key: value for key, value in environ.items() if key in HOST_HARNESS_ENV_KEYS}
-    environment["HOME"] = str(user_home)
-    if managed_projection is not None:
-        _ = environment.pop(OAUTH_TOKEN_ENV, None)
-        if _has_active_claude(config) and (subscription := managed_projection.get(OAUTH_TOKEN_ENV)):
-            environment[OAUTH_TOKEN_ENV] = subscription
-    return environment
-
-
 def build_schedule_environment(
     environment: Mapping[str, str], *, home: Path, node: str
 ) -> dict[str, str]:
-    schedule_environment = {key: value for key, value in environment.items() if key in _LOCAL_ENV}
+    schedule_environment = {
+        key: value for key, value in environment.items() if key in _SCHEDULE_ENV_KEYS
+    }
     schedule_environment.update(HOME=str(home), MEIVA_HOME=str(home), MEIVA_MACHINE_NAME=node)
     return schedule_environment
 
@@ -300,7 +206,7 @@ def _meiva_harness_configs(
     config: HostConfig,
     home: Path,
     schedule_environment: Mapping[str, str],
-    runner_provider_environment: Mapping[str, str],
+    credentials: HostCredentials,
     timezone: str,
 ) -> Mapping[UUID, MeivaHarnessConfig]:
     if not any(entry.activate and entry.native is not None for entry in config.agents):
@@ -313,7 +219,7 @@ def _meiva_harness_configs(
         executable=sys.executable,
         environ=schedule_environment,
         rng=random.SystemRandom(),
-        runner_provider_environment=runner_provider_environment,
+        credentials=credentials,
         timezone=timezone,
         darwin=sys.platform == "darwin",
     )
@@ -326,7 +232,7 @@ def _build_meiva_fallback(
     home: Path,
     schedule_environment: Mapping[str, str],
     timezone: str,
-    runner_provider_environment: Mapping[str, str],
+    credentials: HostCredentials,
 ) -> MeivaHarnessConfig | None:
     from .serve.meiva_harness import meiva_harness_configs
 
@@ -336,7 +242,7 @@ def _build_meiva_fallback(
         executable=sys.executable,
         environ=schedule_environment,
         rng=random.SystemRandom(),
-        runner_provider_environment=runner_provider_environment,
+        credentials=credentials,
         timezone=timezone,
         darwin=sys.platform == "darwin",
     ).get(entry.agent)
@@ -351,16 +257,6 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
     _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
     _ = parser.add_argument(
         "--config", type=Path, required=True, help="Node JSON config in the node home"
-    )
-    _ = parser.add_argument(
-        "--managed-provider-credentials",
-        action="store_true",
-        help="Use this installation's local authority or its authorized offline runner mirror",
-    )
-    _ = parser.add_argument(
-        "--check-managed-provider-credentials",
-        action="store_true",
-        help="Report credential availability without starting the Agent Host or its providers",
     )
     _ = parser.add_argument("--browser-host", default="127.0.0.1")
     _ = parser.add_argument("--browser-port", type=int, default=None)
@@ -389,19 +285,10 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
 # launchd stderr file, then opens
 # `<host home>/logs/host.jsonl`: from then on every log record goes to that file and none to stderr,
 # which keeps only crash output (an uncaught traceback, faulthandler). The file opens before the
-# first record, so no startup record needs buffering. `--check-managed-provider-credentials` is a
-# one-shot report for its caller, not a host start: it opens no host log and its records stay on
-# its stderr.
-def _start(args: _HostArguments, home: Path) -> LoadedCommit:
-    serving = not args.check_managed_provider_credentials
-    rotated = None
-    if serving:
-        rotated = rotate_stderr_file(STDERR_ROTATE_BYTES)
+# first record, so no startup record needs buffering.
+def _start(home: Path) -> LoadedCommit:
+    rotated = rotate_stderr_file(STDERR_ROTATE_BYTES)
     image = LoadedCommit.capture()
-    if not serving:
-        guard_default_logging()
-        logging.basicConfig(level=logging.INFO)
-        return image
     boot = HostBoot(uuid4().hex, release_of(image.source_root, image.sha))
     prepare_process_logging()
     _ = add_flat_json_sink(
@@ -421,7 +308,7 @@ def main() -> None:
     args = _HostArguments()
     _ = build_arg_parser().parse_args(namespace=args)
     home = require_directory(args.home)
-    image = _start(args, home)
+    image = _start(home)
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
     system_timezone = system_timezone_of(
         os.environ, local_zone=clock.now().astimezone().tzinfo or UTC
@@ -432,25 +319,11 @@ def main() -> None:
         allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
         environ=os.environ,
     )
-    managed = args.managed_provider_credentials or args.check_managed_provider_credentials
+    credentials = read_host_credentials(home, config.credentials_file, uid=os.geteuid())
+    if credentials.names():
+        _log.info("Host credentials loaded: %s", ", ".join(credentials.names()))
     user_home = Path.home().resolve()
-    source, projection = (
-        _managed_provider_projection(
-            config,
-            config_home=home_from_env(os.environ, user_home=user_home).resolve(),
-            host_home=home,
-            user_home=user_home,
-        )
-        if managed
-        else ("launcher", os.environ)
-    )
-    if args.check_managed_provider_credentials:
-        summary, ready = _managed_projection_summary(config, home, source, projection)
-        _ = sys.stdout.write(json.dumps(summary) + "\n")
-        raise SystemExit(0 if ready else 1)
-    input_environ = dict(projection)
-    if managed:
-        projection = _selected_provider_credentials(config, home, projection)
+    launch_environ = dict(os.environ)
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)
     try:
@@ -490,16 +363,13 @@ def main() -> None:
                 else config.web_upstream_port
             ),
         )
-        environment = _harness_environment(
-            config, user_home, os.environ, projection if managed else None
-        )
+        environment = build_harness_environment(user_home, launch_environ, credentials)
         schedule_environment = build_schedule_environment(environment, home=home, node=config.node)
-        runner_keys = projection if managed else _runner_provider_environment(config, os.environ)
         meiva_harness = _meiva_harness_configs(
             config,
             home,
             schedule_environment,
-            runner_keys,
+            credentials,
             zone_name(system_timezone),
         )
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
@@ -517,7 +387,6 @@ def main() -> None:
             os.getpid(),
             meiva_harness,
             lambda: secrets.token_hex(32),
-            managed_claude_credentials=managed,
             linked_files=linked_file_policy(
                 config, home, user_home, args.config, darwin=sys.platform == "darwin"
             ),
@@ -525,7 +394,8 @@ def main() -> None:
             user_home=user_home,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
-            input_environ=input_environ,
+            credentials=credentials,
+            embedding_locator=embedding_locator(launch_environ),
             native_fallbacks=NativeFallbacks(
                 partial(
                     _build_meiva_fallback,
@@ -533,7 +403,7 @@ def main() -> None:
                     home=home,
                     schedule_environment=schedule_environment,
                     timezone=zone_name(system_timezone),
-                    runner_provider_environment=runner_keys,
+                    credentials=credentials,
                 )
             ),
             supervisor=supervisor,

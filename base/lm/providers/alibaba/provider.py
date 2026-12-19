@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     # Annotation-only (`build` return): keeps the chat-model stack off the
@@ -24,16 +24,10 @@ _QWEN_EFFORT_LEVELS = ("none", "high")
 
 
 # meiva:note
-# The endpoint an unset `MEIVA_DASHSCOPE_BASE_URL` dials: the `LmSettings` field default, which
-# stays the one place the public Beijing endpoint is named.
-def _default_base_url() -> str:
-    from base.config.domains.lm import LmSettings
-    from base.host.boundary.untyped import object_of
-
-    default = object_of(getattr, LmSettings.model_fields["dashscope_base_url"], "default")
-    if not isinstance(default, str):
-        raise TypeError("LmSettings.dashscope_base_url must default to a URL string")
-    return default
+# The endpoint qwen* models dial: Alibaba's public Beijing compatible-mode service. A dedicated
+# Model Studio workspace on another host is a provider change, not a per-host tunable.
+# meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
+DASHSCOPE_BASE_URL: Final = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
 
 def qwen_extra_body(
@@ -68,14 +62,12 @@ def build(ctx: BuildContext) -> BaseChatModel:
     from base.lm.compat.openai_reasoning import ReasoningContentChatModel
 
     # Alibaba Cloud Model Studio (DashScope) serves Qwen on an OpenAI-compatible
-    # endpoint with standard `Authorization: Bearer` auth. The host is CONFIG,
-    # not a constant: a dedicated Model Studio workspace serves the same API on
-    # its own `<workspace-id>.cn-beijing.maas.aliyuncs.com` host, which the
-    # public default cannot reach at all, so a hardcoded URL locks those accounts
-    # out entirely (`MEIVA_DASHSCOPE_BASE_URL`). The `/compatible-mode/v1` suffix is
-    # the load-bearing part — `/api/v1` on the same host is DashScope's native
-    # protocol and 404s this client's paths. Regions price differently, so
-    # repointing it means re-checking the PriceRates declarations below too.
+    # endpoint with standard `Authorization: Bearer` auth. The host is the provider's
+    # own constant (`DASHSCOPE_BASE_URL`); a dedicated Model Studio workspace on
+    # another host is a provider change, not a per-host setting. The
+    # `/compatible-mode/v1` suffix is the load-bearing part — `/api/v1` on the same
+    # host is DashScope's native protocol and 404s this client's paths. Regions price
+    # differently, so repointing it means re-checking the PriceRates declarations below too.
     # Qwen streams its thinking in the delta's `reasoning_content` field,
     # which ReasoningContentChatModel recovers into canonical thinking blocks —
     # the same reason glm / mimo use it rather than bare ChatOpenAI.
@@ -104,7 +96,7 @@ def build(ctx: BuildContext) -> BaseChatModel:
     return ReasoningContentChatModel(
         model=ctx.model,  # type: ignore[call-arg]
         api_key=api_key,  # type: ignore[arg-type]
-        base_url=ctx.keys.get("MEIVA_DASHSCOPE_BASE_URL") or _default_base_url(),
+        base_url=DASHSCOPE_BASE_URL,
         stream_usage=True,
         disable_streaming=ctx.disable_streaming,
         timeout=ctx.timeout,
@@ -118,7 +110,6 @@ PROVIDER = ProviderContribution(
         provider_key="qwen",
         display_name="Alibaba",
         key_env="DASHSCOPE_API_KEY",
-        extra_key_envs=("MEIVA_DASHSCOPE_BASE_URL",),
         build=build,
         effort_levels=_QWEN_EFFORT_LEVELS,
         vision=True,
