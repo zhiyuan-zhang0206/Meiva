@@ -12,17 +12,13 @@ import {
   formatShort,
   formatUpcoming,
   type ClockFormat,
-  type FormatAbsoluteOptions,
   type FormatShortOptions,
   type FormatUpcomingOptions,
 } from "./time";
 
 export interface TimeFormat {
   clockFormat: ClockFormat;
-  formatAbsolute: (
-    iso: string,
-    opts?: Omit<FormatAbsoluteOptions, "clockFormat">,
-  ) => string;
+  formatAbsolute: (iso: string) => string;
   formatShort: (iso: string, opts?: Omit<FormatShortOptions, "clockFormat">) => string;
   formatUpcoming: (
     iso: string | Date,
@@ -38,7 +34,7 @@ export function useTimeFormat(): TimeFormat {
   return useMemo(
     () => ({
       clockFormat,
-      formatAbsolute: (iso, opts = {}) => formatAbsolute(iso, { ...opts, clockFormat }),
+      formatAbsolute: (iso) => formatAbsolute(iso, { clockFormat }),
       formatShort: (iso, opts = {}) => formatShort(iso, { ...opts, clockFormat }),
       formatUpcoming: (iso, now, opts = {}) =>
         formatUpcoming(iso, now, { ...opts, clockFormat }),

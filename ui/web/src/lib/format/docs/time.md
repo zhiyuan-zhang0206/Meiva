@@ -24,37 +24,34 @@ or `Mon, Dec 15 14:05`.
 
 ## Clock format and date format
 
-Two `display.*` user settings drive every clock render. Their defaults are what
-a viewer who never opened Display settings sees.
+The viewer has no 12/24-hour or date-format display setting today: display
+settings were removed, and `useTimeFormat` always returns the 24-hour default
+(`DEFAULT_CLOCK_FORMAT`). The formatters keep their `clockFormat` parameters so
+a future viewer preference has one owner instead of a literal `hour12` at a
+call site.
 
-| Setting               | Values          | Default | Effect                                                              |
-| --------------------- | --------------- | ------- | ------------------------------------------------------------------- |
-| `display.clock_format` | `24h` \| `12h` | `24h`   | `15:45` vs `3:45 PM` on every clock surface                          |
-| `display.date_format`  | `absolute` \| `relative` | `absolute` | `formatFuture` on a future instant: `Tomorrow 15:21` vs `in 22h` |
-
-`formatFuture` is the one place that absolute/relative choice is made: it renders
-`formatUpcoming` under `absolute` and `formatRelative` (`in 22h`, `in 12m`) under
-`relative`, so no surface composes both and none prints a second, smaller line
-under the value it already shows. Absolute is the default because a bare span
-cannot say which day it lands on (user 2026-10-29, on the Inspector's paused
-heartbeat, which then carried a relative span as its sub line).
+`formatFuture` folds the date context into the clock choice: it renders the
+absolute `formatUpcoming` wording (`Tomorrow 15:21`) and never composes both a
+value and a second, smaller relative line, because a bare span cannot say which
+day it lands on (user 2026-10-29, on the Inspector's paused heartbeat, which
+then carried a relative span as its sub line).
 
 `formatClockText` owns the 12/24-hour choice for the viewer's local zone;
 `formatShort` composes it. `formatUpcoming`
 renders through `Intl` because it accepts an explicit zone, and takes the same
 `clockFormat`; `formatMessageTime` uses the same calendar helpers and clock
 choice. Components read the clock format through `useTimeFormat` — a literal
-`hour12` at a call site is a bug. A missing key means the default, not an error:
-`user_settings` stores only what the viewer changed, so an old row renders
-24-hour. Timezone names (`GMT+8`, `PDT`, `UTC`) are never appended to timestamps
+`hour12` at a call site is a bug. Timezone names (`GMT+8`, `PDT`, `UTC`) are
+never appended to timestamps
 (user ruling 2026-11-01).
 
 ## Message stamps
 
 Chat message cards stamp their footer through `ItemTimestamp`. The visible text
-is viewer-local and follows `display.clock_format` (24-hour default, `2:05 PM`
-on 12-hour); day boundaries are local midnights and use calendar-date arithmetic,
-so a DST day counts as one day:
+is viewer-local and uses the 24-hour clock (`14:05`; the formatter still accepts
+`clockFormat`, but the viewer has no 12/24-hour setting); day boundaries are
+local midnights and use calendar-date arithmetic, so a DST day counts as one
+day:
 
 | When (relative to now) | Text |
 | --- | --- |
@@ -68,11 +65,16 @@ so a DST day counts as one day:
 
 Under one hour the relative form wins even across midnight (23:58 seen at 00:01
 is `3 minutes ago`). The visible stamp lost precision, so it renders a `<time
-dateTime={iso} title={absolute}>` whose `title` is `formatAbsolute`
-(`2026-12-19 Sat 18:44:03`): the exact time is now one hover away. Relative
-labels and the midnight rollover update from the one shared page clock
-(`useNow` over `useWallNow`), so all cards re-render from one interval rather
-than each owning a timer.
+dateTime={iso} title={absolute} aria-label={`${time} (${absolute})`}>`: `title`
+and the accessible label both carry `formatAbsolute`
+(`2026-12-19 Sat 18:44:03`), so a pointer hover shows the exact time and
+assistive technology receives it in the accessible name without a new control.
+Relative labels and the midnight rollover update from the one shared page
+ticker over `useWallNow` shifted by the timeline's `ServerClockOffset`, so all
+cards share one interval rather than each owning a timer; a stamp re-renders
+only when its rendered label changes, not on every tick. The server render is
+deterministic: it renders the exact absolute time until hydration, then follows
+the client clock.
 
 ## Why day context
 

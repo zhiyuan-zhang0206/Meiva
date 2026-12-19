@@ -11,6 +11,9 @@
  * De-quarantined 2026-08-24.
  */
 import { Bot, Mail } from "lucide-react";
+import { Profiler } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
@@ -20,7 +23,9 @@ import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { PythonCodeHighlighterProvider } from "@/components/content/python-code";
 import { CARD_STICKY_TOP_CLASS, CARD_STICKY_TOP_MASK_CLASS } from "@/lib/layout/layout";
 import { renderWithProviders } from "@/test-support/render";
+import { WallClockProvider } from "@/lib/transport/transport-context";
 import { CardHeader, MessageCard, messageCardConfig, type CardConfig } from "./card";
+import { ServerClockOffset } from "./model/reasoning-clock";
 import { TimelineRow } from "./row";
 import { ItemTimestamp } from "./timestamp";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
@@ -336,6 +341,120 @@ describe("ItemTimestamp", () => {
     expect(stamp.tagName).toBe("TIME");
     expect(stamp.getAttribute("dateTime")).toBe("2026-12-19T18:41:00Z");
     expect(stamp.getAttribute("title")).toBe("2026-12-19 Sat 18:41:00");
+    expect(stamp.getAttribute("aria-label")).toBe(
+      "3 minutes ago (2026-12-19 Sat 18:41:00)",
+    );
+  });
+
+  it("re-renders only when the visible label changes, not on every tick", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    let wall = Date.parse("2026-12-19T18:44:10Z");
+    const wallNow = () => wall;
+    let renders = 0;
+
+    renderWithProviders(
+      <Profiler id="stamp" onRender={() => {
+        renders += 1;
+      }}>
+        <ItemTimestamp iso="2026-12-19T18:41:00Z" />
+      </Profiler>,
+      { wallNow },
+    );
+
+    expect(screen.getByText("3 minutes ago")).toBeTruthy();
+    const mounted = renders;
+
+    wall += 1_000;
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(renders).toBe(mounted);
+
+    wall = Date.parse("2026-12-19T18:45:00Z");
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.getByText("4 minutes ago")).toBeTruthy();
+    expect(renders).toBe(mounted + 1);
+
+    wall = Date.parse("2026-12-19T18:45:59Z");
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(renders).toBe(mounted + 1);
+  });
+
+  it("shifts relative time by the timeline's server clock offset", () => {
+    const wallNow = () => Date.parse("2026-12-19T18:40:00Z");
+    renderWithProviders(<ItemTimestamp iso="2026-12-19T18:41:00Z" />, {
+      wallNow,
+      wrapper: ({ children }) => (
+        <ServerClockOffset.Provider value={240_000}>
+          {children}
+        </ServerClockOffset.Provider>
+      ),
+    });
+
+    expect(screen.getByText("3 minutes ago")).toBeTruthy();
+  });
+
+  it("turns Just now into 1 minute ago at the minute boundary", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    let wall = Date.parse("2026-12-19T18:43:59Z");
+    renderWithProviders(<ItemTimestamp iso="2026-12-19T18:43:00Z" />, {
+      wallNow: () => wall,
+    });
+    expect(screen.getByText("Just now")).toBeTruthy();
+
+    wall += 1_000;
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.getByText("1 minute ago")).toBeTruthy();
+  });
+
+  it("server-renders the exact absolute time and hydrates to the relative label", async () => {
+    const iso = "2026-12-19T18:41:00Z";
+    const tree = (wallNow: () => number) => (
+      <WallClockProvider wallNow={wallNow}>
+        <ItemTimestamp iso={iso} />
+      </WallClockProvider>
+    );
+    const serverHtml = renderToString(tree(() => Date.parse("2030-01-01T00:00:00Z")));
+    expect(serverHtml).toContain("2026-12-19 Sat 18:41:00");
+    expect(serverHtml).not.toContain("minutes ago");
+
+    const container = document.createElement("div");
+    container.innerHTML = serverHtml;
+    document.body.appendChild(container);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    onTestFinished(() => {
+      errorSpy.mockRestore();
+      container.remove();
+    });
+
+    let root: ReturnType<typeof hydrateRoot> | null = null;
+    await act(async () => {
+      root = hydrateRoot(container, tree(() => Date.parse("2026-12-19T18:44:10Z")));
+      await Promise.resolve();
+    });
+    expect(errorSpy).not.toHaveBeenCalled();
+    const stamp = container.querySelector("time");
+    expect(stamp?.textContent).toBe("3 minutes ago");
+    expect(stamp?.getAttribute("aria-label")).toBe(
+      "3 minutes ago (2026-12-19 Sat 18:41:00)",
+    );
+    expect(stamp?.getAttribute("title")).toBe("2026-12-19 Sat 18:41:00");
+    await act(async () => {
+      root?.unmount();
+      await Promise.resolve();
+    });
   });
 
   it("re-renders relative labels and the midnight rollover from one shared page clock", () => {

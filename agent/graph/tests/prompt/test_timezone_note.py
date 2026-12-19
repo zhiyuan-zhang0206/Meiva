@@ -1,7 +1,7 @@
 # meiva:note
 # The cluster-timezone context note: the one place the agent is told which timezone its
 # timestamps are in. The timestamps themselves carry no `%Z` suffix (see
-# `base/agents/messages/tests/test_envelope.py::TestWeekdayFlag::test_no_timezone_suffix_either_way`),
+# `base/agents/messages/tests/test_envelope.py::TestWeekdayAlwaysShown::test_no_timezone_suffix`),
 # so the declaration states the zone of the clock the context carries and the offset in
 # force at that clock's instant; a cluster on a different timezone is told its own and a
 # daylight-saving zone is told the right offset on the day it is read.

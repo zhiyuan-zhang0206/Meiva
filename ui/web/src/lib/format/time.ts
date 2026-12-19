@@ -3,7 +3,7 @@
 // meiva:link ui/web/src/lib/format/docs/time.md
 
 // meiva:note
-// Clock times are written in one of two formats, chosen by the viewer's `display.clock_format` setting and 24-hour by default: `15:45` or `3:45 PM`. `formatClockText` is the single owner of that choice for the viewer's local zone; every formatter here takes `clockFormat` so no call site can hard-code a 12-hour clock. Timezone names are never appended: the viewer's own zone is implied context.
+// Clock times are written in one of two formats, 24-hour by default: `15:45` or `3:45 PM`. The viewer has no 12/24-hour display setting today (`useTimeFormat` returns the 24-hour default), and `formatClockText` is the single owner of the choice for the viewer's local zone; every formatter here takes `clockFormat` so a future preference has one path and no call site can hard-code a 12-hour clock. Timezone names are never appended: the viewer's own zone is implied context.
 // meiva:link ui/web/src/lib/format/docs/time.md
 
 import {
@@ -60,7 +60,7 @@ export function formatAbsolute(iso: string, opts: FormatAbsoluteOptions = {}): s
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const { clockFormat = DEFAULT_CLOCK_FORMAT } = opts;
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const parts = intlFormatter(undefined, {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -230,11 +230,29 @@ interface LocalDateFields {
   day: number;
 }
 
+// meiva:note
+// Cache one `Intl.DateTimeFormat` per options/zone pair: constructing the ICU
+// formatter is the expensive part of every render, so repeat renders and
+// same-zone labels reuse one instance instead of rebuilding it.
+// meiva:link ui/web/src/lib/format/docs/time.md
+const intlFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function intlFormatter(
   timeZone: string | undefined,
   options: Intl.DateTimeFormatOptions,
 ): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+  const entries = Object.entries(options)
+    .filter(([, value]) => value !== undefined)
+    .sort(([left], [right]) => left.localeCompare(right));
+  const key = `${timeZone ?? ""}\u0000${entries
+    .map(([name, value]) => `${name}=${String(value)}`)
+    .join("\u0000")}`;
+  let formatter = intlFormatters.get(key);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+    intlFormatters.set(key, formatter);
+  }
+  return formatter;
 }
 
 function intlPart(
