@@ -1,4 +1,4 @@
-"""User questioning and progress namespace — ask questions and show progress steps."""
+"""User questioning and steps namespace — ask questions and show steps."""
 
 from __future__ import annotations
 
@@ -65,7 +65,7 @@ def set_steps(
     *,
     operation_key: str | None = None,
 ) -> dict[str, object]:
-    """Replace the user-visible progress checklist shown beside your conversation.
+    """Replace the user-visible steps shown beside your conversation.
 
     Pass the full ordered list of high-level steps (pass [] to clear) and a concise,
     non-empty goal sentence stating what the steps accomplish. The goal is required

@@ -7,8 +7,10 @@ from threading import Lock
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
 from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.incarnation.host_sdk import SetSteps
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -136,8 +138,16 @@ def test_host_steps_clear_and_goal_validation(tmp_path: Path) -> None:
             [StepItemIn(title="Work", status="in_progress")],
             lambda _conn: None,
         )
-    with pytest.raises(ValueError, match="clearing steps takes no goal"):
-        _ = steps.set(_AGENT, [], lambda _conn: None, goal="No steps")
+    for goal in ("", "   ", "No steps"):
+        with pytest.raises(ValueError, match="clearing steps takes no goal"):
+            _ = steps.set(_AGENT, [], lambda _conn: None, goal=goal)
+
+
+@pytest.mark.parametrize("goal", ["", "   ", "No steps"])
+def test_set_steps_wire_clearing_rejects_any_supplied_goal(goal: str) -> None:
+    with pytest.raises(ValidationError, match="clearing steps takes no goal"):
+        _ = SetSteps(goal=goal, steps=[])
+    assert SetSteps(goal=None, steps=[]).goal is None
 
 
 def test_host_steps_operator_errors(tmp_path: Path) -> None:

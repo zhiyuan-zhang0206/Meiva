@@ -196,8 +196,9 @@ def test_ui_set_steps_requires_a_coherent_goal() -> None:
         _ = ui.set_steps(phase, goal="   ")
     with pytest.raises(ValueError, match="at most 200"):
         _ = ui.set_steps(phase, goal="g" * 201)
-    with pytest.raises(ValueError, match="clearing steps takes no goal"):
-        _ = ui.set_steps([], goal="Nothing to do")
+    for goal in ("", "   ", "Nothing to do"):
+        with pytest.raises(ValueError, match="clearing steps takes no goal"):
+            _ = ui.set_steps([], goal=goal)
 
 
 if __name__ == "__main__":

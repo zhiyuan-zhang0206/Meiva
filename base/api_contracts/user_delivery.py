@@ -12,6 +12,8 @@ from pydantic import (
     model_validator,
 )
 
+from base.host.boundary.json_values import is_object_dict
+
 
 class UserDeliveryMode(StrEnum):
     NAIVE = "naive"
@@ -54,8 +56,12 @@ MAX_STEP_TITLE_CHARS = 200
 MAX_STEP_GOAL_CHARS = MAX_STEP_TITLE_CHARS
 
 
+def _collapse_step_text(value: str) -> str:
+    return " ".join(value.split())
+
+
 def _clean_step_goal(value: str) -> str:
-    cleaned = " ".join(value.split())
+    cleaned = _collapse_step_text(value)
     if not cleaned:
         raise ValueError("steps require a non-empty goal; pass goal with the steps")
     if len(cleaned) > MAX_STEP_GOAL_CHARS:
@@ -63,14 +69,32 @@ def _clean_step_goal(value: str) -> str:
     return cleaned
 
 
+def _clean_step_title(value: str) -> str:
+    cleaned = _collapse_step_text(value)
+    if not cleaned:
+        raise ValueError("step title must be nonblank")
+    if len(cleaned) > MAX_STEP_TITLE_CHARS:
+        raise ValueError(f"step title must be at most {MAX_STEP_TITLE_CHARS} characters")
+    return cleaned
+
+
 def _normalize_step_goal(value: object) -> object:
     return _clean_step_goal(value) if isinstance(value, str) else value
+
+
+def _normalize_step_title(value: object) -> object:
+    return _clean_step_title(value) if isinstance(value, str) else value
 
 
 StepGoal = Annotated[
     str,
     Field(min_length=1, max_length=MAX_STEP_GOAL_CHARS),
     BeforeValidator(_normalize_step_goal),
+]
+StepTitle = Annotated[
+    str,
+    Field(min_length=1, max_length=MAX_STEP_TITLE_CHARS),
+    BeforeValidator(_normalize_step_title),
 ]
 
 
@@ -87,19 +111,20 @@ def validate_steps_goal(goal: str | None, *, has_steps: bool) -> None:
         raise ValueError("clearing steps takes no goal")
 
 
+def reject_goal_when_clearing(data: object) -> object:
+    if not is_object_dict(data):
+        return data
+    steps = data.get("steps")
+    if data.get("goal") is not None and isinstance(steps, (list, tuple)) and not steps:
+        raise ValueError("clearing steps takes no goal")
+    return data
+
+
 class StepItemIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    title: str = Field(min_length=1, max_length=MAX_STEP_TITLE_CHARS)
+    title: StepTitle
     status: StepStatus
-
-    @field_validator("title")
-    @classmethod
-    def _clean_title(cls, value: str) -> str:
-        cleaned = " ".join(value.split())
-        if not cleaned:
-            raise ValueError("step title must be nonblank")
-        return cleaned
 
 
 class StepItem(StepItemIn):
@@ -111,6 +136,11 @@ class SetStepsRequest(BaseModel):
 
     goal: StepGoal | None = None
     steps: list[StepItemIn] = Field(max_length=MAX_AGENT_STEPS)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clearing_goal(cls, data: object) -> object:
+        return reject_goal_when_clearing(data)
 
     @model_validator(mode="after")
     def _goal_matches_steps(self) -> Self:
@@ -146,6 +176,11 @@ class AgentStepsSnapshot(BaseModel):
     steps: list[StepItem]
     updated_at: datetime | None
     max_visible_items: int = Field(default=6, ge=1, le=MAX_AGENT_STEPS)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clearing_goal(cls, data: object) -> object:
+        return reject_goal_when_clearing(data)
 
     @model_validator(mode="after")
     def _goal_matches_steps(self) -> Self:

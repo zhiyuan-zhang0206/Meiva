@@ -217,6 +217,46 @@ async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:
             assert hdr == args["caller"] == "ext-uuid-1"
 
 
+async def test_mcp_client_clearing_steps_omits_goal() -> None:
+    calls: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
+        params = body.get("params")
+        assert is_object_dict(params)
+        args = params.get("arguments")
+        assert is_object_dict(args)
+        calls.append(dict(args))
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {
+                    "content": [{"type": "text", "text": "{}"}],
+                    "structuredContent": {
+                        "goal": None,
+                        "steps": [],
+                        "max_visible_items": 6,
+                    },
+                    "isError": False,
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_BEARER,
+            http_client=http,
+            agent_uuid="ext-uuid-1",
+        )
+        result = await client.set_steps([], goal=None)
+
+    assert calls == [{"caller": "ext-uuid-1", "steps": []}]
+    assert result == {"goal": None, "steps": [], "max_visible_items": 6}
+
+
 async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
     seen_last_ids: list[str | None] = []
     seen_agent_uuids: list[str | None] = []

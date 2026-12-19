@@ -2,7 +2,7 @@
 
 ## What it is
 
-`meiva.ui` lets agents ask users questions and show progress steps. Each
+`meiva.ui` lets agents ask users questions and show steps. Each
 operation resolves the caller through the SDK context entry before sending a
 write. In a bridge-launched external shell, the first UI call attaches the
 shell's registered identity just as an agents or tasks call does; a failed

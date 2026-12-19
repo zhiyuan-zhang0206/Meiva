@@ -48,6 +48,7 @@ from base.api_contracts.user_delivery import (
     AgentStepsSnapshot,
     StepGoal,
     StepItemIn,
+    reject_goal_when_clearing,
     validate_steps_goal,
 )
 from base.host.env.agent_env import host_sdk_socket_from
@@ -158,7 +159,12 @@ class SetSteps(_Wire):
     action: Literal["set_steps"] = "set_steps"
     operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     goal: StepGoal | None = None
-    steps: tuple[StepItemIn, ...] = Field(max_length=MAX_AGENT_STEPS)
+    steps: list[StepItemIn] = Field(max_length=MAX_AGENT_STEPS)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clearing_goal(cls, data: object) -> object:
+        return reject_goal_when_clearing(data)
 
     @model_validator(mode="after")
     def _goal_matches_steps(self) -> "SetSteps":
@@ -496,7 +502,7 @@ class HostSDKClient:
         *,
         operation_key: str | None = None,
     ) -> AgentStepsSnapshot:
-        request = SetSteps(goal=goal, steps=tuple(items), operation_key=operation_key)
+        request = SetSteps(goal=goal, steps=list(items), operation_key=operation_key)
         try:
             reply = self._request(request)
         except _HostSDKTransportError:

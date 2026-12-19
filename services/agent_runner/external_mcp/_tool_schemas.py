@@ -322,7 +322,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "set_steps",
         "description": (
-            "Replace (or clear with []) the calling external agent's pinned user-facing progress "
+            "Replace (or clear with []) the calling external agent's pinned user-facing steps "
             "checklist shown above the Meiva UI composer. Pass a concise goal sentence stating "
             "what the steps accomplish whenever steps is non-empty; clearing with [] takes no "
             "goal. Each item has title and status ('pending', 'in_progress', 'done', 'skipped'). "
