@@ -18,7 +18,7 @@ Agents move between working and idle. Report results and end the turn when work 
 - Operators reclaim resources with a release. The agent keeps its conversation and workspace.
 
 ### Communication
-- `send_message(agent_id, content, *, operation_key=None, delivery=None)` — send a message to a peer agent and wake it if idle. The call returns without waiting for a reply. `delivery` is `"steer"` (the default) to join the peer's running turn or `"queue"` to wait for its next turn; an idle peer starts a turn either way.
+- `send_message(agent_id, content, *, operation_key=None, delivery=None)` — send a message to a peer agent and wake it if idle. The call returns without waiting for a reply. Every send is appended to the peer's pending queue in arrival order: `delivery` is `"steer"` (the default) to also ask a running turn to take all pending messages together at its next tool-call boundary, or `"queue"` to only enqueue for the next steer or turn end; an idle peer starts one turn with its pending queue either way.
 - Slash commands: send `/name <command>` as the message text to invoke a command the peer accepts. One message may invoke several (`/a … /b …`) — the receiver expands the whole chain in order inside that single message. Every command expands the same way; no combination is special-cased or refused.
 - `get_last_message(agent_id) → AgentMessageRow` — returns the peer row and its most recent text, if any.
 

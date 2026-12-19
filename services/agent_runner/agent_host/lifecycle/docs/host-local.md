@@ -403,10 +403,12 @@ receipt when a retry reaches another node serving the same cluster operator.
 
 An attached Antigravity client inbox returns each row's `delivery` choice. The
 host holds `queue` rows without a pull or `inbox_hint` while the bound Cascade
-reports `running` or `unavailable`, and releases them when it reports `idle`. A
-record-free home has no attached run state: it returns `queue` rows and
-`inbox_message` events immediately with `delivery`, and the external client
-holds them while its turn runs.
+reports `running` or `unavailable`; when a `steer` row arrives it releases every
+held row together with it, in arrival order, and it releases all held rows when
+the Cascade reports `idle`. A record-free home has no attached run state: it
+returns every row immediately with `delivery` and `inbox_message` events. When
+the external client sees a `steer` row it processes all pending rows in arrival
+order at its next tool boundary; `queue` rows wait for its turn's end.
 
 The Node browser and CLI generate a key only for a distinct new message. The
 browser keeps the operation key and a digest in the current tab while delivery
@@ -438,8 +440,9 @@ launcher. Use CodeAct from the harness's command tool:
   or a configured legacy Agent number. Peer delivery is required. The host
   resolves a number once and records the UUID in the Agent outbox. Reuse
   the same operation key and content to retry a send, including when switching
-  from a number to its UUID. The optional `delivery` chooses `steer` (the
-  default) or `queue` for the target's inbox row.
+  from a number to its UUID. The optional `delivery` is `steer` (the default)
+  to also ask a running turn to flush all pending messages together at its next
+  tool-call boundary, or `queue` to only enqueue for the next steer or turn end.
 - `meiva.self.AGENT_ID` gives the configured legacy number for an imported Agent.
   For Agents without an imported number, use `meiva.self.AGENT_UUID`.
 

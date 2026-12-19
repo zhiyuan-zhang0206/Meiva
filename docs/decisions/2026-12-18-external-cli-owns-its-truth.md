@@ -73,21 +73,24 @@ it only as a `queued_command` attachment.
    - The UI, the timeline and replies read the projection. Full detail is read through from the
      record.
 3. **Delivery is admission-free.**
-   - Every inbox row is written to the CLI's stdin as soon as it arrives, under its deterministic
-     uuid (`key_uuid(operation id)`). The CLI queues and merges.
    - Each inbox row carries the sender's per-message `delivery` choice: `steer` (the default) or
      `queue`.
-   - A `steer` row joins the running turn when the harness can steer, even if `queue` rows are
-     waiting ahead of it in the inbox. A `queue` row never joins a running turn.
-   - Queue rows that are waiting when the running turn ends start the next turn together, in
-     inbox order, as that one turn's input; they do not start one turn each. With no open turn
-     both choices start the same turn.
-   - The old `HostTurnExecutor` applies the steering rule: its steering reservation skips `queue`
-     rows and keeps an earlier unstarted queue row claimable. Its ordinary admission still runs
-     waiting queue rows one per turn while the inbox drains. Step 9's delivery loop must preserve
-     both rules when it replaces that executor: write `steer` rows to stdin as soon as they arrive
-     so the CLI may join them to a running turn, hold `queue` rows in the host inbox while a turn
-     is open, and deliver all held `queue` rows together in inbox order after that turn closes.
+   - Inbox delivery has two primitives: **enqueue** appends every incoming message, whatever its
+     mode, to the agent's pending queue in arrival order; **flush-now** asks the running harness
+     to take all pending messages at its next tool-call boundary. `queue` is enqueue only;
+     `steer` is enqueue plus flush-now.
+   - On a flush every pending message — earlier `queue` rows included — is delivered together in
+     arrival order under its deterministic uuid (`key_uuid(operation id)`), so the order the agent
+     receives equals chronological order and the timeline shows the same order; nothing jumps
+     ahead. Messages arriving after a flush stay pending until the next `steer` or the turn's end.
+     The CLI queues and merges what it receives.
+   - A pending queue on an idle agent starts one turn together. All messages still pending when a
+     turn ends start the next turn together in arrival order; they do not start one turn each.
+   - The old `HostTurnExecutor` still runs the superseded one-row steering behavior and runs
+     waiting queue rows one per turn. Step 9's delivery loop replaces it and must implement the
+     rule above: write the whole pending queue to stdin together on a `steer` flush, hold new
+     `queue` rows while a turn is open, and start the next turn with every still-pending row
+     together in arrival order after that turn closes.
    - The host keeps the generation and freeze check at delivery time, and keeps the writer fence
      before it spawns a CLI.
    - Before any redelivery (a start, a restart, a resume) the host checks the record. An input is
