@@ -6,14 +6,13 @@ from uuid import UUID
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.api_contracts.agent_contract import Harness
+from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.external.host_record import (
     read_external_reply_blocks,
 )
-from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
     latest_completed,
-    latest_turn,
     read_turn,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -34,6 +33,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexHostRecord,
     read_codex_host_reply,
 )
+from services.meiva_harness.record import HARNESS_DB_FILENAME, read_harness_result
 
 from ..config import AgentConfig, NodeConfig, require_external_directory
 from ..provider_settings import resolved_external_handoff
@@ -50,47 +50,64 @@ def verify_startup_session(
     home: Path,
     user_home: Path,
 ) -> None:
+    harness_db = home / "state" / "agents" / str(entry.agent) / HARNESS_DB_FILENAME
     try:
         if connection is not None:
-            if entry.native is not None:
-                _require_local_native_checkpoints(connection)
-            _verify_existing_session(connection, entry, config, home=home, user_home=user_home)
+            _verify_existing_session(
+                connection,
+                entry,
+                config,
+                home=home,
+                user_home=user_home,
+                harness_db=harness_db,
+            )
         elif entry.external_handoff is not None:
             raise ResumeEvidenceError("An external handoff requires its committed Host journal")
     except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
         raise ResumeEvidenceError(str(exc)) from exc
 
 
-def _require_local_native_checkpoints(conn: Connection) -> None:
-    if (
-        not conn.execute("""
-        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'native_checkpoints'
-    """).fetchone()
-        or not conn.execute("SELECT 1 FROM native_checkpoints LIMIT 1").fetchone()
-    ):
-        return
-    latest = (latest_completed(conn) or latest_turn(conn)) if has_turn_schema(conn) else None
-    if latest is None or not has_native_admission(conn, latest.inbox_id):
-        raise ResumeEvidenceError("Native checkpoints lack a local host admission")
-
-
 def _verify_existing_session(
-    connection: Connection, entry: AgentConfig, config: NodeConfig, *, home: Path, user_home: Path
+    connection: Connection,
+    entry: AgentConfig,
+    config: NodeConfig,
+    *,
+    home: Path,
+    user_home: Path,
+    harness_db: Path,
 ) -> None:
     if entry.external_handoff is not None:
-        _verify_external_handoff(connection, entry, config, home=home, user_home=user_home)
+        _verify_external_handoff(
+            connection,
+            entry,
+            config,
+            home=home,
+            user_home=user_home,
+            harness_db=harness_db,
+        )
         return
     previous = _previous_session(connection)
     if previous is not None:
         _verify_completed(
-            previous, entry, config, home=home, user_home=user_home, connection=connection
+            previous,
+            entry,
+            config,
+            home=home,
+            user_home=user_home,
+            harness_db=harness_db,
         )
     elif _has_legacy_external_session(connection):
         raise ResumeEvidenceError("Archived provider sessions require a fresh Agent birth")
 
 
 def _verify_external_handoff(
-    connection: Connection, entry: AgentConfig, config: NodeConfig, *, home: Path, user_home: Path
+    connection: Connection,
+    entry: AgentConfig,
+    config: NodeConfig,
+    *,
+    home: Path,
+    user_home: Path,
+    harness_db: Path,
 ) -> None:
     handoff = resolved_external_handoff(config, home, entry, user_home=user_home)
     if handoff is None or handoff.from_provider_home is None or not has_turn_schema(connection):
@@ -106,7 +123,12 @@ def _verify_external_handoff(
     if previous is None or previous.result is None or previous.inbox_id <= anchor.inbox_id:
         raise ResumeEvidenceError("The external handoff is not on the current provider boundary")
     _verify_completed(
-        previous.result, entry, config, home=home, user_home=user_home, connection=connection
+        previous.result,
+        entry,
+        config,
+        home=home,
+        user_home=user_home,
+        harness_db=harness_db,
     )
 
 
@@ -162,20 +184,14 @@ def _verify_completed(
     *,
     home: Path,
     user_home: Path,
-    connection: Connection,
+    harness_db: Path,
 ) -> None:
     if result.harness != entry.harness.value:
         raise ResumeEvidenceError("configured harness conflicts with the completed provider turn")
-    if entry.native is not None:
-        from services.agent_runner.agent_host.invocation.host_native import (
-            verify_native_host_checkpoint,
-        )
-
-        if result.session_id != str(entry.native.thread_id):
-            raise ResumeEvidenceError(
-                "configured Native thread differs from its committed host turn"
-            )
-        verify_native_host_checkpoint(connection, result)
+    if entry.native is not None and result.session_id != str(entry.native.thread_id):
+        raise ResumeEvidenceError("configured Native thread differs from its committed host turn")
+    if result.harness == "meiva":
+        _verify_harness_result(harness_db, result)
         return
     workspace, provider = _record_paths(entry, config, home=home, user_home=user_home)
     if entry.harness is Harness.CLAUDE_CODE:
@@ -199,3 +215,22 @@ def _verify_completed(
         if (codex.session_id, codex.turn_id) != (result.session_id, result.provider_turn_id):
             raise ResumeEvidenceError("completed Codex turn disagrees with its provider evidence")
         _ = read_codex_host_reply(provider, codex)
+
+
+def _verify_harness_result(harness_db: Path, result: HostTurnResult) -> None:
+    if result.harness != "meiva":
+        raise ResumeEvidenceError("Meiva harness resume requires a Meiva harness result")
+    if not harness_db.is_file():
+        raise ResumeEvidenceError("Meiva harness database is missing")
+    try:
+        with read_transaction(harness_db, timeout_s=5.0) as conn:
+            _, reply = read_harness_result(
+                conn,
+                session_id=result.session_id,
+                provider_turn_id=result.provider_turn_id,
+                evidence_ref=result.evidence_ref,
+            )
+    except (OSError, SQLiteError, ValueError) as error:
+        raise ResumeEvidenceError(f"Meiva harness record cannot be verified: {error}") from error
+    if result.reply_ref != (result.evidence_ref if reply is not None else None):
+        raise ResumeEvidenceError("Meiva harness result does not match its checkpoint reply")

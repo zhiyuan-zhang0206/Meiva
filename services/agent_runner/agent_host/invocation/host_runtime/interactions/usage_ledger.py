@@ -14,6 +14,7 @@ from uuid import UUID
 from langchain_core.messages import AIMessage, BaseMessage
 
 from base.api_contracts.web.statistics import AgentCost, StatsWindowHours
+from base.db.sqlite.write import read_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.content import message_addl_kwargs
@@ -22,7 +23,6 @@ from base.lm.pricing.archive import load_archive
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.lm.reasoning import extract_reasoning_tokens
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_native import read_native_turn_messages
 from services.agent_runner.agent_host.invocation.host_turn_facts import read_turn_timings
 from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -42,6 +42,7 @@ from services.agent_runner.agent_host.invocation.settlement.usage_rows import (
     iso_utc,
     upsert_usage_rows,
 )
+from services.meiva_harness.record import HARNESS_DB_FILENAME, read_harness_turn_messages
 
 from ..host_db import parse_utc_iso
 from .operator_contracts import JSONAnswer, OperatorActivityQuery, operator_json
@@ -292,7 +293,9 @@ def extract_native_turn_usage(
     result = turn.result
     if result is None or result.harness != "meiva":
         return ()
-    messages = read_native_turn_messages(conn, result)
+    messages = read_harness_turn_messages(
+        conn, session_id=result.session_id, evidence_ref=result.evidence_ref
+    )
     if not messages:
         return ()
     turn_messages = _slice_native_turn_messages(messages, turn.inbox_id)
@@ -607,29 +610,40 @@ class HostUsageLedgerService:
         authorize: HostScopeCheck | None,
     ) -> list[HostUsageRow]:
         out: list[HostUsageRow] = []
+        database = self.writes.node.agent_state_dir / str(agent) / HARNESS_DB_FILENAME
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
+            _conn,
             _,
         ):
+            if not database.is_file():
+                return out
             fallback = (r := self.resolve_harness(agent, "meiva")) and r[2]
-            for record, fallback_time in native_turns:
-                try:
-                    out.extend(
-                        extract_native_turn_usage(
-                            conn,
-                            record,
-                            prices=self.prices,
-                            fallback_model=fallback,
-                            fallback_time=fallback_time,
-                        )
-                    )
-                except (SQLiteError, ValueError) as error:
-                    _log.debug(
-                        "Skipping unavailable native usage for agent %s turn %s (%s)",
-                        agent,
-                        record.inbox_id,
-                        type(error).__name__,
-                    )
+            try:
+                with read_transaction(database, timeout_s=self.writes.node.timeout_s) as harness:
+                    for record, fallback_time in native_turns:
+                        try:
+                            out.extend(
+                                extract_native_turn_usage(
+                                    harness,
+                                    record,
+                                    prices=self.prices,
+                                    fallback_model=fallback,
+                                    fallback_time=fallback_time,
+                                )
+                            )
+                        except (SQLiteError, ValueError) as error:
+                            _log.debug(
+                                "Skipping unavailable native usage for agent %s turn %s (%s)",
+                                agent,
+                                record.inbox_id,
+                                type(error).__name__,
+                            )
+            except (OSError, SQLiteError) as error:
+                _log.debug(
+                    "Skipping unavailable native usage for agent %s (%s)",
+                    agent,
+                    type(error).__name__,
+                )
         return out
 
     def _index_turns(

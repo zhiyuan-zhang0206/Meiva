@@ -27,7 +27,7 @@ async def _execution(
 
     task = asyncio.create_task(turn())
     hook = None if interrupt is None else take
-    return TurnExecution(7, task, cooperative_cancel=False, interrupt=hook), release
+    return TurnExecution(7, task, interrupt=hook), release
 
 
 async def test_a_stop_from_a_worker_thread_is_taken_in_band_on_the_loop() -> None:

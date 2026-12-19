@@ -27,9 +27,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
-from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentSlices
-from base.host.env.dotenv_boot import load_meiva_env
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import build_chat_model_bound
@@ -57,6 +55,7 @@ from .config import AgentConfig, NodeConfig, read_native_model_key, require_exte
 from .interactions.questions import HostQuestions
 from .peer.agent_label import shown_labels
 from .sdk.host_sdk import HostSDKServer
+from .serve.meiva_harness import resolve_harness_environment
 
 _log = logging.getLogger(__name__)
 _UNAVAILABLE_SDK = ("files", "mcps", "schedules", "understand")
@@ -308,12 +307,6 @@ def _unavailable(reason: str) -> NativeModelUnavailable:
 # name and the system timezone, which is the authority, as `TZ`. The host resolved the zone once; the
 # child does not guess one.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
-def native_child_environment(
-    environ: Mapping[str, str], *, node: str, timezone: str
-) -> dict[str, str]:
-    return {**environ, "MEIVA_MACHINE_NAME": node, "TZ": timezone}
-
-
 def _entry_slices(
     entry: AgentConfig,
     *,
@@ -349,12 +342,12 @@ def native_graphs(
     entries = [entry for entry in config.agents if entry.activate and entry.native is not None]
     if not entries:
         return {}
-    environment = native_child_environment(environ, node=config.node, timezone=timezone)
     # meiva:note
     # The defaults an agent's unpinned settings fall back to: this environment plus the home's
     # `.env` it names, loaded into the same mapping the children are launched with.
-    load_meiva_env(environment, home=Path(environment.get("MEIVA_HOME") or home))
-    read_default = environment_field_reader(environment)
+    environment, read_default = resolve_harness_environment(
+        environ, node=config.node, timezone=timezone, home=home
+    )
     catalog = build_model_catalog(home=home)
     keys = ProviderKeys.read(
         catalog.key_envs, environ=runner_provider_environment, env_file=environment

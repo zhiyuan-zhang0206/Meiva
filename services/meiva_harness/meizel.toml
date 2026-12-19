@@ -1,0 +1,18 @@
+exports = ["__init__.py", "__main__.py", "launch_spec.py", "model.py", "process.py", "protocol.py", "record.py", "runtime.py", "stop.py", "tests"]
+
+[uses]
+"__main__.py" = ["process.py"]
+"launch_spec.py" = []
+"model.py" = ["launch_spec.py"]
+"process.py" = ["launch_spec.py", "model.py", "protocol.py", "record.py", "runtime.py", "stop.py"]
+"protocol.py" = []
+"record.py" = ["protocol.py"]
+"runtime.py" = ["launch_spec.py", "protocol.py", "record.py", "stop.py"]
+"stop.py" = []
+"tests" = ["launch_spec.py", "model.py", "process.py", "protocol.py", "record.py", "stop.py"]
+
+[purity]
+"__init__.py" = "strict"
+
+[roots]
+"__main__.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the standalone Meiva Harness process entry captures its launch flags, builds the system clock and draws a process-random generator" }

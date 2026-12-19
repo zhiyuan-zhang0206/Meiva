@@ -2,7 +2,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import tzinfo
 from pathlib import Path
-from typing import Protocol
 from uuid import UUID
 
 from base.agents.to_user.host_links import LinkedFilePolicy
@@ -11,35 +10,21 @@ from base.host.system.process_supervisor import ProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.browser_http.server import BrowserListenerConfig
 
-from ...host_turn import HostTurnExecutor
-from ...host_turn_types import HostTurnInput, HostTurnResult
+from ...external.meiva_harness_config import MeivaHarnessConfig
 from ..capabilities.schedule_engine import ScheduleLaunch
 from ..config import AgentConfig, NodeConfig
-from ..sdk.host_sdk import HostSDKServer
-
-
-class MeivaHarnessTurn(Protocol):
-    async def execute(
-        self,
-        executor: HostTurnExecutor,
-        request: HostTurnInput,
-        *,
-        home: Path,
-        clock: Clock,
-        sdk: HostSDKServer | None,
-    ) -> HostTurnResult: ...
 
 
 @dataclass(slots=True)
 class NativeFallbacks:
-    build: Callable[[AgentConfig], MeivaHarnessTurn | None]
-    graphs: dict[UUID, MeivaHarnessTurn] = field(default_factory=dict[UUID, MeivaHarnessTurn])
+    build: Callable[[AgentConfig], MeivaHarnessConfig | None]
+    configs: dict[UUID, MeivaHarnessConfig] = field(default_factory=dict[UUID, MeivaHarnessConfig])
 
     def prepare(self, entry: AgentConfig) -> bool:
-        graph = self.build(entry)
-        if graph is None:
+        config = self.build(entry)
+        if config is None:
             return False
-        self.graphs[entry.agent] = graph
+        self.configs[entry.agent] = config
         return True
 
 
@@ -54,7 +39,7 @@ class HostProcess:
     schedules: ScheduleLaunch
     euid: int
     pid: int
-    native: Mapping[UUID, MeivaHarnessTurn]
+    meiva_harness: Mapping[UUID, MeivaHarnessConfig]
     read_nonce: Callable[[], str] | None = None
     managed_claude_credentials: bool = False
     linked_files: LinkedFilePolicy | None = None

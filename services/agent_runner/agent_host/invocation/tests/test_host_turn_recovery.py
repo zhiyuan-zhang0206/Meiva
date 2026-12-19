@@ -195,43 +195,6 @@ async def test_an_unexpected_error_quarantines_only_when_the_writer_survives(
     assert settled.status is HostTurnStatus.FAILED
 
 
-def _admit_native(writes: HostLocalWrites, inbox_id: int) -> None:
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("""
-            CREATE TABLE host_native_admissions (
-                inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
-                agent_id INTEGER NOT NULL, runtime_generation TEXT NOT NULL,
-                runtime_host TEXT NOT NULL, lease_id TEXT NOT NULL UNIQUE,
-                turn INTEGER NOT NULL, claimed_at TEXT NOT NULL
-            ) STRICT
-            """)
-        _ = conn.execute(
-            "INSERT INTO host_native_admissions VALUES (?, 7, ?, ?, ?, 1, ?)",
-            (inbox_id, "a" * 32, "b" * 32, "c" * 32, _now().isoformat()),
-        )
-
-
-async def test_startup_interrupts_a_native_admission_and_frees_the_inbox(tmp_path: Path) -> None:
-    writes = _host(tmp_path.resolve())
-    admitted, queued = _accept(writes, "native"), _accept(writes, "queued")
-
-    async def admit_and_crash(turn: HostTurnInput) -> HostTurnResult:
-        _admit_native(writes, turn.inbound.receipt.inbox_id)
-        raise CancelledError
-
-    with pytest.raises(CancelledError):
-        _ = await HostTurnExecutor(writes, admit_and_crash, _now).run_next(AGENT)
-    turns = HostTurnExecutor(writes, _completes, _now, isolate_startup_writer=lambda _: True)
-    settled = turns.recover_startup(AGENT)
-    assert settled is not None and settled.inbox_id == admitted
-    assert (settled.status, settled.failure_reason) == (
-        HostTurnStatus.FAILED,
-        HostTurnFailure.INTERRUPTED,
-    )
-    following = await turns.run_next(AGENT)
-    assert following is not None and following.inbox_id == queued
-
-
 async def test_startup_quarantines_when_the_old_writer_survives(tmp_path: Path) -> None:
     writes = _host(tmp_path.resolve())
     running, _queued = _accept(writes, "running"), _accept(writes, "queued")
@@ -361,9 +324,7 @@ async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_ch
     assert await turns.run_next(AGENT) is None
 
 
-@pytest.mark.parametrize(
-    "path", ["normal", "live_recovery", "native_checkpoint", "interrupted", "unverifiable"]
-)
+@pytest.mark.parametrize("path", ["normal", "live_recovery", "interrupted", "unverifiable"])
 async def test_handoff_delivery_is_recorded_during_live_settlement(
     tmp_path: Path, path: str
 ) -> None:
@@ -372,8 +333,6 @@ async def test_handoff_delivery_is_recorded_during_live_settlement(
     handoff = _handoff_note(writes)
     prompts: list[str | None] = []
     result = _result("first")
-    if path == "native_checkpoint":
-        result = result.model_copy(update={"harness": "meiva"})
 
     async def execute(turn: HostTurnInput) -> HostTurnResult:
         prompts.append(None if turn.handoff is None else turn.handoff.content)
@@ -385,9 +344,6 @@ async def test_handoff_delivery_is_recorded_during_live_settlement(
             raise HostTurnContractError("Provider completed but the local result is unverifiable")
         if path == "live_recovery":
             raise HostTurnOutcomeUnknownError("Provider wrote the result before disconnecting")
-        if path == "native_checkpoint":
-            with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-                turns.commit_native_checkpoint(conn, turn, result)
         return result
 
     turns = HostTurnExecutor(
