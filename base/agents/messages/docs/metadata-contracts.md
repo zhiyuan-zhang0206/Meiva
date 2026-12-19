@@ -64,10 +64,11 @@ attention record attached to the same bubble across streaming and compaction.
 Historical messages without the field retain their existing metadata semantics.
 
 Visible native/prefix and harness messages create durable `agent_publications`
-records. Each agent has one seen position, the newest delivery id the user has
-seen (`publication_read_state`, monotonic); unread means a delivery past it. The browser
-advances it through the chat view (`POST /api/agents/{agent}/view`), which the host applies
-to this ledger, or to `external_agent_replies` for a personal or external agent. A delivery
+records with one stored timeline sequence each. Each agent has one seen position, the newest
+publication sequence the user has seen (`publication_read_state.seen_seq`, monotonic); unread
+means a publication event past it. The browser advances it through the chat view
+(`POST /api/agents/{agent}/view`), which the host applies to this ledger, or to
+`external_agent_replies` for a personal or external agent. A delivery
 carries no per-record read state. Ask stores persistent questions
 separately; their pending state clears only on answer or explicit close. These records live
 independently of `to_user.md`. Pending excerpts are reinjected after compaction.

@@ -16,7 +16,7 @@ function makeView(overrides: Partial<LiveChatViewState> = {}): LiveChatViewState
   return {
     hidden: false,
     unread: false,
-    seen_id: "10",
+    seen_seq: "10",
     manual_unread_revision: null,
     ...overrides,
   };
@@ -49,22 +49,22 @@ describe("chatViewScope and chatViewsEqual", () => {
   });
 
   it("compares all four view fields", () => {
-    const base = makeView({ hidden: false, unread: true, seen_id: "12", manual_unread_revision: "4" });
+    const base = makeView({ hidden: false, unread: true, seen_seq: "12", manual_unread_revision: "4" });
     expect(chatViewsEqual(base, { ...base })).toBe(true);
     expect(chatViewsEqual(base, { ...base, hidden: true })).toBe(false);
     expect(chatViewsEqual(base, { ...base, unread: false })).toBe(false);
-    expect(chatViewsEqual(base, { ...base, seen_id: "13" })).toBe(false);
+    expect(chatViewsEqual(base, { ...base, seen_seq: "13" })).toBe(false);
     expect(chatViewsEqual(base, { ...base, manual_unread_revision: null })).toBe(false);
   });
 });
 
 describe("applyOptimisticChatView", () => {
   it("marks unread without fabricating manual_unread_revision", () => {
-    const base = makeView({ unread: false, seen_id: "15", manual_unread_revision: null });
+    const base = makeView({ unread: false, seen_seq: "15", manual_unread_revision: null });
     expect(applyOptimisticChatView(base, { action: "mark_chat_unread" })).toEqual({
       hidden: false,
       unread: true,
-      seen_id: "15",
+      seen_seq: "15",
       manual_unread_revision: null,
     });
   });
@@ -74,41 +74,41 @@ describe("applyOptimisticChatView", () => {
     expect(applyOptimisticChatView(base, { action: "clear_chat_unread", observed_revision: "7" })).toEqual({
       hidden: false,
       unread: false,
-      seen_id: "10",
+      seen_seq: "10",
       manual_unread_revision: null,
     });
     expect(applyOptimisticChatView(base, { action: "clear_chat_unread", observed_revision: "6" })).toEqual({
       hidden: false,
       unread: false,
-      seen_id: "10",
+      seen_seq: "10",
       manual_unread_revision: "7",
     });
   });
 
-  it("advances seen_id monotonically using BigInt and clears auto-unread only when no manual marker exists", () => {
+  it("advances seen_seq monotonically using BigInt and clears auto-unread only when no manual marker exists", () => {
     const largeSeen = "9007199254740993";
     const largerSeen = "9007199254740995";
-    const autoUnread = makeView({ unread: true, seen_id: largeSeen, manual_unread_revision: null });
+    const autoUnread = makeView({ unread: true, seen_seq: largeSeen, manual_unread_revision: null });
 
-    expect(applyOptimisticChatView(autoUnread, { action: "advance_chat_seen", up_to_id: largerSeen })).toEqual({
+    expect(applyOptimisticChatView(autoUnread, { action: "advance_chat_seen", up_to_seq: largerSeen })).toEqual({
       hidden: false,
       unread: false,
-      seen_id: largerSeen,
+      seen_seq: largerSeen,
       manual_unread_revision: null,
     });
 
-    expect(applyOptimisticChatView(autoUnread, { action: "advance_chat_seen", up_to_id: "9007199254740992" })).toEqual({
+    expect(applyOptimisticChatView(autoUnread, { action: "advance_chat_seen", up_to_seq: "9007199254740992" })).toEqual({
       hidden: false,
       unread: false,
-      seen_id: largeSeen,
+      seen_seq: largeSeen,
       manual_unread_revision: null,
     });
 
-    const manualUnread = makeView({ unread: true, seen_id: "10", manual_unread_revision: "3" });
-    expect(applyOptimisticChatView(manualUnread, { action: "advance_chat_seen", up_to_id: "20" })).toEqual({
+    const manualUnread = makeView({ unread: true, seen_seq: "10", manual_unread_revision: "3" });
+    expect(applyOptimisticChatView(manualUnread, { action: "advance_chat_seen", up_to_seq: "20" })).toEqual({
       hidden: false,
       unread: true,
-      seen_id: "20",
+      seen_seq: "20",
       manual_unread_revision: "3",
     });
   });
@@ -123,8 +123,8 @@ describe("applyOptimisticChatView", () => {
 
 describe("resolveOptimisticChatView", () => {
   it("uses settled confirmed state while server still reports the stale baseline", () => {
-    const baseline = makeView({ unread: true, seen_id: "5" });
-    const confirmed = makeView({ unread: false, seen_id: "9" });
+    const baseline = makeView({ unread: true, seen_seq: "5" });
+    const confirmed = makeView({ unread: false, seen_seq: "9" });
     const settled: SettledChatViewOverride = { baseline, confirmed, remainingPolls: 2 };
 
     expect(resolveOptimisticChatView(baseline, settled, [])).toEqual(confirmed);
@@ -135,9 +135,9 @@ describe("resolveOptimisticChatView", () => {
   });
 
   it("accepts genuinely new server state even when a settled override exists", () => {
-    const baseline = makeView({ unread: true, seen_id: "5" });
-    const confirmed = makeView({ unread: false, seen_id: "9" });
-    const newerServer = makeView({ unread: true, seen_id: "9", manual_unread_revision: "11" });
+    const baseline = makeView({ unread: true, seen_seq: "5" });
+    const confirmed = makeView({ unread: false, seen_seq: "9" });
+    const newerServer = makeView({ unread: true, seen_seq: "9", manual_unread_revision: "11" });
     const settled: SettledChatViewOverride = { baseline, confirmed, remainingPolls: 2 };
 
     expect(resolveOptimisticChatView(newerServer, settled, [])).toEqual(newerServer);
@@ -148,17 +148,17 @@ describe("resolveOptimisticChatView", () => {
   });
 
   it("folds multiple pending changes in order", () => {
-    const serverView = makeView({ hidden: false, unread: true, seen_id: "5", manual_unread_revision: "1" });
+    const serverView = makeView({ hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1" });
     expect(
       resolveOptimisticChatView(serverView, undefined, [
         { action: "clear_chat_unread", observed_revision: "1" },
-        { action: "advance_chat_seen", up_to_id: "12" },
+        { action: "advance_chat_seen", up_to_seq: "12" },
         { action: "set_chat_visibility", hidden: true },
       ]),
     ).toEqual({
       hidden: true,
       unread: false,
-      seen_id: "12",
+      seen_seq: "12",
       manual_unread_revision: null,
     });
   });
@@ -168,11 +168,11 @@ describe("pruneSettledOverrides", () => {
   it("decrements matching stale overrides, drops caught-up/changed/missing entries, and expires at 1", () => {
     const agentKeep = makeAgent({
       agent: "0190a000-0000-7000-8000-000000000001",
-      chat_view: makeView({ unread: true, seen_id: "5" }),
+      chat_view: makeView({ unread: true, seen_seq: "5" }),
     });
     const agentCaughtUp = makeAgent({
       agent: "0190a000-0000-7000-8000-000000000002",
-      chat_view: makeView({ unread: false, seen_id: "9" }),
+      chat_view: makeView({ unread: false, seen_seq: "9" }),
     });
     const agentExpiring = makeAgent({
       agent: "0190a000-0000-7000-8000-000000000003",
@@ -186,13 +186,13 @@ describe("pruneSettledOverrides", () => {
 
     const overrides = new Map<string, SettledChatViewOverride>([
       [chatViewScope(agentKeep), {
-        baseline: makeView({ unread: true, seen_id: "5" }),
-        confirmed: makeView({ unread: false, seen_id: "9" }),
+        baseline: makeView({ unread: true, seen_seq: "5" }),
+        confirmed: makeView({ unread: false, seen_seq: "9" }),
         remainingPolls: 2,
       }],
       [chatViewScope(agentCaughtUp), {
-        baseline: makeView({ unread: true, seen_id: "5" }),
-        confirmed: makeView({ unread: false, seen_id: "9" }),
+        baseline: makeView({ unread: true, seen_seq: "5" }),
+        confirmed: makeView({ unread: false, seen_seq: "9" }),
         remainingPolls: 2,
       }],
       [chatViewScope(agentExpiring), {
@@ -221,8 +221,8 @@ describe("pruneSettledOverrides", () => {
 
     expect(Array.from(pruned.entries())).toEqual([
       [chatViewScope(agentKeep), {
-        baseline: makeView({ unread: true, seen_id: "5" }),
-        confirmed: makeView({ unread: false, seen_id: "9" }),
+        baseline: makeView({ unread: true, seen_seq: "5" }),
+        confirmed: makeView({ unread: false, seen_seq: "9" }),
         remainingPolls: 1,
       }],
     ]);

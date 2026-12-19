@@ -69,3 +69,5 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
 - **Agent identity**: an RFC 9562 UUIDv7 validated by the incarnation identity contract.
 - **Wake order**: commit, then wake, then answer. A replay wakes again, so a crash between an
   earlier commit and its wake cannot strand the inbound.
+- **Timeline position**: `insert_inbound` allocates the inbox row's `agent_timeline_row` sequence
+  in the same write transaction, so the timeline index commits or rolls back with the inbox row.

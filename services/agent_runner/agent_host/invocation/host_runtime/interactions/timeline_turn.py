@@ -6,18 +6,20 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
+from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 
-from base.agents.history.live_cursor import TimelineCursor, TimelineKey
+from base.agents.history.live_cursor import TimelineCursor
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, PageAssembly
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
-from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.messages.quote import host_chat_quote
+from base.agents.to_user.delivery.timeline_row import TimelineRow
 from base.agents.upload_delivery.host_attachments import inbound_attachments
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
@@ -32,7 +34,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     HostTimelineEntry as HostTimelineEntry,
 )
 from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_timeline_facts,
+    read_timeline_rows,
     timeline_entries,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -46,7 +48,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
-    read_cli_turns_page,
+    read_cli_turn,
 )
 
 from ..config import ManagedBirthFacts
@@ -150,38 +152,71 @@ def read_timeline_candidates(
     turns: HostTurnExecutor,
     agent: UUID,
     *,
-    cursor: TimelineKey | None,
+    cursor: int | None,
     descending: bool,
     limit: int,
     authorize: HostScopeCheck | None,
     replay_work: bool,
-) -> tuple[tuple[HostTimelineEntry, ...], tuple[CliTurn, ...]]:
-    """Read inbox and CLI-turn candidates for one page from one read snapshot."""
+) -> tuple[HostTimelineEntry | CliTurn, ...]:
+    """Read inbox and CLI-turn candidates for one page in stored sequence order."""
     if type(limit) is not int or not 0 < limit <= 64:
         raise ValueError("invalid timeline page size")
     with turns.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
         conn,
         _,
     ):
-        facts = read_timeline_facts(
+        rows = read_timeline_rows(
             conn,
-            agent,
             cursor=cursor,
             descending=descending,
             limit=limit + 1,
         )
+        facts = _candidate_facts(conn, agent, rows)
         entries = timeline_entries(
             conn,
             facts,
             may_replay_work=replay_work and turns.resolve_work_steps is not None,
         )
-        cli_turns = read_cli_turns_page(
-            conn,
-            cursor=cursor,
-            descending=descending,
-            limit=limit + 1,
-        )
-        return entries, cli_turns
+        return _ordered_candidates(conn, rows, entries)
+
+
+def _candidate_facts(
+    conn: Connection, agent: UUID, rows: Sequence[TimelineRow]
+) -> list[HostInboundFact]:
+    facts: list[HostInboundFact] = []
+    for row in rows:
+        if row.kind != "inbox":
+            continue
+        if row.inbox_id is None:
+            raise ValueError("Malformed timeline inbox candidate")
+        fact = read_inbound_fact(conn, agent, row.inbox_id)
+        if fact is None:
+            raise ValueError("Timeline inbox candidate disappeared in its snapshot")
+        facts.append(fact)
+    return facts
+
+
+def _ordered_candidates(
+    conn: Connection,
+    rows: Sequence[TimelineRow],
+    entries: Sequence[HostTimelineEntry],
+) -> tuple[HostTimelineEntry | CliTurn, ...]:
+    by_inbox = {entry.fact.receipt.inbox_id: entry for entry in entries}
+    candidates: list[HostTimelineEntry | CliTurn] = []
+    for row in rows:
+        if row.kind == "inbox":
+            if row.inbox_id is None:
+                raise ValueError("Malformed timeline inbox candidate")
+            entry = by_inbox.get(row.inbox_id)
+            if entry is not None:
+                candidates.append(entry)
+            continue
+        if row.publication_id is None:
+            raise ValueError("Malformed timeline CLI turn candidate")
+        turn = read_cli_turn(conn, row.publication_id, timeline_seq=row.seq)
+        if turn is not None:
+            candidates.append(turn)
+    return tuple(candidates)
 
 
 async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -> dict[str, object]:
@@ -191,9 +226,9 @@ async def render_cli_turn(turns: HostTurnExecutor, agent: UUID, turn: CliTurn) -
         reply = None if resolve is None else await resolve(agent, turn.result) or None
     except (LookupError, ValueError, OSError, RuntimeError) as error:
         _log.warning("CLI turn reply unavailable for agent %s: %s", agent, type(error).__name__)
-    key = TimelineKey.cli_turn(turn.after_inbox_id, turn.publication_id)
     return {
-        "timeline_key": key.wire_key,
+        "timeline_key": f"cli:{turn.after_inbox_id}:{turn.publication_id}",
+        "timeline_seq": str(turn.timeline_seq),
         "entry_kind": "cli_turn",
         "publication_id": turn.publication_id,
         "publication_id_decimal": str(turn.publication_id),
@@ -213,28 +248,19 @@ class RenderedTimeline:
 async def render_timeline_entries(
     turns: HostTurnExecutor,
     agent: UUID,
-    entries: Sequence[HostTimelineEntry],
-    cli_turns: Sequence[CliTurn],
+    candidates: Sequence[HostTimelineEntry | CliTurn],
     operator: OriginPrincipal,
     authorize: HostScopeCheck | None,
     *,
-    descending: bool,
     limit: int,
     bounded: bool,
     sender_lookup: SenderLookup | None = None,
 ) -> RenderedTimeline:
-    """Merge and render one page; a bounded page stops before a row past its byte budget."""
-    rows: list[tuple[TimelineKey, HostTimelineEntry | CliTurn]] = [
-        (TimelineKey.inbox(entry.fact.receipt.inbox_id), entry) for entry in entries
-    ]
-    rows.extend(
-        (TimelineKey.cli_turn(turn.after_inbox_id, turn.publication_id), turn) for turn in cli_turns
-    )
-    rows.sort(key=lambda row: row[0], reverse=descending)
-    page = PageAssembly[dict[str, object], TimelineKey](_LIVE_PAGE_ENTRY_BYTES if bounded else None)
+    """Render one sequence-ordered page; a bounded page stops past its byte budget."""
+    page = PageAssembly[dict[str, object], int](_LIVE_PAGE_ENTRY_BYTES if bounded else None)
     cached_lookup = None if sender_lookup is None else cache(sender_lookup)
     accepted = 0
-    for key, item in rows:
+    for item in candidates:
         if accepted >= limit:
             break
         if isinstance(item, CliTurn):
@@ -246,12 +272,12 @@ async def render_timeline_entries(
             )
             check_live_row(LiveTimelineEntry, rendered)
         size = len(json.dumps(rendered).encode()) + 2 if bounded else 0
-        if not page.append((rendered,), before=key, size=size):
+        if not page.append((rendered,), before=item.timeline_seq, size=size):
             break
         accepted += 1
         if page.full:
             break
-    position = page.continuation(more=accepted < len(rows))
+    position = page.continuation(more=accepted < len(candidates))
     cursor = None if position is None else TimelineCursor(position).encode()
     return RenderedTimeline(page.entries, cursor)
 
@@ -303,8 +329,14 @@ async def render_timeline_entry(
     origin = input_origin(fact.receipt.principal)
     details.update(await _input_sender_fields(origin, sender_lookup, fact.payload_json))
     return {
-        "timeline_key": TimelineKey.inbox(fact.receipt.inbox_id).wire_key,
+        "timeline_key": f"inbox:{fact.receipt.inbox_id}",
+        "timeline_seq": str(item.timeline_seq),
         **details,
+        **(
+            {"publication_seq": str(item.publication_seq)}
+            if item.publication_seq is not None
+            else {}
+        ),
         **(
             {"foreground_inbox_id": item.foreground_inbox_id}
             if item.foreground_inbox_id is not None

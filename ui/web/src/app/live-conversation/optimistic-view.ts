@@ -20,7 +20,7 @@ export function chatViewScope(row: Pick<LiveChatAgent, "agent" | "node">): strin
 export function chatViewsEqual(a: LiveChatViewState, b: LiveChatViewState): boolean {
   return a.hidden === b.hidden &&
     a.unread === b.unread &&
-    a.seen_id === b.seen_id &&
+    a.seen_seq === b.seen_seq &&
     a.manual_unread_revision === b.manual_unread_revision;
 }
 
@@ -40,10 +40,10 @@ export function applyOptimisticChatView(
         unread: false,
       };
     case "advance_chat_seen": {
-      const seen_id = BigInt(change.up_to_id) > BigInt(view.seen_id) ? change.up_to_id : view.seen_id;
+      const seen_seq = BigInt(change.up_to_seq) > BigInt(view.seen_seq) ? change.up_to_seq : view.seen_seq;
       return {
         ...view,
-        seen_id,
+        seen_seq,
         unread: view.manual_unread_revision === null ? false : view.unread,
       };
     }

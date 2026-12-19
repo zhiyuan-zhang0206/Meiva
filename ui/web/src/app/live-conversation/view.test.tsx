@@ -25,8 +25,8 @@ const agent: LiveChatAgent = {
   capabilities: { submit: true, stop: true },
 };
 
-function inbox(id: number): Pick<LiveInboxTurn, "timeline_key" | "inbox_id" | "inbox_id_decimal"> {
-  return { timeline_key: `inbox:${id}`, inbox_id: id, inbox_id_decimal: String(id) };
+function inbox(id: number): Pick<LiveInboxTurn, "timeline_key" | "timeline_seq" | "inbox_id" | "inbox_id_decimal"> {
+  return { timeline_key: `inbox:${id}`, timeline_seq: String(id), inbox_id: id, inbox_id_decimal: String(id) };
 }
 
 const initial: LiveInboxTurn = {
@@ -368,12 +368,12 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
         ],
       });
       const before = query.get("before");
-      if (before === "seq1:2:0:0") return Promise.resolve({
+      if (before === "seq1:2") return Promise.resolve({
         entries: [initial], next_cursor: null, next_before_prior_id: "older:1", prior_messages: [
           { id: "b".repeat(64), role: "assistant", content: "Newest old fixture message", created_at: "2026-01-15T08:00:01Z" },
         ],
       });
-      return Promise.resolve({ entries: [{ ...initial, ...inbox(2), input: latestInput }], next_cursor: "seq1:2:0:0" });
+      return Promise.resolve({ entries: [{ ...initial, ...inbox(2), input: latestInput }], next_cursor: "seq1:2" });
     },
     (_path, signal, emit) => new Promise<void>((resolve) => {
       stream.emit = emit;
@@ -391,7 +391,7 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
   expect(screen.getAllByTestId("conversation-item").slice(0, 3).map((row) => row.textContent))
     .toEqual(["Oldest fixture message", "Newest old fixture message", "A current message"]);
   expect(queries.map((query) => [query.get("before"), query.get("before_prior_id")])).toEqual([
-    [null, "latest"], ["seq1:2:0:0", "latest"], [null, "older:1"],
+    [null, "latest"], ["seq1:2", "latest"], [null, "older:1"],
   ]);
 
   latestInput = "Refreshed latest question";
@@ -680,10 +680,10 @@ it("waits for the receipt when a timeline read sees the queued row first and pre
 
 it("reads through a queue-filled head page to the active turn", async () => {
   const queued = { ...initial, status: "received", reply: null } as const;
-  renderTurn(initial, { timeline: (path) => Promise.resolve(path.includes("before=seq1%3A2%3A0%3A0") ? {
+  renderTurn(initial, { timeline: (path) => Promise.resolve(path.includes("before=seq1%3A2") ? {
     entries: [{ ...initial, status: "running", reply: null }], next_cursor: null,
   } : {
-    entries: [{ ...queued, ...inbox(2), input: queuedText }], next_cursor: "seq1:2:0:0",
+    entries: [{ ...queued, ...inbox(2), input: queuedText }], next_cursor: "seq1:2",
   }) });
   expect(await screen.findByText("1 pending")).toBeTruthy();
   expect(screen.getByTestId("conversation-item").textContent).toBe(initial.input);
@@ -693,6 +693,7 @@ it("reads through a queue-filled head page to the active turn", async () => {
 it("reads through a CLI-only managed head page to the active inbox row", async () => {
   const cli: LiveCliTurn = {
     timeline_key: "cli:2:3",
+    timeline_seq: "3",
     entry_kind: "cli_turn",
     publication_id: 3,
     publication_id_decimal: "3",
@@ -714,7 +715,7 @@ it("reads through a CLI-only managed head page to the active inbox row", async (
     timeline: (path) => {
       const before = new URL(path, "https://fixture.test").searchParams.get("before");
       queries.push(before);
-      if (before === "seq1:2:1:3") {
+      if (before === "seq1:3") {
         return Promise.resolve({
           entries: [active],
           next_cursor: null,
@@ -722,12 +723,12 @@ it("reads through a CLI-only managed head page to the active inbox row", async (
       }
       return Promise.resolve({
         entries: [cli],
-        next_cursor: "seq1:2:1:3",
+        next_cursor: "seq1:3",
       } satisfies LiveTimelinePage);
     },
   });
   expect(await screen.findByText(active.input)).toBeTruthy();
-  expect(queries).toEqual([null, "seq1:2:1:3"]);
+  expect(queries).toEqual([null, "seq1:3"]);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop test turn" }).disabled).toBe(false);
 });
 
@@ -1000,7 +1001,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
     node: "mac-mini",
     harness: "claude_duet",
     status: "online",
-    chat_view: { hidden: false, unread: true, seen_id: "0", manual_unread_revision: null },
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
     capabilities: {
       submit: true,
       stop: false,
@@ -1019,6 +1020,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
     reply: "All checks nominal.",
     reply_created_at: "2026-12-15T07:59:00Z",
     publication_id_decimal: "8",
+    publication_seq: "8",
   };
   const displayTurn: LiveTurn = {
     ...inbox(2),
@@ -1029,6 +1031,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
     reply: "Ready for rollout approval.",
     reply_created_at: "2026-12-15T08:00:00Z",
     publication_id_decimal: "9",
+    publication_seq: "9",
     entry_kind: "display_to_user",
     display_id: 9,
     suggestions: ["Approve rollout", "Abort"],
@@ -1067,7 +1070,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
         return Promise.resolve({
           agent: externalAgent.agent,
           operation_key: (body as { operation_key: string }).operation_key,
-          chat_view: { hidden: false, unread: false, seen_id: "9", manual_unread_revision: null },
+          chat_view: { hidden: false, unread: false, seen_seq: "9", manual_unread_revision: null },
         });
       }
       return Promise.resolve({ entries: [displayTurn, priorTurn], next_cursor: null });
@@ -1124,7 +1127,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
 
   await waitFor(() => expect(viewCalls).toEqual([{
     action: "advance_chat_seen",
-    up_to_id: "9",
+    up_to_seq: "9",
     operation_key: "test-view-op",
   }]));
 
@@ -1272,7 +1275,7 @@ it("fetches past steered running head pages to include the cohort root on initia
       if (url.pathname.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       const before = url.searchParams.get("before");
       queries.push(before);
-      if (before === "seq1:64:0:0") {
+      if (before === "seq1:64") {
         return Promise.resolve({
           entries: [
             {
@@ -1293,7 +1296,7 @@ it("fetches past steered running head pages to include the cohort root on initia
       }
       return Promise.resolve({
         entries: steeredEntries,
-        next_cursor: "seq1:64:0:0",
+        next_cursor: "seq1:64",
       } satisfies LiveTimelinePage);
     },
     (_path, signal, emit) => new Promise<void>((resolve) => {
@@ -1304,7 +1307,7 @@ it("fetches past steered running head pages to include the cohort root on initia
 
   renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
   expect(await screen.findByText("First root reply")).toBeTruthy();
-  expect(queries).toEqual([null, "seq1:64:0:0"]);
+  expect(queries).toEqual([null, "seq1:64"]);
 
   rootWorkItems = [
     ...rootWorkItems,
@@ -1318,7 +1321,7 @@ it("fetches past steered running head pages to include the cohort root on initia
   ];
   act(() => publish?.({ kind: "timeline_head" }));
   expect(await screen.findByText("Second root reply")).toBeTruthy();
-  expect(queries).toEqual([null, "seq1:64:0:0", null, "seq1:64:0:0"]);
+  expect(queries).toEqual([null, "seq1:64", null, "seq1:64"]);
 });
 
 it("fetches older head pages on legacy hosts omitting foreground_inbox_id when head entries are workless running turns", async () => {
@@ -1327,7 +1330,7 @@ it("fetches older head pages on legacy hosts omitting foreground_inbox_id when h
     timeline: (path) => {
       const before = new URL(path, "https://fixture.test").searchParams.get("before");
       queries.push(before);
-      if (before === "seq1:64:0:0") {
+      if (before === "seq1:64") {
         return Promise.resolve({
           entries: [
             {
@@ -1381,13 +1384,13 @@ it("fetches older head pages on legacy hosts omitting foreground_inbox_id when h
             work_items: [],
           },
         ],
-        next_cursor: "seq1:64:0:0",
+        next_cursor: "seq1:64",
       } satisfies LiveTimelinePage);
     },
   });
 
   expect(await screen.findByText("Legacy root reply")).toBeTruthy();
-  expect(queries).toEqual([null, "seq1:64:0:0"]);
+  expect(queries).toEqual([null, "seq1:64"]);
 });
 
 it.each([
@@ -1413,7 +1416,7 @@ it.each([
   renderTurn(entry, {
     timeline: () => {
       timelineRequests += 1;
-      return Promise.resolve({ entries: [entry], next_cursor: "seq1:11:0:0" });
+      return Promise.resolve({ entries: [entry], next_cursor: "seq1:11" });
     },
   });
   expect(await screen.findByText(expectedText)).toBeTruthy();
@@ -1440,7 +1443,7 @@ it("stops head continuation cleanly after 8 pages", async () => {
             work_items: [],
           },
         ],
-        next_cursor: `seq1:${id}:0:0`,
+        next_cursor: `seq1:${id}`,
       } satisfies LiveTimelinePage);
     },
   });
@@ -1450,12 +1453,12 @@ it("stops head continuation cleanly after 8 pages", async () => {
   expect(queries).toHaveLength(8);
   expect(queries).toEqual([
     null,
-    "seq1:100:0:0",
-    "seq1:99:0:0",
-    "seq1:98:0:0",
-    "seq1:97:0:0",
-    "seq1:96:0:0",
-    "seq1:95:0:0",
-    "seq1:94:0:0",
+    "seq1:100",
+    "seq1:99",
+    "seq1:98",
+    "seq1:97",
+    "seq1:96",
+    "seq1:95",
+    "seq1:94",
   ]);
 });

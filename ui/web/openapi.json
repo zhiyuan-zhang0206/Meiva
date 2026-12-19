@@ -325,16 +325,16 @@
             "title": "Action",
             "type": "string"
           },
-          "up_to_id": {
+          "up_to_seq": {
             "pattern": "^[1-9][0-9]{0,18}$",
-            "title": "Up To Id",
+            "title": "Up To Seq",
             "type": "string"
           }
         },
         "required": [
           "operation_key",
           "action",
-          "up_to_id"
+          "up_to_seq"
         ],
         "title": "AdvanceChatSeen",
         "type": "object"
@@ -937,9 +937,9 @@
             "title": "Unread",
             "type": "boolean"
           },
-          "seen_id": {
+          "seen_seq": {
             "pattern": "^(0|[1-9][0-9]{0,18})$",
-            "title": "Seen Id",
+            "title": "Seen Seq",
             "type": "string"
           },
           "manual_unread_revision": {
@@ -958,7 +958,7 @@
         "required": [
           "hidden",
           "unread",
-          "seen_id",
+          "seen_seq",
           "manual_unread_revision"
         ],
         "title": "ChatViewState",
@@ -2374,12 +2374,17 @@
       },
       "LiveCliTurn": {
         "additionalProperties": false,
-        "description": "A turn the agent's CLI ran by itself, placed by its own timeline key.",
+        "description": "A turn the agent's CLI ran by itself, placed by its stored sequence.",
         "properties": {
           "timeline_key": {
             "maxLength": 256,
             "minLength": 1,
             "title": "Timeline Key",
+            "type": "string"
+          },
+          "timeline_seq": {
+            "pattern": "^[1-9][0-9]{0,18}$",
+            "title": "Timeline Seq",
             "type": "string"
           },
           "entry_kind": {
@@ -2434,6 +2439,7 @@
         },
         "required": [
           "timeline_key",
+          "timeline_seq",
           "entry_kind",
           "publication_id",
           "publication_id_decimal",
@@ -3549,6 +3555,18 @@
             "title": "Timeline Key",
             "type": "string"
           },
+          "timeline_seq": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeline Seq"
+          },
           "inbox_id": {
             "maximum": 9223372036854775807,
             "minimum": 1,
@@ -3769,6 +3787,18 @@
               }
             ],
             "title": "Publication Id Decimal"
+          },
+          "publication_seq": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publication Seq"
           },
           "failure_reason": {
             "anyOf": [

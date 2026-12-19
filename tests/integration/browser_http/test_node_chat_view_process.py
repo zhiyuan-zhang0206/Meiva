@@ -76,11 +76,11 @@ async def _exercise_chat_view(
         lambda response: any(row["status"] == "completed" for row in _timeline(response)),
     )
     (latest,) = _timeline(timeline)
-    position = latest["publication_id_decimal"]
+    position = latest["publication_seq"]
     assert isinstance(position, str)
     assert (await _operator_chat_view(remote))["unread"] is True
-    seen = await _write_chat_view(local, "advance_chat_seen", "read", up_to_id=position)
-    assert seen["seen_id"] == position
+    seen = await _write_chat_view(local, "advance_chat_seen", "read", up_to_seq=position)
+    assert seen["seen_seq"] == position
     assert (await _operator_chat_view(remote))["unread"] is False
     marked = await _write_chat_view(remote, "mark_chat_unread", "manual")
     assert marked["unread"] is True

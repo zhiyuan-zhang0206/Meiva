@@ -61,9 +61,10 @@ class LiveWorkItem(TimelineItem):
 
 
 class LiveCliTurn(_Row):
-    """A turn the agent's CLI ran by itself, placed by its own timeline key."""
+    """A turn the agent's CLI ran by itself, placed by its stored sequence."""
 
     timeline_key: TimelineKeyText
+    timeline_seq: ConfirmedSeq
     entry_kind: Literal["cli_turn"]
     publication_id: InboxId
     publication_id_decimal: ConfirmedSeq
@@ -77,6 +78,7 @@ class LiveTimelineEntry(_Row):
     """One inbox row of an agent's timeline: its input, its turn, and its reply."""
 
     timeline_key: TimelineKeyText
+    timeline_seq: ConfirmedSeq | None = Field(default=None, exclude_if=_omitted)
     inbox_id: InboxId
     inbox_id_decimal: ConfirmedSeq
     status: Literal["received", "running", "completed", "failed", "reconciliation_required"]
@@ -97,6 +99,7 @@ class LiveTimelineEntry(_Row):
     result: dict[str, object] | None = None
     publication_id: InboxId | None = None
     publication_id_decimal: ConfirmedSeq | None = None
+    publication_seq: ConfirmedSeq | None = Field(default=None, exclude_if=_omitted)
     failure_reason: str | None = None
     failure_detail: str | None = None
     reply_created_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)

@@ -19,7 +19,10 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.to_user.delivery.read_state import import_seen_position
 from base.agents.to_user.delivery.sqlite_store import (
     ensure_publication_schema,
-    latest_publication_id,
+)
+from base.agents.to_user.delivery.timeline_row import (
+    latest_publication_seq,
+    record_publication_timeline_row,
 )
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
@@ -256,7 +259,11 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
             "VALUES (?, ?, ?, ?, ?, ?)",
             [(*publication, created.isoformat()) for publication in publications],
         )
-        import_seen_position(conn, seen_id=12000, latest_delivery_id=latest_publication_id)
+        for publication_id, _source_key, _mode, content, _ref in publications:
+            _ = record_publication_timeline_row(
+                conn, publication_id, "publication" if content is not None else "reply"
+            )
+        import_seen_position(conn, seen_seq=1, latest_delivery_seq=latest_publication_seq)
         _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT) STRICT")
         _ = conn.execute("INSERT INTO legacy_offline_scope VALUES (?)", (scope,))
         _ = conn.execute("""

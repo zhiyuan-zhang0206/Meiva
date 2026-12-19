@@ -376,10 +376,10 @@ answers within the roster deadline. `/host-local/operator-live-agents` takes
 a hidden worker, and the focus travels to peers on the roster request.
 
 The scoped live Chat timeline with `before_prior_id=latest` caps each page at
-about 512 KiB of rendered live entries and merges inbox rows with top-level
-CLI turns by their `timeline_key` ordering tuple. It returns one opaque
-`next_cursor` (`seq1:<anchor>:<rank>:<publication>` for managed rows, or
-`attached:<binding>:<signature>:<upper>:<native>:<inbox>:<publication>` for an
+about 512 KiB of rendered live entries and reads inbox rows with top-level
+CLI turns by one stored per-agent `agent_timeline_row.seq`. It returns one opaque
+`next_cursor` (`seq1:<seq>` for managed rows, or
+`attached:<binding>:<signature>:<upper>:<native>:<mmh_seq>` for an
 attached home) when another row remains or the byte budget cut the page. A turn
 larger than this target occupies its own page with its work items intact.
 Earlier imported messages become available when the last live page is reached.
@@ -405,7 +405,12 @@ The Node UI reads the claimed turn's `inbox_id_decimal` from the timeline. The d
 `next_cursor`. The original Chat opens the latest page using `order=desc`
 and continues with the opaque `before` cursor and `next_cursor`. Each row
 carries its own `timeline_key`: `inbox:<id>` for an inbox row and
-`cli:<after_inbox_id>:<publication_id>` for a top-level CLI turn.
+`cli:<after_inbox_id>:<publication_id>` for a top-level CLI turn. Managed rows
+also carry `timeline_seq` for ordering and `publication_seq` when the row has a
+publication; the stored sequence also orders unread, the read bound and the last
+message, while `publication_id` remains the publication identity. A CLI turn
+sorts at its write-time sequence, after any row already written including a
+pending inbox row; `after_inbox_id` remains its usage-attribution anchor.
 An input carries the operator source class only when its saved principal matches
 this cluster's operator authority. The operator can stop that one running turn. The host records the
 request before signaling the live execution and checks the Agent scope and

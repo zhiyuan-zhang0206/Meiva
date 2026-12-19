@@ -113,17 +113,22 @@ source supplies the required time anchors.
 ## Live Chat pages
 
 Managed Live Chat reads inbox rows and published CLI-origin turns from one snapshot, gives every
-row a stable `timeline_key`, and merges them by one ordering tuple. An inbox row uses
-`inbox:<inbox_id>` and `(inbox_id, 0, 0)`; a CLI turn uses
-`cli:<after_inbox_id>:<publication_id>` and `(after_inbox_id, 1, publication_id)`, so it follows
-the inbox row it was recorded after and CLI turns before every row sort first. A CLI turn is a
-top-level `entry_kind: "cli_turn"` row, never nested under an inbox row.
+row a stable `timeline_key` and one stored per-agent `agent_timeline_row.seq` allocated in the
+writer's transaction. The sequence orders inbox rows, publication events and publication-bearing
+CLI-origin turns; an inbox row keeps `inbox:<inbox_id>`, a CLI turn keeps
+`cli:<after_inbox_id>:<publication_id>`, and each managed row carries `timeline_seq`. A reply-bearing
+inbox row also carries `publication_seq`, the sequence of its publication event. A CLI turn is a
+top-level `entry_kind: "cli_turn"` row, never nested under an inbox row; it sorts by its write-time
+sequence, after any row already written including a pending inbox row, while `after_inbox_id`
+remains its usage-attribution anchor.
 
-One opaque `next_cursor` continues the page: managed cursors encode
-`seq1:<anchor>:<rank>:<publication>` and attached-home cursors keep
-`attached:<binding>:<signature>:<upper>:<native>:<inbox>:<publication>`. Request `before` for a
-descending read or `after` for an ascending read; a cursor from another home, binding, record
-signature, direction or a malformed value is rejected. The page keeps at most `limit` rows and
-the managed 512 KiB complete-row byte budget; a cut resumes after the last accepted row,
-including a CLI turn. Hidden legacy `harness_turn` rows are skipped before counting. Prior-message
-history keeps its separate `before_prior_id` / `next_before_prior_id` cursor.
+One opaque `next_cursor` continues the page: managed cursors encode `seq1:<seq>`; an attached
+home keeps `attached:<binding>:<signature>:<upper>:<native>:<mmh_seq>`, with one MMH sequence
+stream beside the native-record stream. Request `before` for a descending read or `after` for an
+ascending read; a cursor from another home, binding, record signature, direction or a malformed
+value is rejected. The page keeps at most `limit` rows and the managed 512 KiB complete-row byte
+budget; a cut resumes after the last accepted row, including a CLI turn. Hidden legacy
+`harness_turn` rows are skipped before counting. Unread, last-message, the read bound and history
+seen flags compare the same stored sequence; `publication_id` remains the publication identity for
+quotes, history and links. Prior-message history keeps its separate `before_prior_id` /
+`next_before_prior_id` cursor.

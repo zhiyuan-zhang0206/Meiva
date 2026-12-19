@@ -642,8 +642,8 @@ class LocalRoutes:
     ) -> JSONAnswer:
         descending = query.order == "desc"
         cursor_text = query.before if descending else query.after
-        cursor = None if cursor_text is None else TimelineCursor.decode(cursor_text).key
-        entries, cli_turns = await asyncio.to_thread(
+        cursor = None if cursor_text is None else TimelineCursor.decode(cursor_text).seq
+        candidates = await asyncio.to_thread(
             read_timeline_candidates,
             self.turns,
             agent,
@@ -656,12 +656,10 @@ class LocalRoutes:
         rendered = await render_timeline_entries(
             self.turns,
             agent,
-            entries,
-            cli_turns,
+            candidates,
             self.local_principal,
             authorize,
             sender_lookup=self.sender_lookup,
-            descending=descending,
             limit=query.limit,
             bounded=authorize is not None and descending and query.before_prior_id == "latest",
         )

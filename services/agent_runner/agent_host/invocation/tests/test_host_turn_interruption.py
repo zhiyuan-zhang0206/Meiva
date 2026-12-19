@@ -10,7 +10,6 @@ from uuid import UUID, uuid5
 
 import pytest
 
-from base.agents.history.live_cursor import TimelineKey
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     DeliveryReceipt,
@@ -366,10 +365,19 @@ def _assert_preserved_work_and_timing(
     turns: HostTurnExecutor, inbox_id: int, step: TimelineItem
 ) -> None:
     with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        match object_of(
+            conn.execute(
+                "SELECT seq FROM agent_timeline_row WHERE inbox_id = ?", (inbox_id,)
+            ).fetchone
+        ):
+            case (int() as seq,):
+                cursor: int | None = None if inbox_id <= 1 else seq - 1
+            case _:
+                raise ValueError("Inbox has no stored timeline sequence")
         facts = read_timeline_facts(
             conn,
             AGENT,
-            cursor=None if inbox_id <= 1 else TimelineKey.inbox(inbox_id - 1),
+            cursor=cursor,
             descending=False,
             limit=1,
         )
