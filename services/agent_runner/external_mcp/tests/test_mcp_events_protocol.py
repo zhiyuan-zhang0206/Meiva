@@ -6,11 +6,14 @@ import logging
 from datetime import timedelta
 
 import httpx
+import jsonschema
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.self_capability import InboxMessageEvent, InboxMessageEventTarget
 from base.host.boundary.json_values import is_object_dict
 from services.agent_runner.external_mcp import sign_webhook_payload
+from services.agent_runner.external_mcp._validation import McpEventParams
 
 from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, init_session, make_unit_app
 
@@ -19,6 +22,54 @@ _STRS = TypeAdapter(list[str])
 
 def _whsec(byte_len: int = 32, fill: int = 0x41) -> str:
     return "whsec_" + base64.b64encode(bytes([fill]) * byte_len).decode("ascii")
+
+
+def _assert_truncated_delivery(
+    delivered: list[tuple[dict[str, str], bytes]],
+    payload_schema: dict[str, object],
+    *,
+    new_secret: str,
+    old_secret: str,
+) -> None:
+    assert len(delivered) == 1
+    headers, body = delivered.pop()
+    assert len(body) <= 256 * 1024
+    parsed = OBJ.validate_python(json.loads(body.decode("utf-8")))
+    assert parsed["name"] == "inbox.message_received"
+    assert parsed["cursor"] is None
+    assert str(parsed["eventId"]).startswith("evt_")
+    data = OBJ.validate_python(parsed["data"])
+    jsonschema.validate(data, payload_schema)
+    assert data["inbox_id"] == 7
+    assert data["created_at"] == "2026-12-15T12:00:00Z"
+    assert str(data["content"]).endswith("... [truncated]")
+    assert headers["webhook-signature"] == sign_webhook_payload(
+        new_secret,
+        headers["webhook-id"],
+        headers["webhook-timestamp"],
+        body,
+        prev_secret=old_secret,
+    )
+
+
+def _assert_event_descriptor(ev: dict[str, object]) -> None:
+    assert ev["name"] == "inbox.message_received"
+    assert ev["delivery"] == ["webhook"]
+    input_schema = OBJ.validate_python(ev["inputSchema"])
+    assert input_schema["additionalProperties"] is False
+    assert input_schema["required"] == ["agent_uuid"]
+    assert input_schema == InboxMessageEventTarget.model_json_schema()
+    payload_schema = OBJ.validate_python(ev["payloadSchema"])
+    assert payload_schema["additionalProperties"] is False
+    assert payload_schema == InboxMessageEvent.model_json_schema(mode="serialization")
+    assert set(_STRS.validate_python(payload_schema["required"])) == {
+        "inbox_id",
+        "agent_uuid",
+        "from_principal",
+        "content",
+        "created_at",
+        "delivery",
+    }
 
 
 async def _rpc(
@@ -64,22 +115,7 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
         listed_resp = await _rpc(client, 3, "events/list", {}, hdrs)
         events = ROWS.validate_python(OBJ.validate_python(listed_resp["result"])["events"])
         assert len(events) == 1
-        ev = events[0]
-        assert ev["name"] == "inbox.message_received"
-        assert ev["delivery"] == ["webhook"]
-        input_schema = OBJ.validate_python(ev["inputSchema"])
-        assert input_schema["additionalProperties"] is False
-        assert input_schema["required"] == ["agent_uuid"]
-        payload_schema = OBJ.validate_python(ev["payloadSchema"])
-        assert payload_schema["additionalProperties"] is False
-        assert set(_STRS.validate_python(payload_schema["required"])) == {
-            "inbox_id",
-            "agent_uuid",
-            "from_principal",
-            "content",
-            "created_at",
-            "delivery",
-        }
+        _assert_event_descriptor(events[0])
 
 
 async def test_mcp_events_instructions_require_a_provisioned_caller() -> None:
@@ -333,6 +369,9 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
+        listed = await _rpc(client, 99, "events/list", {}, hdrs)
+        event = ROWS.validate_python(OBJ.validate_python(listed["result"])["events"])[0]
+        payload_schema = OBJ.validate_python(event["payloadSchema"])
         session_hdrs = await init_session(client, hdrs)
         claimed = await call_tool(client, 1, "register_agent", {"label": "Rot"}, session_hdrs)
         agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
@@ -372,15 +411,11 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
 
         oversized = "x" * (300 * 1024)
         _ = await backend.deliver_inbox(agent_uuid, oversized, inbox_id=7)
-        assert len(delivered) == 1
-        h1, b1 = delivered.pop()
-        assert len(b1) <= 256 * 1024
-        parsed_b1 = OBJ.validate_python(json.loads(b1.decode("utf-8")))
-        assert parsed_b1["name"] == "inbox.message_received"
-        assert parsed_b1["cursor"] is None
-        assert str(parsed_b1["eventId"]).startswith("evt_")
-        assert h1["webhook-signature"] == sign_webhook_payload(
-            new_secret, h1["webhook-id"], h1["webhook-timestamp"], b1, prev_secret=old_secret
+        _assert_truncated_delivery(
+            delivered,
+            payload_schema,
+            new_secret=new_secret,
+            old_secret=old_secret,
         )
 
         now_box[0] = now_box[0] + timedelta(minutes=5, seconds=1)
@@ -464,6 +499,31 @@ async def test_webhook_inbox_payload_carries_delivery() -> None:
     parsed = OBJ.validate_python(json.loads(body.decode("utf-8")))
     data = OBJ.validate_python(parsed["data"])
     assert data["delivery"] == "queue"
+
+
+def test_webhook_encoder_rejects_incomplete_event_payloads_without_coercion() -> None:
+    valid = {
+        "inbox_id": 7,
+        "agent_uuid": "ext-uuid-1",
+        "agent_alias": 1,
+        "from_principal": "user",
+        "from_alias": None,
+        "content": "hello",
+        "created_at": "2026-12-15T12:00:00Z",
+        "delivery": "steer",
+    }
+    for bad in (
+        {key: value for key, value in valid.items() if key != "inbox_id"},
+        {**valid, "inbox_id": 0},
+        {key: value for key, value in valid.items() if key != "created_at"},
+        {**valid, "from_principal": ""},
+        {**valid, "delivery": "later"},
+        {**valid, "extra": True},
+    ):
+        with pytest.raises(ValueError):
+            _ = McpEventParams.build_webhook_body(
+                "evt_1", "2026-12-15T12:00:00Z", "ext-uuid-1", bad
+            )
 
 
 async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(

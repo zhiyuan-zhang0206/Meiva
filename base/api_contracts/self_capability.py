@@ -7,7 +7,7 @@ inbox, user publications, questions and visible steps.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -22,7 +22,7 @@ from .question import (
     QuestionType,
     TextQuestion,
 )
-from .runtime_event import LegacyAgentAlias
+from .runtime_event import MAX_SEQ, LegacyAgentAlias
 from .user_delivery import (
     MAX_AGENT_STEPS,
     StepGoal,
@@ -83,10 +83,47 @@ class HostInboxMessage(_Strict):
 class ClientInboxMessage(_Strict):
     """One attached-client inbox message rendered for its native transcript."""
 
-    id: int
-    operation_id: str
-    content: str
+    id: int = Field(gt=0)
+    operation_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    content: str = Field(min_length=1)
     delivery: StrictInboxDelivery
+
+
+INBOX_MESSAGE_EVENT_TYPE: Final[str] = "inbox_message"
+INBOX_MESSAGE_RECEIVED_EVENT_NAME: Final[str] = "inbox.message_received"
+INBOX_MESSAGE_EVENT_NAMES: Final[frozenset[str]] = frozenset(
+    {INBOX_MESSAGE_EVENT_TYPE, INBOX_MESSAGE_RECEIVED_EVENT_NAME}
+)
+
+type ProvisionedAgentUuid = Annotated[
+    str,
+    Field(min_length=1, description="External agent UUID provisioned for this conversation."),
+]
+
+
+class InboxMessageEventTarget(_Strict):
+    """The `arguments` of an `inbox.message_received` subscription."""
+
+    agent_uuid: ProvisionedAgentUuid
+
+
+class InboxMessageEvent(_Strict):
+    """The `inbox.message_received` webhook event payload."""
+
+    inbox_id: Annotated[int, Field(gt=0, le=MAX_SEQ)]
+    agent_uuid: ProvisionedAgentUuid
+    agent_alias: LegacyAgentAlias | None = None
+    from_principal: Annotated[str, Field(min_length=1)]
+    from_alias: LegacyAgentAlias | None = None
+    content: str
+    created_at: Annotated[str, Field(min_length=1)]
+    delivery: StrictInboxDelivery = Field(
+        description=(
+            "A steer row asks the client to process all pending rows in arrival order at its "
+            "next tool boundary; queue rows wait for its turn's end. An idle agent starts one "
+            "turn with its pending queue."
+        )
+    )
 
 
 type InboxMessageRow = HostInboxMessage | ClientInboxMessage

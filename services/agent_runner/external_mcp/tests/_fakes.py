@@ -17,6 +17,7 @@ from base.api_contracts.agent_roster import (
     AgentDirectoryQuery,
     AgentDirectoryRow,
 )
+from base.api_contracts.self_capability import INBOX_MESSAGE_EVENT_TYPE, InboxMessageEvent
 from base.api_contracts.user_delivery import parse_set_steps
 from base.host.boundary.json_values import is_object_list
 from services.agent_runner.external_mcp import (
@@ -238,21 +239,24 @@ class MemoryBackend:
         delivery: str = "steer",
     ) -> dict[str, object]:
         rec = self._require_agent(agent_uuid)
-        payload: dict[str, object] = {
-            "inbox_id": inbox_id,
-            "agent_alias": rec["alias"],
-            "from_principal": from_principal,
-            "from_alias": from_alias,
-            "content": content,
-            "created_at": created_at,
-            "delivery": delivery,
-        }
+        payload = InboxMessageEvent.model_validate(
+            {
+                "inbox_id": inbox_id,
+                "agent_uuid": agent_uuid,
+                "agent_alias": rec["alias"],
+                "from_principal": from_principal,
+                "from_alias": from_alias,
+                "content": content,
+                "created_at": created_at,
+                "delivery": delivery,
+            }
+        ).model_dump(mode="json")
         targets = [
             self._to_target(s, ("inbox.message_received",))
             for s in self.subs
             if s["agent_uuid"] in {agent_uuid, "*"}
         ]
-        _ = await self.hub.publish("inbox_message", agent_uuid, payload, targets)
+        _ = await self.hub.publish(INBOX_MESSAGE_EVENT_TYPE, agent_uuid, payload, targets)
         return payload
 
     async def ask(

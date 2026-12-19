@@ -9,22 +9,12 @@ from hashlib import sha256
 from pathlib import Path
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
 
-from base.api_contracts.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.self_capability import ClientInboxMessage
 
 from .mcp_client import McpStreamableClient
 
 _PAGE_SIZE = 50
-
-
-class _InboxItem(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-
-    id: int = Field(gt=0)
-    operation_id: str = Field(pattern=r"^[a-f0-9]{64}$")
-    content: str = Field(min_length=1)
-    delivery: StrictInboxDelivery
 
 
 @contextmanager
@@ -52,7 +42,7 @@ class AttachedSender:
             raise ValueError("The attached sender requires a Cascade")
         return cascade
 
-    async def _submit(self, item: _InboxItem) -> None:
+    async def _submit(self, item: ClientInboxMessage) -> None:
         # Delimited, local app identity and durable operation distinguish an A-to-B-to-A binding.
         key = sha256(
             "\0".join(("antigravity", self._cascade(), self._binding(), item.operation_id)).encode()
@@ -65,7 +55,7 @@ class AttachedSender:
         while True:
             page = await self.mcp.get_inbox(after_id=after, limit=_PAGE_SIZE)
             for raw in page:
-                item = _InboxItem.model_validate(raw)
+                item = ClientInboxMessage.model_validate(raw)
                 if item.id <= after:
                     raise ValueError("Client inbox page is out of order")
                 await self._submit(item)

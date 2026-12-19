@@ -11,6 +11,7 @@ from threading import Lock
 from uuid import UUID
 
 import httpx
+import jsonschema
 import pytest
 from fastapi import FastAPI
 from pydantic import TypeAdapter
@@ -271,6 +272,33 @@ async def client_call(
     )
     assert result.status_code == 200
     return _OBJ.validate_python(_OBJ.validate_json(result.content)["result"])
+
+
+async def _listed_event_payload_schema(mcp: httpx.AsyncClient) -> dict[str, object]:
+    listed = await mcp.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 97, "method": "events/list", "params": {}},
+    )
+    assert listed.status_code == 200
+    listed_result = _OBJ.validate_python(_OBJ.validate_json(listed.content)["result"])
+    (event_desc,) = TypeAdapter(list[dict[str, object]]).validate_python(listed_result["events"])
+    return _OBJ.validate_python(event_desc["payloadSchema"])
+
+
+def _assert_record_free_webhook(
+    body: dict[str, object],
+    payload_schema: dict[str, object],
+    inbox_id: int,
+) -> None:
+    data = _OBJ.validate_python(body["data"])
+    jsonschema.validate(data, payload_schema)
+    assert data["inbox_id"] == inbox_id
+    assert data["agent_uuid"] == str(AGENT)
+    assert data["agent_alias"] == 405
+    assert data["from_principal"] == "user"
+    assert "Ledger record-free" in str(data["content"])
+    assert isinstance(data["created_at"], str) and data["created_at"]
+    assert data["delivery"] == "steer"
 
 
 async def test_attached_identity_directory_is_connector_scoped(tmp_path: Path) -> None:
@@ -711,6 +739,7 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         base_url="http://isolated",
         headers={"Authorization": f"Bearer {token}"},
     ) as mcp:
+        payload_schema = await _listed_event_payload_schema(mcp)
         args: dict[str, object] = {
             "operation_key": "legacy-ask",
             "questions": [
@@ -736,7 +765,7 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         finally:
             stop.set()
             await worker
-        assert "Ledger record-free" in json.dumps(body)
+        _assert_record_free_webhook(body, payload_schema, inbox_id)
         assert webhooks.empty()
         pending = await client_call(mcp, "get_inbox", {}, pairing=None)
         assert pending["isError"] is False

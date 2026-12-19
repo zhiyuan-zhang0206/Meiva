@@ -12,9 +12,10 @@ from base.agents.inbox.sqlite_store import (
     read_inbound_received_times,
 )
 from base.agents.messages.envelope import wrap_inbound
-from base.agents.messages.quote import host_chat_quote, quoted_context
+from base.agents.messages.quote import HostChatQuote, host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.self_capability import InboxMessageEvent
 from base.host.boundary.untyped import object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -50,25 +51,53 @@ class RecordFreeInbox:
             received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
         return self._render(fact, received)
 
+    def event(
+        self,
+        agent: UUID,
+        inbox_id: int,
+        *,
+        agent_alias: int | None,
+        created_at_fallback: str,
+    ) -> InboxMessageEvent:
+        with self.open(agent, write=False) as conn:
+            fact = _require_fact(conn, agent, inbox_id)
+            received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
+        source, from_alias, content, _quote = self._parts(fact)
+        return InboxMessageEvent(
+            inbox_id=fact.receipt.inbox_id,
+            agent_uuid=str(agent),
+            agent_alias=agent_alias,
+            from_principal=source,
+            from_alias=from_alias,
+            content=content,
+            created_at=received or created_at_fallback,
+            delivery=fact.delivery,
+        )
+
     def _render(self, fact: HostInboundFact, received: str | None) -> dict[str, object]:
-        source = inbound_source(fact)
-        peer = inbound_peer_for(source, self.sender_lookup, fact)
-        quote = host_chat_quote(fact.payload_json)
+        source, from_alias, content, quote = self._parts(fact)
         return {
             "id": fact.receipt.inbox_id,
             "from_principal": source,
-            "from_alias": None if peer is None else peer.alias,
-            "content": wrap_inbound(
-                quoted_context(inbound_content(fact), quote),
-                source,
-                inputs=TimestampPolicy.off(),
-                peer=peer,
-            ),
+            "from_alias": from_alias,
+            "content": content,
             "created_at": received,
             "operation_key": fact.receipt.operation_key.value,
             "delivery": fact.delivery.value,
             "quote": None if quote is None else quote.model_dump(mode="json"),
         }
+
+    def _parts(self, fact: HostInboundFact) -> tuple[str, int | None, str, HostChatQuote | None]:
+        source = inbound_source(fact)
+        peer = inbound_peer_for(source, self.sender_lookup, fact)
+        quote = host_chat_quote(fact.payload_json)
+        content = wrap_inbound(
+            quoted_context(inbound_content(fact), quote),
+            source,
+            inputs=TimestampPolicy.off(),
+            peer=peer,
+        )
+        return source, None if peer is None else peer.alias, content, quote
 
     def pull(
         self, agent: UUID, *, unread_only: bool, after_id: int, limit: int

@@ -18,6 +18,7 @@ from fastapi import APIRouter
 
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.self_capability import INBOX_MESSAGE_EVENT_TYPE
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
@@ -223,13 +224,18 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
 
     def inbox_committed(self, agent: UUID, inbox_id: int) -> None:
         try:
-            item = self._mailbox().message(agent, inbox_id)
+            event = self._mailbox().event(
+                agent,
+                inbox_id,
+                agent_alias=self._cluster_alias_for(agent),
+                created_at_fallback=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            )
         except (NotCurrentHostError, PermissionError):
             return
         self._publish_event(
-            "inbox_message",
+            INBOX_MESSAGE_EVENT_TYPE,
             str(agent),
-            {**item, "inbox_id": inbox_id, "agent_alias": self._cluster_alias_for(agent)},
+            event.model_dump(mode="json"),
         )
 
 

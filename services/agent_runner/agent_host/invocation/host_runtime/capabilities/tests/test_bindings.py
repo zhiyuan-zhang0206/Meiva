@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from types import UnionType
-from typing import TypeAliasType, get_args
+from typing import TypeAliasType, cast, get_args
 
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -15,6 +16,8 @@ from base.agents.incarnation.host_capability_wire import (
     SDK_DEFAULT_TIMEOUT_SECONDS,
     SDK_RESTART_TIMEOUT_SECONDS,
     SDK_SLOW_TIMEOUT_SECONDS,
+    CreateSchedule,
+    ManageSchedule,
     ReserveScheduleCall,
     SdkWire,
     SearchMemory,
@@ -78,6 +81,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindi
     OperationBinding,
     OperationTable,
     mcp_tools,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.decisions import (
+    ScheduleSpec,
+    schedule_spec,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,
@@ -733,6 +740,77 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
     assert spawned.harness is Harness.CODEX
     interrupted = InterruptAgentQuery.model_validate({"agent": 405, "message": "  "})
     assert interrupted.message == "  "
+
+
+def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
+    create_renames = {"target": "target_agent"}
+    sdk_create = set(CreateSchedule.model_fields) - {"action"}
+    mcp_create = set(CreateScheduleQuery.model_fields) - {"caller"}
+    assert {create_renames.get(name, name) for name in sdk_create} == mcp_create
+    assert CreateScheduleQuery.model_fields["target_agent"].is_required()
+    assert not CreateSchedule.model_fields["target"].is_required()
+    for sdk_name in sdk_create - {"target", "run_at"}:
+        mcp_name = create_renames.get(sdk_name, sdk_name)
+        sdk_field = CreateSchedule.model_fields[sdk_name]
+        mcp_field = CreateScheduleQuery.model_fields[mcp_name]
+        assert sdk_field.is_required() == mcp_field.is_required(), (sdk_name, mcp_name)
+        if not sdk_field.is_required():
+            assert cast(object, sdk_field.default) == cast(object, mcp_field.default), (
+                sdk_name,
+                mcp_name,
+            )
+
+    sdk_manage = set(ManageSchedule.model_fields) - {"action"}
+    mcp_manage = set(ManageScheduleQuery.model_fields)
+    assert {("action" if name == "operation" else name) for name in sdk_manage} == mcp_manage
+    assert (
+        ManageSchedule.model_fields["operation"].annotation
+        is ManageScheduleQuery.model_fields["action"].annotation
+    )
+    assert (
+        ManageSchedule.model_fields["schedule_id"].annotation
+        is ManageScheduleQuery.model_fields["schedule_id"].annotation
+    )
+
+    run_at = "2026-12-18T09:00:00+00:00"
+    base: dict[str, object] = {
+        "name": "ping",
+        "trigger_kind": "at",
+        "message": "tick",
+    }
+    sdk_request = CreateSchedule.model_validate(
+        {
+            **base,
+            "target": 405,
+            "run_at": datetime(2026, 12, 18, 9, 0, tzinfo=UTC),
+        }
+    )
+    mcp_query = CreateScheduleQuery.model_validate({**base, "target_agent": 405, "run_at": run_at})
+    assert schedule_spec(sdk_request) == ScheduleSpec(
+        name=mcp_query.name,
+        trigger_kind=mcp_query.trigger_kind,
+        message=mcp_query.message,
+        target=mcp_query.target_agent,
+        run_at=run_at,
+        cron_expr=mcp_query.cron_expr,
+        interval_seconds=mcp_query.interval_seconds,
+        timezone=mcp_query.timezone,
+        timeout_seconds=mcp_query.timeout_seconds,
+        description=mcp_query.description,
+        enabled=mcp_query.enabled,
+    )
+    with pytest.raises(ValidationError):
+        _ = CreateSchedule.model_validate(
+            {
+                **base,
+                "target": 405,
+                "run_at": datetime.fromisoformat("2026-12-18T09:00:00"),
+            }
+        )
+    with pytest.raises(ValidationError):
+        _ = CreateScheduleQuery.model_validate(
+            {**base, "target_agent": 305, "run_at": "2026-12-18T09:00:00"}
+        )
 
 
 @pytest.mark.parametrize(

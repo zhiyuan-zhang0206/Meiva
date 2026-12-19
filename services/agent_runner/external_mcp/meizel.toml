@@ -5,7 +5,7 @@ exports = ["client_inbox.py", "__init__.py", "auth.py", "protocol.py", "router.p
 "protocol.py" = ["client_inbox.py", "_tool_schemas.py", "_validation.py", "webhooks.py"]
 "router.py" = ["client_inbox.py", "auth.py", "protocol.py", "webhooks.py"]
 "webhooks.py" = ["_validation.py"]
-"tests" = ["__init__.py", "client_inbox.py", "protocol.py"]
+"tests" = ["__init__.py", "client_inbox.py", "protocol.py", "_validation.py"]
 
 [purity]
 "_validation.py" = "strict"

@@ -5,6 +5,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.self_capability import (
+    INBOX_MESSAGE_RECEIVED_EVENT_NAME,
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
@@ -15,6 +16,8 @@ from base.api_contracts.self_capability import (
     GetInboxQuery,
     HostInboxMessage,
     InboxAckResult,
+    InboxMessageEvent,
+    InboxMessageEventTarget,
     InboxMessageRow,
     InboxPageResult,
     OpenQuestionRow,
@@ -29,6 +32,7 @@ from base.api_contracts.self_capability import (
 
 _CALLER = "0190a000-0000-7000-8000-000000000001"
 _STRINGS = TypeAdapter(list[str])
+_OBJ = TypeAdapter(dict[str, object])
 
 
 def _set_steps_schema() -> dict[str, object]:
@@ -226,3 +230,89 @@ def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
         ).goal
         == "G"
     )
+
+
+def test_client_inbox_message_keeps_its_native_transcript_constraints() -> None:
+    message = ClientInboxMessage(
+        id=2,
+        operation_id="a" * 64,
+        content="hi",
+        delivery=InboxDelivery.QUEUE,
+    )
+    assert message.id == 2
+    for invalid in (
+        {"id": 0, "operation_id": "a" * 64, "content": "hi", "delivery": "steer"},
+        {"id": 2, "operation_id": "not-hex", "content": "hi", "delivery": "steer"},
+        {"id": 2, "operation_id": "a" * 64, "content": "", "delivery": "steer"},
+        {"id": 2, "operation_id": "a" * 64, "content": "hi", "delivery": "steer", "extra": 1},
+    ):
+        with pytest.raises(ValidationError):
+            _ = ClientInboxMessage.model_validate(invalid)
+
+
+_VALID_EVENT = {
+    "inbox_id": 7,
+    "agent_uuid": "0190a000-0000-7000-8000-000000000001",
+    "agent_alias": 405,
+    "from_principal": "user",
+    "from_alias": None,
+    "content": "hello",
+    "created_at": "2026-12-15T12:00:00Z",
+    "delivery": "steer",
+}
+
+
+def test_inbox_message_event_schema_requires_the_current_fields() -> None:
+    schema = _OBJ.validate_python(InboxMessageEvent.model_json_schema(mode="serialization"))
+    assert INBOX_MESSAGE_RECEIVED_EVENT_NAME == "inbox.message_received"
+    assert schema["additionalProperties"] is False
+    assert set(_STRINGS.validate_python(schema["required"])) == {
+        "inbox_id",
+        "agent_uuid",
+        "from_principal",
+        "content",
+        "created_at",
+        "delivery",
+    }
+    assert set(_OBJ.validate_python(schema["properties"])) == {
+        "inbox_id",
+        "agent_uuid",
+        "agent_alias",
+        "from_principal",
+        "from_alias",
+        "content",
+        "created_at",
+        "delivery",
+    }
+    target = _OBJ.validate_python(InboxMessageEventTarget.model_json_schema())
+    assert target["additionalProperties"] is False
+    assert target["required"] == ["agent_uuid"]
+
+
+def test_inbox_message_event_rejects_missing_and_malformed_fields() -> None:
+    event = InboxMessageEvent.model_validate(_VALID_EVENT)
+    assert event.model_dump(mode="json") == _VALID_EVENT
+    for field, value in (
+        ("inbox_id", 0),
+        ("inbox_id", True),
+        ("agent_uuid", ""),
+        ("from_principal", ""),
+        ("created_at", ""),
+        ("delivery", "later"),
+        ("extra", True),
+    ):
+        with pytest.raises(ValidationError):
+            _ = InboxMessageEvent.model_validate({**_VALID_EVENT, field: value})
+    for missing in (
+        "inbox_id",
+        "agent_uuid",
+        "from_principal",
+        "content",
+        "created_at",
+        "delivery",
+    ):
+        args = {key: value for key, value in _VALID_EVENT.items() if key != missing}
+        with pytest.raises(ValidationError):
+            _ = InboxMessageEvent.model_validate(args)
+    with pytest.raises(ValidationError):
+        _ = InboxMessageEventTarget.model_validate({"agent_uuid": "x", "extra": True})

@@ -8,10 +8,13 @@ from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from base.api_contracts.inbox_delivery import parse_inbox_delivery
+from base.api_contracts.self_capability import (
+    INBOX_MESSAGE_RECEIVED_EVENT_NAME,
+    InboxMessageEvent,
+    InboxMessageEventTarget,
+)
 from base.host.boundary.json_values import is_object_dict
 
-MCP_INBOX_EVENT_NAME: Final[str] = "inbox.message_received"
 DEFAULT_SUBSCRIPTION_TTL_MS: Final[int] = 24 * 60 * 60 * 1000
 MIN_SUBSCRIPTION_TTL_MS: Final[int] = 60_000
 MAX_SUBSCRIPTION_TTL_MS: Final[int] = 30 * 24 * 60 * 60 * 1000
@@ -48,15 +51,14 @@ class McpEventParams:
             return None
         if not is_object_dict(raw_args):
             raise TypeError("events arguments must be an object")
-        unknown = set(raw_args) - {"agent_uuid"}
-        if unknown:
-            raise ValueError(f"Unknown event argument keys: {sorted(unknown)}")
         raw_uuid = raw_args.get("agent_uuid")
         if raw_uuid is None:
+            unknown = set(raw_args) - set(InboxMessageEventTarget.model_fields)
+            if unknown:
+                raise ValueError(f"Unknown event argument keys: {sorted(unknown)}")
             return None
-        if not isinstance(raw_uuid, str):
-            raise TypeError("arguments.agent_uuid must be a string")
-        stripped = raw_uuid.strip()
+        target = InboxMessageEventTarget.model_validate(raw_args)
+        stripped = target.agent_uuid.strip()
         return stripped if stripped else None
 
     @classmethod
@@ -118,22 +120,29 @@ class McpEventParams:
         event_id: str,
         timestamp: str,
         agent_uuid: str,
-        payload: Mapping[str, object],
+        payload: InboxMessageEvent | Mapping[str, object],
         *,
         max_bytes: int = MAX_WEBHOOK_EVENT_BYTES,
     ) -> bytes:
-        raw_content = payload.get("content")
-        content = raw_content if isinstance(raw_content, str) else str(raw_content or "")
-        encoded = _encode_envelope(event_id, timestamp, agent_uuid, payload, content)
+        event = (
+            payload
+            if isinstance(payload, InboxMessageEvent)
+            else InboxMessageEvent.model_validate(payload)
+        )
+        if event.agent_uuid != agent_uuid:
+            raise ValueError("Inbox webhook payload agent_uuid disagrees with its event target")
+        encoded = _encode_envelope(event_id, timestamp, event)
         if len(encoded) <= max_bytes:
             return encoded
         suffix = "... [truncated]"
-        low, high = 0, len(content)
-        best = _encode_envelope(event_id, timestamp, agent_uuid, payload, "")
+        low, high = 0, len(event.content)
+        best = _encode_envelope(event_id, timestamp, event.model_copy(update={"content": ""}))
         while low <= high:
             mid = (low + high) // 2
-            candidate_text = content[:mid] + suffix if mid > 0 else ""
-            candidate = _encode_envelope(event_id, timestamp, agent_uuid, payload, candidate_text)
+            candidate_text = event.content[:mid] + suffix if mid > 0 else ""
+            candidate = _encode_envelope(
+                event_id, timestamp, event.model_copy(update={"content": candidate_text})
+            )
             if len(candidate) <= max_bytes:
                 best = candidate
                 low = mid + 1
@@ -145,47 +154,13 @@ class McpEventParams:
 def _encode_envelope(
     event_id: str,
     timestamp: str,
-    agent_uuid: str,
-    payload: Mapping[str, object],
-    content: str,
+    event: InboxMessageEvent,
 ) -> bytes:
-    raw_inbox_id = payload.get("inbox_id")
-    inbox_id = (
-        raw_inbox_id if isinstance(raw_inbox_id, int) and not isinstance(raw_inbox_id, bool) else 0
-    )
-    raw_agent_alias = payload.get("agent_alias")
-    agent_alias = (
-        raw_agent_alias
-        if isinstance(raw_agent_alias, int) and not isinstance(raw_agent_alias, bool)
-        else None
-    )
-    raw_from_alias = payload.get("from_alias")
-    from_alias = (
-        raw_from_alias
-        if isinstance(raw_from_alias, int) and not isinstance(raw_from_alias, bool)
-        else None
-    )
-    raw_created_at = payload.get("created_at")
-    created_at = raw_created_at if isinstance(raw_created_at, str) and raw_created_at else timestamp
-    raw_delivery = payload.get("delivery")
-    try:
-        delivery = parse_inbox_delivery(raw_delivery).value
-    except ValueError:
-        raise ValueError("Inbox webhook payload requires a valid delivery choice") from None
     envelope: dict[str, object] = {
         "eventId": event_id,
-        "name": MCP_INBOX_EVENT_NAME,
+        "name": INBOX_MESSAGE_RECEIVED_EVENT_NAME,
         "timestamp": timestamp,
-        "data": {
-            "inbox_id": inbox_id,
-            "agent_uuid": agent_uuid,
-            "agent_alias": agent_alias,
-            "from_principal": str(payload.get("from_principal") or ""),
-            "from_alias": from_alias,
-            "content": content,
-            "created_at": created_at,
-            "delivery": delivery,
-        },
+        "data": event.model_dump(mode="json"),
         "cursor": None,
     }
     return json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode("utf-8")

@@ -5,15 +5,40 @@ import hashlib
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import cast
 
 import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.self_capability import AskQuery, AskQuestionsResult
+from base.api_contracts.peer_capability import AgentStatusRow
+from base.api_contracts.self_capability import (
+    AckInboxQuery,
+    AskQuery,
+    AskQuestionsResult,
+    DisplayToUserQuery,
+    DisplayToUserResult,
+    GetInboxQuery,
+    InboxAckResult,
+    InboxPageResult,
+    RegisterAgentResult,
+    SetLabelQuery,
+    SetLabelResult,
+    SetStepsQuery,
+    StepsResult,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import AgyPreSubmitError
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
+    mcp_tools,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
+    ExternalCaller,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
+    HostCapabilityService,
+)
 from services.agent_runner.external_mcp.protocol import McpService, McpTool, McpToolContext
 from services.external_bridge.core.attached_sender import AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
@@ -217,7 +242,7 @@ async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:
     }
 
 
-class _AskBackend:
+class _ContractBackend:
     async def caller_exists(self, agent_uuid: str) -> bool:
         return agent_uuid == "ext-uuid-1"
 
@@ -266,7 +291,7 @@ async def test_mcp_client_ask_payload_passes_the_real_service_contract() -> None
         )
 
     service = McpService(
-        _AskBackend(),
+        _ContractBackend(),
         tools=(McpTool.bind("ask", "Ask", AskQuery, AskQuestionsResult, ask_handler),),
     )
 
@@ -296,6 +321,305 @@ async def test_mcp_client_ask_payload_passes_the_real_service_contract() -> None
     }
     assert len(seen) == 1
     assert [item.title for item in seen[0].questions] == ["Proceed?", "Note"]
+
+
+class _ContractService:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, object, ExternalCaller | None]] = []
+
+    async def register_agent(self, label: str) -> RegisterAgentResult:
+        self.calls.append(("register_agent", label, None))
+        return RegisterAgentResult(alias=1, uuid="ext-uuid-1", label=label)
+
+    async def set_label(self, query: SetLabelQuery, caller: ExternalCaller) -> SetLabelResult:
+        self.calls.append(("set_label", query, caller))
+        return SetLabelResult(agent_alias=1, agent_uuid=query.caller, label=query.label)
+
+    async def read_peer_status(self, agent: int | str, caller: ExternalCaller) -> AgentStatusRow:
+        self.calls.append(("get_status", agent, caller))
+        return AgentStatusRow(uuid="ext-uuid-1", alias=1, label="Lead", status="idling")
+
+    async def get_inbox(self, query: GetInboxQuery, caller: ExternalCaller) -> InboxPageResult:
+        self.calls.append(("get_inbox", query, caller))
+        return InboxPageResult.model_validate(
+            {
+                "agent_uuid": query.caller,
+                "messages": [
+                    {
+                        "id": 7,
+                        "operation_id": "a" * 64,
+                        "content": "input",
+                        "delivery": "steer",
+                    }
+                ],
+            }
+        )
+
+    async def ack_inbox(self, query: AckInboxQuery, caller: ExternalCaller) -> InboxAckResult:
+        self.calls.append(("ack_inbox", query, caller))
+        return InboxAckResult(agent_uuid=query.caller, acked=len(query.inbox_ids))
+
+    async def display_to_user(
+        self, query: DisplayToUserQuery, caller: ExternalCaller
+    ) -> DisplayToUserResult:
+        self.calls.append(("display_to_user", query, caller))
+        return DisplayToUserResult.model_validate(
+            {
+                "agent_uuid": query.caller,
+                "display_id": 9,
+                "content": query.content,
+                "suggestions": list(query.suggestions or ()),
+                "created_at": "2026-12-15T12:00:00Z",
+                "inbox_id": query.inbox_id,
+                "operation_key": query.operation_key,
+            }
+        )
+
+    async def ask(self, query: AskQuery, caller: ExternalCaller) -> AskQuestionsResult:
+        self.calls.append(("ask", query, caller))
+        return AskQuestionsResult(
+            agent_alias=1,
+            agent_uuid=query.caller,
+            question_ids=[1],
+            operation_key=query.operation_key,
+        )
+
+    async def set_steps(self, query: SetStepsQuery, caller: ExternalCaller) -> StepsResult:
+        self.calls.append(("set_steps", query, caller))
+        return StepsResult.model_validate(
+            {
+                "agent_alias": 1,
+                "agent_uuid": query.caller,
+                "goal": query.goal,
+                "steps": [
+                    {
+                        "title": item.title,
+                        "status": item.status,
+                        "status_changed_at": "2026-12-15T12:00:00Z",
+                    }
+                    for item in query.steps
+                ],
+                "updated_at": None,
+                "max_visible_items": 6,
+            }
+        )
+
+
+def _assert_client_result_values(
+    *,
+    registered: dict[str, object],
+    relabeled: dict[str, object],
+    status: dict[str, object],
+    inbox: list[dict[str, object]],
+    acked: int,
+    displayed: dict[str, object],
+    asked: dict[str, object],
+    steps: dict[str, object],
+) -> None:
+    assert registered == {"alias": 1, "uuid": "ext-uuid-1", "label": "Worker Alpha"}
+    assert relabeled == {"agent_alias": 1, "agent_uuid": "ext-uuid-1", "label": "Worker Updated"}
+    assert status == {"uuid": "ext-uuid-1", "alias": 1, "label": "Lead", "status": "idling"}
+    assert [item["id"] for item in inbox] == [7]
+    assert acked == 2
+    assert displayed["display_id"] == 9
+    assert displayed["content"] == "Done"
+    assert displayed["suggestions"] == ["yes"]
+    assert asked == {
+        "agent_alias": 1,
+        "agent_uuid": "ext-uuid-1",
+        "question_ids": [1],
+        "operation_key": "ask-1",
+    }
+    assert steps["goal"] == "Ship"
+    assert steps["steps"] == [
+        {
+            "title": "Phase 1",
+            "status": "in_progress",
+            "status_changed_at": "2026-12-15T12:00:00Z",
+        }
+    ]
+    assert steps["max_visible_items"] == 6
+
+
+def _assert_client_call_names(service: _ContractService) -> dict[int, object]:
+    assert [name for name, _value, _caller in service.calls] == [
+        "register_agent",
+        "set_label",
+        "get_status",
+        "get_inbox",
+        "ack_inbox",
+        "ack_inbox",
+        "display_to_user",
+        "ask",
+        "set_steps",
+    ]
+    calls = {index: value for index, (_name, value, _caller) in enumerate(service.calls)}
+    assert calls[0] == "Worker Alpha"
+    assert calls[2] == 405
+    return calls
+
+
+def _assert_client_self_queries(calls: dict[int, object]) -> None:
+    set_label = calls[1]
+    assert isinstance(set_label, SetLabelQuery)
+    assert set_label.label == "Worker Updated"
+    inbox = calls[3]
+    assert isinstance(inbox, GetInboxQuery)
+    assert (
+        inbox.caller,
+        inbox.unread_only,
+        inbox.after_id,
+        inbox.limit,
+        inbox.binding_id,
+        inbox.cascade_id,
+    ) == ("ext-uuid-1", False, 7, 5, "a" * 32, "cascade")
+    ack = calls[4]
+    assert isinstance(ack, AckInboxQuery)
+    assert ack.inbox_ids == [7, 8]
+    assert ack.native_key is None
+    bound_ack = calls[5]
+    assert isinstance(bound_ack, AckInboxQuery)
+    assert (
+        bound_ack.inbox_ids,
+        bound_ack.binding_id,
+        bound_ack.cascade_id,
+        bound_ack.native_key,
+    ) == ([7], "a" * 32, "cascade", "native-key")
+    display = calls[6]
+    assert isinstance(display, DisplayToUserQuery)
+    assert (
+        display.content,
+        display.suggestions,
+        display.inbox_id,
+        display.operation_key,
+        display.native_key,
+        display.binding_id,
+        display.cascade_id,
+    ) == ("Done", ["yes"], 3, "op-1", "native-1", "a" * 32, "cascade")
+
+
+def _assert_client_ask_and_steps_queries(calls: dict[int, object]) -> None:
+    ask = calls[7]
+    assert isinstance(ask, AskQuery)
+    assert [item.title for item in ask.questions] == ["Proceed?"]
+    steps = calls[8]
+    assert isinstance(steps, SetStepsQuery)
+    assert steps.goal == "Ship"
+    assert [item.title for item in steps.steps] == ["Phase 1"]
+
+
+def _assert_client_caller_rules(service: _ContractService) -> None:
+    callers = {name: caller for name, _value, caller in service.calls}
+    assert callers["register_agent"] is None
+    assert callers["get_status"] is not None
+    assert callers["get_status"].caller is None
+    for name in (
+        "set_label",
+        "get_inbox",
+        "ack_inbox",
+        "display_to_user",
+        "ask",
+        "set_steps",
+    ):
+        caller = callers[name]
+        assert caller is not None, name
+        assert (caller.caller, caller.client_principal, caller.client_pairing) == (
+            "ext-uuid-1",
+            "fixture",
+            "test-pairing",
+        ), name
+
+
+def _assert_contract_results(
+    service: _ContractService,
+    *,
+    registered: dict[str, object],
+    relabeled: dict[str, object],
+    status: dict[str, object],
+    inbox: list[dict[str, object]],
+    acked: int,
+    displayed: dict[str, object],
+    asked: dict[str, object],
+    steps: dict[str, object],
+) -> None:
+    _assert_client_result_values(
+        registered=registered,
+        relabeled=relabeled,
+        status=status,
+        inbox=inbox,
+        acked=acked,
+        displayed=displayed,
+        asked=asked,
+        steps=steps,
+    )
+    calls = _assert_client_call_names(service)
+    _assert_client_self_queries(calls)
+    _assert_client_ask_and_steps_queries(calls)
+    _assert_client_caller_rules(service)
+
+
+async def test_mcp_client_tool_methods_pass_the_real_service_contracts() -> None:
+    service = _ContractService()
+    mcp_service = McpService(
+        _ContractBackend(),
+        tools=mcp_tools(cast(HostCapabilityService, service)),
+    )
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
+        response = await mcp_service.handle_jsonrpc(
+            body,
+            principal="fixture",
+            caller_header=_opt_hdr(request, "x-meiva-agent-uuid"),
+            client_pairing=_opt_hdr(request, "x-meiva-client-pairing"),
+        )
+        assert response is not None
+        return httpx.Response(200, json=response)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        client = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_BEARER,
+            http_client=http,
+            agent_uuid="ext-uuid-1",
+            binding_id="a" * 32,
+            cascade_id="cascade",
+            client_pairing="test-pairing",
+        )
+        registered = await client.register_agent("Worker Alpha")
+        relabeled = await client.set_label("Worker Updated")
+        status = await client.get_status(405)
+        inbox = await client.get_inbox(unread_only=False, after_id=7, limit=5)
+        acked = await client.ack_inbox([7, 8])
+        await client.ack_client_inbox(7, native_key="native-key")
+        displayed = await client.display_to_user(
+            "Done",
+            suggestions=["yes"],
+            inbox_id=3,
+            operation_key="op-1",
+            native_key="native-1",
+        )
+        asked = await client.ask([{"title": "Proceed?"}], operation_key="ask-1")
+        steps = await client.set_steps([{"title": "Phase 1", "status": "in_progress"}], goal="Ship")
+        with pytest.raises(McpRpcError):
+            _ = await client.call_tool(
+                "set_label",
+                {"caller": "ext-uuid-1", "label": "x", "extra": True},
+            )
+        with pytest.raises(McpRpcError):
+            _ = await client.call_tool("set_label", {"label": "x"})
+
+    _assert_contract_results(
+        service,
+        registered=registered,
+        relabeled=relabeled,
+        status=status,
+        inbox=inbox,
+        acked=acked,
+        displayed=displayed,
+        asked=asked,
+        steps=steps,
+    )
 
 
 async def test_mcp_client_clearing_steps_omits_goal() -> None:

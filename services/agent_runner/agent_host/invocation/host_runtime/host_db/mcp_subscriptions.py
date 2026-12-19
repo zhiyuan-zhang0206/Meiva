@@ -5,12 +5,15 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Final
 
+from base.api_contracts.self_capability import (
+    INBOX_MESSAGE_EVENT_NAMES,
+    INBOX_MESSAGE_EVENT_TYPE,
+    INBOX_MESSAGE_RECEIVED_EVENT_NAME,
+)
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
 
-ALLOWED_SUBSCRIPTION_EVENTS: Final[frozenset[str]] = frozenset(
-    {"inbox_message", "inbox.message_received"}
-)
+ALLOWED_SUBSCRIPTION_EVENTS: Final[frozenset[str]] = INBOX_MESSAGE_EVENT_NAMES
 
 
 def _decode_str_tuple(raw: str) -> tuple[str, ...]:
@@ -131,7 +134,8 @@ def create_subscription(
 ) -> McpSubscription:
     if not event_types or any(ev not in ALLOWED_SUBSCRIPTION_EVENTS for ev in event_types):
         raise ValueError(
-            "External subscriptions only support inbox_message / inbox.message_received events"
+            "External subscriptions only support "
+            f"{INBOX_MESSAGE_EVENT_TYPE} / {INBOX_MESSAGE_RECEIVED_EVENT_NAME} events"
         )
     types_json = json.dumps(list(event_types), separators=(",", ":"))
     prev_hmac_secret, effective_prev_until = _resolve_secret_rotation(

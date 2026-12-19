@@ -19,6 +19,10 @@ from urllib.parse import urlparse
 
 import httpx
 
+from base.api_contracts.self_capability import (
+    INBOX_MESSAGE_EVENT_TYPE,
+    INBOX_MESSAGE_RECEIVED_EVENT_NAME,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
@@ -165,7 +169,10 @@ def _matches_target(target: SubscriptionTarget, event: WebhookEvent) -> bool:
         return True
     if event.event_type in target.event_types:
         return True
-    return event.event_type == "inbox_message" and "inbox.message_received" in target.event_types
+    return (
+        event.event_type == INBOX_MESSAGE_EVENT_TYPE
+        and INBOX_MESSAGE_RECEIVED_EVENT_NAME in target.event_types
+    )
 
 
 @dataclass(frozen=True, slots=True)

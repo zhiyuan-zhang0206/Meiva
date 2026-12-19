@@ -11,10 +11,11 @@ from typing import Final, Protocol
 from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
+from base.api_contracts.self_capability import INBOX_MESSAGE_RECEIVED_EVENT_NAME
 from base.host.boundary.json_values import is_object_dict
 
 from ._tool_schemas import IDENTITY_INSTRUCTIONS, MCP_EVENTS
-from ._validation import MCP_INBOX_EVENT_NAME, McpArgs, McpEventParams
+from ._validation import McpArgs, McpEventParams
 from .client_inbox import ClientInbox
 from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
 
@@ -262,7 +263,7 @@ class McpService:
         self, ctx: _CallerContext, params: Mapping[str, object]
     ) -> dict[str, object]:
         name = McpArgs.req_str(params, "name")
-        if name != MCP_INBOX_EVENT_NAME:
+        if name != INBOX_MESSAGE_RECEIVED_EVENT_NAME:
             raise ValueError(f"Unsupported event name: {name!r}")
         target_uuid = await self._resolve_event_target_uuid(ctx, params.get("arguments"))
         raw_url, secret = McpEventParams.parse_delivery(params.get("delivery"), require_secret=True)
@@ -292,7 +293,7 @@ class McpService:
         )
         _ = await self.backend.create_subscription(
             target_uuid,
-            (MCP_INBOX_EVENT_NAME,),
+            (INBOX_MESSAGE_RECEIVED_EVENT_NAME,),
             "webhook",
             validated_url,
             secret,
@@ -317,7 +318,7 @@ class McpService:
         self, ctx: _CallerContext, params: Mapping[str, object]
     ) -> dict[str, object]:
         name = McpArgs.req_str(params, "name")
-        if name != MCP_INBOX_EVENT_NAME:
+        if name != INBOX_MESSAGE_RECEIVED_EVENT_NAME:
             raise ValueError(f"Unsupported event name: {name!r}")
         target_uuid = await self._resolve_event_target_uuid(ctx, params.get("arguments"))
         raw_url, _ = McpEventParams.parse_delivery(params.get("delivery"), require_secret=False)
