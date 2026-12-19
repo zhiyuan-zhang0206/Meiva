@@ -31,7 +31,6 @@ _HIGH_RISK_PATHS = {
         "ui/web/src/lib/transport/host/",
     ),
     "host lifecycle": (
-        "base/deploy/",
         "base/host/",
         "services/agent_runner/agent_host/lifecycle/",
         "services/agent_runner/agent_host/invocation/host_runtime/host_db/",

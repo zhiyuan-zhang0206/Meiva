@@ -116,7 +116,7 @@ _RULES: dict[str, _Rule] = {
     ),
     scan.READ: _Rule(
         _IMPORT_WHY,
-        "reads settings, the environment, the clock or the filesystem at import — read it where it is used, or inject it",
+        "reads the environment, the clock or the filesystem at import — read it where it is used, or inject it",
     ),
     scan.HOST: _Rule(
         _IMPORT_WHY,

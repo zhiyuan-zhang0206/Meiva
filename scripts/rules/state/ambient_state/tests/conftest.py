@@ -25,7 +25,7 @@ SCOPE = select_packages(
 # The rule's lists as this repository declares them (`REAL_ALLOWLISTS`) and as a synthetic root sees
 # them (`ALLOWLISTS`). A test root declares no file and no site of its own, so `ALLOWLISTS` empties
 # the three tables whose entries name a real file or a real site; every other list — pure
-# constructors, sink callees, the settings modules — stays the repository's own, because a test
+# constructors, sink callees — stays the repository's own, because a test
 # module is judged against the same constructors the gate exempts.
 #
 # The lists are a value now: a test that wants an entry builds the value it judges instead of

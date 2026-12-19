@@ -38,8 +38,6 @@ def _sites(
 @pytest.mark.parametrize(
     "line",
     [
-        "TIMEOUT = settings.services.timeout",
-        "TIMEOUT = float(settings.services.timeout)",
         "HOME = os.environ['HOME']",
         "HOME = os.environ.get('HOME', '')",
         "HOME = os.getenv('HOME')",
@@ -52,19 +50,11 @@ def _sites(
 def test_reading_the_environment_while_importing_is_reported(
     tmp_path: pathlib.Path, line: str
 ) -> None:
-    header = "import os, time\nfrom pathlib import Path\nfrom base.config import settings\n\n"
+    header = "import os, time\nfrom pathlib import Path\n\n"
     sites = _sites(tmp_path, header + line + "\n")
 
     assert len(sites) == 1
     assert next(iter(sites)).startswith("import-time-read:")
-
-
-def test_a_settings_name_that_is_not_the_config_object_is_not_a_read(
-    tmp_path: pathlib.Path,
-) -> None:
-    source = "from mylib import settings\n\nTIMEOUT = settings.timeout\n"
-
-    assert _sites(tmp_path, source) == {}
 
 
 def test_a_lazy_read_inside_a_function_or_lambda_is_not_import_time(

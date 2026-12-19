@@ -62,7 +62,7 @@ def test_changed_scope(tmp_path: Path) -> None:
         "base/a.py",
         "scripts/lint/x.py",
         "scripts/lint/tests/test_x.py",
-        "base/config/c.py",
+        "base/host/env/c.py",
     ):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / rel).write_text("x = 1\n")
@@ -79,8 +79,10 @@ def test_changed_scope(tmp_path: Path) -> None:
         "scripts/lint/tests/test_x.py"
     }
     # A lint's own inputs widen too.
-    assert lint_common.changed_scope(tree, ["base/config/c.py"], inputs=("base/config/",)) is None
-    assert lint_common.changed_scope(tree, ["base/config/c.py"]) == {"base/config/c.py"}
+    assert (
+        lint_common.changed_scope(tree, ["base/host/env/c.py"], inputs=("base/host/env/",)) is None
+    )
+    assert lint_common.changed_scope(tree, ["base/host/env/c.py"]) == {"base/host/env/c.py"}
 
 
 def test_changed_scope_rejects_a_path_that_does_not_exist(tmp_path: Path) -> None:
@@ -220,7 +222,6 @@ def fake_repo(tmp_path: Path) -> Path:
         "scripts",
         "tests",
         "base/lm",
-        "meiva_builtins/plugins",
     ):
         (root / rel).mkdir(parents=True, exist_ok=True)
     (root / "meizel.policy.toml").write_text(

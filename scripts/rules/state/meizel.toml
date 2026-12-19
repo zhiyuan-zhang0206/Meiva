@@ -2,7 +2,7 @@ exports = ["ambient_state", "machine_role.py"]
 
 [uses]
 "env_presence_cli.py" = ["env_presence.py"]
-"tests" = ["env_presence.py", "env_presence_cli.py", "lint_paths.py"]
+"tests" = ["env_presence.py", "env_presence_cli.py"]
 
 [roots]
 "env_presence_cli.py" = { kinds = ["argv", "cwd"], why = "the __main__ guard reads argv[1:] and the working directory, the checkout it judges, once and hands both to main" }
