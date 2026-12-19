@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.self_capability import (
     AckInboxQuery,
     AskQuery,
@@ -14,6 +15,7 @@ from base.api_contracts.self_capability import (
     GetInboxQuery,
     HostInboxMessage,
     InboxAckResult,
+    InboxMessageRow,
     InboxPageResult,
     OpenQuestionRow,
     OpenQuestionsResult,
@@ -105,20 +107,21 @@ def test_set_steps_query_enforces_goal_coherence_and_publishes_the_schema_rule()
 
 
 def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
+    host_messages: list[InboxMessageRow] = [
+        HostInboxMessage(
+            id=1,
+            from_principal="user",
+            from_alias=None,
+            content="hi",
+            created_at=None,
+            operation_key="op",
+            delivery=InboxDelivery.STEER,
+            quote=None,
+        )
+    ]
     page = InboxPageResult(
         agent_uuid=_CALLER,
-        messages=[
-            HostInboxMessage(
-                id=1,
-                from_principal="user",
-                from_alias=None,
-                content="hi",
-                created_at=None,
-                operation_key="op",
-                delivery="steer",
-                quote=None,
-            )
-        ],
+        messages=host_messages,
     )
     assert page.model_dump(mode="json") == {
         "agent_uuid": _CALLER,
@@ -135,9 +138,17 @@ def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
             }
         ],
     }
+    attached_messages: list[InboxMessageRow] = [
+        ClientInboxMessage(
+            id=2,
+            operation_id="a" * 64,
+            content="hi",
+            delivery=InboxDelivery.QUEUE,
+        )
+    ]
     attached = InboxPageResult(
         agent_uuid=_CALLER,
-        messages=[ClientInboxMessage(id=2, operation_id="a" * 64, content="hi", delivery="queue")],
+        messages=attached_messages,
     )
     assert attached.model_dump(mode="json")["messages"] == [
         {"id": 2, "operation_id": "a" * 64, "content": "hi", "delivery": "queue"}
