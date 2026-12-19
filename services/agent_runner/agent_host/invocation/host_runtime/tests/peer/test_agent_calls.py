@@ -154,6 +154,7 @@ def _sdk_bridge(node: PeerNodeFixture, aliases: LegacyAgentAliases) -> HostExter
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=aliases,
         turns=node.turns,
+        projection=ProjectionReader(node.writes, now=lambda: node.now_box[0]),
         attached_run_status=AttachedRunStatusReader(node.writes, _unavailable_cascade),
         birth_service=node.birth,
         agent_calls=node.calls,
@@ -752,6 +753,7 @@ async def test_agent_call_names_its_home(
         HostTurnExecutor(host, _unexpected, _now),
         _nonce_factory(),
         AgentMessageDelivery(host),
+        projection=ProjectionReader(host, now=_now),
         read_attached_status=_no_attached_status,
     )
     handler = agent_message_peer_route(
@@ -791,6 +793,7 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
             _nonce_factory(),
             AgentMessageDelivery(ingress, locator=locator),
             exchange,
+            projection=ProjectionReader(ingress, now=_now),
             read_attached_status=_no_attached_status,
         )
         status = ReadAgentStatus(target=42)

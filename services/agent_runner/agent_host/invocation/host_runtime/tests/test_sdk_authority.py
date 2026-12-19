@@ -28,6 +28,9 @@ from base.db.sqlite.write import read_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.birth import ManagedBirthService
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
@@ -224,11 +227,13 @@ def _sdk_test_bridge(
     births: ManagedBirthService | None = None,
 ) -> HostExternalMcpBridge:
     now = datetime(2026, 12, 13, tzinfo=UTC)
+    projection = ProjectionReader(writes, live_reply=turns.read_reply, now=lambda: now)
     agent_calls = AgentPeerCalls(
         writes,
         turns,
         lambda: "fixture-nonce",
         delivery=delivery,
+        projection=projection,
         read_attached_status=_no_attached_status,
     )
     return capability_bridge(
@@ -243,6 +248,7 @@ def _sdk_test_bridge(
         birth_service=births,
         agent_calls=agent_calls,
         send_schedule_message=send_schedule_message,
+        projection=projection,
     )
 
 

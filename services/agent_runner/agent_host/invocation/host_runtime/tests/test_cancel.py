@@ -251,6 +251,7 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("operator:fixture"),
+        projection=ProjectionReader(writes, now=fixed_now),
         prove_reconciliation=prove,
     )
     route = routes.build(None)["POST", "/host-local/reconcile"]
@@ -315,6 +316,7 @@ async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
             turns,
             {AGENT: Harness.CLAUDE_CODE},
             OriginPrincipal("operator:fixture"),
+            projection=ProjectionReader(writes, now=fixed_now),
             watch=watch,
         )
         before = await watch.wait(AGENT, None)

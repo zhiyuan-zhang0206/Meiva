@@ -156,6 +156,7 @@ def capability_bridge(
     agent_calls: AgentPeerCalls | None = None,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     lifecycle: LifecycleAccess | None = None,
+    projection: ProjectionReader | None = None,
 ) -> HostExternalMcpBridge:
     db = ensure_host_db(state_dir)
     return HostExternalMcpBridge(
@@ -176,6 +177,7 @@ def capability_bridge(
         agent_calls=agent_calls,
         send_schedule_message=send_schedule_message,
         lifecycle=LifecycleAccess() if lifecycle is None else lifecycle,
+        projection=ProjectionReader(writes, now=clock) if projection is None else projection,
     )
 
 

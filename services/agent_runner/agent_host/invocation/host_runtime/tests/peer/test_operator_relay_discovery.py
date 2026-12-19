@@ -21,6 +21,9 @@ from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
@@ -85,6 +88,7 @@ def _routes(writes: HostLocalWrites, harnesses: dict[UUID, Harness]) -> LocalRou
         HostTurnExecutor(writes, _no_execute, lambda: _NOW),
         harnesses,
         OriginPrincipal(f"operator:{writes.node.cluster_id}"),
+        projection=ProjectionReader(writes, now=lambda: _NOW),
         steps=HostSteps(writes, lambda: _NOW),
     )
 

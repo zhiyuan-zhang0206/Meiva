@@ -535,6 +535,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
+        projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         host_deliver=fake_host_deliver,
     )
@@ -611,6 +612,7 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         provider_roster={AGENT: Harness.ANTIGRAVITY},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
+        projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         configured_agents=(cfg,),
     )
@@ -659,6 +661,7 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         provider_roster={},
         aliases=None,
         turns=HostTurnExecutor(writes, execute, lambda: now),
+        projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )
     air_page = await air_bridge.capabilities.list_agents(AgentDirectoryQuery())
@@ -710,6 +713,7 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
+        projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )
     caller_uuid = str(AGENT)

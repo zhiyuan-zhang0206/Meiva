@@ -35,6 +35,9 @@ from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentHome
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.contracts import (
     OperatorSubmit,
@@ -176,6 +179,7 @@ def _build_remote_host_relay(
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: harness},
         OriginPrincipal(f"operator:{writes_b.node.cluster_id}"),
+        projection=ProjectionReader(writes_b, now=lambda: _NOW),
         aliases=LegacyAgentAliases({405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
         steps=HostSteps(writes_b, lambda: _NOW),
         questions=_asked(writes_b),
@@ -279,6 +283,7 @@ async def _relay_http(
             HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
             {},
             OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
+            projection=ProjectionReader(writes_a, now=lambda: _NOW),
         )
         activity_a = OperatorActivity(
             writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0, context_usage=context_usage
@@ -572,6 +577,7 @@ async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -
         HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
+        projection=ProjectionReader(writes_a, now=lambda: _NOW),
         questions=HostQuestions(writes_a, lambda: _NOW),
     )
     handlers = local_operator_routes(routes_a, None, None)
@@ -618,6 +624,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CODEX},
         OriginPrincipal(f"operator:{writes_b.node.cluster_id}"),
+        projection=ProjectionReader(writes_b, now=lambda: _NOW),
         commands=HostCommands(home=remote_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
     )
     activity_b = OperatorActivity(
@@ -656,6 +663,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
             {},
             OriginPrincipal(f"operator:{writes_a.node.cluster_id}"),
+            projection=ProjectionReader(writes_a, now=lambda: _NOW),
             commands=HostCommands(home=local_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
         )
         activity_a = OperatorActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
@@ -749,6 +757,7 @@ async def test_operator_compact_command_is_queued_for_an_external_agent(tmp_path
         HostTurnExecutor(writes, _no_execute, lambda: _NOW),
         {_RELAY_AGENT: Harness.CODEX},
         OriginPrincipal(f"operator:{writes.node.cluster_id}"),
+        projection=ProjectionReader(writes, now=lambda: _NOW),
     )
     submission = OperatorSubmit(
         agent=_RELAY_AGENT, operation_key="compact", content="/compact", delivery=None

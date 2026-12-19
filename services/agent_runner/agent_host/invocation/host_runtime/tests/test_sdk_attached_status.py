@@ -21,6 +21,9 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.antigravity.rpc import AntigravityServer
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
@@ -157,6 +160,7 @@ async def test_sdk_status_read_stalls_provider_and_returns_unavailable(tmp_path:
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
                 aliases=aliases,
                 turns=turns,
+                projection=ProjectionReader(writes, now=lambda: now),
                 attached_run_status=AttachedRunStatusReader(writes, provider),
             )
             async with AsyncExitStack() as lifetime:

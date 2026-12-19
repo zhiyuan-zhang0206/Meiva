@@ -25,6 +25,9 @@ from base.daemon.health import RouteHandler
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalBoot,
     HostLocalNode,
@@ -267,6 +270,7 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         operator,
+        projection=ProjectionReader(writes, now=lambda: now),
         prove_reconciliation=prove,
     )
     route_map = local_operator_routes(local_routes, None, None)
@@ -321,7 +325,13 @@ async def test_operator_submit_accepts_queue_delivery_and_rejects_unknown(tmp_pa
 
     turns = HostTurnExecutor(writes, run_turn, lambda: now)
     routes = local_operator_routes(
-        LocalRoutes(writes, turns, {AGENT: Harness.CLAUDE_CODE}, operator),
+        LocalRoutes(
+            writes,
+            turns,
+            {AGENT: Harness.CLAUDE_CODE},
+            operator,
+            projection=ProjectionReader(writes, now=lambda: now),
+        ),
         None,
         None,
     )
@@ -405,6 +415,7 @@ def _mounted_status_routes(
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         operator,
+        projection=ProjectionReader(writes, now=lambda: now),
         operator_access=access,
         attention_focus=focus,
     ).build(None)

@@ -32,6 +32,9 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     agent_message_peer_route,
 )
 from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import (
     read_peer_status,
@@ -127,6 +130,7 @@ async def _wire(
         turns,
         _nonce_factory(),
         receiver,
+        projection=ProjectionReader(host, now=_now),
         read_attached_status=read_attached_status,
     )
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
@@ -192,6 +196,7 @@ async def test_peer_status_read_uses_injected_attached_status(
             _nonce_factory(),
             AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
             exchange,
+            projection=ProjectionReader(ingress, now=_now),
             read_attached_status=_no_attached_status,
         )
         result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
@@ -230,6 +235,7 @@ async def test_peer_status_read_stalls_provider_and_returns_unavailable(
                 _nonce_factory(),
                 AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
                 exchange,
+                projection=ProjectionReader(ingress, now=_now),
                 read_attached_status=_no_attached_status,
             )
             started = asyncio.get_running_loop().time()
@@ -275,6 +281,7 @@ async def test_read_peer_status_maps_failed_remote_status_to_unavailable(
         _nonce_factory(),
         AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
         exchange,
+        projection=ProjectionReader(ingress, now=_now),
         read_attached_status=_no_attached_status,
     )
     assert (

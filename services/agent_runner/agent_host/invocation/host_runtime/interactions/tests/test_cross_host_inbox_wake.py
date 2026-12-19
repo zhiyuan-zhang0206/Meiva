@@ -30,6 +30,9 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentMessageDelivery,
 )
 from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import (
     ClientOwnedError,
     HostLocalNode,
@@ -167,6 +170,7 @@ def make_bridge(
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}) if node == "mini" else None,
         turns=HostTurnExecutor(writes, no_turn, lambda: now),
+        projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=status_reader,
     )
     if record_free:

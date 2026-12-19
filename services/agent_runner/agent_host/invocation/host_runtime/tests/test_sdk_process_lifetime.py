@@ -311,6 +311,7 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
                     turns,
                     lambda: "fixture-nonce",
                     delivery=delivery,
+                    projection=ProjectionReader(writes, now=lambda: _NOW),
                     read_attached_status=_no_attached_status,
                 ),
             )

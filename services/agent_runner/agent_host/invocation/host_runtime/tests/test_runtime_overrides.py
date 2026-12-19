@@ -303,6 +303,9 @@ async def _seed_reconcile_agy_routes(
         HostAgyWriter,
     )
     from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+    from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+        ProjectionReader,
+    )
     from services.agent_runner.agent_host.invocation.host_local import (
         HostLocalNode,
         HostLocalWrites,
@@ -387,6 +390,7 @@ async def _seed_reconcile_agy_routes(
         turns,
         {AGENT: Harness.ANTIGRAVITY},
         OriginPrincipal(f"operator:{CLUSTER}"),
+        projection=ProjectionReader(writes, now=now),
         watch=LiveChatWatch([AGENT], "a" * 32),
         interrupt_reconciliation=adapter.reconcile_agy_turn,
     )

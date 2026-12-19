@@ -22,6 +22,9 @@ from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.health import RouteHandler
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.capability import (
     OperatorAccess,
@@ -141,6 +144,7 @@ def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
         HostTurnExecutor(writes, run_turn, lambda: _T0),
         {},
         OriginPrincipal("operator:fixture"),
+        projection=ProjectionReader(writes, now=lambda: _T0),
         operator_access=OperatorAccess(host_schedules=service),
     ).build(None)
     return routes, service
@@ -172,6 +176,7 @@ def _routes(writes: HostLocalWrites, steps: HostSteps | None) -> LocalRoutes:
         HostTurnExecutor(writes, no_turn, lambda: _T0),
         {_AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal(f"operator:{CLUSTER}"),
+        projection=ProjectionReader(writes, now=lambda: _T0),
         steps=steps,
     )
 
