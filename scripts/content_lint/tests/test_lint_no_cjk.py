@@ -56,24 +56,11 @@ def test_clean_or_binary_file_passes(
 @pytest.mark.parametrize(
     "rel",
     [
-        "frontend/locales/zh/app.json",
-        "frontend/zh.po",
-    ],
-)
-def test_documented_locale_copy_is_exempt(
-    repo: Path, capsys: pytest.CaptureFixture[str], rel: str
-) -> None:
-    _write(repo, rel, "\u4fdd\u5b58\n")
-    assert gate.main([rel], repo_root=repo) == 0
-    assert capsys.readouterr() == ("", "")
-
-
-@pytest.mark.parametrize(
-    "rel",
-    [
         "meiva_builtins/skills/pkg/SKILL.md",
         "gateway/alerts/firing.py",
         "ui/web/messages/zh/interface/common.json",
+        "frontend/locales/zh/app.json",
+        "frontend/zh.po",
         "docs/messages.md",
         "docs/decisions/history.md",
     ],

@@ -22,7 +22,6 @@ interface AppShellProps {
   readonly children: ReactNode;
   readonly nonce?: string;
   readonly release: string | null;
-  readonly deployLocale: "en" | "zh";
 }
 
 export function AppShell(props: AppShellProps) {
@@ -33,7 +32,7 @@ export function AppShell(props: AppShellProps) {
   );
 }
 
-function SelectedShell({ children, nonce, release, deployLocale }: AppShellProps) {
+function SelectedShell({ children, nonce, release }: AppShellProps) {
   const navigation = useNavigation();
   const [state] = useState(() => createDeployState(release));
   const [http] = useState(systemHttpTransport);
@@ -50,8 +49,7 @@ function SelectedShell({ children, nonce, release, deployLocale }: AppShellProps
   return (
     <DeployStateContext.Provider value={state}>
       <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={nodeApi}
-        deployLocale={deployLocale}
-        banner={<DeployBanner state={state} locale={deployLocale} reconnect={nodeApi.checkAuth} webRelease={webRelease} reload={reloadPage} />}>
+        banner={<DeployBanner state={state} reconnect={nodeApi.checkAuth} webRelease={webRelease} reload={reloadPage} />}>
         <VisualViewportHeightSync />
         <AuthGuard>
           {navigation.pathname() === "/" ? (

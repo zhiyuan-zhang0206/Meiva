@@ -39,4 +39,4 @@ and alerting stay with the rollout targets.
   mutating state and the race between concurrent requests.
 - **Keep dialing on every read, only move the backoff to the DB.** Page latency still
   scales with dead hosts.
-- **Show the data age in the UI now.** Needs new locale strings; the field is in the API.
+- **Show the data age in the UI now.** Needs new UI copy; the field is in the API.

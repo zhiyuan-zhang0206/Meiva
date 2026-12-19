@@ -3,8 +3,7 @@
 //   marker-unrecognized — the #1017 red alarm chip (must never render)
 //   marker-error       — the SSE-error [error] chip (the legit error path)
 // Rendering EphemeralSystemMarker directly (no TimelineView) keeps this file
-// free of the timeline mock harness; next-intl is mocked globally in
-// vitest.setup.ts.
+// free of the timeline mock harness.
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";

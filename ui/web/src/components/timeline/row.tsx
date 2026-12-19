@@ -2,7 +2,6 @@
 
 import * as Popover from "@radix-ui/react-popover";
 import { CircleX } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { memo, useContext, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "@/lib/format/utils";
@@ -47,14 +46,13 @@ export function cardConfigFor(item: BackendTimelineItem): CardConfig | null {
 }
 
 function MessageDeliveryFailure() {
-  const t = useTranslations("timeline");
-  const detail = t("messageNotSubmittedDetail");
+  const detail = "This message did not reach the agent. Please send it again.";
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={t("messageNotSubmitted")}
+          aria-label={"Message not delivered"}
           title={detail}
           className="mr-1 inline-flex size-11 shrink-0 items-center justify-center self-start rounded-md text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
         >
@@ -63,7 +61,7 @@ function MessageDeliveryFailure() {
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
-          aria-label={t("messageNotSubmitted")}
+          aria-label={"Message not delivered"}
           side="top"
           align="start"
           sideOffset={4}

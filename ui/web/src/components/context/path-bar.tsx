@@ -2,7 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -14,6 +13,7 @@ import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
+import { FILES_EMPTY_FOLDER, FILES_PATH, LOADING, UNREADABLE_FILE, filesTruncated } from "@/lib/shared-copy";
 
 // meiva:note
 // One height whether the bar shows the path or edits it, so clicking it does not move the file below
@@ -26,7 +26,6 @@ function FolderMenu({ start, onClose, workspace, scope, choose }: {
   start: string; onClose: () => void;
   workspace: HostWorkspace; scope: string; choose: (path: string) => void;
 }) {
-  const t = useTranslations("toUser");
   const [trail, setTrail] = useState<string[]>([start]);
   const folder = trail[trail.length - 1];
   const listing = useQuery({
@@ -45,9 +44,9 @@ function FolderMenu({ start, onClose, workspace, scope, choose }: {
         </button>
       ) : null}
       <ScrollArea viewportClassName="max-h-72 overscroll-y-contain">
-        {listing.isLoading ? <div className="px-3 py-1.5"><Spinner className="size-3" label={t("loading")} /></div> : null}
-        {listing.error ? <div className="px-3 py-1.5 text-[11px] text-destructive">{t("unreadable")}</div> : null}
-        {listing.data?.entries.length === 0 ? <div className="px-3 py-1.5 text-[11px] text-muted-foreground">{t("filesEmptyFolder")}</div> : null}
+        {listing.isLoading ? <div className="px-3 py-1.5"><Spinner className="size-3" label={LOADING} /></div> : null}
+        {listing.error ? <div className="px-3 py-1.5 text-[11px] text-destructive">{UNREADABLE_FILE}</div> : null}
+        {listing.data?.entries.length === 0 ? <div className="px-3 py-1.5 text-[11px] text-muted-foreground">{FILES_EMPTY_FOLDER}</div> : null}
         {listing.data?.entries.map((entry) => (
           <button
             key={entry.path}
@@ -67,21 +66,20 @@ function FolderMenu({ start, onClose, workspace, scope, choose }: {
             {entry.kind === "dir" ? <ChevronRight aria-hidden className="size-3 shrink-0 opacity-50" /> : null}
           </button>
         ))}
-        {listing.data?.truncated ? <div className="px-3 py-1 text-[10px] text-muted-foreground">{t("filesTruncated", { count: listing.data.entries.length })}</div> : null}
+        {listing.data?.truncated ? <div className="px-3 py-1 text-[10px] text-muted-foreground">{filesTruncated(listing.data.entries.length)}</div> : null}
       </ScrollArea>
     </div>
   );
 }
 
 export function FixedDocumentPath({ documentModifiedAt }: { documentModifiedAt: string | null | undefined }) {
-  const t = useTranslations("toUser");
   const now = useWallDate();
   return (
     <div data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
       <span className={cn("px-0.5 text-foreground", FLEX_1)}>to_user.md</span>
       {documentModifiedAt && (
         <span className="shrink-0 whitespace-nowrap pl-2 font-sans text-[10px]">
-          {t("updated", { time: formatRelative(documentModifiedAt, now) })}
+          {`Updated ${formatRelative(documentModifiedAt, now)}`}
         </span>
       )}
     </div>
@@ -104,7 +102,6 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
   documentModifiedAt?: string | null;
   choose: (path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
 }) {
-  const t = useTranslations("toUser");
   const now = useWallDate();
   const [editing, setEditing] = useState<string | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
@@ -178,7 +175,7 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
   return (
     <div ref={bar} data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
       {editing !== null ? (
-        <input ref={input} aria-label={t("filesPath")} value={editing}
+        <input ref={input} aria-label={FILES_PATH} value={editing}
           onChange={(event) => setEditing(event.target.value)} onBlur={() => setEditing(null)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
@@ -205,11 +202,11 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
             <span aria-hidden>/</span>
             <span className="max-w-[55%] truncate px-0.5 text-foreground" title={parts.at(-1)}>{parts.at(-1)}</span>
             {file?.lineRange && <span data-testid="file-line-range-badge" className="shrink-0 rounded bg-primary/20 px-1.5 text-[10px] text-primary">#L{file.lineRange}</span>}
-            <button type="button" aria-label={t("filesEditPath")} onClick={() => setEditing(canonical ? encodeFile(canonical) : writablePath)}
+            <button type="button" aria-label={"Edit the path"} onClick={() => setEditing(canonical ? encodeFile(canonical) : writablePath)}
               className={cn("h-5 min-w-5 cursor-text self-stretch", FLEX_1)} />
           </div>
           {data && <span className="shrink-0 pl-2 font-sans text-[10px]">{formatFileSize(data.size)}</span>}
-          {updated && <span className="shrink-0 pl-2 font-sans text-[10px]">{t("updated", { time: formatRelative(updated, now) })}</span>}
+          {updated && <span className="shrink-0 pl-2 font-sans text-[10px]">{`Updated ${formatRelative(updated, now)}`}</span>}
         </>
       )}
       {folder !== null && <FolderMenu key={folder} start={folder}

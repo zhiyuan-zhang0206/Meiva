@@ -14,6 +14,6 @@ carries the same guard pair the CLI enforces (`--fill-pending
 and no automatic path fills: the launch-time run and the refresh button are
 `--check` runs.
 
-Panel copy is localized from `helper/locales/*.lproj` (en base, zh-Hans
-alongside). `Info.plist` drops `LSBackgroundOnly` and keeps `LSUIElement` so
+Panel copy is plain English in `helper/main.swift`. `Info.plist` drops
+`LSBackgroundOnly` and keeps `LSUIElement` so
 this instance may show UI; the launchd daemon path is unchanged.

@@ -1,7 +1,6 @@
 "use client";
 
 import { SquareTerminal } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useMemo } from "react";
 
 import { AgentHoverGroup, AgentRowPill, AgentRowWorkingSlot } from "@/components/agents/agent-row";
@@ -18,12 +17,12 @@ import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore, type InspectorActivitySection } from "@/lib/state/store";
 import { useLiveChatView, useWallNow } from "@/lib/transport/transport-context";
+import { SOURCE_HARNESS, STATUS_WORKING, harnessSessionScope } from "@/lib/shared-copy";
 
 export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
   workers?: readonly LiveSubagent[];
   onInspectActivity?: (agent: AgentUuid, section: InspectorActivitySection) => void;
 }) {
-  const t = useTranslations("inspector");
   const liveChat = useLiveChatView();
   const activeId = useStore((state) => state.activeId);
   const showHidden = useStore((state) => state.showHiddenLiveAgents);
@@ -53,7 +52,7 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
   }
 
   return (
-    <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(workers.length + children.length)}>
+    <Section icon={<Icon className="size-3" aria-hidden />} title={title} focusTarget={section} badge={String(workers.length + children.length)}>
       <AgentHoverGroup>
         <ul>
           <LiveAgentTree rows={children} active={selectedAgent ?? null} onSelect={(_, uuid) => select(uuid)} onInspectActivity={inspect} />
@@ -104,7 +103,6 @@ function SubagentHoverDetails({ startedAt, schedules }: {
   startedAt?: string | null;
   schedules: number;
 }) {
-  const t = useTranslations("agentRow");
   const now = useWallDate();
   return (
     <>
@@ -114,18 +112,16 @@ function SubagentHoverDetails({ startedAt, schedules }: {
         </time>
       )}
       {schedules > 0 && (
-        <p className="text-muted-foreground">{t("activeSchedules", { count: schedules })}</p>
+        <p className="text-muted-foreground">{AGENT_ACTIVITIES.schedules.label(schedules)}</p>
       )}
     </>
   );
 }
 
 function ObservedSession({ worker }: { worker: LiveSubagent }) {
-  const t = useTranslations("inspector");
-  const rowText = useTranslations("agentRow");
   const now = useNow(1_000, useWallNow());
-  const name = worker.label ?? t("unnamed");
-  const scope = t("harnessSessionScope", { harness: harnessDisplayName(worker.harness) });
+  const name = worker.label ?? "(unnamed)";
+  const scope = harnessSessionScope(harnessDisplayName(worker.harness));
   const timestamp = worker.last_active_at ?? worker.started_at;
   const working = worker.status === "running";
   return (
@@ -134,7 +130,7 @@ function ObservedSession({ worker }: { worker: LiveSubagent }) {
         <span className={cn(MIN_W_0, FLEX_1)} title={`${name} · ${scope}`}>
           <span className="block truncate">{name}</span>
           <span className="block truncate text-[10.5px] text-muted-foreground">{scope}</span>
-          {working && <span className="sr-only">{rowText("statusWorking")}</span>}
+          {working && <span className="sr-only">{STATUS_WORKING}</span>}
         </span>
         <RowActivity agent={worker} />
         {timestamp && (
@@ -149,11 +145,10 @@ function ObservedSession({ worker }: { worker: LiveSubagent }) {
 }
 
 export function ShellsSection({ shells }: { shells?: readonly LiveShell[] }) {
-  const t = useTranslations("inspector");
   if (!shells?.length) return null;
   const { Icon, section, title } = AGENT_ACTIVITIES.shells;
   return (
-    <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(shells.length)}>
+    <Section icon={<Icon className="size-3" aria-hidden />} title={title} focusTarget={section} badge={String(shells.length)}>
       <ul className="space-y-1">
         {shells.map((task) => <BackgroundTaskRow key={task.task_id} task={task} />)}
       </ul>
@@ -162,21 +157,20 @@ export function ShellsSection({ shells }: { shells?: readonly LiveShell[] }) {
 }
 
 function BackgroundTaskRow({ task }: { task: LiveShell }) {
-  const t = useTranslations("inspector");
   const now = useNow(1_000, useWallNow());
   const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
   const duration = Number.isFinite(openedAt)
     ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
     : task.uptime_seconds;
   const isHarness = task.source === "harness";
-  const kind = t("taskShell");
+  const kind = "Shell";
   const shellSessionId = isHarness ? null : (task.shell_session_id ?? null);
-  const harnessName = task.harness ? harnessDisplayName(task.harness) : t("sourceHarness");
+  const harnessName = task.harness ? harnessDisplayName(task.harness) : SOURCE_HARNESS;
   const subtitle = isHarness
     ? `${kind} · ${harnessName}`
     : `${kind}${shellSessionId != null ? ` · #${shellSessionId}` : ""}`;
   const tooltip = isHarness
-    ? `${task.label ?? t("unnamed")} · ${t("harnessSessionScope", { harness: harnessName })}`
+    ? `${task.label ?? "(unnamed)"} · ${harnessSessionScope(harnessName)}`
     : undefined;
   return (
     <li className="rounded-md border border-border bg-sidebar-accent/40">
@@ -185,7 +179,7 @@ function BackgroundTaskRow({ task }: { task: LiveShell }) {
           <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           <span className={cn(MIN_W_0, FLEX_1)}>
             <span className="block break-words text-xs font-medium">
-              {task.label ?? t("unnamed")}
+              {task.label ?? "(unnamed)"}
             </span>
             <span className="block text-[10.5px] text-muted-foreground">
               {subtitle}
@@ -194,7 +188,7 @@ function BackgroundTaskRow({ task }: { task: LiveShell }) {
           <span className="shrink-0 text-right text-[10.5px] text-muted-foreground">
             <span className={cn(FLEX, "items-center justify-end gap-1")}>
               <WorkingRing className="size-3" />
-              {t("taskRunning")}
+              Running
             </span>
             {duration != null && <span className="font-mono tabular-nums">{formatUptime(duration)}</span>}
           </span>

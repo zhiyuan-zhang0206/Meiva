@@ -6,7 +6,6 @@
 // side children slot homes the Inspector toggle.
 
 import { EyeOff, Menu } from "lucide-react";
-import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
@@ -39,8 +38,6 @@ interface Props {
 }
 
 export function HeaderBar({ label, onUnhide, onOpenSidebar, pinnedRight, children, maxWidthCss }: Props) {
-  const t = useTranslations("nav");
-  const agentText = useTranslations("agentRow");
 
   return (
     <header
@@ -76,7 +73,7 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, pinnedRight, childre
           <SidebarIconButton
             onClick={onOpenSidebar}
             className="md:hidden relative -ml-1"
-            label={t("openSidebar")}
+            label={"Open sidebar"}
           >
             <Menu className={ICON_SIZE_CLASS} />
           </SidebarIconButton>
@@ -84,8 +81,8 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, pinnedRight, childre
           {onUnhide && (
             <button
               type="button"
-              aria-label={agentText("unhideConversation")}
-              title={agentText("unhideConversation")}
+              aria-label={"Hidden agent. Click to unhide."}
+              title={"Hidden agent. Click to unhide."}
               className="shrink-0 rounded p-1 opacity-75 hover:bg-sidebar-accent hover:opacity-100 focus-visible:outline-ring"
               onClick={onUnhide}
             >

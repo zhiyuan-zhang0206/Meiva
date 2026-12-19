@@ -2,7 +2,6 @@
 
 import type { ChatQuote } from "@/lib/contracts/types";
 
-import { useTranslations } from "next-intl";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
 
@@ -31,6 +30,7 @@ import type { InspectorActivitySection, Store } from "@/lib/state/store";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import { overlayHeight } from "@/lib/layout/bottom-overlay";
 import { type LiveContinuationView, type LiveRosterState, usePage, useWallNow } from "@/lib/transport/transport-context";
+import { RETRY } from "@/lib/shared-copy";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -248,7 +248,6 @@ function HomeContent({
   const browser = useBrowser();
   const wallNow = useWallNow();
   const diagnostics = usePage().diagnostics;
-  const t = useTranslations("common");
   const { isNarrow, isLarge } = breakpoint;
   const contentColumnMaxWidth = isNarrow ? undefined : CONTENT_COLUMN_MAX_WIDTH_CSS;
 
@@ -324,12 +323,12 @@ function HomeContent({
         <div data-testid="timeline-surface" className={cn("relative", FLEX, FLEX_COL, FLEX_1, MIN_H_0, MIN_W_0)}>
           {liveRoster?.failure && (
             <InlineError className="px-4 pt-2" onRetry={liveRoster.failure.retry}
-              retryDisabled={liveRoster.failure.retrying} retryLabel={t("retry")}>
-              {t("liveRosterUnavailable")}
+              retryDisabled={liveRoster.failure.retrying} retryLabel={RETRY}>
+              {"Could not load live conversations."}
             </InlineError>
           )}
           {!liveRoster?.failure && selectedAddress !== null && !liveRoster?.loading && !resumed && (
-            <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{t("liveConversationUnavailable")}</p>
+            <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{"This conversation is unavailable."}</p>
           )}
           <TimelineView
             key={threadKey ?? "unselected"}

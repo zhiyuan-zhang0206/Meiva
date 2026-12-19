@@ -1,13 +1,35 @@
 import { Bot, Clock, SquareTerminal } from "lucide-react";
-import { useTranslations } from "next-intl";
 
 import type { LiveSubagent } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
 
+const BACKGROUND_SHELLS_TITLE = "Background Shells";
+
 export const AGENT_ACTIVITIES = {
-  shells: { section: "shells", field: "active_shells_count", label: "activeShells", title: "sectionBackgroundShells", Icon: SquareTerminal, showCount: false },
-  subagents: { section: "subagents", field: "active_workers_count", label: "activeSubagents", title: "sectionSubagents", Icon: Bot, showCount: true },
-  schedules: { section: "schedules", field: "active_schedules_count", label: "activeSchedules", title: "sectionSchedules", Icon: Clock, showCount: false },
+  shells: {
+    section: "shells",
+    field: "active_shells_count",
+    label: (count: number) => count === 1 ? "1 running shell" : `${count} running shells`,
+    title: BACKGROUND_SHELLS_TITLE,
+    Icon: SquareTerminal,
+    showCount: false,
+  },
+  subagents: {
+    section: "subagents",
+    field: "active_workers_count",
+    label: (count: number) => count === 1 ? "1 active sub-agent" : `${count} active sub-agents`,
+    title: "Sub-Agents",
+    Icon: Bot,
+    showCount: true,
+  },
+  schedules: {
+    section: "schedules",
+    field: "active_schedules_count",
+    label: (count: number) => count === 1 ? "1 active schedule" : `${count} active schedules`,
+    title: "Schedules",
+    Icon: Clock,
+    showCount: false,
+  },
 } as const;
 
 export interface ActivityCounts {
@@ -45,11 +67,10 @@ export function RowActivity({ agent, onInspect }: {
   agent: Partial<ActivityCounts>;
   onInspect?: (section: InspectorActivitySection) => void;
 }) {
-  const t = useTranslations("agentRow");
   return Object.values(AGENT_ACTIVITIES).map(({ section, field, label, Icon, showCount }) => {
     const count = agent[field] ?? 0;
     if (count <= 0) return null;
-    const description = t(label, { count });
+    const description = label(count);
     if (!onInspect) {
       return (
         <span

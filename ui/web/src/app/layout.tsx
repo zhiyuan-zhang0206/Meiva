@@ -61,7 +61,6 @@ export default async function RootLayout({
   const pageHeaders = await headers();
   const nonce = pageHeaders.get("x-nonce") ?? undefined;
   const release = pageHeaders.get("X-Meiva-Release");
-  const deployLocale = /^zh(?:[-,;]|$)/i.test(pageHeaders.get("accept-language")?.trim() ?? "") ? "zh" : "en";
 
   return (
     // suppressHydrationWarning on <html>: next-themes injects an inline
@@ -94,7 +93,7 @@ export default async function RootLayout({
         >
           Skip to main content
         </a>
-        <AppShell nonce={nonce} release={release} deployLocale={deployLocale}>{children}</AppShell>
+        <AppShell nonce={nonce} release={release}>{children}</AppShell>
       </body>
     </html>
   );

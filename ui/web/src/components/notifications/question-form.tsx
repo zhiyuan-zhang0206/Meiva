@@ -1,7 +1,6 @@
 "use client";
 
 import { useId, type KeyboardEvent } from "react";
-import { useTranslations } from "next-intl";
 
 import { ChatMarkdown } from "@/components/content/markdown";
 import { Textarea } from "@/components/ui/textarea";
@@ -48,7 +47,6 @@ export function QuestionForm({
   onDraftChange: (draft: QuestionDraft) => void;
   onEnter: () => void;
 }) {
-  const t = useTranslations("questionDetail");
   const fieldId = useId();
 
   const inputClass = cn("min-h-9 text-foreground placeholder:text-muted-foreground/60 resize-none py-2 text-[13px] leading-snug md:text-[13px] pointer-coarse:text-base md:pointer-coarse:text-base", FLEX_1);
@@ -83,12 +81,12 @@ export function QuestionForm({
   if (question.type === "text") {
     return (
       <Textarea
-        id={fieldId} aria-label={t("openQuestion")} rows={1}
+        id={fieldId} aria-label={"Your answer"} rows={1}
         focusVisible={false} value={draft.text}
         onChange={(e) => onDraftChange({ ...draft, text: e.target.value })}
         onKeyDown={(event) => handleKeyDown("text", event)}
-        aria-description={question.note_suggestion && !draft.text ? t("suggestionKeys") : undefined}
-        placeholder={question.note_suggestion ?? t("openPlaceholder")}
+        aria-description={question.note_suggestion && !draft.text ? "Press Tab or Right Arrow to apply the suggestion." : undefined}
+        placeholder={question.note_suggestion ?? "Write your answer…"}
         disabled={pending} className={inputClass}
       />
     );
@@ -97,7 +95,7 @@ export function QuestionForm({
   return (
     <div className="space-y-3">
       <fieldset disabled={pending} className="disabled:opacity-60">
-        <legend className="sr-only">{single ? t("singleSelect") : t("multiSelect")}</legend>
+        <legend className="sr-only">{single ? "Choose one" : "Choose one or more"}</legend>
         {question.options.map((option, index) => {
           const selected = draft.optionIds.includes(option.id);
           return (
@@ -125,12 +123,12 @@ export function QuestionForm({
         })}
       </fieldset>
       <Textarea
-        id={`${fieldId}-comment`} aria-label={t("comment")} rows={1} focusVisible={false}
+        id={`${fieldId}-comment`} aria-label={"Note (optional)"} rows={1} focusVisible={false}
         value={draft.comment} onChange={(e) => onDraftChange({ ...draft, comment: e.target.value })}
         onKeyDown={(event) => handleKeyDown("comment", event)}
         disabled={pending}
-        placeholder={question.note_suggestion ?? t("comment")}
-        aria-description={question.note_suggestion && !draft.comment ? t("suggestionKeys") : undefined}
+        placeholder={question.note_suggestion ?? "Note (optional)"}
+        aria-description={question.note_suggestion && !draft.comment ? "Press Tab or Right Arrow to apply the suggestion." : undefined}
         className={inputClass}
       />
     </div>

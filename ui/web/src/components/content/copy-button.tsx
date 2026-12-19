@@ -1,7 +1,6 @@
 "use client";
 
 import { Check, Copy } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -27,7 +26,6 @@ interface Props {
 // before resetting. It is positioned inside a `group` container that reveals it on hover.
 // meiva:link ui/web/src/docs/frontend-state/browser-port.md
 export function CopyButton({ text, label = "code", streaming = false, position = streaming ? "top" : "bottom" }: Props) {
-  const t = useTranslations("common");
   const browser = useBrowser();
   const [copied, setCopied] = useState(false);
 
@@ -57,7 +55,7 @@ export function CopyButton({ text, label = "code", streaming = false, position =
       variant="ghost"
       size="icon-sm"
       onClick={handleCopy}
-      aria-label={copied ? t("copied") : `${t("copy")} ${label}`}
+      aria-label={copied ? "Copied" : `Copy ${label}`}
       className={cn(
         "absolute right-1.5 z-10",
         position === "top" ? "top-1.5" : "bottom-1.5",

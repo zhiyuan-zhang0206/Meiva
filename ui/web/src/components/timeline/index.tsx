@@ -1,7 +1,6 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
 
 import type { BackendTimelineItem, ChatQuote, ConversationAddress } from "@/lib/contracts/types";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -103,7 +102,6 @@ export const TimelineView = memo(function TimelineView({
   quoteAgent,
   bottomOverlayHeight = 0,
 }: Props) {
-  const t = useTranslations("timeline");
   const markdownClassifier = useMarkdownMetadataClassifier();
   const isMetadataOnly = markdownClassifier ?? undefined;
   const [quoteRequest, setQuoteRequest] = useState<{ quote: ChatQuote; pages: number } | null>(null);
@@ -324,12 +322,12 @@ export const TimelineView = memo(function TimelineView({
 
   const navigateQuote = useCallback((quote: ChatQuote) => {
     if (typeof quote.source_agent_id === "number" && !quote.source_seq && !quote.source_message_id && quote.source_inbound_id == null) {
-      setQuoteStatus(t("quoteUnavailable"));
+      setQuoteStatus("Original message is currently unavailable.");
       return;
     }
     setQuoteStatus(null);
     setQuoteRequest({ quote, pages: 0 });
-  }, [t]);
+  }, []);
   useEffect(() => {
     if (!quoteRequest) return;
     const { quote, pages } = quoteRequest;
@@ -351,16 +349,16 @@ export const TimelineView = memo(function TimelineView({
       setQuoteRequest({ quote, pages: pages + 1 });
       onLoadOlder("reader");
     } else if (!loadingOlder) {
-      setQuoteStatus(t("quoteUnavailable"));
+      setQuoteStatus("Original message is currently unavailable.");
       setQuoteRequest(null);
     }
-  }, [quoteRequest, items, threadKey, quoteAgent, groupEntries, placement, toggleTurn, toggleExpanded, loadingOlder, hasMoreOlder, onLoadOlder, t]);
+  }, [quoteRequest, items, threadKey, quoteAgent, groupEntries, placement, toggleTurn, toggleExpanded, loadingOlder, hasMoreOlder, onLoadOlder]);
 
   const [announcedTurnActive, setAnnouncedTurnActive] = useState(turnActive);
   const [turnAnnouncement, setTurnAnnouncement] = useState<string | null>(null);
   if (announcedTurnActive !== turnActive) {
     setAnnouncedTurnActive(turnActive);
-    setTurnAnnouncement(turnActive ? t("agentResponding") : t("agentResponseComplete"));
+    setTurnAnnouncement(turnActive ? "Agent is responding." : "Agent response complete.");
   }
 
   const showRing = loading || !visible;

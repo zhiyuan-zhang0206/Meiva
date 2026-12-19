@@ -7,7 +7,6 @@
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 
 import * as Popover from "@radix-ui/react-popover";
-import { useTranslations } from "next-intl";
 import {
   createContext,
   useCallback,
@@ -27,11 +26,10 @@ import { cn } from "@/lib/format/utils";
 import { harnessDisplayName } from "@/lib/harness/harness";
 import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
+import { STATUS_MANUAL_UNREAD, STATUS_UNREAD } from "@/lib/shared-copy";
 
 const AGENT_HOVER_OPEN_DELAY_MS = 400;
 const AGENT_HOVER_WARMUP_MS = 300;
-
-type AgentRowKey = Parameters<ReturnType<typeof useTranslations<"agentRow">>>[0];
 
 interface HoverWarmupCoordinator {
   isWarm: boolean;
@@ -210,14 +208,13 @@ function AgentHoverContent({ children }: { children: ReactNode }) {
   );
 }
 
-const LIVE_STATUS_LABEL_KEY: Record<LiveAgentStatus, AgentRowKey> = {
-  online: "statusOnline",
-  running: "statusWorking",
-  idling: "statusIdling",
+const LIVE_STATUS_LABELS: Record<LiveAgentStatus, string> = {
+  online: "Online",
+  running: "Working",
+  idling: "Idle",
 };
 
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
-  const t = useTranslations("agentRow");
   const details = useContext(AgentHoverDetailsContext);
   const now = useWallDate();
   const activeTime = agent.last_seen_at ? formatRelative(agent.last_seen_at, now) : null;
@@ -231,7 +228,7 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
           <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
             {agent.status && (
               <>
-                <span className="text-popover-foreground">{t(LIVE_STATUS_LABEL_KEY[agent.status])}</span>
+                <span className="text-popover-foreground">{LIVE_STATUS_LABELS[agent.status]}</span>
                 {Boolean(agent.harness ?? agent.node) && <span aria-hidden>·</span>}
               </>
             )}
@@ -241,7 +238,7 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
           </p>
         )}
         {activeTime && (
-          <p className="tabular-nums text-muted-foreground">{t("hoverActive", { time: activeTime })}</p>
+          <p className="tabular-nums text-muted-foreground">{`Active ${activeTime}`}</p>
         )}
         <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
         {details}
@@ -250,8 +247,8 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
             <UnreadMark />
             <span>
               {agent.chat_view.manual_unread_revision !== null
-                ? t("statusManualUnread")
-                : t("statusUnread")}
+                ? STATUS_MANUAL_UNREAD
+                : STATUS_UNREAD}
             </span>
           </p>
         )}
@@ -262,18 +259,17 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
 
 
 function AgentModelDetails({ model, effort }: { model?: string | null; effort?: string | null }) {
-  const t = useTranslations("agentRow");
   return (
     <>
       {model != null && (
         <p className={cn("items-center gap-1.5 text-[10.5px] text-muted-foreground", FLEX)} data-testid="agent-hover-model">
-          <span className="shrink-0">{t("hoverModel")}</span>
+          <span className="shrink-0">Model</span>
           <span className="truncate text-popover-foreground">{modelLabel(model)}</span>
         </p>
       )}
       {effort != null && (
         <p className={cn("items-center gap-1.5 text-[10.5px] text-muted-foreground", FLEX)} data-testid="agent-hover-effort">
-          <span className="shrink-0">{t("hoverEffort")}</span>
+          <span className="shrink-0">Effort</span>
           <span className="truncate text-popover-foreground">{reasoningEffortLabel(effort)}</span>
         </p>
       )}

@@ -2370,14 +2370,6 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
 
 // MARK: - Panel mode
 
-/// Panel-mode copy: Localizable.strings from the app bundle (source lives in
-/// helper/locales/<lang>.lproj, copied into Contents/Resources at build; en is
-/// the base catalog, zh-Hans ships alongside). A missing catalog falls back to
-/// the key itself, so a bare-binary dev run shows raw keys -- expected.
-func panelString(_ key: String) -> String {
-    NSLocalizedString(key, comment: "")
-}
-
 /// Launch parameters for a panel instance, parsed from argv. The launchd
 /// daemon never reaches this code (it always carries a socket path).
 struct PanelArgs {
@@ -2453,7 +2445,7 @@ final class PanelDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSourc
            FileManager.default.fileExists(atPath: repo + "/scripts/host_ops/tcc/onboard-helper-grants.py") {
             runTool(check: true)
         } else {
-            setStatus(panelString("panel.error.noRepo"), color: .systemRed)
+            setStatus("Launch with --repo <checkout path> [--helper-socket <path>] to enable runs.", color: .systemRed)
         }
     }
 
@@ -2472,17 +2464,17 @@ final class PanelDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSourc
             backing: .buffered,
             defer: false
         )
-        window.title = panelString("panel.title")
+        window.title = "Meiva Permissions Helper"
         window.isReleasedWhenClosed = false
         self.window = window
 
         tierPopup.addItems(withTitles: ["L1", "L2", "L3"])
         tierPopup.selectItem(withTitle: args.tier)
-        refreshButton.title = panelString("panel.refresh")
+        refreshButton.title = "Check status"
         refreshButton.target = self
         refreshButton.action = #selector(refreshTapped)
         refreshButton.bezelStyle = .rounded
-        fixButton.title = panelString("panel.fix")
+        fixButton.title = "Fill missing grants"
         fixButton.target = self
         fixButton.action = #selector(fixTapped)
         fixButton.bezelStyle = .rounded
@@ -2493,7 +2485,7 @@ final class PanelDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let topBar = NSStackView(views: [
-            NSTextField(labelWithString: panelString("panel.tier")),
+            NSTextField(labelWithString: "Target tier:"),
             tierPopup,
             refreshButton,
             fixButton,
@@ -2505,10 +2497,10 @@ final class PanelDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         topBar.alignment = .centerY
 
         let serviceColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("service"))
-        serviceColumn.title = panelString("panel.col.item")
+        serviceColumn.title = "Item"
         serviceColumn.width = 420
         let statusColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("status"))
-        statusColumn.title = panelString("panel.col.status")
+        statusColumn.title = "Status"
         statusColumn.width = 300
         tableView.addTableColumn(serviceColumn)
         tableView.addTableColumn(statusColumn)
@@ -2574,14 +2566,14 @@ final class PanelDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSourc
             return
         }
         guard let repo = args.repo else {
-            setStatus(panelString("panel.error.noRepo"), color: .systemRed)
+            setStatus("Launch with --repo <checkout path> [--helper-socket <path>] to enable runs.", color: .systemRed)
             return
         }
         let python = repo + "/.venv/bin/python"
         let tool = repo + "/scripts/host_ops/tcc/onboard-helper-grants.py"
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: python), fileManager.fileExists(atPath: tool) else {
-            setStatus(panelString("panel.error.noRepo"), color: .systemRed)
+            setStatus("Launch with --repo <checkout path> [--helper-socket <path>] to enable runs.", color: .systemRed)
             return
         }
         try? fileManager.createDirectory(atPath: workdir, withIntermediateDirectories: true)
@@ -2624,12 +2616,12 @@ final class PanelDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSourc
             try task.run()
         } catch {
             logHandle = nil
-            setStatus(panelString("panel.error.launch"), color: .systemRed)
+            setStatus("Could not start the onboarding tool - see the log.", color: .systemRed)
             return
         }
         process = task
         setRunning(true)
-        setStatus(panelString(check ? "panel.status.checking" : "panel.status.running"), color: .secondaryLabelColor)
+        setStatus(check ? "Checking current grants..." : "Triggering missing grants - answer any system dialog as it appears...", color: .secondaryLabelColor)
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.pollLog()
         }
@@ -2652,7 +2644,7 @@ final class PanelDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         guard let latest = fresh.sorted().last,
               let data = fileManager.contents(atPath: workdir + "/" + latest),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            setStatus(panelString("panel.error.report"), color: .systemRed)
+            setStatus("Run finished but no report was found - see the log.", color: .systemRed)
             return
         }
         let statuses = (object["statuses"] as? [String: String]) ?? [:]
@@ -2662,9 +2654,9 @@ final class PanelDelegate: NSObject, NSApplicationDelegate, NSTableViewDataSourc
         if unresolved {
             // One count rule lives in the tool; the panel renders the reported number.
             let count = (object["unresolved_count"] as? Int) ?? 0
-            setStatus(String(format: panelString("panel.status.unresolved"), count), color: .systemOrange)
+            setStatus(String(format: "%d unresolved item(s) - see the log below and the report.", count), color: .systemOrange)
         } else {
-            setStatus(panelString("panel.status.pass"), color: .systemGreen)
+            setStatus("Target tier satisfied - every requested grant is in place.", color: .systemGreen)
         }
     }
 

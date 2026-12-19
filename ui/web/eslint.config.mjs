@@ -7,7 +7,6 @@ import jsxA11y from "eslint-plugin-jsx-a11y";
 import noTestOnlyImport from "./eslint-rules/no-test-only-import.mjs";
 import sentenceCase from "./eslint-rules/sentence-case.mjs";
 import layoutPrimitive from "./eslint-rules/layout-primitive.mjs";
-import noUntranslatedUiCopy from "./eslint-rules/no-untranslated-ui-copy.mjs";
 
 // Proper nouns / acronyms / brands allowed inside a Title-Case run (local/
 // sentence-case). A run is permitted only when EVERY word is listed, so
@@ -320,23 +319,6 @@ export default tseslint.config(
     },
   },
 
-  // ── next-intl migration gate ──
-  // These surfaces have completed their translation sweep. Keep the gate
-  // deliberately scoped until the remaining routes migrate; applying it to all
-  // src/ now would turn this focused change into an unrelated UI-copy rewrite.
-  {
-    files: [
-      "src/components/agents/spawn-button.tsx",
-    ],
-    ignores: ["**/*.test.{ts,tsx}"],
-    rules: {
-      "local/no-untranslated-ui-copy": [
-        "error",
-        { allow: ["$MEIVA_HOME/logs/rollout-<epoch>.log"] },
-      ],
-    },
-  },
-
   // Custom local rule (eslint-rules/layout-primitive.mjs): the six layout-contract
   // classes (flex/flex-1/flex-col/min-w-0/min-h-0/overflow-hidden) must come from
   // @/lib/layout as constants — the jsdom class-contract layer of invariants I1–I6
@@ -355,7 +337,6 @@ export default tseslint.config(
         rules: {
           "sentence-case": sentenceCase,
           "layout-primitive": layoutPrimitive,
-          "no-untranslated-ui-copy": noUntranslatedUiCopy,
           "no-test-only-import": noTestOnlyImport,
         },
       },

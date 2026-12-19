@@ -15,7 +15,6 @@
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 
 import { Layers } from "lucide-react";
-import { useTranslations } from "next-intl";
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatWholeSecondsDuration, type SdkCall } from "@/lib/format/item-summary";
@@ -103,7 +102,6 @@ export const TurnBlock = memo(function TurnBlock({
   displayRank,
   activeTurnStartedAtMs = null,
 }: TurnBlockProps) {
-  const t = useTranslations("timeline");
   const rootRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
   // meiva:note
@@ -150,17 +148,15 @@ export const TurnBlock = memo(function TurnBlock({
       : null;
   const workedLabel = turnActive
     ? liveDuration !== null
-      ? t("workingFor", { duration: liveDuration })
-      : t("working")
+      ? `Working for ${liveDuration}`
+      : "Working"
     : hasWork
       ? settledDuration !== null
-        ? t("workedFor", { duration: settledDuration })
-        : t("worked")
-      : t("contextActivity");
+        ? `Worked for ${settledDuration}`
+        : "Worked"
+      : "Context";
 
-  const actionSummary = expanded ? formatTurnSummary(summary, (key, values) =>
-    t(key as Parameters<typeof t>[0], values),
-  ) : "";
+  const actionSummary = expanded ? formatTurnSummary(summary) : "";
 
   const hasSdkCalls = summary.sdkCalls.length > 0;
 
@@ -293,14 +289,11 @@ export const PendingLiveActivityWindow = memo(function PendingLiveActivityWindow
 }: {
   startedAtMs?: number | null;
 }) {
-  const t = useTranslations("timeline");
   const liveNow = useNow(startedAtMs !== null);
   const label =
     startedAtMs !== null
-      ? t("workingFor", {
-          duration: formatWholeSecondsDuration(Math.max(liveNow - startedAtMs, 0)),
-        })
-      : t("working");
+      ? `Working for ${formatWholeSecondsDuration(Math.max(liveNow - startedAtMs, 0))}`
+      : "Working";
   return (
     <div
       data-live-activity-window="true"

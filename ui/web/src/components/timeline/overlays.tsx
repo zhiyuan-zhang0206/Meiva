@@ -3,7 +3,6 @@
 // Overlays follow their owning interaction without intercepting pointer input.
 
 import { ArrowDown } from "lucide-react";
-import { useTranslations } from "next-intl";
 
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
@@ -49,7 +48,6 @@ const TOP_TIMELINE_SPINNER_CLASS = cn(
 // retention run in the background without presenting another ring.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
 export function LoadOlderSpinner({ loadingOlder }: { loadingOlder: boolean }) {
-  const t = useTranslations("timeline");
   return (
     <div
       role="status"
@@ -62,7 +60,7 @@ export function LoadOlderSpinner({ loadingOlder }: { loadingOlder: boolean }) {
       )}
     >
       {loadingOlder ? <LoadingRing /> : null}
-      <span className="sr-only">{t("loadingEarlier")}</span>
+      <span className="sr-only">{"Loading earlier messages…"}</span>
     </div>
   );
 }
@@ -70,7 +68,6 @@ export function LoadOlderSpinner({ loadingOlder }: { loadingOlder: boolean }) {
 // Gesture paging remains available to keyboard and assistive-technology users.
 // Reveal this control only when focused, without adding idle reading chrome.
 export function LoadOlderKeyboardButton({ loading, onClick }: { loading: boolean; onClick: () => boolean }) {
-  const t = useTranslations("timeline");
   return (
     <button
       type="button"
@@ -79,7 +76,7 @@ export function LoadOlderKeyboardButton({ loading, onClick }: { loading: boolean
       onClick={onClick}
       className="sr-only focus:not-sr-only focus:absolute focus:top-14 focus:left-1/2 focus:-translate-x-1/2 focus:z-30 focus:rounded-md focus:border focus:bg-background focus:px-3 focus:py-2 focus:text-xs"
     >
-      {t("loadEarlier")}
+      {"Load earlier messages"}
     </button>
   );
 }
@@ -88,7 +85,6 @@ export function LoadOlderKeyboardButton({ loading, onClick }: { loading: boolean
 // Initial source qualification owns this ring even when retained rows are present.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/loading-ring.md
 export function ColdLoadSpinner({ show }: { show: boolean }) {
-  const t = useTranslations("timeline");
   if (!show) return null;
   return (
     <div
@@ -97,7 +93,7 @@ export function ColdLoadSpinner({ show }: { show: boolean }) {
       className={TOP_TIMELINE_SPINNER_CLASS}
     >
       <LoadingRing testId="cold-load-ring" />
-      <span className="sr-only">{t("loadingConversation")}</span>
+      <span className="sr-only">{"Loading conversation…"}</span>
     </div>
   );
 }
@@ -106,13 +102,12 @@ export function ColdLoadSpinner({ show }: { show: boolean }) {
 // A solid surface avoids repainting the content beneath the arrow in WebKit.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 export function ScrollToBottomButton({ atBottom, onClick }: { atBottom: boolean; onClick: () => void }) {
-  const t = useTranslations("timeline");
   if (atBottom) return null;
   return (
     <button
       type="button"
       onClick={onClick}
-      aria-label={t("scrollDown")}
+      aria-label={"Scroll down"}
       data-testid="scroll-to-bottom"
       data-scroll-to-bottom
       style={{ bottom: `calc(1rem + var(${FOOTER_HEIGHT_VAR}, 0px))` }}

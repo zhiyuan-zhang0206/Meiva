@@ -11,28 +11,9 @@ import { isEphemeralMarkerId } from "@/lib/fold";
 import { AGENT_PREFIX, EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source";
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
 import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
-import enMessages from "../../../../messages/en";
 
 import { classifyMarker, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
 import { parseServerTimestampMs } from "./reasoning-clock";
-
-export type TurnTranslator = (
-  key: string,
-  values?: Record<string, string | number>,
-) => string;
-
-const EN_TURN: TurnTranslator = (key, values) => {
-  const dict: Record<string, string> = (
-    enMessages as unknown as Record<string, Record<string, string>>
-  ).timeline;
-  let s = dict[key] ?? key;
-  if (values) {
-    for (const [k, v] of Object.entries(values)) {
-      s = s.replaceAll(`{${k}}`, String(v));
-    }
-  }
-  return s;
-};
 
 // meiva:note
 // Mirrors base/agents/messages/envelope.py sender classes: agent:*, external_agent:*,
@@ -302,15 +283,10 @@ export function turnSummaryEqual(a: TurnSummary, b: TurnSummary): boolean {
   );
 }
 
-export function formatTurnSummary(summary: TurnSummary, t: TurnTranslator = EN_TURN): string {
+export function formatTurnSummary(summary: TurnSummary): string {
   const parts: string[] = [];
   if (summary.turns > 0) {
-    parts.push(
-      t("turns", {
-        count: summary.turns,
-        unit: t(summary.turns === 1 ? "turnSingular" : "turnPlural"),
-      }),
-    );
+    parts.push(`${summary.turns} ${summary.turns === 1 ? "turn" : "turns"}`);
   }
   // meiva:note
   // Omit the ever-present system prompt from the collapsed turn label while
@@ -319,35 +295,19 @@ export function formatTurnSummary(summary: TurnSummary, t: TurnTranslator = EN_T
   if (summary.compactSummaries > 0) {
     parts.push(
       summary.compactSummaries === 1
-        ? t("compactSummarySingular")
-        : t("compactSummaries", {
-            count: summary.compactSummaries,
-            unit: t("compactSummariesPlural"),
-          }),
+        ? "compact summary"
+        : `${summary.compactSummaries} compact summaries`,
     );
   }
   if (summary.memories > 0) {
-    parts.push(
-      t("memories", {
-        count: summary.memories,
-        unit: t(summary.memories === 1 ? "memory" : "memories_plural"),
-      }),
-    );
+    parts.push(`${summary.memories} ${summary.memories === 1 ? "memory" : "memories"}`);
   }
   if (summary.systemNotes > 0) {
-    parts.push(
-      t("systemNotes", {
-        count: summary.systemNotes,
-        unit: t(summary.systemNotes === 1 ? "systemNoteSingular" : "systemNotesPlural"),
-      }),
-    );
+    parts.push(`${summary.systemNotes} ${summary.systemNotes === 1 ? "system note" : "system notes"}`);
   }
   if (summary.agentMessages > 0) {
     parts.push(
-      t("agentMessages", {
-        count: summary.agentMessages,
-        unit: t(summary.agentMessages === 1 ? "agentMessageSingular" : "agentMessagesPlural"),
-      }),
+      `${summary.agentMessages} ${summary.agentMessages === 1 ? "agent message" : "agent messages"}`,
     );
   }
   return parts.join(" · ");

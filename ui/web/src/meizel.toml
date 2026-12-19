@@ -1,8 +1,8 @@
 exports = ["proxy.ts"]
 
 [uses]
-"app" = ["components", "i18n", "lib", "test-support"]
-"components" = ["i18n", "lib", "test-support"]
+"app" = ["components", "lib", "test-support"]
+"components" = ["lib", "test-support"]
 "proxy.ts" = ["lib"]
 "test-support" = ["lib"]
 

@@ -31,8 +31,8 @@ carries the design and its motive; the reader is an agent that has the failure o
 ### The submission gate (three criteria, as the reviewer wrote them)
 
 The reviewer's wording (`#3230`, 2026-10-31), rendered in English because the repository admits no raw
-CJK outside frontend locales; the Chinese original is the reviewer's message of the same date, quoted
-here as the authority, not a paraphrase of intent:
+CJK; the Chinese original is the reviewer's message of the same date, quoted here as the authority,
+not a paraphrase of intent:
 
 1. **A red proof**: the PR must carry a test that **fails on the code before the fix**. A test written
    alongside the implementation, green from birth, proves nothing — that is not verification, it is

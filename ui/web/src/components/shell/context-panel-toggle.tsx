@@ -1,7 +1,6 @@
 "use client";
 
 import { PanelRight } from "lucide-react";
-import { useTranslations } from "next-intl";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { ICON_SIZE_CLASS } from "@/lib/layout/layout";
@@ -11,11 +10,10 @@ import { ICON_SIZE_CLASS } from "@/lib/layout/layout";
 // uses to close it, mirroring the left sidebar's PanelLeft (user ruling 2026-11-20).
 // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
 export function ContextPanelToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
-  const t = useTranslations("sidebar");
   return (
     <SidebarIconButton
       onClick={onToggle}
-      label={t(open ? "hideContextPanel" : "showContextPanel")}
+      label={open ? "Hide shared context" : "Show shared context"}
       aria-pressed={open}
       testid="context-panel-toggle"
       className={open ? "text-foreground" : undefined}

@@ -8,9 +8,9 @@ asked for reduced motion. Every data-loading surface uses it: a route
 `loading.tsx`, a pending read inside a page, a per-row fetch, a button whose
 action is in flight.
 
-**No loading sentence.** Nothing writes "Loading…" beside the ring. The i18n
-string a read would have shown becomes the spinner's `label`, so the state still
-has an accessible name while the screen shows only motion.
+**No loading sentence.** Nothing writes "Loading…" beside the ring. The string
+a read would have shown becomes the spinner's `label`, so the state still has an
+accessible name while the screen shows only motion.
 
 **No skeleton.** Nothing paints a placeholder shaped like the content it stands
 in for: not a bar where a value will land, not a grey block standing in for a

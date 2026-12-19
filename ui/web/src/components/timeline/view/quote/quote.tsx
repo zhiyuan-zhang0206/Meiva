@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { useTranslations } from "next-intl";
 import { ChatMarkdown } from "@/components/content/markdown";
 import { OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
@@ -19,7 +18,6 @@ export const QUOTE_POPOVER_ESTIMATED_HEIGHT = 40;
 export function QuoteCard({ quote }: { quote: ChatQuote }) {
   const navigate = useContext(QuoteNavigation);
   const browser = useBrowser();
-  const t = useTranslations("timeline");
   const viewport = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflow, setOverflow] = useState(false);
@@ -38,7 +36,7 @@ export function QuoteCard({ quote }: { quote: ChatQuote }) {
   }, [browser, expanded, quote.text]);
   return (
     <div data-quote-exclude data-testid="quote-card" className="mb-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-      <button type="button" className="text-left text-xs underline-offset-2 hover:underline" onClick={() => navigate?.(quote)}>{t("quoteSource", { author: quote.author })}</button>
+      <button type="button" className="text-left text-xs underline-offset-2 hover:underline" onClick={() => navigate?.(quote)}>{`Quoted · ${quote.author}`}</button>
       <div
         ref={viewport}
         data-testid="quote-card-content"
@@ -50,7 +48,7 @@ export function QuoteCard({ quote }: { quote: ChatQuote }) {
       {(overflow || expanded) && (
         <button type="button" aria-expanded={expanded} className="mt-1 text-xs underline-offset-2 hover:underline"
           onClick={() => setExpanded((value) => !value)}>
-          {t(expanded ? "quoteCollapse" : "quoteExpand")}
+          {expanded ? "Collapse quote" : "Show full quote"}
         </button>
       )}
     </div>
@@ -140,7 +138,6 @@ export function QuoteSelection({ scope, items, agentId, onQuote }: {
   agentId: ConversationAddress; onQuote?: (quote: ChatQuote) => void;
 }) {
   const browser = useBrowser();
-  const t = useTranslations("timeline");
   const popoverRef = useRef<HTMLDivElement>(null);
   const [candidate, setCandidate] = useState<QuoteCandidate | null>(null);
   useEffect(() => {
@@ -194,7 +191,7 @@ export function QuoteSelection({ scope, items, agentId, onQuote }: {
       className="absolute z-40 rounded-md border border-border bg-background px-3 py-2 text-sm shadow-md"
       style={{ top: initialPos.top, left: initialPos.left }}
     >
-      {tooLong ? <span role="status">{t("quoteTooLong")}</span> : <button type="button" onPointerDown={(event) => event.preventDefault()} onClick={() => { onQuote(candidate.quote); setCandidate(null); }}>{t("quoteSelection")}</button>}
+      {tooLong ? <span role="status">Select less text. Quotes can contain up to 4,000 Markdown characters.</span> : <button type="button" onPointerDown={(event) => event.preventDefault()} onClick={() => { onQuote(candidate.quote); setCandidate(null); }}>Quote selection</button>}
     </div>
   );
 }
