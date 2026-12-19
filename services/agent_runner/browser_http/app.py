@@ -26,6 +26,7 @@ from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.api_contracts.web.attention import AttentionFocusIn
+from base.api_contracts.web.operator_capability import HostLocalAction, OperatorAction
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
@@ -36,7 +37,7 @@ from .session import NodeSessions
 from .status import live_node_status_router
 from .web_proxy import install_web_proxy
 
-type CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
+type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
 # An agent by UUID or by its number: the host resolves the number (`interactions/operator_routing/agent_ref.py`).
 type AgentRef = UUID7 | LegacyAgentAlias
 # The Agent being opened, by alias or UUID: listed even when it is a hidden worker.
@@ -46,21 +47,7 @@ type LiveRosterFocus = Annotated[
         max_length=36, pattern=r"^(?:[1-9][0-9]{0,18}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$"
     ),
 ]
-type InvokeAction = Literal[
-    "send",
-    "cancel",
-    "timeline",
-    "activity",
-    "workspace_document",
-    "questions",
-    "answer_questions",
-    "steps",
-    "workspace_files",
-    "attachment",
-    "commands",
-    "label",
-]
-type _InvokeFn = Callable[[InvokeAction, AgentRef, dict[str, object]], Awaitable[Response]]
+type _InvokeFn = Callable[[OperatorAction, AgentRef, dict[str, object]], Awaitable[Response]]
 _FILE_VALUES = TypeAdapter(dict[str, JsonValue])
 
 
@@ -171,7 +158,9 @@ def _agent_routes(
     # meiva:note
     # Every per-Agent call is an operator call scoped to the Agent's host: the host that serves
     # this gateway authorizes it there, or relays it to the host that does.
-    async def invoke(action: InvokeAction, agent: AgentRef, values: dict[str, object]) -> Response:
+    async def invoke(
+        action: OperatorAction, agent: AgentRef, values: dict[str, object]
+    ) -> Response:
         payload = {**values, "agent": str(agent)}
         return await call_host(
             "operator-scoped", {"action": action, "agent": str(agent), "values": payload}

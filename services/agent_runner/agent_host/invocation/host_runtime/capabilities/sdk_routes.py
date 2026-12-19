@@ -42,18 +42,12 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 
-from .bindings import (
-    OPERATIONS,
-    AgentCaller,
-    AgentSdkBinding,
-    DetachedShellCaller,
-    OperationBinding,
-    ScheduleProcessCaller,
-    SdkBinding,
-    SdkCaller,
-    ShellCompletionSdkBinding,
-)
+from .bindings import OPERATIONS
+from .callers import AgentCaller, DetachedShellCaller, ScheduleProcessCaller
+from .operator.table import AgentSdkBinding, OperationBinding, SdkBinding, ShellCompletionSdkBinding
 from .service import HostCapabilityService
+
+type SdkCaller = AgentCaller | ScheduleProcessCaller | DetachedShellCaller
 
 type CapabilitySDKRequest = (
     HostCapabilityCall

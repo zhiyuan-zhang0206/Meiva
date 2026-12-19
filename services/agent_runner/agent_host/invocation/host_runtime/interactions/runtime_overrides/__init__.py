@@ -54,17 +54,17 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
 from ....external.host_projection_reads import runtime_projection
-from ...config import AgentConfig, NodeConfig, StrictJSON
-from ...peer.operator_activity import WorkerIdentity
-from ...peer.operator_wire import LiveHostModel
-from ..operator_contracts import (
+from ...capabilities.operator.contracts import (
     OperatorConfigure,
     PendingHarnessRestart,
     QuotaFallbackEntry,
     QuotaTransition,
     StoredRuntimePin,
 )
-from ..operator_contracts import operator_json as json_response
+from ...capabilities.operator.contracts import operator_json as json_response
+from ...config import AgentConfig, NodeConfig, StrictJSON
+from ...peer.operator_activity import WorkerIdentity
+from ...peer.operator_wire import LiveHostModel
 from .handoff import compose_handoff as compose_handoff
 from .handoff import operator_pin, switch_handoff
 from .handoff import prepare_handoff as prepare_handoff

@@ -40,8 +40,12 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     has_projection_schema,
 )
 
+from ...capabilities.operator.contracts import (
+    QuotaTransition,
+    RuntimePin,
+    StoredRuntimePin,
+)
 from ...config import AgentConfig
-from ..operator_contracts import QuotaTransition, RuntimePin, StoredRuntimePin
 from ..questions import HostQuestions
 
 _SCAN_ROWS = 32

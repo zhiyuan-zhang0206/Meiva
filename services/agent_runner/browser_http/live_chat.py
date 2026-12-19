@@ -9,11 +9,12 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import ValidationError
 
 from base.api_contracts.live_chat import LiveWatchPage
+from base.api_contracts.web.operator_capability import HostLocalAction
 
 # An SSE comment lets deployed clients ignore the control frame.
 _UPDATING = ": updating\n\n"
 
-type CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
+type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
 
 _HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
 

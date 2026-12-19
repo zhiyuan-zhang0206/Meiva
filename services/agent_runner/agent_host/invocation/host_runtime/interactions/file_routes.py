@@ -21,14 +21,14 @@ from base.agents.to_user.models import WorkspaceFileResponse
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
-from ..peer.operator_attachments import AttachedReceipt, OperatorAttachments, QuoteUnavailableError
-from .linked_reply import LinkedReply, ReplyReader
-from .operator_contracts import (
+from ..capabilities.operator.contracts import (
     JSONAnswer,
     OperatorWorkspaceDocument,
     operator_json,
     operator_receipt,
 )
+from ..peer.operator_attachments import AttachedReceipt, OperatorAttachments, QuoteUnavailableError
+from .linked_reply import LinkedReply, ReplyReader
 from .quote_admission import valid_host_quote
 
 

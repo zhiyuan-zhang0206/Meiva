@@ -12,6 +12,7 @@ import uvicorn
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import JSONResponse
 
+from base.api_contracts.web.operator_capability import HostLocalAction
 from base.clock import Clock
 from base.daemon.health import RouteHandler
 
@@ -78,7 +79,7 @@ def build_browser_listener(
 
 
 def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallHost:
-    async def call_host(path: str, payload: dict[str, object]) -> Response:
+    async def call_host(path: HostLocalAction, payload: dict[str, object]) -> Response:
         handler = routes.get(("POST", f"/host-local/{path}"))
         if handler is None:
             raise HTTPException(503, "Local agent host is unavailable")

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from services.agent_runner.external_mcp.protocol import McpToolContext
 
-from .service import ExternalCaller
+from .callers import ExternalCaller
 
 type McpCallerRule = Literal["required", "optional", "none"]
 

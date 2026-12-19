@@ -4,10 +4,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import UUID7
 
+from base.api_contracts.web.operator_capability import HostLocalAction
 from base.api_contracts.web.schedules import HostScheduleScope as NodeScheduleScope
 from base.api_contracts.web.schedules import HostScheduleTarget as NodeScheduleTarget
 
-type _CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
+# The gateway edge for host schedules: it keeps the HTTP paths and status translation while the
+# host capability table owns the operator bindings and their strict contracts.
+type _CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
 
 _NO_CACHE = {"Cache-Control": "no-store"}
 

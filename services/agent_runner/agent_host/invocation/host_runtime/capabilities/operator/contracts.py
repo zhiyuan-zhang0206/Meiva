@@ -1,16 +1,28 @@
+# meiva:note
+# Operator HTTP wire contracts shared by the Browser HTTP gateway, the host-local
+# operator routes, the capability operator bindings and the peer operator relay.
+# The capability operation table references these strict models as each operator
+# binding's request contract; the HTTP edge only parses paths, query strings and
+# session authentication.
+# meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
+
 import json
 from datetime import datetime
 from operator import not_
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import Field, RootModel, model_validator
 
 from base.agents.history.live_cursor import LiveCursor
 from base.agents.inbox.host_write import DeliveryReceipt
 from base.agents.incarnation.host_sdk import RestartLetter
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
+from base.agents.upload_delivery.host_attachments import (
+    AttachmentPart,
+    AttachmentRequest,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
@@ -19,10 +31,15 @@ from base.api_contracts.runtime_event import ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.lm.effort import EFFORT_VOCAB
 
-from ..config import InboxID, StrictJSON
-from ..peer.agent_label import LabelText
+from ...config import InboxID, StrictJSON
+from ...peer.agent_label import LabelText
+from ...peer.operator_attachments import AttachmentSend
 
 RUNTIME_CONFIGURE_PATH = "/host-local/agents/runtime"
+
+
+class OperatorEmpty(StrictJSON):
+    pass
 
 
 class OperatorSubmit(StrictJSON):
@@ -107,6 +124,24 @@ class OperatorActivityQuery(OperatorAgentTarget):
     hours: StatsWindowHours | None = None
 
 
+class OperatorCommandsQuery(StrictJSON):
+    agent: UUID | None = None
+
+
+class OperatorLiveRosterQuery(StrictJSON):
+    focus: (
+        Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=36,
+                pattern=r"^(?:[1-9][0-9]{0,18}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$",
+            ),
+        ]
+        | None
+    ) = None
+
+
 class OperatorAnswerQuestions(OperatorAgentTarget):
     operation_key: str
     answers: AnswerQuestions
@@ -153,6 +188,10 @@ class OperatorScopedWatch(OperatorAgentTarget):
     watch: LiveWatch
 
 
+class OperatorTimelineRequest(RootModel[OperatorTimelinePage | OperatorScopedWatch]):
+    """One scoped timeline call: a page query or a live Chat watch."""
+
+
 class OperatorHistory(StrictJSON):
     agent: UUID
     after_id: Seq = "0"
@@ -164,6 +203,13 @@ class AgentSend(StrictJSON):
     operation_key: str
     content: str
     source: UUID
+
+
+type AttachmentSubmission = AttachmentSend | AttachmentPart | AttachmentRequest
+
+
+class OperatorAttachmentRequest(RootModel[AttachmentSubmission]):
+    """One attachment request: a staged part, a read/discard request or a chat send."""
 
 
 type RoutedOperatorRequest = (

@@ -18,7 +18,6 @@ from base.api_contracts.status import (
     SubscriptionBalance,
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from ..config import NodeConfig
@@ -116,12 +115,6 @@ class HostStatusService:
     _peer_cache: _PeerBalanceCache = field(
         default_factory=_PeerBalanceCache, init=False, repr=False, compare=False
     )
-
-    def routes(self) -> dict[tuple[str, str], RouteHandler]:
-        return {
-            ("POST", HOST_STATUS_PATH): self.read,
-            ("POST", HOST_BALANCES_PATH): self.read_balances,
-        }
 
     async def read(self, raw: bytes) -> _Answer:
         if raw != b"{}":

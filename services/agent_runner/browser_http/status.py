@@ -17,15 +17,18 @@ from base.api_contracts.status import (
 from base.api_contracts.status import (
     NodeServiceState as ReadState,
 )
+from base.api_contracts.web.operator_capability import HostLocalAction
 
 __all__ = ["NodeStatusSnapshot", "ReadState", "ServiceName", "live_node_status_router"]
 
+# The gateway edge for host status, usage and balances: the host capability table owns the
+# operator bindings; this router authenticates the operator session and shapes the public rows.
 _NO_CACHE = {"Cache-Control": "no-store"}
 
 
 def live_node_status_router(
     authenticate: Callable[..., Awaitable[None] | None],
-    call_host: Callable[[str, dict[str, object]], Awaitable[Response]],
+    call_host: Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]],
 ) -> APIRouter:
     router = APIRouter(prefix="/api/status", dependencies=[Depends(authenticate)])
 

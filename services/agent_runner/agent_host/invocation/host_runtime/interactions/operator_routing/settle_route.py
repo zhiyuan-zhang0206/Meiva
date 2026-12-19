@@ -28,7 +28,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 
-from ..operator_contracts import (
+from ...capabilities.operator.contracts import (
     JSONAnswer,
     OperatorReconcileTurn,
     OperatorSettleTurn,

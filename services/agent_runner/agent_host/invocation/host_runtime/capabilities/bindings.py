@@ -1,8 +1,9 @@
 # meiva:note
 # The one operation table of `HostCapabilityService`: each row carries the operation's key,
-# description, strict contract and dispatch for its SDK socket and/or MCP binding. The socket
-# routes and the MCP connector mount the same rows, so a name, schema, principal rule or result
-# cannot exist on one transport without the other's row.
+# description, strict contract and dispatch for its SDK socket, MCP and/or operator HTTP
+# binding. The socket routes, the MCP connector and the host-local operator routes mount the
+# same rows, so a name, schema, principal rule or result cannot exist on one transport without
+# the other's row.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations
@@ -143,8 +144,8 @@ from .handlers import (
     spawn_agent_sdk,
 )
 from .mcp_caller import admit_mcp_caller
-from .service import HostCapabilityService
-from .table import (
+from .operator.bindings import OPERATOR_BINDINGS
+from .operator.table import (
     AgentSdkBinding,
     McpBinding,
     OperationBinding,
@@ -156,6 +157,7 @@ from .table import (
     schedule_sdk_binding,
     sdk_binding,
 )
+from .service import HostCapabilityService
 
 __all__ = [
     "OPERATIONS",
@@ -170,8 +172,8 @@ __all__ = [
     "provider_tools",
 ]
 
-type SdkCaller = AgentCaller | ScheduleProcessCaller | DetachedShellCaller
 
+type SdkCaller = AgentCaller | ScheduleProcessCaller | DetachedShellCaller
 
 AGENT_DIRECTORY = OperationBinding(
     key="list_agents",
@@ -611,6 +613,7 @@ OPERATIONS = OperationTable(
         SHELL_COMPLETE_BACKGROUND,
         SELF_RESTART,
         SELF_TIMELINE,
+        *OPERATOR_BINDINGS,
     )
 )
 

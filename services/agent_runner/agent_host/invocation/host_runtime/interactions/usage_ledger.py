@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
@@ -45,7 +44,6 @@ from services.agent_runner.agent_host.invocation.settlement.usage_rows import (
 from services.meiva_harness.record import HARNESS_DB_FILENAME, read_harness_turn_messages
 
 from ..host_db import parse_utc_iso
-from .operator_contracts import JSONAnswer, OperatorActivityQuery, operator_json
 
 _log = logging.getLogger(__name__)
 _BACKFILL_BATCH_LIMIT = 256
@@ -688,21 +686,3 @@ class HostUsageLedgerService:
 
 
 type ActivityReader = Callable[[UUID, int | None, HostScopeCheck | None], dict[str, object]]
-
-
-async def dispatch_activity_query(
-    usage_activity: ActivityReader | None,
-    require_agent: Callable[[UUID], UUID],
-    raw: bytes,
-    *,
-    expected_agent: UUID | None = None,
-    authorize: HostScopeCheck | None = None,
-) -> JSONAnswer:
-    query = OperatorActivityQuery.model_validate_json(raw)
-    if expected_agent is not None and query.agent != expected_agent:
-        raise ValueError("operator activity targets a different Agent")
-    agent = require_agent(query.agent)
-    if usage_activity is None:
-        return operator_json(404, {"error": "agent activity usage is unavailable"})
-    hours = None if query.hours is None else int(query.hours)
-    return operator_json(200, await asyncio.to_thread(usage_activity, agent, hours, authorize))

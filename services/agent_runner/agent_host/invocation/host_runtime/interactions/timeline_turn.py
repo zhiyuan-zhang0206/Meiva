@@ -51,13 +51,13 @@ from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
 )
 
-from ..config import ManagedBirthFacts
-from .operator_contracts import (
+from ..capabilities.operator.contracts import (
     JSONAnswer,
     OperatorReconcileTurn,
     OperatorTimelinePage,
     operator_json,
 )
+from ..config import ManagedBirthFacts
 
 _log = logging.getLogger(__name__)
 _LIVE_PAGE_ENTRY_BYTES = 512 << 10
