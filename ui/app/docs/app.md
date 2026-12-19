@@ -33,8 +33,9 @@ icons live in `android/res/` and are installed by `android/apply_overlay.py`.
 System notifications on macOS go through
 `src-tauri/src/macos_notify.rs` (`UNUserNotificationCenter`; see
 [notifications](notifications.md)). Auto-login reads the
-local `$MEIVA_HOME/.env` secret, performs the gateway login outside web content,
-and reloads after its native cookie store receives the session.
+local cluster secret from the host credentials file named by `host.json`
+`credentials_file`, performs the gateway login outside web content, and reloads
+after its native cookie store receives the session.
 
 ## Android
 

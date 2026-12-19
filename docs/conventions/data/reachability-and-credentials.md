@@ -42,7 +42,7 @@ Two rules:
 | Peer-to-peer requests (delivery, directory and operator reconcile) | the shared cluster bearer token file `peer.cluster_token_file` (`cluster-token`), sent as `Authorization: Bearer` with `X-Meiva-Peer-Host` naming the sender | the receiving host, constant-time comparison of the token digest; the sender must be another known host (`{node} ∪ peer.endpoints` from its `host.json`) |
 | A host's local `/api` for the operator's CLI, SDK and web UI | a bearer token from the host's private operator token file (mode `0600`, at least 32 random bytes) | the host's API auth, constant-time comparison; a blank token never verifies |
 | Local agent and service calls on one host | the agent host derives the caller from the local connection and its process ancestry; no database password or cluster secret is handed to the caller | the agent host (a cooperative boundary under one OS account) |
-| Provider credentials (provider API keys and their extras, `MEIVA_EMBEDDINGGEMMA_API_KEY`, web-search keys) | the single host credentials file named by `host.json` `credentials_file`, relative to the host home: mode `0600`, owned by the host user, `NAME=value` lines from the closed allowlist owned next to its reader (`base/host/credentials.py`) | the provider or consumer that declares that name; the host refuses unknown names, bad modes or a foreign owner at boot and never logs a value |
+| Provider credentials (provider API keys and their extras, `MEIVA_EMBEDDINGGEMMA_API_KEY`, web-search keys) and the desktop auto-login's `MEIVA_CLUSTER_SECRET` | the single host credentials file named by `host.json` `credentials_file`, relative to the host home: mode `0600`, owned by the host user, `NAME=value` lines from the closed allowlist owned next to its reader (`base/host/credentials.py`) | the provider or consumer that declares that name, and the desktop app reading `MEIVA_CLUSTER_SECRET`; the host refuses unknown names, bad modes or a foreign owner at boot and never logs a value |
 
 Reach is a separate fact from credentials. Remove a host from every peer's
 `host.json` endpoints when it leaves the cluster, and rotate the shared cluster
@@ -65,6 +65,9 @@ launch spec:
   `memory-indexer` sidecars. `host_deploy` renders both flags from `host.json`
   `credentials_file`; a missing `credentials_file` refuses their unit specs.
 
+The desktop app reads `MEIVA_CLUSTER_SECRET` itself from the same file for local
+auto-login. The host never hands that name to a child process.
+
 The credentials file accepts UTF-8 without a byte-order mark (BOM), one
 `NAME=value` line per file line, blank lines and lines whose first
 non-whitespace character is `#` ignored, surrounding whitespace stripped, CRLF
@@ -74,14 +77,18 @@ double quotes, and contains no ` #`. Quotes, inline comments, `export`,
 interpolation and legacy dotenv forms are refused; errors report `path:line`
 and the kind of error only, never a value or any part of the malformed line.
 
-The shipped desktop app (`ui/app`) is still an active consumer of
-`MEIVA_CLUSTER_SECRET` in `$MEIVA_HOME/.env` for auto-login; it migrates to this
-credential contract in a follow-up.
+The shipped desktop app (`ui/app`) reads `MEIVA_CLUSTER_SECRET` from the host
+credentials file named by `host.json` `credentials_file` for auto-login. It
+resolves the path relative to the host home and applies the same strict syntax;
+a missing, unreadable or malformed named file is refused loudly and the value
+is never logged.
 
 No process reads `$MEIVA_HOME/.env` any more: the retired `base/config` boot,
 `base/cluster/derive.py:redis_password_from_env`, the CLI database runtime and
-the embeddinggemma/memory-indexer `.env` fallbacks are gone. Deleting stale
-copies on each host waits for the L2.1 and `#10260` credential moves.
+the embeddinggemma/memory-indexer `.env` fallbacks are gone, and the desktop
+auto-login moved to the credentials file. The one final migration moves
+`MEIVA_CLUSTER_SECRET` into each host's credentials file and deletes the stale
+copies.
 
 ## Verification
 
