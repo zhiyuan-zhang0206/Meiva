@@ -129,6 +129,7 @@ def _host_notifications(
     birth_labels: Callable[[UUID], str | None],
     alias_for: Callable[[UUID], int | None],
     projection: ProjectionReader,
+    monotonic: Callable[[], float],
 ) -> tuple[HostNotifications, _NotificationRelayLink]:
     link = _NotificationRelayLink()
     notifications = HostNotifications(
@@ -139,6 +140,7 @@ def _host_notifications(
         alias_for,
         projection,
         remote_snapshots=link.read,
+        monotonic=monotonic,
     )
     return notifications, link
 
@@ -640,6 +642,7 @@ async def _run_live_services(
             mcp_bridge.labels.birth,
             lambda agent: agent_alias(agent, provisioned.aliases, usage.births),
             harness.projection,
+            process.clock.monotonic,
         )
         local_routes = LocalRoutes(
             writes,

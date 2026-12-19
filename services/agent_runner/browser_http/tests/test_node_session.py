@@ -170,3 +170,45 @@ async def test_clock_rollback_does_not_extend_an_active_process_session(tmp_path
         assert (await browser.get(f"{_AUTH}/check", headers=_headers(_FIRST))).json() == {
             "authenticated": False
         }
+
+
+async def test_cross_origin_notification_poll_is_refused_without_a_cors_wildcard() -> None:
+    clock = [0.0]
+    transport = httpx.ASGITransport(app=_gateway(clock))
+    async with httpx.AsyncClient(transport=transport, base_url=_FIRST) as browser:
+        login = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
+        first_cookie = login.headers["set-cookie"].split(";", 1)[0]
+        second = await browser.post(f"{_AUTH}/login", headers=_headers(_SECOND, bearer=_BEARER))
+        second_cookie = second.headers["set-cookie"].split(";", 1)[0]
+        cross = await browser.get(
+            "/api/protected",
+            headers={
+                "Cookie": second_cookie,
+                "X-Meiva-Browser-Origin": _SECOND,
+                "Origin": _SECOND,
+                "Sec-Fetch-Site": "same-site",
+            },
+        )
+        assert cross.status_code == 403
+        assert "access-control-allow-origin" not in cross.headers
+        preflight = await browser.options(
+            "/api/protected",
+            headers={
+                "X-Meiva-Browser-Origin": _SECOND,
+                "Origin": _SECOND,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "x-meiva-browser-origin",
+            },
+        )
+        assert preflight.status_code != 200
+        assert "access-control-allow-origin" not in preflight.headers
+        same_origin = await browser.get(
+            "/api/protected",
+            headers={
+                "Cookie": first_cookie,
+                "X-Meiva-Browser-Origin": _FIRST,
+                "Origin": _FIRST,
+                "Sec-Fetch-Site": "same-origin",
+            },
+        )
+        assert same_origin.status_code == 200

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from sqlite3 import Error as SQLiteError
@@ -48,9 +49,51 @@ type RemoteSnapshotReader = Callable[[], Awaitable[Sequence[NotificationSnapshot
 
 
 @dataclass(slots=True)
-class _SnapshotFlight:
+class _SnapshotCache:
+    monotonic: Callable[[], float]
+    ttl_s: float
     lock: Lock = field(default_factory=Lock)
     waiter: asyncio.Future[NotificationSnapshot] | None = None
+    value: NotificationSnapshot | None = None
+    valid_until: float = 0.0
+
+    async def read(
+        self, compute: Callable[[], Awaitable[NotificationSnapshot]]
+    ) -> NotificationSnapshot:
+        loop = asyncio.get_running_loop()
+        leader = False
+        with self.lock:
+            if self.value is not None and self.monotonic() < self.valid_until:
+                return self.value
+            waiter = self.waiter
+            if waiter is None or waiter.done() or waiter.get_loop() is not loop:
+                waiter = loop.create_future()
+                self.waiter = waiter
+                leader = True
+        if not leader:
+            return await asyncio.shield(waiter)
+        try:
+            result = await compute()
+        except BaseException as error:
+            with self.lock:
+                if self.waiter is waiter:
+                    self.waiter = None
+                if not waiter.done():
+                    waiter.set_exception(error)
+                    _ = waiter.exception()
+            raise
+        with self.lock:
+            if self.waiter is waiter:
+                self.waiter = None
+            if self.ttl_s > 0:
+                self.value = result
+                self.valid_until = self.monotonic() + self.ttl_s
+            else:
+                self.value = None
+                self.valid_until = 0.0
+            if not waiter.done():
+                waiter.set_result(result)
+        return result
 
 
 def _local_scope(state: AuthorityState) -> None:
@@ -85,41 +128,29 @@ class HostNotifications:
     alias_for: Callable[[UUID], LegacyAgentAlias | None]
     projection: ProjectionReader
     remote_snapshots: RemoteSnapshotReader | None = None
+    monotonic: Callable[[], float] = time.monotonic
+    snapshot_ttl_s: float = 0.75
     _previews: dict[UUID, tuple[int, str]] = field(
         default_factory=dict[UUID, tuple[int, str]], init=False
     )
     _cache_lock: Lock = field(default_factory=Lock, init=False)
-    _flight: _SnapshotFlight = field(default_factory=_SnapshotFlight, init=False, repr=False)
+    _local_cache: _SnapshotCache = field(init=False, repr=False)
+    _merged_cache: _SnapshotCache = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.snapshot_ttl_s < 0:
+            raise ValueError("Notification snapshot cache TTL must not be negative")
+        object.__setattr__(
+            self, "_local_cache", _SnapshotCache(self.monotonic, self.snapshot_ttl_s)
+        )
+        object.__setattr__(
+            self, "_merged_cache", _SnapshotCache(self.monotonic, self.snapshot_ttl_s)
+        )
 
     async def snapshot(self) -> NotificationSnapshot:
-        """The merged snapshot; concurrent readers share one local-plus-peer computation."""
-        flight = self._flight
-        loop = asyncio.get_running_loop()
-        leader = False
-        with flight.lock:
-            waiter = flight.waiter
-            if waiter is None or waiter.done() or waiter.get_loop() is not loop:
-                waiter = loop.create_future()
-                flight.waiter = waiter
-                leader = True
-        if not leader:
-            return await asyncio.shield(waiter)
-        try:
-            result = await self._compute_snapshot()
-        except BaseException as error:
-            with flight.lock:
-                if flight.waiter is waiter:
-                    flight.waiter = None
-                if not waiter.done():
-                    waiter.set_exception(error)
-                    _ = waiter.exception()
-            raise
-        with flight.lock:
-            if flight.waiter is waiter:
-                flight.waiter = None
-            if not waiter.done():
-                waiter.set_result(result)
-        return result
+        """The merged snapshot; concurrent and staggered readers within the TTL share one
+        local-plus-peer computation."""
+        return await self._merged_cache.read(self._compute_snapshot)
 
     async def _compute_snapshot(self) -> NotificationSnapshot:
         local = await self.local_snapshot()
@@ -129,6 +160,10 @@ class HostNotifications:
         return merge_snapshots(local, await remote())
 
     async def local_snapshot(self) -> NotificationSnapshot:
+        """This host's local snapshot, shared by local routes and the peer route."""
+        return await self._local_cache.read(self._compute_local_snapshot)
+
+    async def _compute_local_snapshot(self) -> NotificationSnapshot:
         visible = await asyncio.to_thread(self._read_visible_agents)
         self._retain_previews({item.agent for item in visible})
         rows: list[Notification] = []

@@ -72,4 +72,23 @@ describe("notification wire validators", () => {
       "unread",
     ]);
   });
+
+  it("names the duplicate and unsorted tag violations", () => {
+    const duplicate = fixture.invalid_snapshots.find((testCase) => testCase.name === "duplicate_tag");
+    expect(validateNotificationSnapshot(duplicate?.snapshot)).toBe(false);
+    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be unique");
+    const unsorted = fixture.invalid_snapshots.find((testCase) => testCase.name === "unsorted_tags");
+    expect(validateNotificationSnapshot(unsorted?.snapshot)).toBe(false);
+    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be sorted by tag");
+  });
+
+  it("sorts tags by Unicode code point rather than UTF-16 code unit", () => {
+    const base = (fixture.snapshots.find((testCase) => testCase.name === "unread_with_alias")
+      ?.snapshot as { notifications: readonly NotificationWire[] }).notifications[0];
+    const low = { ...base, tag: "\uffff" };
+    const high = { ...base, tag: "\u{10000}" };
+    expect(validateNotificationSnapshot({ notifications: [low, high] })).toBe(true);
+    expect(validateNotificationSnapshot({ notifications: [high, low] })).toBe(false);
+    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be sorted by tag");
+  });
 });

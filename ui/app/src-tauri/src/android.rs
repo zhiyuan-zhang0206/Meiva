@@ -6,6 +6,8 @@
 use tauri::plugin::{Builder as PluginBuilder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
 
+use serde::Deserialize;
+
 use crate::notify::{notification_id, parse_pending_click_response, NotifyMode, PendingClick};
 
 /// Java package the overlay installs the plugin class into. Must match
@@ -18,6 +20,9 @@ const COOKIE_PLUGIN_CLASS: &str = "MeivaCookiePlugin";
 const COOKIE_PLUGIN_NAME: &str = "meivacookie";
 const CLICK_PLUGIN_CLASS: &str = "MeivaClickPlugin";
 const CLICK_PLUGIN_NAME: &str = "meivaclick";
+const CLICK_REMEMBER_COMMAND: &str = "remember";
+const CLICK_RESOLVE_COMMAND: &str = "resolve";
+const CLICK_FORGET_COMMAND: &str = "forget";
 
 /// `run_mobile_plugin` must never be called on the Android main thread: the
 /// JNI round-trip is serviced by the main looper, so a main-thread call
@@ -43,6 +48,11 @@ struct ClickPlugin<R: Runtime>(PluginHandle<R>);
 #[derive(serde::Deserialize)]
 struct StoredSecret {
     secret: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct NotificationIdReply {
+    id: i32,
 }
 
 /// Register the Kotlin Android-Keystore plugin.
@@ -92,24 +102,30 @@ pub fn click_plugin<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Remember which tag and agent belong to a shown notification id so a later tap, including a
-/// cold launch after process death, resolves exactly that notification's agent.
-async fn remember_click<R: Runtime>(app: &AppHandle<R>, id: i32, tag: &str, agent: &str) {
+/// Resolve the native notification id through the click plugin, which stores the tap payload,
+/// prunes entries for notifications no longer shown, and probes away from an occupied id.
+async fn plugin_notification_id<R: Runtime>(
+    app: &AppHandle<R>,
+    command: &str,
+    payload: serde_json::Value,
+    fallback: i32,
+) -> i32 {
     let Some(plugin) = app
         .try_state::<ClickPlugin<R>>()
         .map(|plugin| plugin.0.clone())
     else {
-        return;
+        return fallback;
     };
     // See the Android main-thread rule above: never use run_mobile_plugin here.
-    if let Err(err) = plugin
-        .run_mobile_plugin_async::<serde_json::Value>(
-            "remember",
-            serde_json::json!({ "id": id, "tag": tag, "agent": agent }),
-        )
+    match plugin
+        .run_mobile_plugin_async::<NotificationIdReply>(command, payload)
         .await
     {
-        log::error!("could not store notification tap payload: {err}");
+        Ok(reply) => reply.id,
+        Err(err) => {
+            log::error!("could not {command} notification click payload: {err}");
+            fallback
+        }
     }
 }
 
@@ -277,10 +293,36 @@ pub async fn show_notification<R: Runtime>(
     title: String,
     body: String,
 ) {
-    let id = notification_id(tag);
-    if mode == NotifyMode::Alert {
-        remember_click(&app, id, tag, &agent).await;
-    }
+    let base_id = notification_id(tag);
+    let id = match mode {
+        NotifyMode::Alert => {
+            plugin_notification_id(
+                &app,
+                CLICK_REMEMBER_COMMAND,
+                serde_json::json!({ "id": base_id, "tag": tag, "agent": agent }),
+                base_id,
+            )
+            .await
+        }
+        NotifyMode::Replace => {
+            plugin_notification_id(
+                &app,
+                CLICK_RESOLVE_COMMAND,
+                serde_json::json!({ "id": base_id, "tag": tag }),
+                base_id,
+            )
+            .await
+        }
+        NotifyMode::Retract => {
+            plugin_notification_id(
+                &app,
+                CLICK_FORGET_COMMAND,
+                serde_json::json!({ "id": base_id, "tag": tag }),
+                base_id,
+            )
+            .await
+        }
+    };
     let result = tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_notification::NotificationExt;
 

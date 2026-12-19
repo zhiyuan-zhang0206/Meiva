@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
 
-use crate::notify::{is_valid_agent, is_valid_tag, NotifyMode, PendingClick};
+use crate::notify::{is_valid_agent, validate_notification, NotifyMode, PendingClick};
 use crate::state::AppState;
 use crate::{external, window};
 
@@ -192,17 +192,10 @@ pub async fn app_notify(
     title: String,
     body: String,
 ) -> Result<(), String> {
-    if !is_valid_tag(&tag) {
-        return Err("notification tag must be 1-128 characters".to_string());
-    }
+    validate_notification(mode, &tag, &title, &body)?;
     if !is_valid_agent(&agent) {
         return Err("notification agent must be a UUIDv7".to_string());
     }
-    if mode != NotifyMode::Retract && title.trim().is_empty() {
-        return Err("notification title must not be empty".to_string());
-    }
-    let title = crate::notify::bound_text(&title, crate::notify::MAX_TITLE_CHARS);
-    let body = crate::notify::bound_text(&body, crate::notify::MAX_BODY_CHARS);
     #[cfg(target_os = "android")]
     crate::android::show_notification(app, mode, agent, &tag, title, body).await;
     #[cfg(not(target_os = "android"))]

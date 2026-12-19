@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -14,6 +15,8 @@ from base.api_contracts.notification import (
     question_tag,
     unread_tag,
 )
+
+_MAX_SAFE_ALIAS = 9_007_199_254_740_991
 
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "notifications.json"
 _AGENT_A = UUID("0190a000-0000-7000-8000-000000000001")
@@ -78,9 +81,33 @@ def _unread_b(label: str, body: str | None) -> dict[str, object]:
     )
 
 
+_ASTRA_SUBJECT = "🚀" * 600
+
+
+def _long_alias_both() -> tuple[dict[str, object], dict[str, object]]:
+    question = _notification(
+        tag=question_tag(_AGENT_B, 31),
+        kind="question",
+        agent=_AGENT_B,
+        alias=_MAX_SAFE_ALIAS,
+        subject="Deploy now?",
+        body="#12",
+    )
+    unread = _notification(
+        tag=unread_tag(_AGENT_B),
+        kind="unread",
+        agent=_AGENT_B,
+        alias=_MAX_SAFE_ALIAS,
+        subject="#12",
+        body="Built the report",
+    )
+    return question, unread
+
+
 def _snapshots() -> dict[str, dict[str, object]]:
     question_a = _question_a()
     unread_a = _unread_a()
+    long_alias_question, long_alias_unread = _long_alias_both()
     return {
         "empty": _snapshot(),
         "unread_with_alias": _snapshot(unread_a),
@@ -98,7 +125,43 @@ def _snapshots() -> dict[str, dict[str, object]]:
                 body="#12",
             )
         ),
+        "unicode_astral_subject": _snapshot(
+            _notification(
+                tag=unread_tag(_AGENT_B),
+                kind="unread",
+                agent=_AGENT_B,
+                alias=None,
+                subject=_ASTRA_SUBJECT,
+                body="🚀 Built the **report**",
+            )
+        ),
+        "long_alias_both_kinds": _snapshot(long_alias_question, long_alias_unread),
         "two_agents": _snapshot(question_a, _unread_b("#12", "Other agent output")),
+    }
+
+
+def _viewing() -> list[dict[str, object]]:
+    return [
+        {"name": "visible_focused", "visible": True, "focused": True, "viewing": True},
+        {"name": "visible_unfocused", "visible": True, "focused": False, "viewing": False},
+        {"name": "hidden_focused", "visible": False, "focused": True, "viewing": False},
+        {"name": "hidden_unfocused", "visible": False, "focused": False, "viewing": False},
+    ]
+
+
+def _android_click(pending_clicks: list[dict[str, object]]) -> dict[str, object]:
+    pending_keys = list(cast(dict[str, object], pending_clicks[0]["pending"]).keys())
+    return {
+        "preferences_name": "meiva.notification_clicks",
+        "notification_id_extra": "NotificationId",
+        "payload_separator": "\n",
+        "pending_keys": pending_keys,
+        "id_key": "id",
+        "remember_command": "remember",
+        "resolve_command": "resolve",
+        "forget_command": "forget",
+        "take_pending_command": "takePendingClick",
+        "max_stored_payloads": 64,
     }
 
 
@@ -109,7 +172,7 @@ def _invalid_snapshots() -> list[dict[str, object]]:
     return [
         {
             "name": "duplicate_tag",
-            "schema_rejects": False,
+            "schema_rejects": True,
             "snapshot": {
                 "notifications": [
                     question_a,
@@ -119,7 +182,7 @@ def _invalid_snapshots() -> list[dict[str, object]]:
         },
         {
             "name": "unsorted_tags",
-            "schema_rejects": False,
+            "schema_rejects": True,
             "snapshot": {"notifications": [unread_a, question_a]},
         },
         {
@@ -138,6 +201,16 @@ def _invalid_snapshots() -> list[dict[str, object]]:
             "name": "empty_tag",
             "schema_rejects": True,
             "snapshot": {"notifications": [{**unread_b, "tag": ""}]},
+        },
+        {
+            "name": "astral_subject_too_long",
+            "schema_rejects": True,
+            "snapshot": {"notifications": [{**unread_b, "subject": "🚀" * 1025}]},
+        },
+        {
+            "name": "alias_above_js_safe_integer",
+            "schema_rejects": True,
+            "snapshot": {"notifications": [{**unread_a, "alias": _MAX_SAFE_ALIAS + 1}]},
         },
     ]
 
@@ -297,6 +370,17 @@ def _reconciliation(
             [{"type": "snapshot", "snapshot": "long_question_title"}],
             [_alert(long_question)],
         ),
+        scenario(
+            "unicode_astral_subject_alerts_full_subject",
+            [{"type": "snapshot", "snapshot": "unicode_astral_subject"}],
+            [_alert(_calls(snapshots["unicode_astral_subject"])[str(unread_tag(_AGENT_B))])],
+        ),
+        scenario(
+            "long_alias_url_suppresses_unread_but_not_question",
+            [{"type": "snapshot", "snapshot": "long_alias_both_kinds"}],
+            [_alert(_calls(snapshots["long_alias_both_kinds"])[str(question_tag(_AGENT_B, 31))])],
+            initial=_state(search=f"?agent_id={_MAX_SAFE_ALIAS}"),
+        ),
     ]
 
 
@@ -335,11 +419,14 @@ def _pending_clicks() -> list[dict[str, object]]:
 
 def build_fixture() -> dict[str, object]:
     snapshots = _snapshots()
+    pending_clicks = _pending_clicks()
     return {
         "snapshots": [{"name": name, "snapshot": snapshot} for name, snapshot in snapshots.items()],
         "invalid_snapshots": _invalid_snapshots(),
+        "viewing": _viewing(),
         "reconciliation": _reconciliation(snapshots),
-        "pending_clicks": _pending_clicks(),
+        "pending_clicks": pending_clicks,
+        "android_click": _android_click(pending_clicks),
     }
 
 
@@ -356,11 +443,20 @@ class _InvalidSnapshotCase(_SnapshotCase):
     schema_rejects: bool
 
 
+class _ViewingCase(BaseModel):
+    name: str
+    visible: bool
+    focused: bool
+    viewing: bool
+
+
 class _Fixture(BaseModel):
     snapshots: list[_SnapshotCase]
     invalid_snapshots: list[_InvalidSnapshotCase]
+    viewing: list[_ViewingCase]
     reconciliation: list[dict[str, object]]
     pending_clicks: list[dict[str, object]]
+    android_click: dict[str, object]
 
 
 def _fixture_cases() -> _Fixture:
@@ -369,6 +465,14 @@ def _fixture_cases() -> _Fixture:
 
 def test_the_shared_fixture_is_fresh_from_the_contract() -> None:
     assert _FIXTURE.read_text(encoding="utf-8") == render_fixture()
+
+
+def test_the_android_click_contract_pins_the_pending_payload_keys() -> None:
+    fixture = _fixture_cases()
+    assert fixture.android_click["pending_keys"] == ["tag", "agent"]
+    for case in fixture.pending_clicks:
+        pending = cast(dict[str, object], case["pending"])
+        assert list(pending) == fixture.android_click["pending_keys"]
 
 
 def test_valid_fixture_snapshots_round_trip_through_the_owner_model() -> None:
@@ -439,3 +543,32 @@ def test_tag_builders_are_the_single_tag_owner() -> None:
     assert unread_tag(_AGENT_A) == f"unread:{_AGENT_A}"
     assert question_tag(_AGENT_A, 31) == f"question:{_AGENT_A}:31"
     assert question_tag(_AGENT_A, 31) != question_tag(_AGENT_A, 32)
+
+
+def test_long_alias_is_bounded_by_the_javascript_safe_integer() -> None:
+    accepted = Notification.model_validate_json(
+        json.dumps(
+            _notification(
+                tag=unread_tag(_AGENT_A),
+                kind="unread",
+                agent=_AGENT_A,
+                alias=_MAX_SAFE_ALIAS,
+                subject="Builder",
+                body=None,
+            )
+        )
+    )
+    assert accepted.alias == _MAX_SAFE_ALIAS
+    with pytest.raises(ValidationError):
+        _ = Notification.model_validate_json(
+            json.dumps(
+                _notification(
+                    tag=unread_tag(_AGENT_A),
+                    kind="unread",
+                    agent=_AGENT_A,
+                    alias=_MAX_SAFE_ALIAS + 1,
+                    subject="Builder",
+                    body=None,
+                )
+            )
+        )

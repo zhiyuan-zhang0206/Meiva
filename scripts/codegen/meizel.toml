@@ -1,10 +1,11 @@
-exports = ["build_android_release.py", "build_app_update_manifest.py", "dump_capability_reference.py", "dump_openapi.py", "gen_pyright_test_environments.py"]
+exports = ["android_notification_contract.py", "build_android_release.py", "build_app_update_manifest.py", "dump_capability_reference.py", "dump_openapi.py", "gen_pyright_test_environments.py"]
 
 [uses]
 "dump_openapi.py" = ["openapi_schema.py"]
-"tests" = ["build_android_release.py", "build_app_update_manifest.py", "dump_capability_reference.py"]
+"tests" = ["android_notification_contract.py", "build_android_release.py", "build_app_update_manifest.py", "dump_capability_reference.py"]
 
 [roots]
+"android_notification_contract.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands the optional output path to main" }
 "build_android_release.py" = { kinds = ["clock", "argv"], why = "CLI entrypoint stamps the release manifest with the current UTC build time when --built-at is omitted; the __main__ guard reads argv[1:] once and hands it to main" }
 "build_app_update_manifest.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "dump_capability_reference.py" = { kinds = ["argv"], why = "Codegen script entry: its __main__ block passes the optional output directory sys.argv[1] to main()" }

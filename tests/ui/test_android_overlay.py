@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -234,11 +235,61 @@ def test_click_plugin_persists_and_returns_the_notification_tap_payload() -> Non
     assert "getSharedPreferences" in plugin
     assert "commit()" in plugin
     assert "fun remember" in plugin
-    assert 'result.put("tag"' in plugin
-    assert 'result.put("agent"' in plugin
     assert "pendingClick: Boolean" not in plugin
     assert 'result.put("pending"' not in plugin
-    assert "NotificationId" in plugin
+
+
+def test_click_plugin_uses_the_generated_contract_and_bounds_the_map() -> None:
+    plugin = (_OVERLAY.parent / "java" / "MeivaClickPlugin.kt").read_text()
+    contract = (_OVERLAY.parent / "java" / "MeivaNotificationContract.kt").read_text()
+    for constant in (
+        "TAG_KEY",
+        "AGENT_KEY",
+        "encodePayload",
+        "decodePayload",
+        "MAX_STORED_PAYLOADS",
+    ):
+        assert f"MeivaNotificationContract.{constant}" in plugin
+    assert "fun resolve" in plugin
+    assert "fun forget" in plugin
+    assert "activeNotifications" in plugin
+    assert "allocateId" in plugin
+    assert "NotificationId" in contract
+
+
+def test_the_android_click_contract_is_generated_from_the_shared_fixture() -> None:
+    """The Kotlin payload keys, storage encoding and map bound come from the shared
+    notifications fixture, so renaming one side fails the freshness check instead of a device."""
+    import importlib.util
+
+    generator_path = _REPO_ROOT / "scripts" / "codegen" / "android_notification_contract.py"
+    spec = importlib.util.spec_from_file_location("android_notification_contract", generator_path)
+    assert spec and spec.loader
+    generator = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = generator
+    spec.loader.exec_module(generator)
+    fixture = generator.NotificationFixture.model_validate_json(
+        generator.FIXTURE_PATH.read_text(encoding="utf-8")
+    )
+    rendered = generator.render_contract(fixture)
+    checked_in = (_OVERLAY.parent / "java" / "MeivaNotificationContract.kt").read_text(
+        encoding="utf-8"
+    )
+    assert checked_in == rendered
+    click = fixture.android_click
+    assert f'const val TAG_KEY = "{click.pending_keys[0]}"' in rendered
+    assert f'const val AGENT_KEY = "{click.pending_keys[1]}"' in rendered
+    assert f"const val MAX_STORED_PAYLOADS = {click.max_stored_payloads}" in rendered
+    rust = (_REPO_ROOT / "ui" / "app" / "src-tauri" / "src" / "android.rs").read_text(
+        encoding="utf-8"
+    )
+    plugin = (_OVERLAY.parent / "java" / "MeivaClickPlugin.kt").read_text(encoding="utf-8")
+    for command in ("remember", "resolve", "forget"):
+        assert (
+            f'_{command.upper()}_COMMAND: &str = "{getattr(click, command + "_command")}"' in rust
+        )
+        assert f"fun {getattr(click, command + '_command')}(invoke: Invoke)" in plugin
+    assert f"fun {click.take_pending_command}(invoke: Invoke)" in plugin
 
 
 def test_apply_copies_the_keystore_sources_into_the_generated_package(tmp_path: Path) -> None:
@@ -274,6 +325,8 @@ def test_apply_copies_the_cookie_injection_plugin_into_the_generated_package(
 
     package = main / "java" / Path(*overlay.PACKAGE.split("."))
     assert (package / "MeivaCookiePlugin.kt").is_file()
+    assert (package / "MeivaClickPlugin.kt").is_file()
+    assert (package / "MeivaNotificationContract.kt").is_file()
 
 
 def test_apply_copies_the_proguard_rules_that_preserve_plugin_reflection(

@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
+import type { DocumentViewingSource } from "@/lib/layout/use-document-viewing";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
 import { useLiveReadState } from "./read-state";
@@ -14,10 +18,49 @@ const row: LiveChatAgent = {
   chat_view: { hidden: false, unread: true, seen_seq: "9", manual_unread_revision: "4" },
 };
 
+interface ViewingCase {
+  readonly name: string;
+  readonly visible: boolean;
+  readonly focused: boolean;
+  readonly viewing: boolean;
+}
+
+interface ViewingFixture {
+  readonly viewing: readonly ViewingCase[];
+}
+
+const viewingFixture = JSON.parse(
+  readFileSync(
+    resolve(process.cwd(), "../../base/api_contracts/tests/fixtures/notifications.json"),
+    "utf8",
+  ),
+) as ViewingFixture;
+
+function viewingSource(visible: boolean, focused: boolean) {
+  const listeners = new Set<() => void>();
+  const source: DocumentViewingSource = {
+    visibilityState: () => (visible ? "visible" : "hidden"),
+    hasFocus: () => focused,
+    subscribe(onChange) {
+      listeners.add(onChange);
+      return () => listeners.delete(onChange);
+    },
+  };
+  return {
+    source,
+    set(nextVisible: boolean, nextFocused: boolean) {
+      visible = nextVisible;
+      focused = nextFocused;
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
 it("writes visible replies at the tail and clears only the marker observed on entry", async () => {
   const write = vi.fn().mockResolvedValue(undefined);
+  const viewing = viewingSource(true, true);
   const { result, rerender } = renderHook(
-    ({ agent, latest }) => useLiveReadState(agent, latest, write),
+    ({ agent, latest }) => useLiveReadState(agent, latest, write, viewing.source),
     { initialProps: { agent: row, latest: "11" } },
   );
   expect(write).not.toHaveBeenCalled();
@@ -45,8 +88,9 @@ it("writes visible replies at the tail and clears only the marker observed on en
 
 it("preserves a marker set in the open conversation before its tail is visible", async () => {
   const write = vi.fn().mockResolvedValue(undefined);
+  const viewing = viewingSource(true, true);
   const { result, rerender } = renderHook(
-    (agent: LiveChatAgent) => useLiveReadState(agent, "11", write),
+    (agent: LiveChatAgent) => useLiveReadState(agent, "11", write, viewing.source),
     { initialProps: row },
   );
   rerender({
@@ -85,9 +129,10 @@ it("clears unread on external agents via unified chat_view and when switching co
     chat_view: { hidden: false, unread: true, seen_seq: "2", manual_unread_revision: null },
   };
   const write = vi.fn().mockResolvedValue(undefined);
+  const viewing = viewingSource(true, true);
   const { result, rerender } = renderHook(
     ({ agent, latest }: { agent: LiveChatAgent; latest: string | null }) =>
-      useLiveReadState(agent, latest, write),
+      useLiveReadState(agent, latest, write, viewing.source),
     { initialProps: { agent: externalA, latest: "15" } },
   );
   expect(write).not.toHaveBeenCalled();
@@ -104,4 +149,54 @@ it("clears unread on external agents via unified chat_view and when switching co
   expect(write).toHaveBeenLastCalledWith(externalB.agent, {
     action: "advance_chat_seen", up_to_seq: "3",
   });
+});
+
+it("advances seen state only for the shared viewing rule", async () => {
+  for (const testCase of viewingFixture.viewing) {
+    const write = vi.fn().mockResolvedValue(undefined);
+    const viewing = viewingSource(testCase.visible, testCase.focused);
+    const { result, unmount } = renderHook(
+      ({ agent, latest }) => useLiveReadState(agent, latest, write, viewing.source),
+      { initialProps: { agent: row, latest: "11" } },
+    );
+    act(() => result.current(true));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(write.mock.calls.length > 0, testCase.name).toBe(testCase.viewing);
+    unmount();
+  }
+});
+
+it("starts advancing when a visible window gains focus and stops when it loses it", async () => {
+  const write = vi.fn().mockResolvedValue(undefined);
+  const viewing = viewingSource(true, false);
+  const { result } = renderHook(
+    ({ agent, latest }) => useLiveReadState(agent, latest, write, viewing.source),
+    { initialProps: { agent: row, latest: "11" } },
+  );
+  act(() => result.current(true));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(write).not.toHaveBeenCalled();
+
+  act(() => viewing.set(true, true));
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+
+  act(() => viewing.set(true, false));
+  act(() => result.current(false));
+  act(() => result.current(true));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(write).toHaveBeenCalledTimes(2);
+
+  act(() => viewing.set(false, true));
+  act(() => result.current(false));
+  act(() => result.current(true));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(write).toHaveBeenCalledTimes(2);
 });

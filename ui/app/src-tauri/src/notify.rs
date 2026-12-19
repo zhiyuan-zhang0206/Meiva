@@ -2,10 +2,10 @@
 //!
 //! The server names each on-screen notification by a stable `tag` (`unread:<agent>`,
 //! `question:<agent>:<question id>`). Android keys a shown notification by an `i32`, so the tag
-//! is folded to one
-//! deterministically: the same tag always replaces or retracts the same notification, across
-//! webview reloads and app restarts. macOS keys by a string request identifier instead, derived
-//! from the same tag.
+//! is folded to a deterministic candidate id; the Android click plugin resolves that candidate
+//! against its stored tag map and probes to a free id on a collision, so the same tag always
+//! replaces or retracts the same notification across webview reloads and app restarts. macOS
+//! keys by a string request identifier instead, derived from the same tag.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TITLE_CHARS: usize = 1024;
 pub const MAX_BODY_CHARS: usize = 1024;
 pub const MAX_TAG_CHARS: usize = 128;
+/// Largest numeric Agent alias the browser wire contract can represent exactly.
+#[cfg(test)]
+pub const MAX_ALIAS: i64 = 9_007_199_254_740_991;
 
 /// What a notification tap hands back to the bridge: the tapped tag and the agent UUID stored
 /// with that notification when it was shown.
@@ -25,7 +28,7 @@ pub struct PendingClick {
 
 /// A notification tag is a non-empty string within the wire contract's bound.
 pub fn is_valid_tag(tag: &str) -> bool {
-    !tag.trim().is_empty() && tag.chars().count() <= MAX_TAG_CHARS
+    !tag.is_empty() && tag.chars().count() <= MAX_TAG_CHARS
 }
 
 /// Whether `value` is the canonical lowercase UUIDv7 text of an agent address.
@@ -59,9 +62,28 @@ pub fn pending_click(tag: &str, agent: &str) -> Option<PendingClick> {
     })
 }
 
-/// Keep a notification text within its contract length without breaking UTF-8.
-pub fn bound_text(value: &str, max_chars: usize) -> String {
-    value.chars().take(max_chars).collect()
+/// Validate the notification command's fields against the wire contract. Over-limit text is
+/// rejected at this boundary rather than truncated, so the native notification matches the host
+/// snapshot exactly.
+pub fn validate_notification(
+    mode: NotifyMode,
+    tag: &str,
+    title: &str,
+    body: &str,
+) -> Result<(), String> {
+    if !is_valid_tag(tag) {
+        return Err("notification tag must be 1-128 characters".to_string());
+    }
+    if mode != NotifyMode::Retract && title.is_empty() {
+        return Err("notification title must not be empty".to_string());
+    }
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return Err("notification title must be at most 1024 characters".to_string());
+    }
+    if body.chars().count() > MAX_BODY_CHARS {
+        return Err("notification body must be at most 1024 characters".to_string());
+    }
+    Ok(())
 }
 
 /// The three native operations for a notification snapshot entry.
@@ -193,6 +215,14 @@ mod tests {
     struct FixtureNotification {
         tag: String,
         agent: String,
+        alias: Option<i64>,
+        subject: String,
+        body: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct FixtureAndroidClick {
+        pending_keys: Vec<String>,
     }
 
     #[derive(Deserialize)]
@@ -214,6 +244,7 @@ mod tests {
         snapshots: Vec<FixtureSnapshotCase>,
         reconciliation: Vec<ReconciliationCase>,
         pending_clicks: Vec<PendingClickCase>,
+        android_click: FixtureAndroidClick,
     }
 
     fn fixture() -> Fixture {
@@ -419,12 +450,42 @@ mod tests {
             for notification in &case.snapshot.notifications {
                 assert!(is_valid_tag(&notification.tag));
                 assert!(is_valid_agent(&notification.agent));
+                assert!(notification.alias.is_none_or(|alias| alias <= MAX_ALIAS));
+                assert!(notification.subject.chars().count() <= MAX_TITLE_CHARS);
+                assert!(notification
+                    .body
+                    .as_deref()
+                    .is_none_or(|body| body.chars().count() <= MAX_BODY_CHARS));
                 assert_eq!(
                     tag_from_mac_identifier(&mac_identifier(&notification.tag)),
                     Some(notification.tag.as_str())
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_shared_fixture_android_click_keys_match_pending_click() {
+        let fixture = fixture();
+        assert_eq!(fixture.android_click.pending_keys, vec!["tag", "agent"]);
+        let value = serde_json::to_value(PendingClick {
+            tag: "unread:agent".to_string(),
+            agent: "0190a000-0000-7000-8000-000000000001".to_string(),
+        })
+        .unwrap();
+        let keys: std::collections::BTreeSet<&str> = value
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let expected: std::collections::BTreeSet<&str> = fixture
+            .android_click
+            .pending_keys
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, expected);
     }
 
     #[test]
@@ -448,13 +509,35 @@ mod tests {
         assert!(!is_valid_agent("0190a000-0000-7000-c000-000000000001"));
         assert!(!is_valid_tag(""));
         assert!(!is_valid_tag(&"t".repeat(MAX_TAG_CHARS + 1)));
+        assert!(is_valid_tag(" "));
+        assert!(is_valid_tag(&"🚀".repeat(MAX_TAG_CHARS)));
+        assert!(!is_valid_tag(&"🚀".repeat(MAX_TAG_CHARS + 1)));
     }
 
     #[test]
-    fn notification_text_is_bounded_by_code_point() {
-        let value = "é".repeat(MAX_TITLE_CHARS + 10);
-        let bounded = bound_text(&value, MAX_TITLE_CHARS);
-        assert_eq!(bounded.chars().count(), MAX_TITLE_CHARS);
-        assert_eq!(bound_text("short", MAX_BODY_CHARS), "short");
+    fn notification_text_limits_are_enforced_by_code_point() {
+        let max_title = "🚀".repeat(MAX_TITLE_CHARS);
+        let max_body = "é".repeat(MAX_BODY_CHARS);
+        assert!(
+            validate_notification(NotifyMode::Alert, "unread:7", &max_title, &max_body).is_ok()
+        );
+        assert!(validate_notification(
+            NotifyMode::Alert,
+            "unread:7",
+            &"🚀".repeat(MAX_TITLE_CHARS + 1),
+            ""
+        )
+        .is_err());
+        assert!(validate_notification(
+            NotifyMode::Alert,
+            "unread:7",
+            "Title",
+            &"é".repeat(MAX_BODY_CHARS + 1)
+        )
+        .is_err());
+        assert!(validate_notification(NotifyMode::Alert, "unread:7", "", "body").is_err());
+        assert!(validate_notification(NotifyMode::Retract, "unread:7", "", "").is_ok());
+        assert!(validate_notification(NotifyMode::Alert, " ", "Title", "body").is_ok());
+        assert!(validate_notification(NotifyMode::Alert, "", "Title", "body").is_err());
     }
 }

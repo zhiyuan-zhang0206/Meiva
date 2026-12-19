@@ -34,6 +34,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     ClientBinding,
     HostLocalNode,
     HostLocalWrites,
+    HostScopeCheck,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
     ExternalCaller,
@@ -63,8 +64,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnRecord,
+    HostTurnResult,
+)
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
 from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.browser_http.server import local_route_caller
@@ -143,17 +146,28 @@ class _World:
             self.labels.get,
             self.aliases.get,
             projection,
+            snapshot_ttl_s=0.0,
         )
 
 
-def _routes(world: _World, *, notifications: bool = True) -> LocalRoutes:
-    async def no_turn(_turn: object) -> object:
-        raise AssertionError("notification routes run no turn")
+class _NoDelivery:
+    def request_cancel(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> HostTurnRecord:
+        del agent, inbox_id, authorize
+        raise AssertionError("notification routes do not cancel turns")
 
-    executor = HostTurnExecutor(world.writes, no_turn, fixed_now)  # pyright: ignore[reportArgumentType]
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        del agent, inbox_id, authorize
+        raise AssertionError("notification routes do not read replies")
+
+
+def _routes(world: _World, *, notifications: bool = True) -> LocalRoutes:
     return LocalRoutes(
         world.writes,
-        executor,
+        _NoDelivery(),
         dict.fromkeys(world.active, Harness.MEIVA),
         _USER,
         projection=world.projection,

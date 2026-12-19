@@ -72,7 +72,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnRecord
 from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.browser_http.server import local_route_caller
 
@@ -175,6 +175,7 @@ class _Host:
             self.aliases.get,
             self.projection,
             remote_snapshots=self._read_remote,
+            snapshot_ttl_s=0.0,
         )
         self.worker: PeerWorker | None = None
         self.stop = asyncio.Event()
@@ -336,14 +337,24 @@ async def _two_hosts(
             await mini.close()
 
 
-def _entry_routes(host: _Host) -> LocalRoutes:
-    async def no_turn(_turn: object) -> object:
-        raise AssertionError("notification routes run no turn")
+class _NoDelivery:
+    def request_cancel(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> HostTurnRecord:
+        del agent, inbox_id, authorize
+        raise AssertionError("notification routes do not cancel turns")
 
-    executor = HostTurnExecutor(host.writes, no_turn, fixed_now)  # pyright: ignore[reportArgumentType]
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        del agent, inbox_id, authorize
+        raise AssertionError("notification routes do not read replies")
+
+
+def _entry_routes(host: _Host) -> LocalRoutes:
     return LocalRoutes(
         host.writes,
-        executor,
+        _NoDelivery(),
         dict.fromkeys(host.active, Harness.MEIVA),
         _USER,
         projection=host.projection,
@@ -425,7 +436,7 @@ def _answer_question(host: _Host, agent: UUID, question_id: int, key: str) -> No
     resolved = HostQuestions(host.writes, fixed_now).answer(
         agent,
         AnswerQuestions.model_validate(
-            {"expected_ids": [question_id], "results": [{"id": question_id, "skip": True}]}
+            {"expected_ids": [question_id], "results": [{"id": question_id}]}
         ),
         OperationKey(key),
         _USER,
@@ -793,6 +804,7 @@ async def test_concurrent_snapshot_readers_share_one_computation(tmp_path: Path)
     calls = 0
     entered = asyncio.Event()
     release = asyncio.Event()
+    clock = [100.0]
 
     async def remote() -> tuple[NotificationSnapshot, ...]:
         nonlocal calls
@@ -809,6 +821,8 @@ async def test_concurrent_snapshot_readers_share_one_computation(tmp_path: Path)
         lambda _agent: None,
         ProjectionReader(writes, now=fixed_now),
         remote_snapshots=remote,
+        monotonic=lambda: clock[0],
+        snapshot_ttl_s=1.0,
     )
     first = asyncio.create_task(notifications.snapshot())
     _ = await entered.wait()
@@ -821,5 +835,67 @@ async def test_concurrent_snapshot_readers_share_one_computation(tmp_path: Path)
         NotificationSnapshot(notifications=()),
     ]
     assert calls == 1
+    clock[0] += 2.0
     _ = await notifications.snapshot()
     assert calls == 2
+
+
+async def test_staggered_clients_and_peer_route_share_one_tick_computation(
+    tmp_path: Path,
+) -> None:
+    writes = _bare_writes(tmp_path, "air")
+    clock = [100.0]
+    local_calls = 0
+    remote_calls = 0
+
+    def local_agents() -> tuple[UUID, ...]:
+        nonlocal local_calls
+        local_calls += 1
+        return (AGENT,)
+
+    async def remote() -> tuple[NotificationSnapshot, ...]:
+        nonlocal remote_calls
+        remote_calls += 1
+        return ()
+
+    notifications = HostNotifications(
+        writes,
+        local_agents,
+        lambda _agent: True,
+        lambda _agent: "Builder",
+        lambda _agent: 7,
+        ProjectionReader(writes, now=fixed_now),
+        remote_snapshots=remote,
+        monotonic=lambda: clock[0],
+        snapshot_ttl_s=1.0,
+    )
+    first = await notifications.snapshot()
+    assert (local_calls, remote_calls) == (1, 1)
+    clock[0] += 0.5
+    second = await notifications.snapshot()
+    assert second == first
+    assert (local_calls, remote_calls) == (1, 1)
+    relay = UserRelay(
+        writes,
+        _unused_apply,
+        tuple,
+        None,
+        fixed_now,
+        _unused_activity,
+        _unused_children,
+        peer_nodes=frozenset({"air", "mini"}),
+        local_notifications=notifications.local_snapshot,
+    )
+    status, body, _ = await relay.receive_notifications(b'{"ingress":"mini"}')
+    assert status == 200
+    assert [
+        item.tag for item in PeerNotificationsReply.model_validate_json(body).notifications
+    ] == []
+    assert (local_calls, remote_calls) == (1, 1)
+    clock[0] += 0.4
+    third = await notifications.snapshot()
+    assert third == first
+    assert (local_calls, remote_calls) == (1, 1)
+    clock[0] += 0.2
+    _ = await notifications.snapshot()
+    assert (local_calls, remote_calls) == (2, 2)

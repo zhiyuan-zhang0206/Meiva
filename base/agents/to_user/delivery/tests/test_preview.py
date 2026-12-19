@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from base.agents.to_user.delivery.preview import PREVIEW_LIMIT, unread_preview
+from base.api_contracts.notification import MAX_NOTIFICATION_BODY_LENGTH
 
 
 def test_the_preview_drops_the_visibility_prefix_and_markdown_noise() -> None:
@@ -13,3 +14,11 @@ def test_the_preview_is_cut_at_the_limit_with_an_ellipsis() -> None:
     assert len(preview) == PREVIEW_LIMIT
     assert preview.endswith("…")
     assert unread_preview("short") == "short"
+
+
+def test_the_preview_counts_code_points_and_stays_in_the_notification_limit() -> None:
+    assert PREVIEW_LIMIT <= MAX_NOTIFICATION_BODY_LENGTH
+    preview = unread_preview("🚀" * 500)
+    assert len(preview) == PREVIEW_LIMIT
+    assert preview.endswith("…")
+    assert len(preview.encode("utf-16-le")) // 2 > PREVIEW_LIMIT

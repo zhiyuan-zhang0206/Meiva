@@ -18,6 +18,7 @@ class _HarnessResult(TypedDict):
     commands: list[str]
     fetchCalls: list[dict[str, object]]
     navigations: list[str]
+    historyUrls: list[str]
     localStorageAccesses: list[str]
     errors: list[str]
     pendingTimerDelays: list[int]
@@ -34,6 +35,7 @@ const nativeCalls = [];
 const errors = [];
 const fetchCalls = [];
 const navigations = [];
+const historyUrls = [];
 const localStorageAccesses = [];
 let scriptError = null;
 
@@ -52,9 +54,16 @@ const location = {
   get hostname() { return new URL(currentHref).hostname; },
 };
 const history = {
-  pushState(_state, _title, url) { currentHref = new URL(String(url), currentHref).href; },
-  replaceState(_state, _title, url) { currentHref = new URL(String(url), currentHref).href; },
+  pushState(_state, _title, url) {
+    currentHref = new URL(String(url), currentHref).href;
+    historyUrls.push(currentHref);
+  },
+  replaceState(_state, _title, url) {
+    currentHref = new URL(String(url), currentHref).href;
+    historyUrls.push(currentHref);
+  },
 };
+class HarnessEvent { constructor(type) { this.type = type; } }
 
 let visibilityState = scenario.visibility || "visible";
 let focused = scenario.focused !== false;
@@ -140,6 +149,7 @@ if (scenario.config) injectConfig(scenario.config);
 function fetchResponse(entry) {
   if (!entry) return Promise.reject(new Error("unexpected notification fetch"));
   if (entry.networkError) return Promise.reject(new Error("network down"));
+  if (entry.hang) return new Promise(() => {});
   const status = entry.status || 200;
   return Promise.resolve({
     ok: status >= 200 && status < 300,
@@ -167,6 +177,8 @@ const sandbox = {
   },
   setTimeout: fakeSetTimeout,
   clearTimeout: fakeClearTimeout,
+  Event: HarnessEvent,
+  AbortController: globalThis.AbortController,
   fetch(url, init) {
     fetchCalls.push({
       url: String(url),
@@ -174,6 +186,9 @@ const sandbox = {
       headers: init.headers,
       credentials: init.credentials,
       cache: init.cache,
+      mode: init.mode,
+      redirect: init.redirect,
+      hasSignal: init.signal !== undefined,
     });
     return fetchResponse(fetchQueue.shift());
   },
@@ -222,6 +237,17 @@ const settle = async () => {
     } else if (action.op === "config") {
       injectConfig(action.config);
       dispatch(windowListeners, "meiva-app-config", { type: "meiva-app-config" });
+    } else if (action.op === "pendingClick") {
+      pendingClicks.push(action.pending);
+    } else if (action.op === "fireTimer") {
+      const entries = Array.from(timers.entries());
+      const match = entries.find(([, timer]) => timer.ms === action.ms);
+      if (!match) {
+        errors.push("no timer with delay " + action.ms);
+        break;
+      }
+      timers.delete(match[0]);
+      match[1].fn();
     } else {
       throw new Error("unknown action " + action.op);
     }
@@ -234,6 +260,7 @@ const settle = async () => {
     commands: invocations.map((call) => call.command),
     fetchCalls,
     navigations,
+    historyUrls,
     localStorageAccesses,
     errors,
     pendingTimerDelays: Array.from(timers.values()).map((timer) => timer.ms),
@@ -342,7 +369,29 @@ def _run_reconciliation(fixture: dict[str, object], case: dict[str, object]) -> 
     )
 
 
-def test_polls_the_gateway_snapshot_with_the_browser_origin_header() -> None:
+def test_polls_the_same_origin_snapshot_with_the_browser_origin_header() -> None:
+    fixture = _fixture()
+    result = _run(
+        fetches=[{"body": _snapshots(fixture)["empty"]}],
+    )
+    assert result["scriptError"] is None
+    assert result["fetchCalls"] == [
+        {
+            "url": "/api/notifications",
+            "method": "GET",
+            "headers": {"X-Meiva-Browser-Origin": "https://console.example"},
+            "credentials": "same-origin",
+            "cache": "no-store",
+            "mode": "same-origin",
+            "redirect": "error",
+            "hasSignal": True,
+        }
+    ]
+    assert result["localStorageAccesses"] == []
+    assert result["pendingTimerDelays"] == [2000]
+
+
+def test_a_distinct_pinned_gateway_is_rejected_with_a_clear_error() -> None:
     fixture = _fixture()
     result = _run(
         config={
@@ -352,17 +401,11 @@ def test_polls_the_gateway_snapshot_with_the_browser_origin_header() -> None:
         fetches=[{"body": _snapshots(fixture)["empty"]}],
     )
     assert result["scriptError"] is None
-    assert result["fetchCalls"] == [
-        {
-            "url": "https://gateway.example:8281/api/notifications",
-            "method": "GET",
-            "headers": {"X-Meiva-Browser-Origin": "https://console.example"},
-            "credentials": "include",
-            "cache": "no-store",
-        }
-    ]
-    assert result["localStorageAccesses"] == []
-    assert result["pendingTimerDelays"] == [2000]
+    assert result["fetchCalls"] == []
+    assert result["pendingTimerDelays"] == []
+    assert len(result["errors"]) == 1
+    assert "pinned gateway" in result["errors"][0]
+    assert "not supported" in result["errors"][0]
 
 
 def test_reconciliation_follows_the_shared_fixture() -> None:
@@ -423,7 +466,8 @@ def test_pending_clicks_follow_the_shared_fixture() -> None:
             pending_clicks=[case["pending"]],
         )
         assert result["scriptError"] is None, case["name"]
-        assert result["navigations"] == [f"https://console.example{case['expected_path']}"], case[
+        assert result["navigations"] == [], case["name"]
+        assert result["historyUrls"] == [f"https://console.example{case['expected_path']}"], case[
             "name"
         ]
         assert result["commands"].count("app_take_pending_click") == 1, case["name"]
@@ -448,6 +492,65 @@ def test_malformed_pending_click_payloads_are_ignored() -> None:
         )
         assert result["scriptError"] is None
         assert result["navigations"] == []
+        assert result["historyUrls"] == []
+
+
+def test_viewing_rule_follows_the_shared_fixture() -> None:
+    fixture = _fixture()
+    cases = cast(list[dict[str, object]], fixture["viewing"])
+    assert cases
+    for case in cases:
+        result = _run(
+            fetches=[{"body": _snapshots(fixture)["unread_with_alias"]}],
+            page_url="https://console.example/?agent_id=7",
+            visibility="visible" if case["visible"] else "hidden",
+            focused=bool(case["focused"]),
+        )
+        assert result["scriptError"] is None, case["name"]
+        calls = result["nativeCalls"]
+        if case["viewing"]:
+            assert calls == [], case["name"]
+        else:
+            assert [call["mode"] for call in calls] == ["alert"], case["name"]
+
+
+def test_a_tap_navigates_in_app_without_realerting_presented_notifications() -> None:
+    fixture = _fixture()
+    snapshot = _snapshots(fixture)["two_agents"]
+    agent = _UUID_A
+    question_tag = f"question:{agent}:31"
+    result = _run(
+        fetches=[{"body": snapshot}, {"body": snapshot}],
+        actions=[
+            {
+                "op": "pendingClick",
+                "pending": {"tag": question_tag, "agent": agent},
+            },
+            {"op": "poll"},
+        ],
+    )
+    assert result["scriptError"] is None
+    assert result["navigations"] == []
+    assert result["historyUrls"] == [f"https://console.example/?agent_id={agent}"]
+    assert result["commands"].count("app_take_pending_click") == 2
+    assert [call["mode"] for call in result["nativeCalls"]] == ["alert", "alert"]
+    assert [call["tag"] for call in result["nativeCalls"]] == [
+        question_tag,
+        "unread:0190a000-0000-7000-8000-000000000002",
+    ]
+    assert result["localStorageAccesses"] == []
+
+
+def test_a_hung_poll_times_out_and_schedules_the_next_tick() -> None:
+    fixture = _fixture()
+    result = _run(
+        fetches=[{"hang": True}, {"body": _snapshots(fixture)["empty"]}],
+        actions=[{"op": "fireTimer", "ms": 5000}, {"op": "poll"}],
+    )
+    assert result["scriptError"] is None
+    assert len(result["fetchCalls"]) == 2
+    assert result["pendingTimerDelays"] == [2000]
+    assert any("timed out" in error for error in result["errors"])
 
 
 def test_waits_for_updated_config_and_never_uses_removed_settings_or_storage() -> None:

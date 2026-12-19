@@ -1,7 +1,6 @@
 exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.py", "context_breakdown.py", "live_cursor.py", "live_timeline.py", "runtime_locators.py", "timeline.py", "timeline_item.py", "transcript_timeline"]
 
 [uses]
-"checkpoint_serializer.py" = ["checkpoint_serde.py"]
 "live_timeline.py" = ["live_cursor.py", "timeline_item.py"]
 "tests" = ["checkpoint_serde.py", "checkpoint_serializer.py", "live_cursor.py", "runtime_locators.py", "timeline.py", "timeline_item.py"]
 "timeline.py" = ["meiva_harness_source.py", "timeline_item.py"]

@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AgentUuid, LiveChatViewChange } from "@/lib/contracts/types";
-import { useDocumentVisible } from "@/lib/layout/use-document-visible";
+import {
+  type DocumentViewingSource,
+  useDocumentViewing,
+} from "@/lib/layout/use-document-viewing";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
 export function useLiveReadState(
   row: LiveChatAgent | undefined,
   observedPublication: string | null,
   update: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>,
+  viewingSource?: DocumentViewingSource,
 ) {
-  const visible = useDocumentVisible();
+  const viewing = useDocumentViewing(viewingSource);
   const scope = row && `${row.agent}:${row.node}`;
   const [reading, setReading] = useState<string>();
   const attempt = useRef<{
@@ -27,7 +31,7 @@ export function useLiveReadState(
     if (!row || !scope || !row.chat_view) return;
     const revision = row.chat_view.manual_unread_revision;
     const active = attempt.current ??= { scope, entryRevision: revision, entered: false, cursor: "0" };
-    if (!visible || reading !== scope) return;
+    if (!viewing || reading !== scope) return;
     if (!active.entered && row.capabilities.clear_chat_unread && revision !== null &&
         active.entryRevision === revision) {
       void update(row.agent, { action: "clear_chat_unread", observed_revision: revision }).catch(() => {
@@ -43,7 +47,7 @@ export function useLiveReadState(
         if (active.cursor === observedPublication) active.cursor = "0";
       });
     }
-  }, [observedPublication, reading, row, scope, update, visible]);
+  }, [observedPublication, reading, row, scope, update, viewing]);
 
   return onReadingTail;
 }
