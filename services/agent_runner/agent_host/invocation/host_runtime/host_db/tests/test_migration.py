@@ -23,7 +23,6 @@ EXPECTED_HOST_TABLES = frozenset(
         "schedules",
         "schedule_runs",
         "operator_attention_spans",
-        "operator_settings",
     }
 )
 

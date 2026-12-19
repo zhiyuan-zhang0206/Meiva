@@ -1,7 +1,6 @@
 from .attention import (
     HostAttentionService,
     read_attention_focus_events,
-    read_attention_quiet_hours,
     read_user_send_rows,
     record_attention_focus,
     summarize_host_attention,
@@ -85,7 +84,6 @@ __all__ = [
     "parse_utc_iso",
     "read_all_peer_cursors",
     "read_attention_focus_events",
-    "read_attention_quiet_hours",
     "read_cluster_agent_summaries",
     "read_cluster_usage_summary",
     "read_outbox_since",

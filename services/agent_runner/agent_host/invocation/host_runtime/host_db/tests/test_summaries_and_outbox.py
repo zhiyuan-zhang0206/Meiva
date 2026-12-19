@@ -126,27 +126,38 @@ def test_outbox_compaction_preserves_monotonic_seq(tmp_path: Path) -> None:
     with host_db_connection(host_db) as conn:
         seq1 = append_sync_event(
             conn,
-            kind="operator_setting",
-            entity_key="theme",
-            payload={"key": "theme", "value_json": '"light"', "updated_at": "2026-12-15T01:00:00Z"},
+            kind="attention_span",
+            entity_key="span-1",
+            payload={
+                "span_id": "span-1",
+                "client_id": "tab-1",
+                "started_at": "2026-12-15T01:00:00Z",
+                "ended_at": "2026-12-15T01:01:00Z",
+            },
             updated_at="2026-12-15T01:00:00Z",
         )
         seq2 = append_sync_event(
             conn,
-            kind="operator_setting",
-            entity_key="theme",
-            payload={"key": "theme", "value_json": '"dark"', "updated_at": "2026-12-15T01:01:00Z"},
+            kind="attention_span",
+            entity_key="span-1",
+            payload={
+                "span_id": "span-1",
+                "client_id": "tab-1",
+                "started_at": "2026-12-15T01:00:00Z",
+                "ended_at": "2026-12-15T01:02:00Z",
+            },
             updated_at="2026-12-15T01:01:00Z",
         )
         removed = compact_outbox(conn)
         seq3 = append_sync_event(
             conn,
-            kind="operator_setting",
-            entity_key="theme",
+            kind="attention_span",
+            entity_key="span-1",
             payload={
-                "key": "theme",
-                "value_json": '"system"',
-                "updated_at": "2026-12-15T01:02:00Z",
+                "span_id": "span-1",
+                "client_id": "tab-1",
+                "started_at": "2026-12-15T01:00:00Z",
+                "ended_at": "2026-12-15T01:03:00Z",
             },
             updated_at="2026-12-15T01:02:00Z",
             compact_entity=True,
@@ -189,18 +200,8 @@ def test_apply_peer_sync_batch_conflict_resolution_semantics(tmp_path: Path) -> 
                     ),
                     updated_at="2026-12-15T01:05:00Z",
                 ),
-                OutboxEvent(
-                    seq=3,
-                    kind="operator_setting",
-                    entity_key="quiet_hours",
-                    payload_json=(
-                        '{"key":"quiet_hours","value_json":"{\\"start\\":23,\\"end\\":8}",'
-                        '"updated_at":"2026-12-15T01:20:00Z"}'
-                    ),
-                    updated_at="2026-12-15T01:20:00Z",
-                ),
             ),
-            latest_seq=3,
+            latest_seq=2,
             observed_at="2026-12-15T01:20:01Z",
         )
         _ = apply_peer_sync_batch(
@@ -240,18 +241,8 @@ def test_apply_peer_sync_batch_conflict_resolution_semantics(tmp_path: Path) -> 
                     ),
                     updated_at="2026-12-15T01:12:00Z",
                 ),
-                OutboxEvent(
-                    seq=4,
-                    kind="operator_setting",
-                    entity_key="quiet_hours",
-                    payload_json=(
-                        '{"key":"quiet_hours","value_json":"{\\"start\\":22,\\"end\\":7}",'
-                        '"updated_at":"2026-12-15T01:10:00Z"}'
-                    ),
-                    updated_at="2026-12-15T01:10:00Z",
-                ),
             ),
-            latest_seq=4,
+            latest_seq=3,
             observed_at="2026-12-15T01:20:02Z",
         )
 
@@ -266,10 +257,3 @@ def test_apply_peer_sync_batch_conflict_resolution_semantics(tmp_path: Path) -> 
             "SELECT span_id, source_host FROM operator_attention_spans ORDER BY span_id"
         ).fetchall()
         assert spans == [("span-1", "host-a"), ("span-2", "host-b")]
-
-        setting = object_of(
-            conn.execute(
-                "SELECT value_json, updated_at FROM operator_settings WHERE key='quiet_hours'"
-            ).fetchone
-        )
-        assert setting == ('{"start":23,"end":8}', "2026-12-15T01:20:00Z")

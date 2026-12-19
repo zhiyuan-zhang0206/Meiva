@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
-from typing import TypeGuard
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from base.agents.inbox.attention.host_store import (
@@ -26,29 +24,11 @@ from base.agents.inbox.attention.model import (
 from base.api_contracts.status import HostAttentionSummary
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.db.sqlite.write import WriteConnectionRejectedError, read_transaction, write_transaction
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of, object_sequence
 from base.log import logger
 
 from .migrate import host_db_connection
 from .outbox import append_sync_event
 from .usage_balances import format_utc_us
-
-
-def _is_row_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
-    return isinstance(value, tuple)
-
-
-def _row_tuple(row: object) -> tuple[object, ...]:
-    if not _is_row_tuple(row):
-        raise TypeError("expected SQLite row tuple")
-    return row
-
-
-def _cell_str(value: object) -> str:
-    if not isinstance(value, str):
-        raise TypeError(f"expected string SQLite cell, got {type(value).__name__}")
-    return value
 
 
 def record_attention_focus(
@@ -111,47 +91,6 @@ def _coerce_timezone(raw: object) -> str | tzinfo | None:
     return _valid_timezone(raw)
 
 
-def read_attention_quiet_hours(
-    conn: sqlite3.Connection,
-    *,
-    default_timezone: str | tzinfo | None = None,
-) -> QuietHours:
-    """Read optional timezone and quiet_hours from replicated operator_settings."""
-    rows = object_sequence(
-        conn.execute(
-            "SELECT key, value_json FROM operator_settings WHERE key IN ('timezone', 'quiet_hours')"
-        ).fetchall()
-    )
-    settings: dict[str, object] = {}
-    for raw in rows:
-        row = _row_tuple(raw)
-        key = _cell_str(row[0])
-        try:
-            settings[key] = object_of(json.loads, _cell_str(row[1]))
-        except ValueError:
-            continue
-    tz: str | tzinfo | None = _valid_timezone(settings.get("timezone"))
-    start_hour, end_hour = 0, 6
-    quiet_cfg = settings.get("quiet_hours")
-    if is_object_dict(quiet_cfg):
-        raw_start = quiet_cfg.get("start")
-        raw_end = quiet_cfg.get("end")
-        if (
-            not isinstance(raw_start, bool)
-            and isinstance(raw_start, int)
-            and 0 <= raw_start <= 23
-            and not isinstance(raw_end, bool)
-            and isinstance(raw_end, int)
-            and 0 <= raw_end <= 23
-        ):
-            start_hour, end_hour = raw_start, raw_end
-        if tz is None:
-            tz = _valid_timezone(quiet_cfg.get("timezone"))
-    if tz is None and default_timezone is not None:
-        tz = _coerce_timezone(default_timezone)
-    return QuietHours(start_hour, end_hour, tz)
-
-
 def summarize_host_attention(
     conn: sqlite3.Connection,
     *,
@@ -160,9 +99,9 @@ def summarize_host_attention(
     until: datetime,
     default_timezone: str | tzinfo | None = None,
 ) -> HostAttentionSummary:
-    """Summarize operator attention from replicated spans, user sends, and quiet hours."""
+    """Summarize operator attention from replicated spans, user sends, and default quiet hours."""
     events = read_attention_focus_events(conn, since=since, until=until)
-    quiet = read_attention_quiet_hours(conn, default_timezone=default_timezone)
+    quiet = QuietHours(0, 6, _coerce_timezone(default_timezone))
     spans = segments(events, until=until)
     summary = summarize(spans, sends, since=since, until=until, quiet=quiet)
     return HostAttentionSummary(

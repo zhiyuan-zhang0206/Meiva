@@ -7,7 +7,6 @@ from base.api_contracts.status import SubscriptionBalance, SubscriptionWindow
 from base.host.private_storage import write_private_bytes
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.attention import (
     read_attention_focus_events,
-    read_attention_quiet_hours,
     record_attention_focus,
     summarize_host_attention,
 )
@@ -252,7 +251,7 @@ def test_usage_defaults_subscription_cost_to_zero(tmp_path: Path) -> None:
         assert summary.subscription_cost_usd == 0.0
 
 
-def test_attention_spans_record_sync_and_read_quiet_hours(tmp_path: Path) -> None:
+def test_attention_spans_record_sync_and_use_default_quiet_hours(tmp_path: Path) -> None:
     db_mini = ensure_host_db(tmp_path / "mini" / "state")
     db_air = ensure_host_db(tmp_path / "air" / "state")
     t0 = datetime(2026, 12, 16, 1, 0, tzinfo=UTC)
@@ -273,21 +272,9 @@ def test_attention_spans_record_sync_and_read_quiet_hours(tmp_path: Path) -> Non
             at=t0 + timedelta(minutes=2),
             span_id="span-2",
         )
-        _ = conn_mini.execute(
-            "INSERT INTO operator_settings (key, value_json, updated_at) "
-            "VALUES ('timezone', '\"Asia/Shanghai\"', ?), ('quiet_hours', '{\"start\":23,\"end\":8}', ?)",
-            (format_utc_us(t0), format_utc_us(t0)),
-        )
         events, head = read_outbox_since(conn_mini, since_seq=0)
         assert [e.kind for e in events] == ["attention_span", "attention_span"]
     with host_db_connection(db_air) as conn_air:
-        assert read_attention_quiet_hours(conn_air).timezone is None
-        assert (
-            read_attention_quiet_hours(conn_air, default_timezone="America/Los_Angeles").timezone
-            == "America/Los_Angeles"
-        )
-        fixed_tz = timezone(timedelta(hours=8))
-        assert read_attention_quiet_hours(conn_air, default_timezone=fixed_tz).timezone == fixed_tz
         _ = apply_peer_sync_batch(
             conn_air,
             peer_host="main-mini",
@@ -302,6 +289,13 @@ def test_attention_spans_record_sync_and_read_quiet_hours(tmp_path: Path) -> Non
             ("tab-1", 101),
             ("tab-1", 102),
         ]
+        no_zone_summary = summarize_host_attention(
+            conn_air,
+            sends=(),
+            since=t0 - timedelta(minutes=5),
+            until=t0 + timedelta(minutes=10),
+        )
+        assert no_zone_summary.quiet_seconds is None
         summary = summarize_host_attention(
             conn_air,
             sends=(),
@@ -318,6 +312,12 @@ def test_attention_spans_record_sync_and_read_quiet_hours(tmp_path: Path) -> Non
             default_timezone="Asia/Shanghai",
         )
         assert shanghai_summary.quiet_seconds == 0.0
-    with host_db_connection(db_mini, read_only=True) as conn_mini:
-        quiet = read_attention_quiet_hours(conn_mini, default_timezone="America/Los_Angeles")
-        assert (quiet.start_hour, quiet.end_hour, quiet.timezone) == (23, 8, "Asia/Shanghai")
+        fixed_tz = timezone(timedelta(hours=8))
+        fixed_zone_summary = summarize_host_attention(
+            conn_air,
+            sends=(),
+            since=t0 - timedelta(minutes=5),
+            until=t0 + timedelta(minutes=10),
+            default_timezone=fixed_tz,
+        )
+        assert fixed_zone_summary.quiet_seconds == 0.0

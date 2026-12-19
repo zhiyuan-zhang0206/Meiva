@@ -117,23 +117,6 @@ def _seed_host_a(db_a: Path) -> None:
             },
             updated_at="2026-12-15T01:15:00Z",
         )
-        _ = conn_a.execute(
-            """
-            INSERT INTO operator_settings (key, value_json, updated_at)
-            VALUES ('sidebar_mode', '"compact"', '2026-12-15T01:18:00Z')
-            """
-        )
-        _ = append_sync_event(
-            conn_a,
-            kind="operator_setting",
-            entity_key="sidebar_mode",
-            payload={
-                "key": "sidebar_mode",
-                "value_json": '"compact"',
-                "updated_at": "2026-12-15T01:18:00Z",
-            },
-            updated_at="2026-12-15T01:18:00Z",
-        )
 
 
 def _seed_host_b(db_b: Path) -> None:
@@ -223,23 +206,6 @@ def _seed_host_b(db_b: Path) -> None:
             },
             updated_at="2026-12-15T01:21:00Z",
         )
-        _ = conn_b.execute(
-            """
-            INSERT INTO operator_settings (key, value_json, updated_at)
-            VALUES ('sidebar_mode', '"expanded"', '2026-12-15T01:23:00Z')
-            """
-        )
-        _ = append_sync_event(
-            conn_b,
-            kind="operator_setting",
-            entity_key="sidebar_mode",
-            payload={
-                "key": "sidebar_mode",
-                "value_json": '"expanded"',
-                "updated_at": "2026-12-15T01:23:00Z",
-            },
-            updated_at="2026-12-15T01:23:00Z",
-        )
 
 
 def _assert_converged(db_a: Path, db_b: Path) -> None:
@@ -249,8 +215,8 @@ def _assert_converged(db_a: Path, db_b: Path) -> None:
     ):
         cursor_a = read_peer_cursor(conn_a, "host-b")
         cursor_b = read_peer_cursor(conn_b, "host-a")
-        assert cursor_a.reachable is True and cursor_a.last_seq == 5
-        assert cursor_b.reachable is True and cursor_b.last_seq == 5
+        assert cursor_a.reachable is True and cursor_a.last_seq == 4
+        assert cursor_b.reachable is True and cursor_b.last_seq == 4
 
         assert [s.agent_id for s in read_cluster_agent_summaries(conn_a)] == [20, 10]
         assert [s.agent_id for s in read_cluster_agent_summaries(conn_b)] == [20, 10]
@@ -274,14 +240,6 @@ def _assert_converged(db_a: Path, db_b: Path) -> None:
             "SELECT span_id FROM operator_attention_spans ORDER BY span_id"
         ).fetchall()
         assert spans_a == spans_b == [("span-a1",), ("span-b1",)]
-
-        settings_a = conn_a.execute(
-            "SELECT key, value_json, updated_at FROM operator_settings"
-        ).fetchall()
-        settings_b = conn_b.execute(
-            "SELECT key, value_json, updated_at FROM operator_settings"
-        ).fetchall()
-        assert settings_a == settings_b == [("sidebar_mode", '"expanded"', "2026-12-15T01:23:00Z")]
 
 
 def test_post_peer_bytes_optional_bearer_and_peer_host_headers() -> None:
@@ -379,8 +337,8 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
         res_a = await client_a.sync_all_once()
         res_b = await client_b.sync_all_once()
 
-        assert res_a == {"host-b": 5} and res_b == {"host-a": 5}
-        assert changes_a == [("host-b", 5)] and changes_b == [("host-a", 5)]
+        assert res_a == {"host-b": 4} and res_b == {"host-a": 4}
+        assert changes_a == [("host-b", 4)] and changes_b == [("host-a", 4)]
         assert (f"Bearer {sample_token}", "host-a") in received_auth
         assert (f"Bearer {sample_token}", "host-b") in received_auth
 
