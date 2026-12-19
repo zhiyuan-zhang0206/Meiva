@@ -312,7 +312,7 @@ describe("agent_chat canvas prose and streaming indicators", () => {
     );
     expect(screen.getByTestId("agent-message-prose")).toBeTruthy();
     expect(screen.queryByTestId("card-toggle")).toBeNull();
-    expect(screen.queryByText(/timeline\.agentChat/)).toBeNull();
+    expect(screen.queryByText(/timeline\.|markers\./)).toBeNull();
     expect(screen.queryByText(/\{suffix\}/)).toBeNull();
   });
   it("agent_chat partial=true → renders no streaming dot and no '(streaming…)' label", () => {

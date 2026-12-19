@@ -8,6 +8,7 @@ import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { cn } from "@/lib/format/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { COLUMN_TITLE_BAR_CLASS, FLEX, ICON_SIZE_CLASS, MIN_W_0 } from "@/lib/layout/layout";
+import { FILES_SHARED_CONTEXT, HIDE_SHARED_CONTEXT } from "@/lib/shared-copy";
 
 export function fileName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
@@ -37,7 +38,7 @@ export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
 export function ContextTabs({ children }: { children: ReactNode }) {
   return (
     <ScrollArea className={MIN_W_0} showVerticalScrollbar={false} showHorizontalScrollbar>
-      <div role="tablist" aria-label="Shared context" className={cn("w-max items-center gap-0.5", FLEX)}>
+      <div role="tablist" aria-label={FILES_SHARED_CONTEXT} className={cn("w-max items-center gap-0.5", FLEX)}>
         {children}
       </div>
     </ScrollArea>
@@ -103,7 +104,7 @@ export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse
           </SidebarIconButton>
         ) : null}
         {mobile ? null : (
-          <SidebarIconButton testid="context-panel-collapse" label="Hide shared context" onClick={onCollapse}>
+          <SidebarIconButton testid="context-panel-collapse" label={HIDE_SHARED_CONTEXT} onClick={onCollapse}>
             <PanelRight aria-hidden className={ICON_SIZE_CLASS} />
           </SidebarIconButton>
         )}

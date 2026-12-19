@@ -19,6 +19,7 @@ import type { LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveContinuationView } from "@/lib/transport/transport-context";
+import { FILES_SHARED_CONTEXT } from "@/lib/shared-copy";
 
 // meiva:note
 // The right panel is a file viewer (user rulings 2026-11-20 / 2026-11-21): one bar of tabs and
@@ -77,7 +78,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
         onMaximize={() => useWorkspaceFileStore.getState().setMaximized(!maximized)}
         tabs={(
           <ContextTabs>
-            <ContextTab selected={!showFiles && !currentFile} onSelect={showDocument}>Shared context</ContextTab>
+            <ContextTab selected={!showFiles && !currentFile} onSelect={showDocument}>{FILES_SHARED_CONTEXT}</ContextTab>
             {workspace && <ContextTab selected={showFiles} onSelect={() => {
               setBrowsing(true);
               openWorkspace?.(undefined);

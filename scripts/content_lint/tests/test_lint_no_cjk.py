@@ -65,7 +65,7 @@ def test_clean_or_binary_file_passes(
         "docs/decisions/history.md",
     ],
 )
-def test_non_locale_content_is_scanned(repo: Path, rel: str) -> None:
+def test_content_is_scanned(repo: Path, rel: str) -> None:
     _write(repo, rel, "\u4e2d\n")
     assert gate.main([rel], repo_root=repo) == 1
 

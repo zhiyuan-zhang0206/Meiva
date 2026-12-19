@@ -97,7 +97,7 @@ const NODE_SERVICE_LABELS = {
 } as const;
 
 function NodeStatusText({ observation }: { observation: NodeStatusObservation }) {
-    const tone = observation.state === "responding" ? "ok" : "muted";
+  const tone = observation.state === "responding" ? "ok" : "muted";
   return (
     <div className="space-y-0.5">
       <span className={`inline-flex items-center gap-1.5 ${TONE_TEXT[tone]}`}>
