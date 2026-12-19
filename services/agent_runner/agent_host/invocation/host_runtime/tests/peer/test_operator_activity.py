@@ -149,9 +149,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         await asyncio.wait_for(_assert_no_active_workers(relay), timeout=1)
     alias = await birth.create_child(
         parent.agent,
-        SpawnAgent(
-            prompt="Run checks", label="Checks", operation_key="worker", model="child-model"
-        ),
+        SpawnAgent(prompt="Run checks", label="Checks", model="child-model"),
         nullcontext,
     )
     running, finish = asyncio.Event(), asyncio.Event()
@@ -199,7 +197,6 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         SpawnAgent(
             prompt="Review changes",
             label="Review",
-            operation_key="second-worker",
             model="child-model",
         ),
         nullcontext,
@@ -489,7 +486,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     assert birth.permits_spawn(child.agent, SpawnAgent(model="gemini-4-hydrogen"))
 
 
-async def test_birth_supports_grandchild_external_caller_and_idempotent_operation_key(
+async def test_birth_supports_grandchild_and_external_caller(
     tmp_path: Path,
 ) -> None:
     request, parent, original, now = _managed_worker_fixture(tmp_path)
@@ -506,6 +503,7 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
             _SECOND_WORKER,
             UUID("0190a000-0000-7000-8000-000000000005"),
             UUID("0190a000-0000-7000-8000-000000000006"),
+            UUID("0190a000-0000-7000-8000-000000000007"),
         )
     )
     registered: list[AgentConfig] = []
@@ -524,26 +522,25 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
     )
     _ = await birth.create_child(
         parent.agent,
-        SpawnAgent(model="claude-sonnet-4-6", operation_key="child-1"),
+        SpawnAgent(model="claude-sonnet-4-6"),
         nullcontext,
     )
     first_entry = registered[0]
     _ = await birth.create_child(
         first_entry.agent,
-        SpawnAgent(model="gemini-4-hydrogen", operation_key="grandchild-1"),
+        SpawnAgent(model="gemini-4-hydrogen"),
         nullcontext,
     )
-    external_spawn = SpawnAgent(
-        harness=Harness.CODEX, model="gpt-6.3-astra", operation_key="ext-spawn-1"
-    )
+    external_spawn = SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra")
     external_one = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_A)
     external_dup = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_A)
     external_other = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_B)
-    assert external_dup == external_one
-    assert external_other[1] != external_one[1]
+    assert external_dup != external_one
+    assert external_other[1] not in {external_one[1], external_dup[1]}
     assert [entry.harness for entry in registered] == [
         Harness.CLAUDE_CODE,
         Harness.ANTIGRAVITY,
+        Harness.CODEX,
         Harness.CODEX,
         Harness.CODEX,
     ]
@@ -551,6 +548,7 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
         first_entry.agent,
         registered[1].agent,
         external_one[1],
+        external_dup[1],
         external_other[1],
     ]
     spawned_by = [
@@ -558,13 +556,14 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
         for entry in registered[2:]
         if (facts := entry.managed_birth) is not None
     ]
-    assert spawned_by == [(None, _EXTERNAL_A), (None, _EXTERNAL_B)]
+    assert spawned_by == [(None, _EXTERNAL_A), (None, _EXTERNAL_A), (None, _EXTERNAL_B)]
     workers = [
         managed_worker(facts, entry.model)
         for entry in registered[2:]
         if (facts := entry.managed_birth) is not None
     ]
     assert [None if worker is None else worker.parent for worker in workers] == [
+        _EXTERNAL_A,
         _EXTERNAL_A,
         _EXTERNAL_B,
     ]
@@ -722,7 +721,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
     )
     child_alias = await birth.create_child(
         parent.agent,
-        SpawnAgent(prompt="Run checks", label="Checks", operation_key="worker", model="m"),
+        SpawnAgent(prompt="Run checks", label="Checks", model="m"),
         nullcontext,
     )
     started_epoch = now.timestamp()

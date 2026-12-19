@@ -516,8 +516,8 @@ def capability_host(
         routing=CapabilityRouting(agents.resolve, ALIASES.get),
         memory=MemoryAccess(None) if memory is None else memory,
         births={
-            CHILD: ManagedBirthFacts(receipt="a" * 64, parent=ROOT, alias=406, label="lead"),
-            GRANDCHILD: ManagedBirthFacts(receipt="b" * 64, parent=CHILD, alias=407),
+            CHILD: ManagedBirthFacts(parent=ROOT, alias=406, label="lead"),
+            GRANDCHILD: ManagedBirthFacts(parent=CHILD, alias=407),
         },
         provider_roster={ROOT: Harness.MEIVA, CHILD: Harness.CLAUDE_CODE},
         directory_labels=DirectoryLabels(dict.fromkeys, dict),

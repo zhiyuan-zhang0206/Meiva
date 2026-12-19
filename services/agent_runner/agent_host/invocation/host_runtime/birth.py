@@ -12,13 +12,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
+from typing import Literal
 from uuid import UUID
 
 from base.agents.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
     OperationKey,
-    OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
@@ -28,11 +28,7 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberStore
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.trust import (
-    PeerContractError,
-    body_digest,
-    canonical_json,
-)
+from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.atomic_io import fsync_parent
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -57,13 +53,7 @@ from .provider_settings import (
     resolve_target_machine,
     select_birth_profile,
 )
-from .registry.host_registry import (
-    BirthIntent,
-    BirthReservation,
-    BirthWorkspace,
-    HostRegistry,
-    managed_birth_scope,
-)
+from .registry.host_registry import HostRegistry
 from .registry_store import read_stored_registry
 
 _log = logging.getLogger(__name__)
@@ -79,12 +69,16 @@ class BirthRequest:
     home: Path
     config: Path
     workspace_root: Path
-    operation_key: OperationKey
     model: str | None
-    managed: ManagedBirthFacts | None = None
-    prompt: str | None = None
-    profile: ChatBirthConfig | None = None
-    reasoning_effort: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedBirth:
+    agent: UUID
+    alias: int | None
+    workspace: Path
+    entry: AgentConfig
+    kind: Literal["configured", "managed"]
 
 
 def configure_birth(
@@ -104,152 +98,116 @@ def configure_birth(
             _ = read_bootstrap_config(request.config, home=locked)
             registry.seed(source_sha256=hashlib.sha256(raw).hexdigest())
         config = read_config(request.config, home=locked)
-        agent = _configure_birth(
-            request,
-            config,
-            request.config.resolve(strict=True),
-            allocate_agent,
-            registry,
+        workspace_root = require_external_directory(request.workspace_root, home=locked)
+        agent = parse_agent_uuid(allocate_agent())
+        prepared = _prepare_configured_birth(
+            agent=agent,
+            workspace_root=workspace_root,
+            model=request.model,
+            node=config.node,
         )
+        try:
+            # A provider fork or seed for a later fork PR runs here, before commit.
+            registry.register(prepared.entry, prepared.kind)
+        except BaseException:
+            _discard_birth_workspace(prepared.workspace)
+            raise
     finally:
         lock.close()
     return BirthReceipt(
-        workspace=agent.workspace,
-        route=RouteConfig(agent=agent.agent, host_node=agent.host_node),
+        workspace=prepared.workspace,
+        route=RouteConfig(agent=prepared.agent, host_node=config.node),
     )
 
 
-def _configure_birth(
-    request: BirthRequest,
-    config: HostConfig,
-    scope: Path,
-    allocate_agent: Callable[[], UUID],
-    registry: HostRegistry,
+def _prepare_configured_birth(
+    *,
+    agent: UUID,
+    workspace_root: Path,
+    model: str | None,
+    node: str,
+) -> PreparedBirth:
+    workspace = _create_workspace(workspace_root, agent, managed=False)
+    try:
+        entry = AgentConfig(
+            agent=agent,
+            workspace=workspace,
+            activate=True,
+            model=model,
+            host_node=node,
+        )
+    except BaseException:
+        _discard_birth_workspace(workspace)
+        raise
+    return PreparedBirth(agent, None, workspace, entry, "configured")
+
+
+def _managed_entry(
+    *,
+    agent: UUID,
+    workspace: Path,
+    profile: ChatBirthConfig,
+    model: str | None,
+    reasoning_effort: str | None,
+    node: str,
+    facts: ManagedBirthFacts,
 ) -> AgentConfig:
-    home = registry.home
-    workspace_root = require_external_directory(request.workspace_root, home=home)
-    creation = BirthIntent(
-        cluster=config.cluster,
-        node=config.node,
-        config=scope,
-        workspace_root=workspace_root,
-        operation_key=request.operation_key.value,
-        model=request.model,
-        harness=None if request.profile is None else request.profile.harness,
-        managed=request.managed,
-        prompt=request.prompt,
-        reasoning_effort=request.reasoning_effort,
+    return AgentConfig(
+        agent=agent,
+        workspace=workspace,
+        activate=True,
+        harness=profile.harness,
+        model=model,
+        reasoning_effort=(
+            profile.reasoning_effort if reasoning_effort is None else reasoning_effort
+        ),
+        codex_workspace_tools=profile.codex_workspace_tools,
+        host_node=node,
+        managed_birth=facts,
     )
-    receipt = body_digest(request.operation_key.value.encode())
-    intent = _reserve_identity(registry, receipt, creation, allocate_agent)
-    reservation = _reserve_workspace(registry, receipt, intent)
-    agent = _new_agent(reservation, request.profile)
-    existing = registry.entry(agent.agent)
-    if existing is not None and existing[1] != agent:
-        raise ValueError("birth identity is already configured with different settings")
-    if existing is None:
-        registry.register(agent, "configured" if request.managed is None else "managed")
-    return agent
 
 
-def _reserve_identity(
-    registry: HostRegistry,
-    receipt: str,
-    expected: BirthIntent,
-    allocate: Callable[[], UUID],
-) -> BirthReservation:
-    reservation = registry.reservation(receipt)
-    if reservation is not None:
-        if reservation.intent != expected:
-            raise OperationKeyConflictError(
-                "birth operation key already identifies a different creation"
-            )
-        _ = parse_agent_uuid(reservation.agent)
-        return reservation
-    initial = BirthReservation(intent=expected, agent=parse_agent_uuid(allocate()))
-    registry.reserve(receipt, initial)
-    return initial
+def _create_workspace(root: Path, agent: UUID, *, managed: bool) -> Path:
+    if managed:
+        path = root / str(agent)
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError as exc:
+            raise PeerContractError("Child birth workspace already exists") from exc
+    else:
+        path = Path(tempfile.mkdtemp(prefix=f"{agent}-", dir=root))
+    try:
+        _ = _canonical_workspace(path, root=root)
+        if managed:
+            _require_private_empty_workspace(path, root)
+        fsync_parent(path)
+    except BaseException:
+        _discard_birth_workspace(path)
+        raise
+    return path
 
 
-def _reserve_workspace(
-    registry: HostRegistry,
-    receipt: str,
-    reservation: BirthReservation,
-) -> BirthReservation:
-    prior = reservation.workspace
-    root = reservation.intent.workspace_root
-    if prior is not None:
-        actual = _workspace_evidence(prior.path, root=root)
-        if prior != actual:
-            raise ValueError("the committed birth workspace was replaced")
-        return reservation
-    path = (
-        _fresh_workspace(root, reservation.agent)
-        if reservation.intent.managed is None
-        else _unfilled_child_workspace(root, reservation.agent)
-    )
-    actual = _workspace_evidence(path, root=root)
-    fsync_parent(path)
-    completed = BirthReservation(
-        intent=reservation.intent,
-        agent=reservation.agent,
-        workspace=actual,
-    )
-    registry.reserve(receipt, completed)
-    return completed
-
-
-def _unfilled_child_workspace(root: Path, agent: UUID) -> Path:
-    path = root / str(agent)
-    path.mkdir(mode=0o700, exist_ok=True)
-    _ = _workspace_evidence(path, root=root)
+def _require_private_empty_workspace(path: Path, root: Path) -> None:
     info = path.stat(follow_symlinks=False)
     if (
         info.st_uid != root.stat().st_uid
         or stat.S_IMODE(info.st_mode) != 0o700
         or any(path.iterdir())
     ):
-        raise PeerContractError("Uncommitted child workspace must be private and empty")
+        raise PeerContractError("Child birth workspace must be private and empty")
+
+
+def _canonical_workspace(path: Path, *, root: Path) -> Path:
+    if path.parent != root or path.resolve(strict=True) != path or not path.is_dir():
+        raise ValueError("birth workspace must be a canonical child of the workspace root")
     return path
 
 
-def _workspace_evidence(path: Path, *, root: Path) -> BirthWorkspace:
-    if path.parent != root or path.resolve(strict=True) != path or not path.is_dir():
-        raise ValueError("birth workspace must be a canonical child of the workspace root")
-    found = path.stat(follow_symlinks=False)
-    return BirthWorkspace(path=path, device=found.st_dev, inode=found.st_ino)
-
-
-def _new_agent(
-    reservation: BirthReservation, profile: ChatBirthConfig | None = None
-) -> AgentConfig:
-    space = reservation.workspace
-    if space is None:
-        raise ValueError("birth has no committed workspace reservation")
-    intent = reservation.intent
-    if intent.managed is not None:
-        if profile is None or (
-            intent.harness is not None and intent.harness is not profile.harness
-        ):
-            raise PeerContractError("Managed birth requires a matching local provider harness")
-        return AgentConfig(
-            agent=reservation.agent,
-            workspace=space.path,
-            activate=True,
-            harness=profile.harness,
-            model=intent.model,
-            reasoning_effort=intent.reasoning_effort or profile.reasoning_effort,
-            codex_workspace_tools=profile.codex_workspace_tools,
-            host_node=intent.node,
-            managed_birth=intent.managed,
-        )
-    return AgentConfig(
-        agent=reservation.agent,
-        workspace=space.path,
-        activate=True,
-        model=intent.model,
-        host_node=intent.node,
-    )
+def _discard_birth_workspace(path: Path) -> None:
+    try:
+        path.rmdir()
+    except OSError as exc:
+        _log.warning("Could not remove failed birth workspace %s: %s", path, exc)
 
 
 def fresh_agent(clock: Clock) -> UUID:
@@ -258,38 +216,25 @@ def fresh_agent(clock: Clock) -> UUID:
     )
 
 
-def _fresh_workspace(root: Path, agent: UUID) -> Path:
-    return Path(tempfile.mkdtemp(prefix=f"{agent}-", dir=root))
-
-
 def _managed_child_can_start(
     config: HostConfig,
-    state: Path,
     profiles: Mapping[Harness, ChatBirthConfig],
-    registry: HostRegistry,
     entry: AgentConfig,
 ) -> bool:
     facts = entry.managed_birth
     if facts is None:
         raise PeerContractError("Managed birth facts are absent")
-    reservation = registry.reservation(facts.receipt)
-    if reservation is None:
-        raise PeerContractError("Managed birth lacks its durable reservation")
-    intent = reservation.intent
     profile = profiles.get(entry.harness)
     if profile is None:
         raise PeerContractError("Managed child harness is not configured on this node")
-    workspace = reservation.workspace
     if (
-        workspace is None
-        or body_digest(intent.operation_key.encode()) != facts.receipt
-        or (intent.cluster, intent.node, intent.config) != (config.cluster, config.node, state)
-        or _new_agent(reservation, profile) != entry
+        not entry.activate
+        or entry.host_node != config.node
+        or entry.codex_workspace_tools != profile.codex_workspace_tools
     ):
-        raise PeerContractError("Managed birth differs from its durable reservation")
+        raise PeerContractError("Managed birth differs from its configured profile")
     try:
-        if workspace != _workspace_evidence(entry.workspace, root=profile.workspace_root):
-            raise PeerContractError("Managed birth differs from its durable reservation")
+        _ = _canonical_workspace(entry.workspace, root=profile.workspace_root)
     except (OSError, RuntimeError, ValueError) as exc:
         _log.error(
             "Agent %s stays inactive because its workspace could not open: %s", entry.agent, exc
@@ -302,7 +247,6 @@ def _managed_child_can_start(
 class ManagedBirthState:
     config: HostConfig
     profiles: tuple[ChatBirthConfig, ...]
-    path: Path
     registry: HostRegistry
 
     @property
@@ -325,18 +269,15 @@ def prepare_managed_birth(
     if not profiles:
         return None
     by_harness = {profile.harness: profile for profile in profiles}
-    state = managed_birth_scope(home)
-    if state.resolve() != state:
-        raise PeerContractError("Managed birth state must be local to the Host")
     children = [
         entry
         for entry in registry.managed_children()
-        if _managed_child_can_start(config, state, by_harness, registry, entry)
+        if _managed_child_can_start(config, by_harness, entry)
     ]
     combined = HostConfig.model_validate(
         {**config.model_dump(exclude_unset=True), "agents": [*config.agents, *children]}
     )
-    return ManagedBirthState(combined, profiles, state, registry)
+    return ManagedBirthState(combined, profiles, registry)
 
 
 type BirthCallerScope = Callable[[], AbstractContextManager[None]]
@@ -371,7 +312,7 @@ class ManagedBirthService:
                 for entry in state.config.agents:
                     facts = entry.managed_birth
                     if facts is not None and facts.alias != self._numbers.number(conn, entry.agent):
-                        raise PeerContractError("Managed birth has no matching number reservation")
+                        raise PeerContractError("Managed birth has no matching Agent number")
 
     def _number_write(self) -> AbstractContextManager[Connection]:
         node = self._writes.node
@@ -449,79 +390,61 @@ class ManagedBirthService:
         default_harness = None if parent_entry is None else parent_entry.harness
         return select_birth_profile(choices, request, default_harness=default_harness)
 
-    def _configure_child(
+    def _next_alias(self, numbers: AgentNumberStore) -> int:
+        node = self._writes.node
+        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
+            return numbers.next_alias(conn)
+
+    def _prepare_child(
         self,
         parent: UUID | None,
         request: SpawnAgent,
-        scope: BirthCallerScope,
         *,
         remote: bool = False,
         spawner: UUID | None = None,
-    ) -> AgentConfig:
-        state, numbers = self._state, self._numbers
-        with scope():
-            profile = self._select_profile(parent, request, remote=remote)
-            _ = require_executable(profile.executable)
-            if numbers is None:
-                raise PeerContractError("Managed birth has no Agent number slot")
-            caller_key = OperationKey(
-                str(self._allocate()) if request.operation_key is None else request.operation_key
-            )
-            parent_key = _birth_parent_key(parent, spawner)
-            scoped_key = OperationKey(
-                "sdk-birth-v1:"
-                + body_digest(canonical_json({"parent": parent_key, "key": caller_key.value}))
-            )
-            receipt = body_digest(scoped_key.value.encode())
-            effort = request.reasoning_effort
-            if effort == profile.reasoning_effort:
-                effort = None
-            intent = body_digest(
-                canonical_json(
-                    {
-                        "parent": parent_key,
-                        "harness": profile.harness.value,
-                        "model": request.model,
-                        **({"reasoning_effort": effort} if effort is not None else {}),
-                        "prompt": request.prompt,
-                        "label": request.label,
-                        "visible": request.display_to_user,
-                    }
-                )
-            )
-            with self._number_write() as conn:
-                reserved = numbers.reserve(conn, receipt, intent, self._allocate)
+    ) -> PreparedBirth:
+        profile = self._select_profile(parent, request, remote=remote)
+        _ = require_executable(profile.executable)
+        numbers = self._numbers
+        if numbers is None:
+            raise PeerContractError("Managed birth has no Agent number slot")
+        agent = parse_agent_uuid(self._allocate())
+        workspace_root = require_external_directory(profile.workspace_root, home=self._state.home)
+        alias = self._next_alias(numbers)
+        workspace = _create_workspace(workspace_root, agent, managed=True)
+        try:
             facts = ManagedBirthFacts(
-                receipt=receipt,
                 parent=parent,
                 spawner=spawner,
-                alias=reserved.alias,
+                alias=alias,
                 label=request.label,
                 display_to_user=request.display_to_user,
             )
-            request_for_birth = BirthRequest(
-                state.home,
-                state.path,
-                profile.workspace_root,
-                scoped_key,
-                request.model,
-                facts,
-                request.prompt,
-                profile,
-                effort,
+            entry = _managed_entry(
+                agent=agent,
+                workspace=workspace,
+                profile=profile,
+                model=request.model,
+                reasoning_effort=request.reasoning_effort,
+                node=self._state.config.node,
+                facts=facts,
             )
-            entry = _configure_birth(
-                request_for_birth,
-                state.config,
-                state.path,
-                lambda: reserved.agent,
-                state.registry,
-            )
-            if entry.agent != reserved.agent:
-                raise PeerContractError(
-                    "Birth reservation and Agent number identify different UUIDs"
-                )
-            return entry
+        except BaseException:
+            _discard_birth_workspace(workspace)
+            raise
+        return PreparedBirth(agent, alias, workspace, entry, "managed")
+
+    def _commit_prepared(self, prepared: PreparedBirth) -> tuple[AgentConfig, int]:
+        numbers = self._numbers
+        facts = prepared.entry.managed_birth
+        if numbers is None or facts is None or facts.alias is None:
+            raise PeerContractError("Managed child has no Agent number")
+        with self._state.registry.write() as conn:
+            alias = numbers.allocate(conn, prepared.agent)
+            if alias != facts.alias or alias != prepared.alias:
+                raise PeerContractError("Agent number allocation differs from the prepared birth")
+            self._state.registry.register_in(conn, prepared.entry, prepared.kind)
+        return prepared.entry, alias
 
     async def _commit_child(
         self,
@@ -533,15 +456,19 @@ class ManagedBirthService:
         spawner: UUID | None = None,
     ) -> tuple[AgentConfig, int]:
         async def commit() -> tuple[AgentConfig, int]:
-            entry = await asyncio.to_thread(
-                self._configure_child, parent, request, scope, remote=remote, spawner=spawner
-            )
+            with scope():
+                prepared = await asyncio.to_thread(
+                    self._prepare_child, parent, request, remote=remote, spawner=spawner
+                )
+                try:
+                    # A provider fork or seed for a later fork PR runs here, before commit.
+                    entry, alias = await asyncio.to_thread(self._commit_prepared, prepared)
+                except BaseException:
+                    _ = await asyncio.to_thread(_discard_birth_workspace, prepared.workspace)
+                    raise
             if entry.agent not in self._entries:
                 await self._register(entry)
                 self._entries[entry.agent] = entry
-            facts = entry.managed_birth
-            if facts is None or facts.alias is None:
-                raise PeerContractError("Managed child has no Agent number")
             if request.prompt is not None:
                 origin = (
                     EXTERNAL_MCP_PRINCIPAL if parent is None else OriginPrincipal(f"agent:{parent}")
@@ -551,12 +478,12 @@ class ManagedBirthService:
                     InboundRequest(
                         entry.agent,
                         origin,
-                        OperationKey(f"birth-prompt:{facts.receipt}"),
+                        OperationKey(f"birth-prompt:{entry.agent}"),
                         "chat",
                         request.prompt,
                     ),
                 )
-            return entry, facts.alias
+            return entry, alias
 
         async def outcome() -> tuple[AgentConfig, int] | Exception:
             try:
@@ -603,12 +530,6 @@ class ManagedBirthService:
         return entry.agent, alias
 
 
-def _birth_parent_key(parent: UUID | None, spawner: UUID | None) -> str:
-    if parent is not None:
-        return str(parent)
-    return "external" if spawner is None else f"external:{spawner}"
-
-
 def _require_spawn_text(request: SpawnAgent) -> None:
     if (
         not request.model.strip()
@@ -622,7 +543,6 @@ class _Arguments(argparse.Namespace):
     home: Path
     config: Path
     workspace_root: Path
-    operation_key: str
     model: str | None
 
 
@@ -633,7 +553,6 @@ def main() -> None:
     _ = parser.add_argument("--home", type=Path, required=True)
     _ = parser.add_argument("--config", type=Path, required=True)
     _ = parser.add_argument("--workspace-root", type=Path, required=True)
-    _ = parser.add_argument("--operation-key", required=True)
     _ = parser.add_argument("--model", default=None)
     args = _Arguments()
     _ = parser.parse_args(namespace=args)
@@ -647,7 +566,6 @@ def main() -> None:
             home,
             args.config,
             args.workspace_root,
-            OperationKey(args.operation_key),
             args.model,
         ),
         allocate_agent=lambda: fresh_agent(clock),

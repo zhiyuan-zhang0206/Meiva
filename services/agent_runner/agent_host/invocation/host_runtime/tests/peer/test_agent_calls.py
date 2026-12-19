@@ -101,9 +101,8 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.external_mcp import EventHub
 
-from ..birth_fixture import (
-    CROSS_CHILD_ONE as _CHILD_ONE,
-)
+from ..birth_fixture import CROSS_CHILD_ONE as _CHILD_ONE
+from ..birth_fixture import CROSS_CHILD_TWO as _CHILD_TWO
 from ..birth_fixture import (
     CROSS_PARENT_ALIAS as _PARENT_ALIAS,
 )
@@ -457,37 +456,28 @@ async def test_cross_machine_fork_refused_cleanly(tmp_path: Path) -> None:
     assert "fresh Agent" in stdout.decode()
 
 
-async def test_cross_machine_spawn_idempotency_and_conflict(tmp_path: Path) -> None:
+async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: Path) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air):
         request = SpawnAgent(
             prompt="Run remote checks",
             label="Remote Worker",
-            operation_key="w5-spawn-1",
             model="child-model",
             machine="air",
             display_to_user=False,
         )
-        alias = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
-        assert alias > 1000
-        assert mini.birth.lookup(alias) == _CHILD_ONE
-        assert air.birth.lookup(alias) == _CHILD_ONE
+        first = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
+        second = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
+        assert first > 1000 and second > 1000 and first != second
+        assert mini.birth.lookup(first) == _CHILD_ONE
+        assert air.birth.lookup(first) == _CHILD_ONE
+        assert mini.birth.lookup(second) == _CHILD_TWO
+        assert air.birth.lookup(second) == _CHILD_TWO
         assert air.birth.lookup(_PARENT_ALIAS) == AGENT
-        assert (
-            await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
-            == alias
-        )
-        with pytest.raises(OperationKeyConflictError):
-            _ = await mini.calls.spawn_remote(
-                AGENT,
-                _PARENT_ALIAS,
-                "air",
-                request.model_copy(update={"prompt": "Different prompt"}),
-                require_claim,
-            )
-        with air.writes.local_turn_transaction(_CHILD_ONE, write=False) as (conn, _state):
-            facts = read_inbound_facts(conn, _CHILD_ONE, after_id=0, limit=10)
-        assert [f.content for f in facts] == ["Run remote checks"]
-        assert facts[0].receipt.principal.value == f"agent:{AGENT}"
+        for child in (_CHILD_ONE, _CHILD_TWO):
+            with air.writes.local_turn_transaction(child, write=False) as (conn, _state):
+                facts = read_inbound_facts(conn, child, after_id=0, limit=10)
+            assert [f.content for f in facts] == ["Run remote checks"]
+            assert facts[0].receipt.principal.value == f"agent:{AGENT}"
 
 
 _EXTERNAL_SPAWNER = UUID("0190a000-0000-7000-8000-000000000998")
@@ -508,17 +498,18 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
 ) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air):
         air.known.add(EXTERNAL_MCP_PRINCIPAL)
-        request = SpawnAgent(
-            prompt="External task", operation_key="node-spawn-1", model="child-model", machine="air"
-        )
+        request = SpawnAgent(prompt="External task", model="child-model", machine="air")
         alias = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
+        duplicate = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
+        assert duplicate != alias
         assert air.birth.lookup(alias) == _CHILD_ONE
-        assert await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request) == alias
-        with air.writes.local_turn_transaction(_CHILD_ONE, write=False) as (conn, _state):
-            facts = read_inbound_facts(conn, _CHILD_ONE, after_id=0, limit=10)
-        assert [(f.content, f.receipt.principal) for f in facts] == [
-            ("External task", EXTERNAL_MCP_PRINCIPAL)
-        ]
+        assert air.birth.lookup(duplicate) == _CHILD_TWO
+        for child in (_CHILD_ONE, _CHILD_TWO):
+            with air.writes.local_turn_transaction(child, write=False) as (conn, _state):
+                facts = read_inbound_facts(conn, child, after_id=0, limit=10)
+            assert [(f.content, f.receipt.principal) for f in facts] == [
+                ("External task", EXTERNAL_MCP_PRINCIPAL)
+            ]
         status = ReadAgentStatus(target=alias)
         assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, status) == AgentStatusRead(
             status="idling"
@@ -544,7 +535,6 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
             "air",
             SpawnAgent(
                 prompt="Initial task",
-                operation_key="w5-bidir-1",
                 model="child-model",
                 machine="air",
             ),
@@ -596,7 +586,6 @@ async def test_cross_machine_operator_relay_rolls_up_remote_hidden_worker(
             SpawnAgent(
                 prompt="Remote hidden task",
                 label="Air Worker",
-                operation_key="w5-rollup-1",
                 model="child-model",
                 machine="air",
                 display_to_user=False,
@@ -703,7 +692,6 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
                     model="child-model",
                     machine="AIR",
                     prompt="Hello via SDK",
-                    operation_key="sdk-remote-1",
                 ),
             )
             assert alias > 1000 and _CHILD_ONE in air.active

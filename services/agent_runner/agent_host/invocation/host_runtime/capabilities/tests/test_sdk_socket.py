@@ -469,7 +469,7 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
         local_alias = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", prompt="go"))
         remote_alias = await asyncio.to_thread(
             client.spawn,
-            SpawnAgent(model="m", machine="air", operation_key="sdk-remote"),
+            SpawnAgent(model="m", machine="air"),
         )
         interrupted = await asyncio.to_thread(
             client.interrupt, 405, "stop", operation_key="sdk-interrupt"

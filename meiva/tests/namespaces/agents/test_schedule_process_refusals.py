@@ -23,7 +23,7 @@ def _unreached(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     [
         (
             "meiva.agents.spawn",
-            lambda: agents.spawn("work", config_overlay={"llm_model": "m"}, operation_key="k"),
+            lambda: agents.spawn("work", config_overlay={"llm_model": "m"}),
         ),
         ("meiva.agents.interrupt", lambda: agents.interrupt(7, "stop", operation_key="k")),
         ("meiva.agents.get_status", lambda: agents.get_status(7)),

@@ -12,7 +12,7 @@ from uuid import UUID
 import httpx
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.host_write import OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -219,7 +219,7 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     )
     _ = config_path.write_text(bootstrap.model_dump_json(exclude_unset=True))
     fixture_registry(home).seed(source_sha256="0" * 64, agents=[old_agent])
-    return BirthRequest(home, config_path, root, OperationKey("create-next"), None), old_agent
+    return BirthRequest(home, config_path, root, None), old_agent
 
 
 def write_host_config(request: BirthRequest, config: HostConfig) -> None:

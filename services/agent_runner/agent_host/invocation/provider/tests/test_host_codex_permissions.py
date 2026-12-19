@@ -157,8 +157,7 @@ assert meiva.agents.get_status(43).status == 'idling'
 assert meiva.agents.get_last_message(43).text == 'last'
 for _ in range(2):
     meiva.agents.send_message(43, 'hello', operation_key='send')
-    assert meiva.agents.spawn('task', config_overlay={'llm_model': 'approved'},
-                              operation_key='spawn') == 44
+    assert meiva.agents.spawn('task', config_overlay={'llm_model': 'approved'}) == 44
     assert meiva.agents.interrupt(43, 'reason', operation_key='interrupt')
     assert meiva.ui.ask([{'title': 'Which option?'}], operation_key='ask') == [1]
 meiva.ui.close_question(1)
@@ -223,10 +222,12 @@ async def test_codeact_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
     assert child.returncode == 0, stderr.decode()
     for action, key in {
         "send": "send",
-        "spawn": "spawn",
         "agent_interrupt": "interrupt",
         "ask_user": "ask",
     }.items():
         first, retry = effects[action]
         assert first == retry and isinstance(first, dict) and first["operation_key"] == key
+    first_spawn, retry_spawn = effects["spawn"]
+    assert first_spawn == retry_spawn and isinstance(first_spawn, dict)
+    assert "operation_key" not in first_spawn
     assert effects["close_user_question"] == [{"action": "close_user_question", "id": 1}]

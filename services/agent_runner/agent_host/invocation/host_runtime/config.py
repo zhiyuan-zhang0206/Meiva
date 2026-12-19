@@ -45,7 +45,6 @@ from .registry_store import (
 )
 
 type Port = Annotated[int, Field(ge=1, le=65535)]
-type HexKey = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type PositiveSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 type HostName = Annotated[str, Field(min_length=1)]
@@ -88,7 +87,6 @@ class DirectoryFacts(StrictJSON):
 
 
 class ManagedBirthFacts(StrictJSON):
-    receipt: HexKey
     parent: UUID7 | None = None
     spawner: UUID7 | None = None
     alias: LegacyAgentAlias | None = None

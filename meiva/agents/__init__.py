@@ -94,13 +94,12 @@ def spawn(
     label: str | None = None,
     *,
     display_to_user: bool = False,
-    operation_key: str | None = None,
 ) -> int:
     """Start a new agent; does not block.
 
     The machine that runs you creates the agent from your approved child profile.
-    Pass the same `operation_key` to recover a creation after an uncertain
-    response.
+    A creation is not keyed: retrying after an uncertain response can create a
+    second agent, which the user removes.
 
     `prompt` is the first message — make it self-contained; omit it to leave the agent idling.
     `label` names the new agent's role, which peers and the fleet view show; omit it to let the
@@ -119,7 +118,6 @@ def spawn(
         config=config_overlay,
         label=label,
         display_to_user=display_to_user,
-        operation_key=operation_key,
     )
 
 
@@ -131,7 +129,6 @@ def spawn_impl(
     config: dict[str, object] | None,
     label: str | None,
     display_to_user: bool,
-    operation_key: str | None = None,
 ) -> int:
     prompt = coerce_str(prompt, "prompt", allow_none=True)
     fork_from = coerce_typed(fork_from, "fork_from", int, allow_none=True)
@@ -139,7 +136,6 @@ def spawn_impl(
     config = coerce_typed(config, "config", dict, allow_none=True)
     label = coerce_str(label, "label", allow_none=True)
     display_to_user = coerce_typed(display_to_user, "display_to_user", bool)
-    operation_key = coerce_str(operation_key, "operation_key", allow_none=True)
     from base.agents.model.overlay_columns import require_spawn_model, split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
@@ -152,7 +148,6 @@ def spawn_impl(
         raise ValueError("Node child reasoning effort must be a string")
     return host.spawn(
         SpawnAgent(
-            operation_key=operation_key,
             prompt=prompt,
             label=label,
             harness=harness,

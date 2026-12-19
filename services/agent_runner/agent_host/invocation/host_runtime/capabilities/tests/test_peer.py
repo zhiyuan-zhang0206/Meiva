@@ -465,7 +465,7 @@ async def test_sdk_spawn_uses_the_live_scope_for_local_and_remote_children(
     assert births.children == [(ROOT, local)]
     assert scope_events == ["enter", "exit"]
 
-    remote = SpawnAgent(model="m", machine="air", operation_key="remote-1")
+    remote = SpawnAgent(model="m", machine="air")
     alias = await host.service.spawn_agent(remote, caller)
     assert alias == 601
     assert births.remote_authorized == [(ROOT, remote)]
@@ -494,7 +494,6 @@ async def test_external_spawn_resolves_the_fork_parent_and_records_the_spawner(
         prompt="task",
         label="kid",
         display_to_user=True,
-        operation_key="spawn-1",
     )
     result = await host.service.spawn_agent(query, caller)
     assert result == SpawnAgentResult(
@@ -511,7 +510,6 @@ async def test_external_spawn_resolves_the_fork_parent_and_records_the_spawner(
     assert (parent, spawner) == (None, ROOT)
     assert request.model_dump(mode="json") == {
         "action": "spawn",
-        "operation_key": "spawn-1",
         "prompt": "task",
         "label": "kid",
         "harness": "codex",

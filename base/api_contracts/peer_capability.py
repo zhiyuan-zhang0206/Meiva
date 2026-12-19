@@ -31,7 +31,6 @@ def _agent_harness(value: object) -> object:
 
 type AgentTarget = Annotated[LegacyAgentAlias | str, AfterValidator(_clean_target)]
 type AgentHarness = Annotated[Harness, BeforeValidator(_agent_harness)]
-type SpawnOperationKey = Annotated[str, Field(min_length=1, max_length=256)]
 type SpawnPrompt = Annotated[str, Field(min_length=1, max_length=16_384)]
 type SpawnLabel = Annotated[str, Field(min_length=1, max_length=256)]
 type SpawnModel = Annotated[str, Field(pattern=r"\S")]
@@ -82,7 +81,6 @@ class SpawnAgentQuery(_Strict):
     reasoning_effort: str | None = None
     machine: str | None = None
     display_to_user: bool = False
-    operation_key: SpawnOperationKey | None = None
     fork_from: AgentTarget | None = None
 
 

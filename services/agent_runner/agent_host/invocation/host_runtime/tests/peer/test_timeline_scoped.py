@@ -225,7 +225,7 @@ async def test_timeline_wire_resolves_queued_agent_sender(
     assert isinstance(entry, ProjectedTimelineEntry)
     lookup = timeline_sender_lookup(
         {AGENT: label}.get,
-        {AGENT: ManagedBirthFacts(receipt="a" * 64, label=label, alias=9934)},
+        {AGENT: ManagedBirthFacts(label=label, alias=9934)},
         None,
         None,
     )

@@ -13,7 +13,6 @@ from base.agents.inbox.host_write import (
     NotCurrentHostError,
     NotHomeError,
     OperationKey,
-    OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
@@ -316,7 +315,6 @@ class AgentPeerCalls:
         *,
         spawner: UUID | None = None,
     ) -> int:
-        op_key = OperationKey(request.operation_key or self.nonce()).value
         local = self.writes.node.local_node
         if target_node == local:
             raise ValueError("Remote spawn requires a distinct target node")
@@ -328,7 +326,6 @@ class AgentPeerCalls:
                     pass
             body = RemoteSpawnCall(
                 nonce=self.nonce(),
-                operation_key=op_key,
                 parent_alias=source_alias,
                 prompt=request.prompt,
                 label=request.label,
@@ -353,8 +350,6 @@ class AgentPeerCalls:
         try:
             reply = await self.exchange(packet)
         except PeerHTTPStatusError as exc:
-            if exc.status == 409:
-                raise OperationKeyConflictError("Remote spawn operation key conflict") from exc
             if exc.status == 403:
                 raise PrincipalNotAuthorizedError("Remote spawn refused by target node") from exc
             if exc.status == 422:
@@ -399,7 +394,6 @@ class AgentPeerCalls:
             raise PeerContractError("Remote spawn must originate from another node")
         call = RemoteSpawnCall.model_validate_json(packet.body)
         spawn_request = SpawnAgent(
-            operation_key=call.operation_key,
             prompt=call.prompt,
             label=call.label,
             harness=call.harness,

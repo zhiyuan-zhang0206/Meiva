@@ -1,6 +1,5 @@
 # meiva:link base/cluster/docs/peer-contract.md
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
@@ -15,12 +14,6 @@ from base.host.boundary.untyped import object_of
 
 
 class AgentNumberConflictError(PeerContractError): ...
-
-
-@dataclass(frozen=True, slots=True)
-class AgentNumberReservation:
-    agent: UUID
-    alias: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,8 +38,6 @@ class AgentNumberStore:
         """)
         _ = conn.execute("""
             CREATE TABLE IF NOT EXISTS host_agent_numbers (
-                operation_digest TEXT PRIMARY KEY,
-                intent_digest TEXT NOT NULL,
                 agent TEXT UNIQUE NOT NULL,
                 alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
             ) STRICT
@@ -75,29 +66,23 @@ class AgentNumberStore:
                 "The durable Agent number namespace does not match the configured Agent numbering"
             )
 
-    def reserve(
-        self,
-        conn: Connection,
-        operation_digest: str,
-        intent_digest: str,
-        allocate: Callable[[], UUID],
-    ) -> AgentNumberReservation:
-        if not conn.in_transaction:
-            raise PeerContractError("Agent numbers require a local write transaction")
+    def next_alias(self, conn: Connection) -> int:
         row = object_of(
             conn.execute(
-                "SELECT intent_digest, agent, alias FROM host_agent_numbers WHERE operation_digest = ?",
-                (operation_digest,),
+                "SELECT next_ordinal FROM host_agent_number_head WHERE singleton = 1"
             ).fetchone
         )
         match row:
-            case (str() as intent, str() as agent, int() as alias) if intent == intent_digest:
-                return AgentNumberReservation(UUID(agent), alias)
-            case None:
-                pass
+            case (int() as ordinal,):
+                return self.source.alias(self.node, ordinal)
             case _:
-                raise AgentNumberConflictError("The operation key identifies another Agent birth")
+                raise PeerContractError("Agent number slot has no durable counter")
 
+    def allocate(self, conn: Connection, agent: UUID) -> int:
+        if not conn.in_transaction:
+            raise PeerContractError("Agent numbers require a local write transaction")
+        if agent.version != 7:
+            raise PeerContractError("Agent number allocation requires a UUIDv7 birth")
         head = object_of(
             conn.execute(
                 "UPDATE host_agent_number_head SET next_ordinal = next_ordinal + 1 "
@@ -109,15 +94,11 @@ class AgentNumberStore:
                 alias = self.source.alias(self.node, ordinal)
             case _:
                 raise PeerContractError("Agent number slot has no durable counter")
-        agent = allocate()
-        if agent.version != 7:
-            raise PeerContractError("Agent number allocation requires a UUIDv7 birth")
         _ = conn.execute(
-            "INSERT INTO host_agent_numbers (operation_digest, intent_digest, agent, alias) "
-            "VALUES (?, ?, ?, ?)",
-            (operation_digest, intent_digest, str(agent), alias),
+            "INSERT INTO host_agent_numbers (agent, alias) VALUES (?, ?)",
+            (str(agent), alias),
         )
-        return AgentNumberReservation(agent, alias)
+        return alias
 
     def record_remote(self, conn: Connection, agent: UUID, alias: int) -> None:
         if not conn.in_transaction:

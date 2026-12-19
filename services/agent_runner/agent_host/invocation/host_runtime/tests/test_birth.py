@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
@@ -45,6 +44,7 @@ from services.agent_runner.agent_host.lifecycle.instance import (
 from .birth_fixture import birth_fixture, birth_writer, fixture_registry
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
+_RETRY_AGENT = UUID("0190a000-0000-7000-8000-000000000004")
 
 
 def _commit(path: Path, body: str) -> None:
@@ -189,7 +189,6 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
                 registry=fixture_registry(request.home),
                 user_home=tmp_path,
             )
-        assert not (request.home / "state" / "managed-chat-births.json").exists()
         return
 
     state = prepare_managed_birth(
@@ -224,49 +223,53 @@ def _fail_birth_once_on_a_remote_route(
     old_agent: AgentConfig,
     registry: HostRegistry,
     allocate: Callable[[], UUID],
-) -> set[Path]:
-    """Make the first birth fail on a conflicting route, then clear it; return the prepared workspaces."""
+) -> None:
+    """Make the first birth fail on a conflicting route, then clear it."""
     blocker = route_row(RouteConfig(agent=_BIRTH_AGENT, host_node="air"))
     with registry.write() as conn:
         _ = upsert_rows(conn, (blocker,), recorded_at="2026-12-17T00:00:00+00:00")
     with pytest.raises(RegistryConflictError, match="registered as a remote route"):
         _ = configure_birth(request, allocate_agent=allocate, registry=registry)
     assert read_config(request.config, home=request.home).agents == [old_agent]
-    prepared = set(request.workspace_root.iterdir()) - {old_agent.workspace}
-    assert len(prepared) == 1
+    assert set(request.workspace_root.iterdir()) == {old_agent.workspace}
     with registry.write() as conn:
         _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (blocker.agent,))
-    return prepared
 
 
-def test_birth_reuses_reserved_identity_and_workspace_after_failed_registry_write(
+def test_failed_birth_discards_its_workspace_and_retry_creates_a_new_agent(
     tmp_path: Path,
 ) -> None:
     request, old_agent = birth_fixture(tmp_path)
     allocated: list[UUID] = []
+    ids = iter((_BIRTH_AGENT, _RETRY_AGENT))
 
     def allocate() -> UUID:
-        allocated.append(_BIRTH_AGENT)
-        return _BIRTH_AGENT
+        agent = next(ids)
+        allocated.append(agent)
+        return agent
 
     registry = fixture_registry(request.home)
     config_before = request.config.read_bytes()
-    prepared = _fail_birth_once_on_a_remote_route(request, old_agent, registry, allocate)
+    _fail_birth_once_on_a_remote_route(request, old_agent, registry, allocate)
     result = configure_birth(request, allocate_agent=allocate, registry=registry)
-    assert result.workspace in prepared
     assert result.workspace != old_agent.workspace
-    assert result.route.agent == _BIRTH_AGENT
-    assert allocated == [_BIRTH_AGENT]
+    assert result.route.agent == _RETRY_AGENT
+    assert allocated == [_BIRTH_AGENT, _RETRY_AGENT]
 
     config = read_config(request.config, home=request.home)
     assert config.agents[0] == old_agent
     assert len(config.agents) == 2
     assert config.routes == []
-    assert configure_birth(request, allocate_agent=allocate, registry=registry) == result
-    assert allocated == [_BIRTH_AGENT]
-    assert set(request.workspace_root.iterdir()) == {*prepared, old_agent.workspace}
+    assert set(request.workspace_root.iterdir()) == {result.workspace, old_agent.workspace}
     assert request.config.read_bytes() == config_before
     assert not (request.home / "state" / "births").exists()
+    with registry.write() as conn:
+        assert (
+            conn.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name = 'host_birth_reservations'"
+            ).fetchone()
+            is None
+        )
 
 
 def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> None:
@@ -288,32 +291,19 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     assert place.host_node == result.route.host_node
 
 
-def test_birth_rejects_replaced_workspace(tmp_path: Path) -> None:
-    request, _ = birth_fixture(tmp_path)
-    result = configure_birth(
-        request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
-    )
-    _ = result.workspace.rename(request.workspace_root / "displaced")
-    result.workspace.mkdir()
-    config_before = request.config.read_bytes()
-    with pytest.raises(ValueError, match="workspace was replaced"):
+def test_birth_rejects_an_identity_already_configured_with_different_settings(
+    tmp_path: Path,
+) -> None:
+    request, old_agent = birth_fixture(tmp_path)
+    registry = fixture_registry(request.home)
+    first = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, registry=registry)
+    with pytest.raises(RegistryConflictError, match="already configured differently"):
         _ = configure_birth(
-            request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
-        )
-    assert request.config.read_bytes() == config_before
-
-
-def test_birth_does_not_reuse_key_for_different_config(tmp_path: Path) -> None:
-    request, _ = birth_fixture(tmp_path)
-    _ = configure_birth(
-        request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
-    )
-    with pytest.raises(ValueError, match="operation key already identifies a different creation"):
-        _ = configure_birth(
-            replace(request, model="different"),
+            request,
             allocate_agent=lambda: _BIRTH_AGENT,
-            registry=fixture_registry(request.home),
+            registry=registry,
         )
+    assert set(request.workspace_root.iterdir()) == {old_agent.workspace, first.workspace}
 
 
 def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:

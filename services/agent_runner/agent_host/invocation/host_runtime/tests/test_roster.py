@@ -309,8 +309,8 @@ def _hidden_codex_routes(tmp_path: Path) -> tuple[LocalRoutes, HostTurnExecutor]
         return fixed_reply("done")
 
     turns = HostTurnExecutor(writes, execute, fixed_now)
-    # Production births reserve the number in the host's number store, which `lookup_number` reads.
-    worker = ManagedBirthFacts(receipt="c" * 64, alias=9759, display_to_user=False)
+    # Production births allocate the number in the host's number store, which `lookup_number` reads.
+    worker = ManagedBirthFacts(alias=9759, display_to_user=False)
     routes = LocalRoutes(
         writes,
         turns,

@@ -215,14 +215,12 @@ def test_fleet_spawn_reaches_the_host_with_its_child_profile(load_activity_plugi
                     "reasoning_effort": "medium",
                 },
                 prompt="one goal",
-                operation_key="spawn-1",
             )
             == 42
         )
     [sent] = host.requests
     assert isinstance(sent, SpawnAgent)
-    assert (sent.operation_key, sent.model, sent.reasoning_effort, sent.label) == (
-        "spawn-1",
+    assert (sent.model, sent.reasoning_effort, sent.label) == (
         "gpt-6.2-sol",
         "medium",
         None,

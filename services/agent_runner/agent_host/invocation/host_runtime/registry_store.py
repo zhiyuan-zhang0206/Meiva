@@ -2,9 +2,8 @@
 """The local Agent registry rows in `state/host.db`.
 
 `host.json` is the node bootstrap; the Agent roster (configured Agents, managed children and
-remote routes), the registry documents and the birth reservations live here. Rows hold
-the validated JSON of each entry; the scalar columns are projections of that JSON for direct
-SQL inspection.
+remote routes) and the registry documents live here. Rows hold the validated JSON of each
+entry; the scalar columns are projections of that JSON for direct SQL inspection.
 """
 
 from __future__ import annotations
@@ -53,13 +52,6 @@ _SCHEMA: Final[tuple[str, ...]] = (
     """
     CREATE TABLE IF NOT EXISTS host_registry_documents (
         name TEXT PRIMARY KEY,
-        body_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS host_birth_reservations (
-        receipt TEXT PRIMARY KEY CHECK (length(receipt) = 64),
         body_json TEXT NOT NULL,
         updated_at TEXT NOT NULL
     ) STRICT
@@ -270,26 +262,6 @@ def replace_documents(
             _ = conn.execute("DELETE FROM host_registry_documents WHERE name = ?", (name,))
         else:
             _put_document(conn, name, body, recorded_at)
-
-
-def read_reservation(conn: sqlite3.Connection, receipt: str) -> str | None:
-    row = object_of(
-        conn.execute(
-            "SELECT body_json FROM host_birth_reservations WHERE receipt = ?", (receipt,)
-        ).fetchone
-    )
-    return None if row is None else _TEXT.validate_python(row, strict=True)[0]
-
-
-def write_reservation(
-    conn: sqlite3.Connection, receipt: str, body_json: str, *, recorded_at: str
-) -> None:
-    _ = conn.execute(
-        "INSERT INTO host_birth_reservations (receipt, body_json, updated_at) VALUES (?, ?, ?) "
-        "ON CONFLICT (receipt) DO UPDATE SET body_json = excluded.body_json, "
-        "updated_at = excluded.updated_at",
-        (receipt, body_json, recorded_at),
-    )
 
 
 def _put_document(conn: sqlite3.Connection, name: str, body: str, recorded_at: str) -> None:

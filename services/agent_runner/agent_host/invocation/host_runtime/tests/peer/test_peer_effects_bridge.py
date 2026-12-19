@@ -148,7 +148,7 @@ async def test_bridge_peer_effects_admit_only_matching_known_callers(tmp_path: P
                 "send_message",
                 {"to": 405, "content": "must not deliver", "operation_key": "bad-send"},
             ),
-            ("spawn_agent", {"model": "must-not-spawn", "operation_key": "bad-spawn"}),
+            ("spawn_agent", {"model": "must-not-spawn"}),
         ):
             disagreed = await tool_call(
                 client,
@@ -188,7 +188,6 @@ async def test_bridge_peer_spawn_local_and_fork_validate_strict_outputs(
                 "harness": "codex",
                 "prompt": "do work",
                 "label": "child",
-                "operation_key": "peer-spawn-1",
             },
         )
         forked = await tool_call(
@@ -199,7 +198,6 @@ async def test_bridge_peer_spawn_local_and_fork_validate_strict_outputs(
                 "model": "child-model",
                 "harness": "codex",
                 "fork_from": 405,
-                "operation_key": "peer-spawn-2",
             },
         )
         assert spawned["model"] == "child-model"
@@ -254,7 +252,6 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
             model="child-model",
             machine="air",
             prompt="remote work",
-            operation_key="bridge-remote-spawn",
         )
         spawned = await mini_bridge.capabilities.spawn_agent(query, ExternalCaller(str(AGENT)))
         assert spawned.machine == "air"

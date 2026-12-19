@@ -1,5 +1,5 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-registry.md
-"""Typed access to the host.db Agent registry: Agent rows, routes and birth reservations."""
+"""Typed access to the host.db Agent registry: Agent rows and routes."""
 
 from __future__ import annotations
 
@@ -8,20 +8,14 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID
 
-from pydantic import Field
-
-from base.api_contracts.agent_contract import Harness
 from base.db.sqlite.write import write_transaction
 
 from ..config import (
     AgentConfig,
-    HexKey,
-    ManagedBirthFacts,
     RouteConfig,
-    StrictJSON,
 )
 from ..host_db import ensure_host_db
 from ..registry_store import (
@@ -31,41 +25,13 @@ from ..registry_store import (
     entries_of_kind,
     import_marker,
     mark_imported,
-    read_reservation,
     registry_database,
     replace_documents,
     stored_entry,
     upsert_rows,
-    write_reservation,
 )
 
 type AgentKind = Literal["configured", "managed"]
-
-
-class BirthWorkspace(StrictJSON):
-    path: Path
-    device: int
-    inode: int
-
-
-class BirthIntent(StrictJSON):
-    cluster: str
-    node: str
-    config: Path
-    workspace_root: Path
-    operation_key: str
-    model: Annotated[str, Field(min_length=1)] | None
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] | None = None
-    managed: ManagedBirthFacts | None = None
-    prompt: str | None = None
-    profile_sha256: HexKey | None = None
-    reasoning_effort: str | None = None
-
-
-class BirthReservation(StrictJSON):
-    intent: BirthIntent
-    agent: UUID
-    workspace: BirthWorkspace | None = None
 
 
 def agent_row(entry: AgentConfig, kind: AgentKind) -> RegistryRow:
@@ -133,13 +99,6 @@ class HostRegistry:
         with write_transaction(self.database, darwin=self.darwin, timeout_s=self.timeout_s) as conn:
             yield conn
 
-    def reservation(self, receipt: str) -> BirthReservation | None:
-        if not self.database.is_file():
-            return None
-        with self.write() as conn:
-            body = read_reservation(conn, receipt)
-        return None if body is None else BirthReservation.model_validate_json(body)
-
     def seed(
         self,
         *,
@@ -166,12 +125,6 @@ class HostRegistry:
                 replace_documents(conn, documents, recorded_at=recorded_at)
             mark_imported(conn, source_sha256, recorded_at=recorded_at)
 
-    def reserve(self, receipt: str, reservation: BirthReservation) -> None:
-        with self.write() as conn:
-            write_reservation(
-                conn, receipt, reservation.model_dump_json(), recorded_at=self.recorded_at()
-            )
-
     def entry(self, agent: UUID) -> tuple[AgentKind, AgentConfig] | None:
         if not self.database.is_file():
             return None
@@ -184,10 +137,17 @@ class HostRegistry:
 
     def register(self, entry: AgentConfig, kind: AgentKind) -> None:
         with self.write() as conn:
-            prior = stored_entry(conn, str(entry.agent))
-            if prior is not None and AgentConfig.model_validate_json(prior[1]) != entry:
+            self.register_in(conn, entry, kind)
+
+    def register_in(self, conn: Connection, entry: AgentConfig, kind: AgentKind) -> None:
+        prior = stored_entry(conn, str(entry.agent))
+        if prior is not None:
+            prior_kind, prior_body = prior
+            if prior_kind == "route":
+                raise RegistryConflictError("the birth identity is registered as a remote route")
+            if AgentConfig.model_validate_json(prior_body) != entry:
                 raise RegistryConflictError("birth identity is already configured differently")
-            _ = upsert_rows(conn, (agent_row(entry, kind),), recorded_at=self.recorded_at())
+        _ = upsert_rows(conn, (agent_row(entry, kind),), recorded_at=self.recorded_at())
 
     def managed_children(self) -> tuple[AgentConfig, ...]:
         if not self.database.is_file():
@@ -195,11 +155,6 @@ class HostRegistry:
         with self.write() as conn:
             bodies = entries_of_kind(conn, "managed")
         return tuple(AgentConfig.model_validate_json(body) for body in bodies)
-
-
-def managed_birth_scope(home: Path) -> Path:
-    """The scope every managed birth reservation names; once the managed-births file path."""
-    return home / "state" / "managed-chat-births.json"
 
 
 def _agent_kind(kind: RegistryKind) -> AgentKind:

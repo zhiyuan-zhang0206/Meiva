@@ -53,7 +53,6 @@ from base.api_contracts.peer_capability import (
     AgentStatusRow,
     SpawnLabel,
     SpawnModel,
-    SpawnOperationKey,
     SpawnPrompt,
 )
 from base.api_contracts.runtime_event import LegacyAgentAlias
@@ -128,7 +127,6 @@ class SelfTimelineRead(_Wire):
 
 class SpawnAgent(_Wire):
     action: Literal["spawn"] = "spawn"
-    operation_key: SpawnOperationKey | None = None
     prompt: SpawnPrompt | None = None
     label: SpawnLabel | None = None
     harness: Harness | None = None

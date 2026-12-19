@@ -85,7 +85,6 @@ class AgentCallReply(_Wire):
 
 class RemoteSpawnCall(_Wire):
     nonce: Token
-    operation_key: Token
     parent_alias: LegacyAgentAlias | None = None
     prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
     label: Annotated[str, Field(min_length=1, max_length=256)] | None = None

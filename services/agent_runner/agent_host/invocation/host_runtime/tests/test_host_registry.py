@@ -1,7 +1,6 @@
 import asyncio
 import json
 from contextlib import nullcontext
-from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -10,11 +9,11 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
-from base.agents.inbox.host_write import OperationKey
 from base.agents.incarnation.host_sdk import SpawnAgent
 from base.cluster.authority.peer_contract.legacy_aliases import index_legacy_aliases
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.peer_contract.trust import AgentNumbering
+from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -25,9 +24,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     NodeConfig,
+    RouteConfig,
     read_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+    route_row,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.registry.seed import (
     seed_registry,
 )
@@ -36,6 +39,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry_store imp
     read_archived_parents,
     read_stored_registry,
     replace_documents,
+    upsert_rows,
 )
 from services.agent_runner.host_deploy import (
     AgentRegistryMissingError,
@@ -202,7 +206,7 @@ def test_fresh_node_birth_seeds_the_registry_and_writes_only_host_db(tmp_path: P
         }
     ).encode()
     _ = config.write_bytes(raw)
-    request = BirthRequest(home, config, root, OperationKey("first-agent"), None)
+    request = BirthRequest(home, config, root, None)
     receipt = configure_birth(
         request,
         allocate_agent=lambda: _OFFLINE,
@@ -219,11 +223,7 @@ def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
     request, legacy = seeded_home(tmp_path, agents=2, routes=1)
     registry = fixture_registry(request.home)
     bootstrap = request.config.read_bytes()
-    receipt = configure_birth(
-        replace(request, operation_key=request.operation_key),
-        allocate_agent=lambda: _OFFLINE,
-        registry=registry,
-    )
+    receipt = configure_birth(request, allocate_agent=lambda: _OFFLINE, registry=registry)
     assert request.config.read_bytes() == bootstrap
     assert not (request.home / "state" / "births").exists()
     config = read_config(request.config, home=request.home)
@@ -308,9 +308,7 @@ async def test_managed_birth_writes_only_host_db(
     alias = await birth.create_child(parent, SpawnAgent(model="child-model"), nullcontext)
     (child,) = registered
     assert request.config.read_bytes() == bootstrap
-    births = request.home / "state" / "births"
-    managed_file = request.home / "state" / "managed-chat-births.json"
-    assert not births.exists() and not managed_file.exists()
+    assert not (request.home / "state" / "births").exists()
     assert registry.managed_children() == (child,)
     facts = child.managed_birth
     assert facts is not None and facts.alias == alias
@@ -326,3 +324,63 @@ async def test_managed_birth_writes_only_host_db(
     ).local_agents
     assert resumed_agents == {parent}
     assert registry.managed_children() == (child,)
+
+
+async def test_managed_birth_commits_registry_and_number_together(
+    tmp_path: Path,
+) -> None:
+    request, _ = seeded_home(tmp_path, agents=1, routes=0)
+    base = _managed_state(request, tmp_path)
+    registry = fixture_registry(request.home)
+    config = read_config(request.config, home=request.home)
+    assert config == base
+    state = prepare_managed_birth(config, registry=registry, user_home=request.home)
+    assert state is not None
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    registered: list[AgentConfig] = []
+
+    async def register(entry: AgentConfig) -> None:
+        registered.append(entry)
+
+    birth = ManagedBirthService(
+        state,
+        writes,
+        provisioned.aliases,
+        lambda: datetime(2026, 12, 17, tzinfo=UTC),
+        lambda: _CHILD,
+        register,
+        asyncio.Event(),
+    )
+    blocker = route_row(RouteConfig(agent=_CHILD, host_node="air"))
+    with registry.write() as conn:
+        _ = upsert_rows(conn, (blocker,), recorded_at=registry.recorded_at())
+    parent = config.agents[0].agent
+    with pytest.raises(RegistryConflictError, match="registered as a remote route"):
+        _ = await birth.create_child(parent, SpawnAgent(model="child-model"), nullcontext)
+    assert not (tmp_path / "child-workspaces" / str(_CHILD)).exists()
+    assert not registered
+    with read_transaction(registry.database, timeout_s=2) as conn:
+        assert conn.execute(
+            "SELECT kind FROM host_agent_registry WHERE agent_uuid = ?", (str(_CHILD),)
+        ).fetchone() == ("route",)
+        assert conn.execute("SELECT COUNT(*) FROM host_agent_numbers").fetchone() == (0,)
+        assert conn.execute(
+            "SELECT next_ordinal FROM host_agent_number_head WHERE singleton = 1"
+        ).fetchone() == (0,)
+    with registry.write() as conn:
+        _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (str(_CHILD),))
+
+    alias = await birth.create_child(parent, SpawnAgent(model="child-model"), nullcontext)
+    assert alias == 101
+    (child,) = registered
+    assert child.agent == _CHILD
+    assert child.managed_birth is not None and child.managed_birth.alias == alias
+    with read_transaction(registry.database, timeout_s=2) as conn:
+        assert conn.execute("SELECT agent, alias FROM host_agent_numbers").fetchone() == (
+            str(_CHILD),
+            alias,
+        )
+        assert conn.execute(
+            "SELECT next_ordinal FROM host_agent_number_head WHERE singleton = 1"
+        ).fetchone() == (1,)

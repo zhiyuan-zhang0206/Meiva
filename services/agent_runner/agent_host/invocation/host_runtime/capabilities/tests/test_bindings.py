@@ -585,8 +585,6 @@ async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: P
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "reasoning_effort": 1}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "machine": 1}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "display_to_user": "false"}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "operation_key": ""}),
-        (SpawnAgentQuery, {"caller": ROOT, "model": "m", "operation_key": "x" * 257}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": "   "}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": True}),
         (SpawnAgentQuery, {"caller": ROOT, "model": "m", "fork_from": 0}),
@@ -766,7 +764,6 @@ def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
     }
     assert spawn.model_dump(mode="json") == {
         "action": "spawn",
-        "operation_key": None,
         "prompt": None,
         "label": None,
         "harness": "codex",
