@@ -72,6 +72,7 @@ from .capabilities.user.contracts import (
     AgentSend,
     UserCancelTurn,
     UserConfigure,
+    UserEmpty,
     UserLiveRosterQuery,
     UserReadTurn,
     UserScopedWatch,
@@ -112,7 +113,8 @@ from .interactions.user_routing.route_actions import (
     UserDelivery,
     UserRouteActions,
 )
-from .peer.agent_label import LabelledAgent, birth_displays, labelled_agent
+from .notifications.snapshot import HostNotifications
+from .peer.agent_label import LabelledAgent, agent_alias, birth_displays, labelled_agent
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.user_activity import WorkerIdentity, directory_worker, managed_worker
@@ -194,6 +196,7 @@ class LocalRoutes(UserRouteActions):
     projection: ProjectionReader | None = None
     user_access: UserAccess = field(default_factory=UserAccess)
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
+    notifications: HostNotifications | None = None
     _roster: RosterCache[LabelledAgent] = field(default_factory=RosterCache, init=False)
 
     def __post_init__(self) -> None:
@@ -285,6 +288,7 @@ class LocalRoutes(UserRouteActions):
         routes["POST", RUNTIME_CONFIGURE_PATH] = _errors(
             current.route_legacy("configure", UserConfigure)
         )
+        routes["POST", "/host-local/notifications"] = _errors(self.read_notifications)
         return routes
 
     def _local_user_route(self, endpoint: UserOperations, binding: UserBinding) -> RouteHandler:
@@ -595,10 +599,7 @@ class LocalRoutes(UserRouteActions):
                 if harness is None:
                     archived.append(str(agent))
                 else:
-                    alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
-                    birth = self.managed_births.get(agent)
-                    if birth is not None:
-                        alias = birth.alias
+                    alias = agent_alias(agent, self.aliases, self.managed_births)
                     model = self.models.get(agent)
                     agents.append(
                         {
@@ -620,6 +621,14 @@ class LocalRoutes(UserRouteActions):
     async def read_agent_rows(self) -> tuple[RosterAgent, ...]:
         agents, _ = await self.read_roster()
         return tuple(row for row, _ in agents)
+
+    async def read_notifications(self, body: bytes) -> JSONAnswer:
+        _ = UserEmpty.model_validate_json(body)
+        notifications = self.notifications
+        if notifications is None:
+            return _json(503, {"error": "notification snapshots are unavailable"})
+        snapshot = await notifications.snapshot()
+        return 200, snapshot.model_dump_json().encode(), "application/json"
 
     async def agent_by_alias(self, alias: int) -> UUID | None:
         if self.lookup_number is not None:

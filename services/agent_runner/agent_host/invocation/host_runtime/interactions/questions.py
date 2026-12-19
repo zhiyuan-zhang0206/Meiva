@@ -62,7 +62,8 @@ _IDS = TypeAdapter(list[int])
 _INBOX_ID = TypeAdapter(int)
 
 
-def _open(conn: Connection) -> list[PendingQuestion]:
+def read_open_questions(conn: Connection) -> list[PendingQuestion]:
+    """The pending questions of one Agent, newest last, read inside the caller's connection."""
     table = object_of(
         conn.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_questions'"
@@ -142,7 +143,7 @@ class HostQuestions:
                 if not state.writable:
                     raise NotCurrentHostError("Questions require the current writable Home")
                 claim(conn)
-            return _open(conn)
+            return read_open_questions(conn)
 
     def ask(
         self, agent: UUID, body: AskBatch, key: OperationKey, authorize: QuestionClaimCheck
@@ -162,7 +163,7 @@ class HostQuestions:
             previous = _receipt(conn, "ask", key, digest)
             if previous is not None:
                 return AskResult(ids=_IDS.validate_json(previous))
-            if len(_open(conn)) + len(body.questions) > _MAX_OPEN:
+            if len(read_open_questions(conn)) + len(body.questions) > _MAX_OPEN:
                 raise ValueError("Too many open questions")
             ids: list[int] = []
             created_at = self.now()
@@ -191,7 +192,7 @@ class HostQuestions:
             if not state.writable:
                 raise NotCurrentHostError("Questions require the current writable Host")
             authorize(conn)
-            if not any(item.id == question_id for item in _open(conn)):
+            if not any(item.id == question_id for item in read_open_questions(conn)):
                 row = (
                     object_of(
                         conn.execute(
@@ -239,7 +240,7 @@ class HostQuestions:
             if previous is not None:
                 inbox_id = _INBOX_ID.validate_json(previous)
             else:
-                open_questions = _open(conn)
+                open_questions = read_open_questions(conn)
                 if [item.id for item in open_questions] != [item.id for item in ordered]:
                     return open_questions
                 blocks: list[str] = []

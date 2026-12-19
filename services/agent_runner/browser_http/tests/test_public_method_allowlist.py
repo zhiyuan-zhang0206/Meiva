@@ -37,6 +37,7 @@ _ALLOWLIST: tuple[tuple[str, frozenset[str]], ...] = (
     ("/api/schedules", frozenset({"GET"})),
     ("/api/schedules/runs", frozenset({"GET"})),
     ("/api/chat/live/agents", frozenset({"GET"})),
+    ("/api/notifications", frozenset({"GET"})),
     ("/api/status/live", frozenset({"GET"})),
     ("/api/status/usage", frozenset({"GET"})),
     ("/api/status/balances", frozenset({"GET"})),

@@ -5,6 +5,7 @@ from contextlib import AbstractContextManager, AsyncExitStack, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
+from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Protocol
@@ -128,9 +129,16 @@ def _ensure_overrides_schema(conn: Connection) -> None:
 
 
 class RuntimeStore:
-    def __init__(self, writes: HostLocalWrites, config: HostConfig) -> None:
+    def __init__(
+        self,
+        writes: HostLocalWrites,
+        config: HostConfig,
+        *,
+        meiva_database: Callable[[UUID], Path | None] | None = None,
+    ) -> None:
         self.writes = writes
         self.config = config
+        self.meiva_database = meiva_database
         self.database = writes.node.host_db.with_name("runtime-overrides.sqlite3")
         self.entries = {entry.agent: entry for entry in config.agents}
         self.saved: dict[UUID, _Saved] = {}
@@ -317,6 +325,7 @@ class RuntimeHarnesses:
             self.read_reply,
             clock.now,
             live_reply=self._live_reply,
+            meiva_database=store.meiva_database,
         )
         self.notify_handoff: Callable[[UUID], None] | None = None
         self.sender_lookup: SenderLookup | None = None

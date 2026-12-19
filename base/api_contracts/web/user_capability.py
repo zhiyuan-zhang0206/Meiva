@@ -37,6 +37,7 @@ type HostLocalAction = Literal[
     "roster",
     "history",
     "commands",
+    "notifications",
     "user-live-agents",
     "attention-focus",
     "host-schedules",

@@ -53,3 +53,10 @@ class HostProcess:
     embedding_locator: EmbeddingLocator | None = None
     meiva_harness_fallbacks: MeivaHarnessFallbacks | None = None
     supervisor: ProcessSupervisor = field(kw_only=True)
+
+    def meiva_database(self, agent: UUID) -> Path | None:
+        fallback = self.meiva_harness_fallbacks
+        if fallback is not None and agent in fallback.configs:
+            return fallback.configs[agent].database
+        config = self.meiva_harness.get(agent)
+        return None if config is None else config.database

@@ -32,6 +32,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 from .chat_view import node_chat_view_router
 from .live_chat import stream_live_chat
+from .notifications import node_notifications_router
 from .schedules import node_schedules_router
 from .session import NodeSessions
 from .status import live_node_status_router
@@ -378,6 +379,7 @@ def create_browser_app(
         _agent_routes(sessions, call_host, updating if updating is not None else asyncio.Event())
     )
     app.include_router(node_chat_view_router(sessions, call_host))
+    app.include_router(node_notifications_router(sessions.authenticate, call_host))
     app.include_router(live_node_status_router(sessions.authenticate, call_host))
     app.include_router(node_schedules_router(sessions.authenticate, call_host))
     for extra in extra_routers:

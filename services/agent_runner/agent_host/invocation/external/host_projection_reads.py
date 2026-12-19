@@ -13,6 +13,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from pathlib import Path
 from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
@@ -61,12 +62,16 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
     HostTurnStatus,
     ProjectedTurn,
+    ProjectedTurnResult,
     ProjectedTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
     read_cli_turn,
+)
+from services.agent_runner.agent_host.invocation.settlement.delivery_evidence import (
+    meiva_reply,
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     projected_reply_created_at,
@@ -463,6 +468,7 @@ class ProjectionReader:
     now: Callable[[], datetime] = field(default=utc_now)
     running_inboxes: Callable[[UUID], frozenset[int]] | None = None
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None
+    meiva_database: Callable[[UUID], Path | None] | None = None
 
     def read_candidates(
         self,
@@ -687,7 +693,11 @@ class ProjectionReader:
                 projected = read_projected_turn_for_publication(conn, publication_id)
                 if projected is not None and projected.status is ProjectedTurnStatus.COMPLETED:
                     inputs = read_projected_turn_inputs(conn, projected.turn_key)
-                    return ("projected", inputs[0]) if inputs else ("text", None)
+                    if not inputs:
+                        return ("text", None)
+                    if projected.result.harness == "meiva":
+                        return ("meiva", _LatestMeiva(projected.result, tuple(inputs)))
+                    return ("projected", inputs[0])
                 cli = read_cli_turn(conn, publication_id, timeline_seq=seq)
                 if cli is not None:
                     return ("cli", cli)
@@ -718,6 +728,14 @@ class ProjectionReader:
                 reply = None
             with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
                 return reply or None
+        if kind == "meiva":
+            if not isinstance(value, _LatestMeiva):
+                raise TypeError("Malformed Meiva latest reply row")
+            database = None if self.meiva_database is None else self.meiva_database(agent)
+            if database is None:
+                return None
+            reply = await asyncio.to_thread(meiva_reply, database, value.result, value.inputs)
+            return reply or None
         if not isinstance(value, int):
             raise TypeError("Malformed projected timeline row")
         resolved = await self.resolve_turn(
@@ -740,6 +758,12 @@ class _SeqRow:
 @dataclass(frozen=True, slots=True)
 class _LiveTurnSnapshot:
     live: HostTurnRecord
+
+
+@dataclass(frozen=True, slots=True)
+class _LatestMeiva:
+    result: ProjectedTurnResult
+    inputs: tuple[int, ...]
 
 
 def projection_sources(
@@ -766,6 +790,7 @@ def runtime_projection(
     cli_reply: CliReplyResolver,
     now: Callable[[], datetime],
     live_reply: LiveReplyReader | None = None,
+    meiva_database: Callable[[UUID], Path | None] | None = None,
 ) -> ProjectionReader:
     return ProjectionReader(
         writes,
@@ -773,4 +798,5 @@ def runtime_projection(
         cli_reply=cli_reply,
         live_reply=live_reply,
         now=now,
+        meiva_database=meiva_database,
     )

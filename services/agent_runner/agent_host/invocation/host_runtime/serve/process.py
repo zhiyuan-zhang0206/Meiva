@@ -65,8 +65,9 @@ from ..interactions.runtime_overrides import (
 )
 from ..interactions.steps import HostSteps
 from ..interactions.timeline_turn import timeline_sender_lookup
+from ..notifications.snapshot import HostNotifications
 from ..peer.agent_calls import AgentPeerCalls
-from ..peer.agent_label import birth_displays
+from ..peer.agent_label import agent_alias, birth_displays
 from ..peer.host_status import HostStatusService, host_status
 from ..peer.listener import PeerRoute
 from ..peer.live_chat import LiveChatWatch
@@ -270,7 +271,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     )
     attached_status = _attached_run_status(process, writes)
     attached_inbox = AttachedInbox(writes, attached, mcp_hub, attached_status)
-    runtime = RuntimeStore(writes, config)
+    runtime = RuntimeStore(writes, config, meiva_database=process.meiva_database)
     resume_config = await asyncio.to_thread(runtime.load)
     balances = await asyncio.to_thread(
         prepare_host_balances,
@@ -608,6 +609,14 @@ async def _run_live_services(
             attached_run_status=attached_status.read_current,
             user_access=mcp_bridge.user,
             attention_focus=usage.activity.record_focus,
+            notifications=HostNotifications(
+                writes,
+                lambda: tuple(provider_roster),
+                displays,
+                mcp_bridge.labels.birth,
+                lambda agent: agent_alias(agent, provisioned.aliases, usage.births),
+                harness.projection,
+            ),
         )
         lifecycle.timeline = local_routes.read_self_timeline
         user_activity = UserActivity(

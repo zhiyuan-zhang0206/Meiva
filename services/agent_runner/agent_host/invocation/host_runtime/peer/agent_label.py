@@ -15,6 +15,7 @@ from uuid import UUID
 from pydantic import AfterValidator
 
 from base.cluster.authority.peer_contract.authority import AuthorityState
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
 
@@ -90,6 +91,30 @@ def birth_displays(
         return (entry := configured.get(agent)) is None or entry.birth_display_to_user()
 
     return displayed
+
+
+def agent_alias(
+    agent: UUID,
+    aliases: LegacyAgentAliases | None,
+    managed_births: Mapping[UUID, ManagedBirthFacts],
+) -> int | None:
+    """The Agent's current number: a managed birth's number overrides the imported aliases."""
+    birth = managed_births.get(agent)
+    if birth is not None:
+        return birth.alias
+    return None if aliases is None else aliases.by_agent.get(agent)
+
+
+def display_name(agent: UUID, alias: int | None, label: str | None) -> str:
+    """How the user sees an Agent in Chat and in notifications.
+
+    Matches the console's `liveConversationLabel`: `#<alias> · <label>` when both are known,
+    `#<alias>` for a numbered Agent without a label, the label alone otherwise, and the Agent's
+    UUID when the Agent has neither.
+    """
+    if alias is None:
+        return label or str(agent)
+    return f"#{alias} · {label}" if label else f"#{alias}"
 
 
 type LabelledAgent = tuple[UUID, str | None]

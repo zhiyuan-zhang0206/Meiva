@@ -1,4 +1,4 @@
-exports = ["inline.py", "ports.py", "read_state.py", "sqlite_store.py", "timeline_row.py"]
+exports = ["inline.py", "ports.py", "preview.py", "read_state.py", "sqlite_store.py", "timeline_row.py"]
 
 [uses]
 "preview.py" = []
