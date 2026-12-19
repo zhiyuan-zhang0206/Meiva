@@ -11,14 +11,19 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.agents.history.live_cursor import AttachedCursor, TimelineCursor
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, LiveTimelinePage
+from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.to_user.delivery.sqlite_store import latest_publication_id
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.tests.ids import AGENT
 from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
@@ -100,22 +105,49 @@ def _record_row(kind: str, body: str, offset: int) -> bytes:
     return (json.dumps(row) + "\n").encode()
 
 
+async def _reply(_agent: object, result: HostTurnResult) -> str:
+    return f"answer {result.provider_turn_id}"
+
+
+class _Evidence:
+    def read_reply(self, query: ProjectedTurnQuery) -> str | None:
+        turn = query.turn  # type: ignore[attr-defined]
+        return f"answer {turn.result.provider_turn_id}"
+
+    def read_work(
+        self, query: ProjectedTurnQuery
+    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+        del query
+        return None
+
+    def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
+        del query
+        return None
+
+
+def _projection(writes: HostLocalWrites) -> ProjectionReader:
+    return ProjectionReader(
+        writes,
+        evidence=lambda _agent, _conn: _Evidence(),
+        cli_reply=_reply,
+        now=fixed_now,
+    )
+
+
 async def _host(tmp_path: Path) -> tuple[HostLocalWrites, HostTurnExecutor, LocalRoutes]:
     writes = fixture_host(tmp_path)
 
     async def execute(turn: HostTurnInput) -> HostTurnResult:
         return fixed_reply(turn.inbound.content)
 
-    async def reply(_agent: object, result: HostTurnResult) -> str:
-        return f"answer {result.provider_turn_id}"
-
-    turns = HostTurnExecutor(writes, execute, fixed_now, resolve_reply=reply)
+    turns = HostTurnExecutor(writes, execute, fixed_now)
     routes = LocalRoutes(
         writes,
         turns,
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("o:f"),
         sender_lookup=lambda sender: ("Peer" if sender == PEER else None, None),
+        projection=_projection(writes),
     )
     return writes, turns, routes
 
@@ -574,7 +606,7 @@ async def test_a_cli_turn_is_unread_and_the_last_message(tmp_path: Path) -> None
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         view = read_chat_view(conn, born_displayed=True)
     assert view.unread and view.seen_seq == seen
-    latest = await turns.read_latest_reply(AGENT, authorize=lambda _state: None)
+    latest = await _projection(writes).read_latest_reply(AGENT, authorize=lambda _state: None)
     assert latest == "answer later"
 
 

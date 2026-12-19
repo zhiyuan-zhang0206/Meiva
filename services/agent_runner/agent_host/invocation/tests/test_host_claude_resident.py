@@ -24,6 +24,10 @@ from base.host.boundary.untyped import object_sequence
 from base.lm.harness import HarnessInput
 from base.lm.harness.session import BackgroundKind
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.external.host_residents import (
     HostResidents,
     process_tree_rss,
@@ -31,10 +35,6 @@ from services.agent_runner.agent_host.invocation.external.host_residents import 
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_timeline_facts,
-    timeline_entries,
-)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
     HostTurnInput,
@@ -65,9 +65,18 @@ class _Wake:
 
 
 def _timeline_page(writes: HostLocalWrites, limit: int):
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        facts = read_timeline_facts(conn, AGENT, cursor=None, descending=False, limit=limit)
-        return timeline_entries(conn, facts, may_replay_work=False)
+    return tuple(
+        entry
+        for entry in ProjectionReader(writes).read_candidates(
+            AGENT,
+            cursor=None,
+            descending=False,
+            limit=limit,
+            authorize=None,
+            replay_work=False,
+        )
+        if isinstance(entry, ProjectedTimelineEntry)
+    )
 
 
 @dataclass
@@ -289,10 +298,12 @@ async def test_a_scheduled_wakeup_fires_after_its_turn_settled(tmp_path: Path) -
 
 
 async def _the_cli_turn_is_the_last_message(host: _Host) -> None:
-    executor = HostTurnExecutor(
-        host.writes, host.adapter.run_turn, system_clock().now, host.adapter.read_reply
+    reader = ProjectionReader(
+        host.writes,
+        cli_reply=host.adapter.read_reply,
+        now=system_clock().now,
     )
-    latest = await executor.read_latest_reply(AGENT, authorize=lambda _state: None)
+    latest = await reader.read_latest_reply(AGENT, authorize=lambda _state: None)
     assert latest == "wakeup fired", "the newest publication is the last message"
 
 

@@ -33,9 +33,10 @@ reconnect.
 
 The selected conversation reads `/api/agents/{agent}/timeline` newest first. Every row carries
 its own `timeline_key` (`inbox:<id>`, `cli:<after>:<publication>`, or an attached row's
-`inbox:`/`publication:`/`native:` key). Managed rows carry a stored `timeline_seq` for ordering,
-and a reply-bearing row carries `publication_seq`, which advances the chat view's `seen_seq`; the
-page returns one opaque `next_cursor` (`seq1:<seq>` for managed rows, or
+`inbox:`/`publication:`/`native:` key). Managed rows carry a stored `timeline_seq` for ordering.
+A managed inbox row with a reply also carries `publication_seq`, which advances the chat view's
+`seen_seq`; a CLI turn carries only `timeline_seq`, which the chat view uses as its publication
+sequence. The page returns one opaque `next_cursor` (`seq1:<seq>` for managed rows, or
 `attached:<binding>:<signature>:<upper>:<native>:<mmh_seq>` for attached rows) and the client
 sends it back as `before` for older rows. Prior-message history keeps its separate
 `before_prior_id` / `next_before_prior_id` cursor.

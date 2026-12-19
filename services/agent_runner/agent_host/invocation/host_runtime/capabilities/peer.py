@@ -35,7 +35,6 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentStatus,
     SpawnAgent,
 )
-from base.agents.to_user.delivery.sqlite_store import inline_publications_before
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryRow
 from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
@@ -44,8 +43,10 @@ from base.api_contracts.live_chat import (
     AttachedRunStatus,
     agent_run_status_from_attached,
 )
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.status import LiveHostPeerObservation
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    LatestReplyReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
@@ -63,8 +64,6 @@ def no_claim(_conn: Connection) -> None:
 
 
 class PeerTurns(Protocol):
-    async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None: ...
-
     def interrupt_with_reason(
         self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
     ) -> tuple[bool, HostTurnRecord | None]: ...
@@ -164,6 +163,7 @@ class HostDeliverFn(Protocol):
 class PeerAccess:
     writes: HostLocalWrites
     turns: PeerTurns
+    latest_reply: LatestReplyReader
     births: PeerBirths | None
     delivery: PeerDelivery | None
     calls: PeerCalls | None
@@ -198,15 +198,6 @@ def peer_row(
                     uuid=uuid, alias=alias or summary.agent_id, label=summary.name
                 )
     return AgentDirectoryRow(uuid=uuid, alias=alias, label=None)
-
-
-def latest_inline(writes: HostLocalWrites, agent: UUID) -> str | None:
-    try:
-        with writes.local_turn_transaction(agent, write=False) as (conn, _):
-            rows = inline_publications_before(conn, MAX_SEQ, 1)
-            return rows[0].content if rows else None
-    except NotCurrentHostError:
-        return None
 
 
 def cluster_host_node(
@@ -264,17 +255,21 @@ async def read_peer_message(
     host_node: Callable[[], str | None],
     local_node: str,
     writes: HostLocalWrites,
-    turns: PeerTurns,
+    latest_reply: LatestReplyReader,
     agent_calls: PeerCalls | None,
     source: UUID | None = None,
     authorize_source: Callable[[Connection], None] = no_claim,
 ) -> str | None:
-    message = await asyncio.to_thread(latest_inline, writes, cluster_uuid)
-    if message is not None:
-        return message
+    del writes
+    try:
+        local_reply = await latest_reply(cluster_uuid, authorize=lambda _state: None)
+    except NotCurrentHostError:
+        local_reply = None
+    else:
+        return local_reply
     peer_host = await asyncio.to_thread(host_node)
     if peer_host == local_node or peer_host is None:
-        return await turns.read_latest_reply(cluster_uuid, authorize=lambda _state: None)
+        return None
     if agent_calls is not None:
         res = await agent_calls.call(
             source,

@@ -19,14 +19,14 @@ from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe
 from base.lm.system_note import context_window_note
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.external.host_residents import HostResidents
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_timeline_facts,
-    timeline_entries,
-)
 from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
@@ -136,10 +136,19 @@ class _Codex:
         return path
 
     def inbounds(self) -> list[tuple[str, str]]:
-        with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            facts = read_timeline_facts(conn, AGENT, cursor=None, descending=False, limit=64)
-            page = timeline_entries(conn, facts, may_replay_work=False)
-        return [(e.fact.receipt.principal.value, e.fact.content) for e in page]
+        page = ProjectionReader(self.writes).read_candidates(
+            AGENT,
+            cursor=None,
+            descending=False,
+            limit=64,
+            authorize=None,
+            replay_work=False,
+        )
+        return [
+            (e.fact.receipt.principal.value, e.fact.content)
+            for e in page
+            if isinstance(e, ProjectedTimelineEntry)
+        ]
 
 
 def _host(tmp_path: Path) -> _Codex:

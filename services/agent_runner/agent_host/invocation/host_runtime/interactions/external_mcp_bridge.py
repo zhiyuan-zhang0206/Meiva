@@ -19,6 +19,9 @@ from fastapi import APIRouter
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules import HostScheduleEngine
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
@@ -78,6 +81,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     default_timezone: str | None
     attached_run_status: AttachedRunStatusReader
     birth_service: ManagedBirthService | None = None
+    projection: ProjectionReader | None = None
     loop: asyncio.AbstractEventLoop | None = None
     host_deliver: HostDeliverFn | None = None
     agent_calls: AgentPeerCalls | None = None
@@ -99,10 +103,13 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         self.labels = ShownLabels(
             self.writes, birth_labels(self.configured_agents, self.managed_births)
         )
+        if self.projection is None:
+            self.projection = ProjectionReader(self.writes, now=self.clock)
         delivery = None if self.agent_calls is None else self.agent_calls.delivery
         peer = PeerAccess(
             writes=self.writes,
             turns=self.turns,
+            latest_reply=self.projection.read_latest_reply,
             births=self.birth_service,
             delivery=delivery,
             calls=self.agent_calls,
@@ -238,6 +245,7 @@ def build_external_mcp_router(
     schedule_engine: HostScheduleEngine,
     default_timezone: str | None,
     birth_service: ManagedBirthService | None = None,
+    projection: ProjectionReader | None = None,
     loop: asyncio.AbstractEventLoop | None = None,
     issuer_url: str | None = None,
     allow_fake_ip_webhooks: bool = False,
@@ -273,6 +281,7 @@ def build_external_mcp_router(
         schedule_engine=schedule_engine,
         default_timezone=default_timezone,
         birth_service=birth_service,
+        projection=projection,
         loop=loop,
         host_deliver=host_deliver,
         agent_calls=agent_calls,

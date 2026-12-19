@@ -22,16 +22,16 @@ from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedTimelineEntry,
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_routing.settle_route import (
     settle_unresolved,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_timeline_facts,
-    timeline_entries,
-)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_HANDOFF_KIND,
     HostTurnContractError,
@@ -52,15 +52,18 @@ class _Wake:
 
 
 def _timeline_page(turns: HostTurnExecutor, *, limit: int, descending: bool = False):
-    with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        facts = read_timeline_facts(
-            conn,
+    return tuple(
+        entry
+        for entry in ProjectionReader(turns.writes, now=turns.now).read_candidates(
             AGENT,
             cursor=None,
             descending=descending,
             limit=limit,
+            authorize=None,
+            replay_work=False,
         )
-        return timeline_entries(conn, facts, may_replay_work=False)
+        if isinstance(entry, ProjectedTimelineEntry)
+    )
 
 
 def _now() -> datetime:

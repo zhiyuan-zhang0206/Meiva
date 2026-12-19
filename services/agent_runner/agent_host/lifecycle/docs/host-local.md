@@ -366,9 +366,10 @@ The Node UI reads the claimed turn's `inbox_id_decimal` from the timeline. The d
 and continues with the opaque `before` cursor and `next_cursor`. Each row
 carries its own `timeline_key`: `inbox:<id>` for an inbox row and
 `cli:<after_inbox_id>:<publication_id>` for a top-level CLI turn. Managed rows
-also carry `timeline_seq` for ordering and `publication_seq` when the row has a
-publication; the stored sequence also orders unread, the read bound and the last
-message, while `publication_id` remains the publication identity. A CLI turn
+also carry `timeline_seq` for ordering; a managed inbox row with a reply also
+carries `publication_seq`, while a CLI turn carries only `timeline_seq`, used as
+its publication sequence. The stored sequence also orders unread, the read bound
+and the last message, while `publication_id` remains the publication identity. A CLI turn
 sorts at its write-time sequence, after any row already written including a
 pending inbox row; `after_inbox_id` remains its usage-attribution anchor.
 An input carries the operator source class only when its saved principal matches

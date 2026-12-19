@@ -1,0 +1,611 @@
+"""Read live Chat timeline rows, last replies and read turns from the turn projection.
+
+The stored per-agent sequence (`agent_timeline_row`) orders inbox rows and CLI-origin turns; each
+inbox row reads its settled turn, status, publication and record work through the projected-turn
+store and its record/checkpoint evidence reader. Rows that have no projected turn yet (queued,
+running, or an unprojected host failure) read the live claim store until the delivery service takes
+that over.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from sqlite3 import Connection
+from typing import Protocol
+from uuid import UUID
+
+from base.agents.history.timeline_item import TimelineItem
+from base.agents.inbox.sqlite_store import (
+    HostInboundFact,
+    read_inbound_fact,
+    read_inbound_received_times,
+)
+from base.agents.incarnation.prior_messages import read_latest_prior_reply
+from base.agents.to_user.delivery.sqlite_store import publication_by_id
+from base.agents.to_user.delivery.timeline_row import TimelineRow, publication_timeline_seq
+from base.api_contracts.runtime_event import MAX_SEQ
+from base.clock import utc_now
+from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.external.host_projection import (
+    ExternalRecordReader,
+    ExternalRecordSource,
+)
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_turn_facts import (
+    read_timeline_rows,
+    read_turn_timings,
+)
+from services.agent_runner.agent_host.invocation.host_turn_projection import (
+    ProjectedTurnEvidence,
+    ProjectedTurnQuery,
+    read_projected_input_timestamp,
+    read_projected_reply,
+    read_projected_work,
+)
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    has_turn_schema,
+    read_turn,
+    read_work_steps,
+    reply_publication_timestamp,
+    steered_foreground,
+)
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostScopeCheck,
+    HostTurnRecord,
+    HostTurnResult,
+    HostTurnStatus,
+    ProjectedTurn,
+    ProjectedTurnStatus,
+)
+from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
+    CliTurn,
+    read_cli_turn,
+)
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    projected_reply_created_at,
+    read_projected_turn_for_inbox,
+    read_projected_turn_for_publication,
+    read_projected_turn_inputs,
+    read_projected_work_steps,
+)
+
+type ProjectionEvidenceFactory = Callable[[UUID, Connection], ProjectedTurnEvidence | None]
+type CliReplyResolver = Callable[[UUID, HostTurnResult], Awaitable[str]]
+
+
+class LatestReplyReader(Protocol):
+    async def __call__(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None: ...
+
+
+def _no_evidence(_agent: UUID, _conn: Connection) -> ProjectedTurnEvidence | None:
+    return None
+
+
+@dataclass(slots=True)
+class HostProjectionEvidence:
+    """Record evidence reader for one Agent's projected external turns."""
+
+    conn: Connection
+    sources: Mapping[str, ExternalRecordSource]
+    _external: ExternalRecordReader | None = field(default=None, init=False)
+
+    def _record_reader(self) -> ExternalRecordReader | None:
+        if not self.sources:
+            return None
+        if self._external is None:
+            self._external = ExternalRecordReader(self.conn, dict(self.sources))
+        return self._external
+
+    def read_reply(self, query: ProjectedTurnQuery) -> str | None:
+        reader = self._record_reader()
+        return None if reader is None else reader.read_reply(query)
+
+    def read_work(
+        self, query: ProjectedTurnQuery
+    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+        reader = self._record_reader()
+        return None if reader is None else reader.read_work(query)
+
+    def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
+        reader = self._record_reader()
+        return None if reader is None else reader.read_input_timestamp(query)
+
+
+def record_evidence_factory(
+    sources: Callable[[UUID], Mapping[str, ExternalRecordSource]],
+) -> ProjectionEvidenceFactory:
+    def factory(agent: UUID, conn: Connection) -> ProjectedTurnEvidence:
+        return HostProjectionEvidence(conn, sources(agent))
+
+    return factory
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectedTimelineEntry:
+    """One inbox row of the live Chat timeline, its turn and its projection metadata."""
+
+    fact: HostInboundFact
+    projected: ProjectedTurn | None
+    live: HostTurnRecord | None
+    work_steps: tuple[TimelineItem, ...]
+    may_replay_work: bool
+    received_at: str | None = None
+    reply_created_at: str | None = None
+    timing: tuple[str, str | None] | None = None
+    foreground_inbox_id: int | None = None
+    timeline_seq: int = 0
+    publication_seq: int | None = None
+
+    @property
+    def turn(self) -> ProjectedTurn | HostTurnRecord | None:
+        return self.projected if self.projected is not None else self.live
+
+    @property
+    def publication_id(self) -> int | None:
+        if self.projected is not None:
+            return self.projected.publication_id
+        return None if self.live is None else self.live.publication_id
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedTurnEvidence:
+    reply: str | None
+    reply_unavailable: bool
+    work: tuple[str | None, tuple[TimelineItem, ...]] | None
+    input_timestamp: str | None
+
+
+def _published_seq(conn: Connection, publication_id: int | None) -> int | None:
+    if publication_id is None:
+        return None
+    seq = publication_timeline_seq(conn, publication_id)
+    if seq is None:
+        raise ValueError("Timeline reply publication has no stored sequence")
+    return seq
+
+
+def entry_status_value(projected: ProjectedTurn | None, live: HostTurnRecord | None) -> str:
+    if projected is not None:
+        return projected.status.value
+    if live is not None:
+        return live.status.value
+    return "received"
+
+
+def wire_turn_status(
+    projected: ProjectedTurn | None, live: HostTurnRecord | None
+) -> tuple[str, str | None, str | None]:
+    if projected is not None:
+        detail = projected.failure_detail
+        if projected.status is ProjectedTurnStatus.COMPLETED:
+            return "completed", None, detail
+        if projected.status is ProjectedTurnStatus.INTERRUPTED:
+            return "failed", "interrupted", detail
+        reason = None if projected.failure_reason is None else projected.failure_reason.value
+        return "failed", reason, detail
+    if live is not None:
+        return (
+            live.status.value,
+            None if live.failure_reason is None else live.failure_reason.value,
+            live.failure_detail,
+        )
+    return "received", None, None
+
+
+def projected_turn_result(
+    projected: ProjectedTurn | None, live: HostTurnRecord | None
+) -> dict[str, object] | None:
+    if projected is not None:
+        return projected.result.model_dump(mode="json")
+    if live is not None and live.result is not None:
+        return live.result.model_dump(mode="json")
+    return None
+
+
+def _live_entry_fields(
+    conn: Connection, inbox_id: int, *, may_replay_work: bool
+) -> tuple[
+    HostTurnRecord | None,
+    tuple[TimelineItem, ...],
+    tuple[str, str | None] | None,
+    int | None,
+    str | None,
+    int | None,
+    bool,
+]:
+    live = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
+    if live is None:
+        return None, (), None, None, None, None, False
+    steering = steered_foreground(conn, inbox_id)
+    if live.status is HostTurnStatus.RUNNING and steering is not None and not steering[1]:
+        return None, (), None, None, None, None, False
+    work = read_work_steps(conn, (inbox_id,)).get(inbox_id, ())
+    timing = read_turn_timings(conn, (inbox_id,)).get(inbox_id)
+    publication_id = live.publication_id
+    return (
+        live,
+        work,
+        timing,
+        publication_id,
+        reply_publication_timestamp(conn, live),
+        None if steering is None else steering[0],
+        may_replay_work and live.status is HostTurnStatus.COMPLETED,
+    )
+
+
+def _projected_entry(
+    conn: Connection,
+    fact: HostInboundFact,
+    row: object,
+    *,
+    may_replay_work: bool,
+) -> ProjectedTimelineEntry:
+    inbox_id = fact.receipt.inbox_id
+    projected = read_projected_turn_for_inbox(conn, inbox_id)
+    if projected is not None:
+        live = None
+        work = read_projected_work_steps(conn, (projected.turn_key,)).get(projected.turn_key, ())
+        timing = (
+            None if projected.started_at is None else (projected.started_at, projected.ended_at)
+        )
+        publication_id = projected.publication_id
+        reply_created_at = projected_reply_created_at(conn, projected)
+        inputs = read_projected_turn_inputs(conn, projected.turn_key)
+        foreground = inputs[0] if len(inputs) > 1 and inputs[0] != inbox_id else None
+        replay = may_replay_work and projected.status is ProjectedTurnStatus.COMPLETED
+    else:
+        live, work, timing, publication_id, reply_created_at, foreground, replay = (
+            _live_entry_fields(conn, inbox_id, may_replay_work=may_replay_work)
+        )
+    received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
+    seq = getattr(row, "seq", None)
+    if type(seq) is not int:
+        raise ValueError("Timeline inbox row has no stored sequence")
+    return ProjectedTimelineEntry(
+        fact,
+        projected,
+        live,
+        work,
+        replay,
+        received,
+        reply_created_at,
+        timing,
+        foreground,
+        seq,
+        _published_seq(conn, publication_id),
+    )
+
+
+def _row_candidate(
+    conn: Connection,
+    agent: UUID,
+    row: TimelineRow,
+    *,
+    may_replay_work: bool,
+) -> ProjectedTimelineEntry | CliTurn | None:
+    if row.kind == "inbox":
+        if row.inbox_id is None:
+            raise ValueError("Malformed timeline inbox candidate")
+        fact = read_inbound_fact(conn, agent, row.inbox_id)
+        if fact is None:
+            raise ValueError("Timeline inbox candidate disappeared in its snapshot")
+        return _projected_entry(conn, fact, row, may_replay_work=may_replay_work)
+    if row.publication_id is None:
+        raise ValueError("Malformed timeline CLI turn candidate")
+    return read_cli_turn(conn, row.publication_id, timeline_seq=row.seq)
+
+
+def _foreground_carriers(
+    candidates: tuple[ProjectedTimelineEntry | CliTurn, ...],
+) -> dict[int, int]:
+    page_ids = {
+        item.fact.receipt.inbox_id
+        for item in candidates
+        if isinstance(item, ProjectedTimelineEntry)
+    }
+    carriers: dict[int, int] = {}
+    for item in candidates:
+        if not isinstance(item, ProjectedTimelineEntry):
+            continue
+        foreground = item.foreground_inbox_id
+        if foreground is None or foreground in page_ids:
+            continue
+        inbox_id = item.fact.receipt.inbox_id
+        if foreground not in carriers or inbox_id < carriers[foreground]:
+            carriers[foreground] = inbox_id
+    return carriers
+
+
+def _with_foreground_work(
+    conn: Connection,
+    candidates: tuple[ProjectedTimelineEntry | CliTurn, ...],
+) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
+    carriers = _foreground_carriers(candidates)
+    if not carriers:
+        return candidates
+    steps = read_work_steps(conn, tuple(carriers))
+    result: list[ProjectedTimelineEntry | CliTurn] = []
+    for item in candidates:
+        if (
+            isinstance(item, ProjectedTimelineEntry)
+            and not item.work_steps
+            and item.foreground_inbox_id is not None
+            and carriers.get(item.foreground_inbox_id) == item.fact.receipt.inbox_id
+        ):
+            result.append(replace(item, work_steps=steps.get(item.foreground_inbox_id, ())))
+        else:
+            result.append(item)
+    return tuple(result)
+
+
+def read_timeline_entries(
+    conn: Connection,
+    agent: UUID,
+    *,
+    cursor: int | None,
+    descending: bool,
+    limit: int,
+    may_replay_work: bool,
+) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
+    """Read inbox and CLI-turn candidates for one page in stored sequence order."""
+    if type(limit) is not int or not 0 < limit <= MAX_SEQ:
+        raise ValueError("invalid timeline page size")
+    rows = read_timeline_rows(conn, cursor=cursor, descending=descending, limit=limit)
+    candidates: list[ProjectedTimelineEntry | CliTurn] = []
+    for row in rows:
+        candidate = _row_candidate(conn, agent, row, may_replay_work=may_replay_work)
+        if candidate is not None:
+            candidates.append(candidate)
+    return _with_foreground_work(conn, tuple(candidates))
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionReader:
+    """The projection-backed reader the host runtime serves timeline and last-message reads."""
+
+    writes: HostLocalWrites
+    evidence: ProjectionEvidenceFactory = _no_evidence
+    cli_reply: CliReplyResolver | None = None
+    now: Callable[[], datetime] = field(default=utc_now)
+
+    def read_candidates(
+        self,
+        agent: UUID,
+        *,
+        cursor: int | None,
+        descending: bool,
+        limit: int,
+        authorize: HostScopeCheck | None,
+        replay_work: bool,
+        lookahead: bool = False,
+    ) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
+        if type(limit) is not int or not 0 < limit <= 64:
+            raise ValueError("invalid timeline page size")
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            _,
+        ):
+            return read_timeline_entries(
+                conn,
+                agent,
+                cursor=cursor,
+                descending=descending,
+                limit=limit + (1 if lookahead else 0),
+                may_replay_work=replay_work,
+            )
+
+    def read_projected_entry(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None
+    ) -> ProjectedTimelineEntry | None:
+        if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:
+            raise ValueError("invalid numeric inbox cursor")
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            _,
+        ):
+            projected = read_projected_turn_for_inbox(conn, inbox_id)
+            if projected is None:
+                return None
+            fact = read_inbound_fact(conn, agent, inbox_id)
+            if fact is None:
+                return None
+            match object_of(
+                conn.execute(
+                    "SELECT seq FROM agent_timeline_row WHERE inbox_id = ?", (inbox_id,)
+                ).fetchone
+            ):
+                case (int() as seq,):
+                    row: object = _SeqRow(seq)
+                case _:
+                    raise ValueError("Timeline inbox row has no stored sequence")
+            return _projected_entry(conn, fact, row, may_replay_work=False)
+
+    async def resolve_turn(
+        self,
+        agent: UUID,
+        inbox_id: int,
+        *,
+        authorize: HostScopeCheck | None,
+        replay_work: bool,
+        need_reply: bool,
+        need_timestamp: bool,
+    ) -> ResolvedTurnEvidence:
+        return await asyncio.to_thread(
+            self._resolve_turn,
+            agent,
+            inbox_id,
+            authorize,
+            replay_work=replay_work,
+            need_reply=need_reply,
+            need_timestamp=need_timestamp,
+        )
+
+    def _resolve_turn(
+        self,
+        agent: UUID,
+        inbox_id: int,
+        authorize: HostScopeCheck | None,
+        *,
+        replay_work: bool,
+        need_reply: bool,
+        need_timestamp: bool,
+    ) -> ResolvedTurnEvidence:
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+            conn,
+            _,
+        ):
+            turn = read_projected_turn_for_inbox(conn, inbox_id)
+            if turn is None:
+                return ResolvedTurnEvidence(
+                    reply=None, reply_unavailable=False, work=None, input_timestamp=None
+                )
+            return self._turn_evidence(
+                conn,
+                agent,
+                inbox_id,
+                turn,
+                replay_work=replay_work,
+                need_reply=need_reply,
+                need_timestamp=need_timestamp,
+            )
+
+    def _turn_evidence(
+        self,
+        conn: Connection,
+        agent: UUID,
+        inbox_id: int,
+        turn: ProjectedTurn,
+        *,
+        replay_work: bool,
+        need_reply: bool,
+        need_timestamp: bool,
+    ) -> ResolvedTurnEvidence:
+        completed = turn.status is ProjectedTurnStatus.COMPLETED
+        published = completed and turn.publication_id is not None
+        evidence = self.evidence(agent, conn)
+        if evidence is None:
+            return ResolvedTurnEvidence(
+                reply=None,
+                reply_unavailable=need_reply and published,
+                work=None,
+                input_timestamp=None,
+            )
+        reply = read_projected_reply(conn, inbox_id, evidence) if need_reply and published else None
+        work = read_projected_work(conn, inbox_id, evidence) if replay_work and completed else None
+        timestamp = (
+            read_projected_input_timestamp(conn, inbox_id, evidence) if need_timestamp else None
+        )
+        return ResolvedTurnEvidence(
+            reply=reply,
+            reply_unavailable=need_reply and published and reply is None,
+            work=work,
+            input_timestamp=timestamp,
+        )
+
+    async def resolve_cli_reply(self, agent: UUID, turn: CliTurn) -> str | None:
+        if self.cli_reply is None:
+            raise LookupError("host-local reply resolver is unavailable")
+        return await self.cli_reply(agent, turn.result)
+
+    async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
+        def snapshot() -> tuple[str, object]:
+            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+                conn,
+                _,
+            ):
+                row = object_of(
+                    conn.execute(
+                        "SELECT seq, publication_id FROM agent_timeline_row "
+                        "WHERE publication_id IS NOT NULL ORDER BY seq DESC LIMIT 1"
+                    ).fetchone
+                )
+                if row is None:
+                    return ("text", read_latest_prior_reply(conn, agent))
+                match row:
+                    case (int() as seq, int() as publication_id):
+                        pass
+                    case _:
+                        raise ValueError("Malformed latest publication timeline row")
+                publication = publication_by_id(conn, publication_id)
+                if publication is None:
+                    raise ValueError("Latest publication timeline row has no publication")
+                if publication.content is not None:
+                    return ("text", publication.content)
+                projected = read_projected_turn_for_publication(conn, publication_id)
+                if projected is not None and projected.status is ProjectedTurnStatus.COMPLETED:
+                    inputs = read_projected_turn_inputs(conn, projected.turn_key)
+                    return ("projected", inputs[0]) if inputs else ("text", None)
+                cli = read_cli_turn(conn, publication_id, timeline_seq=seq)
+                if cli is not None:
+                    return ("cli", cli)
+                return ("text", None)
+
+        kind, value = await asyncio.to_thread(snapshot)
+        if kind == "text":
+            return None if value is None else str(value)
+        if kind == "cli":
+            if not isinstance(value, CliTurn):
+                raise ValueError("Malformed CLI turn timeline row")
+            try:
+                reply = await self.resolve_cli_reply(agent, value)
+            except (LookupError, OSError, RuntimeError, ValueError):
+                reply = None
+            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
+                return reply or None
+        if not isinstance(value, int):
+            raise TypeError("Malformed projected timeline row")
+        resolved = await asyncio.to_thread(
+            self._resolve_turn,
+            agent,
+            value,
+            authorize,
+            replay_work=False,
+            need_reply=True,
+            need_timestamp=False,
+        )
+        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
+            return resolved.reply or None
+
+
+@dataclass(frozen=True, slots=True)
+class _SeqRow:
+    seq: int
+
+
+def projection_sources(
+    profile: HostHarnessConfig | None,
+) -> dict[str, ExternalRecordSource]:
+    if profile is None:
+        return {}
+    sources: dict[str, ExternalRecordSource] = {}
+    claude_home = profile.record_provider_home("claude_code")
+    if claude_home is not None:
+        sources["claude_code"] = ExternalRecordSource("claude_code", claude_home, profile.workspace)
+    codex_home = profile.record_provider_home("codex")
+    if codex_home is not None:
+        sources["codex"] = ExternalRecordSource("codex", codex_home, profile.workspace)
+    agy_home = profile.record_provider_home("antigravity")
+    if agy_home is not None:
+        sources["antigravity"] = ExternalRecordSource("antigravity", agy_home, profile.workspace)
+    return sources
+
+
+def runtime_projection(
+    writes: HostLocalWrites,
+    settings: Mapping[UUID, HostHarnessConfig],
+    cli_reply: CliReplyResolver,
+    now: Callable[[], datetime],
+) -> ProjectionReader:
+    def sources(agent: UUID) -> Mapping[str, ExternalRecordSource]:
+        return projection_sources(settings.get(agent))
+
+    return ProjectionReader(
+        writes,
+        evidence=record_evidence_factory(sources),
+        cli_reply=cli_reply,
+        now=now,
+    )

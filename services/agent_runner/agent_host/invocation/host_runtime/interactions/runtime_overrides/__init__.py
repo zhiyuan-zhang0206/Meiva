@@ -53,6 +53,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
+from ....external.host_projection_reads import runtime_projection
 from ...config import AgentConfig, NodeConfig, StrictJSON
 from ...peer.operator_activity import WorkerIdentity
 from ...peer.operator_wire import LiveHostModel
@@ -298,6 +299,9 @@ class RuntimeHarnesses:
         self.prepare_native: Callable[[AgentConfig], bool] | None = None
         self.clock = clock
         self.turns: HostTurnExecutor | None = None
+        self.projection = runtime_projection(
+            store.writes, self.settings, self.read_reply, clock.now
+        )
         self.notify_handoff: Callable[[UUID], None] | None = None
         self.sender_lookup: SenderLookup | None = None
         self.standing_context: Callable[[UUID], HostedContext] | None = None
@@ -523,10 +527,7 @@ class RuntimeHarnesses:
     async def _prepare_handoff(
         self, agent: UUID, transition: QuotaTransition, letter: str | None
     ) -> InboundRequest:
-        turns = self.turns
-        if turns is None:
-            raise RuntimeError("Harness switching requires the Host turn service")
-        return await prepare_handoff(turns, agent, transition, letter)
+        return await prepare_handoff(self.projection, agent, transition, letter)
 
     async def queue_restart(
         self,
