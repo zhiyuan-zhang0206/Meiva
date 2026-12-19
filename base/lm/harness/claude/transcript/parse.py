@@ -485,7 +485,17 @@ def _user_text(row: _Row, raw: Mapping[str, object], text: str) -> tuple[AnyEntr
             wire_id=row.uuid,
             text=text,
             origin=_origin(raw.get("origin"), text),
+            merged_wire_ids=_merged_wire_ids(raw, row.uuid),
         ),
+    )
+
+
+def _merged_wire_ids(raw: Mapping[str, object], primary: str) -> tuple[str, ...]:
+    merged = raw.get("mergedSendUuids")
+    if not is_object_list(merged):
+        return ()
+    return tuple(
+        wire for wire in dict.fromkeys(merged) if isinstance(wire, str) and wire != primary
     )
 
 

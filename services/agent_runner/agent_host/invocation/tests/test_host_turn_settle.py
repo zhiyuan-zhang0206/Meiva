@@ -15,11 +15,13 @@ from base.agents.inbox.host_write import (
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_routing.settle_route import (
+    settle_unresolved,
+)
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
 )
-from services.agent_runner.agent_host.invocation.host_turn_settle import settle_unresolved
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
     HostTurnInput,

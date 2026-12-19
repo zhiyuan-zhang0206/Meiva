@@ -1,10 +1,11 @@
-exports = ["host_agy_writer.py", "host_agy_residents.py", "host_residents.py", "host_commands.py", "harness_skills.py", "host_harness.py", "host_record.py", "host_turn_interruption.py", "host_writer_fence.py", "resident_policy.py"]
+exports = ["host_agy_writer.py", "host_agy_residents.py", "host_residents.py", "host_commands.py", "harness_skills.py", "host_harness.py", "host_projection.py", "host_record.py", "host_turn_interruption.py", "host_writer_fence.py", "resident_policy.py"]
 
 [uses]
 "host_agy_residents.py" = ["host_agy_writer.py", "host_record.py", "host_residents.py", "resident_policy.py"]
 "host_residents.py" = ["host_record.py", "resident_policy.py"]
 "host_harness.py" = ["host_agy_writer.py", "host_agy_residents.py", "host_residents.py", "host_commands.py", "host_record.py", "host_turn_interruption.py", "host_writer_fence.py", "reply.py", "resident_policy.py", "input_context.py"]
 "host_record.py" = ["reply.py"]
+"host_projection.py" = ["reply.py"]
 
 [purity]
 "__init__.py" = "strict"

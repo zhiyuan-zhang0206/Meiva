@@ -1,4 +1,4 @@
-exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "registry"]
+exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "interactions", "registry"]
 
 [uses]
 "__main__.py" = ["capabilities", "config.py", "native.py", "peer", "serve", "provider_settings.py", "registry"]
