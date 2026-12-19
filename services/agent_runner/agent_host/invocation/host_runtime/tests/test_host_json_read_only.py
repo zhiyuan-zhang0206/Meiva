@@ -103,10 +103,13 @@ def test_deploy_reads_imported_roster_structure_without_agent_settings(tmp_path:
     with closing(sqlite3.connect(home / "state" / "host.db")) as conn, conn:
         _ = conn.execute(
             "UPDATE host_agent_registry SET entry_json = "
-            "json_remove(entry_json, '$.placement') WHERE kind = 'configured'"
+            "json_set(entry_json, '$.unknown_setting', 1) WHERE kind = 'configured'"
         )
-    with pytest.raises(ValueError, match="placement"):
-        _ = read_deploy_config(path, home=home)
+    assert [entry.agent for entry in read_deploy_config(path, home=home).agents] == [
+        entry.agent for entry in expected.agents
+    ]
+    with pytest.raises(ValueError, match="unknown_setting"):
+        _ = read_config(path, home=home)
 
 
 def test_a_bootstrap_key_outside_the_closed_set_fails_fast(tmp_path: Path) -> None:

@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -12,11 +11,7 @@ from pydantic import TypeAdapter
 
 from base.agents.incarnation.host_sdk import SpawnAgent
 from base.cluster.authority.peer_contract.legacy_aliases import index_legacy_aliases
-from base.cluster.authority.peer_contract.tests.signing import (
-    KEYS,
-    signed_membership,
-)
-from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
+from base.cluster.authority.peer_contract.trust import AgentNumbering
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -26,7 +21,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NodeConfig,
-    SignedDocument,
     read_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
@@ -100,7 +94,7 @@ def test_import_merges_a_changed_legacy_file_and_rejects_a_kind_change(tmp_path:
     assert read_config(request.config, home=request.home).agents[1].model == "claude-renamed"
 
     route = legacy.routes[0]
-    moved = legacy.agents[1].model_copy(update={"agent": route.agent, "placement": route.placement})
+    moved = legacy.agents[1].model_copy(update={"agent": route.agent, "host_node": "mini"})
     clash = edited.model_copy(
         update={"agents": [*edited.agents, moved], "routes": legacy.routes[1:]}
     )
@@ -115,12 +109,12 @@ def test_a_thousand_agent_home_keeps_roster_and_aliases_without_the_roster_in_ho
 ) -> None:
     request, legacy = legacy_home(tmp_path, agents=1000, routes=2000)
     original = request.config.read_bytes()
-    assert len(original) > 1_000_000
+    assert len(original) > 400_000
     registry = fixture_registry(request.home)
 
     assert keep_only_the_bootstrap(registry, request.config) < 2048
     assert (
-        not {"agents", "routes", "membership", "legacy_aliases"}
+        not {"agents", "routes", "agent_numbering", "legacy_aliases"}
         & _OBJECT.validate_json(request.config.read_bytes()).keys()
     )
     migrated = read_config(request.config, home=request.home)
@@ -166,25 +160,15 @@ def test_deployer_reads_the_active_agents_from_the_registry(tmp_path: Path) -> N
 
 
 def _managed_state(request: BirthRequest, tmp_path: Path) -> NodeConfig:
-    unsigned = replace(
-        signed_membership(), agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),))
-    )
-    membership = unsigned.signing_bytes()
     workspace = tmp_path / "child-workspaces"
     workspace.mkdir(mode=0o700)
     executable = Path("/usr/bin/false").resolve()
     config = read_config(request.config, home=request.home).model_copy(
         update={
-            "genesis_digest": body_digest(membership),
-            "membership": [
-                SignedDocument(
-                    payload=membership.decode(), signature=KEYS[OPERATOR].sign(membership).hex()
-                )
-            ],
+            "agent_numbering": AgentNumbering("a" * 64, 100, (("mini", 0),)),
             "legacy_aliases": None,
             "claude": executable,
             "workspace_root": workspace,
-            "node_key_file": request.key_file,
             "enable_sdk": True,
         }
     )
@@ -202,9 +186,7 @@ async def test_managed_birth_writes_only_host_db(
     config = read_config(request.config, home=request.home)
     assert config == base
     bootstrap = request.config.read_bytes()
-    state = prepare_managed_birth(
-        config, registry=registry, uid=os.geteuid(), user_home=request.home
-    )
+    state = prepare_managed_birth(config, registry=registry, user_home=request.home)
     assert state is not None
     writes = birth_writer(request, state.config)
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
@@ -216,7 +198,6 @@ async def test_managed_birth_writes_only_host_db(
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.trust,
         provisioned.aliases,
         lambda: datetime(2026, 12, 17, tzinfo=UTC),
         lambda: _CHILD,
@@ -235,9 +216,7 @@ async def test_managed_birth_writes_only_host_db(
     assert facts is not None and facts.alias == alias
 
     child.workspace.rmdir()
-    resumed = prepare_managed_birth(
-        config, registry=registry, uid=os.geteuid(), user_home=request.home
-    )
+    resumed = prepare_managed_birth(config, registry=registry, user_home=request.home)
     assert resumed is not None
     resumed_agents = provision(
         writes,
@@ -252,8 +231,8 @@ async def test_managed_birth_writes_only_host_db(
 def test_bootstrap_without_an_imported_registry_fails_fast(tmp_path: Path) -> None:
     request, _ = legacy_home(tmp_path, agents=1, routes=0)
     document = _OBJECT.validate_json(request.config.read_bytes())
-    for field in ("agents", "routes", "membership", "legacy_aliases"):
-        del document[field]
+    for field in ("agents", "routes", "agent_numbering", "legacy_aliases"):
+        _ = document.pop(field, None)
     _ = request.config.write_text(json.dumps(document))
     with pytest.raises(ValueError, match="no Agent registry"):
         _ = read_config(request.config, home=request.home)

@@ -12,7 +12,7 @@ from uuid import UUID
 
 import psutil
 
-from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
@@ -320,7 +320,7 @@ class HostResidents:
                 cli_turn_usage, config, result, self._prices, now=self._clock.now()
             )
             after = await asyncio.to_thread(self._record_cli_turn, agent, record, result, usage)
-        except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             logger.opt(exception=True).warning("Claude turn of its own could not be recorded")
             return
         if after is None or self.on_cli_turn is None:
@@ -400,7 +400,7 @@ class HostResidents:
 
         try:
             await asyncio.to_thread(stage)
-        except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             logger.opt(exception=True).warning("The stop note could not reach the inbox")
 
     async def _close(self, resident: Resident) -> bool:

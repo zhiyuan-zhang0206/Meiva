@@ -82,7 +82,7 @@ def dry_run_unknown_agy_turn(
     with writes.local_turn_transaction(
         interruption.agent,
         write=False,
-        authorize=lambda trust, _: _require_operator(interruption, trust.cluster_id),
+        authorize=lambda _: _require_operator(interruption, writes.node.cluster_id),
     ) as (conn, state):
         current, _ = _validate_interruption(
             conn,
@@ -102,7 +102,7 @@ def interrupt_unknown_agy_turn(
     with writes.local_turn_transaction(
         interruption.agent,
         write=True,
-        authorize=lambda trust, _: _require_operator(interruption, trust.cluster_id),
+        authorize=lambda _: _require_operator(interruption, writes.node.cluster_id),
     ) as (conn, state):
         current, has_writer = _validate_interruption(
             conn,

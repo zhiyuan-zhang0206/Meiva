@@ -14,17 +14,7 @@ from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    CLUSTER,
-    KEYS,
-    OPERATOR,
-    public_key,
-    signed_link,
-    signed_membership,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.packages.skills.tree import Skill
 from services.agent_runner.agent_host.invocation.external.host_commands import (
@@ -67,23 +57,12 @@ def _fake_skill(skill_dir: Path, name: str = "demo-skill") -> Skill:
 
 def _build_node(home: Path, agent: UUID) -> HostLocalWrites:
     home.mkdir(parents=True, exist_ok=True)
-    membership = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "air", False, 2, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "air", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
-    writes.append_membership(membership)
     (home / str(agent)).mkdir(parents=True, exist_ok=True)
-    origin = signed_link(
-        index=0,
-        host="air",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=agent,
-    )
-    writes.activate(agent, (origin,))
+    writes.activate(agent)
     record_local(writes.node.host_db, writes.node.local_node, agent)
     return writes
 
@@ -148,7 +127,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
     def _turn_input(content: str) -> HostTurnInput:
         receipt = DeliveryReceipt(
             agent=_CODEX_AGENT,
-            principal=OriginPrincipal(f"operator:{writes.node.membership.cluster_id}"),
+            principal=OriginPrincipal(f"operator:{writes.node.cluster_id}"),
             operation_key=OperationKey("op-1"),
             digest="0" * 64,
             inbox_id=1,

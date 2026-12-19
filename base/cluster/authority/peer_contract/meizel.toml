@@ -1,21 +1,14 @@
-exports = ["agent_numbers.py", "authority.py", "ed25519.py", "legacy_aliases.py", "membership_store.py", "placement.py", "placement_store.py", "tests", "trust.py", "wire.py"]
+exports = ["agent_numbers.py", "authority.py", "authority_store.py", "legacy_aliases.py", "tests", "trust.py"]
 
 [uses]
 "agent_numbers.py" = ["legacy_aliases.py", "trust.py"]
-"authority.py" = ["placement.py", "trust.py"]
-"ed25519.py" = ["trust.py"]
+"authority.py" = []
+"authority_store.py" = ["authority.py", "trust.py"]
 "legacy_aliases.py" = ["trust.py"]
-"placement.py" = ["trust.py"]
-"membership_store.py" = ["ed25519.py", "sqlite_write.py", "trust.py", "wire.py"]
-"placement_store.py" = ["authority.py", "placement.py", "sqlite_write.py", "trust.py", "wire.py"]
-"sqlite_write.py" = ["trust.py"]
-"tests" = ["agent_numbers.py", "authority.py", "ed25519.py", "legacy_aliases.py", "membership_store.py", "placement.py", "placement_store.py", "trust.py", "wire.py"]
-"wire.py" = ["placement.py", "trust.py"]
+"tests" = ["authority.py", "authority_store.py", "trust.py"]
 
 [purity]
 "__init__.py" = "strict"
 "authority.py" = "strict"
 "legacy_aliases.py" = "strict"
-"placement.py" = "strict"
 "trust.py" = "strict"
-"wire.py" = "strict"

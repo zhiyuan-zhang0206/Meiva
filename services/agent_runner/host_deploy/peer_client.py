@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 import httpx
 
@@ -15,13 +13,7 @@ from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import ReleaseRecord
 
-from .contracts import (
-    Clock,
-    HostLayout,
-    Monotonic,
-    Sleep,
-    SubprocessRunner,
-)
+from .contracts import HostLayout, Monotonic, Sleep, SubprocessRunner
 from .deploy_timings import StageRecorder
 from .fs_ops import prune_backups
 from .git_store import BundleInfo, StagedBundles, stage_controller_git_bundles
@@ -33,10 +25,6 @@ from .wire import (
     DeployActionRequest,
     DeployPrepareRequest,
     ReleaseAnnouncement,
-    SignedDeployAction,
-    SignedReleaseAnnouncement,
-    sign_deploy_action,
-    sign_release_announcement,
 )
 
 _log = logging.getLogger(__name__)
@@ -50,10 +38,7 @@ def _terminal(doc: dict[str, object]) -> bool:
 @dataclass(frozen=True, slots=True)
 class PeerControllerConfig:
     node: str
-    cluster: str
     host_home: Path
-    sign: Callable[[bytes], bytes]
-    signer_kind: Literal["operator", "node"] = "node"
     bearer_token: str | None = None
     endpoints: dict[str, str] | None = None
 
@@ -96,21 +81,16 @@ def stage_release_artifacts(
     return StagedBundles(full=full, delta=delta)
 
 
-def build_signed_announcement(
+def build_release_announcement(
     *,
     controller: PeerControllerConfig,
     release_id: str,
     commit_sha: str,
     bundles: StagedBundles,
     base_release_id: str | None,
-    clock: Clock,
-    mint_nonce: Callable[[], str],
-    ttl_ms: int = 3_600_000,
-) -> SignedReleaseAnnouncement:
-    issued_ms = int(clock().timestamp() * 1000)
+) -> ReleaseAnnouncement:
     delta = bundles.delta
-    ann = ReleaseAnnouncement(
-        cluster=controller.cluster,
+    return ReleaseAnnouncement(
         release_id=release_id,
         commit_sha=commit_sha,
         bundle_sha256=bundles.full.sha256,
@@ -119,15 +99,6 @@ def build_signed_announcement(
         delta_bundle_bytes=0 if delta is None else delta.size_bytes,
         base_release_id=base_release_id if delta is not None else None,
         source_node=controller.node,
-        issued_at_ms=issued_ms,
-        expires_at_ms=issued_ms + ttl_ms,
-        nonce=mint_nonce(),
-    )
-    return sign_release_announcement(
-        ann,
-        controller.sign,
-        signer_kind=controller.signer_kind,
-        signer_node=controller.node if controller.signer_kind == "node" else None,
     )
 
 
@@ -164,18 +135,15 @@ def prepare_target_via_peer(
     controller: PeerControllerConfig,
     target_node: str,
     target_peer_url: str,
-    signed_announcement: SignedReleaseAnnouncement,
+    announcement: ReleaseAnnouncement,
     prepare_timeout_s: float = 600.0,
     force_rebuild: bool = False,
     recorder: StageRecorder | None = None,
 ) -> dict[str, object]:
     """Ask the target to fetch the release bundle, materialize it and build pooled deps."""
     prepare_doc = DeployPrepareRequest(
-        signed_announcement=signed_announcement, wait=True, force_rebuild=force_rebuild
+        announcement=announcement, wait=True, force_rebuild=force_rebuild
     ).model_dump(mode="json")
-    if not force_rebuild:
-        # Older targets reject unknown keys, so the flag is only sent when it is set.
-        del prepare_doc["force_rebuild"]
     with _scope(recorder, "prepare", target=target_node):
         prepared = _post_json(
             client,
@@ -200,22 +168,17 @@ def activate_and_wait_via_peer(
     health_timeout_s: float,
     web_health_timeout_s: float,
     force: bool,
-    clock: Clock,
     monotonic: Monotonic,
     sleep: Sleep,
-    mint_nonce: Callable[[], str],
     poll_s: float = 0.5,
     recorder: StageRecorder | None = None,
 ) -> dict[str, object]:
     """Trigger activation of a prepared release and poll until its status is terminal."""
     base = target_peer_url.rstrip("/")
-    signed_act = _signed_action(
-        controller,
+    act = _action_request(
         target_node,
         "activate",
         release_id,
-        clock=clock,
-        mint_nonce=mint_nonce,
         drain_timeout_s=drain_timeout_s,
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=web_health_timeout_s,
@@ -225,7 +188,7 @@ def activate_and_wait_via_peer(
         _ = _post_json(
             client,
             f"{base}{DEPLOY_ACTIVATE_PATH}",
-            signed_act.model_dump_json().encode("utf-8"),
+            act.model_dump_json().encode("utf-8"),
             bearer_token=controller.bearer_token,
             peer_host=controller.node,
             timeout_s=30.0,
@@ -238,10 +201,8 @@ def activate_and_wait_via_peer(
             base=base,
             release_id=release_id,
             budget_s=drain_timeout_s + health_timeout_s + web_health_timeout_s + 60.0,
-            clock=clock,
             monotonic=monotonic,
             sleep=sleep,
-            mint_nonce=mint_nonce,
             poll_s=poll_s,
         )
 
@@ -253,16 +214,12 @@ def status_via_peer(
     target_host: str,
     target_peer_url: str,
     release_id: str,
-    clock: Clock,
-    mint_nonce: Callable[[], str],
 ) -> dict[str, object]:
-    signed = _signed_action(
-        controller, target_host, "status", release_id, clock=clock, mint_nonce=mint_nonce
-    )
+    status = _action_request(target_host, "status", release_id)
     return _post_json(
         client,
         f"{target_peer_url.rstrip('/')}{DEPLOY_STATUS_PATH}",
-        signed.model_dump_json().encode("utf-8"),
+        status.model_dump_json().encode("utf-8"),
         bearer_token=controller.bearer_token,
         peer_host=controller.node,
         timeout_s=5.0,
@@ -275,15 +232,13 @@ def deploy_target_via_peer(
     controller: PeerControllerConfig,
     target_node: str,
     target_peer_url: str,
-    signed_announcement: SignedReleaseAnnouncement,
+    announcement: ReleaseAnnouncement,
     drain_timeout_s: float,
     health_timeout_s: float,
     web_health_timeout_s: float,
     force: bool,
-    clock: Clock,
     monotonic: Monotonic,
     sleep: Sleep,
-    mint_nonce: Callable[[], str],
     prepare_timeout_s: float = 600.0,
     poll_s: float = 0.5,
     force_rebuild: bool = False,
@@ -294,7 +249,7 @@ def deploy_target_via_peer(
         controller=controller,
         target_node=target_node,
         target_peer_url=target_peer_url,
-        signed_announcement=signed_announcement,
+        announcement=announcement,
         prepare_timeout_s=prepare_timeout_s,
         force_rebuild=force_rebuild,
         recorder=recorder,
@@ -304,15 +259,13 @@ def deploy_target_via_peer(
         controller=controller,
         target_node=target_node,
         target_peer_url=target_peer_url,
-        release_id=signed_announcement.announcement.release_id,
+        release_id=announcement.release_id,
         drain_timeout_s=drain_timeout_s,
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=web_health_timeout_s,
         force=force,
-        clock=clock,
         monotonic=monotonic,
         sleep=sleep,
-        mint_nonce=mint_nonce,
         poll_s=poll_s,
         recorder=recorder,
     )
@@ -354,34 +307,20 @@ def _bundle_fetch_seconds(stages: object) -> list[float]:
     return found
 
 
-def _signed_action(
-    controller: PeerControllerConfig,
+def _action_request(
     target_host: str,
     action: DeployAction,
     release_id: str,
-    *,
-    clock: Clock,
-    mint_nonce: Callable[[], str],
     **fields: object,
-) -> SignedDeployAction:
-    """One deploy action from the controller to `target_host`, signed."""
-    request = DeployActionRequest.model_validate(
+) -> DeployActionRequest:
+    """One deploy action for `target_host`."""
+    return DeployActionRequest.model_validate(
         {
-            "cluster": controller.cluster,
             "target_node": target_host,
             "action": action,
             "release_id": release_id,
-            "source_node": controller.node,
-            "issued_at_ms": int(clock().timestamp() * 1000),
-            "nonce": mint_nonce(),
             **fields,
         }
-    )
-    return sign_deploy_action(
-        request,
-        controller.sign,
-        signer_kind=controller.signer_kind,
-        signer_node=controller.node if controller.signer_kind == "node" else None,
     )
 
 
@@ -393,10 +332,8 @@ def _poll_terminal_status(
     base: str,
     release_id: str,
     budget_s: float,
-    clock: Clock,
     monotonic: Monotonic,
     sleep: Sleep,
-    mint_nonce: Callable[[], str],
     poll_s: float,
 ) -> dict[str, object]:
     deadline = monotonic() + budget_s
@@ -408,13 +345,10 @@ def _poll_terminal_status(
                 target_host=target_host,
                 target_peer_url=base,
                 release_id=release_id,
-                clock=clock,
-                mint_nonce=mint_nonce,
             )
             if _terminal(doc):
                 return doc
         except (httpx.HTTPError, ConnectionError, RuntimeError) as exc:
-            # Expected briefly while agent-host restarts during launchd activation.
             _log.debug("Transient poll failure while waiting for %s: %s", target_host, exc)
         if monotonic() >= deadline:
             raise TimeoutError(
@@ -426,19 +360,14 @@ def _poll_terminal_status(
 def default_controller_from_host_home(
     host_home: Path,
     *,
-    sign: Callable[[bytes], bytes],
     node: str,
-    cluster: str,
     bearer_token: str | None = None,
     endpoints: dict[str, str] | None = None,
 ) -> PeerControllerConfig:
     layout = HostLayout(host_home.resolve())
     return PeerControllerConfig(
         node=node,
-        cluster=cluster,
         host_home=layout.host_home,
-        sign=sign,
-        signer_kind="node",
         bearer_token=bearer_token,
         endpoints=endpoints,
     )

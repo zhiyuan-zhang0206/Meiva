@@ -42,10 +42,10 @@ starts no service. Package-manager mirrors are configured separately; see
 ## Configure the host
 
 Create the host home (the deployer's default is `~/.meiva/host`) and its `host.json`:
-the node name, its signed membership, its agents and their workspaces, the harness
+the node name, its cluster and peer endpoints, its agents and their workspaces, the harness
 executables, the local API port and the private operator token file. The
 `services/agent_runner/agent_host/lifecycle/docs/host-local.md` in the source checkout
-gives the minimal shape, how each signed field is produced, the foreground run command,
+gives the minimal `host.json` shape, the foreground run command,
 and how to create a new local agent. Secret values belong in private files or
 environment input, not shell history, command arguments, or logs.
 
@@ -65,7 +65,7 @@ timeouts. Each peer reads its build settings from its own `host.json` and restar
 based on its installed units. The phases are not operator steps:
 
 1. **Prepare.** Every host stages the release while it keeps serving. Prepare reads the host
-   bootstrap and placement roster and validates the derived host plist. The runtime validates
+   bootstrap and Agent registry and validates the derived host plist. The runtime validates
    Agent provider settings. An external Agent with unavailable launch files stays offline
    and reports the cause in the Host log. If any host fails to prepare, nothing switches.
 2. **Activate.** Every host switches `current` to the release, restarts its services and

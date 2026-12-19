@@ -15,7 +15,7 @@ agent reaches for it.
 
 ### Host credentials
 
-Hosts authenticate each other with Ed25519 signed requests (peer RPC and signed peer
+Hosts authenticate each other with the shared cluster bearer token (peer RPC and peer
 deploy) and bearer tokens; the host's private `node-gateway.token` file is the operator
 token for local `/api/*` access. Keep these files private to the host home, never in shell
 history, command arguments, or logs. The agent-host deployer

@@ -1,8 +1,8 @@
 # Host Agent registry in host.db
 
-`host.json` is the static node bootstrap: node identity, cluster keys, harness executables,
-peer endpoints, key files and deploy settings. Machine schedules, subscriptions and the
-machine-schedule peer grants also stay in it for now. The running host only reads it, and
+`host.json` is the static node bootstrap: node identity, cluster, harness executables,
+peer endpoints and cluster token path, and deploy settings. Machine schedules, subscriptions
+and the machine-schedule peer grants also stay in it for now. The running host only reads it, and
 `host.db` has exactly one writer, the running host (see
 [where Agent Host data lives](../../../../../docs/conventions/data/host-state-placement.md)).
 Its keys are the closed set `HOST_BOOTSTRAP_FIELDS`; any other key fails the load with the place
@@ -14,7 +14,7 @@ they differ. The Agent registry lives in
 | Table | Holds |
 |---|---|
 | `host_agent_registry` | One row per Agent this host knows: `configured` local Agents, `managed` children born through the SDK, and remote `route` entries. `entry_json` is the validated entry; `status`, `parent_uuid`, `harness`, `model`, `reasoning_effort`, `workspace_path` and `display_to_user` are projections of it for SQL inspection. `position` keeps the roster order. `host_node` names the node that hosts the Agent: hosts route and write by it ([peer contract](../../../../../base/cluster/docs/peer-contract.md#the-agents-host-host_node)). |
-| `host_registry_documents` | The registry documents: the signed `membership` and the unsigned `legacy_aliases` table (a plain JSON list of `{alias, agent}` entries), plus the `registry_import` digest of the `host.json` last imported. |
+| `host_registry_documents` | The registry documents: `agent_numbering` (`{source_sha256, frozen_maximum, slots}`), the unsigned `legacy_aliases` table (a plain JSON list of `{alias, agent}` entries), and the internal `registry_import` digest of the `host.json` last imported. |
 | `host_birth_reservations` | The durable birth reservation of every offline and managed birth, keyed by the receipt digest of its operation key. |
 | `host_agent_numbers`, `host_remote_agent_numbers` | Agent numbers (aliases), unchanged; the registry does not copy them. |
 
@@ -38,7 +38,7 @@ instead of scanning every `agent.db`, which would include retired Agents.
 
 An SDK spawn and the offline `host_runtime.birth` command write one reservation and one registry
 row in host.db; neither rewrites `host.json`. Every managed reservation still names
-`<home>/state/managed-chat-births.json` as its scope, because existing receipts were signed
+`<home>/state/managed-chat-births.json` as its scope, because existing receipts were pinned
 over that path. No file exists at that path.
 
 ## Conversation lineage

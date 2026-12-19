@@ -31,8 +31,6 @@ _CREDENTIAL_NAMES = frozenset(
         "owner.json",
         "node.json",
         "host.json",
-        "node-key",
-        "node-key.hex",
         "node-token",
         "gateway-token",
         "owner-token",

@@ -22,20 +22,9 @@ from base.agents.to_user.delivery.sqlite_store import (
     latest_publication_id,
 )
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_link,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
-from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
+from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from base.cluster.authority.peer_contract.trust import body_digest
 from base.db.sqlite.write import write_transaction
 from base.host.env.port_lease import lease_ports
 
@@ -88,12 +77,7 @@ def configure_node(
         file = home / name
         _ = file.write_text(token, encoding="ascii")
         file.chmod(0o600)
-    membership = signed_membership()
-    placement = (
-        signed_link(index=0, host="mini", kind=LinkKind.BIRTH, previous=None, signer="mini")
-        if birth
-        else signed_origin()
-    )
+    del birth
     config = home / "host-config.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     if legacy_aliases:
@@ -105,23 +89,10 @@ def configure_node(
             {
                 "node": "mini",
                 "cluster": CLUSTER,
-                "operator_key": public_key(KEYS["operator"]).hex(),
-                "genesis_digest": verify_document(membership).revision.digest,
-                "membership": [
-                    {
-                        "payload": membership.signing_bytes().decode(),
-                        "signature": membership.signature.hex(),
-                    }
-                ],
                 "agents": [
                     {
                         "agent": str(AGENT),
-                        "placement": [
-                            {
-                                "payload": placement.signing_bytes().decode(),
-                                "signature": placement.signature.hex(),
-                            }
-                        ],
+                        "host_node": "mini",
                         "workspace": str(workspace),
                         "activate": history_receipt is None,
                         "migration_receipt_sha256": history_receipt,
@@ -165,29 +136,15 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
     workspace = home / "sdk-target"
     workspace.mkdir()
     _ = (home / "workspace" / "sdk-fixture.txt").write_text("registered workspace")
-    key = home / "sdk-node-key"
-    _ = key.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key.chmod(0o600)
-    proof = signed_link(
-        index=0,
-        host="mini",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=OTHER_AGENT,
-    )
     peer: dict[str, object] = {
         "host": "127.0.0.1",
         "port": port,
-        "node_key_file": str(key),
         "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }
     target: dict[str, object] = {
         "agent": str(OTHER_AGENT),
-        "placement": [
-            {"payload": proof.signing_bytes().decode(), "signature": proof.signature.hex()}
-        ],
+        "host_node": "mini",
         "workspace": str(workspace),
         "activate": True,
     }
@@ -282,7 +239,6 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
     directory = home / "state" / "agents" / str(AGENT)
     directory.mkdir(parents=True)
     database = directory / "agent.db"
-    origin = signed_origin()
     authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
     scope = sha256(b"fixture frozen import").hexdigest()
     created = datetime(2026, 9, 1, tzinfo=UTC)
@@ -293,7 +249,6 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
     ]
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
         authority.create_schema(conn)
-        authority.observe(conn, trust=verify_document(signed_membership()), chain=[origin])
         ensure_publication_schema(conn)
         _ = conn.executemany(
             "INSERT INTO agent_publications "
@@ -338,7 +293,7 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
                 "owner": "mini",
                 "status": "inactive_reconciled",
                 "scope_sha256": scope,
-                "origin_sha256": body_digest(origin.signing_bytes() + origin.signature),
+                "origin_sha256": "0" * 64,
                 "source_counts": {"agent_publications": 2},
             }
         )

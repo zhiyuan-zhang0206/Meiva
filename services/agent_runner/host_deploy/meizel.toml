@@ -15,7 +15,6 @@ exports = ["__init__.py", "contracts.py", "fs_ops.py", "git_store.py", "meiva_en
 "release_build.py" = ["config.py", "contracts.py", "deploy_timings.py", "git_store.py", "meiva_entry.py", "node_deploy.py", "shared_pools.py", "wire.py"]
 "staging.py" = ["config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "release_build.py", "wire.py"]
 "updater.py" = ["config.py", "contracts.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py"]
-"wire.py" = ["fs_ops.py"]
 "git_store.py" = ["contracts.py"]
 "shared_pools.py" = ["contracts.py", "deploy_inputs.py"]
 "tests" = ["config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "peer_client.py", "peer_routes.py", "plist.py", "shared_pools.py", "staging.py", "updater.py", "wire.py"]

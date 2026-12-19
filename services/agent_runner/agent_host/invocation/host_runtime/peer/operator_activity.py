@@ -17,7 +17,6 @@ from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
 from base.api_contracts.live_chat import LiveAgentParent, LiveShell, LiveSubagent
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -153,7 +152,6 @@ class OperatorActivity:
         *,
         include_schedules: bool,
         include_workers: bool = False,
-        trust: ClusterTrust | None = None,
     ) -> LiveOperatorAgent | None:
         row = await asyncio.to_thread(
             self._read,
@@ -162,7 +160,6 @@ class OperatorActivity:
             authorize,
             include_schedules=include_schedules,
             include_shells=include_workers,
-            trust=trust,
         )
         if row is None:
             return None
@@ -181,17 +178,15 @@ class OperatorActivity:
                     "subagents": harness_workers or None,
                 }
             )
-            return await self._with_workers(row, membership_verified=trust is not None)
+            return await self._with_workers(row)
         return row
 
-    async def _with_workers(
-        self, row: LiveOperatorAgent, *, membership_verified: bool
-    ) -> LiveOperatorAgent:
+    async def _with_workers(self, row: LiveOperatorAgent) -> LiveOperatorAgent:
         identities = self._descendant_identities((row.agent,))
         own_identity = self.workers.get(row.agent)
         if own_identity is not None:
             identities[row.agent] = own_identity
-        workers = await self._read_workers(identities, membership_verified=membership_verified)
+        workers = await self._read_workers(identities)
         own_worker = workers.pop(row.agent, None)
         return row.model_copy(
             update={
@@ -201,14 +196,9 @@ class OperatorActivity:
             }
         )
 
-    async def children(
-        self, *roots: UUID, membership_verified: bool = False
-    ) -> tuple[WorkerObservation, ...]:
+    async def children(self, *roots: UUID) -> tuple[WorkerObservation, ...]:
         identities = self._descendant_identities(roots)
-        return _observations(
-            await self._read_workers(identities, membership_verified=membership_verified),
-            identities,
-        )
+        return _observations(await self._read_workers(identities), identities)
 
     def _descendant_identities(self, roots: tuple[UUID, ...]) -> dict[UUID, WorkerIdentity]:
         children: defaultdict[UUID, dict[UUID, WorkerIdentity]] = defaultdict(dict)
@@ -230,12 +220,8 @@ class OperatorActivity:
     async def _read_workers(
         self,
         identities: Mapping[UUID, WorkerIdentity],
-        *,
-        membership_verified: bool,
     ) -> dict[UUID, LiveSubagent]:
-        snapshots = await asyncio.to_thread(
-            self._snapshot_workers, identities, membership_verified=membership_verified
-        )
+        snapshots = await asyncio.to_thread(self._snapshot_workers, identities)
         return {
             worker.agent: _with_harness_activity(worker, self.schedule_work(worker.agent))
             for worker in snapshots
@@ -245,28 +231,15 @@ class OperatorActivity:
     def _snapshot_workers(
         self,
         identities: Mapping[UUID, WorkerIdentity],
-        *,
-        membership_verified: bool,
     ) -> tuple[LiveSubagent, ...]:
         agents = [agent for agent in identities if agent in self.agents]
-        if not agents or not self._verify_worker_membership(
-            membership_verified=membership_verified
-        ):
+        if not agents:
             return ()
         state_dir = self.writes.node.agent_state_dir
         hits, misses = self._partition_cached_workers(agents, state_dir)
         if misses:
             hits.update(self._populate_worker_cache(misses, identities, state_dir))
         return self._collect_worker_results(agents, hits, identities)
-
-    def _verify_worker_membership(self, *, membership_verified: bool) -> bool:
-        if membership_verified:
-            return True
-        try:
-            _ = self.writes.read_membership_snapshot()
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return False
-        return True
 
     def _partition_cached_workers(
         self, agents: list[UUID], state_dir: Path
@@ -324,9 +297,7 @@ class OperatorActivity:
             return agent, self._worker(agent, identities[agent], conn)
 
         try:
-            for agent, entry in self.writes.read_roster_snapshots(
-                agents, project, membership_verified=True
-            ):
+            for agent, entry in self.writes.read_roster_snapshots(agents, project):
                 loaded[agent] = entry
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return loaded
@@ -393,19 +364,17 @@ class OperatorActivity:
         *,
         include_schedules: bool,
         include_shells: bool = False,
-        trust: ClusterTrust | None,
     ) -> LiveOperatorAgent | None:
         harness = self.agents.get(agent)
         if harness is None:
             return None
-        current_trust = trust or self.writes.read_membership_snapshot()
 
         def project(
             _agent: UUID, conn: Connection, state: AuthorityState
         ) -> LiveOperatorAgent | None:
             if not state.writable:
                 return None
-            authorize(current_trust, state)
+            authorize(state)
             return self._project_activity(
                 agent,
                 conn,
@@ -415,7 +384,7 @@ class OperatorActivity:
                 include_shells=include_shells,
             )
 
-        rows = tuple(self.writes.read_roster_snapshots((agent,), project, membership_verified=True))
+        rows = tuple(self.writes.read_roster_snapshots((agent,), project))
         return rows[0] if rows else None
 
     def _project_shells(

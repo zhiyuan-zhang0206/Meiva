@@ -10,7 +10,6 @@ import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from base.agents.inbox.host_write import (
-    AgentFrozenError,
     InboundRequest,
     NotCurrentHostError,
     OperationKey,
@@ -19,7 +18,6 @@ from base.agents.inbox.host_write import (
     PrincipalNotAuthorizedError,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import post_peer_bytes
@@ -37,7 +35,7 @@ class HostDeliverEnvelope(BaseModel):
     """One delivery from a cluster member to an Agent this node hosts.
 
     The peer listener has already checked the cluster token; this node checks that `sender_node`
-    is another active member and that it hosts `target_agent` itself.
+    is another known cluster host and that it hosts `target_agent` itself.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -56,13 +54,7 @@ def _error_json(message: str) -> bytes:
 
 
 def _sender_is_member(writes: HostLocalWrites, sender_node: str, *, local_node: str) -> bool:
-    if sender_node == local_node:
-        return False
-    try:
-        _ = writes.read_membership_snapshot().require_active(sender_node)
-    except (PeerContractError, ValueError, NotCurrentHostError):
-        return False
-    return True
+    return sender_node != local_node and writes.is_known_host(sender_node)
 
 
 def _handle_host_deliver_sync(
@@ -79,9 +71,9 @@ def _handle_host_deliver_sync(
     except ValueError:
         return 400, _error_json("invalid target_agent UUID"), _JSON
     if not _sender_is_member(writes, env.sender_node, local_node=local_node):
-        return 403, _error_json("host-deliver sender is not another active cluster member"), _JSON
+        return 403, _error_json("host-deliver sender is not another known cluster host"), _JSON
     try:
-        _, place, _ = writes.read_route_snapshot(target_uuid)
+        place = writes.read_route_snapshot(target_uuid)
     except NotCurrentHostError:
         return 404, _error_json("target agent is not owned locally"), _JSON
     if place.host_node != local_node:
@@ -101,11 +93,7 @@ def _handle_host_deliver_sync(
         accepted = writes.accept(request)
     except PrincipalNotAuthorizedError:
         return 403, _error_json("sender principal is not authorized"), _JSON
-    except (
-        OperationKeyConflictError,
-        NotCurrentHostError,
-        AgentFrozenError,
-    ):
+    except (OperationKeyConflictError, NotCurrentHostError):
         return 409, _error_json("target agent delivery conflict or ownership changed"), _JSON
     reply = {
         "delivered": True,

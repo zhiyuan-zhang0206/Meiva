@@ -121,7 +121,7 @@ def resolve_agent_target(
     if any(s.agent_uuid == str(parsed) for s in summaries):
         return parsed
     try:
-        _ = writes.read_route_evidence(parsed)
+        _ = writes.read_route_snapshot(parsed)
         return parsed
     except NotCurrentHostError:
         return None
@@ -155,7 +155,7 @@ def cluster_host_node(
     cluster_uuid: UUID,
 ) -> str | None:
     try:
-        _, place, _ = writes.read_route_snapshot(cluster_uuid)
+        place = writes.read_route_snapshot(cluster_uuid)
         return place.host_node
     except NotCurrentHostError:
         with open_db() as conn:

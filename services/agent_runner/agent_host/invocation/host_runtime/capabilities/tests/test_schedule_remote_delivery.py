@@ -13,19 +13,7 @@ import httpx
 
 from base.agents.inbox.host_write import OperationKey
 from base.agents.inbox.sqlite_store import read_inbound_facts
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_link,
-    signed_membership,
-    signed_origin,
-)
-from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.write import read_transaction
@@ -79,14 +67,13 @@ class _Directory:
 
 def _host(path: Path, node: str, directory: _Directory | None = None) -> AgentMessageDelivery:
     path.mkdir()
-    genesis = signed_membership()
-    log = MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), body_digest(genesis.signing_bytes()))
     writes = HostLocalWrites(
-        HostLocalNode(path, path / "host.db", log, node, False, 2, Lock()),
+        HostLocalNode(
+            path, path / "host.db", CLUSTER, frozenset({"mini", "air"}), node, False, 2, Lock()
+        ),
         lambda _principal, _target: True,
         _NoWake(),
     )
-    writes.append_membership(genesis)
     return AgentMessageDelivery(writes, locator=directory)
 
 
@@ -94,19 +81,11 @@ def _cluster(tmp_path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery
     """`mini` runs OTHER_AGENT and the node schedules; `air` runs AGENT."""
     mini = _host(tmp_path / "mini", "mini", _Directory({AGENT: AgentHome("air")}))
     air = _host(tmp_path / "air", "air")
-    origin = signed_link(
-        index=0,
-        host="mini",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=OTHER_AGENT,
-    )
     (tmp_path / "mini" / str(OTHER_AGENT)).mkdir()
-    mini.writes.activate(OTHER_AGENT, (origin,))
+    mini.writes.activate(OTHER_AGENT)
     record_local(mini.writes.node.host_db, mini.writes.node.local_node, OTHER_AGENT)
     (tmp_path / "air" / str(AGENT)).mkdir()
-    air.writes.activate(AGENT, (signed_origin("air"),))
+    air.writes.activate(AGENT)
     record_local(air.writes.node.host_db, air.writes.node.local_node, AGENT)
     return mini, air
 

@@ -17,20 +17,11 @@ from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NativeConfig,
     NodeConfig,
-    SignedDocument,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_contracts import (
     QuotaTransition,
@@ -72,22 +63,15 @@ class _NativeReplyModel(FakeMessagesListChatModel):
 
 
 def _config(home: Path) -> NodeConfig:
-    genesis, origin = signed_membership(), signed_origin()
     workspace = home.parent / "workspace"
     workspace.mkdir()
     return NodeConfig(
         node="mini",
         cluster=CLUSTER,
-        operator_key=public_key(KEYS["operator"]).hex(),
-        genesis_digest=verify_document(genesis).revision.digest,
-        membership=[
-            SignedDocument(
-                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
-            )
-        ],
         agents=[
             AgentConfig(
                 agent=AGENT,
+                host_node="mini",
                 workspace=workspace,
                 activate=True,
                 harness=Harness.MEIVA,
@@ -95,11 +79,6 @@ def _config(home: Path) -> NodeConfig:
                 native=NativeConfig(
                     thread_id=42, delivery="prefix", model_credentials_from_runner=True
                 ),
-                placement=[
-                    SignedDocument(
-                        payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
-                    )
-                ],
             )
         ],
         port=1,

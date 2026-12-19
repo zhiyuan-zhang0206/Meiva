@@ -32,7 +32,6 @@ class LocalDeployConfig(BaseModel):
     single_origin: bool = False
     keep_releases: Annotated[int, Field(ge=1, le=20)] = 2
     min_free_mb: Annotated[int, Field(ge=128)] = 2048
-    controller_nodes: tuple[Annotated[str, Field(min_length=1)], ...] = ()
     uv_cache_dir: Path | None = None
     pnpm_store_path: Path | None = None
     health_timeout_s: PositiveSeconds = 30.0
@@ -51,15 +50,6 @@ class LocalDeployConfig(BaseModel):
     @classmethod
     def _validate_optional_path(cls, value: Path | None) -> Path | None:
         return _require_abs_path(value, field_name="deploy path")
-
-    @field_validator("controller_nodes")
-    @classmethod
-    def _validate_controllers(cls, value: tuple[str, ...]) -> tuple[str, ...]:
-        if len(set(value)) != len(value):
-            raise ValueError("controller_nodes must not repeat node IDs")
-        if any(any(ch.isspace() for ch in node) for node in value):
-            raise ValueError("controller_nodes entries must not contain whitespace")
-        return value
 
     @model_validator(mode="after")
     def _validate_web_tools(self) -> Self:

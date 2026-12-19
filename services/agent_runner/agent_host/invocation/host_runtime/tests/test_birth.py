@@ -1,5 +1,4 @@
 import json
-import os
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -9,7 +8,6 @@ import pytest
 from pydantic import ValidationError
 
 from base.agents.history.runtime_locators import RecordBodyLocator, anchor_digest, source_key
-from base.agents.inbox.host_write import OperationKey
 from base.agents.runtime_events.host_resume import record_claude_resume, record_provider_resume
 from base.agents.runtime_events.provider_binding import (
     RecordBindingRange,
@@ -20,18 +18,7 @@ from base.agents.runtime_events.provider_binding import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from base.cluster.authority.peer_contract.authority import AuthorityStatus
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    signed_membership,
-    verify_document,
-)
-from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.cluster.authority.peer_contract.tests.ids import AGENT
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.atomic_io import write_text_atomic
 from base.lm.harness.claude.transcript.window import project_record_path
@@ -47,7 +34,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NativeConfig,
     NodeConfig,
-    PeerConfig,
     RouteConfig,
     read_config,
 )
@@ -70,7 +56,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry_store imp
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 from .birth_fixture import birth_fixture, birth_writer, fixture_registry
-from .registry_fixture import placement
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 
@@ -208,7 +193,6 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
             "codex": executable,
             "antigravity": executable,
             "workspace_root": workspace,
-            "node_key_file": request.key_file,
             "enable_sdk": True,
         }
     )
@@ -217,14 +201,13 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
             _ = prepare_managed_birth(
                 configured,
                 registry=fixture_registry(request.home),
-                uid=os.geteuid(),
                 user_home=tmp_path,
             )
         assert not (request.home / "state" / "managed-chat-births.json").exists()
         return
 
     state = prepare_managed_birth(
-        configured, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=tmp_path
+        configured, registry=fixture_registry(request.home), user_home=tmp_path
     )
     assert state is not None
     expected_profiles = build_local_birth_profiles(
@@ -236,44 +219,6 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
         Harness.CODEX,
         Harness.ANTIGRAVITY,
     )
-
-
-@pytest.mark.parametrize("enrolled", [True, False])
-def test_birth_reuses_only_the_configured_external_peer_key(tmp_path: Path, enrolled: bool) -> None:
-    request, _ = birth_fixture(tmp_path)
-    custody = tmp_path / "custody"
-    custody.mkdir(mode=0o700)
-    key = custody / "node-key.hex"
-    _ = key.write_text(KEYS["mini"].private_bytes_raw().hex())
-    key.chmod(0o600)
-    peer = PeerConfig(
-        port=45679,
-        node_key_home=custody,
-        node_key_file=key if enrolled else custody / "other.hex",
-        cluster_token_file=custody / "cluster-token",
-        endpoints={},
-    )
-    node = read_config(request.config, home=request.home).model_copy(update={"peer": peer})
-    _commit(request.config, node.model_dump_json(exclude_unset=True))
-    operation = replace(request, key_file=key)
-    if not enrolled:
-        with pytest.raises(ValueError, match="within the explicit home"):
-            _ = configure_birth(
-                operation,
-                allocate_agent=lambda: _BIRTH_AGENT,
-                registry=fixture_registry(request.home),
-            )
-        assert not (request.home / "state" / "births").exists()
-        return
-    first = configure_birth(
-        operation,
-        allocate_agent=lambda: _BIRTH_AGENT,
-        registry=fixture_registry(request.home),
-        owner_uid=os.geteuid(),
-    )
-    assert first.route.agent == _BIRTH_AGENT
-    link = first.route.chain()[0]
-    KEYS["mini"].public_key().verify(link.signature, link.signing_bytes())
 
 
 def test_native_model_credentials_require_an_explicit_source(tmp_path: Path) -> None:
@@ -297,7 +242,7 @@ def _fail_birth_once_on_a_remote_route(
     allocate: Callable[[], UUID],
 ) -> set[Path]:
     """Make the first birth fail on a conflicting route, then clear it; return the prepared workspaces."""
-    blocker = route_row(RouteConfig(agent=_BIRTH_AGENT, placement=placement(_BIRTH_AGENT, "air")))
+    blocker = route_row(RouteConfig(agent=_BIRTH_AGENT, host_node="air"))
     with registry.write() as conn:
         _ = upsert_rows(conn, (blocker,), recorded_at="2026-12-17T00:00:00+00:00")
     with pytest.raises(RegistryConflictError, match="registered as a remote route"):
@@ -327,7 +272,6 @@ def test_birth_reuses_reserved_identity_and_workspace_after_failed_registry_writ
     assert result.workspace in prepared
     assert result.workspace != old_agent.workspace
     assert result.route.agent == _BIRTH_AGENT
-    assert result.route.chain()[0].kind is LinkKind.BIRTH
     assert allocated == [_BIRTH_AGENT]
 
     config = read_config(request.config, home=request.home)
@@ -356,23 +300,12 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
         user_home=request.home,
     ).local_agents
     assert active == active_restarted == {old_agent.agent, _BIRTH_AGENT}
-    _, place, _ = writes.read_route_snapshot(_BIRTH_AGENT)
-    assert place.host_node == result.route.chain()[-1].host_node
+    place = writes.read_route_snapshot(_BIRTH_AGENT)
+    assert place.host_node == result.route.host_node
 
 
-def test_birth_rejects_other_enrolled_key_and_replaced_workspace(tmp_path: Path) -> None:
+def test_birth_rejects_replaced_workspace(tmp_path: Path) -> None:
     request, _ = birth_fixture(tmp_path)
-    other_key = request.home / "other-binding"
-    _ = other_key.write_text(KEYS["air"].private_bytes_raw().hex())
-    other_key.chmod(0o600)
-    with pytest.raises(PeerContractError, match="does not match the configured local member"):
-        _ = configure_birth(
-            replace(request, key_file=other_key),
-            allocate_agent=lambda: _BIRTH_AGENT,
-            registry=fixture_registry(request.home),
-        )
-    assert not (request.home / "state" / "births").exists()
-
     result = configure_birth(
         request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
     )
@@ -386,7 +319,7 @@ def test_birth_rejects_other_enrolled_key_and_replaced_workspace(tmp_path: Path)
     assert request.config.read_bytes() == config_before
 
 
-def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_path: Path) -> None:
+def test_birth_does_not_reuse_key_for_different_config(tmp_path: Path) -> None:
     request, _ = birth_fixture(tmp_path)
     _ = configure_birth(
         request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
@@ -394,21 +327,6 @@ def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_p
     with pytest.raises(ValueError, match="operation key already identifies a different creation"):
         _ = configure_birth(
             replace(request, model="different"),
-            allocate_agent=lambda: _BIRTH_AGENT,
-            registry=fixture_registry(request.home),
-        )
-
-    genesis = signed_membership()
-    trust = verify_document(genesis)
-    head = signed_membership(version=2, previous=trust.revision)
-    log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
-    with write_transaction(request.home / "state" / "host.db", darwin=False, timeout_s=2) as conn:
-        log.create_schema(conn)
-        log.append(conn, genesis)
-        log.append(conn, head)
-    with pytest.raises(PeerContractError, match="does not extend the committed head"):
-        _ = configure_birth(
-            replace(request, operation_key=OperationKey("stale")),
             allocate_agent=lambda: _BIRTH_AGENT,
             registry=fixture_registry(request.home),
         )
@@ -447,10 +365,7 @@ def test_claude_legacy_binding_remains_read_only(tmp_path: Path) -> None:
     assert not provision(writes, inactive, home=request.home, user_home=request.home).local_agents
     _seed_provider_binding(database, entry, config, user_home=request.home)
     before = database.read_bytes()
-    authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
     assert not provision(writes, config, home=request.home, user_home=request.home).local_agents
-    with read_transaction(database, timeout_s=2) as conn:
-        assert authority.read(conn).status is AuthorityStatus.RELINQUISHED
     assert database.read_bytes() == before
 
 
@@ -610,10 +525,7 @@ def _codex_import(
 def test_codex_legacy_binding_remains_read_only(tmp_path: Path) -> None:
     request, config, writes, database = _codex_import(tmp_path)
     before = database.read_bytes()
-    authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
     assert not provision(writes, config, home=request.home, user_home=request.home).local_agents
-    with read_transaction(database, timeout_s=2) as conn:
-        assert authority.read(conn).status is AuthorityStatus.RELINQUISHED
     assert database.read_bytes() == before
 
 

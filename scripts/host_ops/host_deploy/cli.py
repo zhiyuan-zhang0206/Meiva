@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
 import subprocess
 import sys
 import time
@@ -145,7 +144,7 @@ def _register_fleet_command(
         "--controller-home",
         type=Path,
         default=None,
-        help="Controller host home providing host.json/node-key.hex/deploy-artifacts for peer deploy.",
+        help="Controller host home providing host.json/deploy-artifacts for peer deploy.",
     )
     _ = fleet.add_argument("--dry-run", action="store_true", default=False)
     # Set on the detached child that runs the rollout; see `_detach_fleet`.
@@ -395,7 +394,6 @@ def _run_fleet_command(args: _CliArgs, *, owner_uid: int, argv: Sequence[str]) -
         clock=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
         sleep=time.sleep,
-        mint_nonce=lambda: secrets.token_hex(16),
         force_rebuild=args.force_rebuild,
     )
     _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")

@@ -2,7 +2,7 @@ exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "r
 
 [uses]
 "__main__.py" = ["capabilities", "config.py", "native.py", "peer", "serve", "provider_settings.py", "registry"]
-"birth.py" = ["config.py", "provider_settings.py", "provision.py", "registry"]
+"birth.py" = ["config.py", "provider_settings.py", "registry"]
 "config.py" = ["host_json.py", "registry_store.py"]
 "host_json.py" = ["registry_store.py"]
 "registry" = ["config.py", "host_db", "host_json.py", "registry_store.py"]
@@ -24,4 +24,4 @@ exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "r
 
 [roots]
 "__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform", "random"], why = "standalone host-local host entry captures launch flags, provider delivery, installed service home, interpreter, host clock and runtime randomness" }
-"birth.py" = { kinds = ["argv", "clock", "pid", "platform", "random"], why = "offline Agent birth command captures flags and its effective user for enrolled key custody, the platform for fsync semantics, and mints the UUID with its UTC clock and cryptographic randomness" }
+"birth.py" = { kinds = ["argv", "clock", "platform", "random"], why = "offline Agent birth command captures flags, the platform for fsync semantics, and mints the UUID with its UTC clock and cryptographic randomness" }

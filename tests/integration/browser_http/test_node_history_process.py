@@ -21,15 +21,7 @@ from base.agents.runtime_events.provider_binding import (
     import_record_bindings,
     staged_record_binding_batches,
 )
-from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from base.cluster.authority.peer_contract.trust import body_digest
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
@@ -391,8 +383,7 @@ def _blocked_proof(database: Path, receipt: Path, *, case: str) -> tuple[str, Pa
             """).fetchall()
         )
     approval = {
-        key: original[key]
-        for key in ("version", "agent_uuid", "alias", "owner", "scope_sha256", "origin_sha256")
+        key: original[key] for key in ("version", "agent_uuid", "alias", "owner", "scope_sha256")
     }
     approval["migration_receipt_sha256"] = digest
     approval["publication_facts"] = dict(facts[1:] if case == "missing_row" else facts)
@@ -402,9 +393,7 @@ def _blocked_proof(database: Path, receipt: Path, *, case: str) -> tuple[str, Pa
     return digest, path
 
 
-@pytest.mark.parametrize(
-    "case", ["verified", "wrong_alias", "missing_row", "archived_source", "active_placement"]
-)
+@pytest.mark.parametrize("case", ["verified", "wrong_alias", "missing_row", "archived_source"])
 async def test_blocked_import_has_independent_read_only_history(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int], case: str
 ) -> None:
@@ -415,12 +404,6 @@ async def test_blocked_import_has_independent_read_only_history(
     references, record = _seed_reference_manifest(
         home, database, receipt.read_bytes(), "claude_code"
     )
-    if case == "active_placement":
-        authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
-        with write_transaction(database, darwin=False, timeout_s=3) as conn:
-            authority.activate(
-                conn, trust=verify_document(signed_membership()), chain=[signed_origin()]
-            )
     config = configure_node(
         home,
         host_port,

@@ -10,10 +10,8 @@ from hashlib import sha256
 from pathlib import Path
 
 import httpx
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentMessageDelivery,
@@ -67,7 +65,6 @@ class PeerWorker:
     delivery: AgentMessageDelivery
     exchange: AgentMessagePeerExchange
     config: PeerConfig
-    sign: Callable[[bytes], bytes]
     bearer_token: str
     directory: PeerDirectory
     status: HostStatusPeer | None = None
@@ -75,7 +72,6 @@ class PeerWorker:
     host_deliver: HostDeliverClient | None = None
     http_client: httpx.AsyncClient | None = None
     endpoints: Mapping[str, httpx.URL] | None = None
-    mint_nonce: Callable[[], str] | None = None
 
 
 def digest_local_token(token: str) -> str:
@@ -85,26 +81,16 @@ def digest_local_token(token: str) -> str:
 async def start_peer_worker(
     serving: AsyncExitStack,
     peer: PeerConfig | None,
-    trust: ClusterTrust,
     writes: HostLocalWrites,
     home: Path,
     *,
-    owner_uid: int,
     wake_outbox: Callable[[OutboxSource], None],
     timeout_s: float = 5.0,
-    nonce: Callable[[], str] | None = None,
     clock: Callable[[], datetime] | None = None,
 ) -> PeerWorker | None:
     if peer is None:
         return None
-    signer = Ed25519PrivateKey.from_private_bytes(
-        peer.read_enrolled_key(home=home, owner_uid=owner_uid)
-    )
-    if signer.public_key().public_bytes_raw() != trust.require_active(writes.node.local_node):
-        raise ValueError("node private key does not match the node's enrolled public key")
     endpoints = {node: peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
-    for node in endpoints:
-        _ = trust.require_active(node)
     client = await serving.enter_async_context(
         httpx.AsyncClient(timeout=timeout_s, trust_env=False)
     )
@@ -125,7 +111,6 @@ async def start_peer_worker(
         local_node=writes.node.local_node,
         bearer_token=bearer_token,
     )
-    _ = nonce
     status = None
     if clock is not None:
         status = HostStatusPeer(
@@ -138,14 +123,12 @@ async def start_peer_worker(
         delivery,
         exchange,
         peer,
-        signer.sign,
         bearer_token,
         directory,
         status,
         host_deliver=host_deliver,
         http_client=client,
         endpoints=endpoints,
-        mint_nonce=nonce,
     )
 
 
@@ -155,7 +138,7 @@ def _deploy_peer_routes(
     route_clock: Callable[[], datetime] | None,
     deploy_context: tuple[NodeConfig, Path | None, Path, int] | None,
 ) -> tuple[StreamPeerRoute, ...]:
-    if deploy_context is None or route_clock is None or peer.mint_nonce is None:
+    if deploy_context is None or route_clock is None:
         return ()
     node_cfg, cfg_path, u_home, u_uid = deploy_context
     deploy_svc = PeerDeployService(
@@ -166,13 +149,10 @@ def _deploy_peer_routes(
         port=node_cfg.port,
         uid=u_uid,
         deploy_config=node_cfg.deploy,
-        read_trust=peer.delivery.writes.read_membership_snapshot,
         clock=route_clock,
-        mint_nonce=peer.mint_nonce,
         endpoints=dict(peer.endpoints or {}),
         resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
         http_client=peer.http_client,
-        sign=peer.sign,
         bearer_token=peer.bearer_token,
     )
     return tuple(

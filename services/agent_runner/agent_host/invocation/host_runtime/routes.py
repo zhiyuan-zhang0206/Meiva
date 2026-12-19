@@ -12,7 +12,6 @@ from pydantic import ValidationError
 
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import (
-    AgentFrozenError,
     DeliveryResult,
     InboundRequest,
     NotCurrentHostError,
@@ -35,7 +34,6 @@ from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.external.host_commands import (
@@ -107,7 +105,7 @@ from .interactions.timeline_turn import (
     with_cli_turns,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
-from .peer.agent_label import LabelledPlacement, birth_displays, labelled_placement
+from .peer.agent_label import LabelledAgent, birth_displays, labelled_agent
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
@@ -132,7 +130,6 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (ValidationError, 400, {"error": "invalid request payload"}),
     (PrincipalNotAuthorizedError, 404, {"error": "agent is not registered on this host"}),
     (ClientOwnedError, 409, {"error": "the current session is owned by the attached client"}),
-    (AgentFrozenError, 503, {"error": "local host is unavailable"}),
     (NotCurrentHostError, 503, {"error": "local host is unavailable"}),
     (
         PriorChatCursorStaleError,
@@ -192,7 +189,7 @@ class LocalRoutes:
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
     runtime: RouteHandler | None = None
     attached_run_status: ReadRunStatus | None = None
-    _roster: RosterCache[LabelledPlacement] = field(default_factory=RosterCache, init=False)
+    _roster: RosterCache[LabelledAgent] = field(default_factory=RosterCache, init=False)
 
     def build(
         self,
@@ -538,10 +535,9 @@ class LocalRoutes:
             agents: list[dict[str, object]] = []
             archived: list[str] = []
             candidates = sorted(self.agents.keys() | self.history_receipts.keys())
-            for placement, label in self.writes.read_roster_snapshots(
-                candidates, labelled_placement(self.labels.birth), cache=self._roster
+            for agent, label in self.writes.read_roster_snapshots(
+                candidates, labelled_agent(self.labels.birth), cache=self._roster
             ):
-                agent = placement.agent
                 harness = self.agents.get(agent)
                 if harness is None:
                     archived.append(str(agent))
@@ -581,7 +577,7 @@ class LocalRoutes:
         return await self._query_timeline(OperatorTimelinePage.model_validate_json(body))
 
     async def read_self_timeline(self, agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
-        def require_active(_trust: ClusterTrust, state: AuthorityState) -> None:
+        def require_active(state: AuthorityState) -> None:
             if not state.writable:
                 raise NotCurrentHostError("Timeline requires an active local Agent")
 
@@ -749,14 +745,14 @@ def operator_worker_identities(
             alias = aliases.by_agent.get(entry.agent)
             src_sha, rcpt_sha = entry.directory_source_sha256, entry.migration_receipt_sha256
             if facts is None and alias is not None and src_sha is not None and rcpt_sha is not None:
-                with writes.local_history_snapshot(entry.agent) as (conn, directory, chain):
+                with writes.local_history_snapshot(entry.agent) as (conn, directory):
                     facts = read_verified_directory_facts(
                         conn,
                         directory,
                         entry.agent,
-                        chain,
                         rcpt_sha,
                         src_sha,
+                        this_host=writes.node.local_node,
                         alias=alias,
                         euid=euid,
                     )

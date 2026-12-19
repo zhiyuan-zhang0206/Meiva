@@ -8,16 +8,7 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    public_key,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness import HarnessInput
@@ -148,14 +139,18 @@ class _Codex:
 def _host(tmp_path: Path) -> _Codex:
     root = tmp_path.resolve()
     (root / "host" / str(AGENT)).mkdir(parents=True)
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    node = HostLocalNode(
+        root / "host",
+        root / "host" / "host.db",
+        CLUSTER,
+        frozenset({"mini", "air"}),
+        "mini",
+        False,
+        2,
+        Lock(),
     )
-    node = HostLocalNode(root / "host", root / "host" / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, _Wake())
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     workspace, provider = root / "work", root / "provider"
     workspace.mkdir()

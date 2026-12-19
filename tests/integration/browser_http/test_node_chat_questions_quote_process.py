@@ -9,7 +9,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.signing import AGENT, OTHER_AGENT
+from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult

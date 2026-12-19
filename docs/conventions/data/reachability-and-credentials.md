@@ -39,26 +39,26 @@ Two rules:
 
 | Surface | Credential | Verifier |
 |---|---|---|
-| Peer-to-peer requests (delivery, handoff, directory and placement reconcile) | an Ed25519 signature by the sending host's enrolled key, over a request that carries the cluster id; membership and placement are signed by the operator key | the receiving host, against its last verified signed membership log (`base/cluster/docs/peer-contract.md`) |
+| Peer-to-peer requests (delivery, directory and operator reconcile) | the shared cluster bearer token file `peer.cluster_token_file` (`cluster-token`), sent as `Authorization: Bearer` with `X-Meiva-Peer-Host` naming the sender | the receiving host, constant-time comparison of the token digest; the sender must be another known host (`{node} ∪ peer.endpoints` from its `host.json`) |
 | A host's local `/api` for the operator's CLI, SDK and web UI | a bearer token from the host's private operator token file (mode `0600`, at least 32 random bytes) | the host's API auth, constant-time comparison; a blank token never verifies |
 | Local agent and service calls on one host | the agent host derives the caller from the local connection and its process ancestry; no database password or cluster secret is handed to the caller | the agent host (a cooperative boundary under one OS account) |
 | Provider keys (`ANTHROPIC_API_KEY` and others) | per-machine `~/.meiva/.env` | the provider |
 
-Reach is a separate fact from credentials. A revoked host stops receiving new
-operations when its revocation arrives, and handoffs it already completed stay in
-the placement chain. A host whose device identity does not match its enrolment
-starts fenced until the operator re-enrols it.
+Reach is a separate fact from credentials. Remove a host from every peer's
+`host.json` endpoints when it leaves the cluster, and rotate the shared cluster
+token file to retire every peer credential at once. There is no operator key or
+signed membership to revoke.
 
-Secrets never ride argv or logs. Keep the operator private key outside every
-runner; hosts hold only their own host key and the operator token file.
+Secrets never ride argv or logs. A host holds only the shared cluster token file
+and the local operator token file.
 
 ## Verification
 
-- Peer dialers sign each request with the host key; receivers verify against the
-  last verified membership and reject an unknown, revoked or stale-generation
-  sender.
-- Bearer callers present `Authorization: Bearer <token>`; the receiver compares
-  in constant time and fails closed on a blank configured token.
+- Peer dialers present the shared cluster token as `Authorization: Bearer
+  <token>`; receivers compare the token digest in constant time and fail closed
+  on a blank configured token, rejecting a sender that is not another known host.
+- Local operator callers present `Authorization: Bearer <token>`; the receiver
+  compares in constant time and fails closed on a blank configured token.
 - After a firewall, Tailscale or address change, check that each of the four hosts
   can reach each other host's `:8280` over the tailnet, not only over loopback.
 

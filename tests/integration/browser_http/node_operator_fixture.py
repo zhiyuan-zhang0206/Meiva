@@ -4,8 +4,6 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import KEYS, OPERATOR, signed_link
 from tests.integration.browser_http.node_fixture import (
     configure_node,
     write_cluster_token,
@@ -31,17 +29,13 @@ def configure_operator_relay(
     host_config = configure_node(target, target_port, legacy_aliases=True)
     for home, path, node, peer, endpoints in (
         (source, origin_config, "air", source_peer, {"mini": f"http://127.0.0.1:{proxy_port}"}),
-        (target, host_config, "mini", target_peer, {}),
+        (target, host_config, "mini", target_peer, {"air": f"http://127.0.0.1:{source_peer}"}),
     ):
-        keyfile = home / "node-key"
-        _ = keyfile.write_text(KEYS[node].private_bytes_raw().hex())
-        keyfile.chmod(0o600)
         config = _VALUES.validate_json(path.read_bytes())
         config["node"] = node
         config["peer"] = {
             "host": "127.0.0.1",
             "port": peer,
-            "node_key_file": str(keyfile),
             "cluster_token_file": str(write_cluster_token(home)),
             "endpoints": dict[str, JsonValue](endpoints),
         }
@@ -62,14 +56,9 @@ def _agents(config: dict[str, JsonValue]) -> list[JsonValue]:
 def _numberless_agent(home: Path, agent: UUID) -> JsonValue:
     workspace = home / "numberless-workspace"
     workspace.mkdir()
-    link = signed_link(
-        index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=agent
-    )
     return {
         "agent": str(agent),
-        "placement": [
-            {"payload": link.signing_bytes().decode(), "signature": link.signature.hex()}
-        ],
+        "host_node": "mini",
         "workspace": str(workspace),
         "activate": True,
     }

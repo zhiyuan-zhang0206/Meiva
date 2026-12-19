@@ -21,19 +21,8 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAliasEntry,
     index_legacy_aliases,
 )
-from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.tests.signing import (
-    AGENT,
-    CLUSTER,
-    KEYS,
-    OTHER_AGENT,
-    public_key,
-    signed_handoff,
-    signed_membership,
-    signed_origin,
-    verify_document,
-)
-from base.cluster.authority.tests.hosting_fixture import record_local
+from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.http_transport import RouteHandler
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.json_values import is_object_dict
@@ -47,7 +36,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NativeConfig,
     NodeConfig,
-    SignedDocument,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
@@ -109,14 +97,11 @@ async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> Attac
 def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
     (home / str(AGENT)).mkdir()
     (home / "run").mkdir()
-    genesis = signed_membership()
-    log = MembershipLog(
-        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    node = HostLocalNode(
+        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), "mini", False, 0, Lock()
     )
-    node = HostLocalNode(home, home / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
-    writes.append_membership(genesis)
-    writes.activate(AGENT, (signed_origin(),))
+    writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     if pending:
         _ = writes.accept(
@@ -149,17 +134,9 @@ async def test_empty_host_turn_scan_leaves_journal_uninitialized(tmp_path: Path)
 def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    genesis = signed_membership()
     config = NodeConfig(
         node="mini",
         cluster=CLUSTER,
-        operator_key=public_key(KEYS["operator"]).hex(),
-        genesis_digest=verify_document(genesis).revision.digest,
-        membership=[
-            SignedDocument(
-                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
-            )
-        ],
         agents=[],
         port=1,
         local_token_file=home / "not-used",
@@ -192,33 +169,20 @@ def test_native_original_identity_requires_its_alias_and_local_checkpoint_custod
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    genesis = signed_membership()
-    origin = signed_origin()
     alias = 43 if state == "wrong_alias" else 42
     model_key = home / "model-key"
     config = NodeConfig(
         node="mini",
         cluster=CLUSTER,
-        operator_key=public_key(KEYS["operator"]).hex(),
-        genesis_digest=verify_document(genesis).revision.digest,
-        membership=[
-            SignedDocument(
-                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
-            )
-        ],
         agents=[
             AgentConfig(
                 agent=AGENT,
+                host_node="mini",
                 workspace=home,
                 activate=True,
                 harness=Harness.MEIVA,
                 model="claude-haiku-4-5-20251001",
                 native=NativeConfig(thread_id=42, key_file=model_key, delivery="prefix"),
-                placement=[
-                    SignedDocument(
-                        payload=origin.signing_bytes().decode(), signature=origin.signature.hex()
-                    )
-                ],
             )
         ],
         port=1,
@@ -275,7 +239,7 @@ async def test_node_python_spawn_reports_missing_model_before_connecting(tmp_pat
     assert "config.llm_model must be explicitly provided" in result
 
 
-async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
+async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -307,8 +271,7 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
                 await _reject_unauthorized(caller, b"send")
             with sdk.tools(claim, configs).register(caller.pid):
                 assert await _request(caller, b"identity") == str(AGENT)
-                origin = signed_origin()
-                writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+                record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
                 assert (await _request(caller, b"send")).endswith("unavailable")
             assert (await _request(caller, b"identity")).endswith("unauthorized")
         with read_transaction(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
@@ -498,8 +461,7 @@ class _HandoffOnRead(Mapping[UUID, int]):
     def __getitem__(self, agent: UUID) -> int:
         if agent != AGENT:
             raise KeyError(agent)
-        origin = signed_origin()
-        self.writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+        record_host(self.writes.node.host_db, AGENT, "air", local_node=self.writes.node.local_node)
         return 42
 
     def __iter__(self) -> Iterator[UUID]:
@@ -689,8 +651,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
                 assert len(snap.steps) == 1
                 assert snap.steps[0].title == "Phase 1"
                 assert snap.steps[0].status == "in_progress"
-                origin = signed_origin()
-                writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+                record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
                 assert (await _request(caller, b"set_steps")).endswith("unavailable")
     finally:
         _ = processing.cancel()
@@ -701,17 +662,9 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
 def test_second_provision_writes_nothing(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    genesis = signed_membership()
     config = NodeConfig(
         node="mini",
         cluster=CLUSTER,
-        operator_key=public_key(KEYS["operator"]).hex(),
-        genesis_digest=verify_document(genesis).revision.digest,
-        membership=[
-            SignedDocument(
-                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
-            )
-        ],
         agents=[],
         port=1,
         local_token_file=home / "not-used",
@@ -730,7 +683,6 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
     assert snapshot() == before
     assert second.aliases is not None and first.aliases is not None
     assert second.aliases == first.aliases
-    assert second.trust.revision == first.trust.revision
 
 
 def _now() -> datetime:
