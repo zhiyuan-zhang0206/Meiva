@@ -151,6 +151,7 @@ def _alert(notification: dict[str, object]) -> dict[str, object]:
     body = notification["body"]
     return {
         "mode": "alert",
+        "agent": str(notification["agent"]),
         "tag": str(notification["tag"]),
         "title": str(notification["subject"]),
         "body": body if isinstance(body, str) else "",
@@ -162,7 +163,13 @@ def _replace(notification: dict[str, object]) -> dict[str, object]:
 
 
 def _retract(notification: dict[str, object]) -> dict[str, object]:
-    return {"mode": "retract", "tag": str(notification["tag"]), "title": "", "body": ""}
+    return {
+        "mode": "retract",
+        "agent": str(notification["agent"]),
+        "tag": str(notification["tag"]),
+        "title": "",
+        "body": "",
+    }
 
 
 def _state(*, visible: bool = True, focused: bool = True, search: str = "") -> dict[str, object]:

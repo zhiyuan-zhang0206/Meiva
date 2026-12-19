@@ -57,8 +57,14 @@
       });
     }
 
-    function notify(mode, tag, title, body) {
-      invoke("app_notify", { mode: mode, tag: tag, title: title, body: body }).catch(function (error) {
+    function notify(mode, tag, agent, title, body) {
+      invoke("app_notify", {
+        mode: mode,
+        agent: agent,
+        tag: tag,
+        title: title,
+        body: body,
+      }).catch(function (error) {
         console.error("[meiva-app] notification failed", error);
       });
     }
@@ -162,15 +168,15 @@
       });
 
       var retractions = [];
-      presented.forEach(function (_shown, tag) {
+      presented.forEach(function (shown, tag) {
         var next = current.get(tag);
         if (!next || (next.kind === "unread" && isViewing(next))) {
-          retractions.push(tag);
+          retractions.push(shown);
         }
       });
-      retractions.forEach(function (tag) {
-        presented.delete(tag);
-        notify("retract", tag, "", "");
+      retractions.forEach(function (shown) {
+        presented.delete(shown.tag);
+        notify("retract", shown.tag, shown.agent, "", "");
       });
 
       notifications.forEach(function (notification) {
@@ -179,9 +185,15 @@
         var body = notification.body === null ? "" : notification.body;
         presented.set(notification.tag, notification);
         if (!shown) {
-          notify("alert", notification.tag, notification.subject, body);
+          notify("alert", notification.tag, notification.agent, notification.subject, body);
         } else if (shown.subject !== notification.subject || shown.body !== notification.body) {
-          notify("replace", notification.tag, notification.subject, body);
+          notify(
+            "replace",
+            notification.tag,
+            notification.agent,
+            notification.subject,
+            body
+          );
         }
       });
     }
@@ -261,10 +273,9 @@
           var notifications = parseSnapshot(payload);
           if (!notifications) throw new Error("invalid notification snapshot");
           latest = notifications;
-          var first = !hasSnapshot;
           hasSnapshot = true;
           reconcile(latest);
-          if (first) consumePendingClick();
+          consumePendingClick();
         })
         .catch(function (error) {
           console.error("[meiva-app] notification snapshot poll failed", error);

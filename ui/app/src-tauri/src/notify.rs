@@ -1,16 +1,63 @@
 //! What the notification bridge asks the native side to do with one notification.
 //!
 //! The server names each on-screen notification by a stable `tag` (`unread:<agent>`,
-//! `question:<id>`). Android keys a shown notification by an `i32`, so the tag is folded to one
+//! `question:<agent>:<question id>`). Android keys a shown notification by an `i32`, so the tag
+//! is folded to one
 //! deterministically: the same tag always replaces or retracts the same notification, across
 //! webview reloads and app restarts. macOS keys by a string request identifier instead, derived
 //! from the same tag.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Native notification limits, matching the wire contract's `subject` and `body` bounds.
 pub const MAX_TITLE_CHARS: usize = 1024;
 pub const MAX_BODY_CHARS: usize = 1024;
+pub const MAX_TAG_CHARS: usize = 128;
+
+/// What a notification tap hands back to the bridge: the tapped tag and the agent UUID stored
+/// with that notification when it was shown.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingClick {
+    pub tag: String,
+    pub agent: String,
+}
+
+/// A notification tag is a non-empty string within the wire contract's bound.
+pub fn is_valid_tag(tag: &str) -> bool {
+    !tag.trim().is_empty() && tag.chars().count() <= MAX_TAG_CHARS
+}
+
+/// Whether `value` is the canonical lowercase UUIDv7 text of an agent address.
+pub fn is_valid_agent(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 36 {
+        return false;
+    }
+    for (index, &byte) in bytes.iter().enumerate() {
+        let valid = match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            14 => byte == b'7',
+            19 => matches!(byte, b'8' | b'9' | b'a' | b'b'),
+            _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+        };
+        if !valid {
+            return false;
+        }
+    }
+    true
+}
+
+/// Build the exact pending-click payload from native notification metadata.
+pub fn pending_click(tag: &str, agent: &str) -> Option<PendingClick> {
+    if !is_valid_tag(tag) || !is_valid_agent(agent) {
+        return None;
+    }
+    Some(PendingClick {
+        tag: tag.to_owned(),
+        agent: agent.to_owned(),
+    })
+}
 
 /// Keep a notification text within its contract length without breaking UTF-8.
 pub fn bound_text(value: &str, max_chars: usize) -> String {
@@ -45,8 +92,40 @@ pub fn notification_id(tag: &str) -> i32 {
 /// that is already delivered replaces that notification, so the identifier must be a pure
 /// function of the tag.
 #[cfg(any(target_os = "macos", test))]
+const MAC_IDENTIFIER_PREFIX: &str = "meiva.notify.";
+
+#[cfg(any(target_os = "macos", test))]
 pub fn mac_identifier(tag: &str) -> String {
-    format!("meiva.notify.{tag}")
+    format!("{MAC_IDENTIFIER_PREFIX}{tag}")
+}
+
+/// The tag carried by a macOS request identifier, or `None` for an identifier this app did not
+/// create.
+#[cfg(any(target_os = "macos", test))]
+pub fn tag_from_mac_identifier(identifier: &str) -> Option<&str> {
+    let tag = identifier.strip_prefix(MAC_IDENTIFIER_PREFIX)?;
+    is_valid_tag(tag).then_some(tag)
+}
+
+/// The pending-click payload from a macOS notification response's request identifier and stored
+/// agent metadata.
+#[cfg(any(target_os = "macos", test))]
+pub fn mac_pending_click(identifier: &str, agent: Option<&str>) -> Option<PendingClick> {
+    pending_click(tag_from_mac_identifier(identifier)?, agent?)
+}
+
+/// Decode the Android click plugin's response: `{}` or null when no tap is pending, otherwise
+/// exactly `{tag, agent}`.
+#[cfg(any(target_os = "android", test))]
+pub fn parse_pending_click_response(value: &serde_json::Value) -> Option<PendingClick> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::Object(map) if map.is_empty() => None,
+        _ => {
+            let click: PendingClick = serde_json::from_value(value.clone()).ok()?;
+            pending_click(&click.tag, &click.agent)
+        }
+    }
 }
 
 /// What the macOS layer does for one `app_notify` call.
@@ -95,6 +174,61 @@ pub fn mac_needs_delivered(mode: NotifyMode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    const FIXTURE: &str =
+        include_str!("../../../../base/api_contracts/tests/fixtures/notifications.json");
+
+    #[derive(Deserialize)]
+    struct FixtureSnapshotCase {
+        snapshot: FixtureSnapshot,
+    }
+
+    #[derive(Deserialize)]
+    struct FixtureSnapshot {
+        notifications: Vec<FixtureNotification>,
+    }
+
+    #[derive(Deserialize)]
+    struct FixtureNotification {
+        tag: String,
+        agent: String,
+    }
+
+    #[derive(Deserialize)]
+    struct ReconciliationCase {
+        name: String,
+        expected_calls: Vec<NativeNotificationCall>,
+    }
+
+    #[derive(Deserialize)]
+    struct PendingClickCase {
+        name: String,
+        timing: String,
+        pending: PendingClick,
+        expected_path: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        snapshots: Vec<FixtureSnapshotCase>,
+        reconciliation: Vec<ReconciliationCase>,
+        pending_clicks: Vec<PendingClickCase>,
+    }
+
+    fn fixture() -> Fixture {
+        serde_json::from_str(FIXTURE).expect("shared notification fixture must parse")
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct NativeNotificationCall {
+        mode: NotifyMode,
+        agent: String,
+        tag: String,
+        title: String,
+        body: String,
+    }
 
     #[test]
     fn a_tag_always_maps_to_the_same_non_negative_id() {
@@ -125,6 +259,11 @@ mod tests {
         assert_eq!(mac_identifier("unread:7"), mac_identifier("unread:7"));
         assert_ne!(mac_identifier("unread:7"), mac_identifier("unread:8"));
         assert_ne!(mac_identifier("unread:7"), mac_identifier("question:7"));
+        assert_eq!(
+            tag_from_mac_identifier(&mac_identifier("unread:7")),
+            Some("unread:7")
+        );
+        assert_eq!(tag_from_mac_identifier("foreign.identifier"), None);
     }
 
     #[test]
@@ -188,39 +327,127 @@ mod tests {
         assert!(!mac_needs_delivered(NotifyMode::Retract));
     }
 
-    #[derive(Deserialize)]
-    struct NativeNotificationCall {
-        mode: NotifyMode,
-        tag: String,
-        title: String,
-        body: String,
+    #[test]
+    fn the_shared_fixture_native_calls_match_the_command_contract() {
+        let fixture = fixture();
+        let mut modes = Vec::new();
+        for scenario in &fixture.reconciliation {
+            assert!(
+                !scenario.expected_calls.is_empty(),
+                "{} has no native calls",
+                scenario.name
+            );
+            for call in &scenario.expected_calls {
+                modes.push(call.mode);
+                assert!(is_valid_tag(&call.tag), "{}", scenario.name);
+                assert!(is_valid_agent(&call.agent), "{}", scenario.name);
+                assert!(
+                    call.title.chars().count() <= MAX_TITLE_CHARS,
+                    "{}",
+                    scenario.name
+                );
+                assert!(
+                    call.body.chars().count() <= MAX_BODY_CHARS,
+                    "{}",
+                    scenario.name
+                );
+                if call.mode == NotifyMode::Retract {
+                    assert_eq!(call.title, "", "{}", scenario.name);
+                    assert_eq!(call.body, "", "{}", scenario.name);
+                } else {
+                    assert!(!call.title.trim().is_empty(), "{}", scenario.name);
+                }
+            }
+        }
+        assert!(modes.contains(&NotifyMode::Alert));
+        assert!(modes.contains(&NotifyMode::Replace));
+        assert!(modes.contains(&NotifyMode::Retract));
+        assert!(serde_json::from_str::<NotifyMode>(r#""unknown""#).is_err());
     }
 
     #[test]
-    fn the_native_call_args_keep_the_contract_text_unchanged() {
-        let long_title = "q".repeat(1000);
-        let calls_json = format!(
-            r#"[{{"mode":"alert","tag":"question:0193f0c0-0000-7000-8000-00000000000a:1","title":"{long_title}","body":"Agent"}},
-                 {{"mode":"replace","tag":"unread:0193f0c0-0000-7000-8000-00000000000a","title":"Agent","body":"Newest"}},
-                 {{"mode":"retract","tag":"unread:0193f0c0-0000-7000-8000-00000000000a","title":"","body":""}}]"#
-        );
-        let calls: Vec<NativeNotificationCall> = serde_json::from_str(&calls_json).unwrap();
-        assert_eq!(calls[0].mode, NotifyMode::Alert);
-        assert_eq!(
-            calls[0].tag,
-            "question:0193f0c0-0000-7000-8000-00000000000a:1"
-        );
-        assert_eq!(calls[0].title.chars().count(), 1000);
-        assert_eq!(calls[0].body, "Agent");
-        assert_eq!(calls[1].mode, NotifyMode::Replace);
-        assert_eq!(calls[1].tag, "unread:0193f0c0-0000-7000-8000-00000000000a");
-        assert_eq!(calls[1].title, "Agent");
-        assert_eq!(calls[1].body, "Newest");
-        assert_eq!(calls[2].mode, NotifyMode::Retract);
-        assert_eq!(calls[2].tag, calls[1].tag);
-        assert_eq!(calls[2].title, "");
-        assert_eq!(calls[2].body, "");
-        assert!(serde_json::from_str::<NotifyMode>(r#""unknown""#).is_err());
+    fn the_shared_fixture_pending_clicks_are_exact_tag_and_agent_payloads() {
+        let fixture = fixture();
+        assert!(!fixture.pending_clicks.is_empty());
+        for case in &fixture.pending_clicks {
+            assert!(
+                case.timing == "after_snapshot" || case.timing == "before_snapshot",
+                "{}",
+                case.name
+            );
+            assert_eq!(
+                case.expected_path,
+                format!("/?agent_id={}", case.pending.agent),
+                "{}",
+                case.name
+            );
+            assert_eq!(
+                pending_click(&case.pending.tag, &case.pending.agent),
+                Some(case.pending.clone()),
+                "{}",
+                case.name
+            );
+            let value = serde_json::to_value(&case.pending).unwrap();
+            assert_eq!(
+                parse_pending_click_response(&value),
+                Some(case.pending.clone())
+            );
+
+            let identifier = mac_identifier(&case.pending.tag);
+            assert_eq!(
+                mac_pending_click(&identifier, Some(&case.pending.agent)),
+                Some(case.pending.clone()),
+                "{}",
+                case.name
+            );
+            assert_eq!(mac_pending_click(&identifier, None), None);
+            assert_eq!(
+                mac_pending_click(
+                    &format!("other.{}", case.pending.tag),
+                    Some(&case.pending.agent)
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn fixture_snapshot_identities_are_valid_and_mac_identifiers_round_trip() {
+        let fixture = fixture();
+        assert!(!fixture.snapshots.is_empty());
+        for case in &fixture.snapshots {
+            for notification in &case.snapshot.notifications {
+                assert!(is_valid_tag(&notification.tag));
+                assert!(is_valid_agent(&notification.agent));
+                assert_eq!(
+                    tag_from_mac_identifier(&mac_identifier(&notification.tag)),
+                    Some(notification.tag.as_str())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_click_payloads_and_agents_are_rejected() {
+        let fixture = fixture();
+        let agent = fixture.pending_clicks[0].pending.agent.clone();
+        for bad in [
+            json!(null),
+            json!({}),
+            json!(true),
+            json!("unread:agent"),
+            json!({"tag": "unread:agent"}),
+            json!({"tag": "unread:agent", "agent": "not-a-uuid"}),
+            json!({"tag": "", "agent": agent}),
+            json!({"tag": "unread:agent", "agent": agent, "extra": true}),
+        ] {
+            assert_eq!(parse_pending_click_response(&bad), None, "{bad}");
+        }
+        assert!(!is_valid_agent("0190a000-0000-4000-8000-000000000001"));
+        assert!(!is_valid_agent("0190A000-0000-7000-8000-000000000001"));
+        assert!(!is_valid_agent("0190a000-0000-7000-c000-000000000001"));
+        assert!(!is_valid_tag(""));
+        assert!(!is_valid_tag(&"t".repeat(MAX_TAG_CHARS + 1)));
     }
 
     #[test]

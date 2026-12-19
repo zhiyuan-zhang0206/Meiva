@@ -208,6 +208,7 @@ pub fn setup_notifications(app: &AppHandle) {
 pub fn show_notification(
     app: &AppHandle,
     mode: NotifyMode,
+    agent: String,
     tag: &str,
     title: String,
     body: String,
@@ -216,9 +217,10 @@ pub fn show_notification(
 
     #[cfg(target_os = "macos")]
     if crate::macos_notify::is_available() {
-        crate::macos_notify::apply(mode, tag, title, body);
+        crate::macos_notify::apply(mode, &agent, tag, title, body);
         return;
     }
+    let _ = agent;
     let _ = tag;
 
     if mode != NotifyMode::Alert {

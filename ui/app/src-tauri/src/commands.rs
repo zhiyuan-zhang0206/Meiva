@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime, State};
 
-use crate::notify::NotifyMode;
+use crate::notify::{is_valid_agent, is_valid_tag, NotifyMode, PendingClick};
 use crate::state::AppState;
 use crate::{external, window};
 
@@ -219,12 +219,16 @@ pub fn app_open_settings(app: AppHandle) {
 pub async fn app_notify(
     app: AppHandle,
     mode: NotifyMode,
+    agent: String,
     tag: String,
     title: String,
     body: String,
 ) -> Result<(), String> {
-    if tag.trim().is_empty() {
-        return Err("notification tag must not be empty".to_string());
+    if !is_valid_tag(&tag) {
+        return Err("notification tag must be 1-128 characters".to_string());
+    }
+    if !is_valid_agent(&agent) {
+        return Err("notification agent must be a UUIDv7".to_string());
     }
     if mode != NotifyMode::Retract && title.trim().is_empty() {
         return Err("notification title must not be empty".to_string());
@@ -232,20 +236,18 @@ pub async fn app_notify(
     let title = crate::notify::bound_text(&title, crate::notify::MAX_TITLE_CHARS);
     let body = crate::notify::bound_text(&body, crate::notify::MAX_BODY_CHARS);
     #[cfg(target_os = "android")]
-    crate::android::show_notification(app, mode, &tag, title, body).await;
+    crate::android::show_notification(app, mode, agent, &tag, title, body).await;
     #[cfg(not(target_os = "android"))]
-    crate::desktop::show_notification(&app, mode, &tag, title, body);
+    crate::desktop::show_notification(&app, mode, agent, &tag, title, body);
     Ok(())
 }
 
 /// Consume an Android or macOS notification tap once the authenticated console is ready.
 #[tauri::command]
-pub async fn app_take_pending_click(app: AppHandle) -> bool {
+pub async fn app_take_pending_click(app: AppHandle) -> Option<PendingClick> {
     #[cfg(target_os = "android")]
     {
-        crate::android::take_pending_click(&app)
-            .await
-            .unwrap_or(false)
+        crate::android::take_pending_click(&app).await
     }
     #[cfg(target_os = "macos")]
     {
@@ -256,7 +258,7 @@ pub async fn app_take_pending_click(app: AppHandle) -> bool {
     {
         let _ = app;
         log::debug!("notification-click capture is only available on Android and macOS");
-        false
+        None
     }
 }
 

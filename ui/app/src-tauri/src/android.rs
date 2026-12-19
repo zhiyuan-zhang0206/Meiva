@@ -6,7 +6,7 @@
 use tauri::plugin::{Builder as PluginBuilder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
 
-use crate::notify::{notification_id, NotifyMode};
+use crate::notify::{notification_id, parse_pending_click_response, NotifyMode, PendingClick};
 
 /// Java package the overlay installs the plugin class into. Must match
 /// `identifier` in `tauri.conf.json`, which is what the Android project's
@@ -92,8 +92,29 @@ pub fn click_plugin<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
+/// Remember which tag and agent belong to a shown notification id so a later tap, including a
+/// cold launch after process death, resolves exactly that notification's agent.
+async fn remember_click<R: Runtime>(app: &AppHandle<R>, id: i32, tag: &str, agent: &str) {
+    let Some(plugin) = app
+        .try_state::<ClickPlugin<R>>()
+        .map(|plugin| plugin.0.clone())
+    else {
+        return;
+    };
+    // See the Android main-thread rule above: never use run_mobile_plugin here.
+    if let Err(err) = plugin
+        .run_mobile_plugin_async::<serde_json::Value>(
+            "remember",
+            serde_json::json!({ "id": id, "tag": tag, "agent": agent }),
+        )
+        .await
+    {
+        log::error!("could not store notification tap payload: {err}");
+    }
+}
+
 /// Consume the pending notification click, if the Android overlay is present.
-pub async fn take_pending_click<R: Runtime>(app: &AppHandle<R>) -> Option<bool> {
+pub async fn take_pending_click<R: Runtime>(app: &AppHandle<R>) -> Option<PendingClick> {
     let Some(plugin) = app
         .try_state::<ClickPlugin<R>>()
         .map(|plugin| plugin.0.clone())
@@ -105,7 +126,16 @@ pub async fn take_pending_click<R: Runtime>(app: &AppHandle<R>) -> Option<bool> 
         .run_mobile_plugin_async::<serde_json::Value>("takePendingClick", serde_json::json!({}))
         .await
     {
-        Ok(result) => result.get("pending").and_then(serde_json::Value::as_bool),
+        Ok(result) => {
+            let pending = parse_pending_click_response(&result);
+            if pending.is_none()
+                && !result.is_null()
+                && !result.as_object().is_some_and(|object| object.is_empty())
+            {
+                log::error!("notification click plugin returned an invalid payload: {result}");
+            }
+            pending
+        }
         Err(err) => {
             log::error!("could not consume notification click: {err}");
             None
@@ -242,11 +272,15 @@ fn ensure_quiet_channel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 pub async fn show_notification<R: Runtime>(
     app: AppHandle<R>,
     mode: NotifyMode,
+    agent: String,
     tag: &str,
     title: String,
     body: String,
 ) {
     let id = notification_id(tag);
+    if mode == NotifyMode::Alert {
+        remember_click(&app, id, tag, &agent).await;
+    }
     let result = tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_notification::NotificationExt;
 

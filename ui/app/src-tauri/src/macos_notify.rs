@@ -13,26 +13,28 @@
 
 use std::collections::HashMap;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol};
 use objc2::{define_class, msg_send, sel, AnyThread};
-use objc2_foundation::{NSArray, NSBundle, NSError, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
-    UNNotificationInterruptionLevel, UNNotificationPresentationOptions, UNNotificationRequest,
-    UNNotificationResponse, UNNotificationSound, UNUserNotificationCenter,
-    UNUserNotificationCenterDelegate,
+    UNNotificationDefaultActionIdentifier, UNNotificationInterruptionLevel,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+    UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use tauri::AppHandle;
 
-use crate::notify::{decide_mac, mac_needs_delivered, MacOp, NotifyMode};
+use crate::notify::{
+    decide_mac, mac_needs_delivered, mac_pending_click, MacOp, NotifyMode, PendingClick,
+};
 
-/// Set by a tap on a notification, consumed by `app_take_pending_click`.
-static PENDING_CLICK: AtomicBool = AtomicBool::new(false);
+/// The tapped notification's `{tag, agent}` payload, consumed by `app_take_pending_click`.
+static PENDING_CLICK: Mutex<Option<PendingClick>> = Mutex::new(None);
+const AGENT_USER_INFO_KEY: &str = "agent";
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static OPERATIONS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
 
@@ -61,8 +63,11 @@ pub fn is_available() -> bool {
 }
 
 /// Consume the pending tap, if any.
-pub fn take_pending_click() -> bool {
-    PENDING_CLICK.swap(false, Ordering::SeqCst)
+pub fn take_pending_click() -> Option<PendingClick> {
+    PENDING_CLICK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take()
 }
 
 define_class!(
@@ -92,11 +97,33 @@ define_class!(
         fn did_receive_response(
             &self,
             _center: &UNUserNotificationCenter,
-            _response: &UNNotificationResponse,
+            response: &UNNotificationResponse,
             handler: &block2::DynBlock<dyn Fn()>,
         ) {
-            // The bridge turns the flag into a deep link when the window regains focus.
-            PENDING_CLICK.store(true, Ordering::SeqCst);
+            // Dismiss (the clear action) is not a tap on the notification; only the default
+            // action opens the agent.
+            let action = response.actionIdentifier();
+            // SAFETY: the constant is an immutable framework string exported by
+            // UserNotifications.
+            let default_action = unsafe { UNNotificationDefaultActionIdentifier };
+            if !action.isEqualToString(default_action) {
+                handler.call(());
+                return;
+            }
+            let request = response.notification().request();
+            let identifier = request.identifier().to_string();
+            let user_info = request.content().userInfo();
+            // SAFETY: the notification content we post stores only string keys and values.
+            let user_info: &NSDictionary<NSString, NSString> =
+                unsafe { user_info.cast_unchecked() };
+            let agent = user_info
+                .objectForKey(&NSString::from_str(AGENT_USER_INFO_KEY))
+                .map(|value| value.to_string());
+            if let Some(click) = mac_pending_click(&identifier, agent.as_deref()) {
+                *PENDING_CLICK
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(click);
+            }
             if let Some(app) = APP.get() {
                 crate::desktop::show_main_window(app);
             }
@@ -151,10 +178,11 @@ pub fn request_authorization() {
 }
 
 /// Run one delivery against the notification centre.
-pub fn apply(mode: NotifyMode, tag: &str, title: String, body: String) {
+pub fn apply(mode: NotifyMode, agent: &str, tag: &str, title: String, body: String) {
     if mac_needs_delivered(mode) {
         // Only a replace needs to know what is still shown; the answer arrives asynchronously.
         let tag = tag.to_owned();
+        let agent = agent.to_owned();
         let generation = next_generation(&tag);
         let handler = RcBlock::new(move |shown: NonNull<NSArray<UNNotification>>| {
             let delivered: Vec<String> = unsafe { shown.as_ref() }
@@ -164,7 +192,7 @@ pub fn apply(mode: NotifyMode, tag: &str, title: String, body: String) {
             let op = decide_mac(mode, &tag, &delivered);
             let operations = operations();
             if operations.get(&tag).copied() == Some(generation) {
-                run(op, &title, &body);
+                run(op, &agent, &title, &body);
             } else {
                 log::debug!("replace skipped: a newer notification operation superseded it");
             }
@@ -175,12 +203,12 @@ pub fn apply(mode: NotifyMode, tag: &str, title: String, body: String) {
         let generation = next_generation(tag);
         let operations = operations();
         if operations.get(tag).copied() == Some(generation) {
-            run(decide_mac(mode, tag, &[]), &title, &body);
+            run(decide_mac(mode, tag, &[]), agent, &title, &body);
         }
     }
 }
 
-fn run(op: MacOp, title: &str, body: &str) {
+fn run(op: MacOp, agent: &str, title: &str, body: &str) {
     let center = UNUserNotificationCenter::currentNotificationCenter();
     match op {
         MacOp::Skip => log::debug!("replace skipped: the notification is no longer shown"),
@@ -192,6 +220,12 @@ fn run(op: MacOp, title: &str, body: &str) {
             let content = UNMutableNotificationContent::new();
             content.setTitle(&NSString::from_str(title));
             content.setBody(&NSString::from_str(body));
+            let key = NSString::from_str(AGENT_USER_INFO_KEY);
+            let value = NSString::from_str(agent);
+            let user_info = NSDictionary::<NSString, NSString>::from_slices(&[&*key], &[&*value]);
+            unsafe {
+                content.setUserInfo(user_info.cast_unchecked());
+            }
             if loud {
                 content.setSound(Some(&UNNotificationSound::defaultSound()));
             } else if content.respondsToSelector(sel!(setInterruptionLevel:)) {

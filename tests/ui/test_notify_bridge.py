@@ -7,10 +7,9 @@ from typing import TypedDict, cast
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _BRIDGE = _REPO_ROOT / "ui" / "app" / "src-tauri" / "scripts" / "notify-bridge.js"
+_FIXTURE = _REPO_ROOT / "base" / "api_contracts" / "tests" / "fixtures" / "notifications.json"
 
-_UUID_A = "0193f0c0-0000-7000-8000-00000000000a"
-_UUID_B = "0193f0c0-0000-7000-8000-00000000000b"
-_UUID_C = "0193f0c0-0000-7000-8000-00000000000c"
+_UUID_A = "0190a000-0000-7000-8000-000000000001"
 
 
 class _HarnessResult(TypedDict):
@@ -122,6 +121,7 @@ function injectConfig(config) {
       if (command === "app_notify") {
         nativeCalls.push({
           mode: args.mode,
+          agent: args.agent,
           tag: args.tag,
           title: args.title,
           body: args.body,
@@ -242,27 +242,24 @@ const settle = async () => {
 """
 
 
-def _notification(
-    *,
-    tag: str,
-    kind: str = "unread",
-    agent: str = _UUID_A,
-    alias: int | None = 7,
-    subject: str = "Alpha",
-    body: str | None = "Hello",
-) -> dict[str, object]:
-    return {
-        "tag": tag,
-        "kind": kind,
-        "agent": agent,
-        "alias": alias,
-        "subject": subject,
-        "body": body,
-    }
+def _fixture() -> dict[str, object]:
+    return cast(dict[str, object], json.loads(_FIXTURE.read_text(encoding="utf-8")))
 
 
-def _snapshot(*notifications: dict[str, object]) -> dict[str, object]:
-    return {"notifications": sorted(notifications, key=lambda item: str(item["tag"]))}
+def _snapshots(fixture: dict[str, object]) -> dict[str, dict[str, object]]:
+    cases = cast(list[dict[str, object]], fixture["snapshots"])
+    return {str(case["name"]): cast(dict[str, object], case["snapshot"]) for case in cases}
+
+
+def _reconciliation_cases(fixture: dict[str, object]) -> list[dict[str, object]]:
+    return cast(list[dict[str, object]], fixture["reconciliation"])
+
+
+def _expected_calls(fixture: dict[str, object], name: str) -> list[dict[str, str]]:
+    for case in _reconciliation_cases(fixture):
+        if case["name"] == name:
+            return cast(list[dict[str, str]], case["expected_calls"])
+    raise AssertionError(f"unknown reconciliation scenario {name!r}")
 
 
 def _run(
@@ -301,17 +298,58 @@ def _run(
     return cast(_HarnessResult, json.loads(proc.stdout))
 
 
-def _poll(*responses: dict[str, object]) -> dict[str, object]:
-    return {"op": "poll"}
+def _state_actions(
+    current: dict[str, object], next_state: dict[str, object]
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    actions: list[dict[str, object]] = []
+    if bool(next_state["visible"]) != bool(current["visible"]):
+        actions.append({"op": "visible" if next_state["visible"] else "hidden"})
+    if bool(next_state["focused"]) != bool(current["focused"]):
+        actions.append({"op": "focus" if next_state["focused"] else "blur"})
+    if next_state["search"] != current["search"]:
+        actions.append({"op": "url", "href": f"https://console.example/{next_state['search']}"})
+    return actions, {
+        "visible": next_state["visible"],
+        "focused": next_state["focused"],
+        "search": next_state["search"],
+    }
+
+
+def _run_reconciliation(fixture: dict[str, object], case: dict[str, object]) -> _HarnessResult:
+    snapshots = _snapshots(fixture)
+    initial = cast(dict[str, object], case["initial"])
+    events = cast(list[dict[str, object]], case["events"])
+    assert events and events[0]["type"] == "snapshot", case["name"]
+    fetches: list[dict[str, object]] = []
+    actions: list[dict[str, object]] = []
+    state = dict(initial)
+    for index, event in enumerate(events):
+        if event["type"] == "snapshot":
+            fetches.append({"body": snapshots[str(event["snapshot"])]})
+            if index > 0:
+                actions.append({"op": "poll"})
+        elif event["type"] == "state":
+            next_actions, state = _state_actions(state, event)
+            actions.extend(next_actions)
+        else:
+            raise AssertionError(f"unknown fixture event {event!r}")
+    return _run(
+        fetches=fetches,
+        actions=actions,
+        page_url=f"https://console.example/{initial['search']}",
+        visibility="visible" if initial["visible"] else "hidden",
+        focused=bool(initial["focused"]),
+    )
 
 
 def test_polls_the_gateway_snapshot_with_the_browser_origin_header() -> None:
+    fixture = _fixture()
     result = _run(
         config={
             "entryUrl": "https://console.example/",
             "gatewayUrl": "https://gateway.example:8281/",
         },
-        fetches=[{"body": _snapshot()}],
+        fetches=[{"body": _snapshots(fixture)["empty"]}],
     )
     assert result["scriptError"] is None
     assert result["fetchCalls"] == [
@@ -327,259 +365,96 @@ def test_polls_the_gateway_snapshot_with_the_browser_origin_header() -> None:
     assert result["pendingTimerDelays"] == [2000]
 
 
-def test_alerts_replaces_silently_and_retracts_across_snapshots() -> None:
-    unread = _notification(tag=f"unread:{_UUID_A}", body="First reply")
-    updated = _notification(tag=f"unread:{_UUID_A}", body="Newest reply")
-    question = _notification(
-        tag=f"question:{_UUID_A}:9",
-        kind="question",
-        alias=None,
-        subject="Which branch?",
-        body="Alpha",
-    )
-    result = _run(
-        actions=[_poll(), _poll(), _poll(), _poll()],
-        fetches=[
-            {"body": _snapshot()},
-            {"body": _snapshot(unread, question)},
-            {"body": _snapshot(updated, question)},
-            {"body": _snapshot(updated, question)},
-            {"body": _snapshot(question)},
-        ],
-    )
-    assert result["scriptError"] is None
-    assert result["nativeCalls"] == [
-        {
-            "mode": "alert",
-            "tag": f"question:{_UUID_A}:9",
-            "title": "Which branch?",
-            "body": "Alpha",
-        },
-        {"mode": "alert", "tag": f"unread:{_UUID_A}", "title": "Alpha", "body": "First reply"},
-        {"mode": "replace", "tag": f"unread:{_UUID_A}", "title": "Alpha", "body": "Newest reply"},
-        {"mode": "retract", "tag": f"unread:{_UUID_A}", "title": "", "body": ""},
-    ]
+def test_reconciliation_follows_the_shared_fixture() -> None:
+    fixture = _fixture()
+    for case in _reconciliation_cases(fixture):
+        result = _run_reconciliation(fixture, case)
+        assert result["scriptError"] is None, case["name"]
+        assert result["errors"] == [], case["name"]
+        assert result["nativeCalls"] == case["expected_calls"], case["name"]
 
 
-def test_strict_parser_ignores_malformed_snapshots_without_retracting() -> None:
-    unread = _notification(tag=f"unread:{_UUID_A}")
-    question = _notification(tag=f"question:{_UUID_A}:1", kind="question", agent=_UUID_A, alias=7)
-    invalid: list[dict[str, object]] = [
-        {"networkError": True},
-        {"status": 503, "body": _snapshot()},
-        {"invalidJson": True},
-        {"body": {"notifications": "nope"}},
-        {"body": _snapshot(unread, unread)},
-        {"body": {"notifications": [unread, question]}},
-        {"body": _snapshot({**unread, "kind": "alert"})},
-        {"body": _snapshot({**unread, "agent": "not-a-uuid"})},
-        {"body": _snapshot({**unread, "tag": ""})},
-        {"body": _snapshot({**unread, "subject": ""})},
-        {"body": _snapshot({**unread, "extra": True})},
-        {"body": {"extra": [], "notifications": []}},
-    ]
-    result = _run(
-        actions=[_poll() for _ in range(len(invalid) + 1)],
-        fetches=[{"body": _snapshot(unread)}, *invalid, {"body": _snapshot()}],
-    )
-    assert result["scriptError"] is None
-    assert result["nativeCalls"] == [
-        {"mode": "alert", "tag": f"unread:{_UUID_A}", "title": "Alpha", "body": "Hello"},
-        {"mode": "retract", "tag": f"unread:{_UUID_A}", "title": "", "body": ""},
-    ]
-    assert len(result["errors"]) == len(invalid)
-
-
-def test_unread_is_suppressed_only_for_the_viewed_agent_and_questions_always_alert() -> None:
-    unread_a = _notification(tag=f"unread:{_UUID_A}", agent=_UUID_A, alias=7)
-    question_a = _notification(
-        tag=f"question:{_UUID_A}:1",
-        kind="question",
-        agent=_UUID_A,
-        alias=7,
-        subject="Q",
-        body="Alpha",
-    )
-    result = _run(
-        page_url="https://console.example/?agent_id=7",
-        fetches=[{"body": _snapshot(unread_a, question_a)}],
-    )
-    assert result["nativeCalls"] == [
-        {"mode": "alert", "tag": f"question:{_UUID_A}:1", "title": "Q", "body": "Alpha"}
-    ]
-
-    uuid_result = _run(
-        page_url=f"https://console.example/?agent_id={_UUID_A}",
-        fetches=[{"body": _snapshot(unread_a)}],
-    )
-    assert uuid_result["nativeCalls"] == []
-
-    for url in (
-        f"https://console.example/?agent_id={_UUID_B}",
-        f"https://console.example/?agent_id={_UUID_A}&agent_id={_UUID_B}",
-        "https://console.example/?agent_id=not-an-agent",
-        "https://console.example/",
-    ):
-        other = _run(page_url=url, fetches=[{"body": _snapshot(unread_a)}])
-        assert other["nativeCalls"][0]["mode"] == "alert", url
-
-    unfocused = _run(
-        page_url="https://console.example/?agent_id=7",
-        focused=False,
-        fetches=[{"body": _snapshot(unread_a)}],
-    )
-    assert unfocused["nativeCalls"][0]["mode"] == "alert"
-
-    hidden = _run(
-        page_url="https://console.example/?agent_id=7",
-        visibility="hidden",
-        fetches=[{"body": _snapshot(unread_a)}],
-    )
-    assert hidden["nativeCalls"][0]["mode"] == "alert"
-
-
-def test_reconciles_the_last_snapshot_when_focus_visibility_or_url_changes() -> None:
-    unread_a = _notification(tag=f"unread:{_UUID_A}", agent=_UUID_A, alias=7)
-    unread_b = _notification(tag=f"unread:{_UUID_B}", agent=_UUID_B, alias=8)
-    result = _run(
-        page_url="https://console.example/?agent_id=7",
-        fetches=[{"body": _snapshot(unread_a, unread_b)}],
-        actions=[
-            {"op": "blur"},
-            {"op": "focus"},
-            {"op": "url", "href": "https://console.example/?agent_id=8"},
-            {"op": "url", "href": "https://console.example/?agent_id=7"},
-            {"op": "hidden"},
-            {"op": "url", "href": "https://console.example/"},
-            {"op": "url", "href": "https://console.example/?agent_id=7"},
-            {"op": "visible"},
-        ],
-    )
-    assert result["scriptError"] is None
-    assert result["nativeCalls"] == [
-        # initial snapshot: A is viewed and skipped, B alerts
-        {"mode": "alert", "tag": f"unread:{_UUID_B}", "title": "Alpha", "body": "Hello"},
-        # blur reveals A; focus retracts A again
-        {"mode": "alert", "tag": f"unread:{_UUID_A}", "title": "Alpha", "body": "Hello"},
-        {"mode": "retract", "tag": f"unread:{_UUID_A}", "title": "", "body": ""},
-        # URL switches from 7 to 8: B retracts, A alerts
-        {"mode": "retract", "tag": f"unread:{_UUID_B}", "title": "", "body": ""},
-        {"mode": "alert", "tag": f"unread:{_UUID_A}", "title": "Alpha", "body": "Hello"},
-        # back to 7: A retracts, B alerts
-        {"mode": "retract", "tag": f"unread:{_UUID_A}", "title": "", "body": ""},
-        {"mode": "alert", "tag": f"unread:{_UUID_B}", "title": "Alpha", "body": "Hello"},
-        # hidden reveals A; URL / and URL 7 stay hidden; visible retracts A
-        {"mode": "alert", "tag": f"unread:{_UUID_A}", "title": "Alpha", "body": "Hello"},
-        {"mode": "retract", "tag": f"unread:{_UUID_A}", "title": "", "body": ""},
-    ]
-
-
-def test_reconciles_on_the_poll_tick_after_an_unnotified_url_change() -> None:
-    unread = _notification(tag=f"unread:{_UUID_A}", agent=_UUID_A, alias=7)
-    result = _run(
-        page_url="https://console.example/?agent_id=7",
-        fetches=[{"body": _snapshot(unread)}, {"body": _snapshot(unread)}],
-        actions=[
-            {"op": "urlDirect", "href": f"https://console.example/?agent_id={_UUID_B}"},
-            {"op": "poll"},
-        ],
-    )
-    assert result["nativeCalls"] == [
-        {"mode": "alert", "tag": f"unread:{_UUID_A}", "title": "Alpha", "body": "Hello"}
-    ]
-
-
-def test_pending_click_opens_exactly_the_tagged_notifications_agent_on_the_entry_origin() -> None:
-    unread_a = _notification(tag=f"unread:{_UUID_A}", agent=_UUID_A, alias=7)
-    question_b = _notification(
-        tag=f"question:{_UUID_B}:4",
-        kind="question",
-        agent=_UUID_B,
-        alias=None,
-        subject="Question",
-        body="Beta",
-    )
-    result = _run(
-        config={
-            "entryUrl": "https://console.example/",
-            "gatewayUrl": "https://gateway.example:8281/",
-        },
-        fetches=[{"body": _snapshot(unread_a, question_b)}],
-        pending_clicks=[{"tag": f"unread:{_UUID_A}", "agent": _UUID_A}],
-    )
-    assert result["navigations"] == [f"https://console.example/?agent_id={_UUID_A}"]
-    assert result["commands"].count("app_take_pending_click") == 1
-    older = _run(
-        fetches=[{"body": _snapshot(unread_a, question_b)}],
-        pending_clicks=[{"tag": f"question:{_UUID_B}:4", "agent": _UUID_B}],
-    )
-    assert older["navigations"] == [f"https://console.example/?agent_id={_UUID_B}"]
-
-
-def test_long_subject_and_null_body_follow_the_contract() -> None:
-    long_subject = "Q" * 1000
-    question = _notification(
-        tag=f"question:{_UUID_A}:2",
-        kind="question",
-        agent=_UUID_A,
-        alias=None,
-        subject=long_subject,
-        body="#12",
-    )
-    unread = _notification(
-        tag=f"unread:{_UUID_B}", agent=_UUID_B, alias=None, subject="#12", body=None
-    )
-    result = _run(fetches=[{"body": _snapshot(question, unread)}])
-    assert result["nativeCalls"] == [
-        {
-            "mode": "alert",
-            "tag": f"question:{_UUID_A}:2",
-            "title": long_subject,
-            "body": "#12",
-        },
-        {"mode": "alert", "tag": f"unread:{_UUID_B}", "title": "#12", "body": ""},
-    ]
-
-
-def test_pending_click_waits_for_a_snapshot_and_ignores_unknown_or_malformed_payloads() -> None:
-    unread = _notification(tag=f"unread:{_UUID_A}", agent=_UUID_A, alias=7)
-    waited = _run(
-        fetches=[
+def test_invalid_snapshots_and_transport_failures_do_not_change_presented_notifications() -> None:
+    fixture = _fixture()
+    snapshots = _snapshots(fixture)
+    invalid = cast(list[dict[str, object]], fixture["invalid_snapshots"])
+    fetches: list[dict[str, object]] = [{"body": snapshots["both_kinds"]}]
+    fetches.extend({"body": case["snapshot"]} for case in invalid)
+    fetches.extend(
+        [
             {"networkError": True},
-            {"body": _snapshot(unread)},
-        ],
-        actions=[{"op": "poll"}],
-        pending_clicks=[{"tag": f"unread:{_UUID_A}", "agent": _UUID_A}],
+            {"status": 503, "body": snapshots["empty"]},
+            {"invalidJson": True},
+            {"body": {"notifications": "nope"}},
+        ]
     )
-    assert waited["navigations"] == [f"https://console.example/?agent_id={_UUID_A}"]
-    assert waited["commands"].count("app_take_pending_click") == 1
-
-    stale = _run(
-        fetches=[{"body": _snapshot()}],
-        pending_clicks=[{"tag": f"unread:{_UUID_A}", "agent": _UUID_A}],
+    fetches.append({"body": snapshots["empty"]})
+    result = _run(
+        actions=[{"op": "poll"} for _ in range(len(fetches) - 1)],
+        fetches=fetches,
     )
-    assert stale["navigations"] == [f"https://console.example/?agent_id={_UUID_A}"]
+    assert result["scriptError"] is None
+    assert result["nativeCalls"] == _expected_calls(
+        fixture, "empty_snapshot_retracts_every_presented_notification"
+    )
+    assert len(result["errors"]) == len(invalid) + 4
 
+
+def test_pending_clicks_follow_the_shared_fixture() -> None:
+    fixture = _fixture()
+    snapshots = _snapshots(fixture)
+    cases = cast(list[dict[str, object]], fixture["pending_clicks"])
+    assert cases
+    for case in cases:
+        snapshot = snapshots[str(case["snapshot"])]
+        if case["timing"] == "before_snapshot":
+            fetches: list[dict[str, object]] = [
+                {"networkError": True},
+                {"body": snapshot},
+            ]
+            actions: list[dict[str, object]] = [{"op": "poll"}]
+        else:
+            assert case["timing"] == "after_snapshot", case["name"]
+            fetches = [{"body": snapshot}]
+            actions = []
+        result = _run(
+            fetches=fetches,
+            actions=actions,
+            pending_clicks=[case["pending"]],
+        )
+        assert result["scriptError"] is None, case["name"]
+        assert result["navigations"] == [f"https://console.example{case['expected_path']}"], case[
+            "name"
+        ]
+        assert result["commands"].count("app_take_pending_click") == 1, case["name"]
+        assert result["localStorageAccesses"] == [], case["name"]
+
+
+def test_malformed_pending_click_payloads_are_ignored() -> None:
+    fixture = _fixture()
+    snapshot = _snapshots(fixture)["both_kinds"]
     for pending in (
         True,
         f"unread:{_UUID_A}",
         {"tag": f"unread:{_UUID_A}"},
+        {"agent": _UUID_A},
         {"tag": f"unread:{_UUID_A}", "agent": "not-a-uuid"},
         {"tag": "", "agent": _UUID_A},
         {"tag": f"unread:{_UUID_A}", "agent": _UUID_A, "extra": True},
     ):
-        malformed = _run(
-            fetches=[{"body": _snapshot(unread)}],
+        result = _run(
+            fetches=[{"body": snapshot}],
             pending_clicks=[pending],
         )
-        assert malformed["navigations"] == []
+        assert result["scriptError"] is None
+        assert result["navigations"] == []
 
 
 def test_waits_for_updated_config_and_never_uses_removed_settings_or_storage() -> None:
-    unread = _notification(tag=f"unread:{_UUID_A}", agent=_UUID_A, alias=7)
+    fixture = _fixture()
     result = _run(
         config=None,
-        fetches=[{"body": _snapshot(unread)}],
+        fetches=[{"body": _snapshots(fixture)["both_kinds"]}],
         actions=[
             {
                 "op": "config",
@@ -591,7 +466,7 @@ def test_waits_for_updated_config_and_never_uses_removed_settings_or_storage() -
         ],
     )
     assert result["scriptError"] is None
-    assert result["nativeCalls"] == [
-        {"mode": "alert", "tag": f"unread:{_UUID_A}", "title": "Alpha", "body": "Hello"}
-    ]
+    assert result["nativeCalls"] == _expected_calls(
+        fixture, "first_snapshot_alerts_question_and_unread"
+    )
     assert result["localStorageAccesses"] == []

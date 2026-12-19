@@ -226,6 +226,20 @@ def test_overlay_carries_the_keystore_secret_plugin() -> None:
     assert all(command in plugin for command in ("fun save", "fun get", "fun clear"))
 
 
+def test_click_plugin_persists_and_returns_the_notification_tap_payload() -> None:
+    """The tap intent carries only the numeric id, so the plugin must remember the tag and
+    agent by id in durable storage and return that exact payload."""
+    plugin = (_OVERLAY.parent / "java" / "MeivaClickPlugin.kt").read_text()
+    assert "getSharedPreferences" in plugin
+    assert "commit()" in plugin
+    assert "fun remember" in plugin
+    assert 'result.put("tag"' in plugin
+    assert 'result.put("agent"' in plugin
+    assert "pendingClick: Boolean" not in plugin
+    assert 'result.put("pending"' not in plugin
+    assert "NotificationId" in plugin
+
+
 def test_apply_copies_the_keystore_sources_into_the_generated_package(tmp_path: Path) -> None:
     main = _write_generated(tmp_path)
 
