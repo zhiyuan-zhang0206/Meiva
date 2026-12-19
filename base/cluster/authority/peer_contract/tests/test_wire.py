@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from base.cluster.authority.peer_contract.agent_numbers import AgentNumberStore
 from base.cluster.authority.peer_contract.legacy_aliases import (
-    legacy_alias_payload,
-    verify_legacy_aliases,
+    LegacyAliasEntry,
+    index_legacy_aliases,
 )
 from base.cluster.authority.peer_contract.placement import verify_placement_chain
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
@@ -16,6 +17,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     CLUSTER,
     EMPTY,
     KEYS,
+    OTHER_AGENT,
     cluster_trust,
     signed_handoff,
     signed_membership,
@@ -37,44 +39,32 @@ from base.cluster.authority.peer_contract.wire import (
 from base.db.sqlite.write import write_transaction
 
 
-def test_legacy_aliases_are_bound_to_operator_cluster_and_source_cut() -> None:
-    cut = "a" * 64
-    payload = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
-    signature = KEYS["operator"].sign(payload)
-    trust = cluster_trust()
-    aliases = verify_legacy_aliases(trust, payload, signature, expected_cut=cut)
+def test_legacy_aliases_are_plain_entries_unique_in_both_directions() -> None:
+    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
     assert aliases.by_alias == {42: AGENT} and aliases.by_agent == {AGENT: 42}
-    with pytest.raises(PeerContractError, match="another cluster or frozen cut"):
-        _ = verify_legacy_aliases(trust, payload, signature, expected_cut="b" * 64)
-    wrong = legacy_alias_payload("elsewhere", cut, [(42, AGENT)])
-    with pytest.raises(PeerContractError, match="another cluster or frozen cut"):
-        _ = verify_legacy_aliases(trust, wrong, KEYS["operator"].sign(wrong), expected_cut=cut)
-    with pytest.raises(InvalidSignatureError):
-        _ = verify_legacy_aliases(trust, payload, KEYS["mini"].sign(payload), expected_cut=cut)
-    with pytest.raises(InvalidSignatureError):
-        _ = verify_legacy_aliases(trust, payload.replace(b"42", b"43"), signature, expected_cut=cut)
-
-
-def test_even_operator_signed_legacy_aliases_reject_duplicates_and_noncanonical_bytes() -> None:
-    cut = "a" * 64
-    identical = {"agent": str(AGENT), "alias": 42}
-    payload = canonical_json(
-        {
-            "cluster": CLUSTER,
-            "source_sha256": cut,
-            "domain": "meiva.legacy-agent-aliases.v1",
-            "entries": [identical, identical],
-        }
-    )
     with pytest.raises(PeerContractError, match="one to one"):
-        _ = verify_legacy_aliases(
-            cluster_trust(), payload, KEYS["operator"].sign(payload), expected_cut=cut
+        _ = index_legacy_aliases(
+            (
+                LegacyAliasEntry(alias=42, agent=AGENT),
+                LegacyAliasEntry(alias=42, agent=OTHER_AGENT),
+            )
         )
-    altered = b" " + legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
-    with pytest.raises(PeerContractError, match="canonical"):
-        _ = verify_legacy_aliases(
-            cluster_trust(), altered, KEYS["operator"].sign(altered), expected_cut=cut
+    with pytest.raises(PeerContractError, match="one to one"):
+        _ = index_legacy_aliases(
+            (
+                LegacyAliasEntry(alias=42, agent=AGENT),
+                LegacyAliasEntry(alias=43, agent=AGENT),
+            )
         )
+
+
+def test_legacy_alias_range_must_fit_membership_frozen_maximum() -> None:
+    store = AgentNumberStore("mini", AgentNumbering("a" * 64, 100, (("mini", 0),)))
+    aliases = index_legacy_aliases((LegacyAliasEntry(alias=100, agent=AGENT),))
+    store.validate_aliases(aliases)
+    store.validate_aliases(None)
+    with pytest.raises(PeerContractError, match="overlap the frozen Agent aliases"):
+        store.validate_aliases(index_legacy_aliases((LegacyAliasEntry(alias=101, agent=AGENT),)))
 
 
 def test_membership_codec_preserves_canonical_signed_bytes_without_trusting_them() -> None:

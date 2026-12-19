@@ -572,9 +572,7 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
                     os.getppid(),
                     mini.writes,
                     mini.delivery,
-                    aliases=LegacyAgentAliases(
-                        "a" * 64, {_PARENT_ALIAS: AGENT}, {AGENT: _PARENT_ALIAS}
-                    ),
+                    aliases=LegacyAgentAliases({_PARENT_ALIAS: AGENT}, {AGENT: _PARENT_ALIAS}),
                 ),
                 euid=os.geteuid(),
             )

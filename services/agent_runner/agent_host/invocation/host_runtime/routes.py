@@ -691,7 +691,7 @@ class LocalRoutes:
             euid=self.euid,
             reference_digest=self.history_reference_receipts.get(agent),
             blocked_history_digest=self.blocked_history_receipts.get(agent),
-            signed_alias=None if self.aliases is None else self.aliases.by_agent.get(agent),
+            legacy_alias=None if self.aliases is None else self.aliases.by_agent.get(agent),
         )
         entries = rows[: query.limit]
         next_id = entries[-1]["publication_id"] if len(rows) > query.limit else None

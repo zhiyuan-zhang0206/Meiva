@@ -14,7 +14,7 @@ they differ. The Agent registry lives in
 | Table | Holds |
 |---|---|
 | `host_agent_registry` | One row per Agent this host knows: `configured` local Agents, `managed` children born through the SDK, and remote `route` entries. `entry_json` is the validated entry; `status`, `parent_uuid`, `harness`, `model`, `reasoning_effort`, `workspace_path` and `display_to_user` are projections of it for SQL inspection. `position` keeps the roster order. `host_node` names the node that hosts the Agent: hosts route and write by it ([peer contract](../../../../../base/cluster/docs/peer-contract.md#the-agents-host-host_node)). |
-| `host_registry_documents` | The signed registry documents: `membership` and `legacy_aliases`, plus the `registry_import` digest of the `host.json` last imported. |
+| `host_registry_documents` | The registry documents: the signed `membership` and the unsigned `legacy_aliases` table (a plain JSON list of `{alias, agent}` entries), plus the `registry_import` digest of the `host.json` last imported. |
 | `host_birth_reservations` | The durable birth reservation of every offline and managed birth, keyed by the receipt digest of its operation key. |
 | `host_agent_numbers`, `host_remote_agent_numbers` | Agent numbers (aliases), unchanged; the registry does not copy them. |
 
@@ -52,8 +52,8 @@ continues to supply its existing roster and direct edges.
 The optional `archived_agent_parents` registry document holds original
 child-to-parent UUID pairs from the frozen legacy directory for agents omitted
 from the registry import. Restore only edges missing from the configured and
-managed registry, resolving numeric references with that cut's signed alias
-map. One peer can hold the document. Its host reads the document at startup
+managed registry, resolving numeric references with the legacy Agent alias
+table. One peer can hold the document. Its host reads the document at startup
 and answers lineage lookups for those UUIDs. Older releases load the same
 database using their explicit list of registry document names.
 
@@ -65,7 +65,7 @@ configuration it serves. The import:
 1. reads `host.json`. If its digest equals the stored `registry_import` digest, it stops.
 2. upserts the configured Agents and routes of a full `host.json`. New rows are appended in
    order. A changed row is refreshed. A UUID that changes kind is rejected. No row is deleted.
-3. replaces the signed documents.
+3. replaces the registry documents.
 4. rebuilds the configuration from host.db in the same transaction. It commits only if every
    entry and document of the file is reproduced.
 

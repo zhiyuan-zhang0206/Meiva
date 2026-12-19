@@ -14,7 +14,7 @@ from typing import BinaryIO
 from uuid import UUID
 
 import httpx
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
 from base.agents.to_user.delivery.read_state import import_seen_position
 from base.agents.to_user.delivery.sqlite_store import (
@@ -22,7 +22,6 @@ from base.agents.to_user.delivery.sqlite_store import (
     latest_publication_id,
 )
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
-from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -43,7 +42,6 @@ from base.host.env.port_lease import lease_ports
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 GATEWAY_TOKEN = "fixture-gateway-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
-_ALIAS_CUT = "1" * 64
 
 
 def lease_fixture_ports(count: int) -> list[int]:
@@ -99,9 +97,9 @@ def configure_node(
     config = home / "host-config.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     if legacy_aliases:
-        sdk_scope["legacy_aliases"] = signed_aliases(((42, AGENT), (43, OTHER_AGENT)))
+        sdk_scope["legacy_aliases"] = legacy_alias_entries(((42, AGENT), (43, OTHER_AGENT)))
     if blocked_history_receipt is not None:
-        sdk_scope["legacy_aliases"] = signed_aliases(((blocked_history_alias, AGENT),))
+        sdk_scope["legacy_aliases"] = legacy_alias_entries(((blocked_history_alias, AGENT),))
     _ = config.write_text(
         json.dumps(
             {
@@ -154,15 +152,11 @@ def write_cluster_token(home: Path) -> Path:
     return path
 
 
-def signed_aliases(entries: tuple[tuple[int, UUID], ...]) -> dict[str, object]:
-    payload = legacy_alias_payload(CLUSTER, _ALIAS_CUT, entries)
-    return {
-        "source_sha256": _ALIAS_CUT,
-        "document": {
-            "payload": payload.decode(),
-            "signature": KEYS["operator"].sign(payload).hex(),
-        },
-    }
+def legacy_alias_entries(entries: tuple[tuple[int, UUID], ...]) -> list[JsonValue]:
+    result: list[JsonValue] = []
+    for alias, agent in entries:
+        result.append({"alias": alias, "agent": str(agent)})
+    return result
 
 
 def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[dict[str, object]]]:

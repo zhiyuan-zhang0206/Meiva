@@ -245,7 +245,7 @@ def setup_bridge_app(
         hub=hub,
         writes=writes,
         provider_roster=roster,
-        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
+        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, default_exec, lambda: now),
         birth_service=birth,
         memory_root=memory_root,

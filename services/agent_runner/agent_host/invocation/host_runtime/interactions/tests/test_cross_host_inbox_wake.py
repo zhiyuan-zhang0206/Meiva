@@ -166,9 +166,7 @@ def _make_bridge(
         hub=hub,
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
-        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405})
-        if node == "mini"
-        else None,
+        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}) if node == "mini" else None,
         turns=HostTurnExecutor(writes, no_turn, lambda: now),
     )
     if record_free:

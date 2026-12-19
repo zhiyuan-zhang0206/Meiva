@@ -2,7 +2,7 @@
 """The local Agent registry rows in `state/host.db`.
 
 `host.json` is a node bootstrap; the Agent roster (configured Agents, managed children and
-remote routes), the signed registry documents and the birth reservations live here. Rows hold
+remote routes), the registry documents and the birth reservations live here. Rows hold
 the validated JSON of each entry, so the loader rebuilds the same models the full `host.json`
 used to carry; the scalar columns are projections of that JSON for direct SQL inspection.
 """
