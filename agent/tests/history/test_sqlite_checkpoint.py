@@ -7,7 +7,7 @@ import pytest
 
 from agent.runtime.native.sqlite_checkpoint import (
     CheckpointRow,
-    InvalidNativeCheckpointError,
+    InvalidMeivaHarnessCheckpointError,
     ensure_native_checkpoint_schema,
     read_native_checkpoint,
 )
@@ -52,6 +52,6 @@ def test_missing_checkpoint_blob_fails_strict_read(tmp_path: Path) -> None:
         )
     with (
         read_transaction(database, timeout_s=1) as conn,
-        pytest.raises(InvalidNativeCheckpointError, match="required blob"),
+        pytest.raises(InvalidMeivaHarnessCheckpointError, match="required blob"),
     ):
         _ = read_native_checkpoint(conn, thread_id=_THREAD)

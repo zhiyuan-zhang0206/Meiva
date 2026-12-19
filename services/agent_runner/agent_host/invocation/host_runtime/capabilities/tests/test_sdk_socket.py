@@ -174,7 +174,7 @@ async def test_the_client_searches_memory_and_reads_its_birth_chain(tmp_path: Pa
         chain = await asyncio.to_thread(client.born_chain)
     assert [hit.path for hit in hits] == ["ci.md"]
     assert "how the CI gate runs" in hits[0].chunk
-    assert chain[0] == BornAncestor(agent_id=406, label="lead", machine="mini", depth=1)
+    assert chain[0] == BornAncestor(agent_id=406, label="lead", host="mini", depth=1)
 
 
 async def test_the_socket_lists_and_reads_the_callers_schedules(tmp_path: Path) -> None:

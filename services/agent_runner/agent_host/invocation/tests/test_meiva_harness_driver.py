@@ -492,7 +492,7 @@ async def test_a_hosted_context_with_ancestors_runs_a_real_turn(tmp_path: Path) 
         shared_memory,
         lambda: (
             (
-                BornAncestor(agent_id=9, label="Parent", machine="mini", depth=1),
+                BornAncestor(agent_id=9, label="Parent", host="mini", depth=1),
                 ancestor_workspace,
             ),
         ),

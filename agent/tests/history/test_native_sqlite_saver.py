@@ -25,7 +25,7 @@ from langgraph.graph.state import CompiledStateGraph
 from agent.runtime.native.checkpoint_messages import bind_checkpoint_incarnation
 from agent.runtime.native.seal import with_final_checkpoint_writes
 from agent.runtime.native.sqlite_checkpoint import (
-    InvalidNativeCheckpointError,
+    InvalidMeivaHarnessCheckpointError,
     as_messages,
     ensure_native_checkpoint_schema,
     read_native_checkpoint,
@@ -232,7 +232,7 @@ async def test_rejected_parent_checkpoint_writer(tmp_path: Path) -> None:
     saver = _saver(database)
     first = empty_checkpoint()
     bad: RunnableConfig = {"configurable": {"thread_id": _THREAD, "checkpoint_id": "000"}}
-    with pytest.raises(InvalidNativeCheckpointError, match="missing checkpoint"):
+    with pytest.raises(InvalidMeivaHarnessCheckpointError, match="missing checkpoint"):
         _ = await saver.aput(bad, first, _METADATA, {})
     parent = await saver.aput(_CONFIG, first, _METADATA, {})
     _ = await saver.aput_writes(parent, [("some", "write")], "after-parent")
@@ -251,7 +251,7 @@ async def test_early_start_writes_commit_with_their_input_checkpoint(tmp_path: P
         "configurable": {**source.get("configurable", {}), "checkpoint_id": first["id"]},
     }
     writes = [("branch:to:claim", None)]
-    with pytest.raises(InvalidNativeCheckpointError, match="missing checkpoint"):
+    with pytest.raises(InvalidMeivaHarnessCheckpointError, match="missing checkpoint"):
         await saver.aput_writes(target, writes, "ordinary-step")
     await saver.aput_writes(target, writes, "start", f"~__pregel_pull, {START}")
     with read_transaction(database, timeout_s=1) as conn:

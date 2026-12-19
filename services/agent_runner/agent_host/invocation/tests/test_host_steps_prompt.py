@@ -353,7 +353,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         workspace,
         "mini",
         shared,
-        lambda: ((BornAncestor(agent_id=42, label="Parent", machine="mini", depth=1), ancestor),),
+        lambda: ((BornAncestor(agent_id=42, label="Parent", host="mini", depth=1), ancestor),),
         builtin_registry().hosted_prompt(),
     )
     turn = HostTurnInput(

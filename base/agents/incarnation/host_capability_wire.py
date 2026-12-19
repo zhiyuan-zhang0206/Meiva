@@ -107,7 +107,7 @@ class ReadBornChain(_Wire):
 class BornAncestor(_Wire):
     agent_id: LegacyAgentAlias
     label: str | None
-    machine: str | None
+    host: str | None
     depth: Annotated[int, Field(ge=1)]
 
 

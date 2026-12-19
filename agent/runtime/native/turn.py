@@ -43,7 +43,7 @@ async def bind_native_turn(
     scope.native_turn.deliver_stop = deliver_stop or scope.native_turn.accept_stop
     # meiva:link services/docs/agent_runner_side/checkpoint-writes.md
     return (
-        native_checkpoint_config(
+        meiva_harness_checkpoint_config(
             {
                 **config,
                 "configurable": {
@@ -57,7 +57,7 @@ async def bind_native_turn(
     )
 
 
-def native_checkpoint_config(config: RunnableConfig) -> RunnableConfig:
+def meiva_harness_checkpoint_config(config: RunnableConfig) -> RunnableConfig:
     forced = {**config.get("configurable", {}), CHECKPOINT_INTERVAL_KEY: 1}
     return with_final_checkpoint_writes({**config, "configurable": forced})
 

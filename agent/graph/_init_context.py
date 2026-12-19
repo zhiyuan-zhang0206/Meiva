@@ -63,7 +63,7 @@ async def init_context_node(
         agent_id=agent_id_from_config(config),
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        native_turn=runtime.context.native_turn,
+        native_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):
         cwd_update = await ValidateCwdAfterInitHook()(state, runtime, config)

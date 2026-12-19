@@ -194,7 +194,7 @@ class MeivaRuntimeSession:
         )
 
     def interrupt(self, request: StopRequest) -> bool:
-        turn = self._ctx.native_turn
+        turn = self._ctx.meiva_harness_turn
         return not self._closed and turn is not None and turn.accept_stop(request)
 
     def background_work(self) -> BackgroundWork:

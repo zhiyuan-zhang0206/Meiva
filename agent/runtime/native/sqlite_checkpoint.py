@@ -101,7 +101,7 @@ class CheckpointBlobRow(NamedTuple):
     blob: bytes | None
 
 
-class InvalidNativeCheckpointError(ValueError):
+class InvalidMeivaHarnessCheckpointError(ValueError):
     def __init__(self, table: str, key: tuple[object, ...], detail: str) -> None:
         self.table = table
         self.key = key
@@ -268,10 +268,10 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         row = _ROW.validate_python(raw, strict=True)
         try:
             return self._decode_checkpoint(row)
-        except InvalidNativeCheckpointError:
+        except InvalidMeivaHarnessCheckpointError:
             raise
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
-            raise InvalidNativeCheckpointError(
+            raise InvalidMeivaHarnessCheckpointError(
                 "checkpoints", _checkpoint_key(row), str(exc)
             ) from exc
 
@@ -287,7 +287,9 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         checkpoint_id = checkpoint["id"]
         key = (thread, namespace, checkpoint_id)
         if not checkpoint_id or (parent is not None and parent >= checkpoint_id):
-            raise InvalidNativeCheckpointError("checkpoints", key, f"invalid parent {parent!r}")
+            raise InvalidMeivaHarnessCheckpointError(
+                "checkpoints", key, f"invalid parent {parent!r}"
+            )
         if parent is not None:
             self._require_checkpoint((thread, namespace, parent))
         inline, external = _split_checkpoint_values(checkpoint)
@@ -327,7 +329,9 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
                 ).fetchone
             )
             if saved != row:
-                raise InvalidNativeCheckpointError("checkpoints", key, "conflicting online replay")
+                raise InvalidMeivaHarnessCheckpointError(
+                    "checkpoints", key, "conflicting online replay"
+                )
         return _config(*key), not bool(inserted.rowcount)
 
     def _put_blob(self, row: CheckpointBlobRow) -> None:
@@ -347,7 +351,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
                 ).fetchone
             )
             if saved != (row.type, row.blob):
-                raise InvalidNativeCheckpointError(
+                raise InvalidMeivaHarnessCheckpointError(
                     "checkpoint_blobs", key, "conflicting channel version"
                 )
 
@@ -363,7 +367,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
 
     def _require_checkpoint(self, key: tuple[str, str, str]) -> None:
         if not self.has_checkpoint(key):
-            raise InvalidNativeCheckpointError("checkpoints", key, "missing checkpoint")
+            raise InvalidMeivaHarnessCheckpointError("checkpoints", key, "missing checkpoint")
 
     def put_writes(
         self,
@@ -375,7 +379,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         _require_transaction(self._conn)
         thread, namespace, checkpoint_id = checkpoint_coordinates(config)
         if checkpoint_id is None:
-            raise InvalidNativeCheckpointError(
+            raise InvalidMeivaHarnessCheckpointError(
                 "checkpoint_writes", (thread, namespace, task_id), "missing checkpoint ID"
             )
         self._require_checkpoint((thread, namespace, checkpoint_id))
@@ -397,7 +401,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
         }
         checkpoint = _CHECKPOINT.validate_python(fields, strict=True)
         if checkpoint["id"] != row.checkpoint_id:
-            raise InvalidNativeCheckpointError(
+            raise InvalidMeivaHarnessCheckpointError(
                 "checkpoints", key, "checkpoint JSON id differs from source key"
             )
         parent = row.parent_checkpoint_id
@@ -409,7 +413,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
             ).fetchone()
             is None
         ):
-            raise InvalidNativeCheckpointError(
+            raise InvalidMeivaHarnessCheckpointError(
                 "checkpoints", key, f"invalid or missing parent {parent!r}"
             )
         channel_values = self._channel_values(key[:2], checkpoint, metadata)
@@ -457,7 +461,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
                 channel, tag, checkpoint["channel_values"], counters
             ):
                 continue
-            raise InvalidNativeCheckpointError(
+            raise InvalidMeivaHarnessCheckpointError(
                 "checkpoint_blobs",
                 (*scope, channel, version),
                 "required blob is missing or malformed",
@@ -489,7 +493,7 @@ class SQLiteCheckpointStore(NativeCheckpointCodec):
                 raw, strict=True
             )
             if tag is None:
-                raise InvalidNativeCheckpointError(
+                raise InvalidMeivaHarnessCheckpointError(
                     "checkpoint_writes", (*key, task, index), "invalid typed write"
                 )
             writes.append((task, channel, tag, blob, path, index))
@@ -526,11 +530,11 @@ def _read_checkpoint(
 def _restore_checkpoint(reader: DeltaHistoryReader, result: CheckpointTuple) -> None:
     try:
         _ = reconstruct_delta_messages(reader, result)
-    except InvalidNativeCheckpointError:
+    except InvalidMeivaHarnessCheckpointError:
         raise
     except (ValueError, RuntimeError, TypeError) as exc:
         scope = object_mapping(result.config.get("configurable", {}))
-        raise InvalidNativeCheckpointError(
+        raise InvalidMeivaHarnessCheckpointError(
             "checkpoints",
             (scope["thread_id"], scope["checkpoint_ns"], result.checkpoint["id"]),
             str(exc),

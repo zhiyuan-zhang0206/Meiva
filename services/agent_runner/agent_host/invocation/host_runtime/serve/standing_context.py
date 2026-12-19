@@ -20,7 +20,7 @@ def standing_context(
         return tuple((row, workspace(row)) for row in bridge.capabilities.born_chain(agent))
 
     def workspace(row: BornAncestor) -> Path | None:
-        if row.machine == bridge.local_node:
+        if row.host == bridge.local_node:
             target = bridge.resolve_alias(row.agent_id)
             entry = entries.get(target) if target is not None else None
             if entry is not None:

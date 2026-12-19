@@ -136,7 +136,7 @@ class NativeHostPrompt:
 @dataclass(frozen=True, slots=True)
 class HostedContext:
     workspace: Path
-    local_machine: str
+    local_host: str
     shared_memory: Path
     ancestors: Callable[[], tuple[tuple[BornAncestor, Path | None], ...]]
     extensions: ExtensionRegistry
@@ -171,7 +171,7 @@ class MeivaContext:
     provider_keys: ProviderKeys | None = None
 
     @property
-    def native_turn(self) -> NativeTurn | None:
+    def meiva_harness_turn(self) -> NativeTurn | None:
         return self.hosted_resources.native_turn if self.hosted_resources is not None else None
 
     clock_factory: Callable[[], Clock] | None = None

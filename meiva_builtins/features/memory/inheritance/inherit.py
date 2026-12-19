@@ -44,9 +44,7 @@ def _ancestor_chain(agent_id: int, ctx: MeivaContext) -> tuple[Ancestor, ...] | 
             agent_id=agent_id,
         )
         return None
-    return tuple(
-        Ancestor(agent_id=row.agent_id, label=row.label, machine=row.machine) for row in rows
-    )
+    return tuple(Ancestor(agent_id=row.agent_id, label=row.label, host=row.host) for row in rows)
 
 
 # meiva:link meiva_builtins/features/memory/docs/memory-inheritance.md
@@ -91,10 +89,10 @@ def inherited_memory_note(ctx: MeivaContext) -> HumanMessage | None:
 
     aid = agent_id(ctx)
     if ctx.hosted_context is not None:
-        this_machine = ctx.hosted_context.local_machine
+        this_host = ctx.hosted_context.local_host
         rows = ctx.hosted_context.ancestors()
         chain = tuple(
-            Ancestor(agent_id=row.agent_id, label=row.label, machine=row.machine) for row, _ in rows
+            Ancestor(agent_id=row.agent_id, label=row.label, host=row.host) for row, _ in rows
         )
         workspaces = {row.agent_id: path for row, path in rows if path is not None}
     else:
@@ -103,14 +101,14 @@ def inherited_memory_note(ctx: MeivaContext) -> HumanMessage | None:
         home = ctx.require_meiva_home()
         workspaces = {row.agent_id: workspace_path(home, row.agent_id) for row in chain}
         try:
-            this_machine = ctx.require_machine().name()
+            this_host = ctx.require_machine().name()
         except MachineNameMissing:
             logger.warning(
-                "[inherited-memory] this host has no machine name — inheritance skipped",
+                "[inherited-memory] this host has no name — inheritance skipped",
                 agent_id=aid,
             )
             return None
-    split = split_ancestors(chain, depth=depth, this_machine=this_machine)
+    split = split_ancestors(chain, depth=depth, this_host=this_host)
     rendered = render_inherited(
         _read_entries(split.local, workspaces),
         split.remote,

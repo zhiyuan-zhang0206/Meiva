@@ -669,12 +669,12 @@ def _hosted_context_frame(context: HostedContext | None) -> HostedContextFrame |
     if context is None:
         return None
     rows = context.ancestors()
-    local_host = context.local_machine
+    local_host = context.local_host
     if not isinstance(local_host, str) or not local_host:
         raise ValueError("hosted context has no local host name")
     ancestors: list[AncestorFrame] = []
     for row, path in rows:
-        host = row.machine
+        host = row.host
         if host is not None and not isinstance(host, str):
             raise ValueError("born ancestor host name is not a string")
         ancestors.append(

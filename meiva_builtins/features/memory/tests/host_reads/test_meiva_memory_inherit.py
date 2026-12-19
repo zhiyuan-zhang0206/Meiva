@@ -79,8 +79,8 @@ def _write_entry(agent_id: int, slug: str, body: str) -> Path:
     return path
 
 
-def _row(agent_id: int, machine: str, label: str | None = None, depth: int = 1) -> BornAncestor:
-    return BornAncestor(agent_id=agent_id, label=label, machine=machine, depth=depth)
+def _row(agent_id: int, host: str, label: str | None = None, depth: int = 1) -> BornAncestor:
+    return BornAncestor(agent_id=agent_id, label=label, host=host, depth=depth)
 
 
 def _chain(host: HostReads, *rows: BornAncestor) -> None:
@@ -88,7 +88,7 @@ def _chain(host: HostReads, *rows: BornAncestor) -> None:
 
 
 def _entries(*texts: str, agent_id: int = 7, label: str | None = None) -> list[EntryBlocks]:
-    ancestor = Ancestor(agent_id=agent_id, label=label, machine="here")
+    ancestor = Ancestor(agent_id=agent_id, label=label, host="here")
     return [
         EntryBlocks(
             ancestor=ancestor,
@@ -125,11 +125,11 @@ def test_depth_slices_the_chain_and_remote_ancestors_are_set_apart() -> None:
         Ancestor(3, None, "here"),
     ]
 
-    shallow = split_ancestors(chain, depth=1, this_machine="here")
+    shallow = split_ancestors(chain, depth=1, this_host="here")
     assert [row.agent_id for row in shallow.local] == [1]
     assert shallow.remote == ()
 
-    deep = split_ancestors(chain, depth=3, this_machine="here")
+    deep = split_ancestors(chain, depth=3, this_host="here")
     assert [row.agent_id for row in deep.local] == [1, 3]
     assert [row.agent_id for row in deep.remote] == [2]
 
@@ -166,8 +166,8 @@ def test_remote_ancestors_are_named_in_the_footer() -> None:
 
     assert rendered is not None
     assert rendered.text.endswith(
-        "---\nAncestors on other machines (not readable from here): "
-        "#9 (test-elsewhere), #10 (unknown machine)."
+        "---\nAncestors on other hosts (not readable from here): "
+        "#9 (test-elsewhere), #10 (unknown host)."
     )
 
 
@@ -319,9 +319,7 @@ def test_remote_ancestors_are_skipped_and_footered(
     assert note is not None
     content = _note_text(note)
     assert "local block" in content
-    assert (
-        "Ancestors on other machines (not readable from here): #600342 (test-elsewhere)." in content
-    )
+    assert "Ancestors on other hosts (not readable from here): #600342 (test-elsewhere)." in content
 
     _chain(host, _row(600343, "test-elsewhere"))
     assert inherit.inherited_memory_note(ctx) is None

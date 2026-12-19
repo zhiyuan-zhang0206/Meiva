@@ -83,7 +83,7 @@ def _raise_retry_budget_exhausted(attempt: int, policy: RetryPolicy) -> NoReturn
 
 
 def _native_usage_scope(ctx: MeivaContext) -> tuple[str, int] | None:
-    turn = ctx.native_turn
+    turn = ctx.meiva_harness_turn
     return (str(turn.lease_id), turn.turn) if ctx.seal_native_usage and turn is not None else None
 
 
@@ -235,7 +235,7 @@ async def llm_attempt(
         agent_id=agent_id,
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        native_turn=runtime.context.native_turn,
+        native_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):
         try:

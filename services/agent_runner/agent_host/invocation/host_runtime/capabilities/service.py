@@ -782,7 +782,7 @@ class HostCapabilityService(LifecycleOperations, OperatorOperations):
                 BornAncestor(
                     agent_id=alias,
                     label=None if facts is None else facts.label,
-                    machine=self._local_node if ancestor in self._provider_roster else None,
+                    host=self._local_node if ancestor in self._provider_roster else None,
                     depth=depth,
                 )
             )

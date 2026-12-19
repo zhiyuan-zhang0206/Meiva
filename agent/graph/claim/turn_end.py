@@ -78,7 +78,7 @@ def settle_turn_end[G: Hashable](
 
 
 def with_native_checkpoint[G: Hashable](ctx: MeivaContext, command: Command[G]) -> Command[G]:
-    turn = ctx.native_turn
+    turn = ctx.meiva_harness_turn
     if turn is None:
         return command
     update = dict(command.update or {})
@@ -92,6 +92,6 @@ def with_native_checkpoint[G: Hashable](ctx: MeivaContext, command: Command[G]) 
 
 
 def record_stop_evidence[G: Hashable](ctx: MeivaContext, command: Command[G]) -> Command[G]:
-    if ctx.native_turn is not None and ctx.native_turn.first_stop is not None:
+    if ctx.meiva_harness_turn is not None and ctx.meiva_harness_turn.first_stop is not None:
         return with_native_checkpoint(ctx, command)
     return command

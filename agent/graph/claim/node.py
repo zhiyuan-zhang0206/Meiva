@@ -144,7 +144,7 @@ async def claim_node_impl(
 
 
 def _record_native_reservations(ctx: MeivaContext, batch: list[ClaimedInbound]) -> None:
-    turn = ctx.native_turn
+    turn = ctx.meiva_harness_turn
     if turn is None:
         return
     for item in batch:
@@ -174,7 +174,7 @@ async def settle_claimed_batch(
     await dispatch_batch(ctx, state, agent_id, batch, routing, st)
     observe_claimed_inputs(ctx, state, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
     outcome = await decide(ctx, state, agent_id, st, routing)
-    turn = ctx.native_turn
+    turn = ctx.meiva_harness_turn
     if turn is not None:
         for attempt in turn.unsettled_attempts(st.committed_chat_ids):
             turn.record(attempt, RowDisposition.CONSUME)
@@ -216,7 +216,7 @@ async def claim_node(
         agent_id=agent_id,
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        native_turn=runtime.context.native_turn,
+        native_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):
         command = await claim_node_impl(state, runtime, config)

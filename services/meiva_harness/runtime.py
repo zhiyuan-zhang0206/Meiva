@@ -22,9 +22,9 @@ from agent.graph import build_graph
 from agent.graph.node_log import flush_node_exit_aggregate
 from agent.runtime.native.graph_hooks import CompleteAbort
 from agent.runtime.native.session import TurnCheckpoints
-from agent.runtime.native.sqlite_checkpoint import InvalidNativeCheckpointError
+from agent.runtime.native.sqlite_checkpoint import InvalidMeivaHarnessCheckpointError
 from agent.runtime.native.sqlite_saver import SQLiteCheckpointAccess, SQLiteNativeSaver
-from agent.runtime.native.turn import native_checkpoint_config
+from agent.runtime.native.turn import meiva_harness_checkpoint_config
 from agent.runtime.native_contract import StallTiming
 from agent.runtime.native_faults import TurnStallTimeoutError
 from agent.turn.runloop import graph_config
@@ -392,7 +392,7 @@ class HarnessRuntime:
             finally:
                 await resources.aclose()
         if self._final is None:
-            raise InvalidNativeCheckpointError(
+            raise InvalidMeivaHarnessCheckpointError(
                 "checkpoints", (str(spec.thread_id), "", ""), "no final settlement checkpoint"
             )
         checkpoint_id, seal, keys = self._final
@@ -412,12 +412,14 @@ class HarnessRuntime:
         ctx: MeivaContext,
         hooks: _GraphHooks,
     ) -> None:
-        turn = ctx.native_turn
+        turn = ctx.meiva_harness_turn
         if turn is None:
-            raise InvalidNativeCheckpointError(
-                "checkpoints", (str(self._spec.thread_id), "", ""), "stall had no native turn"
+            raise InvalidMeivaHarnessCheckpointError(
+                "checkpoints",
+                (str(self._spec.thread_id), "", ""),
+                "stall had no Meiva Harness turn",
             )
-        config = native_checkpoint_config(hooks.configure(self._spec.thread_id, ctx))
+        config = meiva_harness_checkpoint_config(hooks.configure(self._spec.thread_id, ctx))
         _ = await graph.aupdate_state(
             config,
             {

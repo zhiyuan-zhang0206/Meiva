@@ -22,14 +22,14 @@ _TOTAL_TRUNCATION = (
     "[truncated: the {budget}-char inherited-memory budget is reached — "
     "further blocks omitted; read the ancestors' personal memory folders directly]"
 )
-_REMOTE_FOOTER = "Ancestors on other machines (not readable from here): {rows}."
+_REMOTE_FOOTER = "Ancestors on other hosts (not readable from here): {rows}."
 
 
 @dataclass(frozen=True)
 class Ancestor:
     agent_id: int
     label: str | None
-    machine: str | None
+    host: str | None
 
 
 @dataclass(frozen=True)
@@ -60,13 +60,13 @@ class InheritedContent:
 
 
 # meiva:note
-# The first `depth` rows of the birth chain, nearest first: those stored on this machine can be
+# The first `depth` rows of the birth chain, nearest first: those stored on this host can be
 # read, the others are named in the footer.
-def split_ancestors(chain: Sequence[Ancestor], *, depth: int, this_machine: str) -> AncestorSplit:
+def split_ancestors(chain: Sequence[Ancestor], *, depth: int, this_host: str) -> AncestorSplit:
     nearest = chain[:depth]
     return AncestorSplit(
-        local=tuple(row for row in nearest if row.machine == this_machine),
-        remote=tuple(row for row in nearest if row.machine != this_machine),
+        local=tuple(row for row in nearest if row.host == this_host),
+        remote=tuple(row for row in nearest if row.host != this_host),
     )
 
 
@@ -148,7 +148,7 @@ def render_inherited(
     if cutoff:
         body += "\n\n" + _TOTAL_TRUNCATION.format(budget=caps.total_chars)
     if remote:
-        rows = ", ".join(f"#{row.agent_id} ({row.machine or 'unknown machine'})" for row in remote)
+        rows = ", ".join(f"#{row.agent_id} ({row.host or 'unknown host'})" for row in remote)
         body += "\n\n---\n" + _REMOTE_FOOTER.format(rows=rows)
     return InheritedContent(
         text=f"{_FRAMING.format(depth=depth)}\n\n{body}",

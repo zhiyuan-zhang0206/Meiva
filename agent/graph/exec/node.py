@@ -130,7 +130,7 @@ async def exec_node(
         agent_id=agent_id_from_config(config),
         turn_progress=runtime.context.turn_progress,
         stall=StallConfig(runtime.context.require_agent().read("agent", "node_stall_dump_seconds")),
-        native_turn=runtime.context.native_turn,
+        native_turn=runtime.context.meiva_harness_turn,
         context_version=state.compact.version,
     ):
         return await exec_node_impl(state, runtime, config, process=process)
@@ -297,8 +297,8 @@ async def run_agent_code(
     result, payload = outcome
     if isinstance(result, ExecCancelled) and cancel_event.is_set():
         result = replace(result, reason=cancel_event.reason)
-    if isinstance(result, ExecLifecycle) and ctx.native_turn is not None:
-        await _remember_self_stop(ctx.native_turn, result.kind)
+    if isinstance(result, ExecLifecycle) and ctx.meiva_harness_turn is not None:
+        await _remember_self_stop(ctx.meiva_harness_turn, result.kind)
     if payload is not None and payload.state_update_error is not None:
         # The child reported a tampered slot (agent set meiva.state_update to a
         # non-dict) — raise the TypeError the child would have raised.

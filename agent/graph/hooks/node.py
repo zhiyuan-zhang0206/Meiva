@@ -43,7 +43,7 @@ def hook_node(
             stall=StallConfig(
                 runtime.context.require_agent().read("agent", "node_stall_dump_seconds")
             ),
-            native_turn=runtime.context.native_turn,
+            native_turn=runtime.context.meiva_harness_turn,
             context_version=state.compact.version,
         ):
             return await runner(state, runtime, config)
