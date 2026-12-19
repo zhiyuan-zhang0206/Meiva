@@ -1,15 +1,13 @@
-"""Peer fleet rollout of one unified release.
+"""Peer fleet update to one unified release.
 
-Prepare and activate every selected host, then check live readiness before ordering
-commit or rollback. A fleet commit is confirmed only after every host reports the
-target active. Only then may hosts prune. Rollback restores code, not databases.
+Prepare every selected host, then activate every host. A host whose update fails stays where it
+stopped: the controller reports each host's state and never sends a restore command.
 """
 
 from __future__ import annotations
 
 import re
 import secrets
-import shlex
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +15,6 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
 import httpx
 
@@ -34,13 +31,11 @@ from services.agent_runner.host_deploy import (
     StageRecorder,
     activate_and_wait_via_peer,
     build_signed_announcement,
-    decide_via_peer,
     prepare_target_via_peer,
     stage_release_artifacts,
     status_via_peer,
     summarize_timings,
 )
-from services.agent_runner.host_deploy.contracts import fleet_commit_ready, rollback_run_id
 from services.agent_runner.host_deploy.fs_ops import default_run_subprocess, read_symlink_target
 from services.agent_runner.host_deploy.git_store import StagedBundles
 
@@ -74,14 +69,7 @@ _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 BundleStager = Callable[[PeerControllerConfig, Path, str, str, str | None], StagedBundles]
 PrepareFn = Callable[..., dict[str, object]]
 ActivateFn = Callable[..., dict[str, object]]
-DecideFn = Callable[..., dict[str, object]]
 StatusFn = Callable[..., dict[str, object]]
-FleetCommand = Literal["commit", "rollback", "rollback_committed", "prune"]
-SplitOutcome = Literal["split", "recovered"] | None
-
-# A host waits for the fleet decision from the moment it is healthy; the slowest host may still be
-# draining, restarting and passing its health checks then, so the wait covers that and a margin.
-COMMIT_MARGIN_S = 120.0
 
 
 def default_bundle_stager(
@@ -217,15 +205,13 @@ def _failed(
 
 
 class _HostRun:
-    """Per-host state carried across the prepare, activate and decide phases."""
+    """Per-host state carried across the prepare and activate phases."""
 
     def __init__(self, target: FleetHostTarget, peer_host: str, peer_url: str, rec: StageRecorder):
         self.target, self.peer_host, self.peer_url, self.rec = target, peer_host, peer_url, rec
         self.signed: SignedReleaseAnnouncement | None = None
         self.prepared: dict[str, object] = {}
-        self.live: dict[str, object] | None = None
-        self.decided: dict[str, object] | None = None
-        self.prune_error: str | None = None
+        self.final: dict[str, object] | None = None
         self.error: str | None = None
         self.phase_s: dict[str, float] = {}
 
@@ -245,16 +231,7 @@ class _Ctx:
     force_rebuild: bool
     prepare_fn: PrepareFn
     activate_fn: ActivateFn
-    decide_fn: DecideFn
     status_fn: StatusFn
-    commit_timeout_s: float
-
-
-def commit_timeout_for(targets: Sequence[FleetHostTarget]) -> float:
-    """How long a healthy host waits for the decision: the slowest host's whole activation, plus
-    `COMMIT_MARGIN_S`."""
-    slowest = max(t.drain_timeout_s + t.health_timeout_s + t.web_health_timeout_s for t in targets)
-    return slowest + COMMIT_MARGIN_S
 
 
 def _timed(run: _HostRun, phase: str, ctx: _Ctx, step: Callable[[], None]) -> None:
@@ -295,7 +272,7 @@ def _prepare(run: _HostRun, ctx: _Ctx) -> None:
 
 def _activate(run: _HostRun, ctx: _Ctx) -> None:
     def step() -> None:
-        _ = ctx.activate_fn(
+        run.final = ctx.activate_fn(
             client=ctx.client,
             controller=ctx.controller,
             target_node=run.peer_host,
@@ -310,75 +287,26 @@ def _activate(run: _HostRun, ctx: _Ctx) -> None:
             sleep=ctx.sleep,
             mint_nonce=ctx.nonce,
             recorder=run.rec,
-            commit_timeout_s=ctx.commit_timeout_s,
         )
 
     _timed(run, "activate", ctx, step)
 
 
-def _read_peer_status(
-    run: _HostRun, ctx: _Ctx, *, release_id: str | None = None
-) -> dict[str, object]:
-    return ctx.status_fn(
-        client=ctx.client,
-        controller=ctx.controller,
-        target_host=run.peer_host,
-        target_peer_url=run.peer_url,
-        release_id=ctx.release_id if release_id is None else release_id,
-        clock=ctx.clock,
-        mint_nonce=ctx.nonce,
-    )
+def _confirm(run: _HostRun, ctx: _Ctx) -> None:
+    """Read the host's own report when the activation poll ended without one."""
 
-
-def _refresh_readiness(run: _HostRun, ctx: _Ctx) -> None:
     def step() -> None:
-        run.live = _read_peer_status(run, ctx)
+        run.final = ctx.status_fn(
+            client=ctx.client,
+            controller=ctx.controller,
+            target_host=run.peer_host,
+            target_peer_url=run.peer_url,
+            release_id=ctx.release_id,
+            clock=ctx.clock,
+            mint_nonce=ctx.nonce,
+        )
 
-    _timed(run, "readiness", ctx, step)
-
-
-def _command(run: _HostRun, ctx: _Ctx, decision: FleetCommand) -> dict[str, object]:
-    return ctx.decide_fn(
-        client=ctx.client,
-        controller=ctx.controller,
-        target_host=run.peer_host,
-        target_peer_url=run.peer_url,
-        release_id=ctx.release_id,
-        decision=decision,
-        budget_s=ctx.commit_timeout_s,
-        clock=ctx.clock,
-        monotonic=ctx.monotonic,
-        sleep=ctx.sleep,
-        mint_nonce=ctx.nonce,
-        recorder=run.rec,
-        drain_timeout_s=run.target.drain_timeout_s,
-        health_timeout_s=run.target.health_timeout_s,
-        web_health_timeout_s=run.target.web_health_timeout_s,
-    )
-
-
-def _decide(run: _HostRun, ctx: _Ctx, decision: Literal["commit", "rollback"]) -> None:
-    def step() -> None:
-        run.error = None
-        try:
-            run.decided = _command(run, ctx, decision)
-        except Exception as exc:
-            # A lost response says nothing about whether the host acted.
-            try:
-                run.decided = _read_peer_status(run, ctx)
-            except Exception as status_error:
-                raise RuntimeError(
-                    f"{decision}: {exc}; final status: {status_error}"
-                ) from status_error
-
-    _timed(run, decision, ctx, step)
-
-
-def _prune(run: _HostRun, ctx: _Ctx) -> None:
-    try:
-        _ = _command(run, ctx, "prune")
-    except Exception as exc:
-        run.prune_error = str(exc)
+    _timed(run, "status", ctx, step)
 
 
 def _points_to(doc: dict[str, object], release_id: str) -> bool:
@@ -386,73 +314,14 @@ def _points_to(doc: dict[str, object], release_id: str) -> bool:
     return isinstance(current, str) and Path(current).name == release_id
 
 
-def _committed(run: _HostRun, release_id: str) -> bool:
-    doc = run.decided
+def _updated(run: _HostRun, release_id: str) -> bool:
+    doc = run.final
     return (
         doc is not None
         and doc.get("status") == "active"
         and doc.get("ok") is True
         and _points_to(doc, release_id)
     )
-
-
-def _restored(run: _HostRun) -> bool:
-    """A completed rollback verifies Web when Web was one of the restarted services."""
-    previous = (run.live or {}).get("previous_target")
-    doc = run.decided or {}
-    return (
-        isinstance(previous, str)
-        and doc.get("current_target") == previous
-        and doc.get("status") == "rolled_back"
-        and "web" in _str_tuple(doc.get("restarted_services"))
-    )
-
-
-def _restore_committed(run: _HostRun, ctx: _Ctx) -> None:
-    def step() -> None:
-        _ = _command(run, ctx, "rollback_committed")
-
-    _timed(run, "rollback_committed", ctx, step)
-
-
-def _read_recovery_status(run: _HostRun, ctx: _Ctx, *, attempted: bool) -> None:
-    def step() -> None:
-        if attempted:
-            try:
-                run.decided = _read_peer_status(
-                    run, ctx, release_id=rollback_run_id(ctx.release_id)
-                )
-                return
-            except Exception as exc:
-                # A rejected or undelivered request can leave no rollback run on this host.
-                run.error = run.error or f"rollback status: {exc}"
-        run.decided = _read_peer_status(run, ctx)
-
-    run.decided = None
-    _timed(run, "recovery_status", ctx, step)
-
-
-def _did_not_commit(run: _HostRun, release_id: str) -> bool:
-    doc = run.decided or {}
-    status = doc.get("status")
-    return status in {"failed", "rolled_back", "rolled_back_manual", "staged"} or (
-        status == "active"
-        and isinstance(doc.get("current_target"), str)
-        and not _points_to(doc, release_id)
-    )
-
-
-def _recover_split(runs: Sequence[_HostRun], ctx: _Ctx) -> SplitOutcome:
-    committed = [r for r in runs if _committed(r, ctx.release_id)]
-    if len(committed) == len(runs):
-        _each(runs, lambda r: _prune(r, ctx))
-        return None
-    if not committed or not any(_did_not_commit(r, ctx.release_id) for r in runs):
-        return "split"
-
-    _each(committed, lambda r: _restore_committed(r, ctx))
-    _each(runs, lambda r: _read_recovery_status(r, ctx, attempted=r in committed))
-    return "recovered" if all(_restored(r) for r in runs) else "split"
 
 
 def _each(runs: Sequence[_HostRun], step: Callable[[_HostRun], None]) -> None:
@@ -463,10 +332,8 @@ def _each(runs: Sequence[_HostRun], step: Callable[[_HostRun], None]) -> None:
             fut.result()
 
 
-def _three_phase(
-    runs: Sequence[_HostRun], ctx: _Ctx
-) -> tuple[list[HostRolloutResult], float, float, SplitOutcome]:
-    """Decide from current readiness and check the outcome before authorizing cleanup."""
+def _two_phase(runs: Sequence[_HostRun], ctx: _Ctx) -> tuple[list[HostRolloutResult], float, float]:
+    """Prepare every host, then activate every host; a failed host is reported, never undone."""
     started = ctx.monotonic()
     _each(runs, lambda r: _prepare(r, ctx))
     prepare_wall_s = ctx.monotonic() - started
@@ -482,20 +349,16 @@ def _three_phase(
             )
             for r in runs
         ]
-        return failed, prepare_wall_s, 0.0, None
+        return failed, prepare_wall_s, 0.0
     started = ctx.monotonic()
     _each(runs, lambda r: _activate(r, ctx))
-    _each(runs, lambda r: _refresh_readiness(r, ctx))
-    ready = all(
-        r.live is not None and fleet_commit_ready(r.live) and _points_to(r.live, ctx.release_id)
-        for r in runs
-    )
-    decision: Literal["commit", "rollback"] = "commit" if ready else "rollback"
-    _each(runs, lambda r: _decide(r, ctx, decision))
-    split = _recover_split(runs, ctx) if decision == "commit" else None
+    _each([r for r in runs if r.final is None], lambda r: _confirm(r, ctx))
     activate_wall_s = ctx.monotonic() - started
-    hosts = [_host_result(r, release_id=ctx.release_id, split=split) for r in runs]
-    return hosts, prepare_wall_s, activate_wall_s, split
+    return (
+        [_host_result(r, release_id=ctx.release_id) for r in runs],
+        prepare_wall_s,
+        activate_wall_s,
+    )
 
 
 def deploy_fleet(
@@ -518,7 +381,6 @@ def deploy_fleet(
     stage_bundles: BundleStager = default_bundle_stager,
     prepare_fn: PrepareFn = prepare_target_via_peer,
     activate_fn: ActivateFn = activate_and_wait_via_peer,
-    decide_fn: DecideFn = decide_via_peer,
     status_fn: StatusFn = status_via_peer,
 ) -> FleetRolloutResult:
     cleaned_ref, selected = _select_targets(config, ref=ref, target_names=target_names)
@@ -559,7 +421,7 @@ def deploy_fleet(
         peer_client=peer_client,
         force_rebuild=force_rebuild,
         stage_bundles=stage_bundles,
-        steps=(prepare_fn, activate_fn, decide_fn, status_fn),
+        steps=(prepare_fn, activate_fn, status_fn),
     )
 
 
@@ -584,7 +446,7 @@ def _rollout(
     peer_client: httpx.Client | None,
     force_rebuild: bool,
     stage_bundles: BundleStager,
-    steps: tuple[PrepareFn, ActivateFn, DecideFn, StatusFn],
+    steps: tuple[PrepareFn, ActivateFn, StatusFn],
 ) -> FleetRolloutResult:
     cleaned_ref = ref
     release_id = f"rel-{sha[:10]}"
@@ -641,12 +503,10 @@ def _rollout(
         force_rebuild=force_rebuild,
         prepare_fn=steps[0],
         activate_fn=steps[1],
-        decide_fn=steps[2],
-        status_fn=steps[3],
-        commit_timeout_s=commit_timeout_for(selected),
+        status_fn=steps[2],
     )
     try:
-        hosts, prepare_wall_s, activate_wall_s, split = _three_phase(runs, ctx)
+        hosts, prepare_wall_s, activate_wall_s = _two_phase(runs, ctx)
     finally:
         if owns_client:
             client.close()
@@ -658,7 +518,6 @@ def _rollout(
         ref=cleaned_ref,
         sha=sha,
         release_id=release_id,
-        split=split,
         timings={
             "git_sha_s": git_sha_s,
             "bundle_stage_s": bundle_stage_s,
@@ -677,7 +536,6 @@ def _finish(
     ref: str,
     sha: str,
     release_id: str,
-    split: SplitOutcome,
     timings: dict[str, float],
 ) -> FleetRolloutResult:
     """Assemble the fleet result; ``fleet_wall_s`` arrives pre-measured, never a per-host sum."""
@@ -688,23 +546,11 @@ def _finish(
         stages.extend(s for s in host.stages if s.get("leg") == "controller")
     with suppress(OSError):
         recorder.flush(stages=stages)
-    all_ok = split is None and bool(hosts) and all(h.ok for h in hosts)
-    if split == "recovered":
-        summary = (
-            f"FLEET ROLLED BACK AFTER SPLIT: every host restored its previous release "
-            f"and passed Web acceptance after the partial commit of {release_id}."
-        )
-    elif split == "split":
-        summary = (
-            f"FLEET SPLIT: commit of {release_id} was not confirmed on every host. "
-            "Reconcile host states before another deployment. Run the recovery commands on the "
-            "named host. Roll back only if current still points to this release and previous "
-            "points to the intended recovery release."
-        )
-    elif all_ok:
-        summary = f"Fleet rollout {release_id} succeeded on {len(hosts)} host(s)"
+    all_ok = bool(hosts) and all(h.ok for h in hosts)
+    if all_ok:
+        summary = f"Fleet update {release_id} succeeded on {len(hosts)} host(s)"
     else:
-        summary = f"Fleet rollout {release_id} failed on one or more host(s)"
+        summary = _incomplete_summary(hosts, release_id)
     return FleetRolloutResult(
         ref,
         sha,
@@ -714,52 +560,47 @@ def _finish(
         hosts=tuple(hosts),
         message=summary,
         controller_timings=timings,
-        fleet_split=split == "split",
-        rolled_back_after_split=split == "recovered",
     )
+
+
+def _incomplete_summary(hosts: Sequence[HostRolloutResult], release_id: str) -> str:
+    updated = [h.name for h in hosts if h.ok]
+    failed = [f"{h.name} ({h.message})" for h in hosts if h.outcome == "failed"]
+    unconfirmed = [h.name for h in hosts if h.outcome not in {"ok", "failed"}]
+    parts = [
+        f"FLEET UPDATE INCOMPLETE: {release_id} is active on {', '.join(updated) or 'no host'}"
+    ]
+    if failed:
+        parts.append(f"FAILED on {'; '.join(failed)}")
+    if unconfirmed:
+        parts.append(f"state not confirmed: {', '.join(unconfirmed)}")
+    parts.append("No rollback is performed; each host stays where it stopped")
+    return "; ".join(parts)
 
 
 def _outcome(run: _HostRun, release_id: str) -> str:
-    if _committed(run, release_id):
+    if _updated(run, release_id):
         return "ok"
-    if run.decided is None:
+    if run.final is None:
         return "unreachable or unconfirmed"
-    raw = run.decided.get("status")
-    if raw in {"rolled_back", "rolled_back_manual"}:
-        return "rolled back"
-    if raw == "active":
-        return "active on unconfirmed release"
-    return str(run.decided.get("phase") or raw or "failed")
+    return "failed" if run.final.get("status") == "failed" else "unconfirmed"
 
 
-def _recovery_commands(run: _HostRun) -> tuple[str, str]:
-    doc = run.decided or run.live or {}
-    current = doc.get("current_target")
-    path = Path(current) if isinstance(current, str) else None
-    home = (
-        shlex.quote(str(path.parent.parent))
-        if path is not None and path.is_absolute() and path.parent.name == "releases"
-        else '"$HOME/.meiva/host"'
-    )
-    cli = f"cd {home}/current && ./.venv/bin/python -m scripts.host_ops.host_deploy"
-    return (f"{cli} status --home {home}", f"{cli} host rollback --home {home}")
+def _target_or_none(doc: dict[str, object], key: str) -> str | None:
+    value = doc.get(key)
+    return value if isinstance(value, str) else None
 
 
-def _host_result(run: _HostRun, *, release_id: str, split: SplitOutcome) -> HostRolloutResult:
-    doc = run.decided or {}
+def _host_result(run: _HostRun, *, release_id: str) -> HostRolloutResult:
+    doc = run.final or {}
     stages = [*run.rec.stages(), *_target_stages(run.prepared), *_target_stages(doc)]
     outcome = _outcome(run, release_id)
-    committed = outcome == "ok"
-    if split == "split" and committed:
-        outcome = "active on target"
-    message = str(doc.get("message") or run.error or outcome)
-    if split is not None:
-        message = _split_message(run, outcome, message)
-    if run.prune_error is not None:
-        message += f" (cleanup was not confirmed: {run.prune_error})"
+    message = str(doc.get("message") or outcome)
+    if run.error is not None:
+        message = f"{message} ({run.error})" if doc.get("message") else run.error
     return HostRolloutResult(
         run.target.name,
-        ok=committed,
+        ok=outcome == "ok",
         message=message,
         restarted_services=_str_tuple(doc.get("restarted_services")),
         skipped_services=_str_tuple(doc.get("skipped_services")),
@@ -771,19 +612,8 @@ def _host_result(run: _HostRun, *, release_id: str, split: SplitOutcome) -> Host
         timings=summarize_timings(stages),
         outcome=outcome,
         phase_s=dict(run.phase_s),
-        recovery_commands=_recovery_commands(run)
-        if split == "split" and not _restored(run)
-        else (),
+        current_target=_target_or_none(doc, "current_target"),
+        previous_target=_target_or_none(doc, "previous_target"),
+        failed_service=_target_or_none(doc, "failed_service"),
+        quiesced=doc.get("quiesced") is True,
     )
-
-
-def _split_message(run: _HostRun, outcome: str, message: str) -> str:
-    doc = run.decided or {}
-    message = f"{outcome}: {message}"
-    if target := doc.get("current_target"):
-        message += f" (current: {target})"
-    if outcome == "rolled back" and not _restored(run):
-        message += " (previous release or Web acceptance unconfirmed)"
-    if run.error is not None and doc:
-        message += f" ({run.error})"
-    return message

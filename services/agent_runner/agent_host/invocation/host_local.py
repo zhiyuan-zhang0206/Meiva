@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -25,6 +26,8 @@ from base.agents.inbox.host_write import (
     require_inbound_authority,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.messages.envelope import REPLY_SOURCE
+from base.agents.messages.quote import host_chat_quote
 from base.agents.to_user.delivery.read_state import (
     initialize_read_state,
 )
@@ -37,11 +40,86 @@ from base.cluster.authority.peer_contract.placement_store import AgentAuthorityS
 from base.cluster.authority.peer_contract.trust import ClusterTrust, MembershipDocument
 from base.daemon.health import RouteHandler
 from base.db.sqlite.write import read_transaction, write_transaction
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 from .host_turn_types import HostScopeCheck
 
 _log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ClientBinding:
+    binding_id: str
+    verifier: bytes
+    cascade_id: str
+    record_path: Path
+
+
+def read_client_binding(conn: Connection) -> ClientBinding | None:
+    # The target extension belongs only to homes with a selected client.
+    if (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_client_binding'"
+        ).fetchone()
+        is None
+    ):
+        return None
+    row = object_of(
+        conn.execute(
+            "SELECT binding_id, verifier, cascade_id, record_path FROM host_client_binding "
+            "WHERE singleton=1"
+        ).fetchone
+    )
+    match row:
+        case (str() as binding_id, bytes() as verifier, str() as cascade_id, str() as path):
+            return ClientBinding(binding_id, verifier, cascade_id, Path(path))
+        case None if record_free_home(conn):
+            return None
+        case _:
+            raise ValueError("Client home is missing its binding")
+
+
+class ClientOwnedError(PermissionError): ...
+
+
+def record_free_home(conn: Connection) -> bool:
+    if (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_record_free_client'"
+        ).fetchone()
+        is None
+    ):
+        return False
+    return (
+        conn.execute("SELECT 1 FROM host_record_free_client WHERE singleton=1").fetchone()
+        is not None
+    )
+
+
+def client_owned_home(conn: Connection) -> bool:
+    return read_client_binding(conn) is not None or record_free_home(conn)
+
+
+def require_managed(conn: Connection) -> None:
+    if client_owned_home(conn):
+        raise ClientOwnedError("The current session is owned by the attached client")
+
+
+def validate_client_input(request: InboundRequest) -> None:
+    payload: object = (
+        {} if request.payload_json is None else object_of(json.loads, request.payload_json)
+    )
+    if (
+        request.kind not in {"chat", "message"}
+        or not request.content.strip()
+        or not is_object_dict(payload)
+        or payload.keys() - {"quote", "source"}
+        or ("source" in payload and payload["source"] != REPLY_SOURCE)
+    ):
+        raise ValueError("An attached Antigravity session accepts text chat only")
+    _ = host_chat_quote(request.payload_json)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +153,7 @@ def hosted_authority(chain: AuthorityState, hosting: Hosting | None) -> Authorit
 @dataclass(frozen=True, slots=True)
 class HostLocalNode:
     agent_state_dir: Path
-    node_database: Path
+    host_db: Path
     membership: MembershipLog
     local_node: str
     darwin: bool
@@ -135,9 +213,10 @@ class HostLocalWrites:
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: HostWake
     hint_client: Callable[[UUID], None] | None = None
+    notify_delivery: Callable[[UUID, int], None] | None = None
 
     def append_membership(self, document: MembershipDocument) -> None:
-        with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
+        with self.node.commit_gate, self._transaction(self.node.host_db) as conn:
             self.node.membership.create_schema(conn)
             self.node.membership.append(conn, document)
 
@@ -158,7 +237,7 @@ class HostLocalWrites:
         return HostRoute(target, hosting.host_node), ()
 
     def read_hosting(self, agents: Sequence[UUID]) -> dict[UUID, Hosting]:
-        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
+        with read_transaction(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return read_hosting(conn, agents)
 
     def read_roster_placements(
@@ -251,13 +330,25 @@ class HostLocalWrites:
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
             result = self.stage_inbound(conn, request, target=request.agent)
-        self.wake_committed_inbound(request.agent, inserted=result.inserted)
+        self.wake_committed_inbound(
+            request.agent, inserted=result.inserted, inbox_id=result.receipt.inbox_id
+        )
         return result
 
-    def wake_committed_inbound(self, agent: UUID, *, inserted: bool) -> None:
+    def wake_committed_inbound(self, agent: UUID, *, inserted: bool, inbox_id: int) -> None:
         self.waker.wake(agent)
         if inserted and self.hint_client is not None:
             self.hint_client(agent)
+        if inserted and self.notify_delivery is not None:
+            self.notify_delivery(agent, inbox_id)
+
+    def client_binding(self, agent: UUID) -> ClientBinding | None:
+        with self.local_turn_transaction(agent, write=False) as (conn, _):
+            return read_client_binding(conn)
+
+    def client_owned(self, agent: UUID) -> bool:
+        with self.local_turn_transaction(agent, write=False) as (conn, _):
+            return client_owned_home(conn)
 
     def authority(self, conn: Connection, agent: UUID) -> AuthorityState:
         """The agent's authority read in `conn`, its agent.db, against the registry's host."""
@@ -279,7 +370,9 @@ class HostLocalWrites:
             result = self.stage_inbound(conn, request, target=request.agent)
             if before_commit is not None and result.inserted:
                 before_commit(conn)
-        self.wake_committed_inbound(request.agent, inserted=result.inserted)
+        self.wake_committed_inbound(
+            request.agent, inserted=result.inserted, inbox_id=result.receipt.inbox_id
+        )
         return result
 
     @contextmanager
@@ -341,6 +434,8 @@ class HostLocalWrites:
         decision = decide_inbound(receipt, request)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
+        if read_client_binding(conn) is not None:
+            validate_client_input(request)
         return DeliveryResult(
             sqlite_store.insert_inbound(conn, request, digest=decision.digest),
             inserted=True,
@@ -363,15 +458,15 @@ class HostLocalWrites:
                 yield conn, hosted_authority(self._authority(agent).read(conn), hosting)
 
     def _read_trust(self) -> ClusterTrust:
-        with self._transaction(self.node.node_database) as conn:
+        with self._transaction(self.node.host_db) as conn:
             return self._committed_trust(conn)
 
     def read_membership_snapshot(self) -> ClusterTrust:
-        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
+        with read_transaction(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return self._committed_trust(conn)
 
     def _read_trust_and_hosting(self, agent: UUID) -> tuple[ClusterTrust, Hosting | None]:
-        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
+        with read_transaction(self.node.host_db, timeout_s=self.node.timeout_s) as conn:
             return self._committed_trust(conn), read_hosting(conn, (agent,)).get(agent)
 
     def _committed_trust(self, conn: Connection) -> ClusterTrust:

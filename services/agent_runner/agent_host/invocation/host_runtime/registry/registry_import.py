@@ -3,7 +3,7 @@
 
 `import` runs at every Agent Host start and before an offline birth; a fresh node is enrolled
 through it. It is idempotent: while `host.json` is unchanged it only compares a digest. It upserts
-the configured Agents and routes of a full `host.json`, replaces the signed registry documents,
+the configured Agents and routes of a full `host.json`, replaces the registry documents,
 then rebuilds the configuration from host.db inside the same transaction and commits only if it
 equals the file's view. It never writes a file: the running host only reads `host.json`, and no
 tool writes it.

@@ -22,8 +22,8 @@ from services.agent_runner.agent_host.invocation.host_schedules.store import (
 from .node_fixture import (
     GATEWAY_TOKEN,
     get_when,
+    legacy_alias_entries,
     serve_fixture,
-    signed_aliases,
     start_host,
 )
 from .node_operator_fixture import configure_operator_relay
@@ -94,7 +94,7 @@ def _add_migrated_worker(
         },
     ]
     aliases = ((42, AGENT), (43, OTHER_AGENT), (44, _GRANDCHILD))
-    value["legacy_aliases"] = _VALUES.validate_python(signed_aliases(aliases))
+    value["legacy_aliases"] = legacy_alias_entries(aliases)
     _ = config.write_bytes(_VALUES.dump_json(value))
 
 

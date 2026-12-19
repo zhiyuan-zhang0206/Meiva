@@ -153,7 +153,6 @@ LITE_MANIFEST: tuple[LiteField, ...] = (
     LiteField("machine_name", "literal", "base/cluster/machine.py identity reads"),
     LiteField("machine_serve_gateway", "none", "machine_role() capability detection"),
     LiteField("machine_serve_agent_runner", "none", "machine_role() capability detection"),
-    LiteField("machine_serve_observability_station", "none", "machine_role() capability detection"),
     LiteField("gateway_url", "literal", "sdk_call_policy / ClientSet gateway endpoint"),
     LiteField(
         "sdk_disable",

@@ -14,23 +14,15 @@ from pydantic import ValidationError
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.http_transport import FileBody, RouteAnswer, ServedRoute
 from base.native_process.loaded_commit import read_release_record
-from base.native_process.os_platform import LockTimeoutError, file_lock
 
 from .config import LocalDeployConfig
 from .contracts import (
-    DEPLOY_DECISIONS,
     ActivateSpec,
-    DeployDecision,
     DeployResult,
     DiskFreeLookup,
     HostLayout,
     SubprocessRunner,
-    deploy_decision_path,
-    fleet_commit_ready,
-    rollback_run_id,
 )
-from .deploy_prune import run_post_active_prune
-from .deploy_timings import StageRecorder, monotonic_from_clock
 from .fs_ops import (
     default_disk_free_bytes,
     default_run_subprocess,
@@ -47,7 +39,6 @@ from .updater import write_activate_spec
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
     DEPLOY_BUNDLE_PATH,
-    DEPLOY_DECIDE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
     DeployAction,
@@ -80,7 +71,6 @@ class PeerDeployService:
     local_node: str
     port: int
     uid: int
-    darwin: bool
     deploy_config: LocalDeployConfig | None
     read_trust: Callable[[], ClusterTrust]
     clock: Callable[[], datetime]
@@ -244,7 +234,6 @@ class PeerDeployService:
                 status="failed",
                 current_target=str(cur) if cur else None,
                 previous_target=str(prev) if prev else None,
-                backup_dir=None,
                 message=str(exc),
             )
             write_deploy_status(
@@ -318,9 +307,7 @@ class PeerDeployService:
 
         return self._schedule_activation(cfg, req)
 
-    def _schedule_activation(
-        self, cfg: LocalDeployConfig, req: DeployActionRequest, *, previous: str | None = None
-    ) -> RouteAnswer:
+    def _schedule_activation(self, cfg: LocalDeployConfig, req: DeployActionRequest) -> RouteAnswer:
         layout = HostLayout(self.host_home.resolve())
         if active_id := self._has_active_deployment(layout):
             return 409, json_error(f"deployment {active_id} is already in progress"), _JSON
@@ -334,22 +321,13 @@ class PeerDeployService:
 
         status_doc = read_deploy_status(layout.deploy_runs_dir / f"{req.release_id}.json")
         release_id = req.release_id
-        if previous is not None:
-            record = read_release_record(layout.releases_dir / previous)
-            if record is None:
-                return 409, json_error(f"previous release record not found: {previous}"), _JSON
-            release_id, commit_sha = previous, record.commit
-        else:
-            reported_sha = (status_doc or {}).get("commit_sha")
-            commit_sha = record_sha or (
-                reported_sha if isinstance(reported_sha, str) else release_id
-            )
+        reported_sha = (status_doc or {}).get("commit_sha")
+        commit_sha = record_sha or (reported_sha if isinstance(reported_sha, str) else release_id)
 
-        run_id = req.release_id if previous is None else rollback_run_id(req.release_id)
-        deploy_label = deploy_plist_label(self.local_node, run_id)
+        deploy_label = deploy_plist_label(self.local_node, release_id)
         plist_path = self._agents_dir() / f"{deploy_label}.plist"
-        spec_path = layout.deploy_runs_dir / f"{run_id}.spec.json"
-        status_path = layout.deploy_runs_dir / f"{run_id}.json"
+        spec_path = layout.deploy_runs_dir / f"{release_id}.spec.json"
+        status_path = layout.deploy_runs_dir / f"{release_id}.json"
 
         spec = ActivateSpec(
             release_id=release_id,
@@ -372,14 +350,8 @@ class PeerDeployService:
             health_timeout_s=req.health_timeout_s,
             web_health_timeout_s=req.web_health_timeout_s,
             keep_releases=cfg.keep_releases,
-            backup_host_db=cfg.backup_host_db,
             force=req.force,
-            darwin=self.darwin,
-            commit_timeout_s=req.commit_timeout_s,
-            rollback_from=req.release_id if previous is not None else None,
         )
-        if previous is None:
-            deploy_decision_path(layout, req.release_id).unlink(missing_ok=True)
         write_activate_spec(spec_path, spec)
         plist_bytes = render_deploy_plist(
             host_home=layout.host_home,
@@ -387,20 +359,19 @@ class PeerDeployService:
             python_bin=updater_python,
             source_root=updater_source,
             spec_path=spec_path,
-            release_id=run_id,
+            release_id=release_id,
             label=deploy_label,
             extra_path=cfg.extra_path,
         )
         write_bytes_atomic(plist_path, plist_bytes, mode=0o600)
 
         scheduled = DeployResult(
-            release_id=run_id,
+            release_id=release_id,
             status="scheduled",
             current_target=str(cur) if (cur := read_symlink_target(layout.current_link)) else None,
             previous_target=str(prev)
             if (prev := read_symlink_target(layout.previous_link))
             else None,
-            backup_dir=None,
             message=f"Scheduled transient launchd updater {deploy_label}",
         )
         write_deploy_status(
@@ -424,11 +395,10 @@ class PeerDeployService:
             plist_path.unlink(missing_ok=True)
             spec_path.unlink(missing_ok=True)
             failed = DeployResult(
-                release_id=run_id,
+                release_id=release_id,
                 status="failed",
                 current_target=scheduled.current_target,
                 previous_target=scheduled.previous_target,
-                backup_dir=None,
                 message=f"Failed to bootstrap launchd updater: {exc}",
             )
             write_deploy_status(
@@ -441,7 +411,7 @@ class PeerDeployService:
 
         return _json_ok(
             {
-                "release_id": run_id,
+                "release_id": release_id,
                 "status": "scheduled",
                 "deploy_label": deploy_label,
                 "plist_path": str(plist_path),
@@ -473,114 +443,6 @@ class PeerDeployService:
             }
         )
 
-    async def handle_decide(self, raw: bytes) -> RouteAnswer:
-        """Accept the controller's commit, rollback, or prune command."""
-        try:
-            cfg = self._require_deploy_config()
-            signed = SignedDeployAction.model_validate_json(raw)
-            action = _control_action(signed)
-            req = await self._verify_controller_action(signed, cfg, action)
-        except ValidationError:
-            return 400, json_error("invalid deploy-decide request"), _JSON
-        except DeployWireError as exc:
-            return exc.status, json_error(str(exc)), _JSON
-
-        layout = HostLayout(self.host_home.resolve())
-        if action == "prune":
-            return await asyncio.to_thread(
-                self._prune_active, layout, req.release_id, cfg.keep_releases
-            )
-        doc = read_deploy_status(layout.deploy_runs_dir / f"{req.release_id}.json")
-        if doc is None:
-            return 404, json_error(f"deploy status not found for {req.release_id}"), _JSON
-        if action == "rollback_committed":
-            return self._rollback_committed(layout, cfg, req, doc)
-        if action == "commit" and (
-            not fleet_commit_ready(doc)
-            or read_symlink_target(layout.current_link) != layout.releases_dir / req.release_id
-        ):
-            return (
-                409,
-                json_error(f"{req.release_id} is no longer healthy and awaiting commit"),
-                _JSON,
-            )
-        if action == "rollback" and doc.get("status") not in _ACTIVE_STATUSES:
-            return _json_ok(doc)
-        write_bytes_atomic(
-            deploy_decision_path(layout, req.release_id), action.encode("ascii"), mode=0o600
-        )
-        return _json_ok(doc)
-
-    def _rollback_committed(
-        self,
-        layout: HostLayout,
-        cfg: LocalDeployConfig,
-        req: DeployActionRequest,
-        doc: dict[str, object],
-    ) -> RouteAnswer:
-        previous = read_symlink_target(layout.previous_link)
-        current = layout.releases_dir / req.release_id
-        if (
-            doc.get("status") != "active"
-            or doc.get("ok") is not True
-            or read_symlink_target(layout.current_link) != current
-            or previous is None
-            or previous.parent != layout.releases_dir
-            or previous == current
-            or doc.get("previous_target") != str(previous)
-        ):
-            return 409, json_error(f"cannot restore previous release from {req.release_id}"), _JSON
-        # Run the same updater from current, as with a manual host rollback.
-        return self._schedule_activation(cfg, req, previous=previous.name)
-
-    def _prune_active(self, layout: HostLayout, release_id: str, keep_releases: int) -> RouteAnswer:
-        status_path = layout.deploy_runs_dir / f"{release_id}.json"
-        try:
-            with file_lock(layout.activation_lock, timeout_s=5.0):
-                doc = read_deploy_status(status_path)
-                if (
-                    doc is None
-                    or doc.get("status") != "active"
-                    or doc.get("ok") is not True
-                    or read_symlink_target(layout.current_link) != layout.releases_dir / release_id
-                ):
-                    return (
-                        409,
-                        json_error(f"{release_id} is not the committed current release"),
-                        _JSON,
-                    )
-                recorder = StageRecorder(
-                    release_id=release_id,
-                    leg="activate",
-                    clock=self.clock,
-                    monotonic=monotonic_from_clock(self.clock),
-                    status_path=status_path,
-                )
-                ok = run_post_active_prune(
-                    release_id,
-                    keep_releases,
-                    layout,
-                    recorder=recorder,
-                    status_path=status_path,
-                )
-        except LockTimeoutError as exc:
-            return 409, json_error(str(exc)), _JSON
-        if not ok:
-            return 500, json_error(f"prune failed for {release_id}; see its deploy status"), _JSON
-        return _json_ok({"release_id": release_id, "status": "pruned"})
-
-
-def _control_action(
-    signed: SignedDeployAction,
-) -> DeployDecision | Literal["prune", "rollback_committed"]:
-    action = signed.request.action
-    if action in ("prune", "rollback_committed"):
-        return action
-    for decision in DEPLOY_DECISIONS:
-        if action == decision:
-            return decision
-    raise DeployWireError("invalid deploy control action", status=400)
-
 
 def _timing_summary(doc: dict[str, object] | None) -> dict[str, object]:
     """Stage breakdown keys of a status document, empty when none were recorded."""
@@ -599,7 +461,6 @@ def build_deploy_route_table(
         (DEPLOY_PREPARE_PATH, service.handle_prepare, MAX_DEPLOY_CONTROL_BYTES),
         (DEPLOY_ACTIVATE_PATH, service.handle_activate, MAX_DEPLOY_CONTROL_BYTES),
         (DEPLOY_STATUS_PATH, service.handle_status, MAX_DEPLOY_CONTROL_BYTES),
-        (DEPLOY_DECIDE_PATH, service.handle_decide, MAX_DEPLOY_CONTROL_BYTES),
     )
 
 

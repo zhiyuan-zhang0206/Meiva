@@ -32,8 +32,6 @@ class MachineFields(Protocol):
     @property
     def machine_serve_agent_runner(self) -> bool | None: ...
     @property
-    def machine_serve_observability_station(self) -> bool | None: ...
-    @property
     def machine_host(self) -> str: ...
     @property
     def machine_description(self) -> str: ...
@@ -73,9 +71,6 @@ class ConfiguredMachineIdentity:
             self._role = roles_from_flags(
                 serve_gateway=bool(self._general().machine_serve_gateway),
                 serve_agent_runner=bool(self._general().machine_serve_agent_runner),
-                serve_observability_station=bool(
-                    self._general().machine_serve_observability_station
-                ),
             )
         return self._role
 

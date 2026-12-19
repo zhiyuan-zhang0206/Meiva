@@ -1,27 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-import pytest
 
 from base.host.net.peer_exchange import post_peer_bytes
-from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_agents import (
-    AmbiguousAgentAliasError,
-    ExternalAgentStore,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate import (
     ensure_host_db,
     host_db_connection,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.outbox import (
-    AppliedExternalInbox,
     append_sync_event,
-    apply_peer_sync_batch,
-    read_outbox_since,
     read_peer_cursor,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.summaries import (
@@ -402,149 +393,3 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
         await asyncio.sleep(0.02)
         stop.set()
         await asyncio.wait_for(task, timeout=1.0)
-
-
-def test_two_hosts_claim_alias_one_and_sync_bidirectional_coexistence(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    db_a = ensure_host_db(tmp_path / "host_a" / "state")
-    db_b = ensure_host_db(tmp_path / "host_b" / "state")
-    store = ExternalAgentStore()
-
-    with host_db_connection(db_a) as conn_a:
-        agent_a = store.register_agent(
-            conn_a,
-            label="Claude A",
-            connected_host="host-a",
-            now="2026-12-15T12:00:00Z",
-            allocate_uuid=lambda: "uuid-host-a-1",
-        )
-        assert agent_a.alias == 1
-        events_a, _ = read_outbox_since(conn_a, since_seq=0)
-
-    with host_db_connection(db_b) as conn_b:
-        agent_b = store.register_agent(
-            conn_b,
-            label="Codex B",
-            connected_host="host-b",
-            now="2026-12-15T12:00:00Z",
-            allocate_uuid=lambda: "uuid-host-b-1",
-        )
-        assert agent_b.alias == 1
-        events_b, _ = read_outbox_since(conn_b, since_seq=0)
-
-    with host_db_connection(db_a) as conn_a:
-        applied_a = apply_peer_sync_batch(
-            conn_a,
-            peer_host="host-b",
-            events=events_b,
-            latest_seq=0,
-            observed_at="2026-12-15T12:01:00Z",
-        )
-        assert applied_a == len(events_b)
-        matches_a = store.list_by_alias(conn_a, 1)
-        assert {item.uuid for item in matches_a} == {"uuid-host-a-1", "uuid-host-b-1"}
-        with pytest.raises(AmbiguousAgentAliasError):
-            _ = store.get_by_alias(conn_a, 1)
-
-    with host_db_connection(db_b) as conn_b:
-        applied_b = apply_peer_sync_batch(
-            conn_b,
-            peer_host="host-a",
-            events=events_a,
-            latest_seq=0,
-            observed_at="2026-12-15T12:01:00Z",
-        )
-        assert applied_b == len(events_a)
-        matches_b = store.list_by_alias(conn_b, 1)
-        assert {item.uuid for item in matches_b} == {"uuid-host-a-1", "uuid-host-b-1"}
-
-    db_c = ensure_host_db(tmp_path / "host_c" / "state")
-    with host_db_connection(db_c) as conn_c:
-        _ = store.register_agent(
-            conn_c,
-            label="Colliding Client",
-            connected_host="host-c",
-            now="2026-12-15T12:02:00Z",
-            allocate_uuid=lambda: "uuid-colliding-client",
-        )
-        conflict_events, _ = read_outbox_since(conn_c, since_seq=0)
-
-    with host_db_connection(db_a) as conn_a:
-        applied_conflict = apply_peer_sync_batch(
-            conn_a,
-            peer_host="host-c",
-            events=conflict_events,
-            latest_seq=0,
-            observed_at="2026-12-15T12:03:00Z",
-        )
-        assert applied_conflict == len(conflict_events)
-        assert store.get_by_uuid(conn_a, "uuid-colliding-client") is not None
-        assert store.get_by_uuid(conn_a, "uuid-host-a-1") is not None
-
-
-async def test_host_sync_client_emits_on_external_inbox_only_for_new_unread_rows(
-    tmp_path: Path,
-) -> None:
-    db_a = ensure_host_db(tmp_path / "host_a" / "state")
-    db_b = ensure_host_db(tmp_path / "host_b" / "state")
-    route_a = host_sync_peer_route(db_a, local_host="host-a")
-    store = ExternalAgentStore()
-    now = datetime(2026, 12, 15, 2, 0, tzinfo=UTC)
-
-    with host_db_connection(db_a) as conn_a:
-        agent = store.register_agent(
-            conn_a,
-            label="Ext B",
-            connected_host="host-b",
-            now="2026-12-15T02:00:00Z",
-            allocate_uuid=lambda: "uuid-ext-b",
-        )
-        item, _ = store.enqueue_inbox(
-            conn_a,
-            agent_uuid=agent.uuid,
-            from_principal="agent:uuid-10",
-            from_alias=10,
-            content="Wake up on host-b",
-            operation_key="op-cross-1",
-            now="2026-12-15T02:00:01Z",
-        )
-    with host_db_connection(db_b) as conn_b:
-        _ = store.register_agent(
-            conn_b,
-            label="Ext B",
-            connected_host="host-b",
-            now="2026-12-15T02:00:00Z",
-            allocate_uuid=lambda: "uuid-ext-b",
-        )
-
-    async def sync_handler(request: httpx.Request) -> httpx.Response:
-        status, body, ctype = await route_a.handler(request.content)
-        return httpx.Response(
-            status, stream=httpx.ByteStream(body), headers={"Content-Type": ctype}
-        )
-
-    received: list[AppliedExternalInbox] = []
-
-    def on_inbox(items: Sequence[AppliedExternalInbox]) -> None:
-        received.extend(items)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(sync_handler)) as http_client:
-        client_b = HostSyncClient(
-            db_path=db_b,
-            local_host="host-b",
-            peers=(PeerSyncTarget("host-a", httpx.URL("http://host-a.ts.net:18282")),),
-            client=http_client,
-            clock=lambda: now,
-            on_external_inbox=on_inbox,
-        )
-        assert await client_b.sync_all_once() == {"host-a": 2}
-        assert len(received) == 1
-        assert received[0].agent_uuid == "uuid-ext-b"
-        assert received[0].content == "Wake up on host-b"
-        assert received[0].operation_key == "op-cross-1"
-
-        with host_db_connection(db_a) as conn_a:
-            assert store.ack_inbox(conn_a, agent.uuid, [item.id], now="2026-12-15T02:01:00Z") == 1
-        assert await client_b.sync_all_once() == {"host-a": 1}
-        assert len(received) == 1

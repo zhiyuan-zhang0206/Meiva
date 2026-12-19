@@ -2,15 +2,13 @@
 # The `HostScheduleEngine` inside the host process (docs/decisions/agents/scheduling/
 # 2026-12-18-host-schedule-engine.md). This module is the composition of the engine's ports over
 # the host's databases and delivery: where a schedule row is read and written, where a fire's
-# message goes, and the environment a script run gets. It also runs the one-time import of the
-# legacy schedule tables at host start, before any writer, and the engine task.
+# message goes, and the environment a script run gets. It also runs the engine task.
 # meiva:link docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import shutil
 import sqlite3
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
@@ -19,8 +17,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 from uuid import UUID
-
-from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -31,8 +27,6 @@ from base.agents.inbox.host_write import (
 from base.daemon.health import RouteHandler
 from base.daemon.schedules.builtin_schedules import BuiltinSchedule, load_manifest
 from base.db.sqlite.write import read_transaction, write_transaction
-from base.host.atomic_io import write_text_atomic
-from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -46,8 +40,6 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
 
 from ..peer.listener import PeerRoute
 from ..peer.peer_worker import PeerWorker
-from ..registry.host_registry import HostRegistry
-from ..registry_store import agent_entry_json, without_retired_node_config
 
 _log = logging.getLogger(__name__)
 
@@ -56,10 +48,6 @@ WORK_DIRECTORY = "node-schedules"
 _RETRY_S = 5.0
 _MANIFEST: Final = Path("schedules") / "manifest.json"
 _STOP_POLL_S = 1.0
-# Beside `host.json`, the copy its first rewrite without the retired keys keeps.
-BACKUP_SUFFIX: Final = ".pre-schedule-import"
-_OBJECT = TypeAdapter(dict[str, object])
-_ROWS = TypeAdapter(list[tuple[str, str]])
 
 
 # meiva:note
@@ -127,7 +115,7 @@ def reconcile_builtins_at_start(
     node = writes.node
     with (
         node.commit_gate,
-        write_transaction(node.node_database, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
+        write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
     ):
         done = reconcile_builtins(conn, declared, timezone=timezone, now=now)
     if done.kept:
@@ -156,16 +144,16 @@ class HostScheduleDatabases:
     active: Callable[[], Iterable[UUID]]
 
     @contextmanager
-    def node_transaction(self, *, write: bool) -> Generator[sqlite3.Connection]:
+    def host_transaction(self, *, write: bool) -> Generator[sqlite3.Connection]:
         node = self.writes.node
         with node.commit_gate:
             if write:
                 with write_transaction(
-                    node.node_database, darwin=node.darwin, timeout_s=node.timeout_s
+                    node.host_db, darwin=node.darwin, timeout_s=node.timeout_s
                 ) as conn:
                     yield conn
             else:
-                with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
+                with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
                     yield conn
 
     def agent_transaction(
@@ -212,56 +200,6 @@ class HostScheduleSink:
                 "chat",
                 content,
             )
-        )
-
-
-# meiva:note
-# The first start after the switch also drops the retired schedule and Agent setting keys
-# (`registry_store.py`) from `host.json` and the registry bodies. This file is the one temporary writer of `host.json`; the three functions
-# below are deleted once every host has started this release.
-def strip_host_json(path: Path) -> bool:
-    """Rewrite `host.json` without the retired keys, keeping a copy; whether it changed."""
-    raw = path.read_bytes()
-    document = _OBJECT.validate_json(raw)
-    kept = without_retired_node_config(document)
-    if kept == document:
-        return False
-    backup = path.with_name(path.name + BACKUP_SUFFIX)
-    if not backup.exists():
-        _ = shutil.copy2(path, backup)
-    body = _OBJECT.dump_json(kept, indent=2).decode() + "\n"
-    write_text_atomic(path, body, encoding="utf-8", mode=0o600, sync_parent=True)
-    return True
-
-
-def strip_registry_entries(conn: sqlite3.Connection, *, recorded_at: str) -> int:
-    """Drop the retired keys from every stored Agent entry; the rows changed."""
-    rows = _ROWS.validate_python(
-        object_of(conn.execute("SELECT agent_uuid, entry_json FROM host_agent_registry").fetchall),
-        strict=True,
-    )
-    changed = 0
-    for agent, body in rows:
-        kept = agent_entry_json(body)
-        if kept == body:
-            continue
-        _ = conn.execute(
-            "UPDATE host_agent_registry SET entry_json = ?, updated_at = ? WHERE agent_uuid = ?",
-            (kept, recorded_at, agent),
-        )
-        changed += 1
-    return changed
-
-
-def strip_retired_config(registry: HostRegistry, config_path: Path | None) -> None:
-    host_json = False if config_path is None else strip_host_json(config_path)
-    with registry.write() as conn:
-        entries = strip_registry_entries(conn, recorded_at=registry.recorded_at())
-    if host_json or entries:
-        _log.info(
-            "Dropped the retired configuration keys: host.json=%s, registry entries=%d",
-            host_json,
-            entries,
         )
 
 

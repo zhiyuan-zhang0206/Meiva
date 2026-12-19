@@ -97,7 +97,7 @@ def _host(path: Path) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    config = HostLocalNode(path, path / "node.db", log, "mini", False, 2, Lock())
+    config = HostLocalNode(path, path / "host.db", log, "mini", False, 2, Lock())
     return HostLocalWrites(config, lambda _, target: target == AGENT, _Wake())
 
 
@@ -186,7 +186,7 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
     writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     receipt = writes.accept(_inbound("Recover this public reply")).receipt
     successor = writes.accept(_inbound("Process the next input")).receipt
     provider, workspace = home / "claude", home / "workspace"
@@ -255,7 +255,7 @@ async def _seed(path: Path) -> tuple[HostLocalWrites, AgyTurnInterruption, Deliv
     writes = _host(path)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
 
     first = writes.accept(_inbound("establish resident")).receipt
     writer = uuid5(AGENT, first.inbox_operation_id)
@@ -340,7 +340,7 @@ async def test_automatic_interruption_preserves_work_and_timing(tmp_path: Path) 
     writes = _host(tmp_path)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     first = writes.accept(_inbound("previous sealed input")).receipt
     interrupted = writes.accept(_inbound("stop without projection")).receipt
     successor = writes.accept(_inbound("next input")).receipt
@@ -487,7 +487,7 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
     writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     first = writes.accept(_inbound("first turn crash before completing")).receipt
     writer = uuid5(AGENT, first.inbox_operation_id)
 

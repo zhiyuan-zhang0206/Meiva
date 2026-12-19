@@ -512,12 +512,17 @@ export interface components {
             ended_at?: string | null;
             work_items?: components["schemas"]["LiveWorkItem"][] | null;
             cli_turns?: components["schemas"]["LiveCliTurn"][] | null;
+            attached_id?: string | null;
+            native_items?: components["schemas"]["TimelineItem"][] | null;
+            linked_inbox_id?: number | null;
             display_id?: number | null;
             suggestions?: string[] | null;
         };
         LiveTimelinePage: {
             entries: components["schemas"]["LiveTimelineEntry"][];
             next_before_id: number | null;
+            next_attached?: string | null;
+            attached_run_status?: ("running" | "idle" | "unavailable") | null;
             leading_cli_turns?: components["schemas"]["LiveCliTurn"][] | null;
             server_now?: string | null;
             prior_messages?: components["schemas"]["LivePriorMessage"][] | null;
@@ -1009,6 +1014,31 @@ export interface components {
         TextQuestion: {
             note_suggestion?: string | null;
             type: "text";
+        };
+        TimelineItem: {
+            item_id: string;
+            browser_send_id?: string | null;
+            publication_key?: string | null;
+            quote?: components["schemas"]["Quote"] | null;
+            activity_pending?: boolean | null;
+            kind: "inbound_chat" | "inbound_compact_summary" | "inbound_compact_request" | "attach" | "agent_chat" | "agent_code" | "agent_reasoning" | "code_output" | "system_prompt" | "system_marker";
+            source?: string | null;
+            payload: string;
+            created_at?: string | null;
+            started_at?: string | null;
+            ended_at?: string | null;
+            inbound_id?: number | null;
+            source_message_id?: string | null;
+            source_inbound_id?: number | null;
+            source_block_idx?: number | null;
+            reasoning_tokens?: number | null;
+            show_timestamp: boolean;
+            user_facing: boolean;
+            images?: string[] | null;
+            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
+            files?: components["schemas"]["TimelineUploadFile"][] | null;
+            image_captions?: string[] | null;
+            sdk_calls?: components["schemas"]["SdkCall"][] | null;
         };
         TimelinePage: {
             head_seq: string;

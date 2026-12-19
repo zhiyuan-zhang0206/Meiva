@@ -61,6 +61,9 @@ class HostTurnFailure(StrEnum):
     DAEMON_RESTART = "daemon_restart"
 
 
+class HostTurnNotFoundError(LookupError): ...
+
+
 class HostTurnNotSubmittedError(RuntimeError): ...
 
 

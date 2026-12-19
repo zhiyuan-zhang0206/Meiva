@@ -304,48 +304,14 @@ def sync_local_agent_summaries(
     return last_seq
 
 
-def ensure_external_agent_outbox_seeded(
-    conn: sqlite3.Connection,
-    *,
-    connected_host: str,
-    now: str,
-) -> int:
-    rows = object_sequence(
-        conn.execute(
-            """
-            SELECT e.alias, e.uuid, e.label, e.harness,
-                   e.connected_host, e.status, e.last_seen_at, e.created_at, e.metadata_json
-            FROM external_agents AS e
-            WHERE e.connected_host = ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM host_sync_outbox AS o
-                  WHERE o.kind = 'external_agent' AND o.entity_key = e.uuid
-              )
-            """,
-            (connected_host,),
-        ).fetchall()
-    )
-    seeded = 0
-    for raw_row in rows:
-        if not _is_object_tuple(raw_row):
-            continue
-        _ = append_sync_event(
-            conn,
-            kind="external_agent",
-            entity_key=_cell_str(raw_row[1]),
-            payload={
-                "alias": _cell_int(raw_row[0]),
-                "uuid": _cell_str(raw_row[1]),
-                "label": _cell_str(raw_row[2]),
-                "harness": _cell_str(raw_row[3]),
-                "connected_host": _cell_str(raw_row[4]),
-                "status": _cell_str(raw_row[5]),
-                "last_seen_at": _cell_str(raw_row[6]),
-                "created_at": _cell_str(raw_row[7]),
-                "metadata_json": _cell_str(raw_row[8]),
-            },
-            updated_at=now,
-            compact_entity=True,
+class AmbiguousAgentAliasError(ValueError):
+    alias: int
+    candidates: tuple[str, ...]
+
+    def __init__(self, alias: int, candidates: Sequence[str]) -> None:
+        self.alias = alias
+        self.candidates = tuple(sorted(candidates))
+        choices = ", ".join(self.candidates)
+        super().__init__(
+            f"Alias {alias} is ambiguous across multiple agents: {choices}; address by UUID."
         )
-        seeded += 1
-    return seeded

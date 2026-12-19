@@ -72,8 +72,8 @@ def _seed_roster(home: Path, count: int, *, darwin: bool) -> HostLocalWrites:
     document = signed_membership()
     trust = verify_document(document)
     membership = MembershipLog(CLUSTER, public_key(KEYS["operator"]), trust.revision.digest)
-    node = HostLocalNode(home, home / "node.db", membership, "mini", darwin, 0, _RejectCommitGate())
-    with write_transaction(node.node_database, darwin=darwin, timeout_s=0) as conn:
+    node = HostLocalNode(home, home / "host.db", membership, "mini", darwin, 0, _RejectCommitGate())
+    with write_transaction(node.host_db, darwin=darwin, timeout_s=0) as conn:
         membership.create_schema(conn)
         membership.append(conn, document)
     for index in range(count + 2):
@@ -98,7 +98,7 @@ def _seed_roster(home: Path, count: int, *, darwin: bool) -> HostLocalWrites:
                 authority.activate(conn, trust=trust, chain=[origin])
             else:
                 authority.observe(conn, trust=trust, chain=[origin])
-        record_hosts(node.node_database, node.local_node, origin)
+        record_hosts(node.host_db, node.local_node, origin)
     return HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())
 
 
@@ -109,7 +109,7 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
     writes = _seed_roster(home, _ROSTER_SIZE, darwin=False)
     candidates = [_agent(index) for index in range(_ROSTER_SIZE + 3)]
     with (
-        write_transaction(writes.node.node_database, darwin=False, timeout_s=0),
+        write_transaction(writes.node.host_db, darwin=False, timeout_s=0),
         write_transaction(home / str(candidates[0]) / "agent.db", darwin=False, timeout_s=0),
     ):
         roster = list(writes.read_roster_placements(candidates))
@@ -120,7 +120,7 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
 
 def test_roster_requires_local_membership(tmp_path: Path) -> None:
     writes = _seed_roster(tmp_path.resolve(), 0, darwin=False)
-    with write_transaction(writes.node.node_database, darwin=False, timeout_s=0) as conn:
+    with write_transaction(writes.node.host_db, darwin=False, timeout_s=0) as conn:
         _ = conn.execute("DELETE FROM membership_head")
         _ = conn.execute("DELETE FROM membership_log")
     with pytest.raises(NotCurrentHostError, match="signed node membership"):
@@ -229,7 +229,7 @@ async def test_local_roster_logs_and_skips_a_row_with_an_invalid_alias(
         routes,
         writes=_seed_roster(home, len(agents), darwin=False),
         agents=dict.fromkeys(agents, Harness.CODEX),
-        aliases=LegacyAgentAliases("a" * 64, {}, {agents[1]: 0}),
+        aliases=LegacyAgentAliases({}, {agents[1]: 0}),
     )
     status, body, _ = await routes.build(None)["POST", "/host-local/roster"](b"{}")
     assert status == 200

@@ -1,6 +1,5 @@
 import json
 import sqlite3
-from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Final, Literal
@@ -8,17 +7,12 @@ from typing import Final, Literal
 from pydantic import TypeAdapter
 
 from base.api_contracts.user_delivery import PublishMessage
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 
 PublicationMode = Literal["naive", "prefix"]
 _KEY_BYTES: Final = 32
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_PUBLICATION_ID: Final = 2**63 - 1
-_INSERT: Final = (
-    "INSERT INTO agent_publications "
-    "(id, source_key, runtime_source_key, mode, content, suggestions, created_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?)"
-)
 _INSERT_AUTO: Final = (
     "INSERT INTO agent_publications "
     "(source_key, runtime_source_key, mode, content, suggestions, created_at) "
@@ -114,42 +108,41 @@ def append_publication_reference(
     )
 
 
-# meiva:link base/agents/to_user/delivery/README.md
-def import_publications(
-    conn: sqlite3.Connection, rows: Iterable[StoredPublication]
+def append_inline_publication(
+    conn: sqlite3.Connection,
+    key: str,
+    content: str,
+    *,
+    created_at: datetime,
+    suggestions: tuple[str, ...] = (),
+) -> StoredPublication:
+    return _append(
+        conn,
+        StoredPublication(
+            0,
+            key,
+            "naive",
+            created_at,
+            content=content,
+            suggestions=suggestions,
+        ),
+    )
+
+
+def publication_by_key(conn: sqlite3.Connection, key: str) -> StoredPublication | None:
+    return _fetch(conn, "WHERE source_key = ?", key)
+
+
+def inline_publications_before(
+    conn: sqlite3.Connection, before: int, limit: int
 ) -> list[StoredPublication]:
-    batch = [normalized_publication(row) for row in rows]
-    for row in batch:
-        if not 0 < row.id <= MAX_PUBLICATION_ID:
-            raise ValueError("An imported publication needs a legacy id in 1..2**63-1")
-    plan = _plan(conn, batch)
-    for row, inserted in zip(batch, plan, strict=True):
-        if inserted:
-            _ = conn.execute(_INSERT, (row.id, *_values(row)))
-    return [replace(row, replayed=not inserted) for row, inserted in zip(batch, plan, strict=True)]
-
-
-def _plan(conn: sqlite3.Connection, batch: list[StoredPublication]) -> list[bool]:
-    seen: dict[int, StoredPublication] = {}
-    keys: dict[str, int] = {}
-    plan: list[bool] = []
-    for row in batch:
-        by_id = seen.get(row.id) or _fetch(conn, "WHERE id = ?", row.id)
-        by_key_id = keys.get(row.source_key)
-        by_key = _fetch(conn, "WHERE source_key = ?", row.source_key) if by_key_id is None else None
-        key_id = by_key_id if by_key is None else by_key.id
-        if by_id is None and key_id is None:
-            plan.append(True)
-            seen[row.id], keys[row.source_key] = row, row.id
-        elif by_id is not None and key_id == row.id and _unreplayed(by_id) == _unreplayed(row):
-            plan.append(False)
-        else:
-            raise PublicationKeyConflictError(row.id if by_id is not None else key_id or row.id)
-    return plan
-
-
-def _unreplayed(row: StoredPublication) -> StoredPublication:
-    return replace(row, replayed=False)
+    rows = object_sequence(
+        conn.execute(
+            _SELECT + "WHERE content IS NOT NULL AND id <= ? ORDER BY id DESC LIMIT ?",
+            (min(before - 1, MAX_PUBLICATION_ID), limit),
+        ).fetchall()
+    )
+    return [_stored(row) for row in rows]
 
 
 def normalized_publication(row: StoredPublication) -> StoredPublication:

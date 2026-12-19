@@ -18,6 +18,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     latest_completed,
     latest_turn,
     read_turn,
+    steered_foreground,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     CHAT_INBOUND_KINDS,
@@ -27,6 +28,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     QUOTA_WARNING_PREFIX,
     HostTurnFailure,
     HostTurnInput,
+    HostTurnNotFoundError,
     HostTurnRecord,
     HostTurnStatus,
     is_quota_warning,
@@ -210,3 +212,13 @@ def _ordinary_cursor(conn: Connection) -> int:
             return inbox_id
         case _:
             raise ValueError("Invalid ordinary inbox cursor")
+
+
+def foreground_claim(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:
+    parent = steered_foreground(conn, record.inbox_id)
+    if parent is None or record.status is not HostTurnStatus.RUNNING:
+        return record
+    root = read_turn(conn, parent[0])
+    if root is None or not parent[1]:
+        raise HostTurnNotFoundError("Steered input has no active foreground claim")
+    return root

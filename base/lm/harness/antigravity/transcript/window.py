@@ -82,3 +82,24 @@ def input_wire_ids(rows: Sequence[FileRow]) -> dict[str, InputRow]:
         and (wire := input_wire(r.row)) is not None
         and (stamp := stamp_of(r.row.get("created_at"))) is not None
     }
+
+
+def desktop_input_id(row: FileRow) -> str | None:
+    """An app-issued ID carried directly by a full-record input row."""
+    if row.row.get("type") != "USER_INPUT" or row.row.get("status") != "DONE":
+        return None
+    value = row.row.get("clientMessageId")
+    return value if isinstance(value, str) and value else None
+
+
+def desktop_final(row: FileRow) -> str | None:
+    """The text of a completed foreground planner row with no further tool calls."""
+    value = row.row.get("content")
+    if (
+        row.row.get("type") == "PLANNER_RESPONSE"
+        and row.row.get("status") == "DONE"
+        and row.row.get("tool_calls") == []
+        and isinstance(value, str)
+    ):
+        return value
+    return None

@@ -389,7 +389,7 @@ def test_worker_is_stateless_and_only_ever_ungroups_an_agents_last_tab() -> None
     # The group is found by title (no groupId survives anywhere), Chrome picks the
     # color, and the worker's one write that can destroy a group is
     # `meivaUngroupLast`: it must check that the group is an agent's (a `Meiva #<id>`
-    # or short `M #<id>` title, whichever agent -- the tab is being closed either
+    # title, whichever agent -- the tab is being closed either
     # way) AND that the group has no other member, so a group the user made is never touched. There
     # is still no delete and no storage.
     # meiva:link services/desktop/browser/docs/tab-groups.md

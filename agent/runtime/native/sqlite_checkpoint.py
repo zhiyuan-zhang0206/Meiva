@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import json
 import random
-from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from sqlite3 import Connection
 from typing import Annotated, NamedTuple, cast
 
 from langchain_core.runnables import RunnableConfig
-from langgraph.channels.binop import _get_overwrite
 from langgraph.checkpoint.base import (
     WRITES_IDX_MAP,
     BaseCheckpointSaver,
@@ -18,7 +16,6 @@ from langgraph.checkpoint.base import (
     Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
-    DeltaChannelHistory,
     get_serializable_checkpoint_metadata,
     writes_sort_key,
 )
@@ -35,7 +32,6 @@ from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.delta_read_compat import (
     DELTA_COUNTERS_KEY,
     DeltaHistoryReader,
-    fold_history,
     reconstruct_delta_messages,
 )
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
@@ -70,7 +66,6 @@ _UPSERT_WRITES = (
 _JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
 _SELECTED_BLOB = TypeAdapter(tuple[str, str, str | None, bytes | None])
 _SELECTED_WRITE = TypeAdapter(tuple[str, str, str | None, bytes, str, int])
-_OVERWRITE_RESULT = TypeAdapter(tuple[bool, object])
 
 
 def _retain_fields(value: object, handler: ValidatorFunctionWrapHandler) -> object:
@@ -108,18 +103,6 @@ class CheckpointBlobRow(NamedTuple):
     blob: bytes | None
 
 
-class CheckpointWriteRow(NamedTuple):
-    thread_id: str
-    checkpoint_ns: str
-    checkpoint_id: str
-    task_id: str
-    task_path: str
-    idx: int
-    channel: str
-    type: str | None
-    blob: bytes
-
-
 class InvalidNativeCheckpointError(ValueError):
     def __init__(self, table: str, key: tuple[object, ...], detail: str) -> None:
         self.table = table
@@ -138,101 +121,6 @@ def _checkpoint_key(row: CheckpointRow) -> tuple[str, str, str]:
 
 def _blob_key(row: CheckpointBlobRow) -> tuple[str, str, str, str]:
     return row.thread_id, row.checkpoint_ns, row.channel, row.version
-
-
-def _write_key(row: CheckpointWriteRow) -> tuple[str, str, str, str, int]:
-    return row.thread_id, row.checkpoint_ns, row.checkpoint_id, row.task_id, row.idx
-
-
-def _row_map[Row: tuple[object, ...]](
-    rows: Sequence[Row], key_of: Callable[[Row], tuple[object, ...]], *, table: str, thread_id: str
-) -> dict[tuple[object, ...], Row]:
-    by_key: dict[tuple[object, ...], Row] = {}
-    for row in rows:
-        key = key_of(row)
-        if key[0] != thread_id:
-            raise InvalidNativeCheckpointError(table, key, "row belongs to a different thread")
-        if key in by_key:
-            raise InvalidNativeCheckpointError(table, key, "duplicate source row")
-        by_key[key] = row
-    return by_key
-
-
-def _check_parent_edges(
-    stored: Mapping[tuple[object, ...], CheckpointRow],
-    writes: Mapping[tuple[object, ...], CheckpointWriteRow],
-) -> None:
-    for key, row in stored.items():
-        parent = row.parent_checkpoint_id
-        if not row.checkpoint_id or (
-            parent is not None and (parent >= row.checkpoint_id or (*key[:2], parent) not in stored)
-        ):
-            raise InvalidNativeCheckpointError(
-                "checkpoints", key, f"invalid or missing parent {parent!r}"
-            )
-    for key in writes:
-        if key[:3] not in stored:
-            raise InvalidNativeCheckpointError("checkpoint_writes", key, "missing checkpoint")
-
-
-def _store_rows(
-    conn: Connection,
-    thread_id: str,
-    checkpoints: dict[tuple[object, ...], CheckpointRow],
-    blobs: dict[tuple[object, ...], CheckpointBlobRow],
-    writes: dict[tuple[object, ...], CheckpointWriteRow],
-) -> None:
-    stored = (
-        object_sequence(
-            conn.execute(
-                "SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata "
-                "FROM native_checkpoints WHERE thread_id = ?",
-                (thread_id,),
-            ).fetchall()
-        ),
-        object_sequence(
-            conn.execute(
-                "SELECT thread_id, checkpoint_ns, channel, version, type, blob "
-                "FROM native_checkpoint_blobs WHERE thread_id = ?",
-                (thread_id,),
-            ).fetchall()
-        ),
-        object_sequence(
-            conn.execute(
-                "SELECT thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob "
-                "FROM native_checkpoint_writes WHERE thread_id = ?",
-                (thread_id,),
-            ).fetchall()
-        ),
-    )
-    if any(stored):
-        for existing, incoming, table in zip(
-            stored,
-            (checkpoints, blobs, writes),
-            ("checkpoints", "checkpoint_blobs", "checkpoint_writes"),
-            strict=True,
-        ):
-            if set(existing) != set(incoming.values()):
-                raise InvalidNativeCheckpointError(
-                    table, (thread_id,), "stored rows differ from frozen cut"
-                )
-        return
-
-    _ = conn.executemany(
-        "INSERT INTO native_checkpoints (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, type, checkpoint, metadata) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-        checkpoints.values(),
-    )
-    _ = conn.executemany(
-        "INSERT INTO native_checkpoint_blobs (thread_id, checkpoint_ns, channel, version, type, blob) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        blobs.values(),
-    )
-    _ = conn.executemany(
-        "INSERT INTO native_checkpoint_writes (thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        writes.values(),
-    )
 
 
 def _config(thread_id: str, checkpoint_ns: str, checkpoint_id: str | None) -> RunnableConfig:
@@ -675,100 +563,3 @@ def _restore_checkpoint(reader: DeltaHistoryReader, result: CheckpointTuple) -> 
             (scope["thread_id"], scope["checkpoint_ns"], result.checkpoint["id"]),
             str(exc),
         ) from exc
-
-
-type _MessagesHistory = DeltaChannelHistory | Exception
-
-
-class _ImportMessageReader:
-    def __init__(self, entry: _MessagesHistory) -> None:
-        self._entry = entry
-
-    def get_delta_channel_history(self, **_: object) -> Mapping[str, DeltaChannelHistory]:
-        if isinstance(self._entry, Exception):
-            raise self._entry
-        return {"messages": self._entry}
-
-
-def _messages_for_children(
-    checkpoint: CheckpointTuple, previous: _MessagesHistory
-) -> _MessagesHistory:
-    values = object_mapping(checkpoint.checkpoint["channel_values"])
-    writes: list[tuple[str, str, object]] = [
-        write for write in checkpoint.pending_writes or () if write[1] == "messages"
-    ]
-    if "messages" in values:
-        history: DeltaChannelHistory = {"seed": values["messages"], "writes": writes}
-    elif not writes:
-        return previous
-    elif isinstance(previous, Exception):
-        if not any(_is_overwrite(value) for _, _, value in writes):
-            return previous
-        history = {"writes": writes}
-    else:
-        history = {**previous, "writes": writes}
-    if not writes:
-        return history
-    try:
-        return {"seed": fold_history(history), "writes": []}
-    except (ValueError, RuntimeError, TypeError) as exc:
-        return exc
-
-
-def _is_overwrite(value: object) -> bool:
-    return _OVERWRITE_RESULT.validate_python(object_of(_get_overwrite, value), strict=True)[0]
-
-
-# meiva:link docs/history/2026-12-13/native-sqlite-checkpoint-import.md
-def _verify_checkpoints(reader: SQLiteCheckpointStore, rows: Sequence[CheckpointRow]) -> None:
-    children = Counter(
-        (row.checkpoint_ns, row.parent_checkpoint_id)
-        for row in rows
-        if row.parent_checkpoint_id is not None
-    )
-    parent_histories: dict[tuple[str, str], _MessagesHistory] = {}
-    for row in sorted(rows, key=_checkpoint_key):
-        key = (row.checkpoint_ns, row.checkpoint_id)
-        previous: _MessagesHistory = {"writes": []}
-        if row.parent_checkpoint_id is not None:
-            parent = (row.checkpoint_ns, row.parent_checkpoint_id)
-            children[parent] -= 1
-            previous = (
-                parent_histories[parent] if children[parent] else parent_histories.pop(parent)
-            )
-        result = reader.get_tuple(_config(*_checkpoint_key(row)))
-        if result is None:
-            raise InvalidNativeCheckpointError("checkpoints", _checkpoint_key(row), "missing row")
-        _restore_checkpoint(_ImportMessageReader(previous), result)
-        if children[key]:
-            parent_histories[key] = _messages_for_children(result, previous)
-
-
-def import_native_checkpoints(
-    conn: Connection,
-    *,
-    thread_id: str,
-    checkpoints: Sequence[CheckpointRow],
-    blobs: Sequence[CheckpointBlobRow],
-    writes: Sequence[CheckpointWriteRow],
-    serde: CheckpointSerializer | None = None,
-) -> None:
-    _require_transaction(conn)
-    by_checkpoint = _row_map(checkpoints, _checkpoint_key, table="checkpoints", thread_id=thread_id)
-    by_blob = _row_map(blobs, _blob_key, table="checkpoint_blobs", thread_id=thread_id)
-    by_write = _row_map(writes, _write_key, table="checkpoint_writes", thread_id=thread_id)
-    _check_parent_edges(by_checkpoint, by_write)
-    _ = conn.execute("SAVEPOINT native_checkpoint_import")
-    try:
-        ensure_native_checkpoint_schema(conn)
-        _store_rows(conn, thread_id, by_checkpoint, by_blob, by_write)
-        _verify_checkpoints(SQLiteCheckpointStore(conn, serde), checkpoints)
-        _ = conn.execute("RELEASE native_checkpoint_import")
-    except BaseException:
-        try:
-            _ = conn.execute("ROLLBACK TO native_checkpoint_import")
-            _ = conn.execute("RELEASE native_checkpoint_import")
-        except BaseException:
-            conn.close()
-            raise
-        raise

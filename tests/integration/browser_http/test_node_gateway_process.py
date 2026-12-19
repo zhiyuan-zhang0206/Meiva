@@ -103,7 +103,7 @@ def _seed_existing_operator_receipt(home: Path) -> None:
         )
 
 
-async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(
+async def test_node_operator_keyspace_preserves_receipts(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
@@ -135,18 +135,8 @@ async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             _ = await _completed(web, 1, "reply 1: already committed")
 
-        old = "node-send-v1:0190a000-0000-43ac-859d-b4a6bbb9b994"
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
-            for key in ("opaque-old-retry", old):
-                blocked = await web.post(
-                    f"{_AGENT_ROUTE}/inbox", json={"operation_key": key, "content": "unknown"}
-                )
-                assert blocked.status_code == 409
-                assert blocked.json() == {
-                    "error": "legacy operator operation is fenced for reconciliation",
-                    "code": "legacy_operation_fenced",
-                }
             replay = await web.post(
                 f"{_AGENT_ROUTE}/inbox",
                 json={"operation_key": "existing-node-key", "content": "already committed"},
@@ -155,9 +145,6 @@ async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(
             assert _RECEIPT.validate_json(replay.content)["inserted"] is False
             assert _RECEIPT.validate_json(replay.content)["inbox_id"] == 1
             operation = ("send", str(AGENT), "a distinct new operation", "--source", "user")
-            code, output, error = await operator_cli(home, *operation, "--client-message-id", old)
-            assert (code, output) == (1, "")
-            assert "legacy operation requires reconciliation" in error
             code, output, error = await operator_cli(home, *operation, "--new-operation")
             assert code == 0, error
             accepted = _RECEIPT.validate_json(output)

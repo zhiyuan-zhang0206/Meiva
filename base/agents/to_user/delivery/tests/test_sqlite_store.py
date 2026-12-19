@@ -5,11 +5,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from base.agents.to_user.delivery.sqlite_store import (
-    StoredPublication,
     append_publication_reference,
     ensure_publication_schema,
     has_publication_reference,
-    import_publications,
     latest_publication_id,
 )
 
@@ -29,12 +27,10 @@ def test_automatic_reply_references_are_the_written_publications(mode: str) -> N
     assert (stored.id, stored.mode, stored.content) == (1, mode, None)
 
 
-def test_the_removed_sdk_mode_is_refused_on_write_import_and_schema() -> None:
+def test_the_removed_sdk_mode_is_refused_on_write_and_schema() -> None:
     conn = _conn()
     with pytest.raises(ValueError):
         _ = append_publication_reference(conn, "reply:1", b"k" * 32, mode="sdk", created_at=_AT)  # pyright: ignore[reportArgumentType]
-    with pytest.raises(ValueError):
-        _ = import_publications(conn, [StoredPublication(5, "legacy", "sdk", _AT, content="x")])  # pyright: ignore[reportArgumentType]
     with pytest.raises(sqlite3.IntegrityError):
         _ = conn.execute(
             "INSERT INTO agent_publications (source_key, mode, content, created_at) "
@@ -43,21 +39,13 @@ def test_the_removed_sdk_mode_is_refused_on_write_import_and_schema() -> None:
     assert conn.execute("SELECT count(*) FROM agent_publications").fetchone() == (0,)
 
 
-def test_imported_inline_history_and_new_record_reference_keep_their_identities() -> None:
+def test_a_record_reference_follows_the_existing_publications_and_replays() -> None:
     conn = _conn()
-    published = [
-        StoredPublication(
-            index,
-            f"display:{index}",
-            "naive",
-            _AT,
-            content=f"Original public reply {index}",
-            suggestions=("Continue",),
-        )
-        for index in range(1, 473)
-    ]
-    assert import_publications(conn, published) == published
-    assert all(row.replayed for row in import_publications(conn, published))
+    _ = conn.executemany(
+        "INSERT INTO agent_publications (id, source_key, mode, content, suggestions, created_at) "
+        "VALUES (?, ?, 'naive', ?, '[\"Continue\"]', ?)",
+        [(i, f"display:{i}", f"Original public reply {i}", _AT.isoformat()) for i in range(1, 473)],
+    )
     assert latest_publication_id(conn) == 472
     assert has_publication_reference(conn, "display:472")
     assert has_publication_reference(conn, "472")

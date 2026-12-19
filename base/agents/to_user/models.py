@@ -49,8 +49,7 @@ class ToUserReadRequest(BaseModel):
 # One read the gateway forwards to the machine that owns the path. `list` reads an empty `path`
 # as the workspace root; `byte_range` (the browser's `Range` header, verbatim) belongs to `raw`;
 # `file_access` is the gateway's reach setting, so the owning runner applies the gateway's
-# decision. The gateway leaves default fields off the wire, so a runner that predates a field
-# still accepts the reads it already knew.
+# decision. Default fields stay off the wire.
 class WorkspaceFileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     agent_id: int = Field(gt=0)

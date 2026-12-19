@@ -2,7 +2,7 @@
 """The local Agent registry rows in `state/host.db`.
 
 `host.json` is a node bootstrap; the Agent roster (configured Agents, managed children and
-remote routes), the signed registry documents and the birth reservations live here. Rows hold
+remote routes), the registry documents and the birth reservations live here. Rows hold
 the validated JSON of each entry, so the loader rebuilds the same models the full `host.json`
 used to carry; the scalar columns are projections of that JSON for direct SQL inspection.
 """
@@ -13,7 +13,6 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final, Literal
 from uuid import UUID
 
@@ -96,74 +95,6 @@ class StoredRegistry:
     source_sha256: str
 
 
-# meiva:note
-# The retired keys of `host.json` and of the stored Agent entries. An older release configured
-# machine schedules (`machine_schedules`) and per-Agent schedule approval (`enable_schedules`,
-# `schedule_script_digests`, `schedule_message_targets`) there
-# (docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md); those are dropped whatever
-# they hold. It also wrote per-Agent settings that no host ever changed from their default
-# (`sdk_disable`, `eval_isolation`, `eval_network_allowlist`, `user_delivery_mode`,
-# `harness_skip_permissions`); those are dropped only while they hold that default, and any other
-# value fails loudly instead of being discarded. A configuration written by an older release must
-# keep loading, so loading drops exactly these keys; the host rewrites `host.json` and the registry
-# bodies without them on its first start (`capabilities/schedule_engine.py`). Preflight reads a
-# configuration while the old release still runs, so loading never writes. This block is deleted,
-# with its callers, once every host has started this release.
-NODE_KEY: Final = "machine_schedules"
-_SCHEDULE_AGENT_KEYS: Final[tuple[str, ...]] = (
-    "enable_schedules",
-    "schedule_script_digests",
-    "schedule_message_targets",
-)
-_DEFAULT_AGENT_KEYS: Final[Mapping[str, tuple[object, ...]]] = MappingProxyType(
-    {
-        "sdk_disable": ([],),
-        "eval_isolation": (False,),
-        "eval_network_allowlist": ([],),
-        "user_delivery_mode": ("prefix", None),
-        "harness_skip_permissions": (False,),
-    }
-)
-AGENT_KEYS: Final[tuple[str, ...]] = (*_SCHEDULE_AGENT_KEYS, *_DEFAULT_AGENT_KEYS)
-
-_OBJECT = TypeAdapter(dict[str, object])
-_OBJECTS = TypeAdapter(list[dict[str, object]])
-
-
-def without_agent_keys(entry: Mapping[str, object]) -> dict[str, object]:
-    """An Agent entry object without the retired keys; a retired setting off its default raises."""
-    for key, defaults in _DEFAULT_AGENT_KEYS.items():
-        if key in entry and not any(_same(entry[key], default) for default in defaults):
-            raise ValueError(
-                f"the retired Agent setting {key!r} holds a non-default value; "
-                "remove it from the entry by hand before this release loads it"
-            )
-    return {key: value for key, value in entry.items() if key not in AGENT_KEYS}
-
-
-def _same(value: object, default: object) -> bool:
-    return type(value) is type(default) and value == default
-
-
-def without_retired_node_config(
-    document: Mapping[str, object], *, normalize_agents: bool = True
-) -> dict[str, object]:
-    """A node configuration object without `machine_schedules` and the retired Agent keys."""
-    kept = {key: value for key, value in document.items() if key != NODE_KEY}
-    entries = kept.get("agents")
-    if normalize_agents and entries is not None:
-        kept["agents"] = [without_agent_keys(entry) for entry in _OBJECTS.validate_python(entries)]
-    return kept
-
-
-def agent_entry_json(body: str) -> str:
-    """A stored Agent entry as text without the retired keys, as stored when it has none."""
-    entry = _OBJECT.validate_json(body)
-    if not any(key in entry for key in AGENT_KEYS):
-        return body
-    return _OBJECT.dump_json(without_agent_keys(entry)).decode()
-
-
 def registry_database(home: Path) -> Path:
     return home / "state" / "host.db"
 
@@ -173,19 +104,15 @@ def ensure_registry_schema(conn: sqlite3.Connection) -> None:
         _ = conn.execute(statement)
 
 
-def read_stored_registry(
-    database: Path, *, timeout_s: float = 5.0, normalize_agents: bool = True
-) -> StoredRegistry | None:
+def read_stored_registry(database: Path, *, timeout_s: float = 5.0) -> StoredRegistry | None:
     """The imported registry, or None while this home has not imported its `host.json`."""
     if not database.is_file():
         return None
     with read_transaction(database, timeout_s=timeout_s) as conn:
-        return read_registry(conn, normalize_agents=normalize_agents)
+        return read_registry(conn)
 
 
-def read_registry(
-    conn: sqlite3.Connection, *, normalize_agents: bool = True
-) -> StoredRegistry | None:
+def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
     marker = import_marker(conn)
     if marker is None:
         return None
@@ -199,9 +126,7 @@ def read_registry(
     )
     entries: dict[RegistryKind, list[str]] = {kind: [] for kind in REGISTRY_KINDS}
     for _agent, kind, entry_json in rows:
-        entries[_kind(kind)].append(
-            agent_entry_json(entry_json) if normalize_agents else entry_json
-        )
+        entries[_kind(kind)].append(entry_json)
     placeholders = ",".join("?" for _ in REGISTRY_DOCUMENTS)
     documents = _DOCUMENTS.validate_python(
         object_of(
@@ -258,7 +183,7 @@ def stored_entries(conn: sqlite3.Connection) -> dict[str, tuple[RegistryKind, st
         ),
         strict=True,
     )
-    return {agent: (_kind(kind), agent_entry_json(entry_json)) for agent, kind, entry_json in rows}
+    return {agent: (_kind(kind), entry_json) for agent, kind, entry_json in rows}
 
 
 def entries_of_kind(conn: sqlite3.Connection, kind: RegistryKind) -> tuple[str, ...]:
@@ -271,7 +196,7 @@ def entries_of_kind(conn: sqlite3.Connection, kind: RegistryKind) -> tuple[str, 
         ),
         strict=True,
     )
-    return tuple(agent_entry_json(body) for (body,) in rows)
+    return tuple(body for (body,) in rows)
 
 
 def stored_entry(conn: sqlite3.Connection, agent: str) -> tuple[RegistryKind, str] | None:
@@ -283,7 +208,7 @@ def stored_entry(conn: sqlite3.Connection, agent: str) -> tuple[RegistryKind, st
     if row is None:
         return None
     kind, entry_json = TypeAdapter(tuple[str, str]).validate_python(row, strict=True)
-    return _kind(kind), agent_entry_json(entry_json)
+    return _kind(kind), entry_json
 
 
 def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow], *, recorded_at: str) -> int:

@@ -23,6 +23,7 @@ from services.agent_runner.external_mcp import (
     SubscriptionTarget,
     create_external_mcp_router,
 )
+from services.agent_runner.external_mcp.client_inbox import ClientScope
 
 OBJ = TypeAdapter(dict[str, object])
 ROWS = TypeAdapter(list[dict[str, object]])
@@ -169,7 +170,10 @@ class MemoryBackend:
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
         return agent_uuid in self.agents_by_uuid
 
-    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
+    async def set_label(
+        self, agent_uuid: str, label: str, *, client: ClientScope | None = None
+    ) -> dict[str, object]:
+        del client
         rec = self._require_agent(agent_uuid)
         rec["label"] = label
         self.labels[agent_uuid] = label
@@ -265,7 +269,9 @@ class MemoryBackend:
         questions: Sequence[Mapping[str, object]],
         *,
         operation_key: str | None = None,
+        client: ClientScope | None = None,
     ) -> dict[str, object]:
+        del client
         rec = self._require_agent(agent_uuid)
         ids: list[int] = []
         for q in questions:
@@ -286,7 +292,10 @@ class MemoryBackend:
             "operation_key": operation_key,
         }
 
-    async def close_question(self, agent_uuid: str, question_id: int) -> dict[str, object]:
+    async def close_question(
+        self, agent_uuid: str, question_id: int, *, client: ClientScope | None = None
+    ) -> dict[str, object]:
+        del client
         rec_agent = self._require_agent(agent_uuid)
         rec = self.questions.get(question_id)
         if rec is None or rec["agent_uuid"] != agent_uuid:
@@ -299,7 +308,10 @@ class MemoryBackend:
             "closed": True,
         }
 
-    async def list_open_questions(self, agent_uuid: str) -> list[dict[str, object]]:
+    async def list_open_questions(
+        self, agent_uuid: str, *, client: ClientScope | None = None
+    ) -> list[dict[str, object]]:
+        del client
         _ = self._require_agent(agent_uuid)
         return [
             q
@@ -308,8 +320,13 @@ class MemoryBackend:
         ]
 
     async def set_steps(
-        self, agent_uuid: str, steps: Sequence[Mapping[str, object]]
+        self,
+        agent_uuid: str,
+        steps: Sequence[Mapping[str, object]],
+        *,
+        client: ClientScope | None = None,
     ) -> dict[str, object]:
+        del client
         rec = self._require_agent(agent_uuid)
         parsed = parse_steps_items(list(steps))
         now = self.hub.clock().astimezone(UTC)

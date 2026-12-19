@@ -53,13 +53,15 @@ function ConversationStatus({ client, row = agent }: { client: LiveChatClient; r
 
 function renderTurn(
   entry: LiveTurn,
-  { cancel, timeline, Surface = ConversationStatus }: {
+  { cancel, timeline, subscribe, row = agent, Surface = ConversationStatus }: {
+    row?: LiveChatAgent;
     cancel?: () => Promise<unknown>;
     timeline?: (path: string) => Promise<unknown>;
+    subscribe?: (emit: (frame: LiveChatFrame) => void) => void;
     Surface?: ComponentType<{ client: LiveChatClient }>;
   } = {},
 ) {
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const scope = { roster: null, liveAgents: new Map([[row.agent, row]]) };
   const client = createLiveChatClient(
     () => scope,
     (path) => {
@@ -68,7 +70,8 @@ function renderTurn(
       if (path.endsWith("/steps")) return Promise.resolve({ steps: [], updated_at: null, max_visible_items: 6 });
       return timeline ? timeline(path) : Promise.resolve({ entries: [entry], next_before_id: null });
     },
-    (_path, signal) => new Promise<void>((resolve) => {
+    (_path, signal, emit) => new Promise<void>((resolve) => {
+      subscribe?.(emit);
       signal.addEventListener("abort", () => resolve(), { once: true });
     }),
   );
@@ -79,6 +82,50 @@ it("shows the answer without a separate success status", async () => {
   renderTurn(initial);
   expect(await screen.findByText("The complete answer")).toBeTruthy();
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
+});
+
+it.each([
+  { history: false, failedRefreshes: 0 },
+  { history: true, failedRefreshes: 1 },
+  { history: true, failedRefreshes: 4 },
+])("updates attached Working after $failedRefreshes failed head refreshes", async ({ history, failedRefreshes }) => {
+  const row: LiveChatAgent = { ...agent, harness: "antigravity", capabilities: { submit: true, stop: false } };
+  function AttachedTimeline({ client }: { client: LiveChatClient }) {
+    const turn = useLiveConversation(row, client, null);
+    return <TimelineView items={turn.items} turnActive={turn.hasActiveWork} attachedRunning={turn.attachedRunning} />;
+  }
+  const acknowledged: LiveTurn = { ...initial, attached_id: "inbox:1", reply: null };
+  const work: LiveTurn = {
+    ...initial, inbox_id: 2, inbox_id_decimal: "2", attached_id: "native:binding:opening", input: "", reply: null,
+    entry_kind: "display_to_user",
+    native_items: [{ item_id: "call", kind: "agent_code", payload: "Settled tool", show_timestamp: false, user_facing: false }],
+  };
+  let status: LiveTimelinePage["attached_run_status"] = "running";
+  let publish: ((frame: LiveChatFrame) => void) | undefined;
+  let refreshAttempts = 0;
+  renderTurn(acknowledged, {
+    Surface: AttachedTimeline,
+    row,
+    subscribe: (emit) => { publish = emit; },
+    timeline: () => {
+      if (status === "idle" && refreshAttempts++ < failedRefreshes) {
+        return Promise.reject(new ApiError(503, "Temporary timeline failure"));
+      }
+      return Promise.resolve({
+        entries: history ? [work, acknowledged] : [acknowledged],
+        next_before_id: null,
+        attached_run_status: status,
+      });
+    },
+  });
+  expect(await screen.findAllByText("Working", { exact: true })).toHaveLength(1);
+  if (history) expect(screen.getByText("Worked", { exact: true })).toBeTruthy();
+
+  status = "idle";
+  act(() => publish?.({ kind: "timeline_head" }));
+  await waitFor(() => expect(screen.queryByText("Working", { exact: true })).toBeNull(), { timeout: 3_000 });
+  expect(refreshAttempts).toBe(Math.min(failedRefreshes + 1, 4));
+  if (history) expect(screen.getByText("Worked", { exact: true })).toBeTruthy();
 });
 
 it("shows both Host message times in the original hover and touch footers", async () => {

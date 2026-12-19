@@ -38,7 +38,6 @@ from .fs_ops import (
     default_spawn_detached,
     prune_releases,
     read_symlink_target,
-    sqlite_backup,
     write_bytes_atomic,
     write_deploy_status,
 )
@@ -258,8 +257,6 @@ class CoreHostDeployer:
     graceful_timeout_s: float = 30.0
     path_env: str = DEFAULT_EXTRA_PATH
     python_executable: Path | None = None
-    backup_host_db: bool = True
-    darwin: bool = False
     stage_scope: Callable[[str], AbstractContextManager[dict[str, object]]] | None = None
 
     def _stage(self, name: str) -> AbstractContextManager[dict[str, object]]:
@@ -367,7 +364,6 @@ class CoreHostDeployer:
             previous_target=str(prev)
             if (prev := read_symlink_target(self.previous_link))
             else None,
-            backup_dir=None,
             message=f"Staged release {chosen_id} and passed preflight",
         )
         self._write_status(result)
@@ -418,22 +414,6 @@ class CoreHostDeployer:
             if self.monotonic() >= deadline:
                 raise TimeoutError(f"Drain timeout exceeded with {running} active turn(s) running")
             self.sleep(poll_s)
-
-    def _create_backups(self, release_id: str) -> Path:
-        backup_dir = self.home / "state" / "backups" / release_id
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        if self.config_path.is_file():
-            _ = shutil.copy2(self.config_path, backup_dir / self.config_path.name)
-        state_dir = self.home / "state"
-        if self.backup_host_db:
-            for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
-                db = state_dir / name
-                if db.is_file():
-                    sqlite_backup(db, backup_dir / name, darwin=self.darwin)
-            for agent_db in active_agent_dbs(self.home, self.config_path):
-                rel = agent_db.relative_to(state_dir)
-                sqlite_backup(agent_db, backup_dir / rel, darwin=self.darwin)
-        return backup_dir
 
     def _probe_single_url(self, url: str, *, expected_sha: str | None) -> bool:
         if expected_sha is None:
@@ -502,49 +482,10 @@ class CoreHostDeployer:
             previous_target=str(prev)
             if (prev := read_symlink_target(self.previous_link))
             else None,
-            backup_dir=None,
             message=f"Spawned detached activation process pid={pid}",
         )
         self._write_status(scheduled)
         return scheduled
-
-    def _rollback_failed_activation(
-        self,
-        release_id: str,
-        prior_target: Path | None,
-        prior_previous: Path | None,
-        backup_dir: Path,
-        *,
-        health_timeout_s: float,
-        poll_s: float,
-        write_status: bool = True,
-    ) -> None:
-        if prior_target is not None:
-            atomic_symlink(self.current_link, prior_target)
-            if prior_previous is not None and prior_previous != prior_target:
-                atomic_symlink(self.previous_link, prior_previous)
-            try:
-                self._restart_service(prior_target)
-                _ = self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=None)
-            except Exception:
-                _log.warning(
-                    "Rollback restart probe failed after restoring %s",
-                    prior_target,
-                    exc_info=True,
-                )
-        failed = DeployResult(
-            release_id=release_id,
-            status="rolled_back",
-            current_target=str(prior_target) if prior_target else None,
-            previous_target=str(prior_previous)
-            if prior_previous
-            else (str(prior_target) if prior_target else None),
-            backup_dir=str(backup_dir),
-            message=f"Health probe failed for {release_id}; rolled back to previous release",
-        )
-        if write_status:
-            self._write_status(failed)
-        raise RuntimeError(failed.message)
 
     def activate(
         self,
@@ -574,10 +515,7 @@ class CoreHostDeployer:
             with self._stage("drain"):
                 self._wait_for_drain(drain_timeout_s, poll_s=poll_s)
 
-        with self._stage("backup"):
-            backup_dir = self._create_backups(release_id)
         prior_target = read_symlink_target(self.current_link)
-        prior_previous = read_symlink_target(self.previous_link)
         if prior_target is not None:
             atomic_symlink(self.previous_link, prior_target)
         atomic_symlink(self.current_link, release_dir)
@@ -595,53 +533,27 @@ class CoreHostDeployer:
             healthy = False
 
         if not healthy:
-            self._rollback_failed_activation(
-                release_id,
-                prior_target,
-                prior_previous,
-                backup_dir,
-                health_timeout_s=health_timeout_s,
-                poll_s=poll_s,
-                write_status=write_status,
+            failed = DeployResult(
+                release_id=release_id,
+                status="failed",
+                current_target=str(release_dir),
+                previous_target=str(prior_target) if prior_target else None,
+                message=f"Health probe failed for {release_id}; the update stays where it stopped",
             )
+            if write_status:
+                self._write_status(failed)
+            raise RuntimeError(failed.message)
 
         active = DeployResult(
             release_id=release_id,
             status="active",
             current_target=str(release_dir),
             previous_target=str(prior_target) if prior_target else None,
-            backup_dir=str(backup_dir),
             message=f"Activated release {release_id}",
         )
         if write_status:
             self._write_status(active)
         return active
-
-    def rollback(self, *, health_timeout_s: float = 30.0, poll_s: float = 0.25) -> DeployResult:
-        if (self.home / "deploy.git" / "HEAD").is_file():
-            raise RuntimeError("use host_deploy host rollback for this fleet host")
-        previous_target = read_symlink_target(self.previous_link)
-        if previous_target is None or not previous_target.exists():
-            raise FileNotFoundError(
-                f"Previous release link is missing or dangling: {self.previous_link}"
-            )
-        prior_current = read_symlink_target(self.current_link)
-        atomic_symlink(self.current_link, previous_target)
-        if prior_current is not None and prior_current != previous_target:
-            atomic_symlink(self.previous_link, prior_current)
-        self._restart_service(previous_target)
-        if not self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=None):
-            raise RuntimeError(f"Health probe failed after rolling back to {previous_target.name}")
-        result = DeployResult(
-            release_id=previous_target.name,
-            status="rolled_back_manual",
-            current_target=str(previous_target),
-            previous_target=str(prior_current) if prior_current else None,
-            backup_dir=None,
-            message=f"Rolled back current release to {previous_target.name}",
-        )
-        self._write_status(result)
-        return result
 
     def prune(self, *, keep: int = 5, dry_run: bool = False) -> PruneResult:
         if not dry_run and (self.home / "deploy.git" / "HEAD").is_file():
@@ -729,8 +641,8 @@ def running_host_local_endpoint(config_path: Path) -> tuple[int, Path]:
 def migrate_local_token_file(home: Path, config_path: Path) -> TokenFileStep:
     """Copy the pre-rename token file to the conventional name and point `host.json` at it.
 
-    Runs before activation and is idempotent. The old file stays, so a rollback to a release
-    that still reads it works; `finalize_local_token_file` removes it after the health check.
+    Runs before activation and is idempotent. The old file stays until
+    `finalize_local_token_file` removes it after the health check.
     """
     legacy, target = home / LEGACY_LOCAL_TOKEN_FILE_NAME, default_local_token_file(home)
     copied = False
@@ -781,20 +693,3 @@ def read_local_token(config_path: Path, token_file: str | None) -> str | None:
         return path.read_text(encoding="utf-8").strip() or None
     except OSError:
         return None
-
-
-def create_activation_backups(
-    home: Path, config_path: Path, release_id: str, *, backup_host_db: bool, darwin: bool
-) -> Path:
-    """Back up config and host-level DBs before activation."""
-    state_dir = home / "state"
-    backup_dir = state_dir / "backups" / release_id
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    if config_path.is_file():
-        _ = shutil.copy2(config_path, backup_dir / config_path.name)
-    if backup_host_db:
-        for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
-            db = state_dir / name
-            if db.is_file():
-                sqlite_backup(db, backup_dir / name, darwin=darwin)
-    return backup_dir

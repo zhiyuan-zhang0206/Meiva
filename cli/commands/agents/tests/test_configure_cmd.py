@@ -32,7 +32,7 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
         runner = Thread(target=server.serve_forever)
         runner.start()
         try:
-            _ = (tmp_path / "node.json").write_text(
+            _ = (tmp_path / "host.json").write_text(
                 json.dumps(
                     {
                         "port": server.server_port,
@@ -145,7 +145,7 @@ def test_reconcile_sends_authenticated_host_request(tmp_path: Path) -> None:
         runner = Thread(target=server.serve_forever)
         runner.start()
         try:
-            _ = (tmp_path / "node.json").write_text(
+            _ = (tmp_path / "host.json").write_text(
                 json.dumps({"port": server.server_port, "local_token_file": str(token_file)})
             )
             _run_agents(
@@ -209,7 +209,7 @@ def test_settle_posts_the_turn_selector_to_the_settle_route(tmp_path: Path) -> N
         runner = Thread(target=server.serve_forever)
         runner.start()
         try:
-            _ = (tmp_path / "node.json").write_text(json.dumps({"port": server.server_port}))
+            _ = (tmp_path / "host.json").write_text(json.dumps({"port": server.server_port}))
             _run_agents(tmp_path, "settle", "405", "--inbox-id", "12")
         finally:
             server.shutdown()

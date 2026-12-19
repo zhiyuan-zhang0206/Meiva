@@ -14,24 +14,13 @@ from uuid import UUID
 import httpx
 
 from base.agents.inbox.host_write import (
-    EXTERNAL_MCP_PRINCIPAL,
     NotCurrentHostError,
-    OriginPrincipal,
 )
-from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.agents.incarnation.identity import try_parse_agent_alias
-from base.agents.messages.envelope import REPLY_SOURCE, wrap_inbound
-from base.agents.messages.inbound import InboundPeer
-from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
-from base.lm.system_note import unwrap_system_note
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    inbound_schedule_id,
-    inbound_source_from_origin,
-)
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
 from ..birth import ManagedBirthService
@@ -41,15 +30,11 @@ from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     AgentSummaryInput,
     AmbiguousAgentAliasError,
-    AppliedExternalInbox,
     ClusterAgentSummary,
-    ExternalAgentRecord,
-    ExternalAgentStore,
-    ExternalInboxItem,
     HostSyncClient,
     PeerSyncTarget,
-    ensure_external_agent_outbox_seeded,
     host_sync_peer_route,
+    mcp_subscriptions,
     read_cluster_agent_summaries,
     sync_local_agent_summaries,
 )
@@ -57,64 +42,8 @@ from ..peer.agent_label import ShownLabels
 from ..peer.endpoint import resolve_peer_endpoint
 from ..peer.listener import PeerRoute
 from ..peer.peer_worker import PeerWorker
-from .external_http import ExternalWatch
-from .quote_admission import format_external_inbox_content
 
 _log = logging.getLogger(__name__)
-
-
-def external_sender_payload(ext: ExternalAgentRecord | None, from_alias: int | None) -> str | None:
-    if ext is not None:
-        meta = {"external_sender": {"alias": ext.alias, "label": ext.label, "uuid": ext.uuid}}
-        return json.dumps(meta, separators=(",", ":"))
-    if from_alias is not None:
-        return json.dumps({"external_sender": {"alias": from_alias}}, separators=(",", ":"))
-    return None
-
-
-def inbox_sender_principal(principal: str) -> str:
-    if principal == REPLY_SOURCE:
-        return "user"
-    if principal == EXTERNAL_MCP_PRINCIPAL.value or not principal.startswith("external:"):
-        return principal
-    return f"agent:{principal.removeprefix('external:')}"
-
-
-def mcp_inbox_message(
-    item: ExternalInboxItem, read_peer: Callable[[UUID], AgentDirectoryRow]
-) -> dict[str, object]:
-    principal = OriginPrincipal(item.from_principal)
-    source = (
-        REPLY_SOURCE
-        if item.legacy_question_reply
-        else inbound_source_from_origin(principal, item.operation_key)
-    )
-    content = item.content
-    if principal.value == "system":
-        content = unwrap_system_note(content)
-    peer = None
-    if source.startswith("agent:"):
-        sender = source.removeprefix("agent:")
-        row = None if sender.isdecimal() else read_peer(UUID(sender))
-        peer = InboundPeer(
-            item.from_alias if row is None or row.alias is None else row.alias,
-            None if row is None else row.label,
-            inbound_schedule_id(item.operation_key, owner=sender),
-        )
-    return {
-        "id": item.id,
-        "from_principal": inbox_sender_principal(item.from_principal),
-        "from_alias": item.from_alias,
-        "content": wrap_inbound(
-            format_external_inbox_content(content, item.quote_json),
-            source,
-            inputs=TimestampPolicy.off(),
-            peer=peer,
-        ),
-        "operation_key": item.operation_key,
-        "created_at": item.created_at,
-        "acked_at": item.acked_at,
-    }
 
 
 def _collect_cluster_alias_candidates(
@@ -141,14 +70,12 @@ def _collect_cluster_alias_candidates(
 def _resolve_target_int(
     target: int,
     *,
-    store: ExternalAgentStore,
     aliases: LegacyAgentAliases | None,
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
     open_db: Callable[[], AbstractContextManager[Connection]],
-) -> ExternalAgentRecord | UUID | None:
+) -> UUID | None:
     with open_db() as conn:
-        ext_matches = store.list_by_alias(conn, target)
         summaries = read_cluster_agent_summaries(conn)
     cluster = _collect_cluster_alias_candidates(
         target,
@@ -157,25 +84,23 @@ def _resolve_target_int(
         birth_service=birth_service,
         managed_births=managed_births,
     )
-    cluster.difference_update(agent.uuid for agent in ext_matches)
-    if not ext_matches and not cluster:
+    if not cluster:
         return None
-    if len(ext_matches) + len(cluster) == 1:
-        return ext_matches[0] if ext_matches else UUID(next(iter(cluster)))
-    raise AmbiguousAgentAliasError(target, [*cluster, *(agent.uuid for agent in ext_matches)])
+    if len(cluster) == 1:
+        return UUID(next(iter(cluster)))
+    raise AmbiguousAgentAliasError(target, sorted(cluster))
 
 
 def resolve_agent_target(
     target: int | str,
     *,
-    store: ExternalAgentStore,
     provider_roster: Mapping[UUID, Harness],
     aliases: LegacyAgentAliases | None,
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
     writes: HostLocalWrites,
     open_db: Callable[[], AbstractContextManager[Connection]],
-) -> ExternalAgentRecord | UUID | None:
+) -> UUID | None:
     parsed = None
     if isinstance(target, str):
         with suppress(ValueError):
@@ -186,15 +111,12 @@ def resolve_agent_target(
             return None
         return _resolve_target_int(
             alias,
-            store=store,
             aliases=aliases,
             birth_service=birth_service,
             managed_births=managed_births,
             open_db=open_db,
         )
     with open_db() as conn:
-        if (ext := store.get_by_uuid(conn, str(parsed))) is not None:
-            return ext
         summaries = read_cluster_agent_summaries(conn)
     if parsed in provider_roster or (aliases is not None and parsed in aliases.by_agent):
         return parsed
@@ -253,13 +175,11 @@ class HostScheduleSubscriptionMixin:
     hub: EventHub
     writes: HostLocalWrites
     provider_roster: Mapping[UUID, Harness]
-    store: ExternalAgentStore
     capabilities: HostCapabilityService
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
-    def resolve_target(self, target: int | str) -> ExternalAgentRecord | UUID | None: ...
-    def _get_ext(self, conn: Connection, agent_uuid: str) -> ExternalAgentRecord: ...
+    def resolve_target(self, target: int | str) -> UUID | None: ...
     def _cluster_alias_for(self, agent: UUID) -> int | None: ...
 
     async def list_schedules(self) -> list[dict[str, object]]:
@@ -318,11 +238,10 @@ class HostScheduleSubscriptionMixin:
     ) -> dict[str, object]:
         def run() -> dict[str, object]:
             with self.open_db() as conn:
-                ext = self._get_ext(conn, agent_uuid)
-                sub = self.store.create_subscription(
+                sub = mcp_subscriptions.create_subscription(
                     conn,
                     subscription_id=subscription_id or str(self.allocate_uuid()),
-                    agent_uuid=ext.uuid,
+                    agent_uuid=agent_uuid,
                     event_types=event_types,
                     delivery_mode=delivery_mode,
                     webhook_url=webhook_url,
@@ -334,7 +253,7 @@ class HostScheduleSubscriptionMixin:
             return {
                 "id": sub.id,
                 "agent_uuid": sub.agent_uuid,
-                "agent_alias": ext.alias,
+                "agent_alias": self._cluster_alias_for(UUID(agent_uuid)),
                 "expires_at": sub.expires_at,
                 "created_at": sub.created_at,
             }
@@ -344,7 +263,7 @@ class HostScheduleSubscriptionMixin:
     async def delete_subscription(self, subscription_id: str) -> bool:
         def run() -> bool:
             with self.open_db() as conn:
-                return self.store.delete_subscription(conn, subscription_id, now=self.now_iso())
+                return mcp_subscriptions.delete_subscription(conn, subscription_id)
 
         return await asyncio.to_thread(run)
 
@@ -367,10 +286,8 @@ class HostSyncMixin:
     host_db_path: Path
     local_node: str
     clock: Callable[[], datetime]
-    store: ExternalAgentStore
     hub: EventHub
     loop: asyncio.AbstractEventLoop | None
-    external_watch: ExternalWatch
     provider_roster: Mapping[UUID, Harness]
     managed_births: Mapping[UUID, ManagedBirthFacts]
     configured_agents: Sequence[AgentConfig]
@@ -384,8 +301,8 @@ class HostSyncMixin:
     def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
         with self.open_db(read_only=True) as conn:
             subs = (
-                *self.store.list_subscriptions(conn, agent_uuid=agent_uuid),
-                *self.store.list_subscriptions(conn, agent_uuid="*"),
+                *mcp_subscriptions.list_subscriptions(conn, agent_uuid=agent_uuid),
+                *mcp_subscriptions.list_subscriptions(conn, agent_uuid="*"),
             )
         return tuple(
             SubscriptionTarget(
@@ -414,11 +331,6 @@ class HostSyncMixin:
             )
         else:
             _ = self.hub.record_event(event_type, agent_uuid, payload)
-
-    def lookup_external_sender(self, agent: UUID) -> tuple[str | None, int | None]:
-        with self.open_db(read_only=True) as conn:
-            ext = self.store.get_by_uuid(conn, str(agent))
-        return (None, None) if ext is None else (ext.label, ext.alias)
 
     def sync_route(self) -> PeerRoute:
         return host_sync_peer_route(self.host_db_path, local_host=self.local_node)
@@ -457,39 +369,6 @@ class HostSyncMixin:
         with self.open_db() as conn:
             if items:
                 _ = sync_local_agent_summaries(conn, items)
-            _ = ensure_external_agent_outbox_seeded(conn, connected_host=self.local_node, now=now)
-
-    async def on_synced_external_inbox(self, items: Sequence[AppliedExternalInbox]) -> None:
-        if not items:
-            return
-        agent_uuids = tuple(dict.fromkeys(item.agent_uuid for item in items))
-
-        def _load_agents() -> dict[str, ExternalAgentRecord]:
-            found: dict[str, ExternalAgentRecord] = {}
-            with self.open_db(read_only=True) as conn:
-                for uid in agent_uuids:
-                    if (rec := self.store.get_by_uuid(conn, uid)) is not None:
-                        found[uid] = rec
-            return found
-
-        ext_by_uuid = await asyncio.to_thread(_load_agents)
-        for item in items:
-            ext = ext_by_uuid.get(item.agent_uuid)
-            payload: dict[str, object] = {
-                "inbox_id": item.inbox_id,
-                "agent_alias": None if ext is None else ext.alias,
-                "from_principal": inbox_sender_principal(item.from_principal),
-                "from_alias": item.from_alias,
-                "content": format_external_inbox_content(item.content, item.quote_json),
-                "operation_key": item.operation_key,
-                "created_at": item.created_at,
-            }
-            if ext is None or ext.connected_host == self.local_node:
-                self._publish_event("inbox_message", item.agent_uuid, payload)
-            else:
-                _ = self.hub.record_event("inbox_message", item.agent_uuid, payload)
-            with suppress(ValueError):
-                self.external_watch.publish(UUID(item.agent_uuid))
 
     async def run_host_sync(self, peer: PeerWorker, stop: asyncio.Event) -> None:
         if peer.http_client is None or not peer.endpoints:
@@ -509,6 +388,5 @@ class HostSyncMixin:
             clock=self.clock,
             bearer_token=peer.bearer_token,
             resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
-            on_external_inbox=self.on_synced_external_inbox,
         )
         await client.run(stop)

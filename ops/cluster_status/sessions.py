@@ -209,8 +209,7 @@ class ShellCleanup:
 # The backend's kill is idempotent, so a session that
 # ended between the listing and its kill still counts as killed. No notice is produced here (an
 # owner-level kill is silent) and nothing is written to the database: the lifecycle caller removes
-# `agent_shell_ttls` rows only when fenced is True. A legacy daemon cannot reject delayed
-# allocations, so its TTL evidence remains for the reaper. IDs at or above the cutoff survive.
+# `agent_shell_ttls` rows only when fenced is True. IDs at or above the cutoff survive.
 # Enumeration happens once; late creation and crash leftovers are reconciled by the TTL reaper. Every
 # selected session is attempted; a kill the backend could not confirm raises one RuntimeError
 # naming those ids after the others ran.
@@ -221,9 +220,7 @@ def kill_agent_shells(agent_id: int, *, before_session_index: int, home: Path) -
         # The service's acknowledgement is a stronger lifecycle boundary than a
         # list followed by independent kills: a `new` request whose client has
         # already timed out cannot allocate an old shell after this returns.
-        killed = backend.fence_agent_shells(agent_id, before_session_index)
-        if killed is not None:
-            return ShellCleanup(killed, fenced=True)
+        return ShellCleanup(backend.fence_agent_shells(agent_id, before_session_index), fenced=True)
     listed = _agent_shells(backend, agent_id, _EPOCH)
     targets = kill_all_targets(listed, before_session_index)
     if not targets:

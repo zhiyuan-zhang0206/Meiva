@@ -149,7 +149,9 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     assert not (home / "current").exists()
 
 
-def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> None:
+def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
+    tmp_path: Path,
+) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     user_home.mkdir()
@@ -209,10 +211,6 @@ def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> No
     assert len(sleeps) == 2
     assert (home / "current").resolve() == (home / "releases" / "v2").resolve()
     assert (home / "previous").resolve() == (home / "releases" / "v1").resolve()
-    backup_host = home / "state" / "backups" / "v2" / "host.db"
-    assert backup_host.is_file()
-    with sqlite3.connect(str(backup_host)) as conn:
-        assert conn.execute("SELECT version FROM host_schema_meta").fetchone() == (1,)
 
     _ = deployer.stage(src3, release_id="v3")
     restarts.clear()
@@ -230,22 +228,19 @@ def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> No
         run_subprocess=fake_run,
         probe_url=lambda _url, _t: next(probe_results, True),
     )
-    with pytest.raises(RuntimeError, match="rolled back"):
+    with pytest.raises(RuntimeError, match="stays where it stopped"):
         _ = unhealthy.activate("v3", force=True, health_timeout_s=0.5, poll_s=0.25)
 
-    assert (home / "current").resolve() == (home / "releases" / "v2").resolve()
+    # Nothing is restored: v3 stays current, v2 stays previous, and the host is restarted once.
+    assert (home / "current").resolve() == (home / "releases" / "v3").resolve()
+    assert (home / "previous").resolve() == (home / "releases" / "v2").resolve()
     target = f"gui/{os.geteuid()}/com.meiva.agent-host"
-    assert restarts == [
-        f"launchctl print {target}",
-        f"launchctl kickstart {target}",
-        f"launchctl print {target}",
-        f"launchctl kickstart {target}",
-    ]
+    assert restarts == [f"launchctl print {target}", f"launchctl kickstart {target}"]
     status_doc = _OBJ.validate_json((home / "state" / "deploy-runs" / "v3.json").read_bytes())
-    assert status_doc["status"] == "rolled_back"
+    assert status_doc["status"] == "failed"
 
 
-def test_activate_detached_and_manual_rollback(tmp_path: Path) -> None:
+def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     user_home.mkdir()
@@ -286,15 +281,10 @@ def test_activate_detached_and_manual_rollback(tmp_path: Path) -> None:
 
     _ = deployer.activate("v2", force=True)
     assert (home / "current").resolve() == (home / "releases" / "v2").resolve()
-    rolled = deployer.rollback()
-    assert rolled.status == "rolled_back_manual"
-    assert (home / "current").resolve() == (home / "releases" / "v1").resolve()
 
 
 @pytest.mark.parametrize("prepared_plists", [False, True])
-def test_activate_and_rollback_bootstrap_an_unloaded_host(
-    tmp_path: Path, prepared_plists: bool
-) -> None:
+def test_activate_bootstraps_an_unloaded_host(tmp_path: Path, prepared_plists: bool) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     installed = user_home / "Library" / "LaunchAgents" / "io.meiva.host.mini.plist"
@@ -335,9 +325,8 @@ def test_activate_and_rollback_bootstrap_an_unloaded_host(
     (home / "current").symlink_to(v1)
 
     assert deployer.activate(v2.name, force=True).status == "active"
-    assert deployer.rollback().status == "rolled_back_manual"
-    new_plist, old_plist = plists if prepared_plists else [installed, installed]
-    assert bootstraps == [(v2, new_plist), (v1, old_plist)]
+    new_plist = plists[0] if prepared_plists else installed
+    assert bootstraps == [(v2, new_plist)]
 
 
 def test_start_loads_installed_job_and_stop_waits_for_its_pid(tmp_path: Path) -> None:
@@ -388,7 +377,7 @@ def test_start_loads_installed_job_and_stop_waits_for_its_pid(tmp_path: Path) ->
     assert len(sleeps) == 1
 
 
-def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> None:
+def test_drain_scopes_to_active_configured_agents(tmp_path: Path) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     user_home.mkdir()
@@ -425,12 +414,9 @@ def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> 
         _ = conn.execute("UPDATE host_turns SET status = 'completed'")
     act = deployer.activate("scoped", drain_timeout_s=0.1, poll_s=0.05)
     assert act.status == "active"
-    backup_agents = home / "state" / "backups" / "scoped" / "agents"
-    assert (backup_agents / "0190a000-0000-7000-8000-000000000001" / "agent.db").is_file()
-    assert not (backup_agents / "0190a000-0000-7000-8000-000000000099").exists()
 
 
-def test_node_deploy_graceful_restart_on_activate_and_rollback(tmp_path: Path) -> None:
+def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
     user_home.mkdir()
@@ -478,9 +464,10 @@ def test_node_deploy_graceful_restart_on_activate_and_rollback(tmp_path: Path) -
     _ = deployer.activate("v1", force=True)
     _ = deployer.stage(src2, release_id="v2")
     _ = deployer.activate("v2", force=True)
+    _ = deployer.stage(_make_source(tmp_path, "repo-v3"), release_id="v3")
     calls.clear()
     running_pid[0] = 9901
-    _ = deployer.rollback()
+    _ = deployer.activate("v3", force=True)
 
     assert calls == [
         ["launchctl", "print", "gui/501/com.meiva.agent-host"],
@@ -575,7 +562,7 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
 
     def update(spec: ActivateSpec) -> DeployResult:
         calls.append(spec)
-        return DeployResult(spec.release_id, "active", str(release), None, None, "active")
+        return DeployResult(spec.release_id, "active", str(release), None, "active")
 
     result = activate_prepared_release(
         deployer,
@@ -595,4 +582,4 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
         8291,
     )
     assert spec.port == 19281
-    assert spec.plist_path is None and spec.commit_timeout_s is None
+    assert spec.plist_path is None

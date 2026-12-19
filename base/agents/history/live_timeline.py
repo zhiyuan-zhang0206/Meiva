@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.quote import HostChatQuote
 from base.agents.upload_delivery.host_attachments import AttachmentInfo
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 
 UtcInstant = Annotated[
@@ -96,6 +97,9 @@ class LiveTimelineEntry(_Row):
     ended_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     work_items: tuple[LiveWorkItem, ...] | None = Field(default=None, exclude_if=_omitted)
     cli_turns: tuple[LiveCliTurn, ...] | None = Field(default=None, exclude_if=_omitted)
+    attached_id: str | None = Field(default=None, exclude_if=_omitted)
+    native_items: tuple[TimelineItem, ...] | None = Field(default=None, exclude_if=_omitted)
+    linked_inbox_id: InboxId | None = Field(default=None, exclude_if=_omitted)
     display_id: InboxId | None = Field(default=None, exclude_if=_omitted)
     suggestions: tuple[str, ...] | None = Field(default=None, exclude_if=_omitted)
 
@@ -114,6 +118,8 @@ class LiveTimelinePage(_Row):
 
     entries: tuple[LiveTimelineEntry, ...]
     next_before_id: InboxId | None
+    next_attached: str | None = Field(default=None, exclude_if=_omitted)
+    attached_run_status: AttachedRunStatus | None = Field(default=None, exclude_if=_omitted)
     leading_cli_turns: tuple[LiveCliTurn, ...] | None = Field(default=None, exclude_if=_omitted)
     server_now: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     prior_messages: tuple[LivePriorMessage, ...] | None = Field(default=None, exclude_if=_omitted)

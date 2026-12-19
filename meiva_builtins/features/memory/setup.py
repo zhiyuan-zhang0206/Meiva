@@ -198,15 +198,6 @@ def configure_lfs(root: Path, *, config: MemoryConfig) -> None:
     attributes.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _reject_root_notes(roots: set[Path]) -> None:
-    for root in roots:
-        if (root / "MEMORY.md").exists():
-            raise RuntimeError(
-                f"{root} contains legacy root-level notes. Move shared notes into memory/ "
-                "with an operator-reviewed migration before initialization; no files were moved."
-            )
-
-
 def scaffold(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -> None:
     """Bring this host's memory pool up during explicit initialization.
 
@@ -219,16 +210,7 @@ def scaffold(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -> None:
     from base.paths import vault_dir
 
     pool = vault_dir(home=facts.home)
-    legacy = facts.home / "memory"
-    if legacy.exists() and not pool.exists():
-        raise RuntimeError(
-            "Legacy memory checkout found. Preserve its working tree and unpublished branches; "
-            "explicitly migrate the checkout to vault/ and move shared notes into vault/memory/ "
-            "before running meiva memory init. No files were moved."
-        )
-    _reject_root_notes({pool})
     _ensure_memory_repo(machine=machine, facts=facts, target=pool)
-    _reject_root_notes({pool})
     if not (pool / ".git").is_dir():
         # The bring-up above declined and said why (no remote, wrong branch).
         logger.debug("[memory-scaffold] {} is not a git checkout, skipping", pool)

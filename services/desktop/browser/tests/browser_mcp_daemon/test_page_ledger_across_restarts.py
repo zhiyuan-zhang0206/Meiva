@@ -318,7 +318,7 @@ async def test_the_first_run_migrates_pages_in_agent_groups_once_and_logs_each(
     # no ledger file yet: the first run of this mechanism
     rig = Rig(store=MemoryStore())
     rig.browser.add_tab("https://old.example/secret/path?token=x", title="Meiva #9")
-    rig.browser.add_tab("https://old2.example/", title="M #4")
+    rig.browser.add_tab("https://old2.example/", title="Meiva #4")
     d, _ = rig.start()
 
     assert await _sweep(d) == 0
@@ -576,7 +576,7 @@ async def test_user_tabs_and_stale_records_naming_them_are_never_closed_in_any_p
     await open_page(d1, 7, "https://mine.example/")
     plain = rig.browser.add_tab("https://plain.example/")
     in_work = rig.browser.add_tab("https://work.example/", title="Work")
-    bad_title = rig.browser.add_tab("https://bad.example/", title="M #07")
+    bad_title = rig.browser.add_tab("https://bad.example/", title="Meiva #07")
     stray = rig.browser.add_tab("https://stray.example/", title="Meiva #7")
     # meiva:note
     # grouped records naming tabs that are not in their owner's group: the user's, not ours

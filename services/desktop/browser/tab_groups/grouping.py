@@ -165,20 +165,17 @@ def group_title(agent_id: int) -> str:
 
 
 # meiva:note
-# Recognize the short `M #<id>` title of groups opened before the rename too,
-# until the worker renames them in place.
-# Require a canonical id so an unrelated title never becomes proof of ownership.
+# The agent id a `Meiva #<id>` group title names, else None. Require a canonical id so an
+# unrelated title never becomes proof of ownership.
 def agent_id_of_title(title: object) -> int | None:
-    if not isinstance(title, str):
+    prefix = "Meiva #"
+    if not isinstance(title, str) or not title.startswith(prefix):
         return None
-    for prefix in ("Meiva #", "M #"):
-        if title.startswith(prefix):
-            digits = title[len(prefix) :]
-            if not (digits.isascii() and digits.isdigit()):
-                return None
-            agent_id = int(digits)
-            return agent_id if str(agent_id) == digits else None
-    return None
+    digits = title[len(prefix) :]
+    if not (digits.isascii() and digits.isdigit()):
+        return None
+    agent_id = int(digits)
+    return agent_id if str(agent_id) == digits else None
 
 
 # meiva:note

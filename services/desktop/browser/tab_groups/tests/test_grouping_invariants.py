@@ -69,8 +69,7 @@ async def chrome_factory() -> AsyncIterator[Callable[[dict[str, Any]], Awaitable
 
 # meiva:note
 # The policy the shipped worker must keep, in source form: a browser-wide lookup
-# for `Meiva #<digits>` titles that also finds a short `M #<digits>` group opened
-# before the rename and renames its keeper in place, a keeper chosen
+# for `Meiva #<digits>` titles that renames its keeper in place, a keeper chosen
 # deterministically from Chrome's state rather than answer order, keeping the
 # keeper anchored in its window, the same convergence on Chrome start and
 # extension update, and no touch of a group this stack did not name.
@@ -79,7 +78,7 @@ def test_worker_converges_one_group_per_agent_across_the_browser() -> None:
     source = next(EXTENSION_DIR.glob("group-*.js")).read_text()
     assert "chrome.tabGroups.query({})" in source
     assert "meivaAgentTitle(group.title) === title" in source
-    assert "/^(?:M|Meiva) #(0|[1-9][0-9]*)$/" in source
+    assert "/^Meiva #(0|[1-9][0-9]*)$/" in source
     assert "return match ? `Meiva #${match[1]}` : null;" in source
     assert "chrome.tabGroups.update(keeper.id, { title })" in source
     assert "query({ title, windowId })" not in source

@@ -15,7 +15,6 @@ from base.agents.inbox.host_write import (
     NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
-    OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
 from base.agents.incarnation.host_capability_wire import HostCapabilityCall
@@ -24,7 +23,6 @@ from base.agents.incarnation.host_sdk import (
     HOST_SDK_READ_LIMIT,
     HOST_SDK_REQUEST,
     AgentDirectoryRow,
-    AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
     AllocateShellSession,
@@ -330,18 +328,6 @@ class HostSDKServer:
             if resolved is None:
                 return HostSDKRefusal(reason="unknown_alias")
             target = resolved
-        bridge = self._external_bridge
-        if (
-            bridge is not None
-            and bridge.deliver_to_external(
-                target,
-                OriginPrincipal(f"agent:{agent}"),
-                request.content,
-                OperationKey(request.operation_key),
-            )
-            is not None
-        ):
-            return SendAccepted()
         _ = self._delivery.enqueue(
             agent,
             target,
@@ -547,7 +533,7 @@ class HostSDKServer:
             return HostSDKRefusal(reason="unknown_alias")
         bridge = self._external_bridge
         if bridge is not None:
-            result = await self._bridge_agent_call(launch, request, bridge, target)
+            result = await self._bridge_agent_call(request, bridge, target)
             if result is not None:
                 return result
         if self._peer_calls is None:
@@ -563,7 +549,6 @@ class HostSDKServer:
 
     async def _bridge_agent_call(
         self,
-        launch: LaunchSession,
         request: HostAgentCall,
         bridge: HostExternalMcpBridge,
         target: UUID,
@@ -588,15 +573,7 @@ class HostSDKServer:
                     label=row.label,
                 ),
             )
-        operation_key = request.operation_key or f"interrupt:{bridge.allocate_uuid()}"
-        inbox_id = await asyncio.to_thread(
-            bridge.deliver_to_external,
-            target,
-            OriginPrincipal(f"agent:{launch.agent}"),
-            request.message,
-            OperationKey(operation_key),
-        )
-        return AgentInterruptResult(interrupted=False) if inbox_id is not None else None
+        return None
 
     async def _capability(
         self, launch: LaunchSession | ScheduleProcess, request: HostCapabilityCall

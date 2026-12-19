@@ -129,7 +129,7 @@ def _node(path: Path, name: str, source: PlacementLink, target: PlacementLink) -
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
     writes = HostLocalWrites(
-        HostLocalNode(path, path / "node.db", log, name, False, 2, Lock()),
+        HostLocalNode(path, path / "host.db", log, name, False, 2, Lock()),
         lambda caller, agent: caller.value == f"agent:{AGENT}" and agent == OTHER_AGENT,
         _Wake(),
     )
@@ -138,7 +138,7 @@ def _node(path: Path, name: str, source: PlacementLink, target: PlacementLink) -
         (path / str(placement.agent)).mkdir()
         change = writes.activate if placement.host_node == name else writes.observe
         change(placement.agent, (placement,))
-    record_hosts(path / "node.db", name, source, target)
+    record_hosts(path / "host.db", name, source, target)
     return writes
 
 
@@ -445,7 +445,7 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
         )
         # The interruption intent is the node's own: it lives in host.db, in no Agent's agent.db.
         node = mini.writes.node
-        assert _has_interrupt_intents(node.node_database)
+        assert _has_interrupt_intents(node.host_db)
         assert not _has_interrupt_intents(node.agent_state_dir / str(AGENT) / "agent.db")
 
 
@@ -572,9 +572,7 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
                     os.getppid(),
                     mini.writes,
                     mini.delivery,
-                    aliases=LegacyAgentAliases(
-                        "a" * 64, {_PARENT_ALIAS: AGENT}, {AGENT: _PARENT_ALIAS}
-                    ),
+                    aliases=LegacyAgentAliases({_PARENT_ALIAS: AGENT}, {AGENT: _PARENT_ALIAS}),
                 ),
                 euid=os.geteuid(),
             )
@@ -693,7 +691,7 @@ async def test_agent_call_names_its_home(
 
     snapshot = {"action": "snapshot"}
     assert (await post(operation=snapshot))[0] == 200
-    record_host(tmp_path / "air" / "node.db", OTHER_AGENT, "laptop-air", local_node="air")
+    record_host(tmp_path / "air" / "host.db", OTHER_AGENT, "laptop-air", local_node="air")
     assert await post(operation=snapshot) == (421, b'{"code":"not_home","host_node":"laptop-air"}')
 
 

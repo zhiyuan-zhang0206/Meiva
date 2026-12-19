@@ -8,7 +8,6 @@ from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.agents.messages.quote import HostChatQuote
-from base.agents.to_user.delivery.sqlite_store import StoredPublication, import_publications
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -54,11 +53,11 @@ def _writes(directory: Path) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    node = HostLocalNode(directory, directory / "node.db", log, "mini", False, 0, Lock())
+    node = HostLocalNode(directory, directory / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
 
 
@@ -209,8 +208,10 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
                 payload="pytest -q",
             ),
         )
-        _ = import_publications(
-            conn, [StoredPublication(42, "4.0", "prefix", _NOW, content="Imported assistant reply")]
+        _ = conn.execute(
+            "INSERT INTO agent_publications (id, source_key, mode, content, created_at) "
+            "VALUES (42, '4.0', 'prefix', 'Imported assistant reply', ?)",
+            (_NOW.isoformat(),),
         )
         _ = conn.execute(
             "CREATE TABLE IF NOT EXISTS legacy_offline_facts ("

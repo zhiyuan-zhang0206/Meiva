@@ -463,3 +463,34 @@ it("keeps a new operator message below the previous reply when the previous turn
   const published: LiveTurn = { ...first, inbox_id: 12, entry_kind: "display_to_user", input: "", input_created_at: first.reply_created_at };
   expect(shown([first, published, next]).at(-1)).toBe("Second question");
 });
+
+it("keeps mixed attached sources in page order and native replies in Working", () => {
+  const input: LiveTurn = {
+    inbox_id: 4, attached_id: "inbox:4", input: "Ordinary prompt", reply: null,
+    status: "completed", input_source: "operator",
+  };
+  const work: LiveTurn = {
+    inbox_id: 912, attached_id: "native:binding:opening", input: "", reply: null,
+    entry_kind: "display_to_user", status: "completed",
+    native_items: [
+      { item_id: "call", kind: "agent_code", payload: "Inspect fixture", show_timestamp: false, user_facing: false },
+      { item_id: "note", kind: "agent_chat", payload: "Private result", show_timestamp: false, user_facing: false },
+    ],
+  };
+  const publication: LiveTurn = {
+    inbox_id: 4, attached_id: "publication:4", input: "", reply: "Moved publication",
+    status: "completed", entry_kind: "display_to_user", linked_inbox_id: 4,
+  };
+  const pages = [
+    { entries: [publication, work], next_before_id: null, next_attached: "attached:..." },
+    { entries: [input], next_before_id: null },
+  ];
+  const ordered = liveEntries(pages);
+  expect(ordered).toEqual([input, work, publication]);
+  const items = currentTimelineItems(pages, ordered, "Unavailable", agent);
+  expect(items.map(({ payload }) => payload)).toEqual(
+    ["Ordinary prompt", "Inspect fixture", "Private result", "Moved publication"],
+  );
+  expect(items[2]).toMatchObject({ user_facing: false, runtimeQuoteEligible: false });
+  expect(items[3]).toMatchObject({ inbound_id: 4, user_facing: true, runtimeQuoteEligible: true });
+});

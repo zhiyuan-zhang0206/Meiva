@@ -17,13 +17,18 @@ from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.lm.harness import HarnessQuotaExhaustedError
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    client_owned_home,
+    require_managed,
+)
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     INBOX_PAGE_SIZE as _INBOX_PAGE_SIZE,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     claim_input,
+    foreground_claim,
     next_steering_input,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
@@ -78,6 +83,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
     HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnNotFoundError as HostTurnNotFoundError,
+)
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import latest_cli_turn
 from services.agent_runner.agent_host.invocation.settlement.commit import finish_turn
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
@@ -99,10 +107,6 @@ from services.agent_runner.agent_host.invocation.settlement.replay import (
     SettledReplayCache,
     replay_key,
 )
-
-
-class HostTurnNotFoundError(LookupError): ...
-
 
 type CompletionProof = Callable[[UUID, HostTurnResult | None, str], HostTurnResult | None]
 
@@ -318,11 +322,12 @@ class HostTurnExecutor:
         ):
             if not state.writable:
                 raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
+            require_managed(conn)
             record = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
             if record is None:
                 raise HostTurnNotFoundError("host turn has no matching claim")
             _require_claim_receipt(conn, agent, record)
-            foreground = _foreground_claim(conn, record)
+            foreground = foreground_claim(conn, record)
             already_requested = foreground.cancel_requested
             foreground = record_cancel_request(conn, foreground)
             if foreground.inbox_id == record.inbox_id:
@@ -345,6 +350,7 @@ class HostTurnExecutor:
             conn,
             _,
         ):
+            require_managed(conn)
             accepted = self.writes.stage_inbound(conn, request, target=request.agent)
             inbox_id = accepted.receipt.inbox_id
             if accepted.inserted:
@@ -443,6 +449,7 @@ class HostTurnExecutor:
         proven_outcome: HostTurnResult | Literal[HostTurnFailure.NOT_SUBMITTED],
     ) -> HostTurnRecord:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            require_managed(conn)
             if not state.writable:
                 raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
             current = latest_turn(conn) if has_turn_schema(conn) else None
@@ -648,7 +655,7 @@ class HostTurnExecutor:
             if not state.writable or admit(conn, agent) is None:
                 return None
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if not state.writable:
+            if not state.writable or client_owned_home(conn):
                 return None
             claim = admit(conn, agent)
             if claim is None:
@@ -670,6 +677,7 @@ class HostTurnExecutor:
     ) -> HostTurnRecord:
         terminal = outcome.record
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            require_managed(conn)
             _require_claim_receipt(conn, agent, running)
             committed = read_turn(conn, running.inbox_id)
             if (
@@ -714,6 +722,7 @@ class HostTurnExecutor:
         if self.admit_steering is not None and not self.admit_steering(agent):
             return None
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            require_managed(conn)
             current = read_turn(conn, foreground.inbox_id)
             if (
                 not state.writable
@@ -738,6 +747,7 @@ class HostTurnExecutor:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Steered input belongs to a frozen agent")
+            require_managed(conn)
             root = read_turn(conn, foreground.inbox_id)
             if root is None or root.status is not HostTurnStatus.RUNNING:
                 raise NotCurrentHostError("Steered input no longer has a running foreground")
@@ -786,13 +796,3 @@ class HostTurnExecutor:
             now=self.now(),
             handoff_id=handoff_id,
         )
-
-
-def _foreground_claim(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:
-    parent = steered_foreground(conn, record.inbox_id)
-    if parent is None or record.status is not HostTurnStatus.RUNNING:
-        return record
-    root = read_turn(conn, parent[0])
-    if root is None or not parent[1]:
-        raise HostTurnNotFoundError("Steered input has no active foreground claim")
-    return root

@@ -1,7 +1,7 @@
 // meiva:link services/desktop/browser/docs/tab-groups.md
 // meiva:link services/desktop/browser/docs/browser-session-restore.md
 function meivaAgentTitle(title) {
-  const match = /^(?:M|Meiva) #(0|[1-9][0-9]*)$/.exec(title);
+  const match = /^Meiva #(0|[1-9][0-9]*)$/.exec(title);
   return match ? `Meiva #${match[1]}` : null;
 }
 

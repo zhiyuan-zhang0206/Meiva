@@ -49,8 +49,8 @@ class SessionRecord:
     # The process generation the session last ran under. Every event carries the generation of the
     # process that produced it, and a respawn or a resume is one more, so a record that outlives the
     # process keeps the count monotonic across sessions: a frame from an earlier process can never be
-    # mistaken for one from the current process. Required: a record written before the field existed
-    # is completed by `backfill_record_fields` in converge, never read leniently.
+    # mistaken for one from the current process. Required: a record without it is refused,
+    # never read leniently.
     # meiva:link base/lm/harness/docs/delivery.md
     generation: int
     resumes: int = 0
@@ -231,34 +231,6 @@ def unreadable_records(root: Path) -> list[str]:
             except (ValueError, TypeError) as exc:
                 problems.append(str(exc))
     return problems
-
-
-# meiva:note
-# Complete the records written before `generation` existed: a missing `generation` becomes 0 (the
-# first process that runs under it is generation 1), written atomically in place. It is required on
-# read, so a home that was not converged refuses the record instead of resuming on a guess.
-# Idempotent; returns the files changed. A file that is not a record fails naming it.
-# meiva:link base/lm/harness/docs/harness.md
-def backfill_record_fields(root: Path) -> list[Path]:
-    if not root.is_dir():
-        return []
-    changed: list[Path] = []
-    for entry in sorted(root.iterdir()):
-        if re.fullmatch(r"\d+\.[a-z][a-z0-9_]*\.json", entry.name) is None:
-            continue
-        try:
-            raw = object_of(json.loads, entry.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"session record at {entry} is not valid JSON") from exc
-        if not is_object_dict(raw):
-            raise TypeError(f"session record at {entry} is not an object")
-        if "generation" in raw:
-            continue
-        completed: dict[str, object] = {"generation": 0, **raw}
-        record = record_from_payload(completed, source=str(entry))
-        FileSessionRegistry(root).save(record)
-        changed.append(entry)
-    return changed
 
 
 def _write_document(path: Path, document: dict[str, object]) -> None:

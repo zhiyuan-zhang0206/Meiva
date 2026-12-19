@@ -4,13 +4,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
+from typing import Literal
 from uuid import UUID
 
+from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
-    verify_legacy_aliases,
+    index_legacy_aliases,
 )
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import (
@@ -29,9 +31,13 @@ from base.cluster.authority.peer_contract.trust import (
 from base.cluster.authority.peer_contract.wire import decode_membership_document
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    read_client_binding,
+    record_free_home,
+)
 
-from .config import AgentConfig, LegacyAliasConfig, NodeConfig
+from .config import AgentConfig, NodeConfig
 from .history.resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
@@ -55,10 +61,12 @@ class _ConfiguredPlacement:
 
 
 @dataclass(frozen=True, slots=True)
-class ProvisionedNode:
+class ProvisionedHost:
     trust: ClusterTrust
     local_agents: frozenset[UUID]
     aliases: LegacyAgentAliases | None = None
+    attached_agents: frozenset[UUID] = frozenset()
+    record_free_agents: frozenset[UUID] = frozenset()
 
 
 def provision(
@@ -69,7 +77,7 @@ def provision(
     user_home: Path,
     euid: int | None = None,
     prepare_agent: Callable[[AgentConfig], None] | None = None,
-) -> ProvisionedNode:
+) -> ProvisionedHost:
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     placements = [
         _ConfiguredPlacement(entry.agent, entry.chain(), local=True, activate=entry.activate)
@@ -84,15 +92,17 @@ def provision(
             raise PeerContractError("placement head does not match its configured agent and role")
 
     trust = _install_membership(writes, documents)
-    aliases = _install_legacy_aliases(writes, trust, config.legacy_aliases)
+    aliases = None if config.legacy_aliases is None else index_legacy_aliases(config.legacy_aliases)
     active: set[UUID] = set()
+    attached: set[UUID] = set()
+    record_free: set[UUID] = set()
     entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
         _ = ensure_placement_directory(writes, placement.agent)
         if not placement.activate:
             _observe_if_changed(writes, trust, placement)
             continue
-        if _open_local_placement(
+        ownership = _open_local_placement(
             writes,
             trust,
             placement,
@@ -103,9 +113,16 @@ def provision(
             user_home=user_home,
             euid=euid,
             prepare_agent=prepare_agent,
-        ):
+        )
+        if ownership is not None:
             active.add(placement.agent)
-    return ProvisionedNode(trust, frozenset(active), aliases)
+        if ownership == "attached":
+            attached.add(placement.agent)
+        if ownership == "record_free":
+            record_free.add(placement.agent)
+    return ProvisionedHost(
+        trust, frozenset(active), aliases, frozenset(attached), frozenset(record_free)
+    )
 
 
 def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
@@ -126,55 +143,6 @@ def _has_tables(conn: Connection, *names: str) -> bool:
     )
 
 
-def _install_legacy_aliases(
-    writes: HostLocalWrites, trust: ClusterTrust, config: LegacyAliasConfig | None
-) -> LegacyAgentAliases | None:
-    aliases = (
-        None
-        if config is None
-        else verify_legacy_aliases(
-            trust, *config.document.evidence(), expected_cut=config.source_sha256
-        )
-    )
-    node = writes.node
-    if aliases is not None and node.node_database.is_file():
-        with (
-            node.commit_gate,
-            read_transaction(node.node_database, timeout_s=node.timeout_s) as probe,
-        ):
-            if _has_tables(probe, "legacy_agent_alias_head") and probe.execute(
-                "SELECT digest FROM legacy_agent_alias_head WHERE singleton = 1"
-            ).fetchone() == (aliases.digest,):
-                return aliases
-    with (
-        node.commit_gate,
-        write_transaction(
-            node.node_database, darwin=node.darwin, timeout_s=node.timeout_s
-        ) as connection,
-    ):
-        if aliases is None:
-            table = connection.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'legacy_agent_alias_head'"
-            )
-            if table.fetchone() is not None:
-                raise PeerContractError("configured legacy Agent alias cut is missing")
-            return None
-        _ = connection.execute(
-            "CREATE TABLE IF NOT EXISTS legacy_agent_alias_head ("
-            "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), digest TEXT NOT NULL) STRICT"
-        )
-        _ = connection.execute(
-            "INSERT INTO legacy_agent_alias_head (singleton, digest) VALUES (1, ?) "
-            "ON CONFLICT (singleton) DO NOTHING",
-            (aliases.digest,),
-        )
-        if connection.execute(
-            "SELECT digest FROM legacy_agent_alias_head WHERE singleton = 1"
-        ).fetchone() != (aliases.digest,):
-            raise PeerContractError("configured legacy Agent aliases differ from the committed cut")
-    return aliases
-
-
 def _open_local_placement(
     writes: HostLocalWrites,
     trust: ClusterTrust,
@@ -187,11 +155,11 @@ def _open_local_placement(
     user_home: Path,
     euid: int | None,
     prepare_agent: Callable[[AgentConfig], None] | None,
-) -> bool:
+) -> Literal["managed", "attached", "record_free"] | None:
     with _agent_snapshot(writes, placement.agent) as conn:
         current = _stored_authority(writes, placement.agent, conn)
         if not _allows_start(trust, placement, current):
-            return False
+            return None
         already_active = (
             conn is not None
             and _has_tables(conn, *_ACTIVE_TABLES)
@@ -199,6 +167,8 @@ def _open_local_placement(
         )
         try:
             _verify_local_alias(entry, placement.chain[0], aliases)
+            if ownership := _selected_client(conn, entry, already_active=already_active):
+                return ownership
             verify_startup_session(
                 conn,
                 entry,
@@ -214,11 +184,11 @@ def _open_local_placement(
                 entry.agent,
                 exc,
             )
-            return False
+            return None
         native_import = entry.native is not None and entry.migration_receipt_sha256 is not None
         if native_import and (current is None or not current.placement.digests):
             _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
-            return False
+            return None
     if prepare_agent is not None:
         try:
             prepare_agent(entry)
@@ -226,10 +196,27 @@ def _open_local_placement(
             _log.error(
                 "Agent %s stays inactive because its provider could not start: %s", entry.agent, exc
             )
-            return False
+            return None
     if placement.chain[-1].generation == 0 and not already_active:
         writes.activate(placement.agent, placement.chain)
-    return True
+    return "managed"
+
+
+def _selected_client(
+    conn: Connection | None,
+    entry: AgentConfig,
+    *,
+    already_active: bool,
+) -> Literal["attached", "record_free"] | None:
+    if entry.record_free:
+        if conn is None or not already_active or not record_free_home(conn):
+            raise ResumeEvidenceError("The record-free client requires a staged ordinary home")
+        return "record_free"
+    if conn is not None and (read_client_binding(conn) is not None or record_free_home(conn)):
+        if entry.harness is not Harness.ANTIGRAVITY or not already_active or record_free_home(conn):
+            raise ResumeEvidenceError("Attached session requires an active Antigravity home")
+        return "attached"
+    return None
 
 
 def _is_current(
@@ -367,10 +354,10 @@ def _install_membership(
     node = writes.node
     log = node.membership
     offered = verify_configured_membership(log, documents)
-    if node.node_database.is_file():
+    if node.host_db.is_file():
         with (
             node.commit_gate,
-            read_transaction(node.node_database, timeout_s=node.timeout_s) as probe,
+            read_transaction(node.host_db, timeout_s=node.timeout_s) as probe,
         ):
             if _has_tables(probe, "membership_log", "membership_head"):
                 held = log.read(probe)
@@ -381,9 +368,7 @@ def _install_membership(
                     return offered
     with (
         node.commit_gate,
-        write_transaction(
-            node.node_database, darwin=node.darwin, timeout_s=node.timeout_s
-        ) as connection,
+        write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s) as connection,
     ):
         log.create_schema(connection)
         version = require_membership_prefix(log.read(connection), documents)

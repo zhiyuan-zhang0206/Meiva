@@ -58,7 +58,7 @@ def _register_host_commands(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
     default_home: Path,
 ) -> None:
-    host_parser = subparsers.add_parser("host", help="Deploy or roll back agent-host.")
+    host_parser = subparsers.add_parser("host", help="Stage or activate agent-host.")
     host_sub = host_parser.add_subparsers(dest="subcommand", required=True)
 
     render = host_sub.add_parser("render-plist")
@@ -89,10 +89,6 @@ def _register_host_commands(
     _ = activate.add_argument("--health-timeout-s", type=float, default=30.0)
     _ = activate.add_argument("--force", action="store_true")
     _ = activate.add_argument("--detached", action="store_true")
-
-    rollback = host_sub.add_parser("rollback")
-    _add_host_flags(rollback, default_home)
-    _ = rollback.add_argument("--health-timeout-s", type=float, default=30.0)
 
     token_file = host_sub.add_parser(
         "token-file",
@@ -276,19 +272,12 @@ def _run_host_command(args: _CliArgs, user_home: Path, argv: Sequence[str]) -> i
 
 
 def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[str]) -> int:
-    rollback = args.subcommand == "rollback"
-    if rollback:
-        release = read_symlink_target(deployer.previous_link)
-        if release is None or not release.is_dir():
-            raise FileNotFoundError(f"Previous release is missing: {deployer.previous_link}")
-        release_id = release.name
-    else:
-        if args.release is None:
-            raise ValueError("--release is required")
-        release_id = args.release
+    if args.release is None:
+        raise ValueError("--release is required")
+    release_id = args.release
 
     detached_command = None
-    if not rollback and args.detached:
+    if args.detached:
         detached_command = [
             sys.executable,
             "-m",
@@ -298,15 +287,13 @@ def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[
     result = activate_prepared_release(
         deployer,
         release_id,
-        drain_timeout_s=120.0 if rollback else args.drain_timeout_s,
+        drain_timeout_s=args.drain_timeout_s,
         health_timeout_s=args.health_timeout_s,
-        force=False if rollback else args.force,
+        force=args.force,
         detached_command=detached_command,
         port=args.port,
     )
-    if result is None and rollback:
-        result = deployer.rollback(health_timeout_s=args.health_timeout_s)
-    elif result is None:
+    if result is None:
         result = deployer.activate(
             release_id,
             drain_timeout_s=args.drain_timeout_s,
@@ -315,7 +302,7 @@ def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[
             detached=args.detached,
         )
     _emit_deploy_result(result)
-    return int(result.status in {"failed", "rolled_back"})
+    return int(result.status == "failed")
 
 
 def _run_status_command(host_home: Path) -> int:
@@ -355,11 +342,11 @@ def _parse_targets_arg(raw: str | None) -> tuple[str, ...] | None:
 
 
 def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
-    """Run the rollout in its own session and relay its log until it ends.
+    """Run the update in its own session and relay its log until it ends.
 
-    The controller's own host restarts mid-rollout; an operator shell living under that host is
-    killed with it, while a process in its own session keeps going, commits or rolls back the
-    fleet and leaves its whole output in the log.
+    The controller's own host restarts mid-update; an operator shell living under that host is
+    killed with it, while a process in its own session keeps going and leaves its whole output
+    in the log.
     """
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"fleet-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.log"
@@ -372,7 +359,7 @@ def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
             stderr=subprocess.STDOUT,
         )
     _ = sys.stderr.write(
-        f"fleet rollout runs in its own session (pid {child.pid}); log: {log_path}\n"
+        f"fleet update runs in its own session (pid {child.pid}); log: {log_path}\n"
     )
     with log_path.open("rb") as relay:
         while True:
@@ -394,7 +381,7 @@ def _run_fleet_command(args: _CliArgs, *, owner_uid: int, argv: Sequence[str]) -
             None if cfg.controller_home is None else Path(cfg.controller_home)
         )
         if home is None:
-            raise ValueError("a fleet rollout needs --controller-home or controller_home")
+            raise ValueError("a fleet update needs --controller-home or controller_home")
         return _detach_fleet(argv, home / "state" / "deploy-runs")
     result = deploy_fleet(
         cfg,
@@ -432,7 +419,7 @@ def main(argv: Sequence[str]) -> int:
     default_home = user_home / ".meiva" / "host"
     default_repo = Path(__file__).resolve().parents[3]
     parser = argparse.ArgumentParser(
-        description="Unified host layout, self-update, rollback, and LaunchAgent tooling."
+        description="Unified host layout, self-update, and LaunchAgent tooling."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     _register_host_commands(subparsers, default_home)

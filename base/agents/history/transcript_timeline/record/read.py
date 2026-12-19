@@ -87,6 +87,7 @@ def read_window(
     anchor: int | None = None,
     floor: int = 0,
     native_session: bool = False,
+    live_boundary: bool = False,
 ) -> Window:
     if limit < 1:
         raise ValueError("A record window needs room for at least one item")
@@ -96,7 +97,7 @@ def read_window(
     with budget:
         rows, start, read, size = _prepare_window(file, before, anchor)
         # An inclusive anchor at the last complete row is still live with partial bytes after it.
-        at_tail = before is None and (
+        at_tail = (before is None or (live_boundary and before == file.complete_end())) and (
             anchor is None or (bool(rows) and rows[-1].end == file.complete_record_end())
         )
 

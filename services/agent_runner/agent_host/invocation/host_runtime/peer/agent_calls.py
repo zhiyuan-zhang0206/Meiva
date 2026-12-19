@@ -162,9 +162,9 @@ class AgentPeerCalls:
         if source is None:
             node = self.writes.node
             transaction = (
-                write_transaction(node.node_database, darwin=node.darwin, timeout_s=node.timeout_s)
+                write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
                 if write
-                else read_transaction(node.node_database, timeout_s=node.timeout_s)
+                else read_transaction(node.host_db, timeout_s=node.timeout_s)
             )
             with node.commit_gate, transaction as conn:
                 authorize_source(conn)

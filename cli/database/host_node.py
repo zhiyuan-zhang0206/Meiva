@@ -19,29 +19,18 @@ from pydantic import TypeAdapter, ValidationError
 from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import MachineFields
 
-__all__ = ["HostNodeFields", "HostNodeSource", "host_config_in", "host_home"]
+__all__ = ["HostNodeFields", "HostNodeSource", "host_home"]
 
 _JSON_OBJECT = TypeAdapter(dict[str, object])
 
 
 # meiva:note
-# The Agent Host home: `MEIVA_NODE_HOME` when set, else `~/.meiva/host`, else the legacy
-# `~/.meiva-node` while only that exists.
+# The Agent Host home: `MEIVA_NODE_HOME` when set, else `~/.meiva/host`.
 def host_home(environ: Mapping[str, str], *, user_home: Path) -> Path:
     configured = environ.get("MEIVA_NODE_HOME")
     if configured:
         return Path(configured).expanduser()
-    if (user_home / ".meiva/host").is_dir() or not (user_home / ".meiva-node").is_dir():
-        return user_home / ".meiva/host"
-    return user_home / ".meiva-node"
-
-
-# meiva:note
-# `host.json` of a host home, or the legacy `node.json` while only that exists.
-def host_config_in(home: Path) -> Path:
-    canonical = home / "host.json"
-    legacy = home / "node.json"
-    return canonical if canonical.exists() or not legacy.exists() else legacy
+    return user_home / ".meiva/host"
 
 
 # meiva:note
@@ -52,7 +41,6 @@ class HostNodeFields:
     machine_name: str
     machine_serve_gateway: bool | None = False
     machine_serve_agent_runner: bool | None = True
-    machine_serve_observability_station: bool | None = False
     machine_host: str = ""
     machine_description: str = ""
 
@@ -71,7 +59,7 @@ class HostNodeSource:
         return self._fields
 
     def _node(self) -> str:
-        path = host_config_in(host_home(self._environ, user_home=self._user_home))
+        path = host_home(self._environ, user_home=self._user_home) / "host.json"
         try:
             raw = _JSON_OBJECT.validate_json(path.read_bytes())
         except OSError as exc:

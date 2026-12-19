@@ -144,7 +144,6 @@ class MachineFacts:
             return roles_from_flags(
                 serve_gateway=False,
                 serve_agent_runner=False,
-                serve_observability_station=False,
             )
         return self._roles
 
@@ -192,23 +191,20 @@ def roles_from_flags(
     *,
     serve_gateway: bool,
     serve_agent_runner: bool,
-    serve_observability_station: bool,
 ) -> MachineRoles:
     caps = {
         cap
         for cap, on in (
             ("gateway", serve_gateway),
             ("agent-runner", serve_agent_runner),
-            ("observability-station", serve_observability_station),
         )
         if on
     }
     if not caps:
         raise MachineRoleMissing(
-            "this host serves neither gateway, agent-runner, nor observability-station — set "
-            "MEIVA_MACHINE_SERVE_GATEWAY and/or MEIVA_MACHINE_SERVE_AGENT_RUNNER and/or "
-            "MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION (or run `meiva init --serve-gateway` / "
-            "`--serve-agent-runner` / `--serve-observability-station` on a new home; a single "
+            "this host serves neither gateway nor agent-runner — set "
+            "MEIVA_MACHINE_SERVE_GATEWAY and/or MEIVA_MACHINE_SERVE_AGENT_RUNNER (or run "
+            "`meiva init --serve-gateway` / `--serve-agent-runner` on a new home; a single "
             "box serves both gateway and agent-runner)."
         )
     return frozenset(caps)

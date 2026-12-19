@@ -80,7 +80,6 @@ def test_no_agent_machine_owner_stays_lazy_and_independent() -> None:
     config.set_field("machine_name", "")
     config.set_field("machine_serve_gateway", False)
     config.set_field("machine_serve_agent_runner", False)
-    config.set_field("machine_serve_observability_station", False)
     machine = ConfiguredMachineIdentity(config)
     context = MeivaContext(machine=machine)
     process_context.bind_context(context)

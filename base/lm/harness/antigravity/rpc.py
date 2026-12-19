@@ -32,8 +32,10 @@ from base.lm.harness.antigravity.subagents import parse_child
 from base.lm.harness.antigravity.trajectory import (
     AgyInterfaceError,
     DescendantSnapshot,
+    RunStatus,
     Trajectory,
     direct_child_descendants,
+    live_step_status,
     parse_trajectory,
     trajectory_summaries,
 )
@@ -384,8 +386,11 @@ async def antigravity_rpc_async(
     server: AntigravityServer,
     timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
     client: httpx.AsyncClient | None = None,
+    max_bytes: int | None = None,
 ) -> dict[str, object]:
-    raw = await _post_rpc_bytes(method, payload, server=server, timeout=timeout, client=client)
+    raw = await _post_rpc_bytes(
+        method, payload, server=server, timeout=timeout, client=client, max_bytes=max_bytes
+    )
     return await asyncio.to_thread(_rpc_object, method, raw)
 
 
@@ -458,11 +463,66 @@ async def read_trajectory_summaries(
     *,
     timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
     client: httpx.AsyncClient | None = None,
+    max_bytes: int | None = None,
 ) -> dict[str, object]:
     raw = await _post_rpc_bytes(
-        "GetAllCascadeTrajectories", {}, server=server, timeout=timeout, client=client
+        "GetAllCascadeTrajectories",
+        {},
+        server=server,
+        timeout=timeout,
+        client=client,
+        max_bytes=max_bytes,
     )
     return await asyncio.to_thread(_parse_summaries_bytes, raw)
+
+
+async def read_cascade_running(
+    server: AntigravityServer,
+    cascade: str,
+    *,
+    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
+) -> bool:
+    summaries = await read_trajectory_summaries(
+        server, timeout=timeout, client=client, max_bytes=4 * 1024 * 1024
+    )
+    summary = summaries.get(cascade)
+    if not is_object_dict(summary):
+        raise AgyInterfaceError("The selected Cascade is absent from trajectory summaries")
+    raw_status = summary.get("status")
+    if RunStatus.summary_is_active(raw_status):
+        return True
+    _ = RunStatus.from_wire(raw_status, source="GetAllCascadeTrajectories")
+    unfinished = summary.get("notFullyIdle", False)
+    if not isinstance(unfinished, bool):
+        raise AgyInterfaceError("Cascade summary has invalid notFullyIdle")
+    if not unfinished:
+        return False
+    # A top-level idle Cascade can have live steps. Fully-idle also includes
+    # other provider work, so inspect only step statuses in this ambiguous case.
+    raw = await _post_rpc_bytes(
+        "GetCascadeTrajectorySteps",
+        {
+            "cascadeId": cascade,
+            "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_PROD_UI",
+            "disableRehydration": True,
+        },
+        server=server,
+        timeout=timeout,
+        client=client,
+        max_bytes=32 * 1024 * 1024,
+    )
+    payload = await asyncio.to_thread(_rpc_object, "GetCascadeTrajectorySteps", raw)
+    steps = payload.get("steps", [])
+    count = summary.get("stepCount", 0)
+    if (
+        not is_object_list(steps)
+        or type(count) is not int
+        or len(steps) < count
+        or not all(is_object_dict(step) for step in steps)
+    ):
+        raise AgyInterfaceError("Cascade returned incomplete step statuses")
+    return any(is_object_dict(step) and live_step_status(step.get("status")) for step in steps)
 
 
 async def read_descendant_snapshot(
@@ -528,6 +588,29 @@ _log = logging.getLogger(__name__)
 # How often the bridge looks again for the language_server while the Antigravity app is not
 # running. A closed desktop app is a normal state: the bridge waits for it instead of exiting.
 DISCOVERY_RETRY_SECONDS: Final[float] = 30.0
+
+
+async def wait_for_antigravity_server(
+    discover: Callable[[], Awaitable[AntigravityServer]],
+    *,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> AntigravityServer:
+    waiting = False
+    while True:
+        try:
+            server = await discover()
+        except RuntimeError as error:
+            if not waiting:
+                _log.info(
+                    "%s; waiting for the Antigravity app (retrying every %.0fs)",
+                    error,
+                    DISCOVERY_RETRY_SECONDS,
+                )
+                waiting = True
+            await sleep(DISCOVERY_RETRY_SECONDS)
+            continue
+        _log.info("Connected to the Antigravity language_server at %s", server.address)
+        return server
 
 
 def _resolve_subagent_label(
@@ -633,7 +716,9 @@ class HttpAgyConversationPort(AgyConversationPort):
             return self.server
         async with self._discovery:
             if self._cached_server is None:
-                self._cached_server = await self._wait_for_server()
+                self._cached_server = await wait_for_antigravity_server(
+                    self._discover, sleep=self.sleep
+                )
             return self._cached_server
 
     async def _discover(self) -> AntigravityServer:
@@ -642,25 +727,6 @@ class HttpAgyConversationPort(AgyConversationPort):
         return await asyncio.to_thread(
             discover_antigravity_server, timeout=self.timeout_s, home_dir=self.home_dir
         )
-
-    # Discovery raises RuntimeError only when no language_server answers: the app is closed.
-    async def _wait_for_server(self) -> AntigravityServer:
-        waiting = False
-        while True:
-            try:
-                server = await self._discover()
-            except RuntimeError as exc:
-                if not waiting:
-                    _log.info(
-                        "%s; waiting for the Antigravity app (retrying every %.0fs)",
-                        exc,
-                        DISCOVERY_RETRY_SECONDS,
-                    )
-                    waiting = True
-                await self.sleep(DISCOVERY_RETRY_SECONDS)
-                continue
-            _log.info("Connected to the Antigravity language_server at %s", server.address)
-            return server
 
     async def _call[T](
         self,

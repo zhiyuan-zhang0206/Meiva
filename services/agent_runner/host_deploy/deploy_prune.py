@@ -1,8 +1,7 @@
-"""Post-activation cleanup of superseded releases, shared pools, and backups.
+"""Post-activation cleanup of superseded releases and shared pools.
 
 Pruning removes old release worktrees and pooled dependency trees and can take minutes, so it runs
-only after the ``active`` status is durable and, for a fleet deployment, the controller orders it.
-A failure here never changes the activation outcome.
+only after the ``active`` status is durable. A failure here never changes the activation outcome.
 """
 
 from __future__ import annotations
@@ -13,17 +12,15 @@ from pathlib import Path
 
 from .contracts import HostLayout
 from .deploy_timings import StageRecorder, merge_into_status
-from .fs_ops import default_run_subprocess, prune_backups, prune_releases
+from .fs_ops import default_run_subprocess, prune_releases
 from .git_store import remove_release_worktree
 from .shared_pools import prune_shared_pools
 
 _log = logging.getLogger(__name__)
 
 
-def prune_superseded(
-    release_id: str, keep_releases: int, layout: HostLayout
-) -> dict[str, list[str]]:
-    """Remove releases (worktree and ref), unused pool entries and old backups."""
+def prune_superseded(keep_releases: int, layout: HostLayout) -> dict[str, list[str]]:
+    """Remove releases (worktree and ref), and unused pool entries."""
     plan = prune_releases(
         layout.releases_dir,
         current_link=layout.current_link,
@@ -41,13 +38,10 @@ def prune_superseded(
     return {
         "releases": list(plan.removed),
         "shared_pools": list(prune_shared_pools(layout.host_home, survivors)),
-        "backups": list(
-            prune_backups(layout.backups_dir, keep=keep_releases, protected_names={release_id})
-        ),
     }
 
 
-PruneFn = Callable[[str, int, HostLayout], dict[str, list[str]]]
+PruneFn = Callable[[int, HostLayout], dict[str, list[str]]]
 
 
 def run_post_active_prune(
@@ -58,13 +52,13 @@ def run_post_active_prune(
     recorder: StageRecorder,
     status_path: Path,
     prune: PruneFn = prune_superseded,
-) -> bool:
+) -> None:
     """Prune, then record ``prune_s`` and what was removed in the status document and events."""
     summary: dict[str, list[str]] = {}
     status = "ok"
     try:
         with recorder.stage("prune") as meta:
-            summary = prune(release_id, keep_releases, layout)
+            summary = prune(keep_releases, layout)
             meta.update({f"{k}_removed": len(v) for k, v in summary.items()})
     except Exception:
         status = "failed"
@@ -82,4 +76,3 @@ def run_post_active_prune(
         )
     except OSError:
         _log.warning("Could not record prune result for %s", release_id, exc_info=True)
-    return status == "ok"

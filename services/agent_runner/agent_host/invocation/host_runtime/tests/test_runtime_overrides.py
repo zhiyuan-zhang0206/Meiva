@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import os
 import stat
@@ -21,7 +22,11 @@ from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import OTHER_AGENT, signed_link
+from base.cluster.authority.peer_contract.tests.signing import (
+    OTHER_AGENT,
+    signed_link,
+    signed_membership,
+)
 from base.cluster.authority.peer_contract.trust import OPERATOR
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import read_transaction
@@ -344,11 +349,11 @@ async def _seed_reconcile_agy_routes(
         def wake(self, agent: UUID) -> None:
             wakes.append(agent)
 
-    node = HostLocalNode(home, home / "node.db", log, "mini", False, 0, Lock())
+    node = HostLocalNode(home, home / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _RecordingWake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
 
     fixture = Path(__file__).parents[2] / "provider/tests/host_agy_cli.py"
     executable = home / "agy"
@@ -705,3 +710,78 @@ async def _assert_single_switch(client: httpx.AsyncClient, agent: str) -> None:
         )
         == 1
     )
+
+
+async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = raw.local_token_file.write_text(_TOKEN)
+    raw.local_token_file.chmod(0o600)
+    launched = request.home / "agy-launched"
+    executable = request.home / "agy-fixture"
+    _ = executable.write_text(
+        '#!/bin/sh\nif [ "$1" = "-p" ] && [ "$2" = "/usage" ]; then exit 0; fi\n'
+        f": > '{launched}'\n",
+        encoding="utf-8",
+    )
+    executable.chmod(0o700)
+    config = raw.model_copy(
+        update={
+            "agents": [entry.model_copy(update={"harness": Harness.ANTIGRAVITY})],
+            "port": unused_tcp_port,
+            "antigravity": executable,
+        }
+    )
+    _ = request.config.write_text(config.model_dump_json())
+    writes = birth_writer(request, config)
+    writes.append_membership(signed_membership())
+    (writes.node.agent_state_dir / str(entry.agent)).mkdir()
+    writes.activate(entry.agent, entry.chain())
+    schema = Path(__file__).resolve().parents[6] / "db" / "schema.sql"
+    with writes.local_turn_transaction(entry.agent, write=True) as (conn, _):
+        for ddl in schema.read_text(encoding="utf-8").split(";"):
+            if ddl.strip():
+                _ = conn.execute(ddl)
+        _ = conn.execute(
+            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
+            (
+                "a" * 32,
+                hashlib.sha256(b"test-pairing").digest(),
+                "cascade",
+                "/fixture/transcript_full.jsonl",
+            ),
+        )
+    _ = writes.accept(
+        InboundRequest(
+            entry.agent,
+            OriginPrincipal(f"agent:{OTHER_AGENT}"),
+            OperationKey("pending"),
+            "message",
+            "the attached client owns this",
+        )
+    )
+    agent = str(entry.agent)
+    for _ in range(2):
+        async with _host(request.home, request.config, config.port) as client:
+            client.headers["Authorization"] = f"Bearer {_TOKEN}"
+            roster = await client.post("/host-local/roster", json={})
+            assert roster.status_code == 200, roster.text
+            assert roster.json()["agents"][0]["harness"] == "antigravity"
+            configure = await client.post(_RUNTIME, json={"agent": agent, "override": None})
+            assert configure.status_code == 409, configure.text
+            cancelled = await client.post(
+                "/host-local/cancel", json={"agent": agent, "inbox_id": "1"}
+            )
+            assert cancelled.status_code == 409, cancelled.text
+            for route in ("reconcile", "settle"):
+                response = await client.post(
+                    f"/host-local/{route}", json={"agent": agent, "inbox_id": 1, "dry_run": False}
+                )
+                assert response.status_code == 409, response.text
+    assert not launched.exists()
+    with writes.local_turn_transaction(entry.agent, write=False) as (conn, _):
+        assert (
+            conn.execute("SELECT 1 FROM sqlite_schema WHERE name='host_turns'").fetchone() is None
+        )

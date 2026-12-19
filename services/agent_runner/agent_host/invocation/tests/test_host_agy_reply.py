@@ -65,11 +65,11 @@ def _activate(home: Path) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    node = HostLocalNode(home, home / "node.db", log, "mini", False, 2, Lock())
+    node = HostLocalNode(home, home / "host.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _, target: target == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes
 
 

@@ -22,7 +22,7 @@ from base.host.boundary.options import options
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.net.auth import bearer_header
 from base.paths.home import home_from_env
-from cli.database.host_node import host_config_in, host_home
+from cli.database.host_node import host_home
 
 from .node_questions import (
     AnswerOptions,
@@ -159,13 +159,7 @@ def discover_node_token(env: Mapping[str, str], *, user_home: Path) -> Path | No
     if configured:
         home = user_home / configured[2:] if configured.startswith("~/") else Path(configured)
         return _usable_token(home / "node-gateway.token")
-    for candidate in (
-        home_from_env(env, user_home=user_home) / "host/node-gateway.token",
-        user_home / ".meiva-node/node-gateway.token",
-    ):
-        if (standard := _usable_token(candidate)) is not None:
-            return standard
-    return None
+    return _usable_token(home_from_env(env, user_home=user_home) / "host/node-gateway.token")
 
 
 def _usable_token(path: Path) -> Path | None:
@@ -242,10 +236,6 @@ def _send(client: httpx.Client, opts: _SendOptions) -> None:
     response = client.post(
         f"{_AGENTS}/{agent}/inbox", json={"operation_key": key, "content": opts.content}
     )
-    if response.status_code == 409:
-        error = _NODE_ERROR.validate_json(response.content)
-        if error.get("code") == "legacy_operation_fenced":
-            raise ValueError("legacy operation requires reconciliation; keep its original key")
     _ = response.raise_for_status()
     receipt = _RECEIPT.validate_json(response.content, strict=True)
     if receipt["operation_key"] != key:
@@ -257,18 +247,7 @@ def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Pat
     if "--host-config" in {arg.partition("=")[0] for arg in argv[2:]}:
         return argv
     path = host_home(env, user_home=user_home)
-    return [*argv, "--host-config", str(host_config_in(path))]
-
-
-def readable_host_config(path: Path) -> Path:
-    path = path.expanduser()
-    if path.name != "host.json" or path.exists():
-        return path
-    found = host_config_in(path.parent)
-    legacy_home = Path("~/.meiva-node").expanduser()
-    if not found.exists() and path.parent == Path("~/.meiva/host").expanduser():
-        return host_config_in(legacy_home)
-    return found
+    return [*argv, "--host-config", str(path / "host.json")]
 
 
 class _HostConfig(BaseModel):
@@ -296,7 +275,7 @@ def _post_host_local(
     payload: dict[str, object],
 ) -> int:
     try:
-        config_path = readable_host_config(host_config)
+        config_path = host_config.expanduser()
         host = _HostConfig.model_validate_json(config_path.read_bytes())
         token_file = host.local_token_file or default_local_token_file(config_path.parent)
         config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=token_file)

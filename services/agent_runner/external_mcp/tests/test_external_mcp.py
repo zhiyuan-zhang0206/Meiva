@@ -119,11 +119,9 @@ async def _assert_tools_catalog_and_removed_tools(
         "memory_search",
         "memory_read",
         "set_steps",
-        "report_work_steps",
-        "report_runtime_state",
     }
     assert expected_tools == set(by_name)
-    assert len(by_name) == 24
+    assert len(by_name) == 22
     assert "human user" in str(by_name["display_to_user"]["description"]).lower()
     assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
     for removed_tool in ("subscribe_events", "unsubscribe_events", "list_subscriptions"):
@@ -142,8 +140,6 @@ def _assert_caller_name_schema(tools: dict[str, dict[str, object]]) -> None:
         "close_question",
         "list_open_questions",
         "set_steps",
-        "report_work_steps",
-        "report_runtime_state",
         "send_message",
         "spawn_agent",
     }
@@ -176,6 +172,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             str(t["name"]): t for t in ROWS.validate_python(tools_resp.json()["result"]["tools"])
         }
         assert "post_reply" not in by_name
+        assert "report_runtime_state" not in by_name
         await _assert_tools_catalog_and_removed_tools(client, session_hdrs, by_name)
         _assert_caller_name_schema(by_name)
 
@@ -317,36 +314,6 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
         )
         assert OBJ.validate_python(acked["structuredContent"])["acked"] == 1
 
-        reported = await call_tool(
-            client,
-            6,
-            "report_work_steps",
-            {
-                "caller": "u-1",
-                "inbox_id": 1,
-                "steps": [
-                    {
-                        "item_id": "s1",
-                        "kind": "agent_reasoning",
-                        "payload": "Checking logs",
-                        "started_at": "2026-12-15T12:00:00Z",
-                    },
-                    {
-                        "item_id": "s2",
-                        "kind": "agent_code",
-                        "summary": "read_file(a.py)",
-                        "activity_pending": True,
-                    },
-                ],
-            },
-            session_hdrs,
-        )
-        assert reported["isError"] is False
-        rep_data = OBJ.validate_python(reported["structuredContent"])
-        assert rep_data["upserted"] == 2
-        assert rep_data["turn_key"] == "inbox:1"
-        assert rep_data["agent_uuid"] == claimed_uuid
-
         by_header = await call_tool(
             client,
             66,
@@ -356,19 +323,6 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
         )
         assert by_header["isError"] is False
         assert OBJ.validate_python(by_header["structuredContent"])["agent_uuid"] == claimed_uuid
-
-        bad_step = await call_tool(
-            client,
-            7,
-            "report_work_steps",
-            {
-                "caller": "u-1",
-                "turn_key": "t1",
-                "steps": [{"item_id": "s1", "kind": "invalid_kind", "payload": "x"}],
-            },
-            session_hdrs,
-        )
-        assert bad_step["isError"] is True
 
 
 async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:

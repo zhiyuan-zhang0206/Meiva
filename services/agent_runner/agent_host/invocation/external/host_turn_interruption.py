@@ -19,7 +19,7 @@ from base.agents.runtime_events.host_provider_writer import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of, object_sequence
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, require_managed
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnNotFoundError
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -60,6 +60,7 @@ def _validate_interruption(
     interruption: AgyTurnInterruption,
     verify_isolation: Callable[[AgyTurnInterruption], str],
 ) -> tuple[HostTurnRecord, bool]:
+    require_managed(conn)
     if not writable:
         raise ValueError("Antigravity interruption requires the writable Host")
     current = _require_interruption_target(conn, interruption)
@@ -241,6 +242,7 @@ def prepare_agy_interruption(
 ) -> tuple[AgyTurnInterruption, str]:
     """Build a verified interruption request from the agent's local turn journal."""
     with writes.local_turn_transaction(agent, write=False) as (conn, _state):
+        require_managed(conn)
         turn = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
         if turn is None:
             raise HostTurnNotFoundError("turn has not been claimed")

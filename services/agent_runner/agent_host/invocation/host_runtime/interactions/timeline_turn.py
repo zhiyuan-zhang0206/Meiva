@@ -16,6 +16,7 @@ from pydantic import BaseModel, ValidationError
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, PageAssembly
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
+from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.messages.quote import host_chat_quote
 from base.agents.upload_delivery.host_attachments import inbound_attachments
 from base.api_contracts.agent_contract import Harness
@@ -265,7 +266,7 @@ async def render_timeline_entry(
     )
     details.update(_timeline_times(item, replayed_input if user_chat else None))
     details.update(_work_timing_fields(item))
-    details.update(_input_metadata_fields(item, user_chat=user_chat))
+    details.update(input_metadata_fields(fact, user_chat=user_chat))
     origin = input_origin(fact.receipt.principal)
     details.update(await _input_sender_fields(origin, sender_lookup, fact.payload_json))
     return {
@@ -292,8 +293,7 @@ def _work_timing_fields(item: HostTimelineEntry) -> dict[str, str]:
     return details
 
 
-def _input_metadata_fields(item: HostTimelineEntry, *, user_chat: bool) -> dict[str, object]:
-    fact = item.fact
+def input_metadata_fields(fact: HostInboundFact, *, user_chat: bool) -> dict[str, object]:
     details: dict[str, object] = {}
     quote = host_chat_quote(fact.payload_json)
     if quote is not None:
@@ -582,6 +582,8 @@ async def reconcile_operator_turn(
     prove: Callable[[UUID, str, str | None, str], HostTurnResult] | None,
     interrupt: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None,
 ) -> JSONAnswer:
+    if await asyncio.to_thread(turns.writes.client_binding, agent) is not None:
+        return operator_json(409, {"error": "the current session is owned by the attached client"})
     if harness is Harness.ANTIGRAVITY:
         return await _reconcile_agy(turns, agent, operator, query, interrupt)
     if prove is None or harness not in (Harness.CODEX, Harness.CLAUDE_CODE):

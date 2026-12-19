@@ -4,14 +4,13 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAliasEntry
 from base.cluster.authority.peer_contract.placement import LinkKind
-from base.cluster.authority.peer_contract.tests.signing import AGENT, CLUSTER, KEYS, signed_link
+from base.cluster.authority.peer_contract.tests.signing import AGENT, signed_link
 from base.cluster.authority.peer_contract.trust import OPERATOR
 from services.agent_runner.agent_host.invocation.host_runtime.birth import BirthRequest
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
-    LegacyAliasConfig,
     NodeConfig,
     RouteConfig,
     SignedDocument,
@@ -27,7 +26,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.registry_
 
 from .birth_fixture import birth_fixture
 
-ALIAS_CUT = "1" * 64
 _OBJECT = TypeAdapter(dict[str, object])
 
 
@@ -42,20 +40,14 @@ def bulk_agent(index: int) -> UUID:
     return UUID(f"0191a000-0000-7000-8000-{index:012x}")
 
 
-def signed_aliases(entries: tuple[tuple[int, UUID], ...]) -> LegacyAliasConfig:
-    payload = legacy_alias_payload(CLUSTER, ALIAS_CUT, entries)
-    return LegacyAliasConfig(
-        source_sha256=ALIAS_CUT,
-        document=SignedDocument(
-            payload=payload.decode(), signature=KEYS[OPERATOR].sign(payload).hex()
-        ),
-    )
+def alias_entries(entries: tuple[tuple[int, UUID], ...]) -> list[LegacyAliasEntry]:
+    return [LegacyAliasEntry(alias=alias, agent=agent) for alias, agent in entries]
 
 
 def legacy_home(
     tmp_path: Path, *, agents: int, routes: int, active: int = 0
 ) -> tuple[BirthRequest, NodeConfig]:
-    """A home whose full legacy `host.json` carries a bulk roster, routes and signed aliases."""
+    """A home whose full legacy `host.json` carries a bulk roster, routes and alias entries."""
     request, original = birth_fixture(tmp_path)
     base = read_config(request.config, home=request.home)
     workspaces = request.home / "bulk-workspaces"
@@ -84,7 +76,7 @@ def legacy_home(
             **base.model_dump(exclude_unset=True),
             "agents": configured,
             "routes": remote,
-            "legacy_aliases": signed_aliases(aliases),
+            "legacy_aliases": alias_entries(aliases),
         }
     )
     _ = request.config.write_text(legacy.model_dump_json(exclude_unset=True), encoding="utf-8")

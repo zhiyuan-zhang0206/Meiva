@@ -85,7 +85,7 @@ def _node(home: Path, name: str) -> HostLocalWrites:
         CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
     )
     writes = HostLocalWrites(
-        HostLocalNode(home, home / "node.db", log, name, False, 2, Lock()),
+        HostLocalNode(home, home / "host.db", log, name, False, 2, Lock()),
         lambda _principal, _agent: True,
         _NoWake(),
     )
@@ -147,7 +147,7 @@ class _Cluster:
         )
         (self.home / str(agent)).mkdir()
         self.host.activate(agent, (origin,))
-        record_local(self.host.node.node_database, self.host.node.local_node, agent)
+        record_local(self.host.node.host_db, self.host.node.local_node, agent)
         self.harnesses[agent] = Harness.CLAUDE_CODE
         with self.host.local_turn_transaction(agent, write=True) as (conn, _):
             _ = write_agent_steps(conn, [StepItemIn(title="Spawned", status="done")], now=_NOW)
@@ -259,7 +259,7 @@ async def test_host_refuses_non_members_and_answers_only_for_its_own_agents(
         status, body, _ = await relay.receive(call("air", _SPAWNED))
         assert status == 200 and _JSON.validate_json(body)["status"] == 200
         node = relay.writes.node
-        record_host(node.node_database, _SPAWNED, "laptop-air", local_node=node.local_node)
+        record_host(node.host_db, _SPAWNED, "laptop-air", local_node=node.local_node)
         status, body, _ = await relay.receive(call("air", _SPAWNED))
         assert (status, _JSON.validate_json(body)) == (
             200,

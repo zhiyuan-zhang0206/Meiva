@@ -24,12 +24,6 @@ EXPECTED_HOST_TABLES = frozenset(
         "schedule_runs",
         "operator_attention_spans",
         "operator_settings",
-        "external_agent_questions",
-        "external_question_operations",
-        "external_agent_work_steps",
-        "external_agent_steps",
-        "external_chat_view",
-        "external_chat_view_ops",
     }
 )
 

@@ -34,8 +34,7 @@ binary's bundle identifier: an `--add` for a path whose identifier already has
 a rule *anywhere* in the list is accepted, reported "update success", and
 persists nothing (daemon log: "Configuration ... is unchanged", the config is
 not saved). uv's ad-hoc linker-signed interpreters all share the identifier
-`-`, and adb shares `adb` with the legacy Android-SDK path, so exactly the
-version-stamped families this manifest manages can silently refuse every
+`-`, so exactly the version-stamped families this manifest manages can silently refuse every
 pre-add. Runtime verdicts are per-path, so the new version still triggers the
 "Allow incoming connections?" prompt on its first bind. Repair therefore
 re-reads `--listapps` after mutating and reports a rule as allowed only when
@@ -46,7 +45,7 @@ Other macOS releases may reject an unprivileged mutation outright. That
 platform difference degrades through two bounded fallbacks: retry the same
 command with `sudo -n`, then report the exact manual `sudo` command when that
 also fails. `sudo -n` never opens a password prompt, so an unattended
-`meiva start` cannot hang. An older host can optionally retain the narrow
+`meiva start` cannot hang. A host can optionally hold the narrow
 `MEIVA_FIREWALL` sudoers grant; without it, converge reports but does not crash.
 Queries (`--getglobalstate` and `--listapps`) remain unprivileged on every
 supported path.
@@ -378,18 +377,6 @@ FIREWALL_MANIFEST: tuple[ManifestEntry, ...] = (
     # ManifestEntry.machine filter above.)
 )
 
-# Path families the manifest used to manage, kept so stale-rule pruning can
-# retire rules left behind when the path moved (the Android SDK adb moved to
-# Homebrew) or was removed. Never resolved for adding — there is nothing to
-# allow at a path that does not exist.
-FIREWALL_LEGACY_FAMILY: tuple[str, ...] = (
-    "~/Library/Android/sdk/platform-tools/adb",
-    "~/.meiva/lgtm/native/grafana-home/bin/grafana",
-    "/opt/homebrew/Cellar/grafana/*/bin/grafana",
-    "~/.meiva/lgtm/native/bin/loki",
-    "~/.meiva/otel-collector/otelcol-contrib",
-)
-
 
 def _machine_name(configured: str | None, *, host: Host) -> str:
     """This host's stable machine identifier; never raises.
@@ -548,18 +535,16 @@ def stale_manifest_rules(
     *,
     user_home: Path,
     manifest: tuple[ManifestEntry, ...] = FIREWALL_MANIFEST,
-    legacy_family: tuple[str, ...] = FIREWALL_LEGACY_FAMILY,
 ) -> tuple[Path, ...]:
     """ALF rules this manifest family manages whose path no longer exists.
 
     A version bump orphans the old rule: the rule still names the old path while
     the binary now runs from a new one (which the manifest re-adds). The orphan
     is harmless — nothing runs from it — but it accumulates with every upgrade.
-    Only rules matching the manifest's own glob families (or the legacy family)
-    are considered, so Apple's entries and unrelated apps are never touched.
+    Only rules matching the manifest's own glob families are considered, so Apple's entries and
+    unrelated apps are never touched.
     """
     family = [str(_under_home(pattern, user_home)) for entry in manifest for pattern in entry.paths]
-    family.extend(str(_under_home(pattern, user_home)) for pattern in legacy_family)
     stale = (
         Path(path)
         for path in rules
@@ -693,7 +678,6 @@ def prune_stale_rules(
     host: Host,
     user_home: Path,
     manifest: tuple[ManifestEntry, ...] = FIREWALL_MANIFEST,
-    legacy_family: tuple[str, ...] = FIREWALL_LEGACY_FAMILY,
 ) -> FirewallRepair:
     """Remove stale manifest-family rules (see ``stale_manifest_rules``).
 
@@ -706,9 +690,7 @@ def prune_stale_rules(
     version's rule persist in the same pass.
     """
     removed: list[Path] = []
-    for path in stale_manifest_rules(
-        rules, user_home=user_home, manifest=manifest, legacy_family=legacy_family
-    ):
+    for path in stale_manifest_rules(rules, user_home=user_home, manifest=manifest):
         if _sudo_mutate(_PRUNE_VERB, str(path), host=host):
             removed.append(path)
     return FirewallRepair(removed=tuple(removed))

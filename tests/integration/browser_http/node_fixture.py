@@ -14,17 +14,14 @@ from typing import BinaryIO
 from uuid import UUID
 
 import httpx
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
 from base.agents.to_user.delivery.read_state import import_seen_position
 from base.agents.to_user.delivery.sqlite_store import (
-    StoredPublication,
     ensure_publication_schema,
-    import_publications,
     latest_publication_id,
 )
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
-from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -45,7 +42,6 @@ from base.host.env.port_lease import lease_ports
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 GATEWAY_TOKEN = "fixture-gateway-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
-_ALIAS_CUT = "1" * 64
 
 
 def lease_fixture_ports(count: int) -> list[int]:
@@ -101,9 +97,9 @@ def configure_node(
     config = home / "host-config.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     if legacy_aliases:
-        sdk_scope["legacy_aliases"] = signed_aliases(((42, AGENT), (43, OTHER_AGENT)))
+        sdk_scope["legacy_aliases"] = legacy_alias_entries(((42, AGENT), (43, OTHER_AGENT)))
     if blocked_history_receipt is not None:
-        sdk_scope["legacy_aliases"] = signed_aliases(((blocked_history_alias, AGENT),))
+        sdk_scope["legacy_aliases"] = legacy_alias_entries(((blocked_history_alias, AGENT),))
     _ = config.write_text(
         json.dumps(
             {
@@ -156,15 +152,11 @@ def write_cluster_token(home: Path) -> Path:
     return path
 
 
-def signed_aliases(entries: tuple[tuple[int, UUID], ...]) -> dict[str, object]:
-    payload = legacy_alias_payload(CLUSTER, _ALIAS_CUT, entries)
-    return {
-        "source_sha256": _ALIAS_CUT,
-        "document": {
-            "payload": payload.decode(),
-            "signature": KEYS["operator"].sign(payload).hex(),
-        },
-    }
+def legacy_alias_entries(entries: tuple[tuple[int, UUID], ...]) -> list[JsonValue]:
+    result: list[JsonValue] = []
+    for alias, agent in entries:
+        result.append({"alias": alias, "agent": str(agent)})
+    return result
 
 
 def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[dict[str, object]]]:
@@ -294,15 +286,21 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
     authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
     scope = sha256(b"fixture frozen import").hexdigest()
     created = datetime(2026, 9, 1, tzinfo=UTC)
-    publications = [
-        StoredPublication(12000, "inline", "naive", created, content="A published answer"),
-        StoredPublication(9007199254740993, "ref", "prefix", created, runtime_source_key=b"A" * 32),
+    # (id, source_key, mode, content, runtime_source_key)
+    publications: list[tuple[int, str, str, str | None, bytes | None]] = [
+        (12000, "inline", "naive", "A published answer", None),
+        (9007199254740993, "ref", "prefix", None, b"A" * 32),
     ]
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
         authority.create_schema(conn)
         authority.observe(conn, trust=verify_document(signed_membership()), chain=[origin])
         ensure_publication_schema(conn)
-        _ = import_publications(conn, publications)
+        _ = conn.executemany(
+            "INSERT INTO agent_publications "
+            "(id, source_key, mode, content, runtime_source_key, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(*publication, created.isoformat()) for publication in publications],
+        )
         import_seen_position(conn, seen_id=12000, latest_delivery_id=latest_publication_id)
         _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT) STRICT")
         _ = conn.execute("INSERT INTO legacy_offline_scope VALUES (?)", (scope,))
@@ -311,16 +309,15 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
                 source_table TEXT, source_key TEXT, source_sha256 TEXT, source_json TEXT
             ) STRICT
             """)
-        for publication in publications:
-            ref = publication.runtime_source_key
+        for publication_id, source_key, mode, content, ref in publications:
             source = json.dumps(
                 {
-                    "id": publication.id,
+                    "id": publication_id,
                     "agent_id": 28,
                     "created_at": created.isoformat(),
-                    "source_key": publication.source_key,
-                    "mode": publication.mode,
-                    "content": publication.content,
+                    "source_key": source_key,
+                    "mode": mode,
+                    "content": content,
                     "runtime_source_key": None if ref is None else f"\\x{ref.hex()}",
                 }
             )
@@ -329,7 +326,7 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
             )
             _ = conn.execute(
                 "INSERT INTO legacy_offline_facts VALUES ('agent_publications', ?, ?, ?)",
-                (json.dumps([publication.id]), source_digest, source),
+                (json.dumps([publication_id]), source_digest, source),
             )
     receipt = directory / "migration-receipt.json"
     _ = receipt.write_text(

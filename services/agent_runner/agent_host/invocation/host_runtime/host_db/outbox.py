@@ -10,8 +10,6 @@ from typing import Final, Literal, TypeGuard
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 
-from .external_sync_apply import AppliedExternalInbox, apply_external_sync_event
-
 SyncKind = Literal[
     "agent_summary",
     "usage_hourly",
@@ -19,13 +17,6 @@ SyncKind = Literal[
     "subscription_balance",
     "attention_span",
     "operator_setting",
-    "external_agent",
-    "external_inbox",
-    "external_reply",
-    "external_chat_view",
-    "external_subscription",
-    "external_work_step",
-    "external_steps",
 ]
 
 MAX_OUTBOX_BATCH_LIMIT: Final[int] = 1000
@@ -613,7 +604,6 @@ def apply_peer_sync_batch(
     events: Sequence[OutboxEvent],
     latest_seq: int,
     observed_at: str,
-    applied_inbox: list[AppliedExternalInbox] | None = None,
 ) -> int:
     applied = 0
     max_seq = max(0, latest_seq)
@@ -654,15 +644,6 @@ def apply_peer_sync_batch(
             )
         elif event.kind == "operator_setting":
             _apply_operator_setting(conn, payload=payload, updated_at=event.updated_at)
-        elif apply_external_sync_event(
-            conn,
-            kind=event.kind,
-            peer_host=peer_host,
-            payload=payload,
-            updated_at=event.updated_at,
-            applied_inbox=applied_inbox,
-        ):
-            pass
         else:
             continue
         applied += 1

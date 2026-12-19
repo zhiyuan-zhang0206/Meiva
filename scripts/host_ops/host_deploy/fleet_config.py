@@ -71,11 +71,16 @@ class HostRolloutResult:
     # Controller-side and target-side stage records for this host, plus flat ``<stage>_s`` totals.
     stages: tuple[dict[str, object], ...] = ()
     timings: dict[str, float] = field(default_factory=dict)
-    # "ok" (committed), "rolled back" or "failed"; and the controller-measured seconds of each
-    # phase this host went through: prepare, activate, commit or rollback.
+    # "ok" (active on the target), "failed" or "unconfirmed"; and the controller-measured seconds of
+    # each phase this host went through: prepare, activate.
     outcome: str = ""
     phase_s: dict[str, float] = field(default_factory=dict)
-    recovery_commands: tuple[str, ...] = ()
+    # Where the host's release pointers stand after the update, and the service that failed.
+    current_target: str | None = None
+    previous_target: str | None = None
+    failed_service: str | None = None
+    # Whether a failed activation left the host quiesced without reloading it.
+    quiesced: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,8 +96,6 @@ class FleetRolloutResult:
     # fleet_wall_s (true elapsed wall clock, never a sum of concurrent host durations), full_bytes,
     # delta_bytes.
     controller_timings: dict[str, float] = field(default_factory=dict)
-    fleet_split: bool = False
-    rolled_back_after_split: bool = False
 
 
 def default_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:

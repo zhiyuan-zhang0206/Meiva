@@ -3,7 +3,6 @@
 # names no node; the host resolves it, so a client (the CLI, a script) never reads a roster to
 # find it:
 #
-# - an External MCP Agent answers from the bridge;
 # - an Agent another node hosts is relayed to its host by `forward` (the operator relay, which
 #   finds the host in the peer directory and refreshes it once on `not_home`);
 # - a local Agent (its registry `host_node` is this node) is served here, authorized the way the
@@ -21,7 +20,6 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 
 from ...peer.operator_relay import NOT_HOSTED_HERE, ApplyOperator, placement_scope
 from ...peer.operator_wire import OperatorAction
-from ..external_http import ExternalHttpBridge, handle_external_http_action
 from ..operator_contracts import OperatorAgentTarget, operator_json
 
 type JSONAnswer = tuple[int, bytes, str]
@@ -33,7 +31,6 @@ class CurrentPlacement:
     writes: HostLocalWrites
     apply: ApplyOperator
     require_agent: Callable[[UUID], UUID]
-    external_bridge: ExternalHttpBridge | None
     forward: Forward | None
 
     def route(
@@ -43,9 +40,6 @@ class CurrentPlacement:
             request = model.model_validate_json(body)
             agent = parse_agent_uuid(request.agent)
             raw = request.model_dump_json(exclude_unset=True).encode()
-            external = await handle_external_http_action(self.external_bridge, action, agent, raw)
-            if external is not None:
-                return external
             if self.forward is not None:
                 relayed = await self.forward(action, agent, raw)
                 if relayed is not None:

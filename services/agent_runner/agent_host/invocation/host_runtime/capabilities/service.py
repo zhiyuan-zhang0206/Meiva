@@ -29,10 +29,6 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
 )
 
 from ..config import ManagedBirthFacts
-from ..host_db import (
-    ExternalAgentRecord,
-    ExternalAgentStore,
-)
 from .decisions import ScheduleSpec, schedule_target
 from .memory import SemanticMemory, search_memory, semantic_search
 from .reads import ancestor_path, memory_fetch_count
@@ -44,7 +40,7 @@ from .schedule_rows import new_message_schedule, schedule_wire
 # number of a cluster agent. The `/mcp` bridge owns that routing.
 @dataclass(frozen=True, slots=True)
 class CapabilityRouting:
-    resolve_target: Callable[[int | str], ExternalAgentRecord | UUID | None]
+    resolve_target: Callable[[int | str], UUID | None]
     alias_for: Callable[[UUID], int | None]
 
 
@@ -67,7 +63,6 @@ class HostCapabilityService:
         clock: Callable[[], datetime],
         now_iso: Callable[[], str],
         local_node: str,
-        agents: ExternalAgentStore,
         engine: HostScheduleEngine,
         default_timezone: str | None,
         routing: CapabilityRouting,
@@ -79,7 +74,6 @@ class HostCapabilityService:
         self._clock = clock
         self._now_iso = now_iso
         self._local_node = local_node
-        self._agents = agents
         self._engine = engine
         self._default_timezone = default_timezone
         self._routing = routing
@@ -172,18 +166,6 @@ class HostCapabilityService:
                     raise ValueError(
                         f"schedule action must be enable, disable, cancel or run_now: {action!r}"
                     )
-
-        return await asyncio.to_thread(run)
-
-    async def set_label(self, agent_uuid: str, label: str) -> ExternalAgentRecord:
-        def run() -> ExternalAgentRecord:
-            with self._open_db() as conn:
-                ext = self._agents.get_by_uuid(conn, agent_uuid)
-                if ext is None:
-                    raise LookupError(f"Unknown external agent UUID: {agent_uuid}")
-                return self._agents.update_label(
-                    conn, agent_uuid=ext.uuid, label=label, now=self._now_iso()
-                )
 
         return await asyncio.to_thread(run)
 

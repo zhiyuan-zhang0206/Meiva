@@ -55,7 +55,6 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
         )
     )
     assert parsed.keep_releases == 2
-    assert parsed.backup_host_db is True
     assert parsed.min_free_mb == 2048
     assert parsed.controller_nodes == ("air",)
 
@@ -312,7 +311,7 @@ def test_token_file_migrate_copies_privately_and_repoints_the_config(tmp_path: P
     assert target.read_bytes() == _TOKEN_BYTES
     assert target.stat().st_mode & 0o777 == 0o600
     assert config.stat().st_mode & 0o777 == 0o600
-    # The old file stays for a rollback to a release that still reads it.
+    # The old file stays until `finalize` removes it after the health check.
     assert legacy.read_bytes() == _TOKEN_BYTES
     assert json.loads(config.read_text(encoding="utf-8")) == {
         "node": "mini",

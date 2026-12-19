@@ -6,6 +6,7 @@ import type { LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from 
 // A turn the agent's CLI ran by itself shares the inbox id of the row it follows; its publication
 // names it. Entries are keyed and ordered by these, the CLI turn right after its row.
 function liveEntryKey(entry: LiveTurn): string {
+  if (entry.attached_id) return entry.attached_id;
   return entry.entry_kind === "cli_turn" ? `pub:${entry.publication_id_decimal ?? ""}` : String(entry.inbox_id);
 }
 
@@ -17,9 +18,10 @@ function compareLiveEntries(left: LiveTurn, right: LiveTurn): number {
 
 /** The entries of the loaded pages, oldest first, each once; the newest page's copy wins. */
 export function liveEntries(pages: readonly LiveTimelinePage[]): LiveTurn[] {
-  return Array.from(new Map(pages.toReversed().flatMap((page) =>
+  const entries = Array.from(new Map(pages.toReversed().flatMap((page) =>
     page.entries.toReversed().map((entry) => [liveEntryKey(entry), entry] as const)
-  )).values()).sort(compareLiveEntries);
+  )).values());
+  return entries.some((entry) => entry.attached_id) ? entries : entries.sort(compareLiveEntries);
 }
 
 function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
@@ -109,6 +111,7 @@ function workTimeMs(item: LiveWorkItem): number | null {
 
 // A turn the agent's CLI ran by itself has no inbox row of its own: its publication names it.
 function liveOrigin(agent: AgentUuid, entry: LiveTurn): string {
+  if (entry.attached_id && !entry.attached_id.startsWith("inbox:")) return `host-attached:${agent}:${entry.attached_id}`;
   return entry.entry_kind === "cli_turn"
     ? `host-live:${agent}:0:pub:${entry.publication_id_decimal ?? ""}`
     : `host-live:${agent}:0:${entry.inbox_id}`;
@@ -180,7 +183,7 @@ function makeReplyItem(
       created_at: replyTime,
       show_timestamp: replyTime !== null,
       source: null,
-      inbound_id: null,
+      inbound_id: replyEntry.linked_inbox_id ?? null,
       user_facing: true,
       // The host admits a quote by the reply's inbox row; a CLI turn has none.
       runtimeQuoteEligible: replyEntry.entry_kind !== "cli_turn",
@@ -250,6 +253,13 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
     startedAt: entry.started_at ?? null,
     endedAt: entry.ended_at ?? null,
   };
+  if (entry.native_items) {
+    return entry.native_items.map((item) => ({
+      ...item, item_id: `${origin}:${item.item_id}`,
+      source: item.source ?? null, created_at: item.created_at ?? null,
+      inbound_id: null, runtimeQuoteEligible: false, hostWorkTurn,
+    }));
+  }
   const displayOnly = entry.entry_kind === "display_to_user" || entry.entry_kind === "cli_turn" ||
     (entry.input === "" && entry.reply !== null && entry.input_source !== "operator");
   const input = displayOnly ? null : makeInputItem(entry, agent, hostWorkTurn);
@@ -408,7 +418,7 @@ function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
   const roots = new Map<number, number>();
   let active: { id: number; running: boolean; endedMs: number | null } | undefined;
   for (const entry of entries) {
-    if (entry.entry_kind === "cli_turn") continue;
+    if (entry.attached_id || entry.entry_kind === "cli_turn") continue;
     let rootId = entry.foreground_inbox_id ?? undefined;
     if (rootId === undefined) {
       const prev = active;
@@ -447,7 +457,7 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
   const roots = resolveCohortRoots(visible);
   const cohorts = new Map<string, LiveTurn[]>();
   for (const entry of visible) {
-    const key = entry.entry_kind === "cli_turn"
+    const key = entry.attached_id || entry.entry_kind === "cli_turn"
       ? liveEntryKey(entry)
       : `${roots.get(entry.inbox_id) ?? entry.inbox_id}`;
     const group = cohorts.get(key);

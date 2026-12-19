@@ -131,7 +131,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent, entry.chain())
-        record_local(writes.node.node_database, writes.node.local_node, entry.agent)
+        record_local(writes.node.host_db, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 
@@ -147,7 +147,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         asyncio.Event(),
     )
     work: dict[UUID, tuple[BackgroundItem, ...]] = {}
-    aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
+    aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
     activity = OperatorActivity(
         writes, roster, aliases, lambda agent: work.get(agent, ()), {}, identities
     )
@@ -246,7 +246,7 @@ async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: 
     writes = birth_writer(request, state.config)
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
-    aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
+    aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
     activity = OperatorActivity(writes, roster, aliases, lambda _agent: (), {}, {})
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -711,7 +711,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent, entry.chain())
-        record_local(writes.node.node_database, writes.node.local_node, entry.agent)
+        record_local(writes.node.host_db, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 
@@ -756,7 +756,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
             ),
         ),
     }
-    aliases = LegacyAgentAliases("a" * 64, {42: parent.agent}, {parent.agent: 42})
+    aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
     activity = OperatorActivity(
         writes,
         roster,

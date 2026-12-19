@@ -172,24 +172,25 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         throw error;
       }
     },
-    async timeline(agent: AgentUuid, before: number | null, signal: AbortSignal, expected?: LiveChatAgent, prior?: "latest") {
+    async timeline(agent: AgentUuid, before: number | string | null, signal: AbortSignal, expected?: LiveChatAgent, prior?: "latest") {
       const session = authorize();
       const row = session.liveAgents.get(agent);
       if (!row) throw new ApiError(404, "Unknown live Chat agent.");
       if (expected && !sameGrant(row, expected)) throw new ApiError(409, "The live Chat scope changed.");
-      if (before !== null && (!Number.isSafeInteger(before) || before <= 0)) {
+      if (typeof before === "number" && (!Number.isSafeInteger(before) || before <= 0)) {
         throw new ApiError(422, "Invalid live Chat cursor.");
       }
       const query = new URLSearchParams({ order: "desc", limit: "32" });
-      if (before !== null) query.set("before_id", String(before));
-      if (prior !== undefined) query.set("before_prior_id", prior);
+      if (typeof before === "number") query.set("before_id", String(before));
+      if (typeof before === "string") query.set("before_prior_id", before);
+      else if (prior !== undefined) query.set("before_prior_id", prior);
       const payload = await request(resource(row, "timeline", query), signal);
       const signedIn = authorize();
       const current = signedIn.liveAgents.get(agent);
       if (signedIn !== session || !current || !sameGrant(current, row)) {
         throw new ApiError(409, "The live Chat scope changed.");
       }
-      return readLiveTimeline(payload, before, reportSkippedRow);
+      return readLiveTimeline(payload, typeof before === "number" ? before : null, reportSkippedRow);
     },
     async earlierTimeline(row: LiveChatAgent, before: string, signal: AbortSignal) {
       const session = authorize();

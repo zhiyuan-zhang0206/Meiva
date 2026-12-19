@@ -7,11 +7,12 @@ The tool list passes through verbatim from the daemon (single source of truth).
 `agent_id` is stamped on every request from this process's identity, so the
 audit stream carries the acting agent.
 
-Wired in meiva_builtins/mcps/computer_use/.mcp.json as the compatibility command for older daemons
-(the MCP daemon's primary path dials the service directly — see
-meiva/mcps/_computer.py). Takes no arguments (the socket path is derived from its
-launch environment, matching the daemon). The MCP daemon spawns it with cwd pinned to the
-repo root (`meiva/mcps/config.py:server_cwd`), so the relative interpreter path
+Wired in meiva_builtins/mcps/computer_use/.mcp.json as the declared command, and launched by the
+host turn provider as its stdio bridge
+(`services/agent_runner/agent_host/invocation/provider/desktop_mcps.py`); the MCP daemon's own
+path dials the service directly (see meiva/mcps/_computer.py). Takes no arguments (the socket path
+is derived from its launch environment, matching the daemon). The MCP daemon spawns it with cwd
+pinned to the repo root (`meiva/mcps/config.py:server_cwd`), so the relative interpreter path
 resolves there:
 
     .venv/bin/python -m services.desktop.computer.mcp_wrapper

@@ -12,7 +12,6 @@ from pathlib import Path
 
 import httpx
 
-from base.db.sqlite.write import backup_to, read_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
@@ -56,17 +55,6 @@ def write_text_atomic(path: Path, text: str, *, mode: int = 0o644) -> None:
     write_bytes_atomic(path, text.encode("utf-8"), mode=mode)
 
 
-def copy_file_atomic(src: Path, dst: Path, *, mode: int | None = None) -> None:
-    resolved_mode = (src.stat().st_mode & 0o777) if mode is None else mode
-    write_bytes_atomic(dst, src.read_bytes(), mode=resolved_mode)
-
-
-def sqlite_backup(source: Path, destination: Path, *, darwin: bool = False) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with read_transaction(source, timeout_s=5.0) as src_conn:
-        backup_to(src_conn, destination, darwin=darwin, timeout_s=5.0)
-
-
 # Keys a later status write keeps from the earlier document unless it supplies its own: the
 # timing record and prepare-time cache flags must survive each leg's terminal status overwrite.
 CARRIED_STATUS_KEYS: tuple[str, ...] = (
@@ -91,7 +79,6 @@ def write_deploy_status(
         "status": result.status,
         "current_target": result.current_target,
         "previous_target": result.previous_target,
-        "backup_dir": result.backup_dir,
         "message": result.message,
         "updated_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
     }

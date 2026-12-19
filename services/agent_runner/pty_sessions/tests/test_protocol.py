@@ -73,8 +73,7 @@ def test_a_bad_request_is_answered_and_the_service_keeps_serving(
 
 
 # meiva:note
-# The exact text, not a substring: `PtySessionBackend.fence_agent_shells` recognizes a daemon that
-# predates a method by this rendered reply, so changing its wording breaks that compatibility.
+# The exact text, not a substring: the reply names the rendered method.
 def test_an_unknown_method_is_refused_with_the_rendered_method_name() -> None:
     response = _raw(b'{"id": 1, "method": "teleport"}\n')
     assert (response["code"], response["error"]) == (

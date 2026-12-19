@@ -9,8 +9,7 @@
 # `MachineFacts` satisfy. SDK consumers use the machine in their `MeivaContext`.
 #
 # Machine names are stable deployment labels, never inferred from hostnames.
-# Capabilities are independently declared gateway, agent-runner and
-# observability-station flags; a host runs their union. Missing name/role and
+# Capabilities are independently declared gateway and agent-runner flags; a host runs their union. Missing name/role and
 # invalid capability tokens retain their explicit errors. The gateway URL helper is
 # independent of identity.
 # meiva:link base/cluster/machine/docs/machine.md

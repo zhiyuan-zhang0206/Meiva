@@ -1,27 +1,47 @@
 import asyncio
 import os
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import AttachedRunStatus
+from base.cluster.authority.peer_contract.tests.signing import signed_membership
+from base.paths import repo_root
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
 
-from .birth_fixture import fixture_registry
+from .birth_fixture import birth_writer, fixture_registry
 from .registry_fixture import keep_only_the_bootstrap, legacy_home
 
 _TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
 _HOST = "services.agent_runner.agent_host.invocation.host_runtime"
 _ROSTER = TypeAdapter(dict[str, list[dict[str, JsonValue]]])
+_MCP = TypeAdapter(dict[str, object])
 
 
 @asynccontextmanager
-async def _host(home: Path, config: Path, port: int, log: str) -> AsyncGenerator[httpx.AsyncClient]:
+async def _host(
+    home: Path, config: Path, port: int, log: str, *, browser: int | None = None
+) -> AsyncGenerator[httpx.AsyncClient]:
+    origin = f"http://127.0.0.1:{port if browser is None else browser}"
+    browser_args = (
+        ()
+        if browser is None
+        else (
+            "--browser-port",
+            str(browser),
+            "--browser-origin",
+            origin,
+        )
+    )
     with (home / log).open("wb") as output:
         process = await asyncio.create_subprocess_exec(
             sys.executable,
@@ -31,16 +51,22 @@ async def _host(home: Path, config: Path, port: int, log: str) -> AsyncGenerator
             str(home),
             "--config",
             str(config),
+            *browser_args,
             stdout=output,
             stderr=asyncio.subprocess.STDOUT,
-            env={"HOME": str(home), "PATH": os.defpath},
+            env={
+                "HOME": str(home),
+                "PATH": os.defpath,
+                "MEIVA_HOME": str(home),
+                "MEIVA_CONFIG_FETCH": "skip",
+            },
         )
         try:
             async with httpx.AsyncClient(
-                base_url=f"http://127.0.0.1:{port}",
+                base_url=origin,
                 timeout=30,
                 trust_env=False,
-                headers={"Authorization": f"Bearer {_TOKEN}"},
+                headers={"Authorization": f"Bearer {_TOKEN}", "X-Meiva-Browser-Origin": origin},
             ) as client:
                 for _ in range(2400):
                     assert process.returncode is None
@@ -143,3 +169,109 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
         assert set(await _roster(client)) == {str(healthy.agent)}
         log = (home / "logs" / "host.jsonl").read_text()
         assert f"Agent {broken.agent} stays inactive" in log and diagnostic in log
+
+
+_CASCADE = "app-cascade"
+_BINDING = "a" * 32
+_PAIRING = "fixture-only-pairing"
+
+
+async def _report_run_status(
+    client: httpx.AsyncClient, agent: UUID, status: AttachedRunStatus
+) -> None:
+    reply = await client.post(
+        "/mcp",
+        headers={"X-Meiva-Client-Pairing": _PAIRING},
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "report_runtime_state",
+                "arguments": {
+                    "caller": str(agent),
+                    "binding_id": _BINDING,
+                    "cascade_id": _CASCADE,
+                    "status": status,
+                },
+            },
+        },
+    )
+    assert reply.status_code == 200, reply.text
+    result = _MCP.validate_python(_MCP.validate_json(reply.content)["result"])
+    assert result["isError"] is False, reply.text
+
+
+async def _wait_run_status(
+    client: httpx.AsyncClient, agent: UUID, status: AttachedRunStatus
+) -> None:
+    async with asyncio.timeout(10):
+        while True:
+            reply = await client.get(
+                f"/api/agents/{agent}/timeline",
+                params={"order": "desc", "before_prior_id": "latest"},
+            )
+            assert reply.status_code == 200, reply.text
+            if LiveTimelinePage.model_validate_json(reply.content).attached_run_status == status:
+                return
+            await asyncio.sleep(0.05)
+
+
+async def _next_event(lines: AsyncIterator[str], event: str) -> None:
+    async with asyncio.timeout(10):
+        async for line in lines:
+            if line == f"event: {event}":
+                return
+    pytest.fail(f"Live Chat watch closed before {event}")
+
+
+async def test_started_host_projects_bridge_run_status_and_wakes_chat(
+    tmp_path: Path,
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    request, legacy = legacy_home(tmp_path.resolve(), agents=0, routes=0)
+    home = request.home
+    (original,) = legacy.agents
+    attached = original.model_copy(update={"harness": Harness.ANTIGRAVITY})
+    host_port, browser_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = legacy.model_copy(
+        update={"agents": [attached], "port": host_port, "antigravity": Path("/usr/bin/false")}
+    )
+    _ = request.config.write_text(config.model_dump_json(exclude_unset=True))
+    _ = config.local_token_file.write_text(_TOKEN)
+    config.local_token_file.chmod(0o600)
+
+    writes = birth_writer(request, config)
+    writes.append_membership(signed_membership())
+    (writes.node.agent_state_dir / str(attached.agent)).mkdir()
+    writes.activate(attached.agent, attached.chain())
+    record = home / _CASCADE / ".system_generated" / "logs" / "transcript_full.jsonl"
+    record.parent.mkdir(parents=True)
+    record.touch()
+    ddl = (
+        (repo_root() / "db" / "schema.sql")
+        .read_text()
+        .split("-- Host-level webhook subscriptions")[0]
+    )
+    with writes.local_turn_transaction(attached.agent, write=True) as (conn, _):
+        for statement in ddl.split(";"):
+            if statement.strip():
+                _ = conn.execute(statement)
+        _ = conn.execute(
+            "INSERT INTO host_client_binding VALUES (1,?,?,?,?)",
+            (_BINDING, sha256(_PAIRING.encode()).digest(), _CASCADE, str(record)),
+        )
+
+    async with _host(home, request.config, host_port, "host.log", browser=browser_port) as client:
+        await _wait_run_status(client, attached.agent, "unavailable")
+        await _report_run_status(client, attached.agent, "idle")
+        await _wait_run_status(client, attached.agent, "idle")
+        async with client.stream("GET", f"/api/agents/{attached.agent}/stream") as watch:
+            _ = watch.raise_for_status()
+            lines = watch.aiter_lines()
+            await _next_event(lines, "reset")
+            for status in ("running", "idle", "unavailable"):
+                await _report_run_status(client, attached.agent, status)
+                await _next_event(lines, "timeline_head")
+                await _wait_run_status(client, attached.agent, status)
+    assert not record.read_bytes()
