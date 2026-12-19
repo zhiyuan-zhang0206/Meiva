@@ -1,6 +1,6 @@
 # meiva:note
 # A product process that installs the graceful-shutdown handler and runs an event loop until it
-# is told to stop: meiva-root's `down` must reach the handler and the loop's cleanup must run.
+# is told to stop: the stop signal must reach the handler and the loop's cleanup must run.
 # Also provides subprocess entry points for `hard_exit` sink-flush ordering and error reporting.
 # Usage:
 #   child_graceful_stop.py <started-file> <marker-file>

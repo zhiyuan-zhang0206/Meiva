@@ -372,7 +372,7 @@ def test_helper_start_clears_shutdown_intent_only_after_native_job_absence(
 
     app, commands, _, env = install_env(tmp_path, loaded=loaded)
     helper = serve(ScriptedHelper(ping={"pong": True, "helper_shutdown_v1": True}))
-    marker = env.build.home / "run" / "meiva-root" / "helper-stopped"
+    marker = env.build.home / "run" / "permissions-helper" / "helper-stopped"
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_bytes(b"stopped\n")
     marker.chmod(0o600)

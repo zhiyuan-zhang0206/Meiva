@@ -2,70 +2,18 @@ import asyncio
 import os
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
-from itertools import count
 from pathlib import Path
 
 import pytest
 from mcp.types import CallToolResult, TextContent
 from pydantic import field_serializer
 
-from base.agents.context.browser_identity import (
-    PURPOSE,
-    BrowserAuthority,
-    hosted_browser_identity,
-    serve_browser_authority,
-)
 from base.clock.tests.fakes import system_clock
 from base.host.remote_hosts import RemoteHostConfig
-from base.host.tests.short_tmp import short_tmp as short_tmp
-from base.native_process.root_control.tests.status_root import serve
-from base.paths import run_dir
 from services.desktop.browser.routing.remote_files import MAX_FILE_BYTES, CallerFiles
 from services.desktop.browser.routing.ssh_browser import SshBrowser
 from services.desktop.browser.routing.staging import BrowserStaging
 from services.desktop.browser.routing.workspace_files import directory_fd, open_parent, publish_at
-
-
-def test_identify_names_the_registered_agent_until_revoked() -> None:
-    ids = count()
-    authority = BrowserAuthority(new_token=lambda: str(next(ids)))
-    authority.register(71, "one-agent")
-    assert authority.identify("one-agent") == 71
-    assert authority.new_caller(72) == "0" and authority.identify("0") == 72
-    with pytest.raises(ValueError, match="invalid or expired"):
-        authority.identify("runner-bearer")
-    authority.revoke("one-agent")
-    with pytest.raises(ValueError, match="invalid or expired"):
-        authority.identify("one-agent")
-    with pytest.raises(ValueError, match="Unknown Chrome identity method"):
-        authority.dispatch({"method": "issue", "token": "0", "target": "", "purpose": PURPOSE})
-
-
-async def test_source_identity_is_answered_by_the_supervised_socket(short_tmp: Path) -> None:
-    run_dir(short_tmp).mkdir(parents=True)
-    sequence = count()
-    authority = BrowserAuthority(new_token=lambda: str(next(sequence)))
-    authority.register(101, "given-to-hosted-agent")
-    async with await serve_browser_authority(short_tmp, authority), asyncio.timeout(8.0):
-        with serve(home=short_tmp) as root:
-            process = root["root"]
-            unit = {
-                "id": "agent-host",
-                "state": "running",
-                "pid": process["pid"],
-                "create_time": process["create_time"],
-                "starttime": process["starttime"],
-            }
-            root["units"].append(unit)
-            response = await asyncio.to_thread(
-                hosted_browser_identity, short_tmp, "identify", "given-to-hosted-agent", ""
-            )
-            assert response["agent_id"] == 101
-            unit["pid"] = process["pid"] + 1
-            with pytest.raises(ValueError, match="does not belong"):
-                await asyncio.to_thread(
-                    hosted_browser_identity, short_tmp, "identify", "given-to-hosted-agent", ""
-                )
 
 
 def test_workspace_parent_replacement_cannot_redirect_atomic_write(tmp_path: Path) -> None:

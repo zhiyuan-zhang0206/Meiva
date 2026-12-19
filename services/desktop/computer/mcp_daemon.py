@@ -115,12 +115,12 @@ class LoopWatchdog(threading.Thread):
 
 def dump_and_exit(reason: str) -> None:
     """The last resort of every bound in this module: dump every thread's
-    stack, then exit for a supervisor restart.
+    stack, then exit for a launchd restart.
 
     Anything that reaches here passed its configured bound while the unit was
     still not serving; the only exit left that the supervisor can act on is a
     dead process. Raw stderr writes, not logging: the log path may be what is
-    blocked. The supervisor captures stderr into the unit's output.log, so
+    blocked. The launchd job captures stderr into its stderr log, so
     the dump — the forensics the wedge lacked — survives the exit.
     `reason` names the bound that tripped, so the first line of the dump
     already says which one it was.

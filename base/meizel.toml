@@ -12,7 +12,7 @@ exports = ["agents", "api_contracts", "clock", "cluster", "config", "daemon", "d
 "lm" = ["api_contracts", "clock", "config", "host", "log", "native_process", "telemetry"]
 
 "log" = ["paths"]
-"native_process" = ["log", "paths"]
+"native_process" = ["log"]
 "packages" = ["api_contracts", "cluster", "config", "host", "lm", "log", "paths"]
 "sessions" = ["clock", "config", "host", "log", "native_process", "paths"]
 "telemetry" = ["api_contracts", "cluster", "host", "log", "native_process", "paths"]

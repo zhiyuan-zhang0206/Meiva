@@ -102,14 +102,12 @@ class RetentionScan:
 
 
 # meiva:note
-# The supervisor names two of its own logs without the `meiva-` prefix and with an
-# underscore: `agent_host.log` (the per-turn agent runtime, whose 49 MB files are the
-# main evidence for a failed turn) and `meiva-root.log` (the root supervisor that
-# starts every unit). Neither matches the `agent-` prefix, so both fell to `other` and
-# were deleted after three days -- the retention window that evidence is read from
-# was silently the shortest one. Their rotated copies arrive here as `agent_host` and
-# `meiva-root`, while `meiva-root.out.log` is stripped to `root`, so all three names
-# must answer the same question.
+# The agent host names its log without the `meiva-` prefix and with an underscore:
+# `agent_host.log` (the per-turn agent runtime, whose 49 MB files are the main
+# evidence for a failed turn). It does not match the `agent-` prefix, so it fell to
+# `other` and was deleted after three days -- the retention window that evidence is
+# read from was silently the shortest one. Its rotated copies arrive here as
+# `agent_host`, so that name answers the same question.
 #
 # `browser-mcp` and `computer-mcp` go the other way: one long-lived daemon per machine, a handful of
 # dated files of 4-140 KB each, so 30 days stays under a megabyte. They are the per-machine piece of
@@ -121,7 +119,7 @@ def _service_family(service: str) -> str:
         return "gateway"
     if service == "ops" or service.startswith(("ops-", "ops_")):
         return "ops"
-    if service in {"root", "meiva-root", "browser-mcp", "computer-mcp"}:
+    if service in {"browser-mcp", "computer-mcp"}:
         return "ops"
     if service.endswith(("-watchdog", "_watchdog")):
         return "watchdog"

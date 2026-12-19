@@ -666,8 +666,8 @@ def install_env(
                     "ProgramArguments": [str(exe)],
                     "EnvironmentVariables": {
                         "MEIVA_PERMISSIONS_HELPER_SOCKET": str(socket_path),
-                        "MEIVA_PERMISSIONS_HELPER_ROOT_SEED": str(
-                            lifecycle.base.paths.root_run_dir(home) / "seed.json"
+                        "MEIVA_PERMISSIONS_HELPER_RUN_DIR": str(
+                            lifecycle.base.paths.permissions_helper_run_dir(home)
                         ),
                     },
                     "RunAtLoad": True,

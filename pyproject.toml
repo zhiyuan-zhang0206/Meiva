@@ -767,9 +767,6 @@ root = "cli/commands/extensions/plans/tests"
 root = "cli/commands/extensions/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "cli/commands/host_render/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "cli/commands/management/tests"
 
 [[tool.pyright.executionEnvironments]]

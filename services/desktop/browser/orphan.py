@@ -80,8 +80,8 @@ from base.native_process.ownership import process_argv
 # the scan: `process_argv(proc)` fails at the C boundary ("returned a result with an
 # exception set", the real `PermissionError` chained as its `__cause__`) instead
 # of raising a clean psutil error — uncaught in the walk it failed the whole
-# browser probe, the wrapper reported down, and the root health monitor
-# restarted the browser over it (2026-10-12/13: two restarts, each swapping the
+# browser probe, the wrapper reported down, and the health monitor restarted
+# the browser over it (two restarts, each swapping the
 # Chrome generation and losing every agent page). A
 # process we cannot read is one we cannot identify, so every one of these is a
 # skip (module docstring).

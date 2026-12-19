@@ -1,7 +1,7 @@
 # meiva:note
 # base/log — records written before a process's sinks exist.
 #
-# The root supervisor spawns every unit before the participant that installs the file sink has
+# A process emits its first records before the participant that installs the file sink has
 # started, so a whole generation of `unit … started` lines used to reach a stderr nobody reads.
 # `buffer_startup_records()` keeps them and `flush_startup_records()` replays them into the sink with
 # the instant, the logger name and the level each was written with.
@@ -25,7 +25,7 @@ from base.log import add_file_sink, install_stdlib_intercept, process
 from base.paths import logs_dir
 
 _CHILD = Path(__file__).with_name("startup_record_child.py")
-_LOGGER = "services.supervision.meiva_root.supervisor"
+_LOGGER = "tests.startup_record"
 
 
 @pytest.fixture
@@ -50,13 +50,13 @@ def test_only_the_records_written_after_the_buffer_was_installed_reach_the_file(
     written = datetime.now(UTC)
     logging.getLogger(_LOGGER).info("unit agent-host started (pid 4242)")
 
-    add_file_sink(logs_dir(home=tmp_path) / "meiva-root.log")
+    add_file_sink(logs_dir(home=tmp_path) / "startup-record.log")
     install_stdlib_intercept()
     process.flush_startup_records()
 
     rows = [
         json.loads(line)
-        for line in (logs_dir(home=tmp_path) / "meiva-root.log").read_text().splitlines()
+        for line in (logs_dir(home=tmp_path) / "startup-record.log").read_text().splitlines()
     ]
     records = [row["record"] for row in rows if "started" in str(row["record"].get("message"))]
 
@@ -80,6 +80,6 @@ def test_a_process_replays_what_it_logged_before_starting_its_sinks(tmp_path: Pa
         [sys.executable, str(_CHILD), str(tmp_path)], check=True, timeout=120
     )
 
-    path = logs_dir(home=tmp_path) / "meiva-root.log"
+    path = logs_dir(home=tmp_path) / "startup-record.log"
     records = [json.loads(line)["record"] for line in path.read_text().splitlines()]
     assert [record["message"] for record in records] == ["unit svc started (pid 7)"]

@@ -7,13 +7,14 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from mcp.types import CallToolResult, ListToolsResult, Tool
 
-from base.agents.context.browser_identity import hosted_browser_identity
 from base.clock import Timers
 from base.host.boundary.json_values import is_object_dict
 from base.host.remote_hosts import (
+    RemoteHostConfig,
     TargetResolutionError,
     load_remote_hosts,
     parse_target_selector,
@@ -22,9 +23,31 @@ from base.host.remote_hosts import (
 from base.paths import workspace_path
 
 from .remote_pages import REMOTE_TOOLS, public_page_schema, require_remote_tool
-from .ssh_browser import SshBrowser
 
 type LocalRequest = Callable[[dict[str, object]], Awaitable[object]]
+
+
+class SshBrowserSession(Protocol):
+    config: RemoteHostConfig
+
+    async def list_tools(self) -> list[Tool]: ...
+
+    async def call_tool(
+        self, name: str, args: Mapping[str, object], *, workspace: Path
+    ) -> CallToolResult: ...
+
+    async def close(self) -> None: ...
+
+
+class SshBrowserFactory(Protocol):
+    def __call__(
+        self,
+        config: RemoteHostConfig,
+        *,
+        timers: Timers,
+        tasks: asyncio.TaskGroup,
+        connect_timeout_s: float,
+    ) -> SshBrowserSession: ...
 
 
 @dataclass(frozen=True)
@@ -33,7 +56,6 @@ class BrowserRoutes:
     local_available: Callable[[], bool]
     timers: Timers
     connect_timeout_s: float
-    verify_caller: Callable[[str, str, str], dict[str, object]] | None = None
 
 
 class RoutedBrowserSession:
@@ -42,12 +64,13 @@ class RoutedBrowserSession:
         routes: BrowserRoutes,
         *,
         local_request: LocalRequest,
+        ssh_browser_factory: SshBrowserFactory,
     ) -> None:
         self.client_agent_id: int | None = None
-        self.browser_caller: str | None = None
         self._routes = routes
         self._local = local_request
-        self._ssh: dict[tuple[str, int], SshBrowser] = {}
+        self._ssh_browser_factory = ssh_browser_factory
+        self._ssh: dict[tuple[str, int], SshBrowserSession] = {}
         self._lock = asyncio.Lock()
         self._lifetime = AsyncExitStack()
         self._tasks = asyncio.TaskGroup()
@@ -84,7 +107,7 @@ class RoutedBrowserSession:
                 return self._catalog(await self._local_request({"method": "list_tools"}))
         for cfg in load_remote_hosts(home=self._routes.home).values():
             async with AsyncExitStack() as stack:
-                ssh = SshBrowser(
+                ssh = self._ssh_browser_factory(
                     cfg,
                     timers=self._routes.timers,
                     tasks=self._tasks,
@@ -109,7 +132,6 @@ class RoutedBrowserSession:
     async def _call_tool(self, name: str, args: Mapping[str, object]) -> CallToolResult:
         arguments = dict(args)
         host = arguments.pop("host", None)
-        caller = self.browser_caller
         agent_id = self.client_agent_id
         kind, _ = parse_target_selector(host)
         if kind == "local":
@@ -126,7 +148,6 @@ class RoutedBrowserSession:
         if agent_id is None or agent_id <= 0:
             raise ValueError("Remote Chrome requires a Meiva agent identity")
         require_remote_tool(name, arguments)
-        await self._identify(caller, agent_id)
         workspace = workspace_path(self._routes.home, agent_id)
         config = hosts[target.name]
         key = (target.name, agent_id)
@@ -134,7 +155,7 @@ class RoutedBrowserSession:
         if session is None or session.config != config:
             if session is not None:
                 await session.close()
-            session = SshBrowser(
+            session = self._ssh_browser_factory(
                 config,
                 timers=self._routes.timers,
                 tasks=self._tasks,
@@ -142,19 +163,6 @@ class RoutedBrowserSession:
             )
             self._ssh[key] = session
         return await session.call_tool(name, arguments, workspace=workspace)
-
-    async def _identify(self, caller: object, agent_id: int) -> None:
-        if not isinstance(caller, str) or not caller:
-            raise ValueError("Remote Chrome requires an agent-host caller credential")
-        verifier = self._routes.verify_caller
-        if verifier is None:
-            claims = await asyncio.to_thread(
-                hosted_browser_identity, self._routes.home, "identify", caller, ""
-            )
-        else:
-            claims = verifier("identify", caller, "")
-        if claims.get("agent_id") != agent_id:
-            raise ValueError("Chrome caller credential does not belong to this agent")
 
     async def _call_local(
         self,

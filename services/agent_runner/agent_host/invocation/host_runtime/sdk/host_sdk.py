@@ -52,7 +52,7 @@ from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConfli
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess
-from base.native_process.root_control.client import RootClientError, UnixPeerSocket, peer_pid
+from base.native_process.unix_peer import UnixPeerError, UnixPeerSocket, peer_pid
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
@@ -488,7 +488,7 @@ class HostSDKServer:
             return await self._route_request(peer, line)
         except (
             psutil.Error,
-            RootClientError,
+            UnixPeerError,
             PrincipalNotAuthorizedError,
             PermissionError,
             UnverifiedCallerError,

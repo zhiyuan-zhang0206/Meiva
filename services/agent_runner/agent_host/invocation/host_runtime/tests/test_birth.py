@@ -23,7 +23,6 @@ from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.atomic_io import write_text_atomic
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, extend_jsonl_anchor
-from base.native_process.root_control.instance_lock import AlreadyRunningError
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -53,7 +52,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry_store imp
     RegistryConflictError,
     upsert_rows,
 )
-from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
+from services.agent_runner.agent_host.lifecycle.instance import (
+    AlreadyRunningError,
+    HeldInstanceLock,
+)
 
 from .birth_fixture import birth_fixture, birth_writer, fixture_registry
 

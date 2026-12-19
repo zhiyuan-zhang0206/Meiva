@@ -397,7 +397,9 @@ def test_helper_retirement_refuses_foreign_home_plist(tmp_path: Path) -> None:
         jobs.retirement_plist(path, home, home / "socket", uid=os.getuid())
 
 
-@pytest.mark.parametrize("conflict", [None, "reappeared", "changed", "live-socket", "wrong-seed"])
+@pytest.mark.parametrize(
+    "conflict", [None, "reappeared", "changed", "live-socket", "wrong-run-dir"]
+)
 def test_retained_definition_after_completed_stop_requires_exact_absence(
     tmp_path: Path, conflict: str | None
 ) -> None:
@@ -410,10 +412,10 @@ def test_retained_definition_after_completed_stop_requires_exact_absence(
         path = jobs.helper_job_plist_path(home, facts=facts)
         path.parent.mkdir(parents=True)
         stopped_helper_plist(home, path)
-        if conflict == "wrong-seed":
+        if conflict == "wrong-run-dir":
             data = plistlib.loads(path.read_bytes())
-            data["EnvironmentVariables"]["MEIVA_PERMISSIONS_HELPER_ROOT_SEED"] = (
-                "/foreign/seed.json"
+            data["EnvironmentVariables"]["MEIVA_PERMISSIONS_HELPER_RUN_DIR"] = (
+                "/foreign/permissions-helper"
             )
             path.write_bytes(plistlib.dumps(data))
         neighbor = path.parent / "neighbor.plist"
@@ -519,7 +521,7 @@ def test_idle_shutdown_retry_requires_native_success_and_retained_intent(
     path = jobs.helper_job_plist_path(home, facts=launchd_facts(home))
     path.parent.mkdir(parents=True)
     original = stopped_helper_plist(home, path)
-    marker = home / "run" / "meiva-root" / "helper-stopped"
+    marker = home / "run" / "permissions-helper" / "helper-stopped"
     marker.parent.mkdir(parents=True)
     if fault != "no-intent":
         marker.write_bytes(b"corrupt" if fault == "corrupt-intent" else b"stopped\n")
@@ -676,7 +678,7 @@ def test_helper_shutdown_waits_for_inflight_gui_child_before_acknowledging() -> 
         environment = dict(os.environ)
         environment.update(
             MEIVA_PERMISSIONS_HELPER_SOCKET=str(sock),
-            MEIVA_PERMISSIONS_HELPER_ROOT_SEED=str(run_dir / "seed.json"),
+            MEIVA_PERMISSIONS_HELPER_RUN_DIR=str(run_dir),
         )
         process = subprocess.Popen(
             [str(executable)], env=environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -739,7 +741,7 @@ def test_exact_home_helper_retirement_keeps_neighbor_and_waits_for_native_exit(
         loaded = [True]
 
         def shutdown(run_dir: Path) -> client.HelperShutdownResult:
-            assert run_dir == home / "run" / "meiva-root"
+            assert run_dir == home / "run" / "permissions-helper"
             marker = run_dir / "helper-stopped"
             marker.write_bytes(b"stopped\n")
             marker.chmod(0o600)

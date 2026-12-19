@@ -6,7 +6,6 @@ import threading
 from collections.abc import Mapping
 from pathlib import Path
 
-from base.agents.context.browser_identity import BROWSER_CALLER_ENV
 from base.clock import Timers
 from base.paths import mcp_daemon_shared_socket
 from meiva.mcps.config import MCPConnectError, ToolInfo
@@ -23,12 +22,10 @@ class McpClients:
         timeout_seconds: float,
         *,
         timers: Timers,
-        browser_caller: str | None = None,
     ) -> None:
         self.socket_path = socket_path
         self.timeout_seconds = timeout_seconds
         self.timers = timers
-        self._browser_caller = browser_caller
         self._lock = threading.Lock()
         self._remote: RemoteMCPClient | None = None
 
@@ -39,13 +36,11 @@ class McpClients:
         timeout_seconds: float,
         *,
         timers: Timers,
-        environ: Mapping[str, str],
     ) -> McpClients:
         return cls(
             Path(mcp_daemon_shared_socket(home)),
             timeout_seconds,
             timers=timers,
-            browser_caller=environ.get(BROWSER_CALLER_ENV),
         )
 
     def remote(self) -> RemoteMCPClient:
@@ -79,7 +74,6 @@ class McpClients:
             args,
             timeout_seconds=timeout_seconds,
             agent_id=agent_id,
-            browser_caller=self._browser_caller if server == "chrome" and "host" in args else None,
         )
 
     def close(self) -> None:

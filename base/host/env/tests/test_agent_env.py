@@ -1,8 +1,6 @@
-import os
 from pathlib import Path
 
 from base.host.env.agent_env import (
-    AGENT_ID_ENV,
     HOST_SCHEDULE_SDK_SOCKET_ENV,
     HOST_SDK_SOCKET_ENV,
     TEMP_DIR_KEYS,
@@ -10,12 +8,6 @@ from base.host.env.agent_env import (
     host_sdk_socket_from,
     temp_dir_of,
 )
-from base.native_process.root_control import client
-
-
-def test_the_lifecycle_caller_block_reads_the_agent_id_from_the_launch_key() -> None:
-    assert client.caller_identity({AGENT_ID_ENV: "7"}, pid=os.getpid())["agent_id"] == "7"
-
 
 # meiva:note
 # The POSIX fallback `temp_dir_of` returns when the dict names no temp key, written once so the cases

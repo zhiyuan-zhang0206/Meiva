@@ -69,14 +69,14 @@ def test_the_plist_pins_the_binary_the_socket_and_a_restart_on_failure() -> None
         executable="/h/Contents/MacOS/MeivaPermissionsHelper",
         log="/logs/permissions-helper.log",
         socket="/run/permissions-helper.1.sock",
-        run_dir_path="/run/seed.json",
+        run_dir="/run/permissions-helper",
     )
 
     assert result["Label"] == "com.meiva.permissions-helper.x"
     assert result["ProgramArguments"] == ["/h/Contents/MacOS/MeivaPermissionsHelper"]
     assert result["EnvironmentVariables"] == {
         "MEIVA_PERMISSIONS_HELPER_SOCKET": "/run/permissions-helper.1.sock",
-        "MEIVA_PERMISSIONS_HELPER_ROOT_SEED": "/run/seed.json",
+        "MEIVA_PERMISSIONS_HELPER_RUN_DIR": "/run/permissions-helper",
     }
     assert result["KeepAlive"] == {"SuccessfulExit": False}
     assert (

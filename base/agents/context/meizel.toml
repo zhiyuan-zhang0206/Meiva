@@ -1,4 +1,4 @@
-exports = ["browser_identity.py", "clients.py", "extensions", "external_attachment", "identity.py"]
+exports = ["clients.py", "extensions", "external_attachment", "identity.py"]
 
 [uses]
 "__init__.py" = ["clients.py", "extensions", "identity.py"]
