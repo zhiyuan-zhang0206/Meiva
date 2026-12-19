@@ -13,15 +13,9 @@ from pydantic import TypeAdapter
 from base.api_contracts.self_capability import AskQuery, AskQuestionsResult
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.rpc import (
-    AgyPreSubmitError,
-    AntigravityServer,
-    HttpAgyConversationPort,
-    read_trajectory,
-)
+from base.lm.harness.antigravity.rpc import AgyPreSubmitError
 from services.agent_runner.external_mcp.protocol import McpService, McpTool, McpToolContext
-from services.external_bridge.cli import read_submission_witness
-from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
+from services.external_bridge.core.attached_sender import AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
 
 _TEST_BEARER = "bridge-" + hashlib.sha256(b"bridge-client-test").hexdigest()
@@ -399,10 +393,9 @@ class _ClientHome:
     def __init__(self) -> None:
         self.pending = True
         self.items = [{"id": 1, "operation_id": "c" * 64, "content": "input", "delivery": "steer"}]
-        self.lose_ack = True
+        self.lose_ack = False
         self.ack_keys: list[object] = []
         self.sent: list[str] = []
-        self.accepted: set[str] = set()
         self.acked = asyncio.Event()
 
     def wire(self, req: httpx.Request) -> httpx.Response:
@@ -439,13 +432,15 @@ class _ClientHome:
     async def send(self, text: str, key: str) -> None:
         assert text == "input"
         self.sent.append(key)
-        raise httpx.ReadError("App response lost")
-
-    async def witnessed(self, key: str, _anchor: int) -> bool:
-        return key in self.accepted
 
 
-async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
+def _expected_key() -> str:
+    return hashlib.sha256(
+        "\0".join(("antigravity", "cascade", "a" * 32, "c" * 64)).encode()
+    ).hexdigest()[:32]
+
+
+async def test_attached_sender_sends_directly_with_a_deterministic_key_and_acks(
     tmp_path: Path,
 ) -> None:
     home = _ClientHome()
@@ -459,204 +454,29 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
             cascade_id="cascade",
             client_pairing="test-pairing",
         )
-        slot = tmp_path / "send-slot.json"
-        lock = tmp_path / "app.lock"
-        sender = AttachedSender(mcp, slot, lock, home.send, home.witnessed, _same_endpoint, _anchor)
-        with pytest.raises(AdmissionUncertainError):
-            await sender.sweep()
-        assert home.pending and slot.exists()
-        key, retry = home.sent
-        assert key == retry
-        home.accepted.add(key)
-        with pytest.raises(httpx.ReadError):
-            await sender.sweep()
-        assert not home.pending and slot.exists()
-        restarted = AttachedSender(
-            mcp, slot, lock, home.send, home.witnessed, _same_endpoint, _anchor
-        )
-        await restarted.sweep()
-        assert home.sent == [key, key]
-        assert not slot.exists()
-        (ready,) = [event async for event in mcp.iter_sse_events("fixture-agent")]
-        assert ready.event == "keepalive"
+        sender = AttachedSender(mcp, tmp_path / "app.lock", home.send)
         async with asyncio.TaskGroup() as tasks:
-            task = tasks.create_task(restarted.run())
-            await asyncio.sleep(0)
+            task = tasks.create_task(sender.run())
+            _ = await asyncio.wait_for(home.acked.wait(), 2)
             _ = task.cancel()
+    assert home.sent == [_expected_key()]
+    assert home.ack_keys == [_expected_key()]
+    assert not home.pending
 
 
-async def _same_endpoint() -> None:
-    return None
-
-
-async def _anchor() -> int:
-    return 0
-
-
-@pytest.mark.parametrize("failure", [AgyPreSubmitError, httpx.ConnectError])
-async def test_healthy_restart_sends_head_after_two_pre_submit_failures(
-    tmp_path: Path, failure: type[Exception]
+async def test_attached_sender_resends_pending_item_with_the_same_key_after_failure(
+    tmp_path: Path,
 ) -> None:
     home = _ClientHome()
-    home.lose_ack = False
-    attempted: list[str] = []
-    recovered: list[str] = []
-    discovery = 0
+    attempts: list[str] = []
 
-    async def fail_send(_text: str, key: str) -> None:
-        attempted.append(key)
-        raise failure("Test connection refused before the app write")
-
-    async def healthy_send(_text: str, key: str) -> None:
-        recovered.append(key)
-        home.accepted.add(key)
-
-    async def rediscover() -> None:
-        nonlocal discovery
-        discovery += 1
+    async def send(text: str, key: str) -> None:
+        assert text == "input"
+        attempts.append(key)
+        if len(attempts) == 1:
+            raise AgyPreSubmitError("App response lost after submission")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http:
-        mcp = McpStreamableClient(
-            "https://meiva.example/mcp",
-            lambda: _TEST_BEARER,
-            http,
-            agent_uuid="fixture-agent",
-            binding_id="a" * 32,
-            cascade_id="cascade",
-            client_pairing="test-pairing",
-        )
-        path = tmp_path / "slot.json"
-        lock = tmp_path / "lock"
-        sender = AttachedSender(mcp, path, lock, fail_send, home.witnessed, rediscover, _anchor)
-        with pytest.raises(AdmissionUncertainError, match="wake exhausted"):
-            await asyncio.wait_for(sender.run(), 4)
-        first, second = attempted
-        assert first == second
-        assert discovery == 1
-        assert not path.exists() and not home.ack_keys and home.pending
-
-        restarted = AttachedSender(
-            mcp, path, lock, healthy_send, home.witnessed, rediscover, _anchor
-        )
-        await restarted.sweep()
-    assert recovered == [first]
-    assert home.ack_keys == [first]
-    assert not path.exists()
-
-
-async def test_witness_reads_only_the_submission_range_of_a_long_session() -> None:
-    count, anchor = 6_300, 6_299
-    steps = [
-        {"userInput": {"clientMessageId": f"item-{idx}", "items": [{"text": "x" * 3_800}]}}
-        for idx in range(count)
-    ]
-    full_wire = json.dumps({"trajectory": {"steps": steps}, "numTotalSteps": count}).encode()
-    tail_wire = json.dumps({"steps": steps[anchor:]}).encode()
-    metadata_wire = json.dumps({"trajectoryId": "fixture-trajectory", "numSteps": count}).encode()
-    reads: list[int] = []
-
-    def wire(request: httpx.Request) -> httpx.Response:
-        args = _OBJ.validate_json(request.content)
-        if request.url.path.endswith("/GetConversationMetadata"):
-            assert args == {"conversationId": "cascade"}
-            reads.append(len(metadata_wire))
-            return httpx.Response(200, content=metadata_wire)
-        assert request.url.path.endswith("/GetCascadeTrajectorySteps")
-        assert args == {
-            "cascadeId": "cascade",
-            "stepOffset": anchor,
-            "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_FULL",
-            "disableRehydration": True,
-        }
-        reads.append(len(tail_wire))
-        return httpx.Response(200, content=tail_wire)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
-        assert await read_submission_witness(
-            AntigravityServer("127.0.0.1:8200", "fixture-ticket"),
-            "cascade",
-            f"item-{count - 1}",
-            anchor,
-            http,
-        )
-    assert reads == [len(metadata_wire), len(tail_wire)]
-    assert len(full_wire) > 24_000_000 and sum(reads) < 4_000
-
-
-@pytest.mark.parametrize(
-    ("metadata", "response", "expected"),
-    [
-        ({"trajectoryId": "fixture"}, {}, None),
-        ({"trajectoryId": "fixture", "numSteps": 0}, {}, None),
-        ({"trajectoryId": "fixture", "numSteps": 0}, {"steps": []}, False),
-    ],
-    ids=["no-count", "no-steps", "explicit-empty"],
-)
-async def test_witness_requires_explicit_step_count_and_steps(
-    metadata: dict[str, object], response: dict[str, object], expected: bool | None
-) -> None:
-    def wire(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/GetConversationMetadata"):
-            return httpx.Response(200, json=metadata)
-        assert request.url.path.endswith("/GetCascadeTrajectorySteps")
-        return httpx.Response(200, json=response)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
-        assert (
-            await read_submission_witness(
-                AntigravityServer("127.0.0.1:8200", "fixture-ticket"), "cascade", "id", 0, http
-            )
-            is expected
-        )
-
-
-class _DelayedAdmission:
-    def __init__(self, *, reveal: bool) -> None:
-        self.reveal = reveal
-        self.sent: list[str] = []
-        self.samples = 0
-        self.visible_at = 0.0
-
-    def wire(self, request: httpx.Request) -> httpx.Response:
-        payload = _OBJ.validate_json(request.content)
-        assert payload["cascadeId"] == "cascade"
-        now = asyncio.get_running_loop().time()
-        if request.url.path.endswith("/SendUserCascadeMessage"):
-            key = payload["clientMessageId"]
-            assert isinstance(key, str)
-            self.sent.append(key)
-            self.visible_at = now + 0.1
-            return httpx.Response(200, json={})
-        assert request.url.path.endswith("/GetCascadeTrajectory")
-        self.samples += 1
-        visible = self.reveal and self.samples > 1 and now >= self.visible_at
-        steps = [{"userInput": {"clientMessageId": self.sent[0]}}] if visible else []
-        return httpx.Response(
-            200,
-            json={"status": "CASCADE_RUN_STATUS_RUNNING", "trajectory": {"steps": steps}},
-        )
-
-
-@pytest.mark.parametrize("reveal", [True, False], ids=["late-witness", "missing-witness"])
-async def test_attached_sender_waits_for_admission_after_app_success(
-    tmp_path: Path, reveal: bool, caplog: pytest.LogCaptureFixture
-) -> None:
-    home = _ClientHome()
-    home.lose_ack = False
-    if not reveal:
-        home.items.append(
-            {
-                "id": 2,
-                "operation_id": "d" * 64,
-                "content": "next input",
-                "delivery": "steer",
-            }
-        )
-    app = _DelayedAdmission(reveal=reveal)
-    async with (
-        httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http,
-        httpx.AsyncClient(transport=httpx.MockTransport(app.wire)) as connect,
-    ):
         mcp = McpStreamableClient(
             mcp_url="https://meiva.example/mcp",
             token_provider=lambda: _TEST_BEARER,
@@ -666,44 +486,34 @@ async def test_attached_sender_waits_for_admission_after_app_success(
             cascade_id="cascade",
             client_pairing="test-pairing",
         )
-        port = HttpAgyConversationPort.from_endpoint(
-            ls_address="127.0.0.1:8101", http_client=connect
-        )
-        server = port.server
-        assert server is not None
-
-        async def send(text: str, key: str) -> object:
-            return await port.send_user_message("cascade", text, client_message_id=key)
-
-        async def witnessed(key: str, _anchor: int) -> bool:
-            trajectory = await read_trajectory(server, "cascade", client=connect)
-            return trajectory.client_message_ids().count(key) == 1
-
-        slot = tmp_path / "send-slot.json"
-        sender = AttachedSender(
-            mcp,
-            slot,
-            tmp_path / "app.lock",
-            send,
-            witnessed,
-            _same_endpoint,
-            _anchor,
-            admission_wait_s=2.5,
-        )
-        if reveal:
+        sender = AttachedSender(mcp, tmp_path / "app.lock", send)
+        with pytest.raises(AgyPreSubmitError):
             await sender.sweep()
+        assert home.pending and home.ack_keys == []
+        await sender.sweep()
+    assert attempts == [_expected_key(), _expected_key()]
+    assert home.ack_keys == [_expected_key()]
+
+
+async def test_attached_sender_does_not_resend_after_a_lost_ack_response(
+    tmp_path: Path,
+) -> None:
+    home = _ClientHome()
+    home.lose_ack = True
+    async with httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http:
+        mcp = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_BEARER,
+            http_client=http,
+            agent_uuid="fixture-agent",
+            binding_id="a" * 32,
+            cascade_id="cascade",
+            client_pairing="test-pairing",
+        )
+        sender = AttachedSender(mcp, tmp_path / "app.lock", home.send)
+        with pytest.raises(httpx.ReadError):
             await sender.sweep()
-        else:
-            with pytest.raises(AdmissionUncertainError, match="unconfirmed"):
-                await asyncio.wait_for(sender.run(), timeout=5)
-    (key,) = app.sent
-    assert app.samples >= 2
-    assert caplog.text.count(f"Submitting slot {slot} stalled for inbox ID 1.") == int(not reveal)
-    if reveal:
-        assert home.ack_keys == [key]
-        assert not slot.exists()
-    else:
-        assert not home.ack_keys
-        saved = _OBJ.validate_json(slot.read_bytes())
-        assert (saved["phase"], saved["native_key"], saved["inbox_id"]) == ("submitting", key, 1)
-        assert "stop the bridge, remove this slot file, then restart" in caplog.text
+        assert not home.pending
+        await sender.sweep()
+    assert home.sent == [_expected_key()]
+    assert home.ack_keys == [_expected_key()]

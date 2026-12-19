@@ -6,6 +6,7 @@ import plistlib
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,6 @@ _OBJ = TypeAdapter(dict[str, object])
 _CASCADE = "fixture-cascade"
 _BINDING = "a" * 32
 _AGENT = "fixture-agent"
-_ANCHOR = 4
 type Reply = tuple[int, dict[str, object]]
 type Handler = Callable[[str, dict[str, str], dict[str, object]], Awaitable[Reply]]
 
@@ -55,70 +55,26 @@ async def _serve(handler: Handler) -> AsyncGenerator[int]:
 
 
 class _App:
-    def __init__(self, ticket: str, *, reveal: bool) -> None:
+    def __init__(self, ticket: str) -> None:
         self.ticket = ticket
-        self.reveal = reveal
-        self.send_status = 200
-        self.on_send: Callable[[], None] | None = None
-        self.witness_errors = 0
-        self.witness_misses = 0
-        self.incomplete_reads = 0
-        self.witness_copies = 1
-        self.appended_steps = 4
-        self.large_step_bytes = 0
-        self.witness_reads = 0
         self.sent: list[str] = []
-        self.witness: str | None = None
-        self.received = asyncio.Event()
 
     async def rpc(self, path: str, headers: dict[str, str], body: dict[str, object]) -> Reply:
         assert headers.get("x-codeium-csrf-token") == self.ticket
         if path.endswith("/GetConversationMetadata"):
             assert body == {"conversationId": _CASCADE}
-            return 200, {
-                "trajectoryId": "fixture-trajectory",
-                "numSteps": _ANCHOR + (self.appended_steps if self.witness else 0),
-            }
-        if path.endswith("/SendUserCascadeMessage"):
-            key = body["clientMessageId"]
-            assert isinstance(key, str)
-            self.sent.append(key)
-            if self.send_status == 200:
-                self.witness = key
-            if self.on_send is not None:
-                self.on_send()
-            self.received.set()
-            return self.send_status, {}
-        assert path.endswith("/GetCascadeTrajectorySteps")
-        assert body["stepOffset"] == _ANCHOR
-        return self.steps_response()
-
-    def steps_response(self) -> Reply:
-        self.witness_reads += 1
-        if self.witness_reads <= self.witness_errors:
-            return 503, {}
-        if self.witness_reads <= self.witness_errors + self.incomplete_reads:
-            return 200, {"steps": [{}]}
-        steps: list[dict[str, object]] = [
-            {} for _ in range(self.appended_steps if self.witness else 0)
-        ]
-        misses = self.witness_errors + self.incomplete_reads + self.witness_misses
-        if self.witness and self.reveal and self.witness_reads > misses:
-            steps[: self.witness_copies] = [
-                {"userInput": {"clientMessageId": self.witness}} for _ in range(self.witness_copies)
-            ]
-        if self.large_step_bytes:
-            steps[-1] = {"userInput": {"items": [{"text": "x" * self.large_step_bytes}]}}
-        return 200, {"steps": steps}
+            return 200, {"trajectoryId": "fixture-trajectory"}
+        assert path.endswith("/SendUserCascadeMessage")
+        key = body["clientMessageId"]
+        assert isinstance(key, str)
+        self.sent.append(key)
+        return 200, {}
 
 
 class _Home:
     def __init__(self) -> None:
-        self.running = False
-        self.ack_reached = asyncio.Event()
-        self.release_old_ack = asyncio.Event()
-        self.ready = asyncio.Event()
         self.ack_keys: list[object] = []
+        self.acked = asyncio.Event()
 
     async def rpc(self, _path: str, _headers: dict[str, str], body: dict[str, object]) -> Reply:
         request = _OBJ.validate_python(body["params"])
@@ -139,13 +95,9 @@ class _Home:
                     ]
                 )
             case "ack_inbox":
-                self.ack_reached.set()
-                if not self.running:
-                    _ = await self.release_old_ack.wait()
-                    return 503, {}
                 self.ack_keys.append(args["native_key"])
                 result["acked"] = 1
-                self.ready.set()
+                self.acked.set()
             case unexpected:
                 raise AssertionError(unexpected)
         return 200, {"result": {"structuredContent": result}}
@@ -202,116 +154,30 @@ async def _bridge(
                 _ = await asyncio.wait_for(proc.wait(), 5)
 
 
-def _stage(home: Path) -> tuple[Path, Path]:
+def _stage(home: Path) -> Path:
     record = home / _CASCADE / ".system_generated" / "logs" / "transcript_full.jsonl"
     record.parent.mkdir(parents=True)
     record.touch()
     _ = (home / "token").write_text("fixture-bearer")
     _ = (home / "pairing").write_text("fixture-pairing")
-    return record, home / "sender" / "send-slot.json"
+    (home / "sender").mkdir()
+    return record
 
 
-async def _wait_for_ack(home: _Home, slot: Path) -> None:
-    _ = await asyncio.wait_for(home.ready.wait(), 6)
-    async with asyncio.timeout(3):
-        while slot.exists():
-            await asyncio.sleep(0.02)
-
-
-@pytest.mark.parametrize(
-    ("phase", "appended_steps", "large_step_bytes"),
-    [
-        ("accepted", 4, 0),
-        ("submitting", 4, 0),
-        ("submitting", 129, 0),
-        ("submitting", 2, 4 * 1024 * 1024),
-    ],
-    ids=["accepted", "late-witness", "129-steps", "over-4-mib"],
-)
-async def test_relaunch_settles_existing_slot_with_rotated_credentials(
-    tmp_path: Path, phase: str, appended_steps: int, large_step_bytes: int
-) -> None:
+async def test_attached_bridge_sends_one_keyed_message_and_acks(tmp_path: Path) -> None:
     home = _Home()
-    first = _App("fixture-first", reveal=phase == "accepted")
-    second = _App("fixture-second", reveal=True)
-    second.appended_steps = appended_steps
-    second.large_step_bytes = large_step_bytes
-    record, slot = _stage(tmp_path)
-    async with (
-        _serve(home.rpc) as mcp_port,
-        _serve(first.rpc) as before,
-        _serve(second.rpc) as after,
-    ):
-        _register_endpoint(tmp_path, before, first.ticket)
+    app = _App("fixture-ticket")
+    record = _stage(tmp_path)
+    async with _serve(home.rpc) as mcp_port, _serve(app.rpc) as app_port:
+        _register_endpoint(tmp_path, app_port, app.ticket)
         async with _bridge(tmp_path, mcp_port, record):
-            reached = home.ack_reached if phase == "accepted" else first.received
-            _ = await asyncio.wait_for(reached.wait(), 6)
-        home.release_old_ack.set()
-        (key,) = first.sent
-        stored = _OBJ.validate_json(slot.read_bytes())
-        assert (stored["phase"], stored["native_key"], stored["cascade_id"]) == (
-            phase,
-            key,
-            _CASCADE,
-        )
-        assert stored["step_anchor"] == _ANCHOR
-
-        _register_endpoint(tmp_path, after, second.ticket)
-        second.witness = key
-        late_witness = phase == "submitting" and appended_steps == 4
-        if late_witness:
-            second.witness_errors = 1
-            second.witness_misses = 1
-        home.running = True
-        async with _bridge(tmp_path, mcp_port, record):
-            await _wait_for_ack(home, slot)
-        assert home.ack_keys == [key]
-        assert not second.sent
-        assert second.witness_reads == (3 if late_witness else int(phase == "submitting"))
-
-
-@pytest.mark.parametrize(
-    ("retry_status", "already_admitted"),
-    [(200, False), (503, False), (200, True)],
-    ids=["503-then-healthy", "503-twice", "503-with-witness"],
-)
-async def test_wake_rediscovery_checks_and_reuses_the_original_key(
-    tmp_path: Path, retry_status: int, already_admitted: bool
-) -> None:
-    home = _Home()
-    home.running = True
-    first = _App("fixture-first", reveal=False)
-    second = _App("fixture-second", reveal=True)
-    first.send_status = 503
-    second.send_status = retry_status
-    record, slot = _stage(tmp_path)
-    async with (
-        _serve(home.rpc) as mcp_port,
-        _serve(first.rpc) as before,
-        _serve(second.rpc) as after,
-    ):
-        _register_endpoint(tmp_path, before, first.ticket)
-
-        def rotate() -> None:
-            _register_endpoint(tmp_path, after, second.ticket)
-            if already_admitted:
-                second.witness = first.sent[0]
-                second.witness_copies = 2
-                second.incomplete_reads = 1
-
-        first.on_send = rotate
-        async with _bridge(tmp_path, mcp_port, record) as bridge:
-            if retry_status == 200:
-                await _wait_for_ack(home, slot)
-                assert bridge.returncode is None
-            else:
-                assert await asyncio.wait_for(bridge.wait(), 6) != 0
-
-    (key,) = first.sent
-    assert second.sent == ([] if already_admitted else [key])
-    assert second.witness_reads == (2 if retry_status == 200 else 1)
-    assert home.ack_keys == ([key] if retry_status == 200 else [])
-    assert slot.exists() is (retry_status == 503)
+            _ = await asyncio.wait_for(home.acked.wait(), 6)
+    expected = sha256(
+        "\0".join(("antigravity", _CASCADE, _BINDING, "b" * 64)).encode()
+    ).hexdigest()[:32]
+    assert app.sent == [expected]
+    assert home.ack_keys == [expected]
+    assert not (tmp_path / "sender" / "send-slot.json").exists()
 
 
 async def test_closed_app_waits_at_the_legacy_cadence_until_it_reopens(

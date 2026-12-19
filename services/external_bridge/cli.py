@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -11,13 +11,11 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.system.cron.mechanics import write_launchd_plist
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     HttpAgyConversationPort,
     antigravity_rpc,
-    antigravity_rpc_async,
     discover_antigravity_server,
     wait_for_antigravity_server,
 )
@@ -30,7 +28,6 @@ from .core.attached_sender import AttachedSender
 from .core.mcp_client import McpStreamableClient
 
 _log = logging.getLogger(__name__)
-_WITNESS_RANGE_BYTES = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,101 +152,15 @@ async def _app_server(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Antigra
     return server
 
 
-def _scan_witness(steps: object, expected: int, key: str) -> bool | None:
-    if not is_object_list(steps) or len(steps) < expected:
-        return None
-    found = False
-    for step in steps:
-        if not is_object_dict(step):
-            return None
-        user_input = step.get("userInput")
-        if is_object_dict(user_input) and user_input.get("clientMessageId") == key:
-            found = True
-    return found
-
-
-async def _read_step_count(
-    server: AntigravityServer, cascade: str, http: httpx.AsyncClient
-) -> int | None:
-    metadata = await antigravity_rpc_async(
-        "GetConversationMetadata",
-        {"conversationId": cascade},
-        server=server,
-        timeout=8,
-        client=http,
-        max_bytes=64 * 1024,
-    )
-    total = metadata.get("numSteps")
-    trajectory_id = metadata.get("trajectoryId")
-    if (
-        type(total) is not int
-        or total < 0
-        or not isinstance(trajectory_id, str)
-        or not trajectory_id
-    ):
-        return None
-    return total
-
-
-async def read_submission_witness(
-    server: AntigravityServer, cascade: str, key: str, anchor: int, http: httpx.AsyncClient
-) -> bool | None:
-    total = await _read_step_count(server, cascade, http)
-    if total is None or total < anchor:
-        return None
-    # The desktop RPC accepts only a start offset. The whole suffix must fit the byte budget.
-    result = await antigravity_rpc_async(
-        "GetCascadeTrajectorySteps",
-        {
-            "cascadeId": cascade,
-            "stepOffset": anchor,
-            "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_FULL",
-            "disableRehydration": True,
-        },
-        server=server,
-        timeout=8,
-        client=http,
-        max_bytes=_WITNESS_RANGE_BYTES,
-    )
-    return _scan_witness(result.get("steps"), total - anchor, key)
-
-
 @dataclass(slots=True)
 class _CascadeConnection:
     cascade: str
     http: httpx.AsyncClient
-    discover: Callable[[], Awaitable[AntigravityServer]]
-    server: AntigravityServer | None = None
-
-    async def reconnect(self) -> None:
-        self.server = None
-        _ = await self._endpoint()
-
-    async def _endpoint(self) -> AntigravityServer:
-        if (server := self.server) is None:
-            server = await self.discover()
-            self.server = server
-        return server
+    server: AntigravityServer
 
     async def send(self, text: str, key: str) -> object:
-        port = HttpAgyConversationPort(
-            server=await self._endpoint(), http_client=self.http, timeout_s=8
-        )
+        port = HttpAgyConversationPort(server=self.server, http_client=self.http, timeout_s=8)
         return await port.send_user_message(self.cascade, text, client_message_id=key)
-
-    async def read_step_count(self) -> int:
-        count = await _read_step_count(await self._endpoint(), self.cascade, self.http)
-        if count is None:
-            raise ValueError("The app did not report a trajectory step count before submission")
-        return count
-
-    async def witnessed(self, key: str, anchor: int) -> bool | None:
-        server = await self._endpoint()
-        try:
-            return await read_submission_witness(server, self.cascade, key, anchor, self.http)
-        except (OSError, httpx.HTTPError, RuntimeError, ValueError):
-            self.server = None
-            raise
 
 
 async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
@@ -259,15 +170,10 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
     pairing = args.pairing_file.read_text(encoding="utf-8").strip()
     if not pairing:
         raise ValueError("Pairing capability file is empty")
-    discovery = asyncio.Lock()
-
-    async def resolve() -> AntigravityServer:
-        async with discovery:
-            return await wait_for_antigravity_server(lambda: _app_server(args, ctx))
 
     async with httpx.AsyncClient(trust_env=False) as http:
-        server = await resolve()
-        delivery = _CascadeConnection(args.session_id, http, resolve, server)
+        server = await wait_for_antigravity_server(lambda: _app_server(args, ctx))
+        delivery = _CascadeConnection(args.session_id, http, server)
         mcp = McpStreamableClient(
             args.mcp_url,
             make_token_provider(args.token_file, args.token, ctx.environ),
@@ -279,12 +185,8 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
         )
         await AttachedSender(
             mcp,
-            args.state_dir / "send-slot.json",
             record.with_name(".meiva-attached-sender.lock"),
             delivery.send,
-            delivery.witnessed,
-            delivery.reconnect,
-            delivery.read_step_count,
         ).run()
 
 

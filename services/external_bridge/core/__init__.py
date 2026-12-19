@@ -1,1 +1,1 @@
-"""MCP transport and the attached sender slot."""
+"""MCP transport and the attached sender."""
