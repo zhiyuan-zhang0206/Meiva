@@ -34,7 +34,6 @@ class ConvergeCtx:
     roles: MachineRoles | None  # None = unit not configured yet (fresh install)
     # meiva:note
     # The environment this converge reads its configuration from, booted by the invocation
-    # (`CommandRuntime.environment`) at a step's first ask.
     environment: Callable[[], Mapping[str, str]]
     machine: MachineIdentityReader
     # The permissions-helper factory, or None on a platform that has no helper (Linux). None

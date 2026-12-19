@@ -13,7 +13,7 @@ from agent.graph.llm.tests.llm_support import ScriptedModel, StubHandler, end_tu
 from agent.graph.llm_stream.deadlines import StreamBounds
 from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout
 from agent.llm import execute_code
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 
 _BOUNDS = StreamBounds(ttft_seconds=10.0, inter_chunk_seconds=10.0, total_seconds=None)

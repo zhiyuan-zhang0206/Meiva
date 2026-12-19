@@ -3,7 +3,7 @@ exports = ["atomic_io.py", "boundary", "converge", "credentials.py", "env", "exi
 [uses]
 "converge" = ["boundary", "system"]
 "credentials.py" = ["env"]
-"env" = ["boundary", "private_storage.py", "proc.py"]
+"env" = ["boundary"]
 "git" = ["boundary", "proc.py"]
 "net" = ["__init__.py", "boundary"]
 "permissions_helper" = ["boundary", "converge", "net"]

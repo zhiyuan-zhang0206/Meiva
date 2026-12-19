@@ -1,8 +1,0 @@
-exports = ["settings.py"]
-
-[uses]
-"runtime.py" = ["completion_policy.py"]
-"settings.py" = ["compaction.py", "memory.py", "prompt.py", "runtime.py", "skill_recall.py"]
-
-[purity]
-"." = "strict"

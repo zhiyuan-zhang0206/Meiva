@@ -17,7 +17,7 @@ from agent.state import BaseAgentState, CompactState, build_agent_state
 from base.agents.context.extensions import (
     ExtensionRegistry,
 )
-from base.config.service_read import ConfigAuthority
+from base.host.env.tests.configuration import SettingValues
 from base.lm.catalog import ModelCatalog
 from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
@@ -33,11 +33,11 @@ from meiva_builtins.features.code.tests.surface_support import (
 
 @pytest.fixture(autouse=True)
 def load_meiva_code_plugin(
-    model_catalog: ModelCatalog, config_authority: ConfigAuthority
+    model_catalog: ModelCatalog, setting_values: SettingValues
 ) -> Iterator[None]:
     """Install meiva_code's declared SDK surface (cwd namespace, wraps, skill source) for each
     test and uninstall it after."""
-    install_code_surface(model_catalog, authority_with(config_authority, message_timestamps=False))
+    install_code_surface(model_catalog, authority_with(setting_values, message_timestamps=False))
 
     yield
 
@@ -49,12 +49,12 @@ def load_meiva_code_plugin(
 # with a scripted model; the script keeps the requests the wrapped core sent to it.
 @pytest.fixture
 def understand_script(
-    model_catalog: ModelCatalog, config_authority: ConfigAuthority, scripted_models: ScriptedModels
+    model_catalog: ModelCatalog, setting_values: SettingValues, scripted_models: ScriptedModels
 ) -> Script:
     model = understand_wiring.MODELS.text
     catalog = catalog_answering(model_catalog, model, lambda ctx: scripted(ctx.model))
     install.uninstall()
-    install_code_surface(catalog, config_authority)
+    install_code_surface(catalog, setting_values)
     return scripted_models.script(model, "ok")
 
 
@@ -239,7 +239,7 @@ def test_read_wrap_injects_agents_md(
     tmp_path: Path,
     default_home: Path,
     model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
+    setting_values: SettingValues,
     timestamps_enabled: bool,
 ):
     """meiva.files.read("foo.py") walks up cwd path looking for AGENTS.md and
@@ -247,7 +247,7 @@ def test_read_wrap_injects_agents_md(
     (in-memory — no side-channel file)."""
     install.uninstall()
     install_code_surface(
-        model_catalog, authority_with(config_authority, message_timestamps=timestamps_enabled)
+        model_catalog, authority_with(setting_values, message_timestamps=timestamps_enabled)
     )
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -718,7 +718,7 @@ def test_read_wrap_oversized_agents_md_truncates_and_archives(
     tmp_path: Path,
     default_home: Path,
     model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
+    setting_values: SettingValues,
 ):
     """A context file over exec_output_max_chars is injected truncated
     (head + tail) with the full text archived to the workspace .exec_output/
@@ -734,7 +734,7 @@ def test_read_wrap_oversized_agents_md_truncates_and_archives(
     (repo / "foo.py").write_text("# code")
 
     install.uninstall()
-    install_code_surface(model_catalog, authority_with(config_authority, exec_output_max_chars=500))
+    install_code_surface(model_catalog, authority_with(setting_values, exec_output_max_chars=500))
     pin_agent(123)
     overflow = workspace_dir(123, home=meiva_home()) / ".exec_output"
 

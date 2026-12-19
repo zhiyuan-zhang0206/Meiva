@@ -1,34 +1,27 @@
 # meiva:note
-# The env-key declaration registry and its boot/child projections.
+# The env-key inventory and its child-env projections.
 #
-# Settings fields declare aliases and metadata in ``base/config/``;
-# ``config_registry.py`` reads class declarations without instantiating Settings.
-# Pre-Settings authority projections use the generated ``config_lite_table``
-# index, avoiding a full configuration import at boot. Non-Settings passthrough
-# keys are ``EnvField`` rows here. Enabled provider-plugin bindings declare their
-# removable provider keys, loaded at the delivery boundaries that consume them.
+# Non-modeled passthrough keys are listed here: display/home/account variables, network proxy
+# settings, temporary directories and the TLS bundle. PATH and VIRTUAL_ENV are registered keys
+# rebuilt at the delivery site rather than copied blindly. The retired configuration plane no
+# longer supplies Settings aliases, so the session-forward allowlist and the health/derive surfaces
+# name their keys explicitly.
 #
-# Consumption roles are explicit. ``_HEALTH_PORT_SERVICES``, ``_IDENTITY_FIELDS``
-# and ``_DERIVED_FIELDS`` remain hand-maintained classifications of declared
-# Settings fields; adding a declaration does not automatically decide every
-# projection. Capability/scope metadata validates those consumption choices.
-#
-# ``child_env(environ)`` supplies daemon/session environment dicts;
-# ``env_keep_set(role)`` and ``env_authority_drop_set(role)`` supply dotenv_boot's
-# set-membership projections. Native delivery uses
+# ``child_env(environ)`` supplies daemon/session environment dicts. Native delivery uses
 # ``base.sessions.env_forwarding.forward_env_dict``; secrets never ride argv.
-# Current structure: base/host/env/docs/registry.meiva.okf.md.
+# Current structure: base/host/env/docs/registry.md.
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal
 
 from base.host.env.agent_env import (
     HOST_PASSTHROUGH_KEYS as HOST_PASSTHROUGH_KEYS,
+)
+from base.host.env.agent_env import (
+    HOST_SCOPE_ENV_KEYS,
 )
 from base.host.env.agent_env import (
     MEIVA_HOME_ENV as MEIVA_HOME_ENV,
@@ -42,62 +35,28 @@ from base.host.env.agent_env import (
 from base.host.env.agent_env import (
     TEMP_DIR_KEYS as TEMP_DIR_KEYS,
 )
-from base.host.env.agent_env import (
-    session_child_env_keys as session_child_env_keys,
+
+# The Redis ACL runtime password is a file-only data-plane credential.
+REDIS_PASSWORD_ENV = "MEIVA_REDIS_PASSWORD"  # noqa: S105 — env key, not a credential
+
+_GUIDE_PASSTHROUGH_KEYS = frozenset(
+    {
+        "SSL_CERT_FILE",
+        "REQUESTS_CA_BUNDLE",
+    }
 )
 
-# Cluster policy travels through the existing authenticated bootstrap snapshot.
-from base.host.env.config_lite_table import (
-    FIELD_ALIASES,
-    FIELD_CAPABILITIES,
-    FIELD_SCOPES,
+_OS_CANONICAL_KEYS = frozenset({"PATH", "VIRTUAL_ENV"})
+_TEMP_DIR_KEYS = frozenset(TEMP_DIR_KEYS)
+
+_PASSTHROUGH_KEYS = (
+    HOST_PASSTHROUGH_KEYS
+    | NETWORK_PROXY_KEYS
+    | _GUIDE_PASSTHROUGH_KEYS
+    | {REDIS_PASSWORD_ENV}
+    | _OS_CANONICAL_KEYS
+    | _TEMP_DIR_KEYS
 )
-from base.host.env.process_profile import ProcessProfile, parse_process_profile
-
-# ── Passthrough rows (A1: every non-Settings env key declared exactly once) ──
-
-
-@dataclass(frozen=True)
-class EnvField:
-    """A registered env key that is not a Settings field — a passthrough row.
-
-    `source="os-env"` means the key rides from the parent's os.environ as-is
-    (never Settings-modeled, never defaulted). One row per key; a key that is
-    also a Settings alias is a duplicate declaration and fails fast.
-    """
-
-    key: str
-    source: Literal["os-env"] = "os-env"
-
-
-# Ambient display / home vars a child must see BEFORE Settings: the X11/Wayland
-# display sockets that display_available() -> browser_incapability() ->
-# browser_capable() keys off, and $HOME, which POSIX tools (gh, git, ssh, ...)
-# resolve their config dirs from (macOS bash 3.2 does NOT restore HOME in a
-# login shell when it is absent from the inherited env — 2026-08-06 agents lost
-# HOME and `gh auth status` flipped to "not logged in"). $USER / $LOGNAME are the
-# same class: a login shell does not restore them either, and the macOS Claude
-# Code CLI looks its keychain login up by account name — an agent PTY without
-# USER read a logged-in CLI as "Not logged in" (2026-09-26 Mode B takeover).
-# Forwarded non-empty only: an empty $DISPLAY means "no display", and
-# forwarding "" would make a stripped display falsely look present in the child.
-_HOST_PASSTHROUGH_ROWS = tuple(EnvField(key) for key in sorted(HOST_PASSTHROUGH_KEYS))
-
-# The machine's network proxy configuration. A service child that
-# builds or installs (the frontend's `npm run build` fetching Google Fonts for
-# next/font is the one that bit us) egresses through the environment these keys
-# describe, and the positive allowlist used to drop them — so a host that
-# reaches the network only through a proxy had no service child that could
-# build. Both spellings ride: the machine's shell / Clash-style tooling exports
-# the uppercase set, while npm, node and curl read the lowercase one. NO_PROXY
-# is the operator's tool for keeping loopback and the private network direct.
-#
-# Values are machine-local by construction — the parent environment is the only
-# source (an exporting shell, or `$MEIVA_HOME/.env` / `mirror.env`, which
-# `load_meiva_env` loads into os.environ before any child env is built), so no
-# repo file ever carries an address. Copied non-empty only, like the display
-# passthroughs above.
-_NETWORK_PROXY_ROWS = tuple(EnvField(key) for key in sorted(NETWORK_PROXY_KEYS))
 
 
 # meiva:note
@@ -111,45 +70,10 @@ def network_proxy_configured(environ: Mapping[str, str]) -> bool:
     return any(environ.get(key) for key in NETWORK_PROXY_KEYS)
 
 
-# The Redis ACL runtime password is a file-only data-plane credential like the
-# runner database password. derive_env emits it and process isolation strips it.
-REDIS_PASSWORD_ENV = "MEIVA_REDIS_PASSWORD"  # noqa: S105 — env key, not a credential
+# ── Health ports: service -> env-var alias ──
 
-# Non-Settings guide keys an agent process needs before Settings: the TLS bundle
-# for the config fetch on corp-MITM hosts, plus the JSON carriers above, all
-# passthrough rows.
-_GUIDE_PASSTHROUGH_KEYS = frozenset(
-    {
-        "SSL_CERT_FILE",
-        "REQUESTS_CA_BUNDLE",
-    }
-)
-
-
-# OS-canonical keys the delivery builders apply by mechanism, declared once for
-# the A1 inventory: PATH + VIRTUAL_ENV are REBUILT by the venv activation at the
-# delivery site (session_env — a login shell's profile would
-# otherwise drop them, and forwarding a launchd/cron PATH would degrade daemon
-# PATH), while TMPDIR / TEMP / TMP are copied non-empty into every child dict by
-# `child_env` below (a child without TMPDIR falls back to the OS default temp
-# root and any tool that pins a boot file to $TMPDIR drifts).
-_OS_CANONICAL_KEYS = frozenset({"PATH", "VIRTUAL_ENV"})
-_TEMP_DIR_KEYS = frozenset(TEMP_DIR_KEYS)
-
-_PASSTHROUGH_ROWS = (
-    _HOST_PASSTHROUGH_ROWS
-    + _NETWORK_PROXY_ROWS
-    + tuple(EnvField(key) for key in _GUIDE_PASSTHROUGH_KEYS | {REDIS_PASSWORD_ENV})
-    + tuple(EnvField(key) for key in _OS_CANONICAL_KEYS | _TEMP_DIR_KEYS)
-)
-
-# ── Health ports: service -> env-var alias (a derived view of Settings) ──
-
-# The health-port services (one Settings field each: `<svc>_health_port`,
-# alias `MEIVA_<SVC>_HEALTH_PORT`, scope=host). Adding a daemon with a health
-# port = one line here + the field in base/config/domains/services/settings.py; every
-# consumer (derive_env, daemon.health, start, dotenv_boot's force set) follows
-# automatically.
+# The health-port services (one env key each: `MEIVA_<SVC>_HEALTH_PORT`). Adding a daemon with a
+# health port = one line here; every consumer (derive_env, daemon.health, start) follows.
 _HEALTH_PORT_SERVICES: tuple[str, ...] = (
     "memory_indexer",
     "agent_host",
@@ -158,122 +82,42 @@ _HEALTH_PORT_SERVICES: tuple[str, ...] = (
 
 @lru_cache(maxsize=1)
 def health_port_env_aliases() -> dict[str, str]:
-    """`{service: env-var alias}` for every health-port service — the derive
-    surface. Derived from the Settings field names (fail-fast KeyError if a
-    declared service has no `<svc>_health_port` field), never hand-copied."""
-    return {svc: FIELD_ALIASES[f"{svc}_health_port"] for svc in _HEALTH_PORT_SERVICES}
+    """`{service: env-var alias}` for every health-port service — the derive surface."""
+    return {svc: f"MEIVA_{svc.upper()}_HEALTH_PORT" for svc in _HEALTH_PORT_SERVICES}
 
 
-# ── Derived sets (pure functions of the registry, memoized on first use) ──
+# ── Derived sets (pure functions of the inventory, memoized on first use) ──
 
-# Consumption-matrix declarations by FIELD NAME (alias renames follow; a missing
-# field is a KeyError — fail-fast, not a silent empty set).
-# Machine-identity fields: a unit's identity is a per-unit fact — it must come
-# from the unit's own .env / $MEIVA_HOME files, never from a parent process env.
-# The Redis executable selection is also home-owned: inheriting it would make
-# a sibling unit start a different server merely because of its caller.
-_IDENTITY_FIELDS = frozenset(
+_DERIVED_ENV_KEYS = frozenset(
     {
-        "machine_serve_gateway",
-        "machine_serve_agent_runner",
-        "machine_host",
-        "machine_name",
-        "machine_description",
-        "gateway_url",
+        "MEIVA_CLUSTER_SECRET",
+        "MEIVA_GATEWAY_PORT",
+        "MEIVA_GATEWAY_URL",
+        "MEIVA_GATEWAY_HEALTH_URL",
+        "MEIVA_FRONTEND_HEALTHCHECK_URL",
+        "MEIVA_APP_PORT",
+        "MEIVA_MEMORY_SEARCH_PORT",
+        "MEIVA_MEMORY_SEARCH_URI",
+        "MEIVA_BROWSER_CDP_PORT",
+        "MEIVA_PERMISSIONS_HELPER_PORT",
     }
 )
-# The derive_env() surface (base/cluster/derive.py): the cluster-isolation
-# keys a cluster subprocess strips from its inherited env so its own .env is
-# authoritative.
-_DERIVED_FIELDS = frozenset(
-    {
-        "cluster_secret",
-        "gateway_port",
-        "gateway_url",
-        "gateway_health_url",
-        "frontend_healthcheck_url",
-        "app_port",
-        "memory_search_port",
-        "memory_search_uri",
-        "browser_cdp_port",
-        "permissions_helper_port",
-    }
-)
-ADMIN_DATA_PLANE_ALIASES = frozenset({"MEIVA_REDIS_ADMIN_PASSWORD", REDIS_PASSWORD_ENV})
-
-
-def _scope_aliases(*scopes: str) -> frozenset[str]:
-    """Env aliases of every field whose scope is one of `scopes`.
-
-    Reads the boot-lite static index, not the live registry: `load_meiva_env`
-    runs these projections before Settings exists, and the registry build would
-    drag pydantic + all sub-models into every boot (#3621; index-vs-registry
-    equality locked by tests/components/base/test_config_lite_table.py)."""
-    return frozenset(FIELD_ALIASES[name] for name, scope in FIELD_SCOPES.items() if scope in scopes)
-
-
-@lru_cache(maxsize=1)
-def cluster_scope_aliases() -> frozenset[str]:
-    """Every cluster-scoped settings alias (cluster-pinned + cluster-default):
-    what a gateway process pops from its env and what dotenv_boot's env
-    authority force-or-drops (F-s4-4). A new cluster-scoped field lands here
-    automatically."""
-    return _scope_aliases("cluster-pinned", "cluster-default")
-
-
-@lru_cache(maxsize=1)
-def agent_runner_cluster_aliases() -> frozenset[str]:
-    """Agent-runner capability cluster-scoped aliases — the env vars a gateway
-    process drops from its os.environ (the gateway never reads them and
-    /api/bootstrap serves them from the .env FILE). Host-scope agent-runner keys
-    are deliberately NOT here: the gateway machine may also run agent daemons
-    (single box), and host-scope keys have no bootstrap fetch source. Derived:
-    capability=agent-runner AND cluster scope (validated against the gateway
-    consumption matrix by cli/commands/lifecycle/tests/startup/test_gateway_consumer_guard.py)."""
-    return frozenset(
-        FIELD_ALIASES[name]
-        for name, scope in FIELD_SCOPES.items()
-        if FIELD_CAPABILITIES[name] == "agent-runner"
-        and scope in ("cluster-pinned", "cluster-default")
-    )
-
-
-@lru_cache(maxsize=1)
-def env_identity_keys() -> frozenset[str]:
-    """Machine-IDENTITY env keys — stripped from the inherited environment when
-    spawning a cluster's subprocess (alongside `derived_env_keys()`), and
-    enforced by base.host.env.dotenv_boot.enforce_cluster_env_authority in EVERY
-    process that loads a unit's .env: a key the unit's .env declares is forced
-    from the file, an inherited one is dropped (the host-scoped gateway URL
-    key stays env-suppliable — dotenv_boot's `_identity_env_only`)."""
-    return frozenset(FIELD_ALIASES[n] for n in _IDENTITY_FIELDS)
 
 
 @lru_cache(maxsize=1)
 def derived_env_keys() -> frozenset[str]:
-    """The exact set of env-var names `derive_env()` produces — the
-    cluster-isolation keys. A subprocess started for a cluster strips these
-    from the inherited environment so the cluster's own $MEIVA_HOME/.env is
-    authoritative; otherwise the parent process (which imported base.config
-    and thereby loaded its own prod .env into os.environ) would leak prod
-    values into the child."""
-    return frozenset(FIELD_ALIASES[n] for n in _DERIVED_FIELDS) | frozenset(
-        health_port_env_aliases().values()
-    )
+    """The exact set of env-var names `derive_env()` produces."""
+    return _DERIVED_ENV_KEYS | frozenset(health_port_env_aliases().values())
 
 
 @lru_cache(maxsize=1)
 def session_forward_keys() -> frozenset[str]:
-    """The daemon/session child allowlist (settings half) — the host-scope
-    settings aliases (machine identity, per-unit health ports, the gateway URL
-    the fetch dials), plus MEIVA_HOME. No
-    cluster-scope value, no agent-scope knob, no non-modeled MEIVA_* identity
-    (audit F-s3-4: the old denylist forwarded MEIVA_AGENT_ID into daemon
-    sessions). The ambient passthroughs
-    (DISPLAY/WAYLAND_DISPLAY/HOME/USER/LOGNAME) and the temp-dir vars are applied by
-    `child_env`, not part of this set. A new host-scope field is forwarded
-    automatically."""
-    return _scope_aliases("host") | {MEIVA_HOME_ENV}
+    """The daemon/session child allowlist: the host-scope environment keys plus MEIVA_HOME.
+
+    Cluster-scoped values, agent-scoped knobs and non-modeled MEIVA_* identity (MEIVA_AGENT_ID)
+    do not ride a daemon session.
+    """
+    return HOST_SCOPE_ENV_KEYS | {MEIVA_HOME_ENV}
 
 
 # meiva:note
@@ -292,20 +136,13 @@ def session_credential_keys() -> frozenset[str]:
 
 
 def _ensure_validated() -> None:
-    """A1: a passthrough row whose key is also a Settings alias is a duplicate
-    declaration — two homes for one fact, the drift class this registry kills.
-    Runs once on first projection use (the row declarations are module
-    constants, but the Settings-alias side needs the registry build)."""
-    if getattr(_ensure_validated, "_done", False):
-        return
-    aliases = set(FIELD_ALIASES.values())
-    for row in _PASSTHROUGH_ROWS:
-        if row.key in aliases:
-            raise RuntimeError(
-                f"env key {row.key!r} is declared BOTH as a Settings field alias and as a "
-                f"passthrough row in base/host/env/registry.py — register it exactly once"
-            )
-    _ensure_validated._done = True  # type: ignore[attr-defined]
+    """A passthrough key cannot also be a session-forward key: two homes for one fact."""
+    overlap = _PASSTHROUGH_KEYS & session_forward_keys()
+    if overlap:
+        raise RuntimeError(
+            f"env key(s) {sorted(overlap)!r} are declared both as host-scope and passthrough keys "
+            "in base/host/env/registry.py — register each key exactly once"
+        )
 
 
 # meiva:note
@@ -313,13 +150,9 @@ def _ensure_validated() -> None:
 #
 # POSITIVE allowlist, not a drop list (an earlier Task Phase C, audit F-s3-4): a
 # non-modeled knob (MEIVA_AGENT_ID, ...) or agent-scope override never rides a
-# daemon session. Every daemon (gateway and
-# runner) gets the same session view; an agent process has no forwarding view (it is
-# launched with the launcher's own environment).
-# Host passthroughs (DISPLAY/WAYLAND_DISPLAY/HOME/USER/LOGNAME), the temp-dir vars and the
-# machine's network proxy configuration (NETWORK_PROXY_KEYS — the one egress
-# channel a build child needs; an earlier issue) are carried non-empty only — an
-# empty $DISPLAY means "no display".
+# daemon session. Host passthroughs (DISPLAY/WAYLAND_DISPLAY/HOME/USER/LOGNAME), the temp-dir
+# vars and the machine's network proxy configuration are carried non-empty only — an empty
+# $DISPLAY means "no display".
 #
 # The allow/drop decision is the DATA in this registry; the caller
 # (base.sessions.env_forwarding) is the mechanism that applies it.
@@ -339,27 +172,3 @@ def child_env(environ: Mapping[str, str]) -> dict[str, str]:
 # meiva:link base/host/env/docs/registry.md
 def process_environment() -> Mapping[str, str]:
     return os.environ
-
-
-def env_keep_set(role: ProcessProfile) -> frozenset[str]:
-    """The env-authority force families: keys whose unit-.env declaration must
-    win over a polluted parent environment (cluster-scope aliases + machine
-    identity). Role-independent today (every process enforces cluster env
-    authority); the parameter exists for the day a profile needs a different
-    keep set. dotenv_boot's per-unit force exemptions (health ports, the
-    gateway URL series, the cluster secret) are its own, applied on top."""
-    parse_process_profile(role)
-    _ensure_validated()
-    return cluster_scope_aliases() | env_identity_keys()
-
-
-def env_authority_drop_set(role: ProcessProfile) -> frozenset[str]:
-    """The env-authority drop families: keys removed from os.environ when the
-    unit's .env does not declare them (cluster-scope aliases + machine
-    identity). The gateway process additionally drops every agent-runner
-    cluster-scope alias UNCONDITIONALLY (it never reads them; /api/bootstrap
-    serves them from the .env FILE) — dotenv_boot applies that pop separately
-    via `agent_runner_cluster_aliases`."""
-    parse_process_profile(role)
-    _ensure_validated()
-    return cluster_scope_aliases() | env_identity_keys()

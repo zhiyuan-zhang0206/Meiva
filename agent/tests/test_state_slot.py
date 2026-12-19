@@ -76,9 +76,9 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.tests.langgraph_views import command_update
 from base.clock.tests.fakes import system_clock
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
 from base.paths import meiva_home, resolve_meiva_home

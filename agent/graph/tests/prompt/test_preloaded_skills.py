@@ -21,7 +21,7 @@ from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.packages.skills.tree import Skill, identifier
 from base.paths import meiva_home, skills_dir
 from meiva.input_composer.prompt.context_notes import (

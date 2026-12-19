@@ -1,10 +1,10 @@
 import pytest
 
 from base.agents.model.overlay_validation import InvalidConfigOverlay, validate_config_overlay
-from base.config import AgentSettings
+from base.host.env.tests.configuration import setting_str
 from base.lm.catalog import ModelCatalog
 
-_DEFAULT_SKILL_RECALL_MODEL = AgentSettings.from_environment({}).skill_recall_model
+_DEFAULT_SKILL_RECALL_MODEL = setting_str("skill_recall_model")
 
 
 def test_the_default_skill_recall_model_is_a_registered_decision_model(
@@ -94,8 +94,8 @@ def test_fast_acknowledgement_overlay_inherits_or_overrides_strict_booleans(
     model_catalog: ModelCatalog, enabled: bool
 ) -> None:
     from base.agents.model.overlay_validation import resolve_overlay_targets
-    from base.config.tests.configuration import defaults
     from base.host.env.agent_slices import AgentSlices
+    from base.host.env.tests.configuration import defaults
 
     assert resolve_overlay_targets({"fast_acknowledgement": enabled}) == ("fast_acknowledgement",)
     validate_config_overlay(

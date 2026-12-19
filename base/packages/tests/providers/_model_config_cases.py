@@ -12,9 +12,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from loguru import logger
 from pydantic import TypeAdapter
 
-from base.config import ConfigBoot
 from base.host.env.agent_slices import ModelOverrides
-from base.host.env.dotenv_boot import enforce_cluster_env_authority
 from base.lm.catalog import ModelCatalog
 from base.lm.factory import (
     build_chat_model,
@@ -419,24 +417,8 @@ def main() -> None:
         sys.stdout.write(json.dumps(_model_roster(catalog)) + "\n")
         return
     keys = TypeAdapter(dict[str, str]).validate_json(sys.argv[2])
-    home = resolve_meiva_home()
-    boot = ConfigBoot()
-    boot.boot()
-    snapshot = boot.view.lm
-    catalog = build_model_catalog(home=home)
-    legacy = case.endswith(("missing_mimo_key_raises", "missing_kimi_key_raises"))
-    if legacy:
-        assert snapshot.xiaomi_api_key is not None
-        assert snapshot.xiaomi_api_key.get_secret_value() == "legacy-settings-key"
-        assert snapshot.moonshot_api_key is not None
-        assert snapshot.moonshot_api_key.get_secret_value() == "legacy-settings-key"
-    (home / ".env").write_text("".join(f"{name}={value}\n" for name, value in keys.items()))
-    if legacy:
-        enforce_cluster_env_authority(os.environ, home)
-        assert "MIMO_API_KEY" not in os.environ
-        assert "MOONSHOT_API_KEY" not in os.environ
-    if case.startswith("validate_"):
-        assert all(name not in os.environ for name in keys)
+    del keys
+    catalog = build_model_catalog(home=resolve_meiva_home())
     output = StringIO()
     sink = logger.add(output, diagnose=False)
     try:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.config.tests.configuration import model_overrides
+from base.host.env.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.factory import build_chat_model, resolve_override
 from base.packages.tests.lm.llm_factory.factory_support import FakeLLM, install_fake_module

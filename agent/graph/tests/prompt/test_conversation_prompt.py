@@ -5,8 +5,8 @@ import pytest
 from base.agents.context.extensions import EMPTY
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER, REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 from meiva.input_composer.prompt.conversation import user_reply_section

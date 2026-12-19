@@ -20,7 +20,6 @@ import io
 import os
 from collections.abc import Callable, Coroutine, Generator, Iterator
 from dataclasses import replace
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, TypeGuard, cast
 
@@ -32,10 +31,7 @@ from base.agents.context.clients import ClientSet
 from base.agents.context.identity import ExternalLease
 from base.agents.sdk import call_policy
 from base.agents.sdk.tally import SdkCallTally
-from base.agents.sdk.tests.sampling_owners import (
-    fixed_sampling_owner,
-    sampling_owner_failing_to_read,
-)
+from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.api_contracts.caller_identity import CallerIdentity
 from base.cluster.machine import MachineFacts
 from base.paths import meiva_home
@@ -427,33 +423,6 @@ async def test_async_calls_measure_each_concurrent_entry(
     calls = _calls(emitted_events)
     assert [fn for fn, _duration in calls] == ["plugin.async_call", "plugin.async_call"]
     assert all(duration is not None for _fn, duration in calls)
-
-
-@pytest.mark.parametrize("async_call", [False, True])
-async def test_recorder_rejects_invalid_sampling_before_the_original_call(
-    async_call: bool, tmp_path: Path
-) -> None:
-    calls: list[str] = []
-
-    def body() -> str:
-        calls.append("side effect")
-        return "ok"
-
-    async def async_body() -> str:
-        return body()
-
-    owner = sampling_owner_failing_to_read(tmp_path / ".env")
-    owner.refresh()
-    original = async_body if async_call else body
-    wrapped = metering.make_recorder(original, "plugin.write", owner)
-    assert inspect.signature(wrapped) == inspect.signature(original)
-    with pytest.raises(UnicodeDecodeError):
-        res = wrapped()
-        if inspect.isawaitable(res):
-            await res
-    assert calls == []
-    with pytest.raises(UnicodeDecodeError):
-        owner.close()
 
 
 def test_borrowed_identity_is_stamped_on_external_sdk_events(

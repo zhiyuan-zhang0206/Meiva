@@ -4,7 +4,7 @@
 # frontend and the gateway under one host (`/api` to the gateway, everything else to Gate). It is
 # parsed here once, at the boundary, into canonical origins, and every "is this page one of our
 # entries?" question is asked of `is_browser_origin_url`. Stdlib only, so it is safe to import
-# during the Settings load (base.config) and from base.cluster. The Gate login page
+# at module load and from base.cluster. The Gate login page
 # (`services/entrypoints/gate/static/login.html`) and the frontend
 # (`ui/web/src/lib/transport/gateway-origin.ts`) repeat the membership test over the same list.
 from __future__ import annotations

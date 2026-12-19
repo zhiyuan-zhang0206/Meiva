@@ -7,8 +7,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from agent.graph.hooks.compact import generate_summary
 from agent.graph.hooks.tests.scripted_model import ScriptedModel
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home

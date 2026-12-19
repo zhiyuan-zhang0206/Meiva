@@ -19,13 +19,12 @@ from pathlib import Path
 
 import pytest
 
-from base import config, paths
-from base.config.base import unit_home
+from base import paths
 from base.paths.home import home_from_env
 from base.paths.tests.homes import point_home
 
 _REPO = Path(__file__).resolve().parents[3]
-_CHILD = Path(__file__).with_name("_config_child.py")
+_CHILD = Path(__file__).with_name("_home_child.py")
 
 
 # meiva:note
@@ -134,14 +133,8 @@ def test_a_fresh_interpreter_with_no_variable_resolves_to_dot_meiva(tmp_path: Pa
     assert (fake_home / ".meiva").is_dir()
 
 
-# Every base consumer that once captured the home at import (or bound it through the
-# Settings field) now derives its path when called. Each row maps a home to the path
-# the consumer must yield for it. The consumers that live in other packages (the
-# memory pool, the OCR binary, the permissions-helper build directory) carry the same
-# test in their own package's tests.
 _CONSUMERS: list[tuple[str, Callable[[], Path], str]] = [
     ("paths.meiva_home", paths.meiva_home, ""),
-    ("config path-field default", unit_home, ""),
 ]
 
 
@@ -162,10 +155,3 @@ def test_every_consumer_follows_the_variable_after_import(
     assert consumer() == first / relative, name
     point_home(monkeypatch, second)
     assert consumer() == second / relative, name
-
-
-def test_the_config_surface_carries_no_home_field() -> None:
-    """The home is not configuration: a Settings field would be a second source
-    captured at construction."""
-    assert "meiva_home" not in config.field_names()
-    assert "MEIVA_HOME" not in config.field_alias_map().values()

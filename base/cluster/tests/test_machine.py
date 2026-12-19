@@ -2,9 +2,9 @@
 # `base.cluster.machine` contracts — explicitly owned resolution and validation.
 #
 # `ConfiguredMachineIdentity.role` is derived from independent capability booleans
-# (serve_gateway / serve_agent_runner), each the settings
-# bool of its `MEIVA_MACHINE_SERVE_*` key (None = off). The home's `.env` is the only source:
-# identity files in the home are not read (`test_identity_files_in_the_home_are_not_read`).
+# (serve_gateway / serve_agent_runner); None = off. Identity comes from the machine facts source
+# the root supplies (normally the host's host.json bootstrap); identity files in the home are
+# not read (`test_identity_files_in_the_home_are_not_read`).
 # Role injection is exercised through the public `ConfiguredMachineIdentity.set/role` contract.
 # meiva:link base/cluster/machine/docs/machine.md
 
@@ -25,7 +25,7 @@ from base.cluster.machine import (
 )
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.faults import InvalidRoleIdentity
-from base.config import ConfigBoot
+from base.cluster.machine.tests.identity import TestMachineConfig
 from base.paths.tests.homes import point_home
 
 _SECRET = "cluster-" + "s" * 24
@@ -34,21 +34,24 @@ _SECRET = "cluster-" + "s" * 24
 def test_owned_identity_reads_fields_independently_and_caches_absence(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    bad_home = tmp_path / "bad_utf8"
-    bad_home.mkdir()
-    (bad_home / ".env").write_bytes(b"\xff")
-    with monkeypatch.context() as m:
-        point_home(m, bad_home)
-        poisoned = ConfiguredMachineIdentity(ConfigBoot())
-        poisoned.set(role="agent-runner", host="localhost", description=None)
-        assert poisoned.role() == frozenset({"agent-runner"})
-        assert poisoned.host() == "localhost"
-        assert poisoned.description() is None
-        with pytest.raises(UnicodeDecodeError):
-            poisoned.name()
+    class _BrokenName(TestMachineConfig):
+        @property
+        def machine_name(self) -> str:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
 
-    config = ConfigBoot()
-    config.read_process_environment()
+        @machine_name.setter
+        def machine_name(self, _value: str) -> None:
+            pass
+
+    poisoned = ConfiguredMachineIdentity(_BrokenName())
+    poisoned.set(role="agent-runner", host="localhost", description=None)
+    assert poisoned.role() == frozenset({"agent-runner"})
+    assert poisoned.host() == "localhost"
+    assert poisoned.description() is None
+    with pytest.raises(UnicodeDecodeError):
+        poisoned.name()
+
+    config = TestMachineConfig()
     config.set_field("machine_name", "")
     config.set_field("machine_serve_gateway", False)
     config.set_field("machine_serve_agent_runner", True)
@@ -68,16 +71,14 @@ def test_owned_identity_reads_fields_independently_and_caches_absence(
 
 
 def test_owned_identity_reset_reloads_only_its_own_readers() -> None:
-    first_config = ConfigBoot()
-    first_config.read_process_environment()
+    first_config = TestMachineConfig()
     first_config.set_field("machine_name", " initial-a ")
     first_config.set_field("machine_serve_gateway", True)
     first_config.set_field("machine_serve_agent_runner", False)
     first_config.set_field("machine_host", " host-a ")
     first_config.set_field("machine_description", " details ")
 
-    second_config = ConfigBoot()
-    second_config.read_process_environment()
+    second_config = TestMachineConfig()
     second_config.set_field("machine_name", "initial-b")
     second_config.set_field("machine_serve_gateway", False)
     second_config.set_field("machine_serve_agent_runner", True)
@@ -105,8 +106,7 @@ def test_owned_identity_reset_reloads_only_its_own_readers() -> None:
 
 
 def test_owned_identity_rejects_invalid_supplied_facts() -> None:
-    config = ConfigBoot()
-    config.read_process_environment()
+    config = TestMachineConfig()
     config.set_field("machine_name", " ")
     owner = ConfiguredMachineIdentity(config)
     with pytest.raises(MachineNameMissing):
@@ -162,8 +162,7 @@ def test_declared_facts_and_replacements_stay_stable_after_the_supplied_list_cha
 
 
 def test_captured_facts_do_not_follow_a_legacy_owners_repair_and_reset() -> None:
-    config = ConfigBoot()
-    config.read_process_environment()
+    config = TestMachineConfig()
     for field, value in {
         "machine_name": "before",
         "machine_host": "h1",
@@ -202,8 +201,7 @@ def test_explicit_capture_preserves_missing_facts_and_overrides_before_reading_i
     with pytest.raises(MachineRoleInvalid, match="fixed test fault"):
         MachineFacts.capture(invalid)
 
-    config = ConfigBoot()
-    config.read_process_environment()
+    config = TestMachineConfig()
     config.set_field("machine_name", "configured-name")
     for flag in [
         "machine_serve_gateway",
@@ -216,48 +214,47 @@ def test_explicit_capture_preserves_missing_facts_and_overrides_before_reading_i
         missing.role()
 
 
-def test_capture_does_not_convert_unrelated_reader_failures_to_missing_facts(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    chmod_home = tmp_path / "chmod_home"
-    chmod_home.mkdir()
-    env_file = chmod_home / ".env"
-    env_file.write_text("MEIVA_MACHINE_NAME=m\n", encoding="utf-8")
-    env_file.chmod(0o000)
-    try:
-        point_home(monkeypatch, chmod_home)
-        with pytest.raises(PermissionError):
-            ConfiguredMachineIdentity(ConfigBoot()).role()
-        owner = ConfiguredMachineIdentity(ConfigBoot())
-        owner.set(name="m", host="h", description=None)
-        assert MachineFacts.capture(owner, role="gateway").role() == frozenset({"gateway"})
-        with pytest.raises(PermissionError):
-            MachineFacts.capture(owner)
-    finally:
-        env_file.chmod(0o600)
+def test_capture_does_not_convert_unrelated_reader_failures_to_missing_facts() -> None:
+    class _DeniedFlags(TestMachineConfig):
+        @property
+        def machine_serve_gateway(self) -> bool | None:
+            raise PermissionError("machine flags unreadable")
+
+        @machine_serve_gateway.setter
+        def machine_serve_gateway(self, _value: bool | None) -> None:
+            pass
+
+        @property
+        def machine_serve_agent_runner(self) -> bool | None:
+            raise PermissionError("machine flags unreadable")
+
+        @machine_serve_agent_runner.setter
+        def machine_serve_agent_runner(self, _value: bool | None) -> None:
+            pass
+
+    owner = ConfiguredMachineIdentity(_DeniedFlags(machine_host="h", machine_description=""))
+    with pytest.raises(PermissionError):
+        owner.role()
+    owner.set(name="m", host="h", description=None)
+    assert MachineFacts.capture(owner, role="gateway").role() == frozenset({"gateway"})
+    with pytest.raises(PermissionError):
+        MachineFacts.capture(owner)
 
 
 @pytest.fixture
-def machine_config() -> ConfigBoot:
+def machine_config() -> TestMachineConfig:
     """A test root owns its snapshot and field repairs, independent of other roots."""
-    config = ConfigBoot()
-    config.read_process_environment()
-    for field in (
-        "machine_serve_gateway",
-        "machine_serve_agent_runner",
-    ):
-        config.set_field(field, None)
-    return config
+    return TestMachineConfig()
 
 
 @pytest.fixture
-def machine_identity(machine_config: ConfigBoot) -> ConfiguredMachineIdentity:
+def machine_identity(machine_config: TestMachineConfig) -> ConfiguredMachineIdentity:
     return ConfiguredMachineIdentity(machine_config)
 
 
 def test_machine_role_follows_each_settings_flag(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
     machine_config.set_field("machine_serve_gateway", True)
@@ -267,7 +264,7 @@ def test_machine_role_follows_each_settings_flag(
 
 def test_machine_role_single_box(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
     """Both capability flags true -> single-box gateway,agent-runner set."""
@@ -284,7 +281,7 @@ def test_machine_role_raises_when_neither(machine_identity: ConfiguredMachineIde
 
 def test_machine_role_raises_when_both_false(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
     """Explicit false in both flags -> no capability -> Missing (not a silent
@@ -298,7 +295,7 @@ def test_machine_role_raises_when_both_false(
 def test_identity_files_in_the_home_are_not_read(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
     """The home's `.env` is the only identity source: the `machine_*`, `gateway_url`
@@ -380,7 +377,7 @@ def test_parse_roles_accepts_observability_station(
 
 def test_machine_description_comes_from_settings(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
 
@@ -390,7 +387,7 @@ def test_machine_description_comes_from_settings(
 
 def test_machine_description_none_when_empty(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
 
@@ -434,7 +431,7 @@ def test_owned_identity_set_overrides_resolution(
 
 def test_owned_identity_set_is_per_field_independent(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
     """Injecting only role must not force name resolution (a role-only test
@@ -452,7 +449,7 @@ def test_owned_identity_set_is_per_field_independent(
 
 def test_owned_identity_reset_reresolves(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
 
@@ -478,7 +475,7 @@ def test_owned_identity_set_description_none_is_explicit(
 
 def test_reachable_host_comes_from_settings(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
     machine_config.set_field("machine_host", " 10.0.0.1 ")
@@ -487,7 +484,7 @@ def test_reachable_host_comes_from_settings(
 
 def test_reachable_host_defaults_to_localhost(
     monkeypatch: pytest.MonkeyPatch,
-    machine_config: ConfigBoot,
+    machine_config: TestMachineConfig,
     machine_identity: ConfiguredMachineIdentity,
 ) -> None:
     """Empty -> `localhost` (single-box zero-config). A remote runner that lands

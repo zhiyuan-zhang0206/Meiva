@@ -18,9 +18,9 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
 from base.agents.tests.langgraph_views import command_update
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords

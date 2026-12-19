@@ -6,7 +6,7 @@
 # (`LINT_STRUCTURE_BASELINE_BASE`, else the merge base with `origin/main`). A decrease passes
 # without touching the baseline, and an occurrence may move between files. `--write-baseline`
 # tightens the cap to the tree. A kind the comparison commit does not record yet is capped at
-# its first count. `scripts/lint/config_plane.py` and `vocabulary.py` are its instances.
+# its first count. `scripts/lint/ratchets/vocabulary.py` is its instance.
 
 from __future__ import annotations
 

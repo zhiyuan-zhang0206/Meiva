@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -16,17 +17,12 @@ from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 
 # meiva:note
-# The child's home carries an invalid configuration value, so it cannot prepare configuration: construction must still be lazy.
-def test_root_construction_reads_no_configuration(tmp_path: Path) -> None:
+# Constructing independent command roots reads no home state and creates nothing.
+def test_root_construction_reads_no_home_state(tmp_path: Path) -> None:
     user_home = tmp_path / "user"
     user_home.mkdir()
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
-    env_file = home / ".env"
-    env_file.write_text(
-        "MEIVA_MACHINE_SERVE_GATEWAY=true\nMEIVA_MACHINE_SERVE_AGENT_RUNNER=notabool\n"
-    )
-    before = env_file.read_bytes()
 
     child = run_bounded(
         [
@@ -49,8 +45,7 @@ def test_root_construction_reads_no_configuration(tmp_path: Path) -> None:
     )
 
     assert child.returncode == 0, child.stderr
-    assert env_file.read_bytes() == before
-    assert sorted(path.name for path in home.iterdir()) == [".env"]
+    assert list(home.iterdir()) == []
 
 
 def test_the_machine_is_the_node_the_hosts_host_json_names(tmp_path: Path) -> None:
@@ -135,8 +130,6 @@ def test_the_runtime_holds_the_session_the_checkout_and_the_terminal_of_the_proc
     assert runtime.terminal.stdout is sys.stdout
 
 
-def test_creating_a_runtime_boots_no_environment(tmp_path: Path) -> None:
+def test_creating_a_runtime_reads_the_launch_environment_only(tmp_path: Path) -> None:
     runtime = CommandRuntime.create(tmp_path)
-    assert runtime.environment.values is None
-    runtime.environment.values = {"MEIVA_MACHINE_NAME": "desk"}
-    assert runtime.host_after_config().environ == {"MEIVA_MACHINE_NAME": "desk"}
+    assert runtime.host.environ == os.environ

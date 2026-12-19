@@ -4,7 +4,7 @@ from dataclasses import fields as dataclass_fields
 
 import pytest
 
-from base.config import per_agent_field_names
+from base.host.env.agent_slices import per_agent_field_names
 from base.lm.catalog import ModelCatalog
 from base.lm.registry import (
     ModelSpec,
@@ -206,7 +206,7 @@ def test_unknown_setting_fails_fast(*, model_catalog: ModelCatalog) -> None:
             "labeler_model",
             model="deepseek-flash",
             models=model_catalog.models,
-            explicit=default_field("labeler_model"),
+            explicit=None,
         )
 
 

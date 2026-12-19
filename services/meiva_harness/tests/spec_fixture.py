@@ -12,8 +12,7 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from base.config.environment_read import environment_field_reader
-from base.host.env.config_lite_table import FIELD_DOMAINS, SENSITIVE_FIELDS
+from base.host.env.agent_slices import SETTING_DOMAINS, agent_default_reader
 from services.meiva_harness.launch_spec import HarnessLaunchSpec
 
 MODEL = "claude-haiku-4-5-20251001"
@@ -35,11 +34,9 @@ def _json_value(value: object) -> JsonValue:
 
 
 def default_settings(*, llm_override: str = "") -> dict[str, JsonValue]:
-    reader = environment_field_reader({})
     settings = {
-        name: _json_value(reader(domain, name))
-        for name, domain in FIELD_DOMAINS.items()
-        if name not in SENSITIVE_FIELDS
+        name: _json_value(agent_default_reader(domain, name))
+        for name, domain in SETTING_DOMAINS.items()
     }
     settings["llm_model"] = MODEL
     settings["sdk_disable"] = [

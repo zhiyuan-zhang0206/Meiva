@@ -1161,7 +1161,7 @@ jobs:
       - name: Run pre-commit structural gates (--all-files)
         if: github.event_name != 'pull_request'
         env:
-          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-tests-location-full,check-committed-merge-conflict
+          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-tests-location-full,check-committed-merge-conflict
         run: |
           env -u VIRTUAL_ENV uv run pre-commit run --all-files
           env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --all-files
@@ -1170,7 +1170,7 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         env:
-          SKIP: lint-vocabulary,check-doc-references,lint-skill-descriptions,ruff,ruff-format,pyright,meizel-check-changed,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-tests-location-full,check-committed-merge-conflict
+          SKIP: lint-vocabulary,check-doc-references,lint-skill-descriptions,ruff,ruff-format,pyright,meizel-check-changed,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-tests-location-full,check-committed-merge-conflict
         run: |
           path_file="$(mktemp)"
           trap 'rm -f "$path_file"' EXIT
@@ -1319,7 +1319,6 @@ jobs:
               codegen_ids = (
                   "types-codegen-fresh",
                   "constants-codegen-fresh",
-                  "config-lite-table-fresh",
               )
               run_codegen = True
               if os.environ["EVENT_NAME"] == "pull_request":
@@ -1327,8 +1326,8 @@ jobs:
                       "git", "diff", "--name-only", "--no-renames", "-z",
                       os.environ["LINT_STRUCTURE_BASELINE_BASE"], "HEAD",
                   ])
-                  # The hook regexes own the union (including ui/web/openapi.json
-                  # and base/config/; not db/schema.sql).
+                  # The hook regexes own the union (including ui/web/openapi.json;
+                  # not db/schema.sql).
                   config = yaml.safe_load(Path(".pre-commit-config.yaml").read_text())
                   hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
                   patterns = [re.compile(hooks[hook_id]["files"]) for hook_id in codegen_ids]
@@ -1354,7 +1353,6 @@ jobs:
         run: |
           env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual types-codegen-fresh --all-files
           env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual constants-codegen-fresh --all-files
-          env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual config-lite-table-fresh --all-files
 
   backend-shard:
     name: backend shard (${{ matrix.group }}/8)

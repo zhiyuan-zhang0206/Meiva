@@ -6,22 +6,16 @@ and the event write (`emit`).
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
 
 from base.agents.sdk import call_policy, keep_sample
 from base.agents.sdk import telemetry as sdk_usage_telemetry
 from base.agents.sdk.call_policy import SamplingPolicy
 from base.agents.sdk.tally import SdkCallTally
-from base.agents.sdk.tests.sampling_owners import (
-    fixed_sampling_owner,
-    sampling_owner_failing_to_read,
-    sampling_owner_serving,
-)
+from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner, sampling_owner_serving
 from base.clock.tests.seeded_rng import seeded_rng
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
@@ -299,9 +293,7 @@ def test_live_sampling_keeps_tally_complete(
     emitted_events: EmittedEvents,
     tmp_path: Path,
 ) -> None:
-    sampling_owner = sampling_owner_serving(
-        SamplingPolicy(sampling_enabled=True, sample_every=10), tmp_path / "sampled.env"
-    )
+    first_owner = sampling_owner_serving(SamplingPolicy(sampling_enabled=True, sample_every=10))
     tally = SdkCallTally()
     reference = seeded_rng()
     sampled = sum(keep_sample(10, reference.random()) for _ in range(40))
@@ -314,7 +306,7 @@ def test_live_sampling_keeps_tally_complete(
             {},
             identity={},
             tally=tally,
-            sampling_owner=sampling_owner,
+            sampling_owner=first_owner,
         )
     sdk_usage_telemetry.run_metered(
         "files.read",
@@ -324,7 +316,7 @@ def test_live_sampling_keeps_tally_complete(
         identity={},
         tally=tally,
         sampling_owner=sampling_owner_serving(
-            SamplingPolicy(sampling_enabled=False, sample_every=10), tmp_path / "unsampled.env"
+            SamplingPolicy(sampling_enabled=False, sample_every=10)
         ),
     )
     assert [event.attributes["sample_rate"] for event in emitted_events] == [10] * sampled + [1]
@@ -339,8 +331,8 @@ def test_two_alternating_functions_are_each_sampled(
     emitted_events: EmittedEvents,
     tmp_path: Path,
 ) -> None:
-    sampling_owner = sampling_owner_serving(
-        SamplingPolicy(sampling_enabled=True, sample_every=2), tmp_path / "alternating.env"
+    alternating_owner = sampling_owner_serving(
+        SamplingPolicy(sampling_enabled=True, sample_every=2)
     )
     tally = SdkCallTally()
     for _ in range(1000):
@@ -352,7 +344,7 @@ def test_two_alternating_functions_are_each_sampled(
                 {},
                 identity={},
                 tally=tally,
-                sampling_owner=sampling_owner,
+                sampling_owner=alternating_owner,
             )
 
     kept = [str(event.attributes["fn"]) for event in emitted_events]
@@ -360,136 +352,6 @@ def test_two_alternating_functions_are_each_sampled(
     assert 400 <= kept.count("files.read") <= 600
     assert 400 <= kept.count("files.write") <= 600
     assert tally.snapshot() == {"files.read": 1000, "files.write": 1000}
-
-
-def _invalid_policy_owner(failure: str, directory: Path) -> call_policy.SamplingPolicyOwner:
-    env_path = directory / ".env"
-    if failure == "schema":
-        owner = sampling_owner_serving(SamplingPolicy(), env_path)
-        env_path.write_text("MEIVA_SDK_CALL_SAMPLE_EVERY=0\n")
-        return owner
-    return sampling_owner_failing_to_read(env_path)
-
-
-@pytest.mark.parametrize("async_call", [False, True])
-@pytest.mark.parametrize("failure", ["schema", "unreadable"])
-async def test_invalid_policy_blocks_sdk_side_effects(
-    tmp_path: Path,
-    async_call: bool,
-    failure: str,
-) -> None:
-    sampling_owner = _invalid_policy_owner(failure, tmp_path)
-    sampling_owner.refresh()
-    calls: list[str] = []
-
-    def body() -> None:
-        calls.append("side effect")
-
-    async def async_body() -> None:
-        body()
-
-    error = {
-        "schema": ValidationError,
-        "unreadable": UnicodeDecodeError,
-    }[failure]
-    tally = SdkCallTally()
-    for _ in range(2):
-        with pytest.raises(error):
-            if async_call:
-                await sdk_usage_telemetry.run_metered_async(
-                    "files.write",
-                    async_body,
-                    (),
-                    {},
-                    identity={},
-                    tally=tally,
-                    sampling_owner=sampling_owner,
-                )
-            else:
-                sdk_usage_telemetry.run_metered(
-                    "files.write",
-                    body,
-                    (),
-                    {},
-                    identity={},
-                    tally=tally,
-                    sampling_owner=sampling_owner,
-                )
-    assert tally.snapshot() == {}
-    assert calls == []
-
-
-@pytest.mark.parametrize("async_call", [False, True])
-@pytest.mark.parametrize("original", [ValueError("SDK failed"), asyncio.CancelledError()])
-async def test_started_call_uses_its_snapshot_and_preserves_its_exception(
-    emitted_events: EmittedEvents,
-    tmp_path: Path,
-    async_call: bool,
-    original: BaseException,
-) -> None:
-    env_path = tmp_path / ".env"
-    sampling_owner = sampling_owner_serving(SamplingPolicy(), env_path, refresh_seconds=3600.0)
-    nested: list[str] = []
-
-    def body() -> None:
-        env_path.write_text("MEIVA_SDK_CALL_SAMPLE_EVERY=0\n")
-        sampling_owner.refresh()
-        with pytest.raises(ValidationError):
-            sdk_usage_telemetry.run_metered(
-                "inner.call",
-                lambda: nested.append("must not run"),
-                (),
-                {},
-                identity={},
-                sampling_owner=sampling_owner,
-            )
-        raise original
-
-    async def async_body() -> None:
-        body()
-
-    with pytest.raises(type(original)) as caught:
-        if async_call:
-            await sdk_usage_telemetry.run_metered_async(
-                "outer.call",
-                async_body,
-                (),
-                {},
-                identity={},
-                sampling_owner=sampling_owner,
-            )
-        else:
-            sdk_usage_telemetry.run_metered(
-                "outer.call",
-                body,
-                (),
-                {},
-                identity={},
-                sampling_owner=sampling_owner,
-            )
-    assert caught.value is original
-    assert nested == []
-    assert next(iter(emitted_events)).attributes["fn"] == "outer.call"
-    with pytest.raises(ValidationError):
-        sdk_usage_telemetry.run_metered(
-            "next.call",
-            lambda: nested.append("must not run"),
-            (),
-            {},
-            identity={},
-            sampling_owner=sampling_owner,
-        )
-    assert nested == []
-
-
-def test_direct_emit_propagates_policy_errors_without_creating_events(
-    emitted_events: EmittedEvents, tmp_path: Path
-) -> None:
-    sampling_owner = sampling_owner_failing_to_read(tmp_path / ".env")
-    sampling_owner.refresh()
-    with pytest.raises(UnicodeDecodeError):
-        sdk_usage_telemetry.emit("files.write", identity={}, sampling_owner=sampling_owner)
-    assert len(emitted_events) == 0
 
 
 def test_tally_counts_a_failed_public_entry_too(

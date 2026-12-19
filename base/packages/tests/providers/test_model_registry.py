@@ -5,7 +5,7 @@ from dataclasses import fields as dataclass_fields
 
 import pytest
 
-from base.config import field_names
+from base.host.env.agent_slices import AGENT_SETTING_DEFAULTS
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.lm.registry import (
@@ -26,12 +26,11 @@ def _validate_with(overrides: dict[str, ModelSpec]) -> None:
     reg.validate_models({**catalog.models, **overrides}, prices=catalog.prices)
 
 
-def test_tuning_field_names_are_real_config_fields() -> None:
-    config_fields = field_names()
+def test_tuning_field_names_are_agent_setting_fields() -> None:
     for f in dataclass_fields(ModelTuning):
-        assert f.name in config_fields, (
-            f"ModelTuning.{f.name} has no matching config field — rename it in "
-            f"base/lm/registry.py to track the settings field"
+        assert f.name in AGENT_SETTING_DEFAULTS, (
+            f"ModelTuning.{f.name} has no matching agent setting — rename it in "
+            f"base/lm/registry.py to track the setting field"
         )
 
 
@@ -86,16 +85,10 @@ def test_deepseek_stall_wave_ttft_default_is_150(*, model_catalog: ModelCatalog)
     )
 
 
-def test_sentinelized_config_fields_default_to_none() -> None:
-    from pydantic_core import PydanticUndefined
-
-    from base.config import FIELD_INFOS
-
+def test_model_tuned_settings_default_to_none() -> None:
     for f in dataclass_fields(ModelTuning):
-        default = FIELD_INFOS[f.name].default
-        assert default is None and default is not PydanticUndefined, (
-            f"config field {f.name!r} default is {default!r}, expected the None "
-            f"sentinel (its shared default lives on DEFAULT_TUNING)"
+        assert AGENT_SETTING_DEFAULTS[f.name][1] is None, (
+            f"agent setting {f.name!r} must leave its default to DEFAULT_TUNING"
         )
 
 

@@ -1,288 +1,104 @@
 # meiva:note
-# Derivation-rule tests for the env registry (R2 convergence point A).
-#
-# The old seam tests (test_profile_env_keys.py) held hand-written snapshots
-# against the field registry. The snapshots are gone — the registry's projections
-# (`base/host/env/registry.py`) are pure functions of the Settings class metadata.
-# These tests pin the DERIVATION RULES instead: each projection is re-computed
-# here independently from the raw metadata (`FIELD_REFS` + scope/capability/alias),
-# so a future change to a rule (e.g. reverting to capability-derived sets — the
-# #1570 P0 shape) is a deliberate, test-breaking change. Structural invariants
-# (A1/A3) are pinned alongside.
+# The env-key inventory and its child-env projections.
 
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
-from pathlib import Path
 
 
-def _fields() -> dict[str, dict[str, object]]:
-    # meiva:note
-    # The raw flat field registry (name -> _FieldRef with scope/capability).
-    from base.config import FIELD_REFS, field_alias, schema_extra
+def test_session_forward_carries_host_scope_keys_and_home() -> None:
+    from base.host.env.registry import HOST_SCOPE_ENV_KEYS, MEIVA_HOME_ENV, session_forward_keys
 
-    return {
-        name: {
-            "alias": field_alias(name),
-            "scope": schema_extra(ref.info).get("scope"),
-            "capability": ref.capability,
-        }
-        for name, ref in FIELD_REFS.items()
-    }
+    expected = frozenset(HOST_SCOPE_ENV_KEYS) | {MEIVA_HOME_ENV}
+    assert session_forward_keys() == expected
+    assert "MEIVA_AGENT_ID" not in session_forward_keys()
+    assert {"MEIVA_GATEWAY_URL", "MEIVA_GATEWAY_PORT"} <= session_forward_keys()
 
 
-def _aliases_with(
-    *, scope: tuple[str, ...] | None = None, capability: str | None = None
-) -> frozenset[str]:
-    # meiva:note
-    # Independent recomputation of a scope/capability slice of the registry.
-    out: set[str] = set()
-    for _name, meta in _fields().items():
-        if scope is not None and meta["scope"] not in scope:
-            continue
-        if capability is not None and meta["capability"] != capability:
-            continue
-        out.add(str(meta["alias"]))
-    return frozenset(out)
+def test_session_forward_carries_the_ambient_passthroughs() -> None:
+    from base.host.env.registry import HOST_PASSTHROUGH_KEYS
 
-
-class TestScopeDerivationRules:
-    # meiva:note
-    # The scope-derived projections must equal an independent registry scan —
-    # a new field with the right scope metadata lands in every correct projection
-    # (A3); a rule change (e.g. deriving from capability — the #1570 P0 shape) is
-    # a deliberate, test-breaking change.
-
-    def test_cluster_scope_is_cluster_pinned_plus_cluster_default(self) -> None:
-        from base.host.env.registry import cluster_scope_aliases
-
-        expected = _aliases_with(scope=("cluster-pinned", "cluster-default"))
-        assert cluster_scope_aliases() == expected
-
-    def test_session_forward_is_host_scope(self) -> None:
-        from base.host.env.registry import MEIVA_HOME_ENV, session_forward_keys
-
-        # meiva:note
-        # The home is no Settings field; it rides every child as a declared key.
-        expected = _aliases_with(scope=("host",)) | {MEIVA_HOME_ENV}
-        assert session_forward_keys() == expected
-        # meiva:note
-        # The F-s3-4 headline: per-agent identity never rides a daemon session.
-        assert "MEIVA_AGENT_ID" not in session_forward_keys()
-
-    def test_session_forward_carries_the_ambient_passthroughs(self) -> None:
-        from base.host.env.registry import HOST_PASSTHROUGH_KEYS
-
-        assert (
-            frozenset({"DISPLAY", "WAYLAND_DISPLAY", "HOME", "USER", "LOGNAME"})
-            == HOST_PASSTHROUGH_KEYS
-        )
-
-    def test_child_env_carries_the_login_identity(self) -> None:
-        # meiva:note
-        # A PTY child without USER reads a logged-in macOS Claude Code CLI as
-        # "Not logged in" (its keychain lookup keys on the account name).
-        from base.host.env.registry import child_env
-
-        env = child_env({"USER": "operator", "LOGNAME": "operator"})
-        assert env["USER"] == "operator"
-        assert env["LOGNAME"] == "operator"
-
-    def test_child_env_carries_the_machine_network_proxy_configuration(self) -> None:
-        # meiva:note
-        # an earlier Issue: the machine's proxy configuration is ambient host config —
-        # the egress a building child (`npm run build` fetching Google Fonts for
-        # next/font) cannot re-source itself — so every child env carries it,
-        # in both spellings (a shell exports HTTP(S)_PROXY; npm/node/curl read the
-        # lowercase set), non-empty only (an empty ALL_PROXY means "direct").
-        from base.host.env.registry import NETWORK_PROXY_KEYS, child_env, network_proxy_configured
-
-        assert {
-            "HTTP_PROXY",
-            "HTTPS_PROXY",
-            "ALL_PROXY",
-            "NO_PROXY",
-            "http_proxy",
-            "https_proxy",
-            "all_proxy",
-            "no_proxy",
-        } == NETWORK_PROXY_KEYS
-        direct: dict[str, str] = {}
-        proxied = {
-            "HTTPS_PROXY": "http://127.0.0.1:7897",
-            "no_proxy": "localhost,127.0.0.1",
-            "ALL_PROXY": "",
-        }
-        assert not (NETWORK_PROXY_KEYS & set(child_env(direct)))
-        # meiva:note
-        # The family's single reader (adapter handshakes can ask it): any
-        # non-empty proxy key, either spelling.
-        assert network_proxy_configured(proxied) is True
-        assert network_proxy_configured(direct) is False
-        env = child_env(proxied)
-        assert env["HTTPS_PROXY"] == "http://127.0.0.1:7897"
-        assert env["no_proxy"] == "localhost,127.0.0.1"
-        assert "ALL_PROXY" not in env
-
-    def test_the_cluster_secret_rides_no_forwarded_view(self) -> None:
-        # meiva:note
-        # The human bearer stays on the gateway: no daemon / session child receives
-        # it, even when the launcher's environment carries it.
-        from base.host.env.registry import child_env, session_forward_keys
-
-        launcher = {"MEIVA_CLUSTER_SECRET": "human-bearer"}
-        assert "MEIVA_CLUSTER_SECRET" not in session_forward_keys()
-        assert "MEIVA_CLUSTER_SECRET" not in child_env(launcher)
-
-    def test_agent_runner_cluster_aliases_are_capability_plus_cluster_scope(self) -> None:
-        from base.host.env.registry import agent_runner_cluster_aliases
-
-        expected = _aliases_with(
-            capability="agent-runner", scope=("cluster-pinned", "cluster-default")
-        )
-        assert agent_runner_cluster_aliases() == expected
-        # meiva:note
-        # Disjoint from the host-scope session view (host-scope agent-runner
-        # keys are deliberately kept on the gateway — single-box daemons).
-        from base.host.env.registry import session_forward_keys
-
-        assert not (agent_runner_cluster_aliases() & session_forward_keys())
-
-
-class TestDaemonChildEnv:
-    def test_session_view_carries_the_gateway_url_and_port(self) -> None:
-        from base.host.env.registry import session_forward_keys
-
-        assert {"MEIVA_GATEWAY_URL", "MEIVA_GATEWAY_PORT"} <= session_forward_keys()
-
-
-class TestConsumptionMatrixDeclarations:
-    # meiva:note
-    # The explicit consumption-matrix rows (identity / derived / seed / health
-    # ports) stay exactly the declared facts — declared by FIELD NAME so an alias
-    # rename follows automatically.
-
-    def test_identity_keys_are_the_home_owned_identity_and_tool_fields(self) -> None:
-        from base.host.env.registry import env_identity_keys
-
-        expected = _aliases_with(scope=("host",)) & {
-            "MEIVA_MACHINE_SERVE_GATEWAY",
-            "MEIVA_MACHINE_SERVE_AGENT_RUNNER",
-            "MEIVA_MACHINE_HOST",
-            "MEIVA_MACHINE_NAME",
-            "MEIVA_MACHINE_DESCRIPTION",
-            "MEIVA_GATEWAY_URL",
-            "MEIVA_REDIS_BIN_DIR",
-        }
-        assert env_identity_keys() == expected
-        assert "MEIVA_HOME" not in env_identity_keys()
-
-    def test_derived_keys_are_the_derive_env_surface(self) -> None:
-        from base.host.env.registry import derived_env_keys, health_port_env_aliases
-
-        expected = {
-            "MEIVA_CLUSTER_SECRET",
-            "MEIVA_GATEWAY_PORT",
-            "MEIVA_GATEWAY_URL",
-            "MEIVA_GATEWAY_HEALTH_URL",
-            "MEIVA_FRONTEND_HEALTHCHECK_URL",
-            "MEIVA_APP_PORT",
-            "MEIVA_MEMORY_SEARCH_PORT",
-            "MEIVA_MEMORY_SEARCH_URI",
-            "MEIVA_BROWSER_CDP_PORT",
-            "MEIVA_PERMISSIONS_HELPER_PORT",
-        } | set(health_port_env_aliases().values())
-        assert derived_env_keys() == expected
-
-    def test_health_port_aliases_are_host_scope_settings_fields(self) -> None:
-        from base.host.env.registry import health_port_env_aliases
-
-        aliases = health_port_env_aliases()
-        assert set(aliases) == {"memory_indexer", "agent_host"}
-        meta = _fields()
-        for svc, alias in aliases.items():
-            assert meta[f"{svc}_health_port"]["alias"] == alias
-            assert meta[f"{svc}_health_port"]["scope"] == "host"
-
-
-class TestRegistryInvariants:
-    # meiva:note
-    # A1/A2: every key the projections touch is registered exactly once, and
-    # the projections are pure functions of the registry (no hand-written set).
-
-    def test_passthrough_rows_never_collide_with_settings_aliases(self) -> None:
-        # meiva:note
-        # A1: a key declared as both a Settings alias and a passthrough row is
-        # the duplicate-declaration drift class — the registry refuses it at the
-        # first projection call.
-        from base.host.env.registry import child_env
-
-        # meiva:note
-        # Exercises _ensure_validated(); raises RuntimeError on a collision.
-        child_env({})
-
-    def test_every_projection_key_is_registered(self) -> None:
-        # meiva:note
-        # A1: no orphan keys — every alias a projection emits is either a
-        # Settings field alias or a declared passthrough row.
-        import base.host.env.registry as er
-
-        registered = set(_aliases_with(scope=())) | _all_aliases()
-        registered |= er.HOST_PASSTHROUGH_KEYS
-        registered |= {
-            er.MEIVA_HOME_ENV,
-            "SSL_CERT_FILE",
-            "REQUESTS_CA_BUNDLE",
-            "PATH",
-            "VIRTUAL_ENV",
-            "TMPDIR",
-            "TEMP",
-            "TMP",
-        }
-        for proj in (
-            er.cluster_scope_aliases(),
-            er.agent_runner_cluster_aliases(),
-            er.env_identity_keys(),
-            er.derived_env_keys(),
-            er.session_forward_keys(),
-        ):
-            assert proj <= registered, f"projection carries unregistered keys: {proj - registered}"
-
-
-def _all_aliases() -> frozenset[str]:
-    return _aliases_with(scope=("cluster-pinned", "cluster-default", "host", "agent"))
-
-
-def test_env_registry_imports_on_clean_env_without_config_package() -> None:
-    # meiva:note
-    # an earlier Task regression: importing base.host.env.registry first (a first `meiva start`
-    # prepares identity before any settings) must not circular-import through the
-    # config package.
-    #
-    # Before the fix, `base.config.config_registry` built `FIELD_INFOS` at module
-    # level, which ran `build_registry()` during the module import; its deferred
-    # `base.config` package import re-entered the half-initialized registry
-    # module (the package __init__ re-imports `field_alias` from it) and raised
-    # ``ImportError: cannot import name 'field_alias' from partially initialized
-    # module``. A fresh subprocess with no pre-imported `base.config`
-    # reproduces that boot order.
-    result = subprocess.run(  # noqa: S603
-        [
-            sys.executable,
-            str(Path(__file__).with_name("_env_import_child.py")),
-            "registry_imports_first",
-        ],
-        # meiva:note
-        # repo root
-        cwd=Path(__file__).resolve().parents[4],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
+    assert (
+        frozenset({"DISPLAY", "WAYLAND_DISPLAY", "HOME", "USER", "LOGNAME"})
+        == HOST_PASSTHROUGH_KEYS
     )
-    assert result.returncode == 0, result.stderr
+
+
+def test_child_env_carries_the_login_identity() -> None:
+    from base.host.env.registry import child_env
+
+    env = child_env({"USER": "operator", "LOGNAME": "operator"})
+    assert env["USER"] == "operator"
+    assert env["LOGNAME"] == "operator"
+
+
+def test_child_env_carries_the_machine_network_proxy_configuration() -> None:
+    from base.host.env.registry import NETWORK_PROXY_KEYS, child_env, network_proxy_configured
+
+    assert {
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+    } == NETWORK_PROXY_KEYS
+    direct: dict[str, str] = {}
+    proxied = {
+        "HTTPS_PROXY": "http://127.0.0.1:7897",
+        "no_proxy": "localhost,127.0.0.1",
+        "ALL_PROXY": "",
+    }
+    assert not (NETWORK_PROXY_KEYS & set(child_env(direct)))
+    assert network_proxy_configured(proxied) is True
+    assert network_proxy_configured(direct) is False
+    env = child_env(proxied)
+    assert env["HTTPS_PROXY"] == "http://127.0.0.1:7897"
+    assert env["no_proxy"] == "localhost,127.0.0.1"
+    assert "ALL_PROXY" not in env
+
+
+def test_the_cluster_secret_rides_no_forwarded_view() -> None:
+    from base.host.env.registry import child_env, session_forward_keys
+
+    launcher = {"MEIVA_CLUSTER_SECRET": "human-bearer"}
+    assert "MEIVA_CLUSTER_SECRET" not in session_forward_keys()
+    assert "MEIVA_CLUSTER_SECRET" not in child_env(launcher)
+
+
+def test_derived_keys_are_the_derive_env_surface() -> None:
+    from base.host.env.registry import derived_env_keys, health_port_env_aliases
+
+    expected = {
+        "MEIVA_CLUSTER_SECRET",
+        "MEIVA_GATEWAY_PORT",
+        "MEIVA_GATEWAY_URL",
+        "MEIVA_GATEWAY_HEALTH_URL",
+        "MEIVA_FRONTEND_HEALTHCHECK_URL",
+        "MEIVA_APP_PORT",
+        "MEIVA_MEMORY_SEARCH_PORT",
+        "MEIVA_MEMORY_SEARCH_URI",
+        "MEIVA_BROWSER_CDP_PORT",
+        "MEIVA_PERMISSIONS_HELPER_PORT",
+    } | set(health_port_env_aliases().values())
+    assert derived_env_keys() == expected
+
+
+def test_health_port_aliases_follow_the_env_key_shape() -> None:
+    from base.host.env.registry import health_port_env_aliases
+
+    aliases = health_port_env_aliases()
+    assert set(aliases) == {"memory_indexer", "agent_host"}
+    for svc, alias in aliases.items():
+        assert alias == f"MEIVA_{svc.upper()}_HEALTH_PORT"
+
+
+def test_child_env_accepts_the_registry_projection() -> None:
+    from base.host.env.registry import child_env
+
+    assert child_env({}) == {}
 
 
 def test_process_environment_is_the_live_process_environment() -> None:

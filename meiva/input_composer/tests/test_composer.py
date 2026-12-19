@@ -16,7 +16,6 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentStep, AgentSteps
 from base.api_contracts.agent_contract import Harness
-from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
@@ -84,7 +83,6 @@ def test_startup_skill_and_visibility_blocks(tmp_path: Path, harness: Harness) -
     environ = {"HOME": str(tmp_path)}
     slices = AgentSlices.resolve(
         {"llm_model": "fixture", "skills_to_expand_at_start": ["proof"]},
-        default_reader=environment_field_reader(environ),
     )
     startup = external_startup(
         agent=UUID("0190a000-0000-7534-8eae-7dfa6cd76d7e"),

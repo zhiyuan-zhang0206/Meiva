@@ -32,7 +32,7 @@ _GIT_SSH_COMMAND = "ssh -o BatchMode=yes -o ConnectTimeout=10"
 
 # meiva:note
 # `environ` is required and this module reads no process state of its own: the caller names the
-# environment (a `Host`, a `ConfigBoot.process_environment()`, a turn context's
+# environment (a `Host`, a launch environment mapping, a turn context's
 # `require_environ()`), so no caller inherits a live environment by leaving an argument out.
 def git_env(environ: Mapping[str, str]) -> dict[str, str]:
     """The process environment plus the non-interactive git knobs — pass as

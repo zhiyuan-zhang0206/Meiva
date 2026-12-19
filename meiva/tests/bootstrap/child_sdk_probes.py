@@ -8,20 +8,6 @@ import os
 import sys
 
 
-def config_lite() -> None:
-    import base.config as c
-    import meiva  # noqa: F401  # pyright: ignore[reportUnusedImport]
-
-    st = c.boot_state()  # pyright: ignore[reportAttributeAccessIssue]
-    print(
-        "MEIVA",
-        st["mode"],
-        st["upgrades"],
-        "pydantic_settings" in sys.modules,
-        "base.config.base" in sys.modules,
-    )
-
-
 def no_context_for_bare_script() -> None:
     import meiva
 
@@ -205,31 +191,7 @@ def unreadable_external_profile() -> None:
         print(json.dumps({"rejected": False, "installed": installation.installed() is not None}))
 
 
-# meiva:note
-# A bare tool subprocess importing `meiva` without `prepare_process_logging` or `add_sink`:
-# background `sdk-call-policy` refresh writes to default stderr handler 0 with frame variables
-# disabled.
-def bare_import_meiva_refresh_outage() -> None:
-    import random
-    from dataclasses import replace
-
-    import meiva
-    from base.agents.sdk.call_policy import process_sampling_owner
-    from base.log.diagnose import diagnosing_handler_ids
-    from meiva import boot
-
-    _ = boot.launched_context(env={"MEIVA_AGENT_ID": "7"})
-    _ = getattr(meiva, "_init_complete", False)
-    owner = process_sampling_owner(random.Random(0), environ=os.environ)  # noqa: S311
-    owner.source = replace(owner.source, refresh_seconds=0.0)
-    owner.next_refresh = 0.0
-    _ = owner.read()
-    assert owner.close()
-    print("diagnosing:", diagnosing_handler_ids())
-
-
 SCENARIOS = {
-    "config_lite": config_lite,
     "no_context_for_bare_script": no_context_for_bare_script,
     "plain_import_sdk_events": plain_import_sdk_events,
     "non_agent_import_unbound_context": non_agent_import_unbound_context,
@@ -238,7 +200,6 @@ SCENARIOS = {
     "unestablished_identity": unestablished_identity,
     "external_profile_actor": external_profile_actor,
     "unreadable_external_profile": unreadable_external_profile,
-    "bare_import_meiva_refresh_outage": bare_import_meiva_refresh_outage,
 }
 
 SCENARIOS[sys.argv[1]](*sys.argv[2:])  # pyright: ignore[reportCallIssue]

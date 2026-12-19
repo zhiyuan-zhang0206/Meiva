@@ -14,9 +14,9 @@ from base.agents.context.extensions import EMPTY
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.questions.model import OpenQuestion
 from base.api_contracts.question import QuestionType, TextQuestion
-from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 

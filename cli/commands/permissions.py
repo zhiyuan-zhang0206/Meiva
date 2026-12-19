@@ -43,7 +43,7 @@ def run(args: argparse.Namespace) -> int:
         python=runtime.host.platform.executable,
         home=runtime.home,
         user_home=runtime.session.user_home,
-        environ=runtime.host_after_config().environ,
+        environ=runtime.host.environ,
         helper=runtime.helper,
         timers=runtime.timers,
     )

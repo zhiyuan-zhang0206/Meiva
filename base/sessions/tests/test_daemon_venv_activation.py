@@ -9,6 +9,7 @@ import pytest
 
 from base.paths import repo_root
 from base.sessions.env_forwarding import FRONTEND_TOOLCHAIN_DIRS
+from base.sessions.helperproc import HelperSettings
 
 pytestmark = [
     pytest.mark.skipif(
@@ -40,19 +41,15 @@ def _path0(env: dict[str, str]) -> str:
     return env.get("PATH", "").split(":", 1)[0]
 
 
-def test_launch_path_activates_venv(process_config: object, unit_home: Path) -> None:
-    del process_config
+def test_launch_path_activates_venv(unit_home: Path) -> None:
     from base.clock import SYSTEM_TIMERS
-    from base.config.domains.services.settings import ServiceSettings
     from base.host.env.registry import process_environment
     from base.native_process.os_platform import raise_fd_limit
     from base.sessions.backend import get_backend
     from base.sessions.env_forwarding import forward_env_dict
 
     raise_fd_limit(65536)
-    backend = get_backend(
-        timers=SYSTEM_TIMERS, home=unit_home, services=ServiceSettings.from_environment({})
-    )
+    backend = get_backend(timers=SYSTEM_TIMERS, home=unit_home, services=HelperSettings())
     out = unit_home / "launch_env.txt"
     assert backend.new_session(
         "venvcheck-launch",

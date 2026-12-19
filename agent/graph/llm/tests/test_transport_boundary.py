@@ -11,7 +11,7 @@ from agent.graph.llm._stream import consume_llm
 from agent.graph.llm.tests.llm_support import ScriptedModel, StubHandler
 from agent.graph.llm_stream.deadlines import StreamBounds
 from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.errors import is_retryable_provider_error
 

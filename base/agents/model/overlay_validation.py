@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
+from typing import TypeGuard
 
-from pydantic import BaseModel, ValidationError
+from base.host.env.agent_slices import per_agent_field_names
 
 __all__ = [
     "InvalidConfigOverlay",
@@ -23,28 +24,130 @@ class InvalidConfigOverlay(Exception):  # noqa: N818
     pass
 
 
-def _framework_field_tables() -> tuple[set[str], set[str], Callable[[str], str]]:
-    from base.host.env.config_lite_table import FIELD_DOMAINS, PER_AGENT_FIELDS
+_FRAMEWORK_FIELDS: frozenset[str] = per_agent_field_names() | {"llm_model"}
 
-    return (
-        {*PER_AGENT_FIELDS, "llm_model"},
-        {*FIELD_DOMAINS, "llm_model"},
-        FIELD_DOMAINS.__getitem__,
-    )
+_BOOL_FIELDS = frozenset(
+    {
+        "fast_acknowledgement",
+        "history_dump_enabled",
+        "passive_memory_recall_enabled",
+        "prompt_codeact_enabled",
+        "prompt_sequential_tool_calls_enabled",
+        "skill_recall_enabled",
+        "skill_recall_peer_messages",
+    }
+)
+_INT_FIELDS = frozenset(
+    {
+        "checkpoint_interval",
+        "history_dump_keep",
+        "memory_inherit_depth",
+        "memory_recall_inject_max",
+        "skill_recall_max",
+        "skill_recall_peer_gate_max_chars",
+        "to_user_soft_limit_words",
+    }
+)
+_OPTIONAL_INT_FIELDS = frozenset({"auto_compact_ceiling_tokens", "claude_thinking_budget_tokens"})
+_FLOAT_FIELDS = frozenset(
+    {
+        "exec_timeout_seconds",
+        "memory_recall_deadline_seconds",
+        "memory_recall_inject_threshold",
+        "skill_recall_deadline_seconds",
+        "skill_recall_peer_gate_deadline_seconds",
+        "skill_recall_peer_gate_work_floor",
+        "skill_recall_peer_threshold",
+        "skill_recall_threshold",
+    }
+)
+_OPTIONAL_FLOAT_FIELDS = frozenset(
+    {
+        "auto_compact_fraction",
+        "compact_reminder_fraction",
+        "llm_stream_inter_chunk_timeout_seconds",
+        "llm_stream_total_timeout_seconds",
+        "llm_stream_ttft_timeout_seconds",
+    }
+)
+_STRING_FIELDS = frozenset({"llm_fatal_provider_error_types", "skill_recall_model"})
+_OPTIONAL_STRING_FIELDS = frozenset({"reasoning_effort"})
+_LIST_FIELDS = frozenset(
+    {
+        "sdk_disable",
+        "skills_to_expand_at_start",
+        "skills_to_inject_into_system_prompt",
+        "system_prompt_extra",
+    }
+)
+_CADENCE_FIELDS = frozenset({"to_user_limit_reminder_cadence"})
+_CADENCE_CHOICES = ("once_per_compaction", "every_time")
 
 
 def resolve_overlay_targets(overlay: Mapping[str, object]) -> tuple[str, ...]:
-    framework_per_agent, framework_all, _ = _framework_field_tables()
     for key in overlay:
-        if key not in framework_all:
-            raise InvalidConfigOverlay(f"overlay key {key!r} is not in framework Settings — typo?")
-        if key not in framework_per_agent:
+        if key not in _FRAMEWORK_FIELDS:
             raise InvalidConfigOverlay(
-                f"overlay key {key!r} is a framework Settings field but not marked "
-                f"per_agent=True — cluster-consistent fields (db_url etc.) do not allow "
-                f"per-agent override; if truly needed change framework Settings metadata."
+                f"overlay key {key!r} is not in the framework agent settings — typo?"
             )
     return tuple(overlay)
+
+
+def _is_bool(value: object) -> bool:
+    return isinstance(value, bool)
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _is_string(value: object) -> bool:
+    return isinstance(value, str)
+
+
+def _is_sequence(value: object) -> TypeGuard[Sequence[object]]:
+    return isinstance(value, list | tuple)
+
+
+def _is_string_list(value: object) -> bool:
+    return _is_sequence(value) and all(isinstance(item, str) for item in value)
+
+
+_FIELD_TYPES: dict[str, tuple[str, Callable[[object], bool]]] = {
+    **dict.fromkeys(_BOOL_FIELDS, ("a boolean", _is_bool)),
+    **dict.fromkeys(_INT_FIELDS | _OPTIONAL_INT_FIELDS, ("an integer", _is_int)),
+    **dict.fromkeys(_FLOAT_FIELDS | _OPTIONAL_FLOAT_FIELDS, ("a number", _is_number)),
+    **dict.fromkeys(_STRING_FIELDS | _OPTIONAL_STRING_FIELDS, ("a string", _is_string)),
+    **dict.fromkeys(_LIST_FIELDS, ("a list of strings", _is_string_list)),
+}
+_OPTIONAL_FIELDS = _OPTIONAL_INT_FIELDS | _OPTIONAL_FLOAT_FIELDS | _OPTIONAL_STRING_FIELDS
+
+
+def _field_type_error(field: str, value: object) -> str | None:
+    if field in _CADENCE_FIELDS:
+        if value not in _CADENCE_CHOICES:
+            return f"must be 'once_per_compaction' or 'every_time', got {value!r}"
+        return None
+    spec = _FIELD_TYPES.get(field)
+    if spec is None:
+        return "is not a per-agent framework setting"
+    expected, check = spec
+    if value is None and field in _OPTIONAL_FIELDS:
+        return None
+    if not check(value):
+        return f"must be {expected}, got {value!r}"
+    return None
+
+
+def _validate_agent_setting_types(updates: Mapping[str, object]) -> None:
+    for field, value in updates.items():
+        error = _field_type_error(field, value)
+        if error is not None:
+            raise InvalidConfigOverlay(f"overlay key {field!r} {error}")
 
 
 def _validate_model_membership(
@@ -179,22 +282,14 @@ def validate_config_overlay_shape(
     _validate_overlay_model_shape(overlay)
     updates = {key: value for key, value in overlay.items() if key != "llm_model"}
     if updates:
-        from base.config.config_registry import domain_model_classes
-
-        _, _, domain_of = _framework_field_tables()
-        by_domain: dict[str, dict[str, object]] = {}
-        for field, value in updates.items():
-            by_domain.setdefault(domain_of(field), {})[field] = value
-        models = domain_model_classes()
-        try:
-            for domain, upd in by_domain.items():
-                cls: type[BaseModel] = models[domain]
-                cls.model_validate({**cls().model_dump(), **upd})
-        except ValidationError as e:
-            raise InvalidConfigOverlay(
-                f"overlay field type validation failed (framework): {e}"
-            ) from e
+        _validate_agent_setting_types(updates)
         _validate_framework_overlay_ranges(updates, check_native_effort=check_native_effort)
+        timeout = updates.get("exec_timeout_seconds")
+        if isinstance(timeout, int | float) and timeout >= 1200.0:
+            raise InvalidConfigOverlay(
+                "overlay key 'exec_timeout_seconds' must be less than "
+                "exec_node_timeout_seconds (1200.0s)"
+            )
 
 
 _DECISION_MODEL_FIELDS = ("skill_recall_model",)

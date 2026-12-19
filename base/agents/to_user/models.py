@@ -60,7 +60,7 @@ class WorkspaceFileRequest(BaseModel):
     if_none_match: str | None = Field(default=None, max_length=1024)
     if_range: str | None = Field(default=None, max_length=256)
     # meiva:note
-    # The values of `base.config.domains.to_user.FileAccess`, spelled out: the models stay importable
+    # The to-user file access values are spelled out here so the models stay importable
     # without the config layer (and `pydantic_settings`), which the exec child's lite boot must not load.
     file_access: Literal["all", "workspaces"] = "workspaces"
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from agent.graph.tests.prompt.skill_support import write_skill
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.packages.tests.builtin_skills import installed_names
 from base.paths import meiva_home, skills_dir
 from meiva.input_composer.prompt.capabilities import McpServer

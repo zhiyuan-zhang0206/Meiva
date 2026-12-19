@@ -9,7 +9,6 @@
 "base.paths.tests.homes" = ["."]
 "meiva.tests.fixtures.sdk" = [
     "bootstrap/test_checkout_guard.py",
-    "bootstrap/test_dotenv_boot_launcher_context_cli.py",
     "extensions/test_memory_init.py",
     "extensions/test_mirror_profile.py",
     "extensions/test_settings_failure.py",

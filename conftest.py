@@ -55,7 +55,6 @@ pytest.register_assert_rewrite(
 
 from tests.fixtures.env_bootstrap import (  # noqa: E402 -- isolation first: no project import precedes it
     distinct_free_ports,
-    process_config,
     session_ports,
 )
 from tests.fixtures.guards import homes_get_their_own_ports  # noqa: E402
@@ -63,7 +62,6 @@ from tests.fixtures.guards import homes_get_their_own_ports  # noqa: E402
 __all__ = [
     "distinct_free_ports",
     "homes_get_their_own_ports",
-    "process_config",
     "session_ports",
 ]
 

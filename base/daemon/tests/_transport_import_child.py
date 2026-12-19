@@ -15,13 +15,7 @@ def emit(text: object) -> None:
 
 class Deny(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname: str, *args: object) -> None:
-        if fullname.startswith(
-            (
-                "base.config",
-                "base.host.env.bootstrap",
-                "plugins",
-            )
-        ):
+        if fullname.startswith(("plugins",)):
             raise AssertionError(fullname)
 
 

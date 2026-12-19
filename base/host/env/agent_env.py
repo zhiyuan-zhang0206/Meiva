@@ -9,8 +9,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-from base.host.env.config_lite_table import FIELD_ALIASES, FIELD_SCOPES
-
 __all__ = [
     "AGENT_ID_ENV",
     "CHROME_MCP_SOCKET_ENV",
@@ -18,6 +16,7 @@ __all__ = [
     "HOMEBREW_PREFIXES",
     "HOST_PASSTHROUGH_KEYS",
     "HOST_SCHEDULE_SDK_SOCKET_ENV",
+    "HOST_SCOPE_ENV_KEYS",
     "HOST_SDK_SOCKET_ENV",
     "MACOS_GNU_BIN_DIRS",
     "MEIVA_HOME_ENV",
@@ -158,12 +157,68 @@ SESSION_CREDENTIAL_KEYS = frozenset(
 )
 
 
+# meiva:note
+# The host-scoped environment keys a daemon/session child may inherit. These are the launch
+# environment's per-host facts: the machine identity and capability flags, per-unit health ports,
+# and the daemon/tool locations a session child needs. Cluster-scoped and agent-scoped values
+# never ride a session child; the launcher delivers them instead.
+HOST_SCOPE_ENV_KEYS = frozenset(
+    {
+        "MEIVA_AGENT_HOST_HEALTH_PORT",
+        "MEIVA_AGENT_HOST_MEMORY_MAX_MB",
+        "MEIVA_AGENT_HOST_MEMORY_SWAP_MAX_MB",
+        "MEIVA_BROWSER_ORIGINS",
+        "MEIVA_BROWSER_REACH_PROBE_INTERVAL_S",
+        "MEIVA_BROWSER_REACH_TIMEOUT_S",
+        "MEIVA_CHROME_BINARY",
+        "MEIVA_CROSS_MACHINE_TRANSFER_BACKEND",
+        "MEIVA_DATA_PLANE_HOST",
+        "MEIVA_EMBEDDINGGEMMA_BIND_HOST",
+        "MEIVA_EMBEDDINGGEMMA_CACHE_DIR",
+        "MEIVA_EMBEDDINGGEMMA_DEVICE",
+        "MEIVA_EMBEDDINGGEMMA_LITERT_PATH",
+        "MEIVA_EMBEDDINGGEMMA_MAX_INPUT_LENGTH",
+        "MEIVA_EMBEDDINGGEMMA_MODEL_PATH",
+        "MEIVA_EMBEDDINGGEMMA_PYTHON",
+        "MEIVA_EXEC_OOM_SCORE_ADJ",
+        "MEIVA_FRONTEND_HEALTHCHECK_URL",
+        "MEIVA_GATEWAY_HEALTH_URL",
+        "MEIVA_GATEWAY_PIDFILE",
+        "MEIVA_GATEWAY_PORT",
+        "MEIVA_GATEWAY_URL",
+        "MEIVA_HARNESS_HIDDEN_OOM_SCORE_ADJ",
+        "MEIVA_HARNESS_OOM_SCORE_ADJ",
+        "MEIVA_MACHINE_DESCRIPTION",
+        "MEIVA_MACHINE_HOST",
+        "MEIVA_MACHINE_NAME",
+        "MEIVA_MACHINE_SERVE_AGENT_RUNNER",
+        "MEIVA_MACHINE_SERVE_GATEWAY",
+        "MEIVA_MEMORY_INDEXER_HEALTH_PORT",
+        "MEIVA_MEMORY_RERANK_CANDIDATES",
+        "MEIVA_MEMORY_RERANK_MODEL",
+        "MEIVA_MEMORY_SEARCH_ACQUIRE_TIMEOUT_SECONDS",
+        "MEIVA_MEMORY_SEARCH_BACKEND_DEADLINE_GRACE_SECONDS",
+        "MEIVA_MEMORY_SEARCH_DATA_DIR",
+        "MEIVA_MEMORY_SEARCH_DEADLINE_SECONDS",
+        "MEIVA_MEMORY_SEARCH_MAX_BATCH_ROWS",
+        "MEIVA_MEMORY_SEARCH_MAX_CONCURRENCY",
+        "MEIVA_MEMORY_SEARCH_PIDFILE",
+        "MEIVA_OPS_CONCURRENCY",
+        "MEIVA_PERMISSIONS_HELPER_ARTIFACT_DIR",
+        "MEIVA_PERMISSIONS_HELPER_ENABLED",
+        "MEIVA_PERMISSIONS_HELPER_SPAWN",
+        "MEIVA_PROJECT_ROOT",
+        "MEIVA_REQUIRE_GITHUB_PR",
+        "MEIVA_RESTORE_DRILL_IO_MIB_PER_S",
+        "MEIVA_REWRITE_RETIRE_AFTER_FAILURES",
+        "MEIVA_SERVICE_PATH",
+    }
+)
+
+
 def session_child_env_keys() -> frozenset[str]:
-    host_aliases = frozenset(
-        FIELD_ALIASES[name] for name, scope in FIELD_SCOPES.items() if scope == "host"
-    )
     return (
-        host_aliases
+        HOST_SCOPE_ENV_KEYS
         | {MEIVA_HOME_ENV}
         | HOST_PASSTHROUGH_KEYS
         | _TEMP_DIR_KEYS

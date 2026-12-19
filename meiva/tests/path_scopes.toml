@@ -10,7 +10,7 @@
 "base.packages.tests.model_catalog" = [
     "test_attachment_transport.py",
 ]
-"base.config.tests.config_authority" = [
+"base.host.env.tests.configuration" = [
     "test_attachment_transport.py",
 ]
 "meiva.tests.fixtures.model_owner" = [

@@ -52,11 +52,10 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock.tests.fakes import system_clock
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.domains.agent.settings import AgentCompactionSettings
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_slices import HistoryDump
+from base.host.env.agent_slices import HistoryDump, setting_default
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import workspace_dir
 
@@ -262,8 +261,7 @@ def test_dump_enabled_by_default() -> None:
     """The feature is on by default.
     The suite's autouse fixture disables it per test, so assert the field's
     *declared* default — a silent flip back must fail here."""
-    field = AgentCompactionSettings.model_fields["history_dump_enabled"]
-    assert object_of(field.get_default) is True
+    assert setting_default("history_dump_enabled") is True
 
 
 def test_dump_disabled_returns_none(tmp_path: Path):

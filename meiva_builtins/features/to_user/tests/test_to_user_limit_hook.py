@@ -16,8 +16,8 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.to_user.models import DOCUMENT_FILENAME
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, workspace_dir
 from base.paths.home import resolve_meiva_home

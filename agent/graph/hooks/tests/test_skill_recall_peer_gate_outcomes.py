@@ -16,7 +16,7 @@ import pytest
 from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import (
     Decision,

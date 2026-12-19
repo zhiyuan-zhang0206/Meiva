@@ -24,6 +24,7 @@ from typing import Protocol
 import psutil
 
 from base.clock import Timers
+from base.host.env.port_table import FIXED_PORTS
 from base.host.permissions_helper.client import (
     HelperFactory,
     PermissionsHelperClient,
@@ -132,8 +133,8 @@ def record_reap_verdict(record: SessionRecord, *, read: ProcessReader) -> tuple[
 
 # meiva:note
 # The fields of the services configuration that decide how the permissions helper is used. The
-# composition root hands in its `ServiceSettings` (or anything shaped like it); nothing here reads
-# the process-global settings.
+# composition root hands in its `HelperSettings` (or anything shaped like it); nothing here reads
+# the process-global environment.
 class HelperServices(Protocol):
     @property
     def permissions_helper_port(self) -> int: ...
@@ -141,6 +142,15 @@ class HelperServices(Protocol):
     def permissions_helper_enabled(self) -> bool: ...
     @property
     def permissions_helper_spawn(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class HelperSettings:
+    """The owning defaults for helper-backed session children."""
+
+    permissions_helper_port: int = FIXED_PORTS["permissions_helper"]
+    permissions_helper_enabled: bool = True
+    permissions_helper_spawn: bool = False
 
 
 def helper_spawn_configured(services: HelperServices) -> bool:

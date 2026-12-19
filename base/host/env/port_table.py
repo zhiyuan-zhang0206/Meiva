@@ -5,7 +5,7 @@ apart: every new home records this table as its ports at birth, and a unit whose
 `.env` names no port binds the same numbers through `host.env.health_ports.DEFAULT_PORTS`
 (derived from here). The table sits in a module that imports nothing because the
 settings-free half of the boot chain (`base.daemon.health`, the `.env` registry)
-needs it and must import neither `base.config` nor `base.cluster`.
+needs it and must import neither configuration nor `base.cluster`.
 
 A home's recorded `ports` must cover every key in this table.
 `cli.start_identity` refuses missing slots and filters retired ones when it

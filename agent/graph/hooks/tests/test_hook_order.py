@@ -12,7 +12,7 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import ExtensionRegistry, FeatureContributions, HookPoint
 from base.agents.tests.langgraph_views import command_update
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 
 
 class NoticeState(BaseModel):

@@ -21,13 +21,6 @@ independent-clocks = "reasons"
 [sections.env-presence]
 files = "reasons"
 
-[sections.no-os-environ]
-test-only-dirs = "names"
-rule-inputs = "names"
-provider-key-vars = "reasons"
-live-read-vars = "reasons"
-files = "reasons"
-
 [sections.path-imports]
 scope = "names"
 skills-scope = "names"
@@ -38,12 +31,6 @@ sqlite-connect-owners = "names"
 usage-ledger-insert-owners = "names"
 usage-ledger-reprice-owners = "names"
 usage-ledger-writer-owners = "names"
-
-[sections.turn-scoped-config]
-scan-dirs = "names"
-extra-files = "names"
-rule-inputs = "names"
-files = "reasons"
 
 [external]
 "agent/execution/child.py" = "executes the agent-authored code of one execute_code call"
@@ -155,8 +142,6 @@ db = [
 "meiva.boot.process_disable_entries()" = "reads the SDK disable entries from the live os.environ"
 
 [ambient-readers.home]
-"base.config.base.is_default_unit_home()" = "compares against user_home() (and unit_home() when no home is passed)"
-"base.config.base.unit_home()" = "resolve_meiva_home() for config sub-model path defaults"
 "base.paths.home.resolve_meiva_home()" = "reads MEIVA_HOME from os.environ and falls back to Path.home()"
 "base.paths.home.user_home()" = "returns Path.home()"
 "base.paths.meiva_home()" = "resolve_meiva_home() plus creating the directory"
@@ -308,12 +293,7 @@ config-readers = [
 "meiva/files.py::ambient-instance:cwd" = "a namespace of functions built once and never rebound or filled afterwards"
 "meiva/memory.py::hidden-cache:_documented_pool" = "wraps one home's pool path in a documented constant"
 "base/toolchain/editable_install.py::hidden-cache:_read_editable_install" = "caches the parsed allowlist violation state of an editable install to avoid repeating disk file-stats on every execute_code"
-"base/config/config_registry.py::hidden-singleton:build_registry" = "the static config registry derived from the Settings classes"
-"base/config/config_registry.py::hidden-singleton:field_infos" = "a static view of the config registry"
-"base/host/env/registry.py::hidden-singleton:agent_runner_cluster_aliases" = "a static view of the env registry"
-"base/host/env/registry.py::hidden-singleton:cluster_scope_aliases" = "a static view of the env registry"
 "base/host/env/registry.py::hidden-singleton:derived_env_keys" = "a static view of the env registry"
-"base/host/env/registry.py::hidden-singleton:env_identity_keys" = "a static view of the env registry"
 "base/host/env/registry.py::hidden-singleton:health_port_env_aliases" = "a static view of the env registry"
 "base/host/env/registry.py::hidden-singleton:session_forward_keys" = "a static view of the env registry"
 "base/native_process/pidfd.py::hidden-singleton:pidfd_libc" = "a ctypes loader of the pidfd syscalls: code, not state"
@@ -345,59 +325,6 @@ usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receip
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"
 
-# no-os-environ (scripts.rules.state.no_os_environ): environment variables that tests may set live, and
-# the test files that exercise the settings-free boundary. Production files that read the
-# environment are declared under [roots] in their directory's meizel.toml.
-[no-os-environ]
-test-only-dirs = [
-    "meiva_builtins",
-    "cli",
-    "ops",
-]
-rule-inputs = [
-    "base/config/",
-    "base/host/env/",
-]
-
-[no-os-environ.provider-key-vars]
-"ANTHROPIC_API_KEY" = "read live by base/lm/providers/anthropic"
-"BASETEN_API_KEY" = "read live by base/lm/providers/typesafe"
-"DASHSCOPE_API_KEY" = "read live by base/lm/providers/alibaba"
-"DEEPSEEK_API_KEY" = "read live by base/lm/providers/deepseek"
-"GEMINI_API_KEY" = "read live by base/lm/providers/google"
-"GLM_API_KEY" = "read live by base/lm/providers/zhipu"
-"LIQUID_API_KEY" = "read live by base/lm/providers/typesafe"
-"MIMO_API_KEY" = "read live by base/lm/providers/xiaomi"
-"MOONSHOT_API_KEY" = "read live by base/lm/providers/moonshot"
-"NACE_API_KEY" = "read live by base/lm/providers/typesafe"
-"OPENAI_API_KEY" = "read live by base/lm/providers/openai"
-"TYPESAFE_API_KEY" = "read live by base/lm/providers/typesafe"
-
-[no-os-environ.live-read-vars]
-
-[no-os-environ.files]
-"tests/components/cli/test_start_repo_guard.py" = "Verifies checkout/home routing before Settings can be constructed."
-
-# turn-scoped-config (scripts.rules.state.turn_scoped_config): files that read per-agent fields off the
-# singleton by design, and the two files that are the plugin-config mechanism.
-[turn-scoped-config]
-scan-dirs = [
-    "agent",
-    "meiva",
-    "meiva_builtins",
-    "base/lm",
-]
-extra-files = [
-]
-rule-inputs = [
-    "base/config/",
-    "base/host/env/",
-]
-
-[turn-scoped-config.files]
-"base/host/env/agent_slices.py" = "The slices resolve a field's live default off the singleton by design."
-
-
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]
 "agent/graph/__init__.py" = "PEP 562 lazy re-export: the node set is a heavy import on paths (the exec child) that never use the names; TYPE_CHECKING restores the real signatures for static checkers without putting them back on the import path."
@@ -413,8 +340,6 @@ rule-inputs = [
 "base/agents/context/__init__.py" = "The exec child builds an `MeivaContext` from its request envelope: the handle types (psycopg pool, chat model) are annotation-only fields it never holds, and importing them would put the whole DB / LM stack on its boot path."
 "base/agents/context/clients.py" = "The same exec-child boot path: a ClientSet builds psycopg / redis / httpx clients on first use only, so its client types are annotation-only."
 "base/agents/messages/kwargs.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
-"base/config/__init__.py" = "Boot-lite facade: the names are served at runtime by the lite latch; TYPE_CHECKING keeps `from base.config import X` consumers resolving without an eager import that would rebuild the config chain the lite facade defers."
-"base/config/domain_shape.py" = "Boot-lite view: the per-domain sub-models are pydantic_settings classes a lite process must not import (test_default_boot_is_lite_and_pydantic_settings_free), so they are annotation-only here, giving `ConfigBoot.view.<domain>` its type without the eager import — the same boot-lite reason as the base/config/__init__.py entry."
 "base/lm/catalog/provider_contract.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
 "base/lm/compat/stop.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "base/lm/content.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."

@@ -16,9 +16,9 @@ from base.agents.incarnation.host_sdk import HostSDKRefusal
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock.tests.fakes import clock_at, system_clock
 from base.cluster.machine import MachineIdentityReader
-from base.config.tests.configuration import defaults
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from base.paths.home import resolve_meiva_home

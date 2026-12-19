@@ -22,7 +22,7 @@ from base.agents.context.extensions import EMPTY
 from base.agents.incarnation.host_capability_wire import MemoryHit
 from base.agents.incarnation.host_sdk import HostSDKRefusal
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.paths import meiva_home, memory_dir
 from base.paths.home import resolve_meiva_home

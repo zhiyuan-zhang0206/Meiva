@@ -6,8 +6,7 @@ import argparse
 import os
 import random
 import sys
-from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
@@ -15,7 +14,6 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig, Timers
 from base.clock.ids import new_uuid
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.host.boundary.options import attribute
-from base.host.env.boot_actions import boot_process_environment
 from base.host.env.port_table import FIXED_PORTS
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.hostport import Host
@@ -25,7 +23,6 @@ from base.sessions.helperproc import helper_for
 from cli.database.host_node import HostNodeSource, host_home
 
 __all__ = [
-    "BootedEnvironment",
     "CommandRuntime",
     "OsRandom",
     "Terminal",
@@ -96,31 +93,10 @@ class Terminal:
         return cls(sys.stdin, sys.stdout, sys.stderr)
 
 
-# meiva:note
-# This invocation's environment, booted for its home at the first ask and kept: the home's `.env`
-# loaded under the env-authority pass (`boot_process_environment`). A command that reads no
-# configuration never asks, so `create` stays free of configuration reads; a test hands in a
-# `BootedEnvironment.of(values)` that already holds the mapping it wants.
-@dataclass
-class BootedEnvironment:
-    home: Path
-    values: dict[str, str] | None = field(default=None, repr=False)
-
-    @classmethod
-    def of(cls, values: Mapping[str, str], *, home: Path) -> BootedEnvironment:
-        return cls(home, dict(values))
-
-    def __call__(self) -> Mapping[str, str]:
-        if self.values is None:
-            self.values = boot_process_environment(self.home)
-        return self.values
-
-
 @dataclass(frozen=True)
 class CommandRuntime:
     """Keep one lazy identity through dispatch and embedded lifecycle legs."""
 
-    environment: BootedEnvironment
     # meiva:note
     # This process's id, read once where the command is composed; the lifecycle lock and journal
     # name their holder by it.
@@ -170,13 +146,6 @@ class CommandRuntime:
     # temporary space and a test can hand in a `FakeScratch` over its own directory.
     scratch: ScratchSpace
 
-    # meiva:note
-    # The host as it answers once the configuration has been read: its environment is the booted
-    # environment, `.env` included. `host` is built before any configuration read and keeps the
-    # environment the process started with, so a decision an `.env` entry can change asks this host.
-    def host_after_config(self) -> Host:
-        return replace(self.host, environ=self.environment())
-
     @property
     def host_home(self) -> Path:
         """The local Agent Host home used by the machine identity reader."""
@@ -201,11 +170,9 @@ class CommandRuntime:
     # asks it to find or run something.
     @classmethod
     def create(cls, home: Path) -> CommandRuntime:
-        environment = BootedEnvironment(home)
         host = Host.system(environ=os.environ)
         session = UserSession.current()
         return cls(
-            environment=environment,
             pid=os.getpid(),
             home=home,
             machine=ConfiguredMachineIdentity(

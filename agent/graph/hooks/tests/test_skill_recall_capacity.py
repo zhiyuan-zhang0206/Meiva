@@ -14,9 +14,9 @@ import pytest
 
 from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.provider_api import (
     Decision,
     DecisionBinding,

@@ -1,2 +1,0 @@
-[uses]
-"test_config_lite_parity.py" = ["_lite_parity_child.py"]

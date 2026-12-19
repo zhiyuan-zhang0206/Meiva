@@ -62,12 +62,6 @@ def test_managed_service_path_refuses_caller_relative_entries(entry: str) -> Non
         env_forwarding.normalize_service_path(entry)
 
 
-@pytest.mark.parametrize("name", ["tools #1", "${CALLER_TOOLS}", "trailing "])
-def test_managed_service_path_refuses_lossy_home_declarations(tmp_path: Path, name: str) -> None:
-    with pytest.raises(ValueError, match="round-trip literally"):
-        env_forwarding.admit_service_path(str(tmp_path / name))
-
-
 def test_managed_service_path_accepts_plain_spaces(tmp_path: Path) -> None:
     path = str(tmp_path / "tools with spaces")
     assert env_forwarding.admit_service_path(path) == path

@@ -22,9 +22,9 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock.tests.fakes import system_clock
-from base.config import settings
 from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict
+from base.host.env.tests.configuration import setting_bool
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home
 from meiva.input_composer.chat_inbound import build_chat_inbound
@@ -33,7 +33,7 @@ _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 _ENVELOPE_INPUTS = TimestampPolicy.from_clock(
-    system_clock(), timestamps_enabled=settings.general.message_timestamps
+    system_clock(), timestamps_enabled=setting_bool("message_timestamps")
 )
 
 

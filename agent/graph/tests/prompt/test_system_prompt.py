@@ -15,9 +15,8 @@ the stable production P95 module set.
 import pytest
 
 from agent.graph.tests.prompt.skill_support import write_skill
-from base.config import FIELD_INFOS, AgentSettings
-from base.config.tests.configuration import defaults, fixture_slices
-from base.host.env.agent_slices import AgentSlices
+from base.host.env.agent_slices import AgentSlices, setting_default
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.paths import meiva_home, skills_dir
 from meiva.input_composer.prompt.live import (
@@ -240,18 +239,9 @@ def test_section_renders_all_wildcard_namespaces(model_catalog: ModelCatalog) ->
     assert "## meiva.shell.sessions" in text  # nested namespace rendered
 
 
-def test_field_default_is_production_p95() -> None:
+def test_default_is_production_p95() -> None:
     """The default covers the selected production P95 modules; `*` is opt-in."""
-    factory = FIELD_INFOS["sdk_expand_in_system_prompt"].default_factory
-    assert factory is not None
-    assert factory() == ["shell", "files", "agents"]  # type: ignore[call-arg]
-
-
-def test_env_comma_string_with_wildcard_parses() -> None:
-    """The env form (a comma string) splits into entries; `"*"` survives as its
-    own entry and combines with an explicit nested path."""
-    s = AgentSettings(MEIVA_SDK_EXPAND="*,shell.sessions")  # pyright: ignore[reportArgumentType]  # env-form str; validator splits to list
-    assert s.sdk_expand_in_system_prompt == ["*", "shell.sessions"]
+    assert setting_default("sdk_expand_in_system_prompt") == ["shell", "files", "agents"]
 
 
 def test_section_hides_attach_for_text_only_model(model_catalog: ModelCatalog) -> None:

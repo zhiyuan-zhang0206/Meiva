@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from base.config.domains.services.settings import ServiceSettings
 from base.daemon import health
 from base.daemon.health_schema import DEGRADED, component
 from base.daemon.tests._health_helpers import (
@@ -420,8 +419,11 @@ async def test_probe_includes_degraded_component_reasons(tmp_path: Path) -> None
 
 def test_health_port_env_override() -> None:
     environment = {"MEIVA_AGENT_HOST_HEALTH_PORT": "9999"}
-    fields: dict[str, object] = ServiceSettings.from_environment(environment).model_dump()
-    assert health_port("agent_host", read_field=fields.__getitem__) == 9999
+
+    def read(name: str) -> str | None:
+        return environment.get(f"MEIVA_{name.upper()}")
+
+    assert health_port("agent_host", read_field=read) == 9999
 
 
 def test_health_port_unknown_raises_key_error() -> None:
@@ -429,7 +431,7 @@ def test_health_port_unknown_raises_key_error() -> None:
     with pytest.raises(KeyError):
         health_port(
             "never_registered_daemon",
-            read_field=ServiceSettings.from_environment({}).model_dump().__getitem__,
+            read_field=lambda _name: None,
         )
 
 

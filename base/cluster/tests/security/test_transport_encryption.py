@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import pytest
 
@@ -16,10 +15,6 @@ from base.cluster.transport_encryption import (
 def test_test_cluster_declares_transport_encryption() -> None:
     """The suite's secret-bearing e2e ops daemon binds off-box."""
     assert os.environ["MEIVA_TRANSPORT_ENCRYPTION"] == "overlay"
-    assert (
-        "MEIVA_TRANSPORT_ENCRYPTION=overlay"
-        in (Path(os.environ["MEIVA_HOME"]) / ".env").read_text().splitlines()
-    )
 
 
 def test_open_listener_does_not_require_transport_encryption() -> None:

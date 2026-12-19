@@ -209,47 +209,6 @@ def test_time_bomb_lint_rule_3_does_not_govern_production_modules(tmp_path: Path
     assert lint.main([], repo_root=tmp_path) == 0
 
 
-@pytest.mark.parametrize("host", ["cli", "ops", "meiva_builtins/plugins/p"])
-def test_no_os_environ_default_scan_reaches_tests_in_dirs_it_never_scanned(
-    tmp_path: Path, host: str
-) -> None:
-    from scripts.lint import no_os_environ as lint
-
-    body = """
-        def test_x(monkeypatch) -> None:
-            monkeypatch.setenv("MEIVA_DB_URL", "x")
-    """
-    for name in (*_FRAMEWORK_DIRS, "tests"):
-        (tmp_path / name).mkdir(exist_ok=True)
-    _write(tmp_path, f"{host}/tests/test_x.py", body)
-    assert (
-        lint.main(
-            [],
-            repo_root=tmp_path,
-            managed_aliases=lambda: frozenset({"MEIVA_DB_URL"}),
-        )
-        == 1
-    )
-
-
-def test_no_os_environ_default_scan_still_reads_only_tests_in_those_dirs(
-    tmp_path: Path,
-) -> None:
-    from scripts.lint import no_os_environ as lint
-
-    for name in (*_FRAMEWORK_DIRS, "tests"):
-        (tmp_path / name).mkdir(exist_ok=True)
-    _write(tmp_path, "cli/pkg/mod.py", 'import os\n\nHOME = os.environ["HOME"]\n')
-    assert (
-        lint.main(
-            [],
-            repo_root=tmp_path,
-            managed_aliases=lambda: frozenset({"MEIVA_DB_URL"}),
-        )
-        == 0
-    )
-
-
 def _hook_selects(hook_id: str, path: str) -> bool:
     return re.search(_HOOKS[hook_id]["files"], path) is not None
 
@@ -275,8 +234,6 @@ def _hook_selects(hook_id: str, path: str) -> bool:
         ("types-codegen-fresh", "base/api_contracts/config.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),
         ("types-codegen-fresh", "ops/cluster_status/tests/test_x.py", False),
-        ("config-lite-table-fresh", "base/config/base.py", True),
-        ("config-lite-table-fresh", "base/config/tests/test_config.py", False),
         ("lint-pyright-test-environments", "base/packages/tests/test_x.py", True),
         (
             "lint-pyright-test-environments",

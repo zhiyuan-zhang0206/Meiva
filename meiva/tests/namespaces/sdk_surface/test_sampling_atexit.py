@@ -36,19 +36,6 @@ def test_uninstalled_surface_leaves_no_atexit_callback() -> None:
     assert result.stdout.strip() == "open"
 
 
-def test_installation_atexit_reports_a_real_read_failure(tmp_path: Path) -> None:
-    result = run_bounded(
-        [sys.executable, str(_CHILD), "failure", str(tmp_path / ".env")],
-        capture_output=True,
-        text=True,
-        timeout=8,
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "closed"
-    assert "Exception ignored in atexit callback" in result.stderr
-    assert "UnicodeDecodeError" in result.stderr
-
-
 @pytest.mark.parametrize("mode", ["reload", "reload-explicit"])
 def test_full_reload_preserves_the_process_roots_exit_cleanup(mode: str) -> None:
     result = run_bounded(

@@ -141,16 +141,6 @@ repos:
             |scripts/lint/async_no_sync_blocking
           )\.py$
 
-      # A test does not set an environment variable that Settings models: Settings is built once, so
-      # the change reaches nothing (scripts/lint/no_os_environ.py). Production reads of the
-      # environment are `ambient-read` in `meizel check`, declared under [roots].
-      - id: lint-no-os-environ
-        name: lint setenv in tests (force settings)
-        entry: .venv/bin/python scripts/lint/no_os_environ.py --only
-        language: system
-        stages: [pre-push, manual]
-        files: ^(meizel\.policy\.toml|.*\.py)$
-
       # Callee must not provide ambient fallbacks (code-placement-and-purity.md#L55).
       # Defaults on parameters are reserved for pure constants and tuning numbers.
       - id: lint-no-ambient-fallback
@@ -192,29 +182,6 @@ repos:
         language: system
         stages: [pre-push, manual]
         types: [python]
-
-      # per_agent config fields read through the bare settings singleton in
-      # turn-scoped code silently ignore the agent's overlay in hosted-runner
-      # mode — force the agent's slices (base/host/env/agent_slices.py).
-      - id: lint-turn-scoped-config
-        name: lint per-agent config reads (force the agent's slices)
-        entry: .venv/bin/python scripts/lint/turn_scoped_config.py --only
-        language: system
-        stages: [pre-push, manual]
-        files: ^(meizel\.policy\.toml|.*\.py)$
-
-      # The retired configuration plane (`base.config`, `<X>Settings.from_environment`, a
-      # home's `.env` boot, python-dotenv) may only shrink: a process takes each value from
-      # its owner (a launch spec or the host SDK socket). Each kind's total is capped by
-      # scripts/lint/baseline/config_plane.json and may not grow against the comparison
-      # commit; see docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md.
-      - id: lint-config-plane
-        name: lint config plane (readers of the retired base/config plane only shrink)
-        entry: .venv/bin/python scripts/lint/config_plane.py
-        language: system
-        stages: [pre-push, manual]
-        pass_filenames: false
-        files: (\.py|^scripts/lint/baseline/config_plane\.json)$
 
       # One word per cluster concept (docs/conventions/architecture/vocabulary.md): a cluster
       # machine is a host, `node` means Node.js, `machine` is retired, and `native` means an
@@ -607,7 +574,7 @@ repos:
         # A package's own tests/ directory is never a schema source: the directory
         # sources below exclude it (`(?!(?:.*/)?tests/)`).
         # base/lm/registry.py owns ReferenceTps in the model catalog schema.
-        files: ^(scripts/codegen/(typescript-types\.mjs|web-validators\.mjs|codegen-types\.sh|check-types-fresh\.sh|dump_openapi\.py|openapi_schema\.py|web_schemas/[^/]+\.py)$|base/host/env/(agent_slices|boot_policy)\.py$|base/agents/upload_delivery/models\.py$|base/lm/registry\.py$|base/agents/(model/birth_config|contract)\.py$|base/agents/to_user/.*\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/history/timeline\.py$|base/agents/observation/snapshot\.py$|base/host/resource/reading\.py$|ui/web/src/lib/contracts/types-generated\.ts$|ui/web/src/lib/transport/host/wire-validators-generated\.(cjs|d\.cts)$|ui/web/openapi\.json$|ui/web/package\.json$|base/agents/history/live_timeline\.py$|base/agents/upload_delivery/host_attachments\.py$|base/agents/observation/evidence\.py$|base/agents/history/timeline_item\.py$|base/agents/history/(context_response|context_breakdown)\.py$|ops/cluster_status/(?:__init__|model|report)\.py$|base/agents/sdk/(telemetry|tally)\.py$|services/desktop/permissions_helper/onboarding\.py$|base/agents/messages/(image_dimensions|inbound|inbound_images|quote)\.py$)
+        files: ^(scripts/codegen/(typescript-types\.mjs|web-validators\.mjs|codegen-types\.sh|check-types-fresh\.sh|dump_openapi\.py|openapi_schema\.py|web_schemas/[^/]+\.py)$|base/host/env/agent_slices\.py$|base/agents/upload_delivery/models\.py$|base/lm/registry\.py$|base/agents/(model/birth_config|contract)\.py$|base/agents/to_user/.*\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/history/timeline\.py$|base/agents/observation/snapshot\.py$|base/host/resource/reading\.py$|ui/web/src/lib/contracts/types-generated\.ts$|ui/web/src/lib/transport/host/wire-validators-generated\.(cjs|d\.cts)$|ui/web/openapi\.json$|ui/web/package\.json$|base/agents/history/live_timeline\.py$|base/agents/upload_delivery/host_attachments\.py$|base/agents/observation/evidence\.py$|base/agents/history/timeline_item\.py$|base/agents/history/(context_response|context_breakdown)\.py$|ops/cluster_status/(?:__init__|model|report)\.py$|base/agents/sdk/(telemetry|tally)\.py$|services/desktop/permissions_helper/onboarding\.py$|base/agents/messages/(image_dimensions|inbound|inbound_images|quote)\.py$)
         pass_filenames: false
       - id: constants-codegen-fresh
         name: "constants-generated.ts in sync with its backend owners (drift: run ./scripts/codegen/dump_frontend_constants.py)"
@@ -615,18 +582,6 @@ repos:
         language: system
         stages: [pre-push, manual]
         files: ^(base/agents/messages/(kwargs|reply_intent)\.py$|base/api_contracts/agent_contract\.py$|scripts/codegen/dump_frontend_constants\.py$|ui/web/src/lib/contracts/constants-generated\.ts$)
-        pass_filenames: false
-
-      # base/host/env/config_lite_table.json must stay in sync with the config
-      # registry — the boot-path field index is a generated artifact:
-      # any config field change without regenerating turns this hook red.
-      - id: config-lite-table-fresh
-        name: "base/host/env/config_lite_table.json in sync with the config registry (drift: run .venv/bin/python scripts/codegen/gen_config_lite_table.py)"
-        entry: .venv/bin/python scripts/codegen/gen_config_lite_table.py --check
-        language: system
-        stages: [pre-push, manual]
-        # base/config/tests/ is not a config source, so it does not trigger the check.
-        files: ^(base/config/(?!(?:.*/)?tests/).*\.py$|scripts/codegen/gen_config_lite_table\.py$|base/host/env/config_lite_table\.json$)
         pass_filenames: false
 
       # The `executionEnvironments` entries that keep a tests/ directory out of its covering

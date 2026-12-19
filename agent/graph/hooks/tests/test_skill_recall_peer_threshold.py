@@ -11,9 +11,12 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from base.config.domains.agent.settings import AgentSettings
+from base.host.env.tests.configuration import setting_float, setting_int
 
-AGENT = AgentSettings.from_environment({})
+_PEER_THRESHOLD = setting_float("skill_recall_peer_threshold")
+_THRESHOLD = setting_float("skill_recall_threshold")
+_MAX = setting_int("skill_recall_max")
+_WORK_FLOOR = setting_float("skill_recall_peer_gate_work_floor")
 
 # meiva:note
 # The replay rows: one per peer message, the top skill's probability and whether the message
@@ -38,7 +41,7 @@ def test_the_replay_fixture_holds_999_messages_and_428_work_requests() -> None:
 
 
 def test_the_shipped_default_prioritizes_work_dispatch_recall() -> None:
-    precision, recall = _precision_and_recall(AGENT.skill_recall_peer_threshold)
+    precision, recall = _precision_and_recall(_PEER_THRESHOLD)
 
     assert recall >= 0.99, (
         f"coverage fell to {recall:.0%}: recall-first policy must not drop dispatches"
@@ -47,15 +50,15 @@ def test_the_shipped_default_prioritizes_work_dispatch_recall() -> None:
 
 
 def test_the_person_cut_is_no_stricter_than_the_peer_cut() -> None:
-    assert AGENT.skill_recall_threshold == 0.30
-    assert AGENT.skill_recall_peer_threshold == 0.30
-    assert AGENT.skill_recall_max == 8
-    assert AGENT.skill_recall_peer_gate_work_floor == 0.15
-    assert AGENT.skill_recall_threshold <= AGENT.skill_recall_peer_threshold
+    assert _THRESHOLD == 0.30
+    assert _PEER_THRESHOLD == 0.30
+    assert _MAX == 8
+    assert _WORK_FLOOR == 0.15
+    assert _PEER_THRESHOLD >= _THRESHOLD
 
 
 def test_the_former_strict_cut_cost_over_a_quarter_of_work_coverage() -> None:
-    _precision, recall = _precision_and_recall(AGENT.skill_recall_peer_threshold)
+    _precision, recall = _precision_and_recall(_PEER_THRESHOLD)
     _precision_70, recall_70 = _precision_and_recall(0.70)
 
     assert recall - recall_70 > 0.25, (

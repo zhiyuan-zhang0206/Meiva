@@ -1,6 +1,4 @@
-exports = ["env_files.py"]
+exports = ["configuration.py"]
 
 [uses]
-"test_boot_process_environment.py" = ["_boot_process_environment_child.py"]
-"test_dotenv_content.py" = ["_dotenv_content_child.py"]
 "test_port_lease.py" = ["_lease_child.py", "_lease_root_child.py"]

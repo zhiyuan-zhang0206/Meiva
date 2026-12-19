@@ -61,21 +61,13 @@ def print_settings_load_failure(e: ValidationError) -> int:
 def normalize_process_profile() -> None:
     """Pop the launcher's process profile, recording it for the boot pass.
 
-    The CLI is a settings-full process and must never inherit a launcher-set
-    process profile: with no marker, profiles.py constructs every domain as
-    before. Importing base.config.profiles initializes base.config first,
-    so that constant cannot be used before this cleanup without constructing
-    Settings. First start resolves and persists unit identity before importing
+    The CLI is a settings-free operator process and must never inherit a launcher-set
+    process profile. First start resolves and persists unit identity before importing
     cli.commands; parser construction remains settings-free.
 
-    The popped value is recorded, not discarded: an agent-launched tree keeps
-    the launcher's injected runner DB / Redis projections through the authority
-    pass only under a live-or-recorded agent profile (base/host/env/dotenv_boot.py
-    `_enforce_cluster_env_authority`), so popping without recording made that
-    exemption unreachable on every CLI path — `meiva cluster health-probe` run
-    from an agent child on a pure agent-runner fell back to the sentinel
-. The record is never cleared: a nested CLI overwrites it only when
-    it carries a fresh live marker of its own.
+    The popped value is recorded, not discarded: a process reached through the CLI still
+    knows the launcher context from `MEIVA_LAUNCHER_PROFILE`. The record is never cleared: a
+    nested CLI overwrites it only when it carries a fresh live marker of its own.
     """
     normalize_profile_env(os.environ)
 

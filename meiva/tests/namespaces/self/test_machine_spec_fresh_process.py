@@ -22,7 +22,6 @@ _PROBE = Path(__file__).with_name("machine_probe.py")
 def test_a_machine_read_in_a_fresh_process_loads_no_plugins_and_no_database_stack(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / ".env").write_bytes(b"\xff")
     env = {
         key: value
         for key, value in os.environ.items()
@@ -44,7 +43,6 @@ def test_a_machine_read_in_a_fresh_process_loads_no_plugins_and_no_database_stac
 
     assert report == {
         "spec": ["explicit", "owned"],
-        "config_prepared": False,
         "load_attempted": False,
         "installed": False,
         "db_stack_loaded": False,

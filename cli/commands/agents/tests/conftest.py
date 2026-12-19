@@ -1,2 +1,2 @@
-from base.config.tests.config_authority import config_authority as config_authority
+from base.host.env.tests.configuration import setting_values as setting_values
 from base.paths.tests.homes import unit_home as unit_home

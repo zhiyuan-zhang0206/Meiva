@@ -367,11 +367,10 @@ def test_lint_steps_run_both_hook_stages() -> None:
     assert "pre-commit run --hook-stage manual --all-files" in INCREMENTAL_LINT["run"]
 
 
-def test_codegen_invokes_exactly_the_three_configured_hooks() -> None:
+def test_codegen_invokes_exactly_the_configured_hooks() -> None:
     assert {
         "types-codegen-fresh",
         "constants-codegen-fresh",
-        "config-lite-table-fresh",
     } == CODEGEN
     commands = [shlex.split(line) for line in FRESHNESS["run"].splitlines()]
     assert len(commands) == len(CODEGEN)
@@ -422,7 +421,7 @@ def test_selector_ids_and_regexes_follow_hook_config() -> None:
     assert set(ast.literal_eval(assignments["codegen_ids"])) == CODEGEN
     assert ".pre-commit-config.yaml" in SCRIPT
     assert 'hooks[hook_id]["files"]' in SCRIPT
-    for path in ("ui/web/openapi.json", "base/config/"):
+    for path in ("ui/web/openapi.json",):
         assert path in SCRIPT
 
 
@@ -632,10 +631,6 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "base/agents/messages/reply_intent.py",
         "scripts/codegen/dump_frontend_constants.py",
         "ui/web/src/lib/contracts/constants-generated.ts",
-        "base/config/config_registry.py",
-        "base/config/domains/agent/settings.py",
-        "scripts/codegen/gen_config_lite_table.py",
-        "base/host/env/config_lite_table.json",
     )
     for path in paths:
         assert (ROOT / path).is_file(), f"Freshness matrix path no longer exists: {path}"

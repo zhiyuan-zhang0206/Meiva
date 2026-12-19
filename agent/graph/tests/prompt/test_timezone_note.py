@@ -17,7 +17,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import NoteTag
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from meiva.input_composer.prompt.context_notes import (
     RANK_CLUSTER_MEMORY,
     RANK_TIMEZONE,

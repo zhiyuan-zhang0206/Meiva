@@ -21,7 +21,6 @@ from typing import cast
 
 import pytest
 
-from base.host.env.dotenv_boot import LAUNCHER_PROFILE_ENV_KEY
 from base.paths.tests.homes import point_home
 from cli import main as _main
 from cli import parsers as _parsers
@@ -33,6 +32,7 @@ from cli.parsers import build_parser
 from cli.parsers import firewall as _firewall
 from cli.parsers import logs as _logs
 from cli.parsers import pty as _pty
+from cli.startup.entry_plan import LAUNCHER_PROFILE_ENV_KEY
 
 
 def _subparser_children(action: argparse.Action) -> dict[str, argparse.ArgumentParser] | None:

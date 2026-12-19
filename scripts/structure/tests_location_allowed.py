@@ -55,10 +55,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "the compaction triggers point at the meiva.self.compact contract in meiva_builtins/commands/compact.md",
     ),
-    "tests/components/base/test_config_lite_table.py": (
-        "contract",
-        "drift locks of the generated config index, base/host/env/config_lite_table.json, against its generator and the live registry",
-    ),
     "tests/components/base/test_crash_row_writers.py": (
         "contract",
         "scans every production module for writers of the crash-row predicate fields",

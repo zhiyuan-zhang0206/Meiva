@@ -173,7 +173,7 @@ def _guarded_call_line(rel: str) -> int | None:
 def test_every_hook_script_that_reaches_application_code_enters_a_scratch_home() -> None:
     hooks = _hook_scripts()
     # A scan that silently found nothing would make this test vacuous.
-    assert "scripts/lint/no_os_environ.py" in hooks
+    assert "scripts/lint/fixture_scope.py" in hooks
     assert "scripts/codegen/dump_openapi.py" in hooks  # reached through a shell entry
     problems: list[str] = []
     for rel in hooks:

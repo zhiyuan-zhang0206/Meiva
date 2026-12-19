@@ -10,7 +10,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from agent.graph.hooks import compact
 from agent.graph.hooks.tests.scripted_model import ScriptedModel
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home

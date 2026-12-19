@@ -38,8 +38,8 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update
 from base.clock.tests.fakes import system_clock
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_list
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home

@@ -2,5 +2,4 @@ exports = ["bootstrap", "guards"]
 
 [uses]
 "bootstrap/test_command_runtime.py" = ["guards/command_runtime_child.py"]
-"bootstrap/test_dotenv_boot_launcher_context_cli.py" = ["guards/launcher_context_child.py"]
 "test_main_dispatch.py" = ["bootstrap"]

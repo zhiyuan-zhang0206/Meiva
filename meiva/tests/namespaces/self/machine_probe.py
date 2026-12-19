@@ -14,18 +14,17 @@ def main() -> None:
     import meiva
     from base.agents.context import MeivaContext
     from base.cluster.machine.configured import ConfiguredMachineIdentity
-    from base.config import ConfigBoot
+    from base.cluster.machine.tests.identity import TestMachineConfig
     from meiva.sdk_surface import install, process_context
     from meiva.sdk_surface.installation import installed
 
-    config = ConfigBoot()
+    config = TestMachineConfig()
     machine = ConfiguredMachineIdentity(config)
     machine.set(name="explicit", description="owned")
     process_context.bind_context(MeivaContext(machine=machine))
     spec = meiva.self.MACHINE_SPEC
     report = {
         "spec": list(spec),
-        "config_prepared": config.prepared,
         "load_attempted": install.load_attempted(),
         "installed": installed() is not None,
         "db_stack_loaded": "psycopg" in sys.modules,

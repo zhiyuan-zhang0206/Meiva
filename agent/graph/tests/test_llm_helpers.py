@@ -29,8 +29,8 @@ from base.agents.context import MeivaContext
 from base.agents.tests.langgraph_views import command_update
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices, LlmCallPolicy
+from base.host.env.tests.configuration import defaults
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.native_process.turn_identity import HostedTurnResources

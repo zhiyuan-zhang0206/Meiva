@@ -17,10 +17,10 @@ import pytest
 
 from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.decide.types import (
     Choice,
@@ -332,26 +332,10 @@ async def test_binding_dispatches_requested_model_id(requested_model: str) -> No
     assert result.input_tokens > 0
 
 
-def test_decision_model_defaults_and_explicit_pins() -> None:
-    from base.config.domains.agent.settings import AgentSettings
-    from base.config.domains.services.settings import ServiceSettings
+def test_decision_model_default_is_a_registered_decision_model() -> None:
+    from base.host.env.agent_slices import setting_default
 
-    assert AgentSettings().skill_recall_model == "gemini-decision-2"
-    assert ServiceSettings().memory_rerank_model == "gemini-decision-2"
-    assert (
-        AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": MODEL_V1}).skill_recall_model
-        == MODEL_V1
-    )
-    assert (
-        AgentSettings.model_validate(
-            {"MEIVA_SKILL_RECALL_MODEL": "liquid-d1.2-ultra"}
-        ).skill_recall_model
-        == "liquid-d1.2-ultra"
-    )
-    assert (
-        AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": "jev-1.13.0"}).skill_recall_model
-        == "jev-1.13.0"
-    )
+    assert setting_default("skill_recall_model") == "gemini-decision-2"
 
 
 async def test_recall_skills_scores_colon_and_long_subskills_over_gemini_server(

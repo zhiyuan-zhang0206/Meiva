@@ -110,8 +110,7 @@ for key in (
     assert not os.environ.get(key), key
 import meiva
 from base.agents.incarnation.host_sdk import HostSDKError
-from base.host.env.boot_policy import PLACEHOLDER_DB_URL
-assert os.environ.get("MEIVA_DB_URL") in (None, PLACEHOLDER_DB_URL)
+assert not os.environ.get("MEIVA_DB_URL")
 assert meiva.files.read("sdk-fixture.txt") == "registered workspace"
 alias, _, target = sys.argv[1].partition(":")
 assert meiva.self.AGENT_ID == 42

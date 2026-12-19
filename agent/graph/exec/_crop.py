@@ -21,7 +21,7 @@ from base.log import logger
 
 # meiva:note
 # The crop knobs `crop_output` reads, as values. A plain dataclass keeps this module off the
-# eager config chain: naming `SandboxSettings` would import `base.config.domains.sandbox` (and
+# config chain: naming a settings class would import configuration modules (and
 # with it pydantic_settings) into every exec child's lite boot, because this module sits on
 # the `agent.graph` import path. The exec node builds one per result from the
 # turn's sandbox settings.

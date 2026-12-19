@@ -7,7 +7,7 @@ exports = ["__main__.py", "commands", "database", "main.py", "parsers", "tests"]
 "main.py" = ["database", "parsers", "startup"]
 "parsers" = ["commands", "database"]
 "python_install.py" = ["_python_index.py"]
-"tests" = ["__init__.py", "__main__.py", "_python_index.py", "commands", "database", "main.py", "parsers", "python_install.py"]
+"tests" = ["__init__.py", "__main__.py", "_python_index.py", "commands", "database", "main.py", "parsers", "python_install.py", "startup"]
 
 [purity]
 "__init__.py" = "strict"

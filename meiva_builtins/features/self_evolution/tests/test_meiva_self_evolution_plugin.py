@@ -11,9 +11,9 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 from base.paths.home import resolve_meiva_home
