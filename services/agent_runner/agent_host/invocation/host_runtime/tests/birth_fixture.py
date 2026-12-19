@@ -368,7 +368,7 @@ async def _start_peer_node(
         resolve_reply=resolve,
     )
     aliases = (
-        LegacyAgentAliases("a" * 64, {CROSS_PARENT_ALIAS: AGENT}, {AGENT: CROSS_PARENT_ALIAS})
+        LegacyAgentAliases({CROSS_PARENT_ALIAS: AGENT}, {AGENT: CROSS_PARENT_ALIAS})
         if include_parent
         else None
     )

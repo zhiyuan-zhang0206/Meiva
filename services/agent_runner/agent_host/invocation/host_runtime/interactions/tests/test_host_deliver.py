@@ -484,7 +484,7 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
         hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
+        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
         host_deliver=fake_host_deliver,
     )
@@ -569,7 +569,7 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
         hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.ANTIGRAVITY},
-        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
+        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
         configured_agents=(cfg,),
     )
@@ -671,7 +671,7 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
+        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
     )
     local_claimed = await bridge.register_agent("Mini AGY")

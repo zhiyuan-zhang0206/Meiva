@@ -229,7 +229,7 @@ async def test_local_roster_logs_and_skips_a_row_with_an_invalid_alias(
         routes,
         writes=_seed_roster(home, len(agents), darwin=False),
         agents=dict.fromkeys(agents, Harness.CODEX),
-        aliases=LegacyAgentAliases("a" * 64, {}, {agents[1]: 0}),
+        aliases=LegacyAgentAliases({}, {agents[1]: 0}),
     )
     status, body, _ = await routes.build(None)["POST", "/host-local/roster"](b"{}")
     assert status == 200

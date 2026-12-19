@@ -10,7 +10,7 @@ from base.cluster.authority.peer_contract.authority import AuthorityState, Autho
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
-    verify_legacy_aliases,
+    index_legacy_aliases,
 )
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import (
@@ -31,7 +31,7 @@ from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
-from .config import AgentConfig, LegacyAliasConfig, NodeConfig
+from .config import AgentConfig, NodeConfig
 from .history.resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
@@ -84,7 +84,7 @@ def provision(
             raise PeerContractError("placement head does not match its configured agent and role")
 
     trust = _install_membership(writes, documents)
-    aliases = _install_legacy_aliases(writes, trust, config.legacy_aliases)
+    aliases = None if config.legacy_aliases is None else index_legacy_aliases(config.legacy_aliases)
     active: set[UUID] = set()
     entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
@@ -124,55 +124,6 @@ def _has_tables(conn: Connection, *names: str) -> bool:
         is not None
         for name in names
     )
-
-
-def _install_legacy_aliases(
-    writes: HostLocalWrites, trust: ClusterTrust, config: LegacyAliasConfig | None
-) -> LegacyAgentAliases | None:
-    aliases = (
-        None
-        if config is None
-        else verify_legacy_aliases(
-            trust, *config.document.evidence(), expected_cut=config.source_sha256
-        )
-    )
-    node = writes.node
-    if aliases is not None and node.node_database.is_file():
-        with (
-            node.commit_gate,
-            read_transaction(node.node_database, timeout_s=node.timeout_s) as probe,
-        ):
-            if _has_tables(probe, "legacy_agent_alias_head") and probe.execute(
-                "SELECT digest FROM legacy_agent_alias_head WHERE singleton = 1"
-            ).fetchone() == (aliases.digest,):
-                return aliases
-    with (
-        node.commit_gate,
-        write_transaction(
-            node.node_database, darwin=node.darwin, timeout_s=node.timeout_s
-        ) as connection,
-    ):
-        if aliases is None:
-            table = connection.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'legacy_agent_alias_head'"
-            )
-            if table.fetchone() is not None:
-                raise PeerContractError("configured legacy Agent alias cut is missing")
-            return None
-        _ = connection.execute(
-            "CREATE TABLE IF NOT EXISTS legacy_agent_alias_head ("
-            "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), digest TEXT NOT NULL) STRICT"
-        )
-        _ = connection.execute(
-            "INSERT INTO legacy_agent_alias_head (singleton, digest) VALUES (1, ?) "
-            "ON CONFLICT (singleton) DO NOTHING",
-            (aliases.digest,),
-        )
-        if connection.execute(
-            "SELECT digest FROM legacy_agent_alias_head WHERE singleton = 1"
-        ).fetchone() != (aliases.digest,):
-            raise PeerContractError("configured legacy Agent aliases differ from the committed cut")
-    return aliases
 
 
 def _open_local_placement(

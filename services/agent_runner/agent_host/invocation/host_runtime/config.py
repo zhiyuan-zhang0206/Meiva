@@ -25,7 +25,11 @@ from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.status import SubscriptionAccount, SubscriptionAccountID
-from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
+from base.cluster.authority.peer_contract.legacy_aliases import (
+    LegacyAgentAlias,
+    LegacyAliasEntry,
+    index_legacy_aliases,
+)
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementLink
 from base.cluster.authority.peer_contract.wire import decode_placement_link
 from base.lm.effort import EFFORT_VOCAB
@@ -69,11 +73,6 @@ class SignedDocument(StrictJSON):
 
     def evidence(self) -> tuple[bytes, bytes]:
         return self.payload.encode(), bytes.fromhex(self.signature)
-
-
-class LegacyAliasConfig(StrictJSON):
-    source_sha256: HexKey
-    document: SignedDocument
 
 
 class RouteConfig(StrictJSON):
@@ -317,7 +316,7 @@ class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
     workspace_root: Path | None = None
     node_key_file: Path | None = None
     peer: PeerConfig | None = None
-    legacy_aliases: LegacyAliasConfig | None = None
+    legacy_aliases: list[LegacyAliasEntry] | None = None
     cluster_read: object | None = Field(default=None, exclude=True)
     enable_sdk: bool = False
     poll_s: PositiveSeconds = 1.0
@@ -331,6 +330,15 @@ class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
     @classmethod
     def _validate_http_url(cls, value: str | None) -> str | None:
         return validate_http_url(value)
+
+    @field_validator("legacy_aliases")
+    @classmethod
+    def _validate_legacy_aliases(
+        cls, value: list[LegacyAliasEntry] | None
+    ) -> list[LegacyAliasEntry] | None:
+        if value is not None:
+            _ = index_legacy_aliases(value)
+        return value
 
     @model_validator(mode="after")
     def validate_roster(self) -> Self:
@@ -426,7 +434,7 @@ class NodeConfig(_HostBootstrap[AgentConfig]):
         if self.legacy_aliases is None and any(
             agent.blocked_history_receipt_sha256 is not None for agent in self.agents
         ):
-            raise ValueError("blocked history requires the signed legacy alias inventory")
+            raise ValueError("blocked history requires the legacy Agent alias table")
         return self
 
     def history_receipts(self) -> dict[UUID, str]:

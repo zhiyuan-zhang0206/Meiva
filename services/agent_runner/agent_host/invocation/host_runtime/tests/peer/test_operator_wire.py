@@ -188,7 +188,7 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
         0,
         {},
         {},
-        aliases=LegacyAgentAliases("a" * 64, {405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
+        aliases=LegacyAgentAliases({405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
         steps=HostSteps(writes_b, lambda: _NOW),
         questions=_asked(writes_b),
         usage_activity=lambda agent, hours, authorize: usage_b.query_activity(

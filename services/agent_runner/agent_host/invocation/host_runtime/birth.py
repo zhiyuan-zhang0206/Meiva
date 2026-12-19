@@ -457,8 +457,7 @@ class ManagedBirthService:
             None if numbering is None else AgentNumberStore(state.config.node, numbering)
         )
         if self._numbers is not None:
-            config = state.config.legacy_aliases
-            self._numbers.validate_cut(aliases, None if config is None else config.source_sha256)
+            self._numbers.validate_aliases(aliases)
             with self._number_write() as conn:
                 self._numbers.initialize(conn)
                 for entry in state.config.agents:

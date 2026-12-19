@@ -40,11 +40,14 @@ document's digest. `verify_membership` accepts the same canonical document
 again or the next version linked to the committed digest. It rejects gaps,
 forks and rollback. Reordering members leaves the digest unchanged.
 
-Membership can sign an `agent_numbering` allocation for births. It binds the
-full frozen alias source digest and maximum number to disjoint slots from
+Membership can sign an `agent_numbering` allocation for births. It records the
+frozen alias source digest and maximum number and binds disjoint slots from
 0 through 15. An assigned node allocates `frozen_maximum + 1 + slot + 16 * ordinal`.
 Later membership may add unused slots, and must preserve the initial cut,
-maximum, and all assigned slots, including those of retired members.
+maximum, and all assigned slots, including those of retired members. The legacy
+Agent number table itself is unsigned host data: a plain list of `{alias, agent}`
+entries, unique in both directions, whose greatest alias must fit within the
+signed `frozen_maximum`.
 
 A public key binds one canonical node. Duplicate keys in a signed membership
 document fail verification, including when a duplicate belongs to a revoked
