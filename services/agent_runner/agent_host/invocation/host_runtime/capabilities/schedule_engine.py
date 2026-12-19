@@ -24,7 +24,6 @@ from base.agents.inbox.host_write import (
     OperationKey,
     machine_schedule_principal,
 )
-from base.daemon.health import RouteHandler
 from base.daemon.schedules.builtin_schedules import BuiltinSchedule, load_manifest
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
@@ -260,7 +259,7 @@ def build_schedule_service(
     agents: Callable[[], Sequence[UUID]],
     agent_alias: Callable[[UUID], int | None],
     delivery: AgentMessageDelivery | None = None,
-) -> tuple[dict[tuple[str, str], RouteHandler], tuple[PeerRoute, ...]]:
+) -> tuple[HostSchedulesService, tuple[PeerRoute, ...]]:
     service = HostSchedulesService(
         node=node,
         known_hosts=writes.node.known_hosts,
@@ -276,6 +275,6 @@ def build_schedule_service(
         frozenset() if peer is None or peer.endpoints is None else frozenset(peer.endpoints),
     )
     if service.peer is None:
-        return service.routes(), ()
+        return service, ()
     path, handler, limit = service.peer.route_spec()
-    return service.routes(), (PeerRoute(path, handler, limit),)
+    return service, (PeerRoute(path, handler, limit),)

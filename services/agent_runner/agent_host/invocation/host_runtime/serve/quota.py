@@ -44,7 +44,7 @@ from ...host_turn_types import (
     QuotaWarningNote,
 )
 from ..capabilities.lifecycle_capability import LifecycleAccess
-from ..interactions.operator_contracts import (
+from ..capabilities.operator.contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
     QuotaTransition,

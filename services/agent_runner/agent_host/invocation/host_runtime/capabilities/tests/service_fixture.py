@@ -46,6 +46,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.direc
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.operator.capability import (
+    OperatorAccess,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import PeerAccess
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.self_capability import (
     SelfAccess,
@@ -528,5 +531,6 @@ def capability_host(
             client_claim=lambda _client: lambda _conn: None,
         ),
         lifecycle=lifecycle,
+        operator=OperatorAccess(),
     )
     return CapabilityHost(service, agents, db, engine, sink, writes, peer, lifecycle)

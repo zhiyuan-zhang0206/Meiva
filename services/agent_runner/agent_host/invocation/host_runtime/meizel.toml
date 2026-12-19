@@ -1,4 +1,4 @@
-exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "interactions", "registry", "serve", "tests"]
+exports = ["__main__.py", "birth.py", "capabilities", "config.py", "host_db", "host_json.py", "interactions", "registry", "serve", "tests"]
 
 [uses]
 "__main__.py" = ["capabilities", "config.py", "peer", "provider_settings.py", "registry", "serve"]
@@ -14,8 +14,8 @@ exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "i
 "provider_settings.py" = ["config.py", "peer"]
 "provision.py" = ["config.py", "history"]
 "history" = ["config.py", "provider_settings.py"]
-"interactions" = ["birth.py", "capabilities", "config.py", "host_db", "peer"]
-"routes.py" = ["config.py", "history", "interactions", "peer"]
+"interactions" = ["birth.py", "capabilities", "config.py", "history", "host_db", "peer"]
+"routes.py" = ["capabilities", "config.py", "history", "interactions", "peer"]
 "serve" = ["birth.py", "capabilities", "config.py", "interactions", "peer", "provider_settings.py", "provision.py", "quiesce.py", "registry", "routes.py", "sdk"]
 "tests" = ["__init__.py", "__main__.py", "birth.py", "capabilities", "config.py", "host_db", "host_json.py", "interactions", "peer", "provider_settings.py", "provision.py", "quiesce.py", "registry", "registry_store.py", "routes.py", "sdk", "serve"]
 

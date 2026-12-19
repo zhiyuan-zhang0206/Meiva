@@ -17,6 +17,12 @@ from base.api_contracts.web.schedules import (
     HostScheduleEntry as HostScheduleEntry,
 )
 from base.api_contracts.web.schedules import (
+    HostScheduleLogsQuery as HostScheduleLogsQuery,
+)
+from base.api_contracts.web.schedules import (
+    HostScheduleRunsQuery as HostScheduleRunsQuery,
+)
+from base.api_contracts.web.schedules import (
     HostScheduleScope as HostScheduleScope,
 )
 from base.api_contracts.web.schedules import (
@@ -54,14 +60,6 @@ type RouteAnswer = tuple[int, bytes, str]
 
 
 class ScheduleConflictError(RuntimeError): ...
-
-
-class HostScheduleRunsQuery(HostScheduleTarget):
-    limit: int = Field(default=50, ge=1, le=200)
-
-
-class HostScheduleLogsQuery(HostScheduleTarget):
-    lines: int = Field(default=200, ge=1, le=2000)
 
 
 class HostSchedulePeerRequest(BaseModel):

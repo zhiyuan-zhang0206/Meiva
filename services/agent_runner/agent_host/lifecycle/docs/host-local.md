@@ -566,7 +566,12 @@ an Agent another Node hosts is forwarded to the host the directory holds, and
 a local Agent is served locally. When a peer refuses a call with `not_home`, nothing
 was applied there, so the ingress refreshes the directory and asks once more instead of
 returning a refusal the caller cannot resolve; Agent calls between hosts follow the same
-rule on HTTP `421 not_home`.
+rule on HTTP `421 not_home`. Each operator operation is a row of the host capability
+table (`capabilities/operator/`): the row owns its strict request contract, wire action,
+host-local route, placement rule and principal rule (`OperatorCaller` only; an agent,
+schedule process or external MCP caller is refused). The Browser HTTP and CLI keep their
+paths, wire shapes and output; `interactions/operator_contracts.py` moved to
+`capabilities/operator/contracts.py`.
 
 An operator label (`meiva agents label`, `POST /api/agents/{ref}/label`) follows the same
 routing: the host that runs the Agent is the only writer and stores it in the Agent's

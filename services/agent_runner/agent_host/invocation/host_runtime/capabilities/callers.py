@@ -11,8 +11,10 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
+from typing import Literal
 from uuid import UUID
 
+from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.native_process.ownership import OwnedProcess
 from services.agent_runner.external_mcp.client_inbox import ClientInbox
 
@@ -55,3 +57,16 @@ class ScheduleProcessCaller:
 class DetachedShellCaller:
     agent: UUID | None
     completion_token: str | None
+
+
+# meiva:note
+# The operator principal: an authenticated operator call (Browser HTTP session or gateway
+# bearer, or a cluster peer relaying one). It is explicit at the service so an agent or external
+# MCP caller can never reach an operator binding.
+@dataclass(frozen=True, slots=True)
+class OperatorCaller:
+    node: str
+    transport: Literal["local", "session", "peer"] = "local"
+
+
+type OperatorAuthorize = Callable[[AuthorityState], None]

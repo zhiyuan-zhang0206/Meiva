@@ -10,22 +10,11 @@ from sqlite3 import Error as SQLiteError
 from threading import Lock
 from uuid import UUID
 
-from pydantic import ValidationError
-
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.web.schedules import ScheduleLogsView, ScheduleRunView
-from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from .contracts import (
-    HOST_SCHEDULES_DELETE_PATH,
-    HOST_SCHEDULES_ITEM_PATH,
-    HOST_SCHEDULES_LIST_PATH,
-    HOST_SCHEDULES_LOGS_PATH,
-    HOST_SCHEDULES_RUN_NOW_PATH,
-    HOST_SCHEDULES_RUNS_PATH,
-    HOST_SCHEDULES_START_PATH,
-    HOST_SCHEDULES_STOP_PATH,
     JSON_MEDIA,
     HostScheduleAction,
     HostScheduleEntry,
@@ -130,37 +119,15 @@ class HostSchedulesService:
             _cache_lock=self._cache_lock,
         )
 
-    def routes(self) -> dict[tuple[str, str], RouteHandler]:
-        return {
-            ("POST", HOST_SCHEDULES_LIST_PATH): self.read_list,
-            ("POST", HOST_SCHEDULES_ITEM_PATH): self._target_route("get", HostScheduleTarget),
-            ("POST", HOST_SCHEDULES_START_PATH): self._target_route("start", HostScheduleTarget),
-            ("POST", HOST_SCHEDULES_STOP_PATH): self._target_route("stop", HostScheduleTarget),
-            ("POST", HOST_SCHEDULES_RUN_NOW_PATH): self._target_route(
-                "run_now", HostScheduleTarget
-            ),
-            ("POST", HOST_SCHEDULES_DELETE_PATH): self._target_route("delete", HostScheduleTarget),
-            ("POST", HOST_SCHEDULES_RUNS_PATH): self._runs_route,
-            ("POST", HOST_SCHEDULES_LOGS_PATH): self._logs_route,
-        }
+    async def list_schedules(self) -> RouteAnswer:
+        return await self.read_list(b"{}")
 
-    def _target_route(
-        self, action: HostScheduleAction, model: type[HostScheduleTarget]
-    ) -> RouteHandler:
-        async def handle(raw: bytes) -> RouteAnswer:
-            try:
-                target = model.model_validate_json(raw)
-            except ValidationError:
-                return json_reply(400, {"error": "invalid schedule target"})
-            return await self._dispatch(HostSchedulePeerRequest(action=action, target=target))
+    async def apply_target(
+        self, action: HostScheduleAction, target: HostScheduleTarget
+    ) -> RouteAnswer:
+        return await self._dispatch(HostSchedulePeerRequest(action=action, target=target))
 
-        return handle
-
-    async def _runs_route(self, raw: bytes) -> RouteAnswer:
-        try:
-            query = HostScheduleRunsQuery.model_validate_json(raw)
-        except ValidationError:
-            return json_reply(400, {"error": "invalid schedule runs query"})
+    async def list_runs(self, query: HostScheduleRunsQuery) -> RouteAnswer:
         target = HostScheduleTarget(
             host=query.host, scope=query.scope, id=query.id, scope_agent=query.scope_agent
         )
@@ -168,11 +135,7 @@ class HostSchedulesService:
             HostSchedulePeerRequest(action="runs", target=target, limit=query.limit)
         )
 
-    async def _logs_route(self, raw: bytes) -> RouteAnswer:
-        try:
-            query = HostScheduleLogsQuery.model_validate_json(raw)
-        except ValidationError:
-            return json_reply(400, {"error": "invalid schedule logs query"})
+    async def read_logs(self, query: HostScheduleLogsQuery) -> RouteAnswer:
         target = HostScheduleTarget(
             host=query.host, scope=query.scope, id=query.id, scope_agent=query.scope_agent
         )

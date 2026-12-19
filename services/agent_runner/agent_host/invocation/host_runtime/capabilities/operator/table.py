@@ -18,22 +18,31 @@ from base.agents.incarnation.host_sdk import (
     HostSDKRequest,
     HostSDKResult,
 )
+from base.api_contracts.web.operator_capability import OperatorAction
 
-from .callers import AgentCaller, DetachedShellCaller, ExternalCaller, ScheduleProcessCaller
-from .mcp_caller import McpCallerRule, validate_mcp_caller_query
-from .service import HostCapabilityService
+from ...peer.operator_wire import MAX_OPERATOR_REQUEST
+from ..callers import (
+    AgentCaller,
+    ExternalCaller,
+    OperatorAuthorize,
+    OperatorCaller,
+    ScheduleProcessCaller,
+)
+from ..mcp_caller import McpCallerRule, validate_mcp_caller_query
 
 type _SdkOutcome = HostSDKResult | HostSDKRefusal
 type _Grant = str | tuple[str, ...]
+type JSONAnswer = tuple[int, bytes, str]
+type OperatorPlacement = Literal["local", "current", "routed", "scoped"]
+type OperatorRequirement = Literal["relay", "delivery"]
+type OperatorCall = Callable[..., Awaitable[JSONAnswer]]
 
 
 @dataclass(frozen=True, slots=True)
 class AgentSdkBinding:
     request: type[BaseModel]
     grant: Callable[[HostSDKRequest], _Grant | None]
-    call: Callable[
-        [HostCapabilityService | None, AgentCaller, HostSDKRequest], Awaitable[_SdkOutcome]
-    ]
+    call: Callable[..., Awaitable[_SdkOutcome]]
     recheck_active: bool = False
     grant_before_service: bool = False
     service_required: bool = True
@@ -44,10 +53,7 @@ class AgentSdkBinding:
 @dataclass(frozen=True, slots=True)
 class ShellCompletionSdkBinding:
     request: type[CompleteBackgroundShell]
-    call: Callable[
-        [HostCapabilityService, AgentCaller | DetachedShellCaller, CompleteBackgroundShell],
-        Awaitable[_SdkOutcome],
-    ]
+    call: Callable[..., Awaitable[_SdkOutcome]]
     principal: Literal["agent_or_detached_shell"] = "agent_or_detached_shell"
 
     def grant(self, request: HostSDKRequest) -> None:
@@ -59,9 +65,7 @@ class ShellCompletionSdkBinding:
 class ScheduleSdkBinding:
     request: type[BaseModel]
     grant: Callable[[HostSDKRequest], None]
-    call: Callable[
-        [HostCapabilityService, ScheduleProcessCaller, HostSDKRequest], Awaitable[_SdkOutcome]
-    ]
+    call: Callable[..., Awaitable[_SdkOutcome]]
     recheck_active: bool = False
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
     principal: Literal["schedule_process"] = "schedule_process"
@@ -74,8 +78,21 @@ type SdkBinding = AgentSdkBinding | ScheduleSdkBinding | ShellCompletionSdkBindi
 class McpBinding:
     query: type[BaseModel]
     result: type[BaseModel]
-    call: Callable[[HostCapabilityService, BaseModel, ExternalCaller], Awaitable[BaseModel]]
+    call: Callable[..., Awaitable[BaseModel]]
     caller: McpCallerRule = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorBinding:
+    request: type[BaseModel]
+    call: OperatorCall
+    placement: OperatorPlacement
+    action: OperatorAction | None = None
+    local_path: str | None = None
+    agent_addressed: bool = False
+    requires: OperatorRequirement | None = None
+    request_limit: int = MAX_OPERATOR_REQUEST
+    principal: Literal["operator"] = "operator"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +101,7 @@ class OperationBinding:
     description: str
     sdk: SdkBinding | None = None
     mcp: McpBinding | None = None
+    operator: OperatorBinding | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,20 +111,12 @@ class OperationTable:
     def __post_init__(self) -> None:
         keys: set[str] = set()
         requests: set[type[BaseModel]] = set()
+        operator_actions: set[str] = set()
+        operator_paths: set[str] = set()
         for operation in self.rows:
-            if operation.key in keys:
-                raise ValueError(f"Duplicate capability operation: {operation.key}")
-            keys.add(operation.key)
-            if operation.sdk is None and operation.mcp is None:
-                raise ValueError(f"Capability operation {operation.key} has no binding")
-            if operation.sdk is not None:
-                if operation.sdk.request in requests:
-                    raise ValueError(
-                        f"Duplicate SDK request binding: {operation.sdk.request.__name__}"
-                    )
-                requests.add(operation.sdk.request)
-            if operation.mcp is not None:
-                validate_mcp_caller_query(operation.key, operation.mcp.query, operation.mcp.caller)
+            _validate_row(operation, keys, requests)
+            if operation.operator is not None:
+                _validate_operator(operation, operator_actions, operator_paths)
 
     def __iter__(self) -> Iterator[OperationBinding]:
         return iter(self.rows)
@@ -118,13 +128,58 @@ class OperationTable:
                 bindings[operation.key] = (operation, operation.mcp)
         return bindings
 
+    def operator_bindings(self) -> dict[str, tuple[OperationBinding, OperatorBinding]]:
+        bindings: dict[str, tuple[OperationBinding, OperatorBinding]] = {}
+        for operation in self.rows:
+            binding = operation.operator
+            if binding is not None and binding.action is not None:
+                bindings[binding.action] = (operation, binding)
+        return bindings
+
+
+def _validate_row(
+    operation: OperationBinding,
+    keys: set[str],
+    requests: set[type[BaseModel]],
+) -> None:
+    if operation.key in keys:
+        raise ValueError(f"Duplicate capability operation: {operation.key}")
+    keys.add(operation.key)
+    if operation.sdk is None and operation.mcp is None and operation.operator is None:
+        raise ValueError(f"Capability operation {operation.key} has no binding")
+    if operation.sdk is not None:
+        if operation.sdk.request in requests:
+            raise ValueError(f"Duplicate SDK request binding: {operation.sdk.request.__name__}")
+        requests.add(operation.sdk.request)
+    if operation.mcp is not None:
+        validate_mcp_caller_query(operation.key, operation.mcp.query, operation.mcp.caller)
+
+
+def _validate_operator(
+    operation: OperationBinding,
+    actions: set[str],
+    paths: set[str],
+) -> None:
+    binding = operation.operator
+    if binding is None:
+        return
+    if binding.action is not None:
+        if binding.action in actions:
+            raise ValueError(f"Duplicate operator action binding: {binding.action}")
+        actions.add(binding.action)
+    if binding.local_path is not None:
+        if binding.local_path in paths:
+            raise ValueError(f"Duplicate operator route binding: {binding.local_path}")
+        paths.add(binding.local_path)
+    if binding.placement != "scoped" and binding.local_path is None:
+        raise ValueError(f"Operator operation {operation.key} needs a host-local route path")
+
 
 def sdk_binding[Request: BaseModel](
     request: type[Request],
     *,
     grant: _Grant | Callable[[Request], _Grant | None] | None,
-    call: Callable[[HostCapabilityService, AgentCaller, Request], Awaitable[_SdkOutcome]]
-    | None = None,
+    call: Callable[..., Awaitable[_SdkOutcome]] | None = None,
     local_call: Callable[[AgentCaller, Request], Awaitable[_SdkOutcome]] | None = None,
     recheck_active: bool = False,
     grant_before_service: bool = False,
@@ -139,9 +194,7 @@ def sdk_binding[Request: BaseModel](
             raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
         return grant(raw) if callable(grant) else grant
 
-    async def dispatch(
-        service: HostCapabilityService | None, caller: AgentCaller, raw: HostSDKRequest
-    ) -> _SdkOutcome:
+    async def dispatch(service: object, caller: AgentCaller, raw: HostSDKRequest) -> _SdkOutcome:
         if not isinstance(raw, request):
             raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
         if local_call is not None:
@@ -164,7 +217,7 @@ def sdk_binding[Request: BaseModel](
 def schedule_sdk_binding[Request: BaseModel](
     request: type[Request],
     *,
-    call: Callable[[HostCapabilityService, ScheduleProcessCaller, Request], Awaitable[_SdkOutcome]],
+    call: Callable[..., Awaitable[_SdkOutcome]],
     recheck_active: bool = False,
 ) -> ScheduleSdkBinding:
     def grant_for(raw: HostSDKRequest) -> None:
@@ -172,7 +225,7 @@ def schedule_sdk_binding[Request: BaseModel](
             raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
 
     async def dispatch(
-        service: HostCapabilityService, caller: ScheduleProcessCaller, raw: HostSDKRequest
+        service: object, caller: ScheduleProcessCaller, raw: HostSDKRequest
     ) -> _SdkOutcome:
         if not isinstance(raw, request):
             raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
@@ -189,13 +242,11 @@ def schedule_sdk_binding[Request: BaseModel](
 def mcp_binding[Query: BaseModel, Result: BaseModel](
     query: type[Query],
     result: type[Result],
-    call: Callable[[HostCapabilityService, Query, ExternalCaller], Awaitable[Result]],
+    call: Callable[..., Awaitable[Result]],
     *,
     caller: McpCallerRule = "none",
 ) -> McpBinding:
-    async def dispatch(
-        service: HostCapabilityService, raw: BaseModel, external: ExternalCaller
-    ) -> BaseModel:
+    async def dispatch(service: object, raw: BaseModel, external: ExternalCaller) -> BaseModel:
         if not isinstance(raw, query):
             raise TypeError(f"MCP query {type(raw).__name__} is not {query.__name__}")
         return await call(service, raw, external)
@@ -205,4 +256,37 @@ def mcp_binding[Query: BaseModel, Result: BaseModel](
         result=result,
         call=dispatch,
         caller=caller,
+    )
+
+
+def operator_binding[Request: BaseModel](
+    request: type[Request],
+    *,
+    call: Callable[..., Awaitable[JSONAnswer]],
+    placement: OperatorPlacement,
+    action: OperatorAction | None = None,
+    local_path: str | None = None,
+    agent_addressed: bool = False,
+    requires: OperatorRequirement | None = None,
+    request_limit: int = MAX_OPERATOR_REQUEST,
+) -> OperatorBinding:
+    async def dispatch(
+        service: object,
+        caller: OperatorCaller,
+        raw: BaseModel,
+        authorize: OperatorAuthorize | None,
+    ) -> JSONAnswer:
+        if not isinstance(raw, request):
+            raise TypeError(f"Operator request {type(raw).__name__} is not {request.__name__}")
+        return await call(service, caller, raw, authorize)
+
+    return OperatorBinding(
+        request=request,
+        call=dispatch,
+        placement=placement,
+        action=action,
+        local_path=local_path,
+        agent_addressed=agent_addressed,
+        requires=requires,
+        request_limit=request_limit,
     )

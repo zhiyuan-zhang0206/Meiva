@@ -13,7 +13,7 @@ from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.daemon.health import start_health_server, stop_health_server
+from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.paths import repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
@@ -26,7 +26,7 @@ from ...external.harness_skills import HarnessSkills
 from ...external.host_projection_reads import ProjectionReader
 from ...external.host_residents import CliTurnObserver
 from ...host_local import HostLocalBoot, HostLocalWrites
-from ...host_schedules import HostScheduleEngine
+from ...host_schedules import HostScheduleEngine, HostSchedulesService
 from ...host_turn import HostTurnExecutor
 from ...host_turn_types import SenderLookup
 from ...provider.host_turn import HostHarnessConfig
@@ -34,6 +34,8 @@ from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import API_KEY_ENV, semantic_memory
+from ..capabilities.operator.capability import OperatorAccess, OperatorLabels
+from ..capabilities.operator.contracts import RUNTIME_CONFIGURE_PATH
 from ..capabilities.peer import HostDeliverFn
 from ..capabilities.schedule_engine import (
     HostScheduleDatabases,
@@ -46,8 +48,6 @@ from ..capabilities.schedule_engine import (
 )
 from ..config import AgentConfig, NodeConfig
 from ..interactions.activity import (
-    HOST_ACTIVITY_PATH,
-    HOST_ATTENTION_FOCUS_PATH,
     HostBalanceHandles,
     HostUsageServices,
     prepare_host_balances,
@@ -58,8 +58,6 @@ from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_exte
 from ..interactions.host_shells import HostShells
 from ..interactions.mcp_ops.attached_inbox import AttachedInbox
 from ..interactions.mcp_ops.attached_status import AgyProviderStatus, AttachedRunStatusReader
-from ..interactions.operator_contracts import RUNTIME_CONFIGURE_PATH
-from ..interactions.operator_routing.label_route import OperatorLabels
 from ..interactions.questions import HostQuestions
 from ..interactions.runtime_overrides import (
     RuntimeHarnesses,
@@ -71,7 +69,7 @@ from ..interactions.steps import HostSteps
 from ..interactions.timeline_turn import timeline_sender_lookup
 from ..peer.agent_calls import AgentPeerCalls
 from ..peer.agent_label import birth_displays
-from ..peer.host_status import host_status
+from ..peer.host_status import HostStatusService, host_status
 from ..peer.listener import PeerRoute
 from ..peer.live_chat import LiveChatWatch
 from ..peer.operator_activity import OperatorActivity
@@ -188,6 +186,34 @@ async def _provision_harnesses(
         prepare_agent=prepare_agent,
     )
     return provisioned, harness_configs, make_settings
+
+
+def _live_extra_routes(
+    local_routes: LocalRoutes,
+    delivery: AgentMessageDelivery | None,
+    relay: OperatorRelay | None,
+    quiesce: QuiesceGate,
+    turns: HostTurnExecutor,
+) -> dict[tuple[str, str], RouteHandler]:
+    return {
+        **local_operator_routes(local_routes, delivery, relay),
+        ("POST", HOST_QUIESCE_PATH): quiesce_route(quiesce, lambda: turns.running_count),
+    }
+
+
+def _wire_operator_access(
+    operator_access: OperatorAccess,
+    sched_service: HostSchedulesService,
+    live_status: HostStatusService,
+    usage: HostUsageServices,
+    turns: HostTurnExecutor,
+) -> None:
+    operator_access.host_schedules = sched_service
+    operator_access.status = lambda: live_status.read(b"{}")
+    operator_access.balances = lambda: live_status.read_balances(b"{}")
+    operator_access.usage = lambda request: usage.activity.read(
+        request.model_dump_json().encode(), turns.running_count
+    )
 
 
 async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
@@ -582,6 +608,10 @@ async def _run_live_services(
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
             attached_run_status=attached_status.read_current,
+            operator_access=mcp_bridge.operator,
+            attention_focus=lambda request: usage.activity.record_focus(
+                request.model_dump_json().encode()
+            ),
         )
         lifecycle.timeline = local_routes.read_self_timeline
         operator_activity = OperatorActivity(
@@ -608,10 +638,7 @@ async def _run_live_services(
             agent_rows=local_routes.read_agent_rows,
         )
 
-        async def read_usage(raw: bytes) -> tuple[int, bytes, str]:
-            return await usage.activity.read(raw, turns.running_count)
-
-        sched_http, sched_peer = build_schedule_service(
+        sched_service, sched_peer = build_schedule_service(
             writes,
             config.node,
             engine,
@@ -622,15 +649,8 @@ async def _run_live_services(
             agent_alias=lambda agent: sender_lookup(agent)[1],
             delivery=delivery,
         )
-
-        extra_routes = {
-            **local_operator_routes(local_routes, delivery, op_relay),
-            ("POST", HOST_ACTIVITY_PATH): read_usage,
-            ("POST", HOST_ATTENTION_FOCUS_PATH): usage.activity.record_focus,
-            **live_status.routes(),
-            **sched_http,
-            ("POST", HOST_QUIESCE_PATH): quiesce_route(quiesce, lambda: turns.running_count),
-        }
+        _wire_operator_access(mcp_bridge.operator, sched_service, live_status, usage, turns)
+        extra_routes = _live_extra_routes(local_routes, delivery, op_relay, quiesce, turns)
         server = await start_health_server(
             "agent_host",
             config.port,

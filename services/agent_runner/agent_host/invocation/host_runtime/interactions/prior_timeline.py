@@ -12,7 +12,7 @@ from base.agents.incarnation.prior_messages import (
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
-from .operator_contracts import OperatorTimelinePage
+from ..capabilities.operator.contracts import OperatorTimelinePage
 
 _log = logging.getLogger(__name__)
 

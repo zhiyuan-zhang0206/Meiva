@@ -14,8 +14,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostScopeCheck,
 )
 
-from .operator_contracts import OperatorAgentTarget, operator_json
-
 type StepsClaimCheck = Callable[[Connection], None]
 
 
@@ -44,21 +42,3 @@ class HostSteps:
                 raise NotCurrentHostError("Steps require the current writable Host")
             authorize(conn)
             return write_agent_steps(conn, items, goal=goal, now=self.now())
-
-
-def apply_operator_steps(
-    steps: HostSteps | None,
-    require_agent: Callable[[UUID], UUID],
-    *,
-    agent: UUID,
-    body: bytes,
-    authorize: HostScopeCheck,
-) -> tuple[int, bytes, str]:
-    query = OperatorAgentTarget.model_validate_json(body)
-    if query.agent != agent:
-        raise ValueError("operator steps target a different Agent")
-    if steps is None:
-        return operator_json(404, {"error": "steps are unavailable"})
-    _ = require_agent(agent)
-    snapshot = steps.read(agent, authorize)
-    return operator_json(200, snapshot.model_dump(mode="json"))

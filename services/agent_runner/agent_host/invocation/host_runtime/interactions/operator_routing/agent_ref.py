@@ -13,8 +13,8 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
 
+from ...capabilities.operator.contracts import JSONAnswer, operator_json
 from ...host_db import AmbiguousAgentAliasError
-from ..operator_contracts import JSONAnswer, operator_json
 
 type ResolveAlias = Callable[[int], Awaitable[UUID | None]]
 

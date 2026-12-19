@@ -1,17 +1,18 @@
-exports = ["bindings.py", "callers.py", "directory.py", "handlers.py", "lifecycle_capability.py", "memory.py", "peer.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "self_capability.py", "service.py", "table.py", "tests"]
+exports = ["bindings.py", "callers.py", "directory.py", "handlers.py", "lifecycle_capability.py", "memory.py", "operator", "peer.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "self_capability.py", "service.py", "tests"]
 
 [uses]
-"bindings.py" = ["callers.py", "handlers.py", "mcp_caller.py", "service.py", "table.py"]
+"bindings.py" = ["callers.py", "handlers.py", "mcp_caller.py", "operator", "service.py"]
 "callers.py" = ["schedule_process.py"]
 "handlers.py" = ["callers.py", "decisions.py", "peer.py", "reads.py", "service.py"]
 "lifecycle_capability.py" = ["callers.py"]
-"mcp_caller.py" = ["service.py"]
+"mcp_caller.py" = ["callers.py"]
 "schedule_rows.py" = ["decisions.py"]
-"sdk_routes.py" = ["bindings.py", "service.py"]
+"sdk_routes.py" = ["bindings.py", "callers.py", "service.py", "operator"]
 "self_capability.py" = ["callers.py", "peer.py"]
-"service.py" = ["callers.py", "decisions.py", "directory.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedule_process.py", "schedule_rows.py", "self_capability.py"]
-"table.py" = ["callers.py", "mcp_caller.py", "service.py"]
-"tests" = ["bindings.py", "callers.py", "decisions.py", "directory.py", "lifecycle_capability.py", "memory.py", "peer.py", "reads.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "self_capability.py", "service.py"]
+"service.py" = ["callers.py", "decisions.py", "directory.py", "lifecycle_capability.py", "memory.py", "operator", "peer.py", "reads.py", "schedule_process.py", "schedule_rows.py", "self_capability.py"]
+"tests" = ["bindings.py", "callers.py", "decisions.py", "directory.py", "lifecycle_capability.py", "memory.py", "operator", "peer.py", "reads.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "self_capability.py", "service.py"]
+
+"operator" = ["callers.py", "mcp_caller.py"]
 
 [purity]
 "__init__.py" = "strict"
