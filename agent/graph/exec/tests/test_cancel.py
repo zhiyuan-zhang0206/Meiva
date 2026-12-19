@@ -127,7 +127,10 @@ async def test_exec_node_timeout_returns_a_marker_and_does_not_halt() -> None:
     process = ScriptedExecProcess([(ExecTimedOut(output="partial work\n"), None)])
     state = AgentState(messages=[ai_with_code('print("long task")')], halted=False)
 
-    result = await exec_node(state, exec_runtime(), _CONFIG, process=process)
+    runtime = exec_runtime(
+        agent=fixture_slices(default_reader=defaults(sandbox__exec_timeout_seconds=60.0))
+    )
+    result = await exec_node(state, runtime, _CONFIG, process=process)
 
     assert result.goto == "claim"
     content = _tool_content(result)
@@ -141,7 +144,10 @@ async def test_exec_node_timeout_empty_output() -> None:
     process = ScriptedExecProcess([(ExecTimedOut(output=""), None)])
     state = AgentState(messages=[ai_with_code('print("x")')], halted=False)
 
-    result = await exec_node(state, exec_runtime(), _CONFIG, process=process)
+    runtime = exec_runtime(
+        agent=fixture_slices(default_reader=defaults(sandbox__exec_timeout_seconds=60.0))
+    )
+    result = await exec_node(state, runtime, _CONFIG, process=process)
 
     content = _tool_content(result)
     assert "[timeout after 60s]" in content
